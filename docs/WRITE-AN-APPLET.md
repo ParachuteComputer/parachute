@@ -4,6 +4,14 @@ For a chat AI with the Parachute MCP (Claude, ChatGPT or any other), and for peo
 Parachute vault. You make one by creating that record, and change it by updating it. There is no build step on your side:
 the Parachute app reads the record, shows the person what it asks for, and runs it after they allow it.
 
+**What an AI is given.** The hub it connects to hands it a short form of this guide: parachute-core's
+`pages-and-applets` skill, which the `docs` tool also serves (`docs {topic: "build/make-an-applet"}`), with one whole
+example and how to change an applet someone already has. `e2e/airecipe.spec.ts` follows that recipe in the app, so the
+two can't drift apart quietly. **Changing one:** read the record, then `update-record` with `body_edit` (or `body`) for
+the code. A hub's `fields` merge one level deep, so a change to the manifest sends the whole `applet` object; a write
+that leaves a record the app can't read answers with a warning (`applet_manifest`) on hubs that have it. The card
+shows again before changed code runs.
+
 ## The record
 
 | Part | What goes in it |
