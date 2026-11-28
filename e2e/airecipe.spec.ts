@@ -29,7 +29,9 @@ async function rpc(method: string, params: Record<string, unknown>): Promise<Rpc
   });
   expect(r.status, `${method}: the hub answered ${r.status}`).toBe(200);
   const raw = await r.text();
-  return JSON.parse(raw.trimStart().startsWith("{") ? raw : (raw.match(/^data:\s*(.*)$/gm) ?? []).pop()!.replace(/^data:\s*/, "")) as Rpc;
+  const data = raw.trimStart().startsWith("{") ? raw : (raw.match(/^data:\s*(.*)$/gm) ?? []).pop()?.replace(/^data:\s*/, "");
+  expect(data, `${method}: no JSON in the hub's answer: ${raw.slice(0, 200)}`).toBeTruthy();
+  return JSON.parse(data!) as Rpc;
 }
 
 /** The recipe as the hub hands it to an AI; null on a hub that has none: no `docs` tool (core before #167), or a page
