@@ -41,7 +41,7 @@ export function noteAddress(vaultUrl: string, note: string): string {
 export type Address = { ok: true; issuer: string; vault: string; note: string; applet?: InApplet } | { ok: false; reason: string };
 const SCREEN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
-/** A note's web address: the canonical form, or the address Parachute's web app shows. */
+/** A note's web address: the canonical form, or the address Parachute's web app shows; or an applet's there. */
 export function parseNoteAddress(address: string): Address {
   let u: URL;
   try { u = new URL(address); } catch { return { ok: false, reason: "The address inside the link can't be read." }; }
@@ -59,7 +59,8 @@ export function parseNoteAddress(address: string): Address {
   // the record to open in it and the screen, when they are an id and a screen's name; anything else is left out
   const inNote = u.searchParams.get("note"), screen = u.searchParams.get("screen");
   const applet: InApplet = {};
-  if (inNote && NOTE.test(inNote)) { applet.note = inNote; if (screen && SCREEN.test(screen)) applet.screen = screen; }
+  // only an id as core makes them: any other word is a path or a title to the hub (links/resolve.ts)
+  if (inNote && ULID.test(inNote)) { applet.note = inNote; if (screen && SCREEN.test(screen)) applet.screen = screen; }
   return { ok: true, issuer: u.origin, vault, note, applet };
 }
 

@@ -84,6 +84,8 @@ describe("an applet's address in the web app", () => {
   });
   it("leaves out what isn't an id or a screen's name, and is no link at all for Parachute's own applets or another path", () => {
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=../x&screen=one`)).toMatchObject({ note: A, applet: {} });
+    // a record to open in it is named by its id only: a path or a title is left out
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=Journal`)).toMatchObject({ note: A, applet: {} });
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}&screen=One%20Two&vault=other`)).toMatchObject({ applet: { note: N } });
     // a screen with no note names nothing to open on it
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?screen=one`)).toMatchObject({ applet: {} });

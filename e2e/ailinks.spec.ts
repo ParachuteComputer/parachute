@@ -96,6 +96,12 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
     await page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("link", { name: new RegExp(`/a/${applet.id}`) }).click();
     await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/${applet.id}\\?note=${item.id}`));
     await expect(frame(page).locator("#opened")).toHaveText("Opened: LinkBox/First item");
+
+    // the same address sent to the app from outside (parachute://open?url=…, on the hub's own origin as a box that
+    // serves the app writes it): the applet's screen, stopped, as any link from outside arrives
+    await page.goto(`${APP}/open-link?url=${encodeURIComponent(`parachute://open?url=${encodeURIComponent(`${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}`)}`)}`);
+    await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/${applet.id}\\?note=${item.id}`));
+    await expect(page.getByRole("status")).toContainText("Link box is stopped. It will open First item.");
   } finally {
     for (const id of made.reverse()) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }

@@ -62,7 +62,7 @@ export default function OpenLink() {
   const nav = useNavigate();
   const raw = params.get("url") ?? "";
   const parsed = parseLinkIn(raw);
-  // the vault the address names: by its hub, or by where a hosted vault lives (the web app's own address there)
+  // the vault the address names: by its hub, or by where a hosted vault lives
   const rec = parsed.ok ? (listVaults().find((r) => holds(r, parsed.issuer, parsed.vault)) ?? null) : null;
   useEffect(() => { if (parsed.ok && rec) nav(hrefIn(rec.key, parsed.note, parsed.applet), { replace: true }); }, [raw]); // eslint-disable-line react-hooks/exhaustive-deps
   if (parsed.ok && rec) return null;

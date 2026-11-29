@@ -18,9 +18,10 @@
 // must be in one of them and not an applet's code (the hub also matches a path's other case, or a title). A short form
 // or an address counts only a note found by its own id, for the same reason, and an address whose note isn't a ULID (an
 // older id, or a guessed path) is not looked up: it goes to the link's screen, as a vault not held does.
-// An applet's address (`…/v/<vault>/a/<id>`, T-476) is "note" only when the record its id names is an applet's code, so
-// for an id an applet already holds in a vault it was given, the answer also says whether that record is code: one bit,
-// about a record it could name anyway. In a Parachute this device doesn't hold it is null: a web address, as before.
+// An applet's address (`…/v/<vault>/a/<id>`, T-476) is "note" only when the record its id names is an applet's code,
+// and null otherwise, in a vault held or not: never "away", so it says a vault is held only to an applet that already
+// knows an applet's id in it (and, for an id it holds, whether that record is code: one bit about a record it could
+// name anyway). The web app's own address (`self`) names a vault by its name, as the short form does, with its answers.
 import { noteHref } from "../vault/notes";
 import { originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
 import { appletPath } from "../open/paths";
@@ -100,16 +101,18 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   // guessed in any vault, so only a note whose id it is counts (else an address would map notes outside the grant)
   // an applet's address counts only when the record it names is an applet's code: a note's id there is no applet
   const byId = (f: Found) => f.id === ref.note && (!applet || f.code);
-  // and only an id as core makes them is asked for at all: any other word is a path or a title to the hub
-  if (!ULID.test(ref.note)) return ref.kind === "short" ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
-  if (ref.kind === "short") return (await first(d.vaults().filter((r) => r.vault === ref.vault), [ref.note], byId)) || maybe(ref.note) || { answer: null };
-  // this app's own address: a vault of the person's by its name, as the short form names one; found nowhere, it is
-  // nothing to open here (a web address like any other: drawn as one, and a tap loads it)
-  if (d.self?.() === ref.issuer) return (await first(d.vaults().filter((r) => r.vault === ref.vault), [ref.note], byId)) || maybe(ref.note) || { answer: null };
+  // and only an id as core makes them is asked for at all: any other word is a path or a title to the hub. An applet's
+  // address with such an id is no link of ours: a web address, as any site's `/v/x/a/y` is
+  if (!ULID.test(ref.note)) return ref.kind === "short" || applet ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
+  const named = () => d.vaults().filter((r) => r.vault === ref.vault);
+  if (ref.kind === "short") return (await first(named(), [ref.note], byId)) || maybe(ref.note) || { answer: null };
   const held = d.vaults().filter((r) => holds(r, ref.issuer, ref.vault));
-  // an applet's address in a Parachute this device doesn't hold is a web address like any other, as it was before the
-  // app read them: the link's screen is for a note, which this may not be
-  if (applet && !held.length) return { answer: null };
+  // this app's own address, where that is neither the hub's nor the vault's: a vault of the person's by its name, as
+  // the short form names one; found nowhere, it is nothing to open here (a web address: drawn as one, a tap loads it)
+  const own = !held.length && d.self?.() === ref.issuer;
+  // an applet's address is the applet or nothing, never the link's screen (which is a note's): held or not, an id
+  // that isn't an applet's there answers the same, so asking can't tell which vaults are held
+  if (applet || own) return (await first(own ? named() : held, [ref.note], byId)) || maybe(ref.note) || { answer: null };
   return (await first(held, [ref.note], byId)) || maybe(ref.note) || away(ref.issuer, ref.vault, ref.note);
 }
 const away = (issuer: string, vault: string, note: string): Resolved =>
