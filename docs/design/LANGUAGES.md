@@ -3,24 +3,50 @@
 **In one line:** Languages becomes a daily Spanish coach: the sound first, an AI picture on every word, a schedule
 that learns how you forget, and a Today that says what to study and why.
 
-**For you:** which Spanish should it speak? **Default: Latin American** (Kokoro's Dora voice with Latin American
+**Open question for the owner:** which Spanish should it speak? **Default: Latin American** (Kokoro's Dora voice with Latin American
 sounds), the Spanish of most speakers (see More). Open the pronunciation trial and say "Spain" or name
 another voice if one sounds better.
 
 | Slice | What you get | Made by |
 |---|---|---|
 | 1. The word first (done, #248) | the word on every card, or one peek away | the applet |
-| 2. Sound on every word | a native-accent recording saved with each word, offline; listen, repeat, record | a speech job on this box |
+| 2. Sound on every word | a native-accent recording saved with each word, offline; listen, repeat, record (the applet's half done, T-541) | a speech job on this box |
 | 3. A picture on every word | an AI picture from the word's picture idea | a picture job on this box |
-| 4. A schedule that learns you | FSRS in place of SM-2; Today ranks what is slipping; weekly progress | the applet |
-| 5. Ear and sentences | minimal pairs (r/rr, vowels); cloze sentences from your words | the applet, with AI |
+| 4. A schedule that learns you (done, T-541) | FSRS in place of SM-2; Today ranks what is slipping; weekly progress | the applet |
+| 5. Ear and sentences | minimal pairs (r/rr, vowels); cloze sentences from the learner's words | the applet, with AI |
 
 ## What changed
 
 Cards no longer show only a picture idea. With no picture, picture → word shows the word itself; where the word is the
 test, it is one tap away (Peek), and the review notes the peek ([before and after](languages/)). A pronunciation trial
-plays your 20 Spanish words and 4 sentences in every local voice; it found the speech service's fast voice reads
+plays the learner's 20 Spanish words and 4 sentences in every local voice; it found the speech service's fast voice reads
 Spanish with English sounds today. The rest is four more pull requests.
+
+### Slice 4 and the applet's half of slice 2 (T-541)
+
+[Before and after](languages/) (`coach-before-*`, `coach-after-*`).
+
+- **FSRS-6 in place of SM-2.** Ported from `ts-fsrs` 6.0.1 (MIT) into the applet's pure block, since an applet can
+  import nothing; `src/languages/fsrs.test.ts` holds the port to the package's own output. Whole days, retention 90%.
+  Again or Hard on a card being learned keeps it for today, a few cards on, in place of the package's minute steps.
+  A card's fields carry its `stability` and `difficulty`; SM-2's `ease` goes at its next review.
+- **Moving over.** A card SM-2 scheduled is replayed from its review lines, each in the local day it was written.
+  Nothing is lost: the lines stay, and the next review adds one. A card whose fields don't account for every line (an
+  older build answered it) is replayed too.
+- **A peek counts as Again for the schedule, not as a lapse.** FSRS models whether the word was retrieved, and after a
+  peek it wasn't. Hard would still grow the interval (3 days to about 8). The answer side then offers only Again, and
+  the card comes back a few cards on; its line says `peeked`.
+- **Bands** come from stability: shaky (being learned, or under 7 days), solid (to 21 days, Anki's "mature"), known.
+  A word is its weakest begun card, and isn't known while one of its cards is still unseen.
+- **Minutes** come from the review times: a minute for each minute with a review, the whole gap after a pause of
+  two minutes or less, and one minute to start again after a longer one.
+- **The word list** that ships is the top 1,000 Spanish lemmas of doozan/spanish_data's `frequency.csv`, built from
+  hermitdave/FrequencyWords (OpenSubtitles), CC BY-SA 4.0. Its own edit is a `word-list` record, `Lists/Spanish`, so
+  it syncs and an assistant can edit it too; the applet asks for `Lists/` for that. Function words (*de*, *que*) stay
+  in, as frequency puts them.
+- **Ear drill and shadowing** show in Today as coming: there is nothing to drill yet.
+- **Listen and repeat**: ▶, ▶ slow (playback rate 0.7, pitch kept), Record; the learner's attempt plays beside the
+  word and is kept on the word (`attempt`) only on Keep. It never replaces `sound`.
 
 ## More
 
@@ -34,12 +60,12 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
 - **Keep: sound first.** Train the ear on the sounds that are hard to hear, using minimal pairs, before learning many
   words (*Chapter 3 – Sound Play*).
 - **Keep: pictures in place of translations, and the commonest words first** (*Chapter 4 – Word Play*, the 625 words).
-- **Change: no personal photos and no image searching.** Aaron wants AI pictures. The word's `cue` (picture idea)
-  becomes the prompt, and a job draws it. "My memory" stays optional; it is never asked for and never written for him.
+- **Change: no personal photos and no image searching.** The owner prefers AI pictures. The word's `cue` (picture idea)
+  becomes the prompt, and a job draws it. "My memory" stays optional; it is never asked for and never written for the learner.
 - **Change: no deck building by hand.** Wyner treats making cards as part of the learning (*DIY Deck Building*). Here
-  AI does the drudgery (a gloss, grammar, a picture, a sound and example sentences) and he only corrects what is wrong.
+  AI does the drudgery (a gloss, grammar, a picture, a sound and example sentences) and the learner only corrects what is wrong.
 - **Change: a modern scheduler.** FSRS in place of the SM-2 that Anki used for decades.
-- **Add: listening and speaking**, which the book leaves to tutors: shadowing his own sentences, read in a good voice.
+- **Add: listening and speaking**, which the book leaves to tutors: shadowing the learner's own sentences, read in a good voice.
 
 ### What research and the best apps show
 
@@ -79,7 +105,7 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
 
 ### Tracking the journey, and choosing where to focus
 
-- **What he knows, and how well.** FSRS gives each card a chance of recall today. A word's strength is the weakest of
+- **What the learner knows, and how well.** FSRS gives each card a chance of recall today. A word's strength is the weakest of
   its cards. The Words list sorts by strength and shows four bands: new, shaky, solid, known.
 - **What's slipping.** Cards whose chance of recall has dropped under 80%, cards answered Again twice in a week, and
   peeked reviews. The peek line from #248 is the first data for this.
@@ -87,10 +113,10 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
   1,000 Spanish words covered. These are counted from the cards' review lines, so nothing new is stored.
 - **What to study today, and why.** Today shows a short plan, each line with its reason:
   - reviews due (most at risk first);
-  - up to N new words, taken in frequency order from a list he can edit, skipping words he knows;
-  - one ear drill on his weakest sound pair;
+  - up to N new words, taken in frequency order from a list the learner can edit, skipping words already begun;
+  - one ear drill on the learner's weakest sound pair;
   - one shadowing sentence that uses this week's words.
-  He can drop or swap any line.
+  The learner can drop or swap any line.
 
 ### AI pictures on every word
 
@@ -117,8 +143,8 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
     Sound → word card.
   - It works offline on the phone, every review sounds the same, and the box speaks once per word.
   - On-demand speech would need the box reachable for every review.
-- **Listen and repeat.** On the answer side: ▶ the word, ▶ slow, then Record. His recording plays next to the model's.
-  He is the judge, as Speechling's coaches are.
+- **Listen and repeat.** On the answer side: ▶ the word, ▶ slow, then Record. The learner's recording plays next to the model's.
+  The learner is the judge, as Speechling's coaches are.
 - **Scoring with Whisper: only as a hint.** Whisper favours likely words, so it hears near-homophones as the word
   that was meant (https://home.cltl.labs.vu.nl/static/data/theses/thesis_Furong_Zou_2024.pdf, and more generally
   https://arxiv.org/abs/2406.03235). "Whisper heard: *caminar*" is useful feedback; a score is not. Real phoneme
@@ -131,7 +157,7 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
 
 ### The pronunciation trial (11-29)
 
-Aaron's 20 Spanish words and 4 sentences that use them, in 7 voices: 168 clips. Uni publishes the page
+The learner's 20 Spanish words and 4 sentences that use them, in 7 voices: 168 clips. The page is published from this box
 (`pronunciation-trial/index.html`). Each clip went back through a local Whisper (large-v3-turbo, set to Spanish) as a
 clarity check. Whisper is forgiving, so treat this as a floor, not a verdict on accent. Accent comes from the phonemes
 each voice was given: Spain *koɾaθon* against Latin American *koɾason*.
@@ -175,11 +201,11 @@ each voice was given: Spain *koɾaθon* against Latin American *koɾason*.
    button on the word.
 4. **FSRS and Today's plan.** `ts-fsrs` in the pure block. Existing cards move over by replaying their review lines,
    with nothing lost. Today gets its reasons and the word bands; then a weekly progress line.
-5. **Ear and sentences.** Minimal-pair drills, then AI example sentences for his words, as cloze cards with their own
+5. **Ear and sentences.** Minimal-pair drills, then AI example sentences for the learner's words, as cloze cards with their own
    sound.
 
 **Subtract:** FSRS replaces SM-2 in the same applet (no second scheduler). The `word-sound` job replaces recording a
-word's sound by hand as the main path; Record stays for his own voice. Personal photos are no longer suggested anywhere.
+word's sound by hand as the main path; Record stays for the learner's own voice. Personal photos are no longer suggested anywhere.
 
 ### Sources consulted but not used for a claim
 
