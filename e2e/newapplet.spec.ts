@@ -1,0 +1,74 @@
+// A new applet shows up by itself (T-476 sims, FINDINGS 6: on Cloud the app opens in the simple bundle, and the applet
+// the person's AI had just made hid under Vault › Applets; one person took 11 taps to find it). Against the real hub: an
+// AI with a key of its own writes two applets; in Parachute Simplified they are on the bar by themselves, marked New.
+// Opening one doesn't answer it; Not now takes it off on every device (the settings note says so); Pin keeps it on
+// the bar for good. An applet the person wrote themselves (no AI's key) never shows as New.
+import { expect, test, type Page } from "./test";
+import { api, cli, hubState, VAULT } from "./hub";
+
+test.use({ storageState: "e2e/.signed-in.json" });
+
+type Row = { id: string; path: string; metadata?: Record<string, any> };
+const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
+const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
+const applet = (name: string, id: string) => ({ path: `Applets/${name}`, extension: "html", tags: ["applet"], content: `<h1>${name}</h1>`,
+  metadata: { applet: { contract: 2, id, name, glyph: "≈" } } });
+
+test("an applet the person's AI made is on the bar by itself, marked New, until Pin or Not now; opening it doesn't answer it", async ({ page }) => {
+  test.setTimeout(90_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  const made: string[] = [];
+  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  // the person's settings say Parachute Simplified, as a person new to Parachute Cloud gets
+  made.push((await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings", metadata: { parachute: { bundle: "simple" } } }) as Row).id);
+  // the AI's own key, as a person connects one: its writes are stamped key:<its name>
+  const ai = { origin: hub.origin, token: cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string };
+  try {
+    const tide = await api(ai, "POST", "notes", applet(`Tide table ${stamp}`, `tide-${stamp}`)) as Row;
+    const knots = await api(ai, "POST", "notes", applet(`Knots ${stamp}`, `knots-${stamp}`)) as Row;
+    // one the person wrote themselves, with their own token: never New
+    const own = await api(hub, "POST", "notes", applet(`Own list ${stamp}`, `own-${stamp}`)) as Row;
+    made.push(tide.id, knots.id, own.id);
+
+    await page.goto("/");
+    // Parachute Simplified: Vault is the home, and the AI's applets are on the bar beside it, each marked New
+    await expect(bar(page).getByRole("link", { name: "Vault" })).toHaveAttribute("aria-current", "page", { timeout: 20_000 });
+    const tideLink = bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) });
+    await expect(tideLink).toBeVisible();
+    await expect(tideLink).toContainText("New");
+    await expect(tideLink).toHaveAccessibleName(new RegExp(`^Tide table ${stamp} ?, new: Your AI made this$`));
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toContainText("New");
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Own list ${stamp}`) })).toHaveCount(0);
+
+    // opened, and back again: still New (opening it answers nothing)
+    await tideLink.click();
+    await expect(page).toHaveURL(new RegExp(`/a/${tide.id}$`));
+    await expect(page.getByRole("button", { name: `Not now: take Tide table ${stamp} off the bar` })).toBeVisible();
+    await page.reload();
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) })).toContainText("New", { timeout: 20_000 });
+
+    // Not now, from a long-press: off the bar, and the settings note keeps the answer for every device
+    await bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) }).click({ button: "right" });
+    const sheet = page.getByRole("dialog", { name: `Tide table ${stamp}` });
+    await expect(sheet).toContainText("Your AI made this");
+    await sheet.getByRole("button", { name: "Not now" }).click();
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) })).toHaveCount(0);
+    await expect.poll(async () => ((await tagged("parachute-settings"))[0]?.metadata?.parachute?.notNew ?? []).map((p: { applet: string }) => p.applet)).toEqual([tide.id]);
+    await page.reload();
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toBeVisible({ timeout: 20_000 });
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) })).toHaveCount(0);
+
+    // Pin, from a long-press: on the bar for good, no longer New, and answered too (unpinned later, it doesn't come back as New)
+    await bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) }).click({ button: "right" });
+    await page.getByRole("dialog", { name: `Knots ${stamp}` }).getByRole("button", { name: "Pin to the bar" }).click();
+    await expect.poll(async () => ((await tagged("parachute-settings"))[0]?.metadata?.parachute?.notNew ?? []).map((p: { applet: string }) => p.applet)).toEqual([tide.id, knots.id]);
+    await page.reload();
+    const knotsLink = bar(page).getByRole("link", { name: `Knots ${stamp}` });
+    await expect(knotsLink).toBeVisible({ timeout: 20_000 });
+    await expect(knotsLink).not.toContainText("New");
+  } finally {
+    for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
+    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  }
+});

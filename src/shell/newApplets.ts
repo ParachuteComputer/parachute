@@ -1,0 +1,136 @@
+// A new applet shows up by itself (T-476 sims, FINDINGS 6: on Cloud the app opens in the simple bundle, and an applet
+// the person's AI had just made hid under Vault › Applets; one person took 11 taps). An applet the person's own AI made
+// is on the bar by itself, marked New, in every bundle, until the person pins it or says Not now (shell/homeSettings.ts
+// answerNew: the settings note, so every device agrees). Opening it doesn't answer it; there is no time limit.
+//
+// "Made by the person's own AI": the record was first written by a named key (`createdVia: key:<name>`) that is not
+// this device's Parachute (changes.ts isSelf), for the person's own account (`createdBy`, where the app knows it), in a
+// vault of the person's own. The vault's list of writers (`GET <vault>/api/writers`, core after 0.9.0-pre.2) says what
+// each key is: one of kind `person` is the person's own Parachute app on another device, not an AI. A hub without the
+// list (404) is read by the rule alone. Never one the app ships (Parachute's own, a copy of one, the app's own folders).
+import { useSyncExternalStore } from "react";
+import { isSelf } from "../applet/changes";
+import { officialCopyOf } from "../applet/parachuteSource";
+import { appletsNow, subscribeApplets, type Made } from "../applet/useApplets";
+import { clientFor } from "../vault/client";
+import { listVaults, type VaultRecord } from "../vault/store";
+import { isMine } from "../vault/whose";
+import { userOf } from "../services/signals";
+import { answerNew, barNow, pinApplet, placeFor, settingsNow, subscribeSettings, samePlace, type Found, type Place } from "./homeSettings";
+
+/** One of a vault's writers, as the hub lists them. */
+export type Writer = { name: string | null; kind: "app" | "agent" | "person" | "service" | null };
+/** A vault's writers by their `via`; null: the hub keeps no such list (the rule alone decides). */
+export type Writers = ReadonlyMap<string, Writer> | null;
+
+/** The most New places the bar shows at once, the newest first. */
+export const MAX_NEW = 3;
+
+/** Was this applet made by the person's own AI? Pure. `self`: this device's Parachute's client id; `account`: the
+ *  person's account on that hub (null: not known here, so not checked); `writers`: the hub's list, when it has one. */
+export function madeByOwnAi(made: Made | undefined, self: string | null, account: string | null, writers: Writers): boolean {
+  const via = made?.via ?? null;
+  if (!via || !/^key:./.test(via) || isSelf(self, via)) return false;
+  if (account && made?.by !== account) return false;
+  // the person's own Parachute on another device writes with a key of its own: a person's, not an AI's
+  return writers?.get(via)?.kind !== "person";
+}
+
+/** The app's own folders: an applet there is the app's, never an AI's new one. */
+const appsOwn = (path: string) => /^\.?parachute\//i.test(path);
+
+// ── the writers of each vault, read once a session (a hub without the list says so once) ──
+
+type WritersRead = { state: "reading" } | { state: "read"; writers: Writers };
+const writersRead = new Map<string, WritersRead>();
+const listeners = new Set<() => void>();
+let rev = 0;
+const bump = () => { rev++; listeners.forEach((f) => f()); };
+type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
+
+/** What the hub's list answered: each writer by its `via`, with its name and kind (anything else is left out). */
+export function writersFrom(body: unknown): Map<string, Writer> {
+  const out = new Map<string, Writer>();
+  const list = body && typeof body === "object" && Array.isArray((body as { writers?: unknown }).writers) ? (body as { writers: unknown[] }).writers : [];
+  for (const w of list.slice(0, 500)) {
+    if (!w || typeof w !== "object") continue;
+    const { via, name, kind } = w as Record<string, unknown>;
+    if (typeof via !== "string" || !via) continue;
+    out.set(via, { name: typeof name === "string" && name.length <= 80 && !/[\u0000-\u001f]/.test(name) ? name : null,
+      kind: kind === "app" || kind === "agent" || kind === "person" || kind === "service" ? kind : null });
+  }
+  return out;
+}
+
+function readWriters(rec: VaultRecord): Writers | undefined {
+  const was = writersRead.get(rec.key);
+  if (was?.state === "read") return was.writers;
+  if (was) return undefined;
+  writersRead.set(rec.key, { state: "reading" });
+  void (clientFor(rec) as unknown as Requesting).request<unknown>("/api/writers", { cache: "no-store" }).then(
+    (body) => { writersRead.set(rec.key, { state: "read", writers: writersFrom(body) }); bump(); },
+    (e: unknown) => {
+      // no such list on this hub (core 0.8, 0.9.0-pre.2), or not for this sign-in: the rule alone, for this session
+      const status = (e as { status?: number })?.status;
+      if ([403, 404, 405].includes(status ?? 0) || /\b40[345]\b|not.?found/i.test(String((e as Error)?.message ?? e))) { writersRead.set(rec.key, { state: "read", writers: null }); bump(); }
+      // anything else (the network): asked again next time
+      else writersRead.delete(rec.key);
+    });
+  return undefined;
+}
+
+/** A New place on the bar: the applet, where it is, and who made it (the writer's name the hub gives, when it does). */
+export type NewPlace = Found & { place: Place; who: string | null; at: string | null };
+
+/** The applets the person's AI made that they haven't answered, the newest first (at most MAX_NEW). While a vault's
+ *  writers are being read, its applets wait: a writer that turns out to be a person's is never shown as New first. */
+export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace[] {
+  const answered = settingsNow().notNew ?? [];
+  const pinned = barNow().pins;
+  const out: NewPlace[] = [];
+  for (const rec of list) {
+    if (!isMine(rec)) continue;
+    const read = appletsNow(rec.key);
+    if (read?.state !== "ok") continue;
+    const self = rec.clientId ?? null, account = userOf(rec.accessToken);
+    const candidates = read.found.entries.filter((e) => !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && madeByOwnAi(e.made, self, account, null)
+      && !pinned.some((p) => p.vault === rec.key && p.noteId === e.noteId)
+      && !answered.some((a) => samePlace(a, placeFor(rec, e.noteId, list))));
+    if (!candidates.length) continue;
+    const writers = readWriters(rec);
+    if (writers === undefined) continue;
+    for (const e of candidates) {
+      if (!madeByOwnAi(e.made, self, account, writers)) continue;
+      out.push({ vault: rec.key, noteId: e.noteId, name: e.manifest.name, glyph: e.manifest.glyph, href: `/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(e.noteId)}`,
+        place: placeFor(rec, e.noteId, list), who: (e.made?.via && writers?.get(e.made.via)?.name) || null, at: e.made?.at ?? null });
+    }
+  }
+  return out.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")).slice(0, MAX_NEW);
+}
+
+/** Pin it (the bar keeps it) and answer it, so unpinning later doesn't bring New back. */
+export async function pinNew(vault: string, noteId: string): Promise<void> {
+  await pinApplet(vault, noteId, true);
+  await answerNew(vault, noteId);
+}
+/** Not now: off the bar, on every device; it stays in Vault › Applets and the list. */
+export const notNow = (vault: string, noteId: string) => answerNew(vault, noteId);
+
+/** Who made it, in a line: "Claude made this", or "Your AI made this". */
+export const madeLine = (p: Pick<NewPlace, "who">) => `${p.who ?? "Your AI"} made this`;
+
+function subscribe(f: () => void): () => void {
+  listeners.add(f);
+  const offs = [subscribeSettings(f), subscribeApplets(f)];
+  return () => { listeners.delete(f); offs.forEach((o) => o()); };
+}
+let shown: { key: string; places: NewPlace[] } = { key: "", places: [] };
+/** The New places, read again when the settings, the applets or a vault's writers change. */
+export function useNewPlaces(): NewPlace[] {
+  return useSyncExternalStore(subscribe, () => {
+    const places = newPlaces();
+    const key = `${rev}|${places.map((p) => `${p.vault} ${p.noteId} ${p.who ?? ""}`).join("|")}`;
+    if (key !== shown.key) shown = { key, places };
+    return shown.places;
+  });
+}

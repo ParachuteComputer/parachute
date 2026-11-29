@@ -15,6 +15,9 @@
 //                   services: [{name, kind, url}]   the servers the person's applets reach (docs/design/SERVICES.md):
 //                          their relay, their mail gateway. Shown in Settings with the applets that reach each; an
 //                          applet's own record still names what it reaches, and its card is what allows it
+//                   notNew: [{vault, hub?, applet}]   applets the person's AI made that they have answered (Pin, or Not
+//                          now): no longer on the bar as New (shell/newApplets.ts). `applet` is the note's id. Here, not
+//                          in a bundle's record, so the answer holds in every bundle, one someone else offers too
 //                 `vault` is a vault's name (with `hub`, an issuer origin, when two hubs hold vaults of that name);
 //                 `applet` is the applet note's id or path. A place this device can't find is left out.
 //   read          at boot, and each time the frame area is shown; after each write.
@@ -52,12 +55,14 @@ export type ServiceEntry = { name: string; kind: "nostr-relay" | "http"; url: st
 export type BundleChoice = string;
 /** `bar`: the settings note's is applets only (read until 2026-12-20); the bar a bundle gives (`effective`) may hold the
  *  app's own places too. */
-export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null };
+export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[] };
 export const applets = (bar: readonly BarEntry[]): Place[] => bar.filter((e): e is Place => !isAppPlace(e));
 /** A place this device can open: its vault (this device's key) and the applet's note. */
 export type Found = { vault: string; noteId: string; name: string; glyph: string; href: string };
 
-const EMPTY: Settings = { bar: [], start: null, hubs: [], services: [], bundle: null };
+const EMPTY: Settings = { bar: [], start: null, hubs: [], services: [], bundle: null, notNew: [] };
+/** The most answered applets the note keeps (the oldest go first past it). */
+export const MAX_NOT_NEW = 200;
 const choiceOf = (x: unknown): BundleChoice | null => (typeof x === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x) && x.length <= 40 ? x : null);
 const line = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max && !/[\u0000-\u001f]/.test(x);
 
@@ -86,11 +91,12 @@ export function serviceOf(x: unknown): ServiceEntry | null {
 /** The choices in a settings note's metadata. A place (or a Parachute) that doesn't parse is dropped, never the rest. */
 export function settingsFrom(metadata: unknown): Settings {
   const p = plain(metadata) && plain(metadata.parachute) ? metadata.parachute : null;
-  if (!p) return { ...EMPTY, bar: [], hubs: [], services: [] };
+  if (!p) return { ...EMPTY, bar: [], hubs: [], services: [], notNew: [] };
   const bar = Array.isArray(p.bar) ? p.bar.slice(0, 200).map(placeOf).filter((x): x is Place => !!x) : [];
   const hubs = (Array.isArray(p.hubs) ? p.hubs.slice(0, 50).map(hubOf).filter((x): x is HubEntry => !!x) : []).filter((h, i, all) => all.findIndex((y) => y.hub === h.hub) === i);
   const services = Array.isArray(p.services) ? p.services.slice(0, 20).map(serviceOf).filter((x): x is ServiceEntry => !!x) : [];
-  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.app) ?? choiceOf(p.bundle) };
+  const notNew = Array.isArray(p.notNew) ? dedupe(p.notNew.slice(-MAX_NOT_NEW).map(placeOf).filter((x): x is Place => !!x)) : [];
+  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.app) ?? choiceOf(p.bundle), notNew };
 }
 const same = (a: Place, b: Place) => a.vault === b.vault && a.applet === b.applet && (a.hub ?? "") === (b.hub ?? "");
 const dedupe = (xs: Place[]) => xs.filter((x, i) => xs.findIndex((y) => same(x, y)) === i);
@@ -253,7 +259,7 @@ export async function readSettings(): Promise<void> {
 /** The bar and home as written (the open bundle's record's), entries this app doesn't read included: a change keeps them. */
 type Raw = { bar: unknown[]; start: unknown };
 /** What the settings note says that the app changes: the person's Parachutes and the bundle a new device opens. */
-type SettingsRaw = { hubs: unknown[]; bundle?: BundleChoice };
+type SettingsRaw = { hubs: unknown[]; bundle?: BundleChoice; notNew?: unknown[] };
 const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x); return !!p && f(p); };
 
 /** Change the settings note (a tap's): read it as it is now, change only what was asked, and write it back. Its `bar`
@@ -266,10 +272,11 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   const n = pick(rows) as (typeof rows)[number] | null;
   if (!n && rows.length > 1) throw new Error(`Your home vault has ${rows.length} settings notes; keep one, at ${SETTINGS_PATH}.`);
   const was = plain(n?.metadata) && plain(n!.metadata!.parachute) ? n!.metadata!.parachute as Record<string, unknown> : {};
-  const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [] }, !n);
+  const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [], ...(Array.isArray(was.notNew) ? { notNew: was.notNew } : {}) }, !n);
   // the choice of bundle is written under its new name and, until 2026-12-20, its older one, which the builds before
   // 11-20 read (a new device of the person's may run one)
-  const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}) };
+  const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}),
+    ...(next.notNew ? { notNew: next.notNew } : {}) };
   if (n) {
     const updatedAt = (n as { updatedAt?: string }).updatedAt;
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), parachute }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
@@ -330,6 +337,17 @@ export const listHub = (hub: string, on: boolean, name?: string, bundleIfNew?: B
   if (on) return has ? withApp : { ...withApp, hubs: [...r.hubs, { hub, ...(name ? { name } : {}) }] };
   return has ? { ...withApp, hubs: r.hubs.filter((x) => hubOf(x)?.hub !== hub) } : withApp;
 });
+/** An applet the person's AI made is answered (Pin, or Not now): written to the settings note by its id, so no device
+ *  shows it as New again (shell/newApplets.ts). */
+export async function answerNew(vault: string, noteId: string): Promise<void> {
+  const rec = listVaults().find((v) => v.key === vault);
+  if (!rec) throw new Error("That vault isn't on this device.");
+  const p = placeFor(rec, noteId);
+  await changeSettings((r) => {
+    const was = r.notNew ?? [];
+    return was.some((x) => parsedAs(x, (y) => same(y, p))) ? r : { ...r, notNew: [...was, p].slice(-MAX_NOT_NEW) };
+  });
+}
 /** Which bundle the person's devices open (Settings, a tap). */
 export const setBundle = async (bundle: BundleChoice) => { await changeSettings((r) => ({ ...r, bundle })); forgetSimpleHere(); };
 export const setStart = (p: Place | null) => changeChoices((r) => ({ ...r, start: p }));

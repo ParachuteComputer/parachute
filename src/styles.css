@@ -301,6 +301,9 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 /* an applet's signals (services/signals.ts): its count, beside its glyph */
 .home-bar-place { position: relative; }
 .home-bar-badge { position: absolute; top: 1px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--primary); color: var(--on-primary); font: 700 var(--fs-label) var(--sans); line-height: 17px; text-align: center; }
+/* an applet the person's AI just made (shell/newApplets.ts): "New" in small ink beside its mark, until it is pinned or
+   put off with Not now */
+.home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--desk, var(--bg)); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
 /* Settings, the shell's own place, last on the bar, and before it the way to the list the app adds when the bar names
    none: held together at the right edge, on screen however full the bar is (T-476: with five pins, Applets scrolled out
    of sight on a phone). The places before them pass under; the desk's colour closes the gaps beside them, starting under
@@ -405,6 +408,8 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   .home-bar-glyph { font-size: var(--fs-lead); }
   .home-bar-glyph .glyph { width: 20px; height: 20px; }
   .home-bar-badge { top: 4px; left: 28px; }
+  /* in the sidebar, after the name */
+  .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
   /* Settings at the foot of the sidebar */
   .home-bar { scroll-padding-block-end: 80px; }
   /* (:root: over Daylight's current tab, which sets its top margin) */
