@@ -1,6 +1,7 @@
 // The address a person came for, kept across a sign-in (T-476). A link an AI hands out (`/v/<vault>/n/<id>`,
-// `/v/<vault>/a/<applet>[?note=…]`) may be opened in a browser that holds no such vault yet: the screen says so and
-// offers to add a Parachute. When that sign-in comes back, the app goes to the address they came for, if this device
+// `/v/<vault>/a/<applet>[?note=…]`) may be opened in a browser that holds no such vault yet: the first screen shows
+// (no vault at all), or the screen says the vault isn't here and offers to add a Parachute. When that sign-in comes
+// back, the app goes to the address they came for, if this device
 // now holds its vault, instead of the start. Kept in this tab only (sessionStorage), for half an hour, used once.
 // Only the app's own record and applet addresses are kept: nothing else is ever navigated to from here.
 const KEY = "parachute.wanted.v1";
