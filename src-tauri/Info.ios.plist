@@ -19,5 +19,9 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<!-- App Store export compliance, Aaron's answer (11-29): standard encryption only (TLS, Nostr's signatures and
+	     NIP-44), nothing proprietary, so exempt. With it in the build, TestFlight asks no question per build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

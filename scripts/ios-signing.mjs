@@ -27,6 +27,11 @@ const dir = args.includes("--dir") ? args[args.indexOf("--dir") + 1] : join(home
 if (!dir || dir.startsWith("--")) { console.error("--dir needs a folder."); process.exit(2); }
 process.umask(0o077); // every file made here (the certificate, the .p12, the profile) is the owner's alone from the start
 const { ASC_KEY_ID: kid, ASC_ISSUER: iss, ASC_KEY_P8: p8 } = process.env;
+// the .p8 as Apple gives it, or flattened onto one line (a key passed through a form or a chat card loses its breaks)
+const pem = (raw) => {
+  const body = raw.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, "");
+  return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g).join("\n")}\n-----END PRIVATE KEY-----\n`;
+};
 if (!kid || !iss || !p8) { console.error("Set ASC_KEY_ID, ASC_ISSUER and ASC_KEY_P8 (the .p8 file's path)."); process.exit(2); }
 
 const b64url = (b) => Buffer.from(b).toString("base64url");
@@ -34,7 +39,7 @@ function token() {
   const now = Math.floor(Date.now() / 1000);
   const head = b64url(JSON.stringify({ alg: "ES256", kid, typ: "JWT" }));
   const body = b64url(JSON.stringify({ iss, iat: now, exp: now + 600, aud: "appstoreconnect-v1" }));
-  const sig = sign("sha256", Buffer.from(`${head}.${body}`), { key: createPrivateKey(readFileSync(p8)), dsaEncoding: "ieee-p1363" });
+  const sig = sign("sha256", Buffer.from(`${head}.${body}`), { key: createPrivateKey(pem(readFileSync(p8, "utf8"))), dsaEncoding: "ieee-p1363" });
   return `${head}.${body}.${b64url(sig)}`;
 }
 

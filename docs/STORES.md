@@ -7,8 +7,8 @@ Plan as of 2026-11-23. The short of it:
 - **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised**, so it opens with no
   Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
 - **iPhone:** **TestFlight**, built and uploaded by `.github/workflows/ios.yml` (most testers use iPhones; Aaron,
-  11-24). Waiting on Aaron's three steps: the signing files, the App Store Connect record, the encryption answer
-  ([iPhone](#iphone)).
+  11-24). Signing is done (11-29) and a signed build from `next` is made; waiting on one step of Aaron's: the App Store
+  Connect record, which Apple's API can't make ([iPhone](#iphone)).
 - Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
   and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
@@ -234,8 +234,14 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
 
 The App Store Connect key we hold has the **Developer** role. Tried on 11-24: it reads bundle ids, certificates,
 profiles, apps and TestFlight groups, but registering the bundle id and making the certificate are refused (403).
-Only an Admin key or the Account Holder may make identifiers, certificates and profiles; only they make the app record
-(the API can't).
+Only an Admin key or the Account Holder may make identifiers, certificates and profiles. No key makes the app record:
+with the Admin key, `POST /v1/apps` answers "The resource 'apps' does not allow 'CREATE'" (11-29); it is made in App
+Store Connect by hand.
+
+**Done on 11-29** with a temporary Admin key Aaron gave: the bundle id `computer.parachute.app` (registered as
+UNIVERSAL), an Apple Distribution certificate (until 2027-11-29), the profile "Parachute App Store 2026-11-29" (until
+2027-11-29), and the three `IOS_*` secrets. The certificate's private key, the .p12 with its password and the
+profile are in `~/.config/uni/apple-ios/` on uni (mode 600). Renewing them before 2027-11-29 needs an Admin key again.
 
 `scripts/ios-signing.mjs` does each step that isn't done yet: registers the bundle id, makes an **Apple Distribution**
 certificate from the CSR of a private key kept on uni (`~/.config/uni/apple-ios/`, never in the repository), makes the
@@ -243,18 +249,19 @@ certificate from the CSR of a private key kept on uni (`~/.config/uni/apple-ios/
 made), writes the .p12, and with `--secrets` sets the three repository secrets from
 those files. With `--group`, once the app record exists, it makes the internal TestFlight group "Parachute testers"
 (every build). With the Developer key it stops at the first step it may not take; if Aaron made the files by hand, it
-reads them and goes on.
+reads them and goes on. It takes the `.p8` as Apple gives it or flattened onto one line.
 
 ### Aaron's steps
 
-1. The signing files: a temporary **Admin** team key for Uni (App Store Connect → Users and Access → Integrations →
-   Team Keys → +, Access Admin), revoked after; or the bundle id, certificate and profile by hand at
-   developer.apple.com.
+1. ~~The signing files~~: done 11-29 with his temporary Admin key.
 2. The app record: App Store Connect → Apps → + → New App, iOS, name **Parachute: your own vault** (the Play listing's;
-   plain "Parachute" is another company's app), bundle id `computer.parachute.app`, SKU `parachute-ios`.
-3. The export compliance answer on the first build (the app uses standard algorithms of its own: rustls, secp256k1,
-   ChaCha20). Once he answers, `ITSAppUsesNonExemptEncryption` goes into `Info.ios.plist` so later builds don't ask.
-4. Testers. Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs
+   plain "Parachute" is another company's app; if that name is taken too, **Parachute Vault**), primary language
+   English (U.S.), bundle id `computer.parachute.app`, SKU `parachute-ios`, Full Access. Then Uni makes the internal
+   group (`scripts/ios-signing.mjs --group`, which needs the Admin key) and tags `testflight-<n>` on `next`.
+3. Revoke the temporary Admin key (Users and Access → Integrations → Team Keys), after step 2's group is made.
+4. ~~The export compliance answer~~: his answer (11-29: standard encryption only, exempt) is in the build as
+   `ITSAppUsesNonExemptEncryption` = false (`Info.ios.plist`), so TestFlight asks nothing per build.
+5. Testers. Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs
    external testing, and Apple reviews its first build. External testers and the Beta App Review submission are his.
 
 ## The secrets Uni asks for (through a sealed secret card)
@@ -287,5 +294,5 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 | The app's part on parachute.computer/privacy/ | Uni, with Aaron's go-ahead for the site |
 | A Play upload script (service account), after the first manual upload | a worker |
 | Add the play-test key's fingerprint under Android developer verification | Uni, before 2027 |
-| iPhone: after Aaron's steps 1 and 2, run `scripts/ios-signing.mjs --secrets --group`, then tag a commit of `next` `testflight-<n>` and push the tag (build 1 to TestFlight) | Uni |
+| iPhone: once Aaron has made the app record, run `scripts/ios-signing.mjs --group` with the Admin key, then tag a commit of `next` `testflight-<n>` and push the tag (build 1 to TestFlight); then Aaron revokes the key | Uni |
 | iPhone: notifications while closed (Apple push), background recording, a save-to-folder picker | an app worker |
