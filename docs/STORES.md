@@ -211,6 +211,11 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   part of a signed approval, so changing it per device needs care); notifications while the app is closed (Android's relay listener can't run there; it needs
   Apple push and a push key), a recording that goes on while another app is in front (background audio), and saving to
   a folder the person picks (a document picker).
+- **Signing in CI works around tauri-cli 2.11.5** (found on the first signed build, 11-29): a build setting it has to
+  add lands outside the target's build settings, and it writes the export options from the project as it read it.
+  So the Xcode project already holds the signing keys (`CODE_SIGN_IDENTITY[sdk=iphoneos*]`, `DEVELOPMENT_TEAM[sdk=…]`,
+  `PROVISIONING_PROFILE_SPECIFIER`, `CODE_SIGN_STYLE`), which Tauri then only replaces, and the release configuration,
+  built only for the App Store, is manual with the Apple Distribution certificate. Debug builds stay automatic.
 - **Build number** (CFBundleVersion): the commit count alone, as Play's version code (`scripts/play-version-code.sh`),
   beside the version 0.1.0. Not Tauri's `--build-number`, which makes 0.1.0.<count>: Apple reads at most three parts,
   so every build would read as 0.1.0. Build from `next`: a feature branch's count could outrun later builds of `next`,
