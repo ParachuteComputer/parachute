@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { L } from "./applet";
 
-const { addDays, cardBand, lemmaOf, parseReviewLines, planLines, planToday, slipping, SPANISH_TOP, studyMinutes, weeklyProgress, wordStrength, schedFromCard } = L;
+const { addDays, cardBand, lemmaOf, parseReviewLines, parseWordList, planLines, planToday, slipping, SPANISH_TOP, studyMinutes, weeklyProgress, wordStrength, schedFromCard } = L;
 type PlanCard = Parameters<typeof planToday>[0][number];
 const TODAY = "2026-11-29";
 
@@ -25,6 +25,9 @@ describe("the frequency list", () => {
     expect(SPANISH_TOP.slice(0, 3)).toEqual(["de", "ella", "que"]);
     expect(SPANISH_TOP.indexOf("casa")).toBeLessThan(SPANISH_TOP.indexOf("perro"));
     expect(new Set(SPANISH_TOP).size).toBe(1000);
+    // no names, letters or noises: every entry a lower-case word
+    for (const w of ["ox", "uh", "s", "OK", "José", "Madrid", "aforar"]) expect(SPANISH_TOP).not.toContain(w);
+    expect(SPANISH_TOP.every((w) => w === w.toLowerCase())).toBe(true);
   });
 });
 
@@ -86,6 +89,19 @@ describe("Today's plan", () => {
     expect(lines.find((l) => l.key === "reviews")!.reason).toBe("Due now, the most at risk first: el agua 78%");
     expect(lines.find((l) => l.key === "new")!.reason).toBe("In the order you added them");
     expect(lines.find((l) => l.key === "new:Words/Spanish/el pan")!.reason).toBe("Next of your words");
+  });
+
+  it("the ellipsis counts words, not cards; none a day says new words are paused", () => {
+    const cards = [card("a1", "el agua", "picture-to-word", [[9, "09-00", "Good"]]), card("a2", "el agua", "script", [[9, "09-00", "Good"]]), card("b1", "el pan", "sound", [[9, "09-00", "Good"]]), card("c1", "el sol", "sound", [[9, "09-00", "Good"]])];
+    const plan = planToday(cards, ["el agua", "el pan", "el sol"].map(word), { language: "spanish", today: TODAY, newWords: 0, list: SPANISH_TOP });
+    const lines = planLines(plan);
+    expect(lines[0]).toMatchObject({ title: "4 reviews" });
+    expect(lines[0].reason).not.toContain("…");
+    expect(lines.find((l) => l.key === "new")).toMatchObject({ title: "New words paused" });
+  });
+
+  it("a pasted list loses its bullets and numbers", () => {
+    expect(parseWordList("1. casa\n2) perro\n- 10 gatos\n• agua, sol\n\ncasa")).toEqual(["casa", "perro", "10 gatos", "agua", "sol"]);
   });
 
   it("ear drill and shadowing are there, said to be coming, with nothing made up", () => {

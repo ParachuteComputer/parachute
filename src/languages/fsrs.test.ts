@@ -99,9 +99,9 @@ describe("the review line, and reading the lines back", () => {
       "- 2026-11-23 08-12 · Easy · relearning → 2d · recall 100% · due 2026-11-25",
     ].join("\n");
     expect(parseReviewLines(body)).toEqual([
-      { day: "2026-11-22", minute: 540, rating: "good", peeked: false },
-      { day: "2026-11-23", minute: 490, rating: "again", peeked: true },
-      { day: "2026-11-23", minute: 492, rating: "easy", peeked: false },
+      { day: "2026-11-22", minute: 540, rating: "good", peeked: false, sm2: true },
+      { day: "2026-11-23", minute: 490, rating: "again", peeked: true, sm2: true },
+      { day: "2026-11-23", minute: 492, rating: "easy", peeked: false, sm2: false },
     ]);
   });
 });
@@ -131,8 +131,9 @@ describe("moving an SM-2 card to FSRS", () => {
     const s = schedFromCard(sm2, body, "2026-11-29");
     const f = schedFields(s, "2026-11-29T10:00:00.000Z");
     expect(f).toMatchObject({ state: "review", due: s.due, interval: s.interval, stability: s.stability, difficulty: s.difficulty, reps: 4, lapses: 0, ease: null });
-    // once written, the fields are read as they are (a hand-set due stands)
-    expect(schedFromCard({ ...sm2, ...f, due: "2026-12-24" }, body, "2026-11-29").due).toBe("2026-12-24");
+    // once answered here, the fields are read as they are (a hand-set due stands)
+    const answered = `${body}- 2026-11-29 08-00 · Good · 2d → 5d · recall 90% · due 2026-12-04\n`;
+    expect(schedFromCard({ ...sm2, ...f, due: "2026-12-24" }, answered, "2026-11-29").due).toBe("2026-12-24");
     // an old build answering after: its line counts, its SM-2 fields don't
     const more = `${body}- 2026-11-29 08-00 · Good · 4d → 10d · ease 2.50 · due 2026-12-09\n`;
     expect(schedFromCard({ ...sm2, ...f, interval: 10, reps: 2 }, more, "2026-11-29").reps).toBe(5);
@@ -144,6 +145,21 @@ describe("moving an SM-2 card to FSRS", () => {
     expect(bare).toMatchObject({ state: "review", due: "2026-11-30", interval: 9, stability: 9, reps: 3, lapses: 1 });
     expect(bare.difficulty).toBeGreaterThanOrEqual(1);
     expect(schedFromCard(undefined, "", TODAY)).toEqual(newSched(TODAY));
+  });
+
+  it("a card scheduled by hand, once answered here, keeps the schedule that answer wrote", () => {
+    const hand = { state: "review", due: "2026-11-23", interval: 60, reps: 5, lapses: 0 };
+    const before = schedFromCard(hand, "", TODAY);
+    const res = schedule(before, "good", TODAY);
+    expect(res.card.interval).toBeGreaterThan(60);
+    const body = `${formatReviewLine(res, "2026-11-23 09-00")}\n`;
+    expect(schedFromCard({ ...hand, ...schedFields(res.card, "2026-11-23T09:00:00Z") }, body, TODAY)).toEqual({ ...res.card, reps: 6 });
+  });
+
+  it("a peek SM-2 wrote counts as the answer pressed, as it did then; one written here counts as Again", () => {
+    const old = "- 2026-11-01 09-00 · Good · new → 1d · ease 2.50 · due 2026-11-02\n- 2026-11-03 09-00 · Good · 1d → 3d · ease 2.50 · due 2026-11-06 · peeked\n";
+    expect(replay(parseReviewLines(old))).toMatchObject({ state: "review", lapses: 0 });
+    expect(replay(parseReviewLines(old.replace(/ · ease 2\.50/g, "")))).toMatchObject({ state: "relearning", lapses: 0 });
   });
 
   it("every card of a deck like the real one gets a schedule and keeps its history", () => {

@@ -175,7 +175,7 @@ export function formatInterval(days: number): string {
 }
 
 export const RATING_LABEL: Record<Rating, string> = { again: "Again", hard: "Hard", good: "Good", easy: "Easy" };
-const pct = (r: number) => `${Math.round(r * 100)}%`;
+export const pct = (r: number) => `${Math.round(r * 100)}%`;
 
 /** The line a review adds to the card's body. `stamp`: when.stamp's "YYYY-MM-DD HH-MM", local time. `peeked`: the word
  *  was shown before the answer, on a card that tests it. The lines are the card's history: its schedule is replayed
@@ -192,32 +192,34 @@ export function appendReviewLine(body: string, line: string): string {
   return clean ? `${clean}\n${line}\n` : `${line}\n`;
 }
 
-export type ReviewLine = { day: string; minute: number | null; rating: Rating; peeked: boolean };
+/** `sm2`: written by the SM-2 scheduler before, under whose rules a peek didn't change the answer. */
+export type ReviewLine = { day: string; minute: number | null; rating: Rating; peeked: boolean; sm2: boolean };
 const RATING_OF: Record<string, Rating> = { Again: "again", Hard: "hard", Good: "good", Easy: "easy" };
 
 /** A card's reviews, oldest first, from its body's lines: SM-2's ("· ease 2.50 ·") and this scheduler's alike. */
 export function parseReviewLines(body: string | undefined): ReviewLine[] {
   return [...(body ?? "").matchAll(/^- (\d{4}-\d{2}-\d{2})(?: (\d{2})-(\d{2}))? · (Again|Hard|Good|Easy)\b(.*)$/gm)]
     .filter((m) => validDay(m[1]))
-    .map((m) => ({ day: m[1], minute: m[2] ? Number(m[2]) * 60 + Number(m[3]) : null, rating: RATING_OF[m[4]], peeked: /· peeked\b/.test(m[5]) }));
+    .map((m) => ({ day: m[1], minute: m[2] ? Number(m[2]) * 60 + Number(m[3]) : null, rating: RATING_OF[m[4]], peeked: /· peeked\b/.test(m[5]), sm2: /· ease \d/.test(m[5]) }));
 }
 
 /** The days of a card's reviews, oldest first. */
 export const reviewDays = (body: string | undefined) => parseReviewLines(body).map((l) => l.day);
 
-/** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. */
+/** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. A
+ *  peek on a line SM-2 wrote counts as answered, as it did then: history keeps the rules it was made under. */
 export function replay(lines: readonly ReviewLine[], upTo?: string): Sched | null {
   let s: Sched | null = null;
   for (const l of lines) {
     if (upTo && l.day > upTo) break;
-    s = schedule(s ?? newSched(l.day), l.rating, l.day, l.peeked).card;
+    s = schedule(s ?? newSched(l.day), l.rating, l.day, l.peeked && !l.sm2).card;
   }
   return s;
 }
 
-/** A card's schedule. Written by this scheduler (its `stability`, and a review for each line): as written. Otherwise,
- *  an SM-2 card, or one answered since on an older build: replayed from its lines, so nothing of its history is lost.
- *  With no lines: a new card as made, or one scheduled by hand from its interval. */
+/** A card's schedule. Written by this scheduler (its `stability`, its last line not SM-2's): as written, a due day set
+ *  by hand too. Otherwise, an SM-2 card, or one answered since on an older build: replayed from its lines, so nothing of
+ *  its history is lost. With no lines: a new card as made, or one scheduled by hand from its interval. */
 export function schedFromCard(fields: Record<string, unknown> | undefined, body: string | undefined, today: string): Sched {
   const f = fields ?? {};
   const num = (k: string) => (typeof f[k] === "number" && Number.isFinite(f[k]) ? (f[k] as number) : typeof f[k] === "string" && (f[k] as string).trim() !== "" && Number.isFinite(Number(f[k])) ? Number(f[k]) : null);
@@ -227,8 +229,9 @@ export function schedFromCard(fields: Record<string, unknown> | undefined, body:
   const stability = num("stability"), difficulty = num("difficulty");
   const st = f.state;
   const state: CardState = st === "new" || st === "learning" || st === "review" || st === "relearning" ? st : (num("interval") ?? 0) > 0 ? "review" : "new";
-  if (stability !== null && stability > 0 && difficulty !== null && num("reps") === lines.length && lines.length > 0) {
-    return { state, due, interval: Math.max(0, Math.round(num("interval") ?? 0)), stability, difficulty: clamp(difficulty, 1, 10), reps: lines.length, lapses: Math.max(0, Math.floor(num("lapses") ?? 0)), last: lines[lines.length - 1].day };
+  const last = lines[lines.length - 1];
+  if (stability !== null && stability > 0 && difficulty !== null && state !== "new" && !last?.sm2) {
+    return { state, due, interval: Math.max(0, Math.round(num("interval") ?? 0)), stability, difficulty: clamp(difficulty, 1, 10), reps: Math.max(lines.length, Math.floor(num("reps") ?? 0)), lapses: Math.max(0, Math.floor(num("lapses") ?? 0)), last: last?.day ?? null };
   }
   if (lines.length) return replay(lines)!;
   if (state === "new") return { ...newSched(today), due };
@@ -569,7 +572,7 @@ export function lemmaOf(word: string, language: string): string {
 }
 
 /** A word list as he writes it: one word a line (or several on a line), commonest first. */
-export const parseWordList = (text: string) => [...new Set(text.split(/[\n,]+/).map((l) => l.replace(/^\s*[-*\d.]+\s+/, "").trim()).filter(Boolean))];
+export const parseWordList = (text: string) => [...new Set(text.split(/[\n,]+/).map((l) => l.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+)+/, "").trim()).filter(Boolean))];
 
 export type PlanCard = { id: string; word: string; language: string; ask: Ask; sched: Sched; lines: ReviewLine[] };
 export type PlanWord = { path: string; language: string; word: string };
@@ -641,14 +644,18 @@ export function planLines(plan: Plan): PlanLine[] {
   const out: PlanLine[] = [];
   const name = (c: PlanCard) => plan.names[c.word] ?? c.word.split("/").pop()!;
   const n = plan.reviews.length;
+  // each word once, at its most at risk
+  const byRisk = plan.reviews.filter((c, i, all) => all.findIndex((x) => x.word === c.word) === i);
   out.push(n
     ? { key: "reviews", title: plural(n, "review"), ids: plan.reviews.map((c) => c.id),
-        reason: `Due now, the most at risk first: ${plan.reviews.filter((c, i, all) => all.findIndex((x) => x.word === c.word) === i).slice(0, 3).map((c) => { const r = recallChance(c.sched, plan.today); return c.sched.state === "review" && r !== null ? `${name(c)} ${pct(r)}` : `${name(c)} (being learned)`; }).join(", ")}${n > 3 ? ", …" : ""}` }
+        reason: `Due now, the most at risk first: ${byRisk.slice(0, 3).map((c) => { const r = recallChance(c.sched, plan.today); return c.sched.state === "review" && r !== null ? `${name(c)} ${pct(r)}` : `${name(c)} (being learned)`; }).join(", ")}${byRisk.length > 3 ? ", …" : ""}` }
     : { key: "reviews", title: "No reviews due", ids: [], reason: "Each card comes back when its chance of recall nears 90%." });
   const room = plan.newWords - plan.startedToday;
   if (plan.fresh.length) {
     out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: plan.listed ? "Commonest first, from your list" : "In the order you added them" });
     for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: f.rank ? `${ordinalRank(f.rank)} on your list` : plan.listed ? "Not on your list: after the words that are" : "Next of your words" });
+  } else if (plan.newWords <= 0) {
+    out.push({ key: "new", title: "New words paused", ids: [], reason: "Set to none a day: reviews only" });
   } else if (room <= 0) {
     out.push({ key: "new", title: "New words done for today", ids: [], reason: `${plural(plan.startedToday, "word")} begun today` });
   } else {
@@ -698,74 +705,75 @@ export function weeklyProgress(cards: readonly PlanCard[], words: readonly PlanW
 // (https://github.com/doozan/spanish_data), which folds the word forms of hermitdave/FrequencyWords
 // (https://github.com/hermitdave/FrequencyWords, counts from OpenSubtitles) into lemmas. That data is CC BY-SA 4.0
 // (FrequencyWords' README; spanish_data's README credits the file to it): this list is too, kept as that file has it,
-// the rows it flags as duplicates or unused left out. Its order is the default for new words; his own list, a
-// `word-list` record (Lists/Spanish), takes its place once he edits it.
+// the rows it flags as duplicates or unused left out, and proper nouns, letters, "oh" and "uh", "OK" and two
+// lemmatiser slips (aforar, tranquilar) besides (scripts/languages-frequency.py). Its order is the default for new words;
+// the learner's own list, a `word-list` record (Lists/Spanish), takes its place once edited.
 export const SPANISH_TOP: readonly string[] = `
 de ella que el ser y en él estar uno haber yo por tener se tú ir con qué suyo hacer poder para del decir este
 todo mío pero si querer al sí como ése bien más ver tuyo saber ese aquí éste nosotros creer ya o dar deber mucho
 otro así ahora vez cuando algo dejar hablar bueno pasar nada cómo solo sentir pensar porque esperar usted día
 año padre venir nuestro gracias cosa dos sin sobre alguno señor mirar hombre tiempo también mismo necesitar casa
 llevar tan entonces encontrar volver llamar parecer nuevo mejor primero verdad hasta quién vida nunca tomar
-quedar grande llegar hola chico poner oír noche mí hijo dónde ni salir favor gustar seguir amigo oh siempre
-hecho papá Dios antes desde conocer poco ahí alguien trabajo mujer entre después parte mi acuerdo escuchar
-momento matar donde seguro mundo gente niño hora buscar problema Estado lugar nadie tal ayudar perder ustedes
-persona tipo claro entender menos fuera acabar tratar tres último trabajar morir cada dinero mañana hermano
-quien vivir valer allí hoy luego mano tanto quizá caso nombre entrar forma empezar conseguir pedir intentar
-ninguno traer pequeño buena importar aún cuenta razón preguntar terminar idea único mal suponer muerto durante
-pasado recordar semana cierto contra tarde segundo cambiar familia usar policía comer conmigo sacar mientras
-mantener realmente serio país contar minuto mierda olvidar propio pues e aunque historia amor lado junto hacia
-manera cabeza punto mayor todavía cualquiera casi mes ciudad importante demasiado preocupar ganar cuánto tío
-puerta palabra ojo agua medio dentro abrir jugar llamado loco ocurrir alto aquel fin camino pagar esposo
-permitir recibir pregunta leer significar suceder muerte millón general dormir realidad caer rápido enviar
-acercar equipo cuál ayuda cuerpo jefe presidente mover comprar supuesto bajo gobierno comenzar buenas joven
-viejo tierra número cuatro feliz final regresar grupo guerra cariño además posible echar clase cual arma cinco
-pronto convertir difícil cara sino genial tocar largo juego escribir meter igual incluso doctor corazón detener
-adiós siquiera ello decidir suerte ayer libro correr según funcionar vivo luz justo miedo modo relación cambio
-público derecho presentar cerca suficiente prueba próximo fuerte existir sentido orden perro humano vuelta listo
-mostrar subir coche servir ox sentar salvar blanco fuerza sistema explicar bastante levantar adelante mil
-considerar paso asegurar aceptar quitar plan calle pueblo cuidado negro allá partido diferente ante fiesta amar
-coger disparar disculpar pie beber frente escuela sangre oportunidad muchacho real situación política ley vender
-teléfono malo extraño perdonar arriba aparecer servicio novio tampoco especial casar puesto cuándo duro nacional
-recuerdo lograr robar seguridad dólar prometer enseñar obra descubrir andar fácil película cuanto lista tras
-ambos español sonar referir vino centro asunto encantar embargo imaginar información habitación aprender falta
-cielo seis realizar negocio sueño atrás social capitán comida bebé libre voz foto abajo par paz confiar culpa
-cerrar ofrecer noticia bajar desear callar música diablo resto siguiente cuidar médico carta preparar don
-correcto programa sitio campo elegir exactamente unido desaparecer hermoso mentir romper invitar bonito peor
-obtener molestar lejos necesario cama utilizar varios abuelo parar viaje demonio perfecto raro tirar despertar
-resultar oficial probablemente oficina continuar responder acción línea agente personal papel OK aire arreglar
-puta principio simplemente empresa diez director través producir ejemplo amo rey cuarto idiota verdadero España
-pesar probar bastar decisión demás control hospital marido fuego tema respuesta nivel evitar estudio secreto
-mensaje resultado error futuro lleno maldito compañero soler reconocer pobre atención zona vista escapar cumplir
-edad comprender mandar abogado Madrid dirección partir temer alegrar estúpido fondo llorar señorito lindo
-compañía tranquilar actuar proceso investigación tonto café duda preferir conducir estado mía ropa valor
-profesor reunión boca cámara conocido espacio encima imagen abierto cargo caballero cantar posibilidad detrás
-proteger universidad sufrir golpear abandonar consejo asesino cuyo vuestro caminar daño sociedad base proyecto
-anoche mesa paciente tercero crear dirigir capaz movimiento increíble divertido principal maestro recoger
-carrera caballo siglo perdón pena antiguo ocupar asesinar banco político mayoría miembro condición efecto
-económico volar brazo ministro libertad asesinato reunir crecer alcanzar devolver interés joder animal destruir
-José sol entregar color caja cliente distinto víctima deseo arte rojo acompañar causa cita trato demostrar
-aforar jamás recuperar merecer hotel estrella sexo normal bailar incluir dolor mitad s gusto canción alrededor
-militar baño querido objetivo reír respecto salud completo sal mente suelo cortar posición medida especie siete
-diferencia formar precio maravilloso pelo York luchar opinión estudiar resolver mercado Iglesia elección
-interior silencio necesidad odio experiencia actividad guardar droga controlar accidente club ejército mar
-ataque imposible contacto privado alma común soldado llave energía barco observar juez atacar preparado río
+quedar grande llegar hola chico poner oír noche mí hijo dónde ni salir favor gustar seguir amigo siempre hecho
+papá antes desde conocer poco ahí alguien trabajo mujer entre después parte mi acuerdo escuchar momento matar
+donde seguro mundo gente niño hora buscar problema lugar nadie tal ayudar perder ustedes persona tipo claro
+entender menos fuera acabar tratar tres último trabajar morir cada dinero mañana hermano quien vivir valer allí
+hoy luego mano tanto quizá caso nombre entrar forma empezar conseguir pedir intentar ninguno traer pequeño buena
+importar aún cuenta razón preguntar terminar idea único mal suponer muerto durante pasado recordar semana cierto
+contra tarde segundo cambiar familia usar policía comer conmigo sacar mientras mantener realmente serio país
+contar minuto mierda olvidar propio pues e aunque historia amor lado junto hacia manera cabeza punto mayor
+todavía cualquiera casi mes ciudad importante demasiado preocupar ganar cuánto tío puerta palabra ojo agua medio
+dentro abrir jugar llamado loco ocurrir alto aquel fin camino pagar esposo permitir recibir pregunta leer
+significar suceder muerte millón general dormir realidad caer rápido enviar acercar equipo cuál ayuda cuerpo
+jefe presidente mover comprar supuesto bajo gobierno comenzar buenas joven viejo tierra número cuatro feliz
+final regresar grupo guerra cariño además posible echar clase cual arma cinco pronto convertir difícil cara sino
+genial tocar largo juego escribir meter igual incluso doctor corazón detener adiós siquiera ello decidir suerte
+ayer libro correr según funcionar vivo luz justo miedo modo relación cambio público derecho presentar cerca
+suficiente prueba próximo fuerte existir sentido orden perro humano vuelta listo mostrar subir coche servir
+sentar salvar blanco fuerza sistema explicar bastante levantar adelante mil considerar paso asegurar aceptar
+quitar plan calle pueblo cuidado negro allá partido diferente ante fiesta amar coger disparar disculpar pie
+beber frente escuela sangre oportunidad muchacho real situación política ley vender teléfono malo extraño
+perdonar arriba aparecer servicio novio tampoco especial casar puesto cuándo duro nacional recuerdo lograr robar
+seguridad dólar prometer enseñar obra descubrir andar fácil película cuanto lista tras ambos español sonar
+referir vino centro asunto encantar embargo imaginar información habitación aprender falta cielo seis realizar
+negocio sueño atrás social capitán comida bebé libre voz foto abajo par paz confiar culpa cerrar ofrecer noticia
+bajar desear callar música diablo resto siguiente cuidar médico carta preparar don correcto programa sitio campo
+elegir exactamente unido desaparecer hermoso mentir romper invitar bonito peor obtener molestar lejos necesario
+cama utilizar varios abuelo parar viaje demonio perfecto raro tirar despertar resultar oficial probablemente
+oficina continuar responder acción línea agente personal papel aire arreglar puta principio simplemente empresa
+diez director través producir ejemplo amo rey cuarto idiota verdadero pesar probar bastar decisión demás control
+hospital marido fuego tema respuesta nivel evitar estudio secreto mensaje resultado error futuro lleno maldito
+compañero soler reconocer pobre atención zona vista escapar cumplir edad comprender mandar abogado dirección
+partir temer alegrar estúpido fondo llorar señorito lindo compañía actuar proceso investigación tonto café duda
+preferir conducir estado mía ropa valor profesor reunión boca cámara conocido espacio encima imagen abierto
+cargo caballero cantar posibilidad detrás proteger universidad sufrir golpear abandonar consejo asesino cuyo
+vuestro caminar daño sociedad base proyecto anoche mesa paciente tercero crear dirigir capaz movimiento
+increíble divertido principal maestro recoger carrera caballo siglo perdón pena antiguo ocupar asesinar banco
+político mayoría miembro condición efecto económico volar brazo ministro libertad asesinato reunir crecer
+alcanzar devolver interés joder animal destruir sol entregar color caja cliente distinto víctima deseo arte rojo
+acompañar causa cita trato demostrar jamás recuperar merecer hotel estrella sexo normal bailar incluir dolor
+mitad gusto canción alrededor militar baño querido objetivo reír respecto salud completo sal mente suelo cortar
+posición medida especie siete diferencia formar precio maravilloso pelo luchar opinión estudiar resolver mercado
+elección interior silencio necesidad odio experiencia actividad guardar droga controlar accidente club ejército
+mar ataque imposible contacto privado alma común soldado llave energía barco observar juez atacar preparado río
 tienda señalar negar avión dulce marchar operación encuentro fuente informe izquierda pierna sala apenas nacer
 ocho averiguar esconder señal anterior costar muestra nota derecha escena soltar interesante vosotros menor
 metro entrada regalo edificio enfermedad traje gritar totalmente contestar peligroso salvo jurar agradecer
-disculpa simple uh debido unir disfrutar internacional total equivocado casado cena guardia desarrollo apostar
+disculpa simple debido unir disfrutar internacional total equivocado casado cena guardia desarrollo apostar
 presente odiar cuestión pelear acordar dato motivo enfrentar crimen flor boda representar unidad montón éxito
-haz peligro golpe corto construir mencionar revisar Carlos atrapar producto manejar carne placer ventana
-interesar despedir alejar natural oro David cometer huir lamento informar acto cárcel hallar radio enemigo
-profesional local hambre departamento piso finalmente espalda vestido completamente terrible norte cerrado
-aspecto familiar visita aun adónde contrario enterar broma sorpresa juicio defensa depender m regla comunidad
-intento cantidad compartir entendido besar pertenecer repetir engañar nave riesgo justicia central cubrir salida
-americano tren serie sector permanecer viajar apartar preocupado asustar desarrollar uso calmar cabo horrible
-corte prestar dedo discutir esperanza peso opción época delante alemán rato frío testigo pegar admitir ocasión
-área detective triste matrimonio superior árbol destino objeto sentado defender sur cansado azul oscuro superar
-apoyar cine doler oler gracioso bromear limpiar marcha misión cocina isla enfermo encargar responsable declarar
-sentimiento colocar visitar indicar físico prensa actor amable actual francés organización causar afirmar
-celebrar televisión prisa autoridad nervioso caliente lucha entero culo modelo mentira divertir comprobar cenar
-bolsa honor científico falso luna pareja dispuesto directo cerebro especialmente limpio pared
+haz peligro golpe corto construir mencionar revisar atrapar producto manejar carne placer ventana interesar
+despedir alejar natural oro cometer huir lamento informar acto cárcel hallar radio enemigo profesional local
+hambre departamento piso finalmente espalda vestido completamente terrible norte cerrado aspecto familiar visita
+aun adónde contrario enterar broma sorpresa juicio defensa depender regla comunidad intento cantidad compartir
+entendido besar pertenecer repetir engañar nave riesgo justicia central cubrir salida americano tren serie
+sector permanecer viajar apartar preocupado asustar desarrollar uso calmar cabo horrible corte prestar dedo
+discutir esperanza peso opción época delante alemán rato frío testigo pegar admitir ocasión área detective
+triste matrimonio superior árbol destino objeto sentado defender sur cansado azul oscuro superar apoyar cine
+doler oler gracioso bromear limpiar marcha misión cocina isla enfermo encargar responsable declarar sentimiento
+colocar visitar indicar físico prensa actor amable actual francés organización causar afirmar celebrar
+televisión prisa autoridad nervioso caliente lucha entero culo modelo mentira divertir comprobar cenar bolsa
+honor científico falso luna pareja dispuesto directo cerebro especialmente limpio pared carajo europeo iniciar
+diario inteligente pista descansar grave retirar arruinar banda héroe reina bar memoria artículo acá
 `.trim().split(/\s+/);
 
 // ── end pure ──
@@ -860,8 +868,7 @@ const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /
 
 const today = () => when.stamp(Date.now()).slice(0, 10);
 const storage = (p: string) => (p.startsWith("/api/storage/") ? p : `/api/storage/${p.replace(/^\/+/, "")}`);
-const percent = (r: number | null) => (r === null ? "" : `${Math.round(r * 100)}%`);
-const BAND_LABEL: Record<Band, string> = { new: "new", shaky: "shaky", solid: "solid", known: "known" };
+const pctOf = (r: number | null) => (r === null ? "" : pct(r));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The word large, with its transliteration: Devanagari and IAST together for Sanskrit. */
@@ -1061,7 +1068,7 @@ export default function Languages() {
   /** His list for a language, commonest first: his own record once he has one, else the one that ships (Spanish). */
   const listRec = lists.find((r) => r.path.normalize("NFC") === `${LISTS}${langName(todayLang)}`) ?? null;
   const list = useMemo(() => (listRec ? parseWordList(listRec.body ?? "") : todayLang === "spanish" ? [...SPANISH_TOP] : []), [listRec, todayLang]);
-  const todayEdits: PlanEdits = edits && edits.day === day ? edits : { day, skip: [], dropped: [] };
+  const todayEdits: PlanEdits = useMemo(() => (edits && edits.day === day ? edits : { day, skip: [], dropped: [] }), [edits, day]);
   const plan = useMemo(() => planToday(planCards, planWords, { language: todayLang, today: day, newWords, list, skip: todayEdits.skip }), [planCards, planWords, todayLang, day, newWords, list, todayEdits.skip]);
   const lines = useMemo(() => planLines(plan), [plan]);
   const dropped = new Set(todayEdits.dropped.filter((k) => k.startsWith(`${todayLang}:`)).map((k) => k.slice(todayLang.length + 1)));
@@ -1328,10 +1335,10 @@ export default function Languages() {
     const cardMeta = (c: CardRec) => {
       if (c.sched.state === "new") return "not begun";
       const r = recallChance(c.sched, day);
-      return [BAND_LABEL[cardBand(c.sched)], r !== null ? `recall ${percent(r)}` : "", c.sched.interval ? `every ${formatInterval(c.sched.interval)}` : c.sched.state, c.sched.lapses ? plural(c.sched.lapses, "lapse") : ""].filter(Boolean).join(" · ");
+      return [cardBand(c.sched), r !== null ? `recall ${pctOf(r)}` : "", c.sched.interval ? `every ${formatInterval(c.sched.interval)}` : c.sched.state, c.sched.lapses ? plural(c.sched.lapses, "lapse") : ""].filter(Boolean).join(" · ");
     };
     return (
-      <Page title={sk ? sanskritPair(w.word, w.translit).deva : w.word} kicker={`${langName(w.language)}${st ? ` · ${BAND_LABEL[st.band]}` : ""}`} back={{ label: "Words", onPress: closeWord }} onRefresh={load}
+      <Page title={sk ? sanskritPair(w.word, w.translit).deva : w.word} kicker={`${langName(w.language)}${st ? ` · ${st.band}` : ""}`} back={{ label: "Words", onPress: closeWord }} onRefresh={load}
         aside={wordQueue.length ? <Button kind="primary" small onClick={() => startReview(wordQueue)}>Review</Button> : undefined}>
         <style>{CSS}</style>
         <p className="lang-translit lang-specimen">{sk ? sanskritPair(w.word, w.translit).iast : w.translit}</p>
@@ -1348,10 +1355,10 @@ export default function Languages() {
             catch (e) { toast(`The picture wasn't attached: ${errText(e)}`, { error: true }); }
             finally { URL.revokeObjectURL(m.url); }
           })}>{w.picture ? "Change picture" : "Add a picture"}</Button>
-          {!w.sound && <VoiceRecord small max_s={20} label="Record how it sounds" onRecorded={async (r) => {
+          <VoiceRecord small kind={w.sound ? "quiet" : undefined} max_s={20} label={w.sound ? "Replace its sound" : "Record how it sounds"} onRecorded={async (r) => {
             try { await attachTo(openWord, "sound", r); await load(); toast("Sound saved."); }
             catch (e) { toast(`The sound wasn't saved: ${errText(e)}`, { error: true }); }
-          }}>Record its sound</VoiceRecord>}
+          }}>{w.sound ? "Replace its sound" : "Record its sound"}</VoiceRecord>
         </div>
         {w.from && <div className="lang-block lang-gap"><p className="lang-kicker">Where I met it</p><From w={w} path={openWord.rec.path} /></div>}
         <Fields
@@ -1455,7 +1462,7 @@ export default function Languages() {
             {slips.length > 0 && (
               <List label="Slipping" rows={slips.slice(0, 8).map(({ w, s }) => ({
                 key: w.rec.id, glyph: langGlyph(w.data.language), title: <span lang={htmlLang(w.data.language)}>{langKey(w.data.language) === "sanskrit" ? sanskritPair(w.data.word, w.data.translit).deva : w.data.word}</span>,
-                meta: s!.slipping.join(", "), aside: BAND_LABEL[s!.band], onPress: () => setOpenWordId(w.rec.id),
+                meta: s!.slipping.join(", "), aside: s!.band, onPress: () => setOpenWordId(w.rec.id),
               }))} />
             )}
             <Days times={reviewTimes} label="Reviews, the last four weeks" />
@@ -1474,7 +1481,7 @@ export default function Languages() {
                 key: w.rec.id, glyph: langGlyph(w.data.language),
                 title: sk ? <><span lang="sa-Deva">{sk.deva}</span> · {sk.iast}</> : <span lang={htmlLang(w.data.language)}>{w.data.word}</span>,
                 meta: [w.data.gloss, s.slipping.length ? `slipping: ${s.slipping.join(", ")}` : "", n ? `${n} due` : ""].filter(Boolean).join(" · "),
-                aside: <span className={`lang-band lang-band-${s.band}`}>{BAND_LABEL[s.band]}{s.recall !== null && s.band !== "known" ? ` ${percent(s.recall)}` : ""}</span>,
+                aside: <span className={`lang-band lang-band-${s.band}`}>{s.band}{s.recall !== null && s.band !== "known" ? ` ${pctOf(s.recall)}` : ""}</span>,
                 onPress: () => setOpenWordId(w.rec.id),
               };
             })} />
