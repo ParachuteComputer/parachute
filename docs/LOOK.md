@@ -17,8 +17,9 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
   Applets) is its mark and its name on the desk's colour; the place you are in is a paper tab the colour of the page,
   joined to it. One tap goes to any place. (Until 11-29 every place was a boxed tab: a row of boxes. One tab reads
   calmer, and says the same thing. The Daylight keeps every place outlined, the one you are in black.) On a Mac the
-  places stand down the left edge on the page's own paper, not a desk: the hour's sky runs on under them, and the place
-  you are in is a quiet wash (`--tint`), every place the same shape so nothing moves as it changes (11-29: the grey
+  places stand down the left edge on the page's own paper, not a desk: the window's head is one sky across them and the
+  page (an applet's bar is its top colour at every scroll), fading to the paper under them by the time a page's own sky
+  does, and the place you are in is a quiet wash (`--tint`), every place the same shape so nothing moves as it changes (11-29: the grey
   sidebar read as a slab beside the page). The Daylight draws a 2 px rule at its edge, the place you are in black.
 - **Marks are one drawn set.** The characters Parachute's own applets name as their marks (▦ Vault, ✎ Journal, ◉ Capture,
   ⌁ Connect, ⛭ Settings, ⁂ Applets, ⌂ Home, ¶ Notes, ✉ Mail, ◎ Rooms, ☺ People, ❧ Library) are drawn as line icons of
