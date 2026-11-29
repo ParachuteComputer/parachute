@@ -173,6 +173,37 @@ test("an AI and this device both change the vault: two runs, and putting back th
   await shot(page, "b-02-one-writer-put-back");
 });
 
+// Two writers that read alike are still two: the person's hub token over REST and over MCP both read "You, in another
+// app" (the hub stamps the channel, not which key), so the screen must keep their runs apart by writer, not by name.
+test("two writers with the same name are two runs: putting back one leaves the other's change", async ({ page }) => {
+  test.setTimeout(240_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  const door = await fetch(`${hub.origin}/vault/${VAULT}/api/records?limit=1`, { headers: { authorization: `Bearer ${hub.token}` } });
+  test.skip(door.status === 404, "a hub before the record door (core 0.8): Vault's e2e runs on 0.9");
+  const cup = await api(hub, "POST", "records", { path: `Shelf ${stamp}/Cup`, body: "# Cup\n\nBlue.", fields: {}, types: [`dish${stamp}`] }) as Rec;
+  const jug = await api(hub, "POST", "records", { path: `Shelf ${stamp}/Jug`, body: "# Jug\n\nWhite.", fields: {}, types: [`dish${stamp}`] }) as Rec;
+  await signIn(page);
+  // over REST, then over MCP: one after the other, the same words for both
+  await api(hub, "PATCH", `records/${cup.id}`, { body: "# Cup\n\nBlue, chipped.", force: true });
+  await mcp(hub.token, "update-record", { id: jug.id, body: "# Jug\n\nWhite, cracked.", force: true });
+
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
+  const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
+  await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
+  const alike = vault.getByRole("region", { name: "You, in another app, Today" });
+  const overMcp = alike.filter({ has: vault.getByRole("button", { name: /Changed Jug/ }) });
+  await expect(overMcp).toBeVisible();
+  // the jug's run is the MCP writer's alone: the cup's change over REST is another run, with its own Put back
+  await expect(overMcp.getByRole("button", { name: /Cup/ })).toHaveCount(0);
+  await expect(alike.filter({ has: vault.getByRole("button", { name: /Changed Cup/ }) })).toBeVisible();
+  const header = overMcp.locator("xpath=ancestor::div[contains(@class,'chg')][1]/preceding-sibling::div[contains(@class,'run')][1]");
+  await header.getByRole("button", { name: /^Put it back/ }).click();
+  await expect(vault.getByText("Jug is back as it was.")).toBeVisible({ timeout: 20_000 });
+  expect((await api(hub, "GET", `records/${jug.id}`) as Rec).body).toBe("# Jug\n\nWhite.");
+  expect((await api(hub, "GET", `records/${cup.id}`) as Rec).body).toBe("# Cup\n\nBlue, chipped.");
+});
+
 /** An app connected over OAuth as the person connects Claude: registered under `name`, approved by the person on the
  *  hub's consent page (their hub sign-in, from the browser), its token for writing the vault. */
 async function connectApp(page: import("@playwright/test").Page, name: string): Promise<string> {

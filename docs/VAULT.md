@@ -80,16 +80,25 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
 - **Names.** One rule wherever a writer shows (Changes, a record's History, its made and changed by, Home's line;
   changes.ts `writer`). This device's Parachute is "You, here". An app connected over OAuth writes as a key of its own
   (`key:<client id>`), and the vault lists its writers (`GET /api/writers`, read once a minute at most per vault: each
-  stamp with the name the person approved on the consent page and its kind), so it reads "Claude"; a second app of the
-  same name, "Claude (2)". Parachute's own app on another of your devices (the app's own registered name, "Parachute
-  in Chrome on Android", or no name but its client id, of kind `person` or written for you; words only, never trusted)
-  is "You, on your phone" or "You, in Parachute on Mac". A key minted with a name, `key:claude`, is `claude` (a box
-  says `person` of every key a person holds, so kind alone never makes a writer a device). The making of a record an
-  import made is "The Notion import" (its receipt lists the record, and was written by the same writer; one read of the
-  receipts per screen). In a vault shared with someone, their writes read as their name ("Bo"), and their AI's as
+  stamp with the name the person approved on the consent page and its kind), so it reads "Claude". Two apps of the
+  same name on one screen are numbered by which changed something there first: "Claude", "Claude (2)". A name is the
+  app's own choice (its `client_name`), so one that could read as the app's own words ("You…", "Your hub…", "Someone
+  else…", "The … import", "An app…", "Not recorded") shows quoted: An app calling itself "You, here". Only the vault's
+  word makes a writer you: kind `person` (on Parachute Cloud, stamped only for Parachute's own web app; on a box, a key
+  the person holds), named by an app or by no more than its client id, for you or for no one stamped. Its device comes
+  from the app's own name when it has one ("Parachute in Chrome on Android" is "You, on your phone", an Android tablet
+  too; "Parachute in Safari on a Mac" is "You, in Parachute on Mac"); else "You, in another app of yours". A name
+  alone never makes a writer you. A key minted with a name, `key:claude`, is `claude`, though a box says `person` of
+  it too. The making of a record an import made is "The Notion import" (its receipt lists the record and was written
+  by the same writer; one read of at most 20 receipts with their fields, a minute); an import another writer wrote
+  says whose: "The Notion import, by Claude". A record opens at once with the stamp's words while the writers are read,
+  then draws again with their names. What was kept of a vault's writers goes with its sign-in (sign-out, the vault
+  removed, another account). In a vault shared with someone, their writes read as their name ("Bo"), and their AI's as
   "Bo's Claude": the hub names a vault's people by the stamp their writes carry (`/account/vaults/<v>/names`;
   [design/SHARING.md](design/SHARING.md)). A released core lists no writers (404): there an OAuth app is "An app
-  (0f8a6c2e)", and Cloud's writes "You, in another app", as before.
+  (0f8a6c2e)", and Cloud's writes "You, in another app", as before. What Cloud says rests on core
+  [#185](https://github.com/ParachuteComputer/parachute-core/pull/185) (the writers list, a key per OAuth app) and a
+  Cloud PR to come (kind `person` for its own web app only).
 - **What it reads:** the 20 records changed most lately, each with its versions, and the 12 deleted most lately,
   six reads at a time; **Older changes** reads the next of each (one read costs at most 34 of a frame's 60 reads in ten
   seconds, charged before the first read, and two more once a minute for the writers and the receipts). A change's two sides as it shows them (`vaults.compare`), the first ten behind
@@ -99,7 +108,7 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   back, and a vault it couldn't read makes its count "4+".
 - **What it shows of the app's own records.** An applet's code, settings, approvals or saved views changed by another
   writer (an AI with a write key) show, marked the app's own, and aren't put back here. This device's Parachute keeping
-  them isn't shown; another device's Parachute keeping them is (it signs in as another app, "You, on your phone"). Home's count leaves
+  them isn't shown; another device's Parachute keeping them is (it signs in as another app: "You, on your phone" where the vault says it is yours). Home's count leaves
   out the app's own keeping, on any device; an applet's code an AI changed counts.
 - **What putting back can't do.** It never overwrites a write made after the list was read: the record's `updatedAt`
   must still be what the list saw, else it says "It changed again since you looked" and reads the list again. Putting a
@@ -205,7 +214,8 @@ reads their notes. They go when Parachute's own applets load from a trusted sour
 8. **An app's name beside its key.** Closed (T-476), on a core with the writers list: every OAuth-connected app's token
    gets a key of its own (`key:<client id>`, on Cloud too, where writes used to say `mcp` or `api`), and the vault
    serves `GET /api/writers` (read scope; a tag-scoped reader gets none): each stamp with the name the person approved
-   on the consent page and its kind. Changes and History read "Claude", "You, on your phone". Left: a released core
+   on the consent page and its kind. Changes and History read "Claude", "You, on your phone" (core
+   [#185](https://github.com/ParachuteComputer/parachute-core/pull/185); Cloud's part in a PR to come). Left: a released core
    (0.8.0, 0.9.0-pre.2) answers 404, and there an OAuth app still reads "An app (0f8a6c2e)" and a write by no named key
    (`api`, `mcp`) "You, in another app", "Someone else on your hub" or "An app without a name", since that stamp
    doesn't say which key it was.
