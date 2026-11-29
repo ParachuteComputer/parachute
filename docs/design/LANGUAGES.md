@@ -20,7 +20,7 @@ another voice if one sounds better.
 Cards no longer show only a picture idea. With no picture, picture → word shows the word itself; where the word is the
 test, it is one tap away (Peek), and the review notes the peek ([before and after](languages/)). A pronunciation trial
 plays your 20 Spanish words and 4 sentences in every local voice; it found the speech service's fast voice reads
-Spanish with English sounds today. The rest is five pull requests.
+Spanish with English sounds today. The rest is four more pull requests.
 
 ## More
 
@@ -69,7 +69,7 @@ Wyner's five principles (*Chapter 2 – Upload*) hold up, and the research below
   - Training on many different voices is what carries over to new speakers (Lively, Logan & Pisoni 1993,
     https://pmc.ncbi.nlm.nih.gov/articles/PMC3509365).
   - Fluent Forever tests minimal pairs (https://blog.fluent-forever.com/?p=58362).
-  - Speechling: listen to a native speaker, record yourself, and a coach corrects you (https://speechling.com/).
+  - Speechling: listen to a voice actor, record yourself, and a coach corrects you (https://speechling.com/).
   - Pimsleur asks you to answer aloud before it gives the answer, at growing intervals
     (https://www.pimsleur.com/the-pimsleur-method).
 - **Pictures help, modestly.** Pictures beat translations once learners' overconfidence is controlled for, but another
@@ -162,11 +162,9 @@ each voice was given: Spain *koɾaθon* against Latin American *koɾason*.
 1. Jobs by kind: an applet leaves a `job` record and a worker takes `word-picture` and `word-sound` jobs, as Library's
    summarise-book needs.
 2. A worker may attach a file to a record it was given and set `picture` or `sound` on it.
-3. uni-voice: a voice and language per request (Kokoro `ef_dora`, `em_alex`, `em_santa` with `es` or `es-419`). Today
-   it reads Spanish with English sounds.
-4. Speech-to-text for an applet's recording, with the language set (the hub's transcribe, in Spanish), returning
-   the words heard.
-5. `vault.file` on a sound up to 1 MB. Today's 512 KB is fine for words but tight for sentences.
+3. uni-voice: a voice and language per request (Kokoro `ef_dora`, `em_alex`, `em_santa`; `es` or `es-419`).
+4. Speech-to-text in a set language for an applet's recording, returning the words heard (slice 2's "Whisper heard").
+5. `vault.file` on a sound up to 1 MB (512 KB today is tight for sentences; slice 5).
 
 ### Build plan: one pull request each
 
