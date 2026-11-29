@@ -219,7 +219,7 @@ test("a place has the hour's sky at its head, fading into the paper", async ({ p
   expect(await inner.evaluate(() => getComputedStyle(document.body).backgroundImage)).toContain("linear-gradient");
 });
 
-test("the bar's places are tabs: the one you are in is the page's colour, joined to it; on a Mac they stand down the left edge, and an applet takes the rest", async ({ page }) => {
+test("the bar's places are tabs: the one you are in is the page's colour, joined to it; on a Mac they stand down the left edge on the page's own paper, and an applet takes the rest", async ({ page }) => {
   await openLeaves(page);
   const bar = page.getByRole("navigation", { name: "Bar" });
   // the list of applets: its tab is the one you are in
@@ -238,6 +238,15 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
   expect(side.x).toBeLessThan(2);
   expect(side.height).toBeGreaterThan(600);
   expect(side.width).toBeLessThan(200);
+  // on the page's own paper, not a slab of its own (Aaron 11-29: "the grey side bar on the desktop doesn't look great"):
+  // its ground is the page's, with the page's sky at its head; the place you are in a quiet wash, not a tab of the page
+  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(bg);
+  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("linear-gradient");
+  await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(bg);
+  // and every place one shape, the one you are in too: nothing moves as it changes
+  const boxes = await bar.locator(".home-bar-place").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width, r.height]; }));
+  expect(boxes.length).toBeGreaterThan(1);
+  for (const b of boxes) expect(b).toEqual(boxes[0]);
   // and the list of applets fills the page beside it (an iframe left at width auto is 300px wide)
   const list = (await page.locator("iframe.app-frame").boundingBox())!;
   expect(Math.abs(list.x - (side.x + side.width))).toBeLessThan(2);
