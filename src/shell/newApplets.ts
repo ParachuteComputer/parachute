@@ -119,7 +119,8 @@ export const notNow = (vault: string, noteId: string) => answerNew(vault, noteId
 /** Who made it, in a line: "Claude made this", or "Your AI made this". */
 export const madeLine = (p: Pick<NewPlace, "who">) => `${p.who ?? "Your AI"} made this`;
 
-function subscribe(f: () => void): () => void {
+/** Told when the New places may have changed: the settings, a vault's applets, or a vault's writers read. */
+export function subscribeNewPlaces(f: () => void): () => void {
   listeners.add(f);
   const offs = [subscribeSettings(f), subscribeApplets(f)];
   return () => { listeners.delete(f); offs.forEach((o) => o()); };
@@ -127,7 +128,7 @@ function subscribe(f: () => void): () => void {
 let shown: { key: string; places: NewPlace[] } = { key: "", places: [] };
 /** The New places, read again when the settings, the applets or a vault's writers change. */
 export function useNewPlaces(): NewPlace[] {
-  return useSyncExternalStore(subscribe, () => {
+  return useSyncExternalStore(subscribeNewPlaces, () => {
     const places = newPlaces();
     const key = `${rev}|${places.map((p) => `${p.vault} ${p.noteId} ${p.who ?? ""}`).join("|")}`;
     if (key !== shown.key) shown = { key, places };

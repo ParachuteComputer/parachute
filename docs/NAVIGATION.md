@@ -98,7 +98,8 @@ the bundle shows the same bar. A bundle someone else offers keeps their bar unti
 **A new applet shows up by itself** (T-476 sims: an applet the AI had just made hid under Vault › Applets; one person
 took 11 taps). An applet your own AI made is on the bar by itself, after the pins, its name marked **New**, in every
 bundle (Parachute Simplified too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
-and **Pin** or **Not now** in the applet's own top bar. Opening it answers nothing, and there is no time limit. Either
+and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
+**New**, with **Pin** and **Not now**. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
 answer is written to the settings note (`notNew`, below), so every device agrees; it stays in Vault › Applets and the
 list. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
 that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers

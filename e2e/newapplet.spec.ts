@@ -11,6 +11,16 @@ test.use({ storageState: "e2e/.signed-in.json" });
 type Row = { id: string; path: string; metadata?: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
+/** A key for an AI, as Sharing's Give an AI a key makes one (the hub's /account/keys, kind "agent"), so a hub that lists
+ *  its writers names it an agent; a key `keys new` makes on the operator's command line is the person's own (kind
+ *  person), which is no AI's. A hub without that route: `keys new`, and the rule alone decides. */
+async function aiKey(name: string): Promise<string> {
+  const hub = hubState();
+  const admin = cli(hub, ["auth", "mint-token", "--scope", `vault:${VAULT}:admin`, "--json"]).token as string;
+  const r = await fetch(`${hub.origin}/account/keys`, { method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify({ name, vault: VAULT, can: "write", kind: "agent" }) });
+  if (r.ok) { const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key; if (typeof t === "string") return t; throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`); }
+  return cli(hub, ["keys", "new", name, "--vault", VAULT, "--can", "write", "--json"]).token as string;
+}
 const applet = (name: string, id: string) => ({ path: `Applets/${name}`, extension: "html", tags: ["applet"], content: `<h1>${name}</h1>`,
   metadata: { applet: { contract: 2, id, name, glyph: "≈" } } });
 
@@ -23,13 +33,18 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
   // the person's settings say Parachute Simplified, as a person new to Parachute Cloud gets
   made.push((await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings", metadata: { parachute: { bundle: "simple" } } }) as Row).id);
   // the AI's own key, as a person connects one: its writes are stamped key:<its name>
-  const ai = { origin: hub.origin, token: cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string };
+  const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
   try {
     const tide = await api(ai, "POST", "notes", applet(`Tide table ${stamp}`, `tide-${stamp}`)) as Row;
     const knots = await api(ai, "POST", "notes", applet(`Knots ${stamp}`, `knots-${stamp}`)) as Row;
     // one the person wrote themselves, with their own token: never New
     const own = await api(hub, "POST", "notes", applet(`Own list ${stamp}`, `own-${stamp}`)) as Row;
     made.push(tide.id, knots.id, own.id);
+    // a hub that lists its writers (core after 0.9.0-pre.2) says a key made on its command line is a person's (the
+    // person's own Parachute elsewhere, as far as the app can tell): never New there
+    const lists = (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
+    const person = { origin: hub.origin, token: cli(hub, ["keys", "new", `phone-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string };
+    if (lists) made.push((await api(person, "POST", "notes", applet(`From my phone ${stamp}`, `phone-${stamp}`)) as Row).id);
 
     await page.goto("/");
     // Parachute Simplified: Vault is the home, and the AI's applets are on the bar beside it, each marked New
@@ -37,9 +52,10 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     const tideLink = bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) });
     await expect(tideLink).toBeVisible();
     await expect(tideLink).toContainText("New");
-    await expect(tideLink).toHaveAccessibleName(new RegExp(`^Tide table ${stamp} ?, new: Your AI made this$`));
+    await expect(tideLink).toHaveAccessibleName(new RegExp(`^Tide table ${stamp} ?, new: (Your AI|claude-${stamp}) made this$`));
     await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toContainText("New");
     await expect(bar(page).getByRole("link", { name: new RegExp(`Own list ${stamp}`) })).toHaveCount(0);
+    if (lists) await expect(bar(page).getByRole("link", { name: new RegExp(`From my phone ${stamp}`) })).toHaveCount(0);
 
     // opened, and back again: still New (opening it answers nothing)
     await tideLink.click();
@@ -51,7 +67,7 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     // Not now, from a long-press: off the bar, and the settings note keeps the answer for every device
     await bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) }).click({ button: "right" });
     const sheet = page.getByRole("dialog", { name: `Tide table ${stamp}` });
-    await expect(sheet).toContainText("Your AI made this");
+    await expect(sheet).toContainText(new RegExp(`(Your AI|claude-${stamp}) made this`));
     await sheet.getByRole("button", { name: "Not now" }).click();
     await expect(bar(page).getByRole("link", { name: new RegExp(`Tide table ${stamp}`) })).toHaveCount(0);
     await expect.poll(async () => ((await tagged("parachute-settings"))[0]?.metadata?.parachute?.notNew ?? []).map((p: { applet: string }) => p.applet)).toEqual([tide.id]);
@@ -67,6 +83,31 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     const knotsLink = bar(page).getByRole("link", { name: `Knots ${stamp}` });
     await expect(knotsLink).toBeVisible({ timeout: 20_000 });
     await expect(knotsLink).not.toContainText("New");
+  } finally {
+    for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
+    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  }
+});
+
+test("in a bundle with the list, it is first there too, under New, with Not now", async ({ page }) => {
+  test.setTimeout(90_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  // no settings note: Everything, which opens on the list
+  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
+  const made: string[] = [];
+  try {
+    const shells = await api(ai, "POST", "notes", applet(`Shells ${stamp}`, `shells-${stamp}`)) as Row;
+    made.push(shells.id);
+    await page.goto("/");
+    const list = page.frameLocator("iframe.app-frame").getByRole("list", { name: "New" });
+    await expect(list.getByRole("link", { name: new RegExp(`Shells ${stamp}`) })).toBeVisible({ timeout: 20_000 });
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Shells ${stamp}`) })).toContainText("New");
+    await list.getByRole("button", { name: `Not now: Shells ${stamp}` }).click();
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Shells ${stamp}`) })).toHaveCount(0);
+    await expect(list).toHaveCount(0);
+    await expect.poll(async () => ((await tagged("parachute-settings"))[0]?.metadata?.parachute?.notNew ?? []).map((p: { applet: string }) => p.applet)).toEqual([shells.id]);
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
     for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
