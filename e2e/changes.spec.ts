@@ -117,3 +117,127 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   expect(versions.versions[0].op).toBe("restore");
   expect(versions.versions[0].via).not.toBe(`key:${ai}`);
 });
+
+/** WALKTHROUGH_DIR: where the walkthrough's screens go (none otherwise). */
+const shot = (page: import("@playwright/test").Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
+
+/** Open one record in Vault and write its words, as the person does on this device: a write by this device's Parachute. */
+async function writeHere(page: import("@playwright/test").Page, id: string, title: string, words: string) {
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&record=${encodeURIComponent(id)}`);
+  const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
+  const rec = vault.getByRole("article", { name: title });
+  await rec.getByRole("button", { name: "Edit words" }).click({ timeout: 30_000 });
+  await rec.getByLabel("The note's words").fill(words);
+  await expect(rec.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await rec.getByRole("button", { name: "Done" }).click();
+}
+
+test("an AI and this device both change the vault: two runs, and putting back the AI's leaves the person's own change", async ({ page }) => {
+  test.setTimeout(240_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  const door = await fetch(`${hub.origin}/vault/${VAULT}/api/records?limit=1`, { headers: { authorization: `Bearer ${hub.token}` } });
+  test.skip(door.status === 404, "a hub before the record door (core 0.8): Vault's e2e runs on 0.9");
+  // an AI of its own name, so its run is this test's alone
+  const ai = `helper${stamp}`;
+  const key = cli(hub, ["keys", "new", ai, "--vault", VAULT, "--can", "write", "--json"]).token as string;
+  const make = async (name: string, body: string) => await api(hub, "POST", "records", { path: `Shed ${stamp}/${name}`, body, fields: {}, types: [`tool${stamp}`] }) as Rec;
+  const rake = await make("Rake", "# Rake\n\nBy the door."), hoe = await make("Hoe", "# Hoe\n\nOn the hook."), spade = await make("Spade", "# Spade\n\nIn the corner.");
+  await signIn(page);
+  // the person, here: the spade's words
+  await writeHere(page, spade.id, "Spade", "# Spade\n\nIn the corner. Oiled it today.");
+  // the AI, after: the rake and the hoe
+  await mcp(key, "update-record", { id: rake.id, body: "# Rake\n\nMoved to the barn.", force: true });
+  await mcp(key, "update-record", { id: hoe.id, body: "# Hoe\n\nLent to the neighbour.", force: true });
+
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
+  const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
+  await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
+  // two runs: the AI's two changes under its name, the person's under "You, here"
+  const theirs = vault.getByRole("region", { name: `${ai}, Today` });
+  await expect(theirs.getByRole("button")).toHaveCount(2);
+  const mine = vault.getByRole("region", { name: "You, here, Today" }).filter({ has: vault.getByRole("button", { name: /Spade: see what changed/ }) });
+  await expect(mine).toBeVisible();
+  await expect(theirs.getByRole("button", { name: /Spade/ })).toHaveCount(0);
+  await theirs.scrollIntoViewIfNeeded();
+  await shot(page, "b-01-two-writers");
+  // putting back the AI's run: its two records as they were; the person's spade keeps its words
+  await vault.getByRole("button", { name: `Put all 2 back, by ${ai}` }).click();
+  await expect(vault.getByText("2 records are back as they were.")).toBeVisible({ timeout: 20_000 });
+  expect((await api(hub, "GET", `records/${rake.id}`) as Rec).body).toBe("# Rake\n\nBy the door.");
+  expect((await api(hub, "GET", `records/${hoe.id}`) as Rec).body).toBe("# Hoe\n\nOn the hook.");
+  expect((await api(hub, "GET", `records/${spade.id}`) as Rec).body).toBe("# Spade\n\nIn the corner. Oiled it today.");
+  await expect(mine.getByRole("button", { name: /Spade/ })).not.toContainText("put back since");
+  await expect(theirs.getByRole("button", { name: /Rake/ })).toContainText("put back since", { timeout: 20_000 });
+  await theirs.scrollIntoViewIfNeeded();
+  await shot(page, "b-02-one-writer-put-back");
+});
+
+/** An app connected over OAuth as the person connects Claude: registered under `name`, approved by the person on the
+ *  hub's consent page (their hub sign-in, from the browser), its token for writing the vault. */
+async function connectApp(page: import("@playwright/test").Page, name: string): Promise<string> {
+  const hub = hubState();
+  const { createHash, randomBytes } = await import("node:crypto");
+  const cookie = (await page.context().cookies(hub.origin)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const redirect = "https://claude.example/oauth/callback";
+  const reg = await (await fetch(`${hub.origin}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) })).json() as { client_id: string };
+  const verifier = randomBytes(32).toString("base64url");
+  const params = { client_id: reg.client_id, redirect_uri: redirect, response_type: "code", code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256", scope: `vault:${VAULT}:read vault:${VAULT}:write`, state: randomBytes(8).toString("hex") };
+  const auth = await fetch(`${hub.origin}/oauth/authorize?${new URLSearchParams(params)}`, { redirect: "manual", headers: { cookie } });
+  let location = auth.headers.get("location");
+  if (auth.status !== 302) {
+    const html = await auth.text();
+    expect(html, "the hub's consent page").toContain('value="consent"');
+    const csrf = auth.headers.getSetCookie().find((c) => c.startsWith("parachute_hub_csrf="))?.split(";")[0].slice("parachute_hub_csrf=".length) ?? "";
+    const consent = await fetch(`${hub.origin}/oauth/authorize`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${cookie}; parachute_hub_csrf=${csrf}`, origin: hub.origin },
+      body: new URLSearchParams({ ...params, __action: "consent", __csrf: /name="__csrf"\s+value="([^"]+)"/.exec(html)?.[1] ?? csrf, approve: "yes", vault_pick: VAULT }) });
+    expect(consent.status, "the person's Approve").toBe(302);
+    location = consent.headers.get("location");
+  }
+  const code = new URL(location ?? "about:blank").searchParams.get("code");
+  expect(code, `the hub's answer: ${location}`).toBeTruthy();
+  const tok = await fetch(`${hub.origin}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code: code!, client_id: reg.client_id, redirect_uri: redirect, code_verifier: verifier }) });
+  const j = await tok.json() as { access_token?: string };
+  expect(j.access_token, "a token for the app").toBeTruthy();
+  return j.access_token!;
+}
+
+// Names need a vault that lists its writers (core's GET /api/writers, T-476): on a released core (404) this skips.
+test("apps connected by OAuth read by the name the person approved: Claude, and another Claude apart from it", async ({ page }) => {
+  test.setTimeout(240_000);
+  const hub = hubState();
+  const stamp = Date.now().toString(36);
+  const writers = await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } });
+  test.skip(writers.status === 404 && process.env.E2E_CORE_WRITERS !== "1", "a vault that doesn't list its writers (core before GET /api/writers)");
+  expect(writers.status).toBe(200);
+  const pot = await api(hub, "POST", "records", { path: `Shed ${stamp}/Pot`, body: "# Pot\n\nTerracotta.", fields: {}, types: [`tool${stamp}`] }) as Rec;
+  const twine = await api(hub, "POST", "records", { path: `Shed ${stamp}/Twine`, body: "# Twine\n\nJute.", fields: {}, types: [`tool${stamp}`] }) as Rec;
+  await signIn(page);
+  // two apps, both registered as "Claude" (a phone's Claude and a laptop's): each its own writer
+  const one = await connectApp(page, "Claude"), two = await connectApp(page, "Claude");
+  await mcp(one, "update-record", { id: pot.id, body: "# Pot\n\nTerracotta, cracked.", force: true });
+  await mcp(two, "update-record", { id: twine.id, body: "# Twine\n\nJute, two balls.", force: true });
+  const listed = await (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).json() as { writers: { via: string; name: string | null }[] };
+  expect(listed.writers.filter((w) => w.name === "Claude").length).toBeGreaterThanOrEqual(2);
+
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
+  const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
+  await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
+  // by name, never by a client id; the two Claudes apart, each with its own put back
+  const claude = vault.getByRole("region", { name: /^Claude(?: \(\d+\))?, Today$/ });
+  await expect(claude.filter({ has: vault.getByRole("button", { name: /Pot: see what changed/ }) })).toBeVisible();
+  await expect(claude.filter({ has: vault.getByRole("button", { name: /Twine: see what changed/ }) })).toBeVisible();
+  const potRun = claude.filter({ has: vault.getByRole("button", { name: /Pot/ }) });
+  await expect(potRun.getByRole("button", { name: /Twine/ })).toHaveCount(0);
+  await shot(page, "b-03-claude-by-name");
+  // no run is named by a client id, a key, a channel
+  for (const who of await vault.locator(".run .who").allInnerTexts()) expect(who).not.toMatch(/An app \(|\bkey\b|\bvia\b|\bMCP\b/);
+  // Home's line names it too
+  await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
+  const home = page.frameLocator('iframe.applet-frame[title="Home"]');
+  await expect(home.locator("p.changed").filter({ hasText: /changed \d+\+? things? today/ })).toContainText("Claude", { timeout: 30_000 });
+});

@@ -279,8 +279,9 @@ const youOn = (device: string | null) =>
  * line; docs/design/SHARING.md):
  *   this device's Parachute wrote it: "You, here";
  *   someone else of the vault: their name, "Bo", and their AI's, "Bo's claude" (or "Bo's Claude", as the vault names it);
- *   Parachute's own app on another of the person's devices (the vault says its kind is `person`, or, for the words
- *     only, it has the app's own name and wrote for the person): "You, on your phone", "You, in Parachute on Mac";
+ *   Parachute's own app on another of the person's devices (it has the app's own name, or no name but its client id,
+ *     and the vault says its kind is `person` or it wrote for the person; for the words only): "You, on your phone",
+ *     "You, in Parachute on Mac";
  *   a writer the vault names: that name, "Claude" (and "Claude (2)" for another of that name);
  *   otherwise as the stamp reads (`writerName`, with the person's own account when known).
  * The making of a record an import made is the import's ("The Notion import": `readChanges`, before all of these).
@@ -290,17 +291,19 @@ export function writer(by: string | null, via: string | null, mine: boolean, nam
   const other = personOf(by, names);
   const w = via ? writers?.get(via) : undefined;
   const label = w?.name ? (w.n > 1 ? `${w.name} (${w.n})` : w.name) : null;
+  // Parachute's own app: its registered name, or a person's key the vault names nothing but its client id (a core says
+  // `person` of every key a person holds, a key they minted by name too: that one reads by its name)
+  const ownApp = !!w && !!via && (deviceIn(w.name) !== null || (w.kind === "person" && !w.name && APP_CLIENT.test(via.slice(4))));
   if (other && via?.startsWith("key:")) {
     // their own Parachute is them; their AI is theirs
-    if (w?.kind === "person" || deviceIn(w?.name ?? null) !== null) return other;
+    if (ownApp) return other;
     if (label) return `${other}'s ${label}`;
     return APP_CLIENT.test(via.slice(4)) ? other : `${other}'s ${via.slice(4)}`;
   }
   if (other && (via === null || via === "api" || via === "mcp" || via.startsWith("nostr:"))) return other;
   if (w) {
     const yours = !!by && ((!!account && by === account) || !!names?.[by]?.you);
-    const device = deviceIn(w.name);
-    if (w.kind === "person" || (device !== null && yours)) return youOn(device);
+    if (ownApp && (w.kind === "person" || yours)) return youOn(deviceIn(w.name));
     if (label) return label;
   }
   return writerName(via, false, { by, account });

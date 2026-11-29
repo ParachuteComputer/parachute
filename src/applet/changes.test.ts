@@ -204,6 +204,7 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
       // an app with the app's own name but no kind the vault vouches for (a box): the words only, and only for your own writes
       { via: "key:bbbb0000-1111-4222-8333-944455556666", name: cloudClientName(IPHONE), kind: null },
       { via: "key:cccc0000-1111-4222-8333-944455556666", name: null, kind: "app" },
+      { via: "key:helper", name: null, kind: "person" },
     ]);
     const cases: [string | null, string, boolean, string][] = [
       ["u-me", CLAUDE, true, "You, here"],
@@ -217,6 +218,9 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
       ["u-bo", PHONE, false, "Bo"],
       ["u-me", "key:cccc0000-1111-4222-8333-944455556666", false, "An app (cccc0000)"],
       ["u-me", "key:claude", false, "claude"],
+      // a key the person minted by name is theirs too (a box says `person` of it): it reads by its name, not as a device
+      ["u-me", "key:helper", false, "helper"],
+      ["u-bo", "key:helper", false, "Bo's helper"],
     ];
     for (const [by, via, mine, want] of cases) expect([by, via, writer(by, via, mine, names, "u-me", w)]).toEqual([by, via, want]);
     // the label of a phone is only words: the vault saying "person" is what makes a writer you, never its name
@@ -234,14 +238,20 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
     const now = Date.now(), at = (m: number) => new Date(now - m * 60_000).toISOString();
     const rec = (id: string) => ({ id, path: `Pantry/${id}`, createdAt: at(60 * 24 * 30), updatedAt: at(5) });
     const ver = (via: string, m: number) => ({ version_ix: 0, superseded_at: at(m), op: "update", via, actor: "u-me", path: "x", body: "", fields: {} });
-    const h = hub({ records: { A: rec("A"), B: rec("B"), C: rec("C") }, versions: { A: [ver(CLAUDE, 10)], B: [ver(OTHER, 20)], C: [ver("key:me0000aa-1111-4222-8333-944455556666", 30)] }, deleted: [],
-      self: "me0000aa-1111-4222-8333-944455556666", writers: [{ via: OTHER, name: "Claude", kind: "app" }, { via: CLAUDE, name: "Claude", kind: "app" }] });
+    const PHONE2 = "key:6e6e0000-1111-4222-8333-944455556666";
+    const h = hub({ records: { A: rec("A"), B: rec("B"), C: rec("C"), P: rec("P"), Q: rec("Q") },
+      versions: { A: [ver(CLAUDE, 10)], B: [ver(OTHER, 20)], C: [ver("key:me0000aa-1111-4222-8333-944455556666", 30)], P: [ver(PHONE, 40)], Q: [ver(PHONE2, 41)] }, deleted: [],
+      self: "me0000aa-1111-4222-8333-944455556666", writers: [{ via: OTHER, name: "Claude", kind: "app" }, { via: CLAUDE, name: "Claude", kind: "app" },
+        // two phones of the person's, read alike: still two writers, so putting back one's changes leaves the other's
+        { via: PHONE, name: cloudOwnName(ANDROID), kind: "person" }, { via: PHONE2, name: cloudOwnName(ANDROID), kind: "person" }] });
     const since = new Date(now - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
     const page = await h.call("changes", { vault: "home", since }) as { changes: { id: string; who: string; from: string }[] };
     const by = Object.fromEntries(page.changes.map((c) => [c.id, c]));
     // numbered by stamp, the same on every screen: CLAUDE (3f2a…) before OTHER (9b1c…)
     expect([by.A.who, by.B.who, by.C.who]).toEqual(["Claude", "Claude (2)", "You, here"]);
     expect(new Set([by.A.from, by.B.from, by.C.from]).size).toBe(3);
+    expect([by.P.who, by.Q.who]).toEqual(["You, on your phone", "You, on your phone"]);
+    expect(by.P.from).not.toBe(by.Q.from);
     // read again (an AI writing as you look): the writers aren't asked again
     await h.call("changes", { vault: "home", since });
     expect(h.calls.filter((c) => c.path === "/writers")).toHaveLength(1);

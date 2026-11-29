@@ -81,9 +81,10 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   changes.ts `writer`). This device's Parachute is "You, here". An app connected over OAuth writes as a key of its own
   (`key:<client id>`), and the vault lists its writers (`GET /api/writers`, read once a minute at most per vault: each
   stamp with the name the person approved on the consent page and its kind), so it reads "Claude"; a second app of the
-  same name, "Claude (2)". Parachute's own app on another of your devices (kind `person`; or, for the words only and
-  never trusted, the app's own registered name, "Parachute in Chrome on Android", for your own writes) is "You, on your
-  phone" or "You, in Parachute on Mac". A key minted with a name, `key:claude`, is `claude`. The making of a record an
+  same name, "Claude (2)". Parachute's own app on another of your devices (the app's own registered name, "Parachute
+  in Chrome on Android", or no name but its client id, of kind `person` or written for you; words only, never trusted)
+  is "You, on your phone" or "You, in Parachute on Mac". A key minted with a name, `key:claude`, is `claude` (a box
+  says `person` of every key a person holds, so kind alone never makes a writer a device). The making of a record an
   import made is "The Notion import" (its receipt lists the record, and was written by the same writer; one read of the
   receipts per screen). In a vault shared with someone, their writes read as their name ("Bo"), and their AI's as
   "Bo's Claude": the hub names a vault's people by the stamp their writes carry (`/account/vaults/<v>/names`;
