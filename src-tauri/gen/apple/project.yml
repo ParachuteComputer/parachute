@@ -62,6 +62,13 @@ targets:
         RUST_LOG: info
     settings:
       base:
+        # present (at their defaults) so that tauri ios build, signing for the App Store, only replaces them: a key it
+        # has to add lands outside the build settings (tauri-cli 2.11.5) and Xcode finds no provisioning profile
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": iPhone Developer
+        "DEVELOPMENT_TEAM[sdk=iphoneos*]": FLX9G758VB
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": ""
         ENABLE_BITCODE: false
         ARCHS: [arm64]
         VALID_ARCHS: arm64 
