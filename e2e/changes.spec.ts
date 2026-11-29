@@ -103,14 +103,14 @@ test("an AI changes three records and deletes one; Changes shows them under its 
     expect(now.fields, first[i].path).toEqual(first[i].fields);
   }
   // the AI's run is marked put back, and the put back is a run of its own, by this Parachute
-  await expect(vault.getByRole("region", { name: "You, in Parachute here, Today" }).getByRole("button")).toHaveCount(n, { timeout: 20_000 });
+  await expect(vault.getByRole("region", { name: "You, here, Today" }).getByRole("button")).toHaveCount(n, { timeout: 20_000 });
   await expect(run.getByRole("button", { name: /Changed Soup/ })).toContainText("put back since", { timeout: 20_000 });
 
   // the record's history shows the put back, by whom, beside the AI's change
-  await vault.getByRole("region", { name: "You, in Parachute here, Today" }).getByRole("button", { name: /Soup/ }).click();
+  await vault.getByRole("region", { name: "You, here, Today" }).getByRole("button", { name: /Soup/ }).click();
   await vault.getByRole("button", { name: "Open the record" }).click();
   const rec = vault.getByRole("article", { name: "Soup" });
-  await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: /^Put back by You, in Parachute here/ })).toBeVisible();
+  await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: /^Put back by You, here/ })).toBeVisible();
   await expect(rec.getByRole("region", { name: "Versions" }).getByRole("button", { name: new RegExp(`^Changed by ${ai}`) })).toBeVisible();
   // the hub's history agrees: the newest version is the put back, stamped with this app's key, not the AI's
   const versions = await api(hub, "GET", `records/${recs[0].id}/versions`) as { versions: { op: string; via: string }[] };

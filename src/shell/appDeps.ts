@@ -10,7 +10,7 @@ import { inShell } from "../vault/oauth";
 import { addressIn, resolveLink, type Found, type ResolveDeps } from "../links/resolve";
 import { isAppletCode, type VaultNote } from "../applet/modules/vault";
 import { barNow } from "./homeSettings";
-import { countChanged, isSelf } from "../applet/changes";
+import { countChanged, isSelf, readImports, readWriters } from "../applet/changes";
 import { vaultsDeps } from "./vaultsDeps";
 import { ownKind } from "../applet/modules/vaults";
 import { homeVault } from "./frameSource";
@@ -144,8 +144,16 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
       const per = await Promise.all(vaults.map(async (rec) => {
         const cid = d.self?.(rec.key) ?? null;
         const self = (via: string | null) => isSelf(cid, via);
-        try { return { rec, ...(await countChanged({ get: (p) => d.request(rec.key, "GET", p), door: await d.door(rec.key), since, charge, self, account: d.account?.(rec.key) ?? null, own: ownKind,
-          people: d.names ? (bys: string[]) => d.names!(rec.key, bys) : undefined })) }; }
+        const get = (p: string) => d.request(rec.key, "GET", p);
+        try {
+          const door = await d.door(rec.key);
+          // the vault's writers by name and what its imports made: two reads a vault (with countChanged's eight, six
+          // vaults are the frame's 60)
+          charge(2);
+          const writers = readWriters(get), imports = readImports(get, door);
+          return { rec, ...(await countChanged({ get, door, since, charge, self, account: d.account?.(rec.key) ?? null, own: ownKind,
+            people: d.names ? (bys: string[]) => d.names!(rec.key, bys) : undefined, writers: () => writers, imports: () => imports })) };
+        }
         // a vault that couldn't be read counts nothing, and the line says there may be more ("4+")
         catch { return { rec, count: 0, names: new Map<string, string>(), more: true }; }
       }));
