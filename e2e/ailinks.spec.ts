@@ -7,11 +7,12 @@
 //   <app>/v/<vault>/a/<applet's id>           an applet
 //   <app>/v/<vault>/a/<applet's id>?note=<id> a record in a named applet (the applet's `opens` must claim it)
 //
-// This makes an applet and two records with the same MCP calls a chat AI makes, then opens each address as a person
-// who tapped the link in a browser does: a cold load of the address. On a hub that gives links (core next from
-// parachute-core's app-links PR) the links in its replies must be exactly these addresses; on an older hub the
-// addresses are built here, so the routes are held either way. Then the same applet address, written in a note, is
-// tapped inside the app and opens the applet.
+// This makes an applet and records, changes each over MCP as a chat AI does, then opens each address as a person who
+// tapped the link in a browser does: a cold load of the address. On a hub that gives links (core next from
+// parachute-core #181) the links in its replies must be exactly these addresses; on an older hub the addresses are
+// built here, so the routes are held on every hub the suite runs on (the records are made over REST for the same
+// reason: core 0.8 has no record tools). Then the same applet address, written in a note, is tapped inside the app
+// and opens the applet.
 import { expect, test, type Page } from "./test";
 import { api, hubState, mcp, VAULT } from "./hub";
 import { expectInVault } from "./helpers";
@@ -27,30 +28,31 @@ const CODE = `<!doctype html>
 <p id="opened">No record opened.</p>
 <script>uni.onOpen(function (o) { document.getElementById("opened").textContent = "Opened: " + o.note.path; });</script>
 `;
-type Reply = { id: string; link?: string; open_in?: { applet: string; link: string }[]; warnings?: unknown };
+type Reply = { id: string; link?: string; open_in?: { applet: string; link: string }[] };
 
 test("an AI's links open what they name: an applet, a record in Vault, a record in the applet; and an applet's address tapped inside the app", async ({ page }) => {
   const hub = hubState();
   const made: string[] = [];
-  const create = async (args: Record<string, unknown>) => {
-    const r = await mcp(hub, "create-record", args) as Reply;
-    made.push(r.id);
-    return r;
+  // made over REST (every hub has it), then changed over MCP, whose reply is what an AI reads
+  const create = async (note: Record<string, unknown>, change = "\n"): Promise<Reply> => {
+    const { id } = await api(hub, "POST", "notes", note) as { id: string };
+    made.push(id);
+    const said = await mcp(hub, "update-note", { id, append: change }) as Reply;
+    return { ...said, id };
   };
   try {
     const applet = await create({
       path: "Applets/Link box",
       extension: "html",
       tags: ["applet"],
-      fields: {
+      metadata: {
         applet: { contract: 2, id: "link-box", name: "Link box", access: [{ vault: "here", allow: [{ path: "LinkBox/", verbs: ["read"] }] }] },
         opens: [{ type: "linkbox-item", path: "LinkBox/" }],
       },
-      body: CODE,
-    });
-    expect(applet.warnings, "the door takes the applet without a warning").toBeUndefined();
-    const item = await create({ path: "LinkBox/First item", types: ["linkbox-item"], body: "# First item\n\nIn the box." });
-    const plain = await create({ path: "Link notes/Plain note", body: "# Plain note\n\nNo applet opens this." });
+      content: CODE,
+    }, "<!-- changed by an AI -->\n");
+    const item = await create({ path: "LinkBox/First item", tags: ["linkbox-item"], content: "# First item\n\nIn the box." });
+    const plain = await create({ path: "Link notes/Plain note", content: "# Plain note\n\nNo applet opens this." });
 
     const address = {
       applet: `${APP}/v/${VAULT}/a/${applet.id}`,
@@ -88,7 +90,7 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
 
     // the applet's address written in a note and tapped inside the app (here on the hub's own origin, as a box that
     // serves the app itself writes it): the applet, not a browser tab
-    const note = await create({ path: "Link notes/Has a link", body: `# Has a link\n\nYour applet: ${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}\n` });
+    const note = await create({ path: "Link notes/Has a link", content: `# Has a link\n\nYour applet: ${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}\n` });
     await page.goto(`${APP}/v/${VAULT}/n/${note.id}`);
     await expectInVault(page, VAULT, note.id, "Has a link");
     await page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("link", { name: new RegExp(`/a/${applet.id}`) }).click();
