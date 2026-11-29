@@ -183,6 +183,26 @@ test.describe("Vault", () => {
     await expect(page.getByRole("button", { name: "Open Vault" })).toHaveCount(0);
   });
 
+  test("a filter on a text field finds part of a value, in any case (T-476 sims: \"Lena\" found nothing)", async ({ page }) => {
+    test.skip(!(await typed()), "types are core 0.9's");
+    await addAndAllow(page);
+    const v = vaultUi(page);
+    await v.getByRole("button", { name: new RegExp(`^${VAULT}`) }).click();
+    await v.getByRole("button", { name: "Types and tables" }).click();
+    await v.getByRole("region", { name: "Types" }).getByRole("button", { name: /shelfbook/ }).click();
+    const table = v.getByRole("table", { name: "shelfbook" });
+    await v.getByRole("button", { name: /^Filter/ }).click();
+    // part of "Author 2", in another case
+    await v.getByLabel("author", { exact: true }).fill("THOR 2");
+    await v.getByLabel("author", { exact: true }).press("Enter");
+    // Books 02, 06, 10, 14, 18, 22, 26: all of them by Author 2, and no other
+    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x !== "author")).toEqual(Array(7).fill("Author 2"));
+    // the filter is cleared: every book again
+    await v.getByLabel("author", { exact: true }).fill("");
+    await v.getByLabel("author", { exact: true }).press("Enter");
+    await expect.poll(async () => (await table.getByRole("row").locator(".pa-tcell:nth-child(2)").allTextContents()).filter((x) => x !== "author").length).toBeGreaterThan(7);
+  });
+
   test("a record's words, a tag, a field and its history; a saved view; a new type; Revoke on the app's sheet", async ({ page }) => {
     test.skip(!(await typed()), "types are core 0.9's");
     await addAndAllow(page);
