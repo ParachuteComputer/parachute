@@ -10,12 +10,12 @@ import { Blob as NodeBlob } from "node:buffer";
 const enc = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).buffer;
 type Call = { method: string; path: string; body?: unknown };
 
-function setup(words: ("vaults" | "sharing")[] = ["vaults", "sharing"], records: Record<string, unknown> = {}, opts: { yes?: boolean; door?: "records" | "notes"; types?: unknown[] } = {}) {
+function setup(words: ("vaults" | "sharing")[] = ["vaults", "sharing"], records: Record<string, unknown> = {}, opts: { yes?: boolean; door?: "records" | "notes"; types?: unknown[]; view?: string | null } = {}) {
   const calls: Call[] = [];
   const revoked: string[] = [];
   const asked: string[] = [];
   const deps: VaultsDeps = {
-    list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "https://hub.example/vault/home/mcp", view: null, reach: "anyone" }],
+    list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "https://hub.example/vault/home/mcp", view: opts.view === undefined ? "https://hub.example/vault/home/view/" : opts.view, reach: "anyone" }],
     door: async () => opts.door ?? "records",
     applets: async () => [{ id: "01APP", name: "Reading", glyph: "📚", href: "/v/home/a/01APP", allowed: false }],
     async request(_v, method, path, body) {
@@ -213,6 +213,15 @@ describe("sharing", () => {
     const old = setup(["sharing"], { a: { id: "a", path: "Books/A", content: "w", tags: ["book", "publish"], metadata: {}, updatedAt: book.updatedAt } }, { door: "notes", types: [{ name: "publish", kind: "type", count: 1, fields: { x: {} } }] });
     await old.call("publish", { vault: "home", id: "a", on: false });
     expect(old.calls.at(-1)).toMatchObject({ method: "PATCH", path: "/notes/a", body: { metadata: { published: null }, tags: { remove: ["publish"] } } });
+  });
+  it("where the hub has no page for published records (Parachute Cloud for now), publish is refused before any ask: no link to promise", async () => {
+    const none = setup(["sharing"], { a: book }, { view: null });
+    await expect(none.call("publish", { vault: "home", id: "a", on: true })).rejects.toMatchObject({ code: "out_of_scope", message: expect.stringMatching(/no link/) });
+    expect(none.asked).toEqual([]);
+    expect(none.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    // one marked published already is still taken back there
+    const off = setup(["sharing"], { a: { ...book, fields: { published: true } } }, { view: null });
+    expect(await off.call("publish", { vault: "home", id: "a", on: false })).toEqual({ published: false, changed: true });
   });
   it("sharing's publish hands back nothing of the record: only whether it is published and whether that changed", async () => {
     const already = setup(["sharing"], { a: { ...book, fields: { published: true, secret: "x" } } });

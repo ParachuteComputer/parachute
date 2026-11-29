@@ -781,6 +781,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (guarded(now) || (!now.path.startsWith(VIEWS) && /^(?:applets|parachute|\.parachute)\//i.test(now.path)) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
           // nothing to do: says so; and in any case hands back nothing of the record (sharing alone reads no fields)
           if (isPublic(now) === on) return { published: on, changed: false };
+          // a Parachute with no page for published records (view null: Parachute Cloud for now) has no link to give: the
+          // ask would promise one, and the field would be left on the record for nothing (11-29 walks)
+          if (on && v.view === null) throw refuse("this Parachute doesn't show published records to others yet: there is no link to send");
           // making it readable by anyone is the person's to say, on the app's own sheet; taking that back isn't asked
           if (on) await askFirst(deps, { title: `Publish “${sheetText(now.path)}”?`, body: `Anyone with its link can read “${sheetText(now.path)}”, from ${sheetText(v.name)} (${sheetText(v.host)}), without signing in. You can unpublish it later.`, act: "Publish" });
           const door = await deps.door(vault);
