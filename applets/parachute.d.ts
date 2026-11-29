@@ -115,7 +115,7 @@ declare module "parachute" {
     updateNote(id: string, change: { if_updated_at?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
     /** A picture attached to a record in its folders, as its words link it (`/api/storage/…`), or a short sound (audio/mpeg,
-     *  ogg, webm or mp4 by its first bytes, 512 KB at most). The Note asks for pictures by itself when given the record's id.
+     *  ogg, webm or mp4 by its first bytes, 1 MB at most; 512 KB before 11-29). The Note asks for pictures by itself when given the record's id.
      *  Absent in an app before 11-23. */
     file?(id: string, path: string): Promise<Blob>;
     /** A picture attached to record `fromId` (one it reads) attached to `noteId` (one it may change) too, with no new bytes:
@@ -125,8 +125,39 @@ declare module "parachute" {
      *  with `onProgress` as they land. The record's `upload` field says what landed, so picking the same file again and
      *  uploading it onto the same record goes on from there. Absent in an app before 11-24. */
     upload?(noteId: string, file: PickedFile | string, opts?: { onProgress?(p: { sent: number; size: number }): void }): Promise<UploadManifest>;
+    /** The records under one of its read folders as they change (the vault's live query): `{ upsert }` for one new or
+     *  changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
+     *  a time. Absent in an app before 11-29. */
+    watch?(pathPrefix: string, cb: (e: { upsert: AppletRecord } | { remove: string }) => void): () => void;
   }
   export const vault: AppletVault;
+
+  /** A job: work left as a record for a helper the person's Parachute runs (docs/design/JOBS.md). */
+  export interface JobFields {
+    kind: string;
+    status: "uploading" | "waiting" | "working" | "done" | "failed";
+    /** The id of the record the result goes on. */
+    target?: string;
+    input?: string | number | boolean;
+    /** Tries so far. */
+    attempts?: number;
+    /** Not to be tried again before this time (after a failed try). */
+    after?: string;
+    /** The record it made, or the one it changed. */
+    result?: string;
+    /** What happened: why it failed, or what was left out. */
+    note?: string;
+    by?: string;
+    taken?: string;
+  }
+  /** Absent in an app before 11-29. */
+  export const jobs: {
+    /** A job record, `waiting`, in its Jobs/ folder (the first its card lets it add to, or `folder`). */
+    leave(o: { kind: string; target?: string; input?: string | number | boolean; name?: string; do?: string; folder?: string }): Promise<AppletRecord>;
+    /** `cb(job)` at each change to it (its status, note, result), `cb(null)` when it is removed. Returns the function that
+     *  stops it. */
+    watch(job: { id: string; path: string }, cb: (job: AppletRecord | null) => void): () => void;
+  } | undefined;
 
   // ── Whole-vault / cross-vault API (requires fields.app: ["vaults"] / ["sharing"]) ──
   export const vaults: {

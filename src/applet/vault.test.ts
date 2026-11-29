@@ -736,7 +736,7 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
     await expect(call({ id: "r1", path: `/api/storage/${DIARY}` })).rejects.toMatchObject({ code: "out_of_scope" });
     expect(listed).toEqual(["r1"]);
   });
-  it("hands over short pronunciation audio (webm/ogg/mp3/mp4) up to 512 KB when magic bytes match, and refuses spoofed or oversized audio", async () => {
+  it("hands over short pronunciation audio (webm/ogg/mp3/mp4) up to 1 MB when magic bytes match, and refuses spoofed or oversized audio", async () => {
     const CLIP = "2026-11-23/1766-word.webm", OGG = "2026-11-23/1767-word.ogg", SPOOF = "2026-11-23/1768-fake.webm";
     const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02]);
     const OGG_BYTES = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00, 0x02]);
@@ -753,8 +753,12 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
     expect((await mkAudio(OGG_BYTES, "audio/ogg")(`/api/storage/${OGG}`)).type).toBe("audio/ogg");
     // HTML disguised as audio/webm is refused by magic-byte check
     await expect(mkAudio(FAKE_BYTES, "audio/webm")(`/api/storage/${SPOOF}`)).rejects.toMatchObject({ code: "out_of_scope" });
-    // Audio over 512 KB is refused (a voice memo is longer than a word needs)
-    const big = new Uint8Array(512 * 1024 + 4);
+    // a sentence's sound, 900 KB, is handed over (LANGUAGES.md slice 5: 512 KB was tight for sentences)
+    const sentence = new Uint8Array(900 * 1024);
+    sentence.set([0x1a, 0x45, 0xdf, 0xa3]);
+    expect((await mkAudio(sentence, "audio/webm")(`/api/storage/${CLIP}`)).bytes.byteLength).toBe(900 * 1024);
+    // Audio over 1 MB is refused (a voice memo is longer than a word or a sentence needs)
+    const big = new Uint8Array(1024 * 1024 + 4);
     big.set([0x1a, 0x45, 0xdf, 0xa3]);
     await expect(mkAudio(big, "audio/webm")(`/api/storage/${CLIP}`)).rejects.toMatchObject({ code: "too_large" });
   });
@@ -890,5 +894,57 @@ describe("an applet granted only to add, in one folder (Home's line into Inbox/)
     expect((await f.fetch("POST", "/api/notes", { path: "Recipes/Soup", content: "x" })).status).toBe(403);
     expect((await f.fetch("PATCH", "/api/notes/r1", { if_updated_at: "2026-11-02", content: "x" })).status).toBe(403);
     expect(created).toEqual([]);
+  });
+});
+
+describe("vault.watch: the changes under one of its read folders, as they land (docs/design/JOBS.md)", () => {
+  const make = () => {
+    let on: ((e: import("./modules/vault").WatchEvent) => void) | null = null;
+    let asked: string | null = null, stopped = 0;
+    const emitted: { id: string; upsert?: { id: string; path: string; content?: unknown }; remove?: string }[] = [];
+    let closed = false;
+    const mod = createVaultModule({ ...vault, watch(prefix, cb) { asked = prefix; on = cb; return () => { stopped++; }; } }, { emit: (event, data) => { if (event === "vault.events") emitted.push(data as never); } });
+    const router = createRouter([mod]);
+    const call = (method: string, p: unknown) => router.call("vault", method, p, { "vault.read": ["Recipes/"] }, { charge() {}, closed: () => closed });
+    return { mod, call, emitted, push: (e: import("./modules/vault").WatchEvent) => on!(e), asked: () => asked, stopped: () => stopped, close: () => { closed = true; } };
+  };
+  const rec = (id: string, path: string, more: Partial<VaultNote> = {}): VaultNote => ({ id, path, content: "body", tags: [], updatedAt: "2026-11-29", ...more });
+
+  it("watches only a folder it reads, and says nothing of records outside it, code, or bodies", async () => {
+    const w = make();
+    await expect(w.call("watch", { pathPrefix: "Journal/" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(w.call("watch", { pathPrefix: "" })).rejects.toMatchObject({ code: "bad_params" });
+    const { id } = await w.call("watch", { pathPrefix: "Recipes/Jobs/" }) as { id: string };
+    expect(w.asked()).toBe("Recipes/Jobs/");
+    w.push({ snapshot: [rec("s1", "Recipes/Jobs/old")] });
+    expect(w.emitted).toEqual([]); // the first snapshot is what it reads itself
+    w.push({ upsert: rec("x1", "Journal/Secret") }); // a hub that sent a note from elsewhere: dropped
+    w.push({ upsert: rec("x2", "Recipes/Jobs/code", { tags: ["applet"] }) });
+    w.push({ upsert: rec("x3", "Recipes/Other") }); // its folder, but not the one watched
+    w.push({ upsert: rec("j1", "Recipes/Jobs/sound") });
+    expect(w.emitted).toEqual([{ id, upsert: expect.objectContaining({ id: "j1", path: "Recipes/Jobs/sound" }) }]);
+    expect(w.emitted[0]!.upsert).not.toHaveProperty("content");
+  });
+
+  it("says a record is gone only if it was shown it; after a dropped connection, what changed meanwhile", async () => {
+    const w = make();
+    const { id } = await w.call("watch", { pathPrefix: "Recipes/" }) as { id: string };
+    w.push({ snapshot: [rec("s1", "Recipes/a"), rec("s2", "Recipes/b")] });
+    w.push({ remove: "elsewhere" }); // a delete anywhere in the vault reaches an unscoped live query
+    w.push({ remove: "s1" });
+    w.push({ upsert: rec("s2", "Journal/moved") }); // moved out of its folders: gone, as far as it may know
+    w.push({ snapshot: [rec("s3", "Recipes/c")] }); // reconnected: s3 is new
+    expect(w.emitted).toEqual([{ id, remove: "s1" }, { id, remove: "s2" }, { id, upsert: expect.objectContaining({ id: "s3" }) }]);
+    w.mod.stop();
+    expect(w.stopped()).toBe(1);
+  });
+
+  it("stops by itself once the frame that asked has gone", async () => {
+    const w = make();
+    await w.call("watch", { pathPrefix: "Recipes/" });
+    w.close();
+    w.push({ upsert: rec("r9", "Recipes/z") });
+    expect(w.emitted).toEqual([]);
+    expect(w.stopped()).toBe(1);
   });
 });

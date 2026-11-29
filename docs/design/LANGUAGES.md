@@ -160,11 +160,13 @@ each voice was given: Spain *koɾaθon* against Latin American *koɾason*.
 ### What the applet needs from the core (#parachute)
 
 1. Jobs by kind: an applet leaves a `job` record and a worker takes `word-picture` and `word-sound` jobs, as Library's
-   summarise-book needs.
-2. A worker may attach a file to a record it was given and set `picture` or `sound` on it.
+   summarise-book needs. Built 11-29: `jobs.leave` / `jobs.watch` in the kit, `parachute jobs run` in core
+   ([JOBS.md](JOBS.md)). Languages still needs `Jobs/Languages/` on its card and the `job` type in its pack.
+2. A worker may attach a file to a record it was given and set `picture` or `sound` on it. Built 11-29: the runner's
+   `files` output ([JOBS.md](JOBS.md)).
 3. uni-voice: a voice and language per request (Kokoro `ef_dora`, `em_alex`, `em_santa`; `es` or `es-419`).
 4. Speech-to-text in a set language for an applet's recording, returning the words heard (slice 2's "Whisper heard").
-5. `vault.file` on a sound up to 1 MB (512 KB today is tight for sentences; slice 5).
+5. `vault.file` on a sound up to 1 MB (512 KB was tight for sentences; slice 5). Built 11-29.
 
 ### Build plan: one pull request each
 

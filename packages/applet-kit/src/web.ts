@@ -54,6 +54,34 @@ export const vault = {
     const got = await attachedMedia(want, await c.listAttachments(id), (p) => c.fetchAttachmentBlob(`/api/storage/${p.split("/").map(encodeURIComponent).join("/")}`), (e) => e as never);
     return new Blob([got.bytes], { type: got.type });
   },
+  // the records under a folder as they change (the vault's live query, straight from the visitor's browser): the frame's
+  // vault.watch. The first snapshot is what the applet reads itself; a later one (a reconnect) comes as upserts
+  watch: (pathPrefix: string, cb: (e: { upsert: Rec } | { remove: string }) => void) => {
+    let first = true;
+    return need().subscribe({ pathPrefix, includeContent: false } as never, {
+      onSnapshot: (notes: unknown) => { if (!first && Array.isArray(notes)) for (const n of notes) cb({ upsert: toRecord(n as never) }); first = false; },
+      onUpsert: (n: unknown) => cb({ upsert: toRecord(n as never) }),
+      onRemove: (id: string) => cb({ remove: id }),
+    });
+  },
+};
+
+/** Jobs (docs/design/JOBS.md), as the frame's kit has them; a website names no folders on a card, so a job goes in
+ *  `folder` or `Jobs/<the applet's name>/`. */
+const two = (n: number) => String(n).padStart(2, "0");
+export const jobs = {
+  leave: async (o: { kind: string; target?: string; input?: string | number | boolean; name?: string; do?: string; folder?: string }) => {
+    if (typeof o?.kind !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(o.kind)) throw new TypeError("a job needs a kind, like word-sound");
+    const t = new Date();
+    const stamp = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}.${two(t.getMinutes())}.${two(t.getSeconds())}`;
+    const name = String(o.name || o.kind).replace(/[/\u0000-\u001f]/g, " ").trim().slice(0, 80) || o.kind;
+    const fields: Rec = { kind: o.kind, status: "waiting", ...(o.target ? { target: o.target } : {}), ...(o.input !== undefined ? { input: o.input } : {}) };
+    return vault.createRecord({ path: `${o.folder ?? `Jobs/${applet.name}/`}${stamp} ${name}`, body: typeof o.do === "string" ? o.do : "", types: ["job"], fields });
+  },
+  watch: (job: { id: string; path: string }, cb: (j: Rec | null) => void) => vault.watch(job.path.slice(0, job.path.lastIndexOf("/") + 1), (e) => {
+    if ("upsert" in e && (e.upsert as { id?: string }).id === job.id) cb(e.upsert);
+    else if ("remove" in e && e.remove === job.id) cb(null);
+  }),
 };
 
 /** What it saved (useSaved), kept in this browser, under the applet's id and the vault linked. */
