@@ -13,8 +13,16 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
 
 ## Structure
 
-- **The places are tabs.** The bar is a row of paper tabs, one per place on it (Home, Rooms, Journal, Vault, … and
-  Applets). The place you are in is the tab the colour of the page, joined to it. One tap goes to any place.
+- **The places are on the bar, and the one you are in is a tab.** Each place on it (Home, Rooms, Journal, Vault, … and
+  Applets) is its mark and its name on the desk's colour; the place you are in is a paper tab the colour of the page,
+  joined to it. One tap goes to any place. (Until 11-29 every place was a boxed tab: a row of boxes. One tab reads
+  calmer, and says the same thing. The Daylight keeps every place outlined, the one you are in black.)
+- **Marks are one drawn set.** The characters Parachute's own applets name as their marks (▦ Vault, ✎ Journal, ◉ Capture,
+  ⌁ Connect, ⛭ Settings, ⁂ Applets, ⌂ Home, ¶ Notes, ✉ Mail, ◎ Rooms, ☺ People, ❧ Library) are drawn as line icons of
+  one weight, in the text's colour (`src/ui/Glyph.tsx`), in the shell and the launcher: as characters they were drawn by
+  whatever font a device had, in five sizes. The set goes by the character, so another applet that names one of them
+  gets the same icon; any other character is shown as text. A list an applet draws itself (the kit's `List`) keeps
+  characters.
 - **A place scrolls**, as any phone app's list does: one column, read top to bottom; a tap on a row opens it, and Back
   (the app's, or the phone's) goes back. Nothing turns sideways and there is no "2 of 3".
 - **The sky sits at the head.** The hour's colour is at the top of a place, behind its name in the big serif
@@ -66,6 +74,25 @@ or with a theme whose motion is `still`, nothing moves: every time is 0, nothing
 drawer or a toast goes once the finger has gone 48 px), and no animation runs, in the app and in every applet. A
 place still scrolls under the finger: that is reading, not motion. An
 applet that moves things in its own code asks the kit `still()` first.
+
+## Reading and writing
+
+- **A note's first line is its title** in Vault when the note is named by it and the line stands alone (a short line,
+  then a blank line or nothing), as a notes app does: the display face at the title's size. A note that opens with a `#` heading already says its name that way.
+- **Headings inside a note are headings:** `##` at the head size and `###` at the lead size, in the reading serif, each
+  bigger than the words under it. The small label is the fourth level's.
+- **A reading measure:** a note's lines stop at 36 em (about 70 characters) however wide the page.
+- **Writing is the same page:** Vault's editor has the reader's size, line height and measure, so a tap in the words
+  moves none of them; no box, no rule beside it, and the caret is coral.
+
+## Controls
+
+- **Two button heights:** 36 px, and 28 px small; a finger gets 44 px either way. A quiet button (a way out, a way
+  back) is a line of words, as tall as its text.
+- **A tick and a choice are drawn in ink:** a ring, filled in the accent when chosen, in the app's own screens and on a
+  bare `<input>` in an applet (the kit's `Fields` tick and a task box inside a note keep theirs; a system that forces
+  its own colours draws its own boxes).
+- **A hint in a field** is quiet ink at full strength (5.6:1 on paper).
 
 ## Sky's rule
 

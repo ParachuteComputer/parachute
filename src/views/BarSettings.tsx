@@ -4,6 +4,7 @@
 // the home vault, as the bar's own long-press does, so every device of the person's that opens the bundle shows the same
 // bar. A bundle someone else offers has their bar: the person makes a copy of their own to change it.
 import { useState, useSyncExternalStore } from "react";
+import { Glyph } from "../ui/Glyph";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { OFFICIAL_NAMES, officialFace, officialId } from "../applet/parachuteSource";
 import { homeFace, offered, offersOwn } from "../shell/bundles";
@@ -47,7 +48,7 @@ export default function BarSettings() {
       {bar.entries.length ? <ol className="plain bar-pins" aria-label="On the bar now">
         {bar.entries.map((e, i) => "href" in e ? (
           <li key={e.href} className="line">
-            <span><span aria-hidden="true">{e.glyph}{"︎"}</span> {e.name}</span>
+            <span><span aria-hidden="true"><Glyph g={e.glyph} /></span> {e.name}</span>
             {!bundle.live && <span className="bar-pin-acts">
               <button type="button" className="quiet-button" aria-label={`Move ${e.name} up`} aria-disabled={bar.pins[0]?.href === e.href} onClick={() => bar.pins[0]?.href !== e.href && act(() => move(e.place, -1))}>↑</button>
               <button type="button" className="quiet-button" aria-label={`Move ${e.name} down`} aria-disabled={bar.pins.at(-1)?.href === e.href} onClick={() => bar.pins.at(-1)?.href !== e.href && act(() => move(e.place, 1))}>↓</button>
@@ -59,7 +60,7 @@ export default function BarSettings() {
         <summary>Pin another applet</summary>
         <ul className="plain">{more.map((a) => (
           <li key={`${a.vault} ${a.noteId}`}><button type="button" className="quiet-button" aria-label={`Pin ${a.name}`} onClick={() => act(() => pinApplet(a.vault, a.noteId, true))}>
-            <span aria-hidden="true">{a.glyph}{"︎"}</span> {a.name}</button>{many && a.where ? <span className="quiet small"> in {a.where}</span> : null}</li>))}
+            <span aria-hidden="true"><Glyph g={a.glyph} /></span> {a.name}</button>{many && a.where ? <span className="quiet small"> in {a.where}</span> : null}</li>))}
         </ul>
       </details>}
       <p className="quiet small">Kept in {home.vault}, so your other devices show the same bar. Pin, on any applet in the list or at its top, does the same.</p>

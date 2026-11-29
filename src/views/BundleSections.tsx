@@ -11,6 +11,7 @@
 // section (its code would come from more than one record). The sections sit after the shell's own, so a frame that
 // changes height moves nothing of Settings' under a tap.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Glyph } from "../ui/Glyph";
 import { Link } from "react-router";
 import type { Note } from "@openparachute/surface-client";
 import AppletFrame from "../applet/frame";
@@ -147,7 +148,7 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
     <section className="card bundle-section" aria-label={a.settings!.name}>
       <h3>{a.settings!.name}</h3>
       {/* whose it is, above its frame: what the frame draws under it is the applet's, not Settings' */}
-      <p className="small quiet bundle-section-from">From <Link to={to}><span aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span> {name}</Link></p>
+      <p className="small quiet bundle-section-from">From <Link to={to}><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {name}</Link></p>
       {read.state === "say" ? <p className="quiet">{read.line} <Link to={to}>Open {name}</Link></p>
         : read.state === "run" ? <SectionFrame html={read.html} rec={rec} a={a} /> : <p className="quiet" aria-busy="true">Opening…</p>}
     </section>

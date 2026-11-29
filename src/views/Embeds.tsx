@@ -3,6 +3,7 @@
 // the theme; its height), its own grant per place, and every decision on a sheet above the page. The shell's sentences
 // say why one can't run; a hostile component can't hide them.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Glyph } from "../ui/Glyph";
 import { NO_DEVICES } from "../applet/frame";
 import { Link } from "react-router";
 import type { Note } from "@openparachute/surface-client";
@@ -186,7 +187,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const grant: Grant = { applet: { id: found.component.id, name }, vault: found.rec.key, allow: found.component.allow, opens: [], app: [] };
   const line = (
     <p className="embed-line">
-      <span aria-hidden="true">{glyph}{"︎"}</span> {name}{theirs ? <> · {found.rec.vault}'s</> : null}
+      <span aria-hidden="true"><Glyph g={glyph} /></span> {name}{theirs ? <> · {found.rec.vault}'s</> : null}
       {run && <button type="button" className="quiet-button" onClick={(e) => { if (e.isTrusted) { grants.revoke(subject); bump((n) => n + 1); } }}>Revoke</button>}
     </p>
   );

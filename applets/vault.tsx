@@ -96,6 +96,10 @@ const CSS = `
 .vlt .bar .grow { flex: 1; min-width: 12em; }
 .vlt .bar .pa-search { margin: 0; }
 .vlt .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 var(--gap); }
+.vlt .chips:empty { display: none; }
+/* a note's way back to the list, drawn as a page's own (.pa-back) */
+.vlt .wayback { display: block; margin: 0 0 2px; }
+.vlt .wayback .pa-button { padding-left: 0; font: italic var(--fs-body) var(--serif); text-decoration: none; }
 .vlt .chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: var(--fs-small) var(--sans); }
 .vlt .chip.type { border-left-color: var(--accent); font-weight: 600; }
 .vlt .note-meta { margin: 0 0 var(--gap); font: italic var(--fs-small) var(--serif); color: var(--muted); }
@@ -123,18 +127,33 @@ const CSS = `
 .vlt .ldiff .sign { display: inline-block; width: 1.2em; font-family: var(--mono); }
 /* the vault's notes: a calm list (a title, its first words on one line, when), the open note beside it on a computer */
 .vlt .np { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--gap) * 2); }
-@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
+@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px); max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
 .vlt .np .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
-.vlt .np .pa-row[aria-current="true"] .pa-row-aside { padding-right: 8px; }
-.vlt .doors { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 calc(var(--gap) * 1.25); }
+/* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
+   which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
+/* (the list's column only: the lists inside the open note beside it keep the kit's own, and its paper never scrolls sideways) */
+.vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
+.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
+.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+/* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
+.vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
+.vlt .doors::-webkit-scrollbar { display: none; }
+.vlt .doors > * { flex: none; }
+.vlt .doors .pa-button { padding-inline: 9px; }
+/* beside the open note on a computer the list's column is narrow, and nothing scrolls sideways under a pointer: they wrap */
+@media (min-width: 900px) { .vlt .doors { flex-wrap: wrap; overflow: visible; } }
 .vlt .hint { margin: 18vh 0 0; text-align: center; font: italic var(--fs-body) var(--serif); color: var(--muted); }
 /* a note's words as a page to write on: no box, the page's own type, as tall as what is written */
-.vlt .paper .words { cursor: text; min-height: 4em; }
+.vlt .paper .words { cursor: text; min-height: 4em; margin-bottom: var(--gap); }
+/* a note named by its first line: that line is its title, as a note's name is drawn anywhere (.pa-title) */
+.vlt .paper .words.named .pa-note > .prose-note > p:first-child { margin: 0 0 .35em; font: var(--title-weight) var(--fs-title)/1.12 var(--display, var(--serif)); letter-spacing: -.015em; text-wrap: balance; }
 .vlt .paper .words a, .vlt .paper .words button, .vlt .paper .words summary { cursor: pointer; }
-.vlt .paper .pa-write-box { min-height: 9em; padding: 0; border: 0; border-radius: 0; background: transparent; font: var(--fs-lead)/var(--leading, 1.6) var(--serif); resize: none; overflow: hidden; }
-/* (no ring around the page: a quiet line beside the words says where the caret is) */
-.vlt .paper .pa-write-box:focus, .vlt .paper .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: -10px 0 0 -8px var(--accent); }
+/* (the reader's own size, line and measure, .pa-note's: a tap in the words moves none of them) */
+.vlt .paper .pa-write-box { min-height: 9em; max-width: 36em; padding: 0; border: 0; border-radius: 0; background: transparent; font: var(--fs-lead)/1.6 var(--serif); resize: none; overflow: hidden; }
+/* (no ring around the page, and no rule beside it: the caret, in the colour of the next thing, says where you are) */
+.vlt .paper .pa-write-box { caret-color: var(--primary); }
+.vlt .paper .pa-write-box:focus, .vlt .paper .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: none; }
 .vlt .paper .pa-write-row { position: sticky; bottom: 0; padding: 8px 0; background: var(--bg, var(--paper, transparent)); }
 .vlt .paper .state { font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .vlt .paper details.more { margin-top: calc(var(--gap) * 2); }
@@ -225,7 +244,9 @@ async function notesFrom(vault: string, offset: number): Promise<{ rows: Rec[]; 
 function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
-    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1").replace(/\s+/g, " ").trim();
+    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
+    // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
+    .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
   const raw = (r.preview ?? "").trim();
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
@@ -233,7 +254,7 @@ function wordsOf(r: { title: string; preview?: string; types: string[] }): strin
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;–—-]+/, "")].filter(Boolean).join(" · ");
+  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */
@@ -251,6 +272,11 @@ function dayOf(at: string | null, now = Date.now()): string {
   if (t >= month.getTime()) return "Earlier this month";
   if (t >= year.getTime()) return "Earlier this year";
   return "Before this year";
+}
+/** Do a note's words open with a line of their own that can be drawn as its title: one short line, then a blank line or
+ *  nothing. A first paragraph of several lines (a quick note with no blank line) or a long one is words, not a title. */
+function opensWithItsName(body: string): boolean {
+  return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
@@ -828,7 +854,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   const canCopy = typeof (app as { copy?: unknown }).copy === "function";
   return (
     <article aria-label={r.title} ref={top}>
-      {back && <Button kind="quiet" onClick={back.onPress}>{`← ${back.label}`}</Button>}
+      {back && <span className="wayback"><Button kind="quiet" onClick={back.onPress}>{`← ${back.label}`}</Button></span>}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>
@@ -854,7 +880,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
             }}><Button kind="quiet" onClick={() => setEditing(null)}>Cancel</Button></Write>)
         : <>
             {/* a tap in the words writes in them (a link, a picture and a selection keep their own tap) */}
-            <div className="words" onClick={canWrite ? (e) => { if ((e.target as HTMLElement).closest('a, [role="link"], button, summary, label, input, img, video, audio') || String(getSelection?.() ?? "")) return; write(); } : undefined}>
+            <div className={saysItsName(r) && opensWithItsName(r.body ?? "") ? "words named" : "words"} onClick={canWrite ? (e) => { if ((e.target as HTMLElement).closest('a, [role="link"], button, summary, label, input, img, video, audio') || String(getSelection?.() ?? "")) return; write(); } : undefined}>
               {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onLink={(target) => {
                 const hit = links.find((l) => l.path === target || l.path.split("/").pop() === target);
                 if (hit) { open(hit.id); return; }

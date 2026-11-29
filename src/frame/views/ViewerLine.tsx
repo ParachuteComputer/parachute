@@ -1,6 +1,7 @@
 // The line over the plain vault and record views while Vault can't open them. Vault is Parachute's own now
 // (applet/parachuteSource.ts): it opens them whenever the bundle keeps it, so this shows only for a viewer that waits.
 import { Link } from "react-router";
+import { Glyph } from "../../ui/Glyph";
 import { viewerHref } from "../../open/paths";
 import { useHome } from "../data";
 
@@ -11,5 +12,5 @@ export default function ViewerLine({ vault, id }: { vault: string; id?: string }
   if (!viewer || viewer.status === "ok" || viewer.status === "off") return null;
   const to = viewerHref(viewer, vault, id);
   const words = viewer.status === "updated" ? "Vault changed since you allowed it: see what changed" : "Open this in Vault";
-  return <p className="viewer-line" role="status"><Link to={to}><span aria-hidden="true">▦{"︎"}</span> {words}</Link></p>;
+  return <p className="viewer-line" role="status"><Link to={to}><span aria-hidden="true"><Glyph g="▦" /></span> {words}</Link></p>;
 }

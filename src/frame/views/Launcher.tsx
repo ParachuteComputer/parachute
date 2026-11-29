@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Glyph } from "../../ui/Glyph";
 import { Loading } from "../../kit/screen";
 import { siteOfHost } from "../../vault/site";
 import { useHold } from "../../ui/hold";
@@ -174,7 +175,7 @@ function StartHere({ v }: { v: FrameVault }) {
   if (!vault && !connect) return null;
   const row = (a: FrameApplet, name: string, life: string, ask = "") => (
     <li><Link className="entry" to={`${appletPath(v.key, a.noteId)}${ask}`}>
-      <span className="entry-glyph" aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span>
+      <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
       <span className="entry-name">{name}</span>
       <span className="entry-life">{life}</span>
     </Link></li>
@@ -231,7 +232,7 @@ function VaultComponents({ v, onSome, onPart }: { v: FrameVault; onSome: (key: s
   const parts = useComponents(v.key);
   const list = parts?.ok ? parts.entries : [];
   useEffect(() => { onSome(v.key, list.length > 0); }, [list.length, v.key, onSome]);
-  return <>{list.map((c) => <li key={c.noteId}><button type="button" className="part-chip" onClick={() => onPart(c)}><span aria-hidden="true">{c.glyph}{"\uFE0E"}</span> {c.name}</button></li>)}</>;
+  return <>{list.map((c) => <li key={c.noteId}><button type="button" className="part-chip" onClick={() => onPart(c)}><span aria-hidden="true"><Glyph g={c.glyph} /></span> {c.name}</button></li>)}</>;
 }
 
 /** The person's vaults on a Parachute that this device doesn't read yet (docs/design/SCOPES.md): the sign-in reads only
@@ -280,7 +281,7 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold }: { v: FrameVau
   return (
     <li className="entry-row">
       <Link className="entry" to={appletPath(v.key, a.noteId)} {...hold}>
-        <span className="entry-glyph" aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span>
+        <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
         <span className="entry-name">{a.manifest.name}{home && <span className="entry-home">Home</span>}</span>
         <span className="entry-life">{where && <span className="entry-where">{where} · </span>}{life}</span>
         {o && load.state === "ok" && <span className="entry-days" aria-hidden="true"><Days times={load.data.map(updated)} days={7} inline /></span>}
@@ -298,7 +299,7 @@ function Brought({ p }: { p: FramePointer }) {
   return (
     <li>
       <Link className="entry entry-brought" to={p.at ? appletPath(p.at, p.record) : "/add"}>
-        <span className="entry-glyph" aria-hidden="true">{p.glyph ?? "◇"}{"\uFE0E"}</span>
+        <span className="entry-glyph" aria-hidden="true"><Glyph g={p.glyph ?? "◇"} /></span>
         <span className="entry-name">{p.name}</span>
         <span className="entry-life">{line}</span>
       </Link>
@@ -323,7 +324,7 @@ function ComponentSheet({ v, c, onClose }: { v: FrameVault; c: FrameComponent; o
   return (
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={c.name}>
-        <h2><span aria-hidden="true">{c.glyph}{"\uFE0E"}</span> {c.name} <span className="quiet">in {v.vault}</span></h2>
+        <h2><span aria-hidden="true"><Glyph g={c.glyph} /></span> {c.name} <span className="quiet">in {v.vault}</span></h2>
         {c.note && <p className="quiet">{c.note}</p>}
         <ul className="plain sheet-list">
           <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(async () => (await addEmbed(v.key, c.noteId)) === "already" ? "It's on your home already." : "Added to your home. It shows under your home applet, and asks before it runs.")}>Add to home</button></li>
@@ -355,7 +356,7 @@ function AppletSheet({ v, a, onClose }: { v: FrameVault; a: FrameApplet; onClose
   return (
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={a.manifest.name}>
-        <h2><span aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span> {a.manifest.name} <span className="quiet">in {v.vault}</span></h2>
+        <h2><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> {a.manifest.name} <span className="quiet">in {v.vault}</span></h2>
         <ul className="plain sheet-list">
           {!theirs && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => startApplet(v.key, isHome ? null : a.noteId))}>{isHome ? "Don't open on start" : "Open on start"}</button></li>}
           {theirs && !isBrought && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => bringIn(v.key, a.noteId))}>Bring into my Parachute</button></li>}

@@ -4,6 +4,7 @@
 // Under it, what the open bundle opens on (its `start`): the list, or one of the applets on its bar. A tap here is the
 // person's choice on this device, as the bar's long-press "Open on start" is (shell/start.ts).
 import BarSettings from "./BarSettings";
+import { Glyph } from "../ui/Glyph";
 import { useEffect, useState, type ChangeEvent } from "react";
 import { bundlesIn, chooseBundle, chooseBundleIn, effective, find, readSettings, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
 import { chooseStart, forgetStart } from "../shell/start";
@@ -68,19 +69,19 @@ export default function BundleChoice() {
       <fieldset className="plain" disabled={busy}>
         <legend className="sr-only">Which bundle opens</legend>
         {order.map((a) => (
-          <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true">{a.glyph}</span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
+          <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
         ))}
         {others.filter((o) => o.v.key !== home.key).map(({ v, b }) => (
-          <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true">{b.glyph}</span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
+          <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
       </fieldset>
       <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others.some((o) => o.v.key !== home.key) ? " Choosing a bundle kept in another vault makes that vault your home." : ""}</p>
       {/* someone else's bundle: its first screen is theirs, as its bar is */}
       {!bundle.live && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>
-        <label className="line"><span><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true">{homeFace(bundle).glyph}</span> <b>{homeFace(bundle).name}</b></span></label>
+        <label className="line"><span><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
         {firsts.map((p) => (
-          <label key={`${p.vault}/${p.noteId}`} className="line"><span><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true">{p.glyph}</span> <b>{p.name}</b></span></label>
+          <label key={`${p.vault}/${p.noteId}`} className="line"><span><input type="radio" name="opens-on" checked={now === keyOf(p)} onChange={(e) => opensOn(e, p)} /> <span aria-hidden="true"><Glyph g={p.glyph} /></span> <b>{p.name}</b></span></label>
         ))}
       </fieldset>}
       {/* what is on the open bundle's bar: move, unpin, pin another (BarSettings.tsx) */}

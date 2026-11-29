@@ -2,6 +2,7 @@
 // says "Allow first" and leads to its card. Shown when the note's route can't decide (two applets claim it), and on a
 // long-press of any link to a note. A choice is a tap inside the app: it starts the applet for this note.
 import { useState } from "react";
+import { Glyph } from "../../ui/Glyph";
 import { useNavigate } from "react-router";
 import { setDefault, useVault } from "../data";
 import { noteHref, titleOf } from "../../vault/notes";
@@ -53,7 +54,7 @@ function SheetFor({ vault, note, preset, fromRoute }: { vault: string; note: str
             {cands.map((c) => (
               <li key={c.entry.noteId}>
                 <button type="button" className="row sheet-choice" disabled={c.status === "off"} onClick={(e) => pick(e, c)}>
-                  <span className="row-title"><span aria-hidden="true">{c.entry.manifest.glyph}{"\uFE0E"}</span> {c.entry.manifest.name}</span>
+                  <span className="row-title"><span aria-hidden="true"><Glyph g={c.entry.manifest.glyph} /></span> {c.entry.manifest.name}</span>
                   <span className="row-sub">{c.status === "ok" ? `opens ${c.claim.type} notes` : c.status === "updated" ? "changed since you allowed it" : c.status === "off" ? "applets are off on this device" : "Allow first"}</span>
                 </button>
               </li>

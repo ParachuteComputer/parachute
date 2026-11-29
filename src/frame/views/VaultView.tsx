@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Glyph } from "../../ui/Glyph";
 import { Link, useLocation, useParams } from "react-router";
 import { carryOn } from "../FrameRouter";
 import ViewerLine from "./ViewerLine";
@@ -53,7 +54,7 @@ function VaultVisit() {
       {applets?.ok && applets.entries.length > 0 && (
         <ul className="applets" aria-label="Applets">
           {applets.entries.map((a) => (
-            <li key={a.noteId}><Link className="applet-chip" to={appletPath(rec.key, a.noteId)}><span aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span>{a.manifest.name}</Link></li>
+            <li key={a.noteId}><Link className="applet-chip" to={appletPath(rec.key, a.noteId)}><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>{a.manifest.name}</Link></li>
           ))}
         </ul>
       )}

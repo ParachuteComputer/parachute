@@ -3,6 +3,7 @@
 // (shell/frameDeps.ts `vaultAtTap`). `?with=vault` always shows the plain vault view; `?with=choose` (a
 // long-press on a note link in an applet) asks with the Open with… sheet, whatever the defaults say.
 import { useEffect, useState } from "react";
+import { Glyph } from "../../ui/Glyph";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { useHome, useHomeLoaded, useVault } from "../data";
 import ViewerLine from "./ViewerLine";
@@ -74,7 +75,7 @@ export default function NoteRoute() {
     <p className="open-line" role="status">
       {l.others.length === 0 ? (
         <Link to={appletHref(rec.key, l.candidate, ow.note.id)}>
-          <span aria-hidden="true">{l.candidate.entry.manifest.glyph}{"\uFE0E"}</span>{" "}
+          <span aria-hidden="true"><Glyph g={l.candidate.entry.manifest.glyph} /></span>{" "}
           {l.status === "updated" ? `${l.candidate.entry.manifest.name} changed since you allowed it.` : `${l.candidate.entry.manifest.name} can open this.`}
         </Link>
       ) : (

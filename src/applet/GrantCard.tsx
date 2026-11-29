@@ -7,6 +7,7 @@
 // the applet's name, shown quoted and marked unverified. Nothing runs until Allow, and only a real tap counts
 // (`isTrusted`). From the Uni app's GrantCard, reworded for this app.
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
+import { Glyph } from "../ui/Glyph";
 import { siteOfHost } from "../vault/site";
 import { grantLines, type Grant } from "./grant";
 import type { LineOptions } from "./services";
@@ -164,7 +165,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   return (
     <section className="card grant-card" role="region" aria-label={`${name} is asking for access`}>
       <header className="grant-head">
-        <span className="grant-glyph" aria-hidden="true">{glyph}</span>
+        <span className="grant-glyph" aria-hidden="true"><Glyph g={glyph} /></span>
         <h2>{approvedElsewhere ? <>{q} is approved</> : title}</h2>
       </header>
       <p className="grant-sub grant-from">{what === "component" ? <>A component, in its own sealed frame on your page. {from}.</> : <>{from}.</>} <span className="quiet">Its name is its note's, not verified.</span></p>

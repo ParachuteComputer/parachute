@@ -80,7 +80,7 @@ The style tokens, what each draws, and its value in `paper` and in `almanac` (`s
 | `--field-fill` | The ground of a box to write in (search, a text box, a bare input). | `var(--surface)` | `var(--surface)` |
 | `--entry-fill` | A one-line field's ground (the Field part). | `var(--surface)` | `transparent` |
 | `--button-fill` | A plain button's ground. | `var(--surface)` | `var(--surface)` |
-| `--label-ink` | A small label's colour (a kicker over a title, a note's section head). | `var(--muted)` | `var(--accent)` |
+| `--label-ink` | A small label's colour (a kicker over a title, a note's fourth-level heading). | `var(--muted)` | `var(--accent)` |
 | `--line-head` | The rule over a list, a table or a record's fields. | `1px solid var(--line)` | `1px solid var(--text)` |
 | `--line-row` | The rule between two rows. | `1px solid color-mix(in srgb, var(--line) 75%, transparent)` | `1px dotted var(--muted)` |
 | `--line-card` | A card's edge, a toast's, a sheet's top. | `1px solid var(--line)` | `1px solid var(--text)` |

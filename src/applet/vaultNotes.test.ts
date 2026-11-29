@@ -10,7 +10,8 @@ const end = src.indexOf("// ── end pure helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault.tsx");
 const code = transform(src.slice(start, end), { transforms: ["typescript"] }).code;
 type Row = { id: string; title: string; preview?: string; types: string[]; updatedAt?: string };
-const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, withSaved };`)() as {
+const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved };`)() as {
+  opensWithItsName(body: string): boolean;
   wordsOf(r: { title: string; preview?: string; types: string[] }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
@@ -23,6 +24,20 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Tomato trellis ideas", "# Tomato trellis ideas Cattle panel arch over the path.")).toBe("Cattle panel arch over the path.");
     expect(w("Bee course notes", "Bee course notes Smoke first, then lift the lid.")).toBe("Smoke first, then lift the lid.");
     expect(w("Journal 2026-11-27", "# Journal Frost last night.")).toBe("Frost last night.");
+  });
+  it("reads a list's marks as a pause, not as hyphens and boxes (T-476 polish)", () => {
+    expect(w("Market list", "Market list - Twine - A hand fork - [ ] Ask about seed potatoes")).toBe("Twine · A hand fork · Ask about seed potatoes");
+    expect(w("Shopping", "- [x] Milk - [ ] Bread")).toBe("Milk · Bread");
+    // a hyphen inside a word stays, and a sum is a sum
+    expect(w("Note", "2 + 2 makes four")).toBe("2 + 2 makes four");
+    expect(w("Note", "A well-made hand-fork")).toBe("A well-made hand-fork");
+  });
+  it("a first line is a title only when it is a short line of its own", () => {
+    expect(api.opensWithItsName("Beds for spring\n\nTomatoes on the trellis.")).toBe(true);
+    expect(api.opensWithItsName("Beds for spring")).toBe(true);
+    // a quick note with no blank line is one paragraph: all of it would be drawn as the title
+    expect(api.opensWithItsName("Call the plumber\nMonday 9am\nask about the boiler")).toBe(false);
+    expect(api.opensWithItsName(`${"A long first paragraph that runs on. ".repeat(4)}\n\nMore.`)).toBe(false);
   });
   it("never cuts a title out of the middle of a word", () => {
     expect(w("Plan", "Planning the trip to the coast")).toBe("Planning the trip to the coast");
