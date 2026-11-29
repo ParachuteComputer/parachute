@@ -10,7 +10,10 @@ import { inShell } from "../vault/oauth";
 import { addressIn, resolveLink, type Found, type ResolveDeps } from "../links/resolve";
 import { isAppletCode, type VaultNote } from "../applet/modules/vault";
 import { barNow } from "./homeSettings";
-import { countChanged, isSelf, readImports, readWriters } from "../applet/changes";
+import { countChanged, isSelf, readImports, readWriters, type Imports, type Writers } from "../applet/changes";
+
+/** Each vault's writers by name and what its imports made, for Home's line: read once a minute at most. */
+const homeWriters = new Map<string, { at: number; writers: Promise<Writers>; imports: Promise<Imports> }>();
 import { vaultsDeps } from "./vaultsDeps";
 import { ownKind } from "../applet/modules/vaults";
 import { homeVault } from "./frameSource";
@@ -147,10 +150,11 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
         const get = (p: string) => d.request(rec.key, "GET", p);
         try {
           const door = await d.door(rec.key);
-          // the vault's writers by name and what its imports made: two reads a vault (with countChanged's eight, six
-          // vaults are the frame's 60)
-          charge(2);
-          const writers = readWriters(get), imports = readImports(get, door);
+          // the vault's writers by name and what its imports made: two reads a vault, kept a minute (with countChanged's
+          // six and the recent notes, six vaults are the frame's 60)
+          let named = homeWriters.get(rec.key);
+          if (!named || Date.now() - named.at > 60_000) { charge(2); named = { at: Date.now(), writers: readWriters(get), imports: readImports(get, door) }; homeWriters.set(rec.key, named); }
+          const { writers, imports } = named;
           return { rec, ...(await countChanged({ get, door, since, charge, self, account: d.account?.(rec.key) ?? null, own: ownKind,
             people: d.names ? (bys: string[]) => d.names!(rec.key, bys) : undefined, writers: () => writers, imports: () => imports })) };
         }

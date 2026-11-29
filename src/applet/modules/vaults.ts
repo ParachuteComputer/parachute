@@ -523,6 +523,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           held(vault); ctx.charge(1);
           try {
             const named = deps.door(vault).then((door) => writersOf(vault, door, (n) => ctx.charge(n), true));
+            named.catch(() => {});
             const { extension: _e, ...r } = await getRec(vault, id, true, true);
             // who made it and who changed it last, by name (an AI by its key's name; this device's Parachute as you)
             const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;

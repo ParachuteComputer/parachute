@@ -94,8 +94,8 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   six reads at a time; **Older changes** reads the next of each (one read costs at most 34 of a frame's 60 reads in ten
   seconds, charged before the first read, and two more once a minute for the writers and the receipts). A change's two sides as it shows them (`vaults.compare`), the first ten behind
   the list, kept until the record changes. While an AI writes, the list is read again at most every eight seconds. Home's
-  line is lighter: per vault, one read of what changed today, one of what was deleted, six deletions' tombstones at
-  most, and the writers and the receipts (six vaults fit a frame's 60 reads); it waits four seconds at most, then shows no line rather than hold the notes
+  line is lighter: per vault, one read of what changed today, one of what was deleted, four deletions' tombstones at
+  most, and the writers and the receipts, kept a minute (six vaults, with the recent notes, fit a frame's 60 reads); it waits four seconds at most, then shows no line rather than hold the notes
   back, and a vault it couldn't read makes its count "4+".
 - **What it shows of the app's own records.** An applet's code, settings, approvals or saved views changed by another
   writer (an AI with a write key) show, marked the app's own, and aren't put back here. This device's Parachute keeping

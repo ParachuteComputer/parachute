@@ -53,7 +53,7 @@ export type Change = {
 export type ChangesPage = { changes: Change[]; deletes: "shown" | "hidden"; more: boolean };
 
 /** How many of today's deletions Home's line reads the tombstone of, per vault. */
-export const HOME_DELETED = 6;
+export const HOME_DELETED = 4;
 /** How many records one read of changes looks into (each costs a read of its versions). */
 export const CHANGES_RECORDS = 20;
 /** How many deleted records it looks into (each a read of its tombstone): with the records, within a frame's reads (60
@@ -303,7 +303,8 @@ export function writer(by: string | null, via: string | null, mine: boolean, nam
   if (other && (via === null || via === "api" || via === "mcp" || via.startsWith("nostr:"))) return other;
   if (w) {
     const yours = !!by && ((!!account && by === account) || !!names?.[by]?.you);
-    if (ownApp && (w.kind === "person" || yours)) return youOn(deviceIn(w.name));
+    // yours: written for you, or (no person stamped) a key the vault says is a person's
+    if (ownApp && (yours || (!by && w.kind === "person"))) return youOn(deviceIn(w.name));
     if (label) return label;
   }
   return writerName(via, false, { by, account });
@@ -347,8 +348,8 @@ export async function countChanged(opts: { get: Get; door: "records" | "notes"; 
   const note = (via: string | null, at: string, by: string | null, id: string, made = false) => { seen.push({ by, via, at, id, made }); };
   const u = new URLSearchParams({ "meta[updated_at][gte]": since, order_by: "updated_at", sort: "desc", limit: "201" });
   u.set(door === "records" ? "include_body" : "include_content", "false");
-  // the most it reads, charged first (six vaults fit a frame's 60 reads; the writers and the imports are asked once a
-  // vault, by the caller)
+  // the most it reads, charged first (with the writers and the imports, two reads a vault asked by the caller, and
+  // Home's recent notes, six vaults fit a frame's 60 reads)
   charge(2 + HOME_DELETED);
   const raw = await get(`/${door}?${u.toString()}`);
   const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];

@@ -12,7 +12,7 @@ type Call = { method: string; path: string; body?: unknown };
 
 /** A hub with records (by id), their versions (newest first) and deleted records. */
 function hub(opts: { records?: Record<string, Record<string, unknown>>; versions?: Record<string, Record<string, unknown>[]>; deleted?: Record<string, unknown>[] | "refused"; yes?: boolean; self?: string;
-  /** what `GET /writers` answers (absent: 404, as a released core) */ writers?: Record<string, unknown>[]; receipts?: Record<string, unknown>[] }) {
+  /** what `GET /writers` answers (absent: 404, as a released core) */ writers?: Record<string, unknown>[]; receipts?: Record<string, unknown>[]; account?: string }) {
   const calls: Call[] = [];
   const asked: string[] = [];
   const records = opts.records ?? {}, versions = opts.versions ?? {};
@@ -21,6 +21,7 @@ function hub(opts: { records?: Record<string, Record<string, unknown>>; versions
     door: async () => "records",
     applets: async () => [],
     self: () => opts.self ?? null,
+    account: () => opts.account ?? null,
     async request(_v, method, path, body) {
       calls.push({ method, path, body });
       if (path.startsWith("/types")) return [];
@@ -216,6 +217,8 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
       ["u-me", CLAUDE, false, "Claude"],
       ["u-bo", CLAUDE, false, "Bo's Claude"],
       ["u-bo", PHONE, false, "Bo"],
+      // someone not named here (their name unknown), on their phone: never "you"
+      ["u-zed", PHONE, false, "Parachute in Chrome on Android"],
       ["u-me", "key:cccc0000-1111-4222-8333-944455556666", false, "An app (cccc0000)"],
       ["u-me", "key:claude", false, "claude"],
       // a key the person minted by name is theirs too (a box says `person` of it): it reads by its name, not as a device
@@ -241,7 +244,7 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
     const PHONE2 = "key:6e6e0000-1111-4222-8333-944455556666";
     const h = hub({ records: { A: rec("A"), B: rec("B"), C: rec("C"), P: rec("P"), Q: rec("Q") },
       versions: { A: [ver(CLAUDE, 10)], B: [ver(OTHER, 20)], C: [ver("key:me0000aa-1111-4222-8333-944455556666", 30)], P: [ver(PHONE, 40)], Q: [ver(PHONE2, 41)] }, deleted: [],
-      self: "me0000aa-1111-4222-8333-944455556666", writers: [{ via: OTHER, name: "Claude", kind: "app" }, { via: CLAUDE, name: "Claude", kind: "app" },
+      self: "me0000aa-1111-4222-8333-944455556666", account: "u-me", writers: [{ via: OTHER, name: "Claude", kind: "app" }, { via: CLAUDE, name: "Claude", kind: "app" },
         // two phones of the person's, read alike: still two writers, so putting back one's changes leaves the other's
         { via: PHONE, name: cloudOwnName(ANDROID), kind: "person" }, { via: PHONE2, name: cloudOwnName(ANDROID), kind: "person" }] });
     const since = new Date(now - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
