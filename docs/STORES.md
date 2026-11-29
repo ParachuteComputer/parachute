@@ -231,7 +231,8 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   (`scripts/ios-drive.sh`, `scripts/ios-drive/`): paste a key, sign in to a throwaway hub through its Approve page, see the
   applets, open Rooms, allow it with Face ID (enrolled on the simulator, and matched), see a room on a fake relay
   (`e2e/ios/world.ts`). Screenshots are the artifact `ios-drive`.
-- **testflight** (after the simulator job passes; a `testflight-*` tag on a commit of `next`, a release tag, or by hand once `ios.yml` is on `main`:
+- **testflight** (on `macos-26`, for Xcode 26: App Store Connect refuses builds made with an SDK older than iOS 26, and
+  the job checks the .ipa's SDK before uploading; after the simulator job passes; a `testflight-*` tag on a commit of `next`, a release tag, or by hand once `ios.yml` is on `main`:
   GitHub dispatches only the default branch's workflows; never a pull request): signed for the App Store and uploaded with `altool`, when all
   three iPhone secrets are set: `IOS_CERTIFICATE` (the Apple Distribution certificate with its key, a .p12, base64),
   `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION` (the App Store profile, base64). The upload uses the App Store
