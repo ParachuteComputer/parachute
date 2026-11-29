@@ -99,7 +99,7 @@ export const FRAME_KIT = String.raw`(function () {
   // what the person is waiting on goes ahead of the line: a tap's call (it needs the tap still fresh: a link, a file,
   // an answer to Uni's card, trusting its key, a secret), a post, the frame's height. One of the 8 places is kept for
   // these, so a tap is sent at once however many pictures and card checks are out.
-  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "voice.record": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
+  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "voice.record": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
     "services.answer": 1, "services.trust": 1, "services.secret": 1, "services.forgetSecret": 1, "back.hold": 1 };
   // what must land in the order it was asked goes one at a time, each kind in a lane of its own: what the applet keeps
   // on the device (one store: a read is in the lane too, so it sees the writes asked before it), the frame's height
@@ -493,6 +493,7 @@ export const FRAME_KIT = String.raw`(function () {
       // with app: [changes] (level 5): what others changed today, how many and by whom; {count, names, more, href}
       changes: function () { return call("app", "changes", {}); },
       open: function (href) { return call("app", "open", { href: href }); },
+      yourAccount: function () { return call("app", "yourAccount", {}); },
       copy: function (text) { return call("app", "copy", { text: text }); },
       links: function (links, from) { var p = { links: links }; if (typeof from === "string") p.from = from; return call("app", "links", p); },
       follow: function (link, o) {

@@ -81,7 +81,9 @@ export type HeldVault = { key: string; name: string; host: string; mine: boolean
    *  such page (Parachute Cloud, for now) */
   view: string | null;
   /** who can open the vault's address: only this device, devices on the person's network, or anyone */
-  reach: "this-device" | "network" | "anyone" };
+  reach: "this-device" | "network" | "anyone";
+  /** it is on Parachute Cloud (vault/onCloud.ts): who reaches it is on Cloud's account page, Settings › Your account */
+  cloud?: boolean };
 /** A hub the device holds vaults on, and the one address an AI gets there (T-476: `<hub>/mcp`, every vault the person
  *  lets it reach), or null where each vault keeps its own address. `vaults`: the keys of the vaults held on it. */
 export type HubRow = { host: string; address: string | null; vaults: string[] };

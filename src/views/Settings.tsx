@@ -34,6 +34,7 @@ import { listHub } from "../shell/homeSettings";
 import { askVault, signOutOf } from "../vault/signInFlow";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
+import AccountSettings from "./AccountSettings";
 import BundleSections from "./BundleSections";
 import { appletsNeedingWrite, forgetOwnWrite, giveBack, heldLevel, ownWrite } from "../vault/reach";
 import { reachCount, reachLine, why } from "./reachWords";
@@ -234,6 +235,10 @@ export default function Settings({ children }: { children?: ReactNode }) {
         </section>
         <AppletSettings vaults={vaults} />
         <ServicesSettings />
+      </Group>
+      {/* on Parachute Cloud only (AccountSettings: hidden elsewhere, and the group with it) */}
+      <Group id="g-account" title="Your account">
+        <AccountSettings />
       </Group>
       <Group id="g-device" title="This device">
         {shown.security && <SecuritySettings />}

@@ -36,6 +36,10 @@ you and your AIs and agents, each with its own key, so they come first; then peo
   session only, for Vault alone: never as the vault's token, never refreshed, and ended at the hub (its access and
   refresh tokens) when the person leaves Sharing, when the shell leaves or hides Vault, when the page goes, or after the
   hub's 15 minutes (`src/vault/manage.ts`).
+- **On Parachute Cloud** there is no **Show them all** (T-476 sims: it asked for the admin tick twice and still never
+  listed what Cloud connects). One line says the AIs and apps connected are on the account page, with **Settings › Your
+  account**, which goes to that group of Settings; its **Connected AIs** opens Cloud's account page, where each vault
+  lists them with **Disconnect**.
 - **The list** is the hub's (`GET <hub>/account/vaults/<v>/statements`): every credential that reaches the vault is a
   row, by name: a key made here, an AI or app connected by OAuth (with the name it registered), this app on another
   device, a key that reaches several vaults. Each says what it may do (reads; reads and changes; manages; downloads a

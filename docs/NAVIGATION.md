@@ -73,7 +73,10 @@ Three layers, from what no record can touch to what is most yours.
    elsewhere. Otherwise
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI: it is a setting (Settings → **Your AI**), a first
-   step in Start here on a new vault, and a place on Parachute Simplified's bar.
+   step in Start here on a new vault, and a place on Parachute Simplified's bar. On Parachute Cloud, what the account
+   holds is in Settings → **Your account** (T-476 sims): **Download everything**, **Connected AIs** and **Delete my
+   account**, each a link out to Cloud's account page (a new tab; the system browser in the app). On a hub of your own
+   there is no such group.
 3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
    the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open

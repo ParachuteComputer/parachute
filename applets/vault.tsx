@@ -18,7 +18,9 @@ import { app, Button, Empty, Field, Fields, link as links_, List, Loading, Note,
 
 type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** where a published record is read (this plus its id): null where the hub has none; absent from an older app */
-  view?: string | null; reach?: "this-device" | "network" | "anyone" };
+  view?: string | null; reach?: "this-device" | "network" | "anyone";
+  /** on Parachute Cloud: who reaches it is on Cloud's account page (Settings › Your account); absent from an older app */
+  cloud?: boolean };
 type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
 type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
 type Rec = { id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
@@ -1151,7 +1153,10 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
             {canCopy && <Button small onClick={() => copy(made.url)}>Copy link</Button>}
           </div>}
         </div>}
-        {listed && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
+        {/* on Parachute Cloud the AIs and apps connected are on its account page: one line there, no hub's yes to ask */}
+        {v.cloud && <div className="acts"><p className="note-meta">The AIs and apps connected to {v.name} are on your account page, where you can disconnect them.</p>
+          {typeof (app as { yourAccount?: unknown }).yourAccount === "function" && <Button small kind="quiet" onClick={() => void (app as unknown as { yourAccount(): Promise<boolean> }).yourAccount().catch(() => false)}>Settings › Your account</Button>}</div>}
+        {listed && !v.cloud && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
           : managing === null ? <Loading />
           : !managing && <div className="acts"><p className="note-meta">Your hub keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
@@ -1165,7 +1170,7 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
           ...a.applets.map((x) => ({ key: `applet:${x.noteId}`, glyph: x.glyph, title: x.name, meta: `an applet on this device · ${x.changes ? "reads and changes" : "reads"}${x.since ? ` · since ${when.date(x.since)}` : ""}`,
             aside: <Button small kind="quiet" onClick={() => vaults.revoke(v.key, x.noteId).then(() => { toast(`${x.name} revoked.`); return load(); }, (e: unknown) => quiet(e, "Not revoked"))}>Revoke</Button> })),
           ...apps, ...endedRows("apps")]} />
-        {!listed && <p className="note-meta">The keys and AIs your hub has let in are listed on your hub, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your hub can't list them here yet."}</p>}
+        {!listed && !v.cloud && <p className="note-meta">The keys and AIs your hub has let in are listed on your hub, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your hub can't list them here yet."}</p>}
         {pub && pub.length > 0 && <List label="Anyone with the link" rows={pub.map((r) => ({ key: r.id, title: r.title, meta: v.view === null ? "marked published: this Parachute has no link for it yet" : "published: anyone with its link can read it" }))} />}
       </section>}
     </Page>

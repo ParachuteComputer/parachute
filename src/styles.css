@@ -377,6 +377,10 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 /* a link drawn as a button reads as the button, not a link */
 a.quiet-button { color: var(--text); text-decoration: none; display: inline-block; }
 /* a vault made there since this device signed in (vault/newVaults.ts): one quiet line, a tap adds it (Notes, Settings) */
+/* Settings › Your account (views/AccountSettings.tsx): a link out a line, what it opens under it */
+.account-rows { margin: 4px 0 2px; }
+.account-rows li { padding: 6px 0; }
+.account-rows li > span { display: block; }
 .parachute-new { margin: 8px 0 4px; }
 .parachute-new li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
 .parachute-new-add { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; font: italic var(--fs-lead)/1.4 var(--serif); color: var(--muted); }
