@@ -51,7 +51,7 @@ input[type="checkbox"]:checked::before { width: 11px; height: 9px; border-radius
 /* a system that draws its own colours draws its own boxes */
 @media (forced-colors: active) { input[type="radio"], input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } input[type="radio"]::before, input[type="checkbox"]::before { content: none; } }
 /* a choice whose words run to a second line: they line up under the first, clear of the ring */
-label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) { display: block; padding-left: 26px; text-indent: -26px; }
+label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) { display: block; padding-inline-start: 26px; text-indent: -26px; }
 label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) > * { text-indent: 0; }
 }
 
@@ -214,7 +214,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .passcode-line { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
 .grant-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
 /* the card's answers are one height */
-.grant-actions > :is(.primary, .secondary, .quiet-button) { min-height: 40px; padding-inline: 16px; font-size: var(--fs-body); }
+.grant-card > .grant-actions > :is(.primary, .secondary, .quiet-button) { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding-inline: 16px; font-size: var(--fs-body); }
 /* the shell's recorder (views/DeviceSheets.tsx): its time in words and figures, the dock fades in once; in it nothing moves but the figures and the shape of what it hears, drawn as it comes */
 /* it rests at the foot of the applet's screen, in its flow and held there (sticky), never over the applet: the frame
    above gets shorter (its least height let go), so the applet still scrolls under a finger while it records and its

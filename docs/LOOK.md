@@ -87,7 +87,8 @@ applet that moves things in its own code asks the kit `still()` first.
 
 ## Controls
 
-- **Two button heights:** 36 px, and 28 px small; a finger gets 44 px either way.
+- **Two button heights:** 36 px, and 28 px small; a finger gets 44 px either way. A quiet button (a way out, a way
+  back) is a line of words, as tall as its text.
 - **A tick and a choice are drawn in ink:** a ring, filled in the accent when chosen, in the app's own screens and on a
   bare `<input>` in an applet (the kit's `Fields` tick and a task box inside a note keep theirs; a system that forces
   its own colours draws its own boxes).

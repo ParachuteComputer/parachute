@@ -132,11 +132,12 @@ const CSS = `
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
 /* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
    which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
-.vlt .np .pa-list ul { margin-inline: -10px; }
-.vlt .np .pa-row { box-sizing: border-box; padding-inline: 10px; }
-.vlt .np .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+/* (the list's column only: the lists inside the open note beside it keep the kit's own, and its paper never scrolls sideways) */
+.vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
+.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
+.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
-.vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px 0 calc(var(--gap) * 1.25 - 8px); padding: 8px 0; }
+.vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
 .vlt .doors > * { flex: none; }
 .vlt .doors .pa-button { padding-inline: 9px; }
