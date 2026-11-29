@@ -97,6 +97,9 @@ const CSS = `
 .vlt .bar .pa-search { margin: 0; }
 .vlt .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 var(--gap); }
 .vlt .chips:empty { display: none; }
+/* a note's way back to the list, drawn as a page's own (.pa-back) */
+.vlt .wayback { display: block; margin: 0 0 2px; }
+.vlt .wayback .pa-button { padding-left: 0; font: italic var(--fs-body) var(--serif); text-decoration: none; }
 .vlt .chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: var(--fs-small) var(--sans); }
 .vlt .chip.type { border-left-color: var(--accent); font-weight: 600; }
 .vlt .note-meta { margin: 0 0 var(--gap); font: italic var(--fs-small) var(--serif); color: var(--muted); }
@@ -124,14 +127,17 @@ const CSS = `
 .vlt .ldiff .sign { display: inline-block; width: 1.2em; font-family: var(--mono); }
 /* the vault's notes: a calm list (a title, its first words on one line, when), the open note beside it on a computer */
 .vlt .np { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--gap) * 2); }
-@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
+@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px); max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
 .vlt .np .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
-.vlt .np .pa-row[aria-current="true"] .pa-row-aside { padding-right: 8px; }
+/* every row keeps one inset, in the list's own gutter, so the row that is open is a quiet fill and its words don't move */
+.vlt .np .pa-row { box-sizing: border-box; width: calc(100% + 20px); margin-inline: -10px; padding-inline: 10px; }
+.vlt .np .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
-.vlt .doors { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: -8px 0 calc(var(--gap) * 1.25 - 8px); padding: 8px 0; }
+.vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px 0 calc(var(--gap) * 1.25 - 8px); padding: 8px 0; }
 .vlt .doors::-webkit-scrollbar { display: none; }
 .vlt .doors > * { flex: none; }
+.vlt .doors .pa-button { padding-inline: 9px; }
 /* beside the open note on a computer the list's column is narrow, and nothing scrolls sideways under a pointer: they wrap */
 @media (min-width: 900px) { .vlt .doors { flex-wrap: wrap; overflow: visible; } }
 .vlt .hint { margin: 18vh 0 0; text-align: center; font: italic var(--fs-body) var(--serif); color: var(--muted); }
@@ -235,7 +241,9 @@ async function notesFrom(vault: string, offset: number): Promise<{ rows: Rec[]; 
 function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
-    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1").replace(/\s+/g, " ").trim();
+    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
+    // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
+    .replace(/(^|\s)[-+]\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
   const raw = (r.preview ?? "").trim();
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
@@ -243,7 +251,7 @@ function wordsOf(r: { title: string; preview?: string; types: string[] }): strin
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;–—-]+/, "")].filter(Boolean).join(" · ");
+  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */
@@ -838,7 +846,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   const canCopy = typeof (app as { copy?: unknown }).copy === "function";
   return (
     <article aria-label={r.title} ref={top}>
-      {back && <Button kind="quiet" onClick={back.onPress}>{`← ${back.label}`}</Button>}
+      {back && <span className="wayback"><Button kind="quiet" onClick={back.onPress}>{`← ${back.label}`}</Button></span>}
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>

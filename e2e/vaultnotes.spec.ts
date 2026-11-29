@@ -122,6 +122,27 @@ test.describe("Vault's notes", () => {
     await expect(note.getByRole("region", { name: "Versions" })).toBeVisible();
   });
 
+  // T-476 polish (Aaron, 11-29: "one more stylistic pass"): the note reads like a page, and writing in it moves nothing
+  test("a note reads like a page: its first line is its title, a ## is bigger than the words under it, and the editor has the reader's type", async ({ page }) => {
+    await api(hub(), "POST", "notes", { path: "Garden/Beds for spring", content: "Beds for spring\n\n## South bed\n\nTomatoes on the trellis, basil under them." });
+    await openVault(page);
+    await notes(page).getByRole("button", { name: /Beds for spring/ }).click();
+    const note = vaultUi(page).locator(".paper .pa-note");
+    const px = (sel: string) => note.locator(sel).first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    const words = await px("p:nth-of-type(2)");
+    expect(await px("p:first-child")).toBeGreaterThan(words * 1.5);
+    expect(await note.locator("p:first-child").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Fraunces"?,/);
+    expect(await px("h2")).toBeGreaterThan(words * 1.1);
+    const read = await note.locator("p:nth-of-type(2)").evaluate((e) => { const c = getComputedStyle(e); return [c.fontSize, c.lineHeight, c.fontFamily]; });
+    await note.locator("p:nth-of-type(2)").click();
+    const box = vaultUi(page).getByRole("textbox", { name: "The note's words" });
+    await expect(box).toBeVisible();
+    expect(await box.evaluate((e) => { const c = getComputedStyle(e); return [c.fontSize, c.lineHeight, c.fontFamily]; })).toEqual(read);
+    // the bar: the app's own places are drawn marks, and a place you are not in is no box (places.spec.ts has the tab you are in)
+    await expect(page.locator(".home-bar-settings .home-bar-glyph svg")).toHaveCount(1);
+    expect(await page.locator(".home-bar-settings").evaluate((e) => getComputedStyle(e).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");
+  });
+
   test("on a computer the notes stay beside the open note; on a phone the note takes their place", async ({ page }) => {
     await openVault(page);
     await notes(page).getByRole("button", { name: /Seed swap/ }).click();

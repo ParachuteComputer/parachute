@@ -24,6 +24,12 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Bee course notes", "Bee course notes Smoke first, then lift the lid.")).toBe("Smoke first, then lift the lid.");
     expect(w("Journal 2026-11-27", "# Journal Frost last night.")).toBe("Frost last night.");
   });
+  it("reads a list's marks as a pause, not as hyphens and boxes (T-476 polish)", () => {
+    expect(w("Market list", "Market list - Twine - A hand fork - [ ] Ask about seed potatoes")).toBe("Twine · A hand fork · Ask about seed potatoes");
+    expect(w("Shopping", "- [x] Milk - [ ] Bread")).toBe("Milk · Bread");
+    // a hyphen inside a word stays
+    expect(w("Note", "A well-made hand-fork")).toBe("A well-made hand-fork");
+  });
   it("never cuts a title out of the middle of a word", () => {
     expect(w("Plan", "Planning the trip to the coast")).toBe("Planning the trip to the coast");
     expect(w("Plan", "Plan: the coast in May")).toBe("the coast in May");

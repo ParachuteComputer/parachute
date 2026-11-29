@@ -77,6 +77,8 @@ div.pa-row { cursor: default; }
 .pa-note code, .pa-note pre { font-family: var(--mono); font-size: .88em; }
 .pa-note pre { overflow-x: auto; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-field); }
 .pa-note table { border-collapse: collapse; } .pa-note td, .pa-note th { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+/* a table's first column starts at the text's own margin */
+.pa-note :is(td, th):first-child { padding-left: 0; }
 .pa-note img { max-width: 100%; }
 
 /* Link and Linked (links.tsx): a link in the accent; held, it asks Open with…, so the webview's own menu stays away */
@@ -156,6 +158,8 @@ div.pa-row { cursor: default; }
 .pa-write-box { display: block; width: 100%; box-sizing: border-box; min-height: 6em; padding: 12px 14px; border: var(--field-line); border-radius: var(--radius-field);
   background: var(--field-fill); color: var(--text); font: var(--fs-lead)/1.5 var(--serif); resize: vertical; }
 .pa-write-box:focus { outline: none; border-color: var(--text); }
+/* no corner to drag where there is no pointer to drag it */
+@media (pointer: coarse) { .pa-write-box { resize: none; } }
 .pa-write-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .pa-write.pa-line { display: flex; align-items: end; gap: 8px; margin: 0; }
 .pa-line .pa-write-box { flex: 1; min-width: 0; min-height: 2.4em; max-height: 9em; padding: 8px 10px; font: var(--fs-body)/1.4 var(--sans); resize: none; }
