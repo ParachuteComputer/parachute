@@ -18,6 +18,9 @@
 // must be in one of them and not an applet's code (the hub also matches a path's other case, or a title). A short form
 // or an address counts only a note found by its own id, for the same reason, and an address whose note isn't a ULID (an
 // older id, or a guessed path) is not looked up: it goes to the link's screen, as a vault not held does.
+// An applet's address (`…/v/<vault>/a/<id>`, T-476) is "note" only when the record its id names is an applet's code, so
+// for an id an applet already holds in a vault it was given, the answer also says whether that record is code: one bit,
+// about a record it could name anyway. In a Parachute this device doesn't hold it is null: a web address, as before.
 import { noteHref } from "../vault/notes";
 import { originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
 import { appletPath } from "../open/paths";
@@ -26,7 +29,8 @@ import { linkFor } from "./parse";
 
 export type Answer = "note" | "away" | null;
 export type Found = { id: string; path: string; code: boolean };
-export type Resolved = { answer: "note"; href: string } | { answer: "away"; href: string } | { answer: null };
+/** `applet`: the href is an applet's own address (open-with has nothing to decide there). */
+export type Resolved = { answer: "note"; href: string; applet?: true } | { answer: "away"; href: string } | { answer: null };
 
 export type ResolveDeps = {
   vaults(): readonly VaultRecord[];
@@ -42,6 +46,10 @@ export type ResolveDeps = {
   /** Whether a note named by its id in `rec`, which couldn't be asked, still counts as there (its screen reads it
    *  again): the applet's own vault. None, if not said. */
   unreached?(rec: VaultRecord): boolean;
+  /** The web app's own origin, when this is the web app (none in the installed app, whose pages have no web address).
+   *  An address there is this app's own (`<app>/v/<vault>/n/<id>`, as a hub hands an AI: T-476): it names a vault of
+   *  the person's by its name, as the short form does, whatever hub holds it. None, if not said. */
+  self?(): string | null;
 };
 
 const bare = (u: string) => u.replace(/\/+$/, "");
@@ -77,13 +85,13 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   const first = async (recs: readonly VaultRecord[], idsOrPaths: string[], ok: (f: Found) => boolean = () => true): Promise<Resolved | null> => {
     for (const rec of recs) for (const p of idsOrPaths) {
       const f = await d.find(rec, p, ok).catch(() => { if (!unasked && d.unreached?.(rec)) unasked = rec; return null; });
-      if (f && ok(f)) return { answer: "note", href: hrefIn(rec.key, f.id, applet) };
+      if (f && ok(f)) return { answer: "note", href: hrefIn(rec.key, f.id, applet), ...(applet ? { applet: true as const } : {}) };
     }
     return null;
   };
   // a note named by its id in a held vault that couldn't be asked: its screen, which reads it again (a wikilink names a
   // path, which a guess could probe, so it stays nothing)
-  const maybe = (note: string): Resolved | null => (unasked ? { answer: "note", href: hrefIn((unasked as VaultRecord).key, note, applet) } : null);
+  const maybe = (note: string): Resolved | null => (unasked ? { answer: "note", href: hrefIn((unasked as VaultRecord).key, note, applet), ...(applet ? { applet: true as const } : {}) } : null);
   if (ref.kind === "wiki") {
     const here = d.here();
     return (here && (await first([here], wikiPaths(ref.target, from).filter((p) => d.mayRead(p)), (f) => d.mayRead(f.path) && !f.code))) || { answer: null };
@@ -95,7 +103,13 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   // and only an id as core makes them is asked for at all: any other word is a path or a title to the hub
   if (!ULID.test(ref.note)) return ref.kind === "short" ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
   if (ref.kind === "short") return (await first(d.vaults().filter((r) => r.vault === ref.vault), [ref.note], byId)) || maybe(ref.note) || { answer: null };
+  // this app's own address: a vault of the person's by its name, as the short form names one; found nowhere, it is
+  // nothing to open here (a web address like any other: drawn as one, and a tap loads it)
+  if (d.self?.() === ref.issuer) return (await first(d.vaults().filter((r) => r.vault === ref.vault), [ref.note], byId)) || maybe(ref.note) || { answer: null };
   const held = d.vaults().filter((r) => holds(r, ref.issuer, ref.vault));
+  // an applet's address in a Parachute this device doesn't hold is a web address like any other, as it was before the
+  // app read them: the link's screen is for a note, which this may not be
+  if (applet && !held.length) return { answer: null };
   return (await first(held, [ref.note], byId)) || maybe(ref.note) || away(ref.issuer, ref.vault, ref.note);
 }
 const away = (issuer: string, vault: string, note: string): Resolved =>

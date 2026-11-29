@@ -6,6 +6,7 @@ import { markTap } from "../open/mark";
 import { clientFor, keptClientFor } from "../vault/client";
 import { isAppOwn, noteHref, titleOnly } from "../vault/notes";
 import { listVaults, type VaultRecord } from "../vault/store";
+import { inShell } from "../vault/oauth";
 import { addressIn, resolveLink, type Found, type ResolveDeps } from "../links/resolve";
 import { isAppletCode, type VaultNote } from "../applet/modules/vault";
 import { barNow } from "./homeSettings";
@@ -69,7 +70,9 @@ export function noteFinder(read: (rec: VaultRecord, idOrPath: string) => Promise
 /** `here`: the applet's own vault (a wikilink's, and where `address` makes its addresses); `reads`: the folders it may
  *  read there (a wikilink is looked up only in them); `given`: the vaults it may read across, by this device's key
  *  (docs/ACCESS.md proposal 5): `recent`, `changes` and `links` read only those (none, unless said). A tap (`follow`)
- *  still goes to a note in any vault this device holds: the applet learns only whether the tap opened something. */
+ *  still goes to a note in any vault this device holds: the applet learns only whether the tap opened something. A tap
+ *  on an applet's address (T-476) goes to that applet, with the record its address names: it still takes the person's
+ *  tap, and the applet is handed the record only when its own `opens` claims it (views/AppletScreen.tsx). */
 export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameElement | null, picker: Picker, here: () => VaultRecord | null = () => null, reads: readonly string[] = [], given: (key: string) => boolean = () => false): AppDeps {
   const tappingInApplet = () => tappingIn(frame);
   // where a link leads, from the copy kept of that read at once (vault/readCache.ts): the note's route judges it again
@@ -86,8 +89,10 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
   // a note in a vault that can't be asked now still counts, only in the applet's own vault: it knows that one, and
   // another's name, drawn or tapped, would say which vaults are held (links/resolve.ts)
   const ownVault = (rec: VaultRecord) => rec.key === here()?.key;
-  const resolver = (): ResolveDeps => ({ vaults: givenVaults, here, mayRead, find, unreached: ownVault });
-  const tapResolver = (): ResolveDeps => ({ vaults: listVaults, here, mayRead, find: (rec, p, ok) => timed(find(rec, p, ok), TAP_READ_MS), unreached: ownVault });
+  // the web app's own origin: an address there is this app's own, and names the person's vault by its name (T-476)
+  const self = () => (inShell() ? null : location.origin);
+  const resolver = (): ResolveDeps => ({ vaults: givenVaults, here, mayRead, find, unreached: ownVault, self });
+  const tapResolver = (): ResolveDeps => ({ vaults: listVaults, here, mayRead, find: (rec, p, ok) => timed(find(rec, p, ok), TAP_READ_MS), unreached: ownVault, self });
   return {
     async links(links, from, charge) {
       // the same for every link, read or not (a wikilink may take two): what it costs says nothing of what it names
@@ -105,9 +110,11 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
       if (r.answer === "note") {
         // a note no applet claims opens in Vault at once, decided from what this device read (frameDeps.ts); else the
         // note's route decides, on the applets as the hub has them now
-        const vault = choose ? null : await vaultAtTap(r.href);
+        // an applet's own address goes there as it is: Open with… chooses among applets for a note, and its address
+        // may carry a query of its own (the record to open in it)
+        const vault = choose || r.applet ? null : await vaultAtTap(r.href);
         if (!tappingInApplet() || location.href !== at) return false;
-        const to = vault ?? (choose ? `${r.href}?with=choose` : r.href);
+        const to = vault ?? (choose && !r.applet ? `${r.href}?with=choose` : r.href);
         markTap(new URL(to, "http://app.invalid").pathname);
         go(to);
       } else go(r.href);

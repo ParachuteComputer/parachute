@@ -37,13 +37,13 @@ describe("app.links through a real session", () => {
 describe("app.follow", () => {
   // the hub is the network: faked, answering when the test says
   const ID = "01KA3Z9V6B2W8XQJ4M7N5P0R1S";
-  async function setup(own = false) {
+  async function setup(own = false, tags: string[] = []) {
     const { saveVault, listVaults } = await import("../vault/store");
     saveVault({ issuer: "https://hub.example", vault: "kitchen", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", scope: "vault:kitchen:read", addedAt: "" } as never);
     let answer: () => void = () => {};
     const gate = new Promise<void>((r) => { answer = r; });
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL) => { await gate; const id = new URL(String(input instanceof Request ? input.url : input)).searchParams.get("id"); return new Response(JSON.stringify([{ id, path: "Recipes/Toast", content: "" }]), { status: 200, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => { await gate; const id = new URL(String(input instanceof Request ? input.url : input)).searchParams.get("id"); return new Response(JSON.stringify([{ id, path: "Recipes/Toast", content: "", tags }]), { status: 200, headers: { "content-type": "application/json" } }); }) as typeof fetch;
     const frame = document.createElement("iframe");
     document.body.append(frame);
     frame.getClientRects = () => [{}] as unknown as DOMRectList;
@@ -56,6 +56,30 @@ describe("app.follow", () => {
     const other = appDeps((h) => went.push(h), () => frame, { pick: async () => [] });
     return { d, other, went, answer, wearOff: () => { active = false; }, done: () => { globalThis.fetch = realFetch; frame.remove(); } };
   }
+  // T-476: an applet's address, as a hub hands an AI. A hold (Open with…) on one goes to the applet as it is: its
+  // address may carry a query of its own, and there is nothing to choose among.
+  it("a tap or a hold on an applet's address goes to the applet with the record it names, and never gets ?with=choose", async () => {
+    const NOTE = "01KA3Z9V6B2W8XQJ4M7N5P0R1N";
+    for (const choose of [false, true]) {
+      const s = await setup(false, ["applet"]);
+      try {
+        const p = s.d.follow(`https://hub.example/v/kitchen/a/${ID}?note=${NOTE}&screen=one`, undefined, choose);
+        s.answer();
+        expect(await p).toBe(true);
+        expect(s.went).toEqual([`/v/kitchen/a/${ID}?note=${NOTE}&screen=one`]);
+      } finally { s.done(); }
+    }
+  });
+  it("the web app's own address names the person's vault by its name, whatever hub holds it; a hold on a note's still asks", async () => {
+    const s = await setup();
+    try {
+      // jsdom's own origin stands for the web app's
+      const p = s.d.follow(`${location.origin}/v/kitchen/n/${ID}`, undefined, true);
+      s.answer();
+      expect(await p).toBe(true);
+      expect(s.went).toEqual([`/v/kitchen/n/${ID}?with=choose`]);
+    } finally { s.done(); }
+  });
   it("a tap whose note answers at once opens it", async () => {
     const s = await setup();
     try {

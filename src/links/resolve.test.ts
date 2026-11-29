@@ -110,11 +110,24 @@ describe("wikiPaths", () => {
   it("an applet's address on a held vault opens the applet, with the record to open in it; a note's id there is no applet", async () => {
     const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
     notes.kitchen[APPLET] = { id: APPLET, path: "Applets/Recipes", code: true };
-    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}` });
-    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}&screen=one` });
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}`, applet: true });
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, applet: true });
     // a note's id in an applet's address: not an applet, so the link's screen, as for a vault not held
     expect((await resolveLink(`https://hub.example/v/kitchen/a/${ID}`, undefined, deps())).answer).toBe("away");
-    expect((await resolveLink(`https://other.example/v/kitchen/a/${APPLET}`, undefined, deps())).answer).toBe("away");
+    // in a Parachute this device doesn't hold it is a web address like any other, as before the app read them
+    expect(await resolveLink(`https://other.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual({ answer: null });
+    delete notes.kitchen[APPLET];
+  });
+  it("the web app's own address names a held vault by its name, a note or an applet; one found nowhere is a web address", async () => {
+    const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
+    notes.kitchen[APPLET] = { id: APPLET, path: "Applets/Recipes", code: true };
+    const web = () => ({ ...deps(), self: () => "https://my.example" });
+    expect(await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, web())).toEqual({ answer: "note", href: `/v/kitchen/n/${ID}` });
+    expect(await resolveLink(`https://my.example/v/kitchen/a/${APPLET}?note=${ID}`, undefined, web())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}`, applet: true });
+    expect(await resolveLink(`https://my.example/v/garden/n/${ID}`, undefined, web())).toEqual({ answer: null });
+    expect(await resolveLink(`https://my.example/v/kitchen/n/${OTHER}`, undefined, web())).toEqual({ answer: null });
+    // the installed app has no web address of its own: the same address is another Parachute's
+    expect((await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, deps())).answer).toBe("away");
     delete notes.kitchen[APPLET];
   });
 });

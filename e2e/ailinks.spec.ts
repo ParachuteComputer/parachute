@@ -88,9 +88,9 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
     await page.goto(address.record);
     await expectInVault(page, VAULT, plain.id, "Plain note");
 
-    // the applet's address written in a note and tapped inside the app (here on the hub's own origin, as a box that
-    // serves the app itself writes it): the applet, not a browser tab
-    const note = await create({ path: "Link notes/Has a link", content: `# Has a link\n\nYour applet: ${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}\n` });
+    // the same link the hub handed out, written in a note and tapped inside the app: the applet, in place, not a
+    // browser tab (the app's own address names the person's vault, whatever hub holds it)
+    const note = await create({ path: "Link notes/Has a link", content: `# Has a link\n\nYour applet: ${address.inApplet}\n` });
     await page.goto(`${APP}/v/${VAULT}/n/${note.id}`);
     await expectInVault(page, VAULT, note.id, "Has a link");
     await page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("link", { name: new RegExp(`/a/${applet.id}`) }).click();

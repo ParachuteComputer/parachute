@@ -3,7 +3,8 @@
 // The address inside is a note's address (links/note.ts): the one the hub serves, `https://<hub>/vault/<vault>/view/<id>`,
 // which the app writes, or the one Parachute's web app shows, `https://<hub>[/surface/<name> | /app]/v/<vault>/n/<id>`,
 // or an applet's there, `…/v/<vault>/a/<applet's id>[?note=<id>]` (T-476).
-// Pure. What it gives is only a candidate: the app opens it only when it holds that vault on that hub.
+// Pure. What it gives is only a candidate: the app opens it only when it holds that vault (on that hub, or where a
+// hosted vault lives).
 
 export type LinkIn = Address;
 

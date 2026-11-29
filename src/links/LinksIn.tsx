@@ -1,6 +1,7 @@
 // Links into the app. In the shell, the deep-link plugin hands over `parachute://open?url=…` (at a cold start, and
 // whenever one is tapped while the app runs). Every link goes through one screen, /open-link?url=<link>, which opens
-// the note when this device holds that vault on that hub, and otherwise shows why, with a Copy button. The app never
+// the note (or the applet, for an applet's address) when this device holds that vault, on that hub or where a hosted
+// vault lives, and otherwise shows why, with a Copy button. The app never
 // sends a link back out. A link opens the note's route with no tap mark: an applet it leads to waits, stopped.
 // The link the app was started with is handled once: a reload or a return to the app doesn't open it again (a return
 // after Android killed the process too: MainActivity drops the old intent), and a fresh tap of the same link does.

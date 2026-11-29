@@ -427,7 +427,8 @@ And the address Parachute's web app shows for a note (`https://<hub>/surface/par
 
 And an applet's address in the web app, as an AI hands it to the person after making one:
 `https://<app>/v/<vault>/a/<applet's record id>`, with `?note=<id>` for a record opened in it. A tap opens the applet
-in the app (handed the record when its `opens` claims it); an id that isn't an applet's leads to the link screen.
+in the app (handed the record when its `opens` claims it). An id there that isn't an applet's is no applet link: in a
+vault they have it leads to the link screen, which opens what the vault has at that id; elsewhere it is a web address.
 
 Draw links only with the kit: `Linked` for text you show as it is (a message, a mail), `Link` for one link you place,
 and `Note` for a note's text. Each asks the app what a note link leads to, and the app answers from the vaults the
