@@ -425,6 +425,11 @@ The kit also reads two short forms, which applets read but never write:
 And the address Parachute's web app shows for a note (`https://<hub>/surface/parachute/v/<vault>/n/<id>`), or its path alone
 (`/surface/parachute/v/<vault>/n/<ULID>`, read as `<vault>:<ULID>`).
 
+And an applet's address in the web app, as an AI hands it to the person after making one:
+`https://<app>/v/<vault>/a/<applet's record id>`, with `?note=<id>` for a record opened in it. A tap opens the applet
+in the app (handed the record when its `opens` claims it). Anything else of that shape (an id that isn't an applet's,
+a vault they haven't added) is a web address like any other.
+
 Draw links only with the kit: `Linked` for text you show as it is (a message, a mail), `Link` for one link you place,
 and `Note` for a note's text. Each asks the app what a note link leads to, and the app answers from the vaults the
 person has, without telling the applet which those are:

@@ -56,6 +56,11 @@ draws no HTML from a vault or a hub (everything such is drawn inside a sealed fr
 | `…&more=1` | Say it when the person has other vaults on this host too. Without it the vault is taken as their only one, and a person whose vault holds no settings starts on Parachute Simplified. With it no bundle is chosen for them. Either way the vault becomes that browser's home when it has none, and the app keeps its settings note there |
 | `/connect` | Connect an AI |
 | `/v/<vault>/n/<id>` | A note |
+| `/v/<vault>/a/<applet's record id>` | An applet: its card the first time, then one **Open** tap |
+| `/v/<vault>/a/<applet's record id>?note=<id>` | A record opened in that applet |
+
+The last three are what a hub hands an AI as a record's or an applet's `link` (NAVIGATION.md, "Addresses that stay").
+A host tells its vaults where the app is: Cloud's vault worker knows; a box has `server.app_origin`.
 
 ## The test
 

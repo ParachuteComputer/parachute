@@ -1,12 +1,14 @@
 // Links in: the one form step 1 takes, made only at hand-off and never stored in a note:
 //   parachute://open?url=<a note's web address>
 // The address inside is a note's address (links/note.ts): the one the hub serves, `https://<hub>/vault/<vault>/view/<id>`,
-// which the app writes, or the one Parachute's web app shows, `https://<hub>[/surface/<name> | /app]/v/<vault>/n/<id>`.
-// Pure. What it gives is only a candidate: the app opens it only when it holds that vault on that hub.
+// which the app writes, or the one Parachute's web app shows, `https://<hub>[/surface/<name> | /app]/v/<vault>/n/<id>`,
+// or an applet's there, `…/v/<vault>/a/<applet's id>[?note=<id>]` (T-476).
+// Pure. What it gives is only a candidate: the app opens it only when it holds that vault (on that hub, or where a
+// hosted vault lives).
 
-export type LinkIn = { ok: true; issuer: string; vault: string; note: string } | { ok: false; reason: string };
+export type LinkIn = Address;
 
-import { MAX_LINK, noteAddress, parseNoteAddress } from "./note";
+import { MAX_LINK, noteAddress, parseNoteAddress, type Address } from "./note";
 export { MAX_LINK, parseNoteAddress };
 
 export function parseLinkIn(raw: string): LinkIn {
