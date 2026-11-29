@@ -103,14 +103,14 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   const byId = (f: Found) => f.id === ref.note && (!applet || f.code);
   // and only an id as core makes them is asked for at all: any other word is a path or a title to the hub. An applet's
   // address with such an id is no link of ours: a web address, as any site's `/v/x/a/y` is
-  if (!ULID.test(ref.note)) return ref.kind === "short" || applet ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
+  const own = ref.kind === "address" && d.self?.() === ref.issuer;
+  if (!ULID.test(ref.note)) return ref.kind === "short" || applet || own ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
   const named = () => d.vaults().filter((r) => r.vault === ref.vault);
   if (ref.kind === "short") return (await first(named(), [ref.note], byId)) || maybe(ref.note) || { answer: null };
   const held = d.vaults().filter((r) => holds(r, ref.issuer, ref.vault));
   // this app's own address: a vault of the person's by its name, as the short form names one, with the short form's
   // answers whatever hub holds it; found nowhere, it is nothing to open here (a web address: drawn as one, and a tap
   // loads it). Never the link's screen: held on this origin or not, a note that isn't there answers the same
-  const own = d.self?.() === ref.issuer;
   // an applet's address is the applet or nothing, never the link's screen (which is a note's): held or not, an id
   // that isn't an applet's there answers the same, so asking can't tell which vaults are held
   if (applet || own) return (await first(own ? [...held, ...named().filter((r) => !held.includes(r))] : held, [ref.note], byId)) || maybe(ref.note) || { answer: null };

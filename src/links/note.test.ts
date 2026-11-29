@@ -92,6 +92,7 @@ describe("an applet's address in the web app", () => {
     // a screen with no note names nothing to open on it
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?screen=one`)).toMatchObject({ applet: {} });
     expect(parseNoteRef("https://my.example/v/home/a/parachute:vault")).toBeNull();
+    expect(parseNoteRef("https://my.example/v/home/a/index")).toBeNull();
     expect(parseNoteRef(`https://my.example/v/home/a/${A}/edit`)).toBeNull();
     expect(parseNoteRef(`http://my.example/v/home/a/${A}`)).toBeNull();
   });

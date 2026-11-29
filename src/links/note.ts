@@ -56,6 +56,8 @@ export function parseNoteAddress(address: string): Address {
   try { vault = decodeURIComponent(v); note = decodeURIComponent(n); } catch { return { ok: false, reason: "The address inside the link can't be read." }; }
   if (!VAULT_NAME.test(vault) || !NOTE.test(note)) return { ok: false, reason: "The address inside the link isn't a note's address." };
   if (!a) return { ok: true, issuer: u.origin, vault, note };
+  // an applet is named by its record's id as core makes them; any other word there is some site's own address
+  if (!ULID.test(note)) return { ok: false, reason: "The address inside the link isn't a note's address." };
   // the record to open in it and the screen, when they are an id and a screen's name; anything else is left out
   const inNote = u.searchParams.get("note"), screen = u.searchParams.get("screen");
   const applet: InApplet = {};

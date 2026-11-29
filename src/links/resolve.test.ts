@@ -108,7 +108,7 @@ describe("resolveLink", () => {
     expect(await resolveLink(`https://hub.example/v/kitchen/a/${OTHER}`, undefined, deps())).toEqual(nothing);
     expect(await resolveLink(`https://hub.example/v/garden/a/${APPLET}`, undefined, deps())).toEqual(nothing);
     expect(await resolveLink(`https://other.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual(nothing);
-    // and any site's address of that shape stays a web address: not an id, never asked for
+    // and any site's address of that shape is no link of ours at all: not an id, never asked for
     const d = deps();
     expect(await resolveLink("https://hub.example/v/kitchen/a/index", undefined, d)).toEqual(nothing);
     expect(d.asked).toEqual([]);
@@ -129,6 +129,8 @@ describe("resolveLink", () => {
       expect(await resolveLink(address, undefined, hubServed()), address).toEqual({ answer: null });
     }
     expect(await resolveLink(`https://hub.example/vault/kitchen/view/${ID}`, undefined, hubServed())).toEqual({ answer: "note", href: `/v/kitchen/n/${ID}` });
+    // nor a word that isn't an id: never the link's screen on the app's own origin
+    expect(await resolveLink("https://hub.example/vault/kitchen/view/Welcome", undefined, hubServed())).toEqual({ answer: null });
     // the installed app has no web address of its own: the same address is another Parachute's
     expect((await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, deps())).answer).toBe("away");
     delete notes.kitchen[APPLET];
