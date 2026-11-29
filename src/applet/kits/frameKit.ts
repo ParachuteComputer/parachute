@@ -789,10 +789,11 @@ export const FRAME_KIT = String.raw`(function () {
           });
         }
         // never a version older than one already handed on (the read on joining can answer after a newer change)
-        var last = "";
+        var last = 0;
         var mine = { id: job.id, onError: onError, cb: function (j) {
           if (!live) return;
-          if (j && typeof j.updatedAt === "string") { if (j.updatedAt < last) return; last = j.updatedAt; }
+          var at = j && typeof j.updatedAt === "string" ? Date.parse(j.updatedAt) : NaN;
+          if (at === at) { if (at < last) return; last = at; }
           try { cb(j); } catch (e) {}
         } };
         f.cbs.push(mine);

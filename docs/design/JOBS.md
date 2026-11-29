@@ -82,6 +82,8 @@ parachute jobs run --hub http://127.0.0.1:1939 --vault languages --token-file ~/
   model's call with the owner's own provider key, and the worst it can do is write bad fields onto the record it was
   given. It is not a sandbox: the command runs as the runner's user, with no `PARACHUTE_*` setting in its environment.
   A command the owner doesn't trust runs as another user inside it.
+- **Running one again.** The applet sets it back to `waiting` and clears `result` (a `result` that already names
+  the record its command makes counts as made).
 - **Retries and dead jobs.** A nonzero exit, a timeout or refused output is a failed try: back to `waiting` with
   `after` (30 s, then ×4, an hour at most) and the reason in `note`. After `--attempts` (3) it is `failed` for good.
   A 4xx refusal fails at once. A runner that dies mid-job leaves `working` and `until`; past it (`--lease`, 600 s,
