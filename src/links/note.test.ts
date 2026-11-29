@@ -72,3 +72,33 @@ describe("findLinks", () => {
     expect(findNoteRefs(`[kitchen:${ID}](https://x.example)`)).toHaveLength(0);
   });
 });
+
+// T-476: what an AI hands the person after it makes or changes an applet (core's app-links.ts writes these).
+describe("an applet's address in the web app", () => {
+  const A = "01KA3Z9V6B2W8XQJ4M7N5P0R1A", N = "01KA3Z9V6B2W8XQJ4M7N5P0R1S";
+  it("names the applet's record, and the record to open in it with its screen", () => {
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: {} });
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: { note: N } });
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}&screen=one`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: { note: N, screen: "one" } });
+    expect(parseNoteRef(`https://hub.example/v/home/a/${A}/`)?.kind).toBe("address");
+    // the app lives at its origin's root: an older web app's mount has no applets
+    expect(parseNoteRef(`https://hub.example/app/v/home/a/${A}`)).toBeNull();
+  });
+  it("leaves out what isn't an id or a screen's name, and is no link at all for Parachute's own applets or another path", () => {
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=../x&screen=one`)).toMatchObject({ note: A, applet: {} });
+    // a record to open in it is named by its id only: a path or a title is left out
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=Journal`)).toMatchObject({ note: A, applet: {} });
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}&screen=One%20Two&vault=other`)).toMatchObject({ applet: { note: N } });
+    // a screen with no note names nothing to open on it
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}?screen=one`)).toMatchObject({ applet: {} });
+    expect(parseNoteRef("https://my.example/v/home/a/parachute:vault")).toBeNull();
+    expect(parseNoteRef("https://my.example/v/home/a/index")).toBeNull();
+    expect(parseNoteRef(`https://my.example/v/home/a/${A}/edit`)).toBeNull();
+    expect(parseNoteRef(`http://my.example/v/home/a/${A}`)).toBeNull();
+  });
+  it("is found in running text like any address", () => {
+    const [f] = findLinks(`Your applet: https://my.example/v/home/a/${A}?note=${N}.`);
+    expect(f.raw).toBe(`https://my.example/v/home/a/${A}?note=${N}`);
+    expect(f.ref).toMatchObject({ note: A, applet: { note: N } });
+  });
+});

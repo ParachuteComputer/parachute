@@ -60,9 +60,11 @@ async function startHub(vault: string, host: string, onStarted: (h: HubState) =>
   // a clock a spec can move on (e2e/clock.ts): the hub runs on Bun, which preloads it
   const clock = join(home, "clock");
   const child = spawn(BIN, ["serve", "--embedded", "--home", env.PARACHUTE_HOME, "--listen", `127.0.0.1:${port}`, "--vault-listen", `127.0.0.1:${vaultPort}`],
+    // PARACHUTE_APP_ORIGIN: where this app is served for the specs, so a hub that hands an AI links into the app
+    // (core's app-links, T-476) hands out ones a spec can open (e2e/ailinks.spec.ts)
     // PARACHUTE_DOCS_URL: a closed port, so a hub's `docs` tool answers from the copy built into core and no spec waits
     // on, or changes with, parachute.computer (e2e/airecipe.spec.ts reads the applet recipe from it)
-    { env: { ...env, PARACHUTE_HUB_ORIGIN: origin, PARACHUTE_DOCS_URL: "http://127.0.0.1:9", PARACHUTE_E2E_CLOCK: clock, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload ${join(import.meta.dirname, "clock.ts")}`.trim() },
+    { env: { ...env, PARACHUTE_HUB_ORIGIN: origin, PARACHUTE_APP_ORIGIN: `http://localhost:${process.env.E2E_PORT ?? "4173"}`, PARACHUTE_DOCS_URL: "http://127.0.0.1:9", PARACHUTE_E2E_CLOCK: clock, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload ${join(import.meta.dirname, "clock.ts")}`.trim() },
       stdio: ["ignore", "pipe", "pipe"], detached: true });
   const started: HubState = { origin, password, home, pid: child.pid!, token: "" };
   // from here on, teardown can find the hub and its home even if the rest of setup fails

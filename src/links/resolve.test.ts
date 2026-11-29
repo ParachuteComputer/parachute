@@ -95,6 +95,46 @@ describe("resolveLink", () => {
   it("anything else is nothing", async () => {
     for (const raw of ["https://example.com/", "javascript:alert(1)", "/v/kitchen/n/x", ""]) expect(await resolveLink(raw, undefined, deps())).toEqual({ answer: null });
   });
+  // T-476: an applet's address in the web app, as an AI hands it over
+  it("an applet's address on a held vault opens the applet, with the record to open in it; a note's id there is no applet", async () => {
+    const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
+    notes.kitchen[APPLET] = { id: APPLET, path: "Applets/Recipes", code: true };
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}`, applet: true });
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, applet: true });
+    // an id that isn't an applet's is nothing, in a vault held or not: the same answer, so asking an applet's address
+    // can't tell which vaults (or which hubs) this device holds. A web address like any other, as before the app read them
+    const nothing = { answer: null };
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${ID}`, undefined, deps())).toEqual(nothing);
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${OTHER}`, undefined, deps())).toEqual(nothing);
+    expect(await resolveLink(`https://hub.example/v/garden/a/${APPLET}`, undefined, deps())).toEqual(nothing);
+    expect(await resolveLink(`https://other.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual(nothing);
+    // and any site's address of that shape is no link of ours at all: not an id, never asked for
+    const d = deps();
+    expect(await resolveLink("https://hub.example/v/kitchen/a/index", undefined, d)).toEqual(nothing);
+    expect(d.asked).toEqual([]);
+    delete notes.kitchen[APPLET];
+  });
+  it("the web app's own address names a held vault by its name, a note or an applet; one found nowhere is a web address", async () => {
+    const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
+    notes.kitchen[APPLET] = { id: APPLET, path: "Applets/Recipes", code: true };
+    const web = () => ({ ...deps(), self: () => "https://my.example" });
+    expect(await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, web())).toEqual({ answer: "note", href: `/v/kitchen/n/${ID}` });
+    expect(await resolveLink(`https://my.example/v/kitchen/a/${APPLET}?note=${ID}`, undefined, web())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}`, applet: true });
+    expect(await resolveLink(`https://my.example/v/garden/n/${ID}`, undefined, web())).toEqual({ answer: null });
+    expect(await resolveLink(`https://my.example/v/kitchen/n/${OTHER}`, undefined, web())).toEqual({ answer: null });
+    // a note that isn't there answers the same whether its vault is held on this origin or not (here the app is
+    // served by the hub that holds `kitchen`, and holds no `garden`): asking can't tell which vaults are held
+    const hubServed = () => ({ ...deps(), self: () => "https://hub.example" });
+    for (const address of [`https://hub.example/v/kitchen/n/${OTHER}`, `https://hub.example/v/garden/n/${OTHER}`, `https://hub.example/vault/kitchen/view/${OTHER}`, `https://hub.example/vault/garden/view/${OTHER}`]) {
+      expect(await resolveLink(address, undefined, hubServed()), address).toEqual({ answer: null });
+    }
+    expect(await resolveLink(`https://hub.example/vault/kitchen/view/${ID}`, undefined, hubServed())).toEqual({ answer: "note", href: `/v/kitchen/n/${ID}` });
+    // nor a word that isn't an id: never the link's screen on the app's own origin
+    expect(await resolveLink("https://hub.example/vault/kitchen/view/Welcome", undefined, hubServed())).toEqual({ answer: null });
+    // the installed app has no web address of its own: the same address is another Parachute's
+    expect((await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, deps())).answer).toBe("away");
+    delete notes.kitchen[APPLET];
+  });
 });
 
 describe("wikiPaths", () => {

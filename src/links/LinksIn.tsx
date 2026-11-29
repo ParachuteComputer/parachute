@@ -1,6 +1,7 @@
 // Links into the app. In the shell, the deep-link plugin hands over `parachute://open?url=…` (at a cold start, and
 // whenever one is tapped while the app runs). Every link goes through one screen, /open-link?url=<link>, which opens
-// the note when this device holds that vault on that hub, and otherwise shows why, with a Copy button. The app never
+// the note (or the applet, for an applet's address) when this device holds that vault, on that hub or where a hosted
+// vault lives, and otherwise shows why, with a Copy button. The app never
 // sends a link back out. A link opens the note's route with no tap mark: an applet it leads to waits, stopped.
 // The link the app was started with is handled once: a reload or a return to the app doesn't open it again (a return
 // after Android killed the process too: MainActivity drops the old intent), and a fresh tap of the same link does.
@@ -9,9 +10,9 @@
 import { useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { inShell } from "../vault/oauth";
-import { vaultAt } from "../vault/store";
-import { noteHref } from "../vault/notes";
+import { listVaults } from "../vault/store";
 import { parseLinkIn } from "./parse";
+import { holds, hrefIn } from "./resolve";
 import { Bar } from "../ui/Bar";
 
 export const HANDLED_KEY = "parachute.links.handled";
@@ -61,8 +62,9 @@ export default function OpenLink() {
   const nav = useNavigate();
   const raw = params.get("url") ?? "";
   const parsed = parseLinkIn(raw);
-  const rec = parsed.ok ? vaultAt(parsed.issuer, parsed.vault) : null;
-  useEffect(() => { if (parsed.ok && rec) nav(noteHref(rec.key, parsed.note), { replace: true }); }, [raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the vault the address names: by its hub, or by where a hosted vault lives
+  const rec = parsed.ok ? (listVaults().find((r) => holds(r, parsed.issuer, parsed.vault)) ?? null) : null;
+  useEffect(() => { if (parsed.ok && rec) nav(hrefIn(rec.key, parsed.note, parsed.applet), { replace: true }); }, [raw]); // eslint-disable-line react-hooks/exhaustive-deps
   if (parsed.ok && rec) return null;
   const why = !parsed.ok ? parsed.reason : `This device doesn't hold the ${parsed.vault} vault on ${new URL(parsed.issuer).host}.`;
   return (

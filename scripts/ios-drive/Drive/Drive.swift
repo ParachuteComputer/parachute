@@ -153,6 +153,9 @@ final class Drive: XCTestCase {
         // Rooms, in the list of applets: its card asks once; Allow asks for Face ID (keyring.rs, through LocalAuthentication)
         let rooms = any("label CONTAINS %@", "your rooms on a Buzz relay")
         XCTAssert(rooms.waitForExistence(timeout: 30), "Rooms isn't in the list of applets")
+        // above the bar at the foot (about 120pt with the home bar's inset), or the tap lands on the bar
+        let clear = app.windows.firstMatch.frame.maxY - 140
+        for _ in 0..<6 where rooms.frame.maxY > clear { app.swipeUp(velocity: .slow) }
         rooms.tap()
         wait("asking for access")
         shot("06-rooms-asks")
