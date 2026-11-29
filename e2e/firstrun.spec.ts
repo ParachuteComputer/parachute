@@ -132,15 +132,16 @@ test("several vaults: the one holding the settings is offered as home, and Allow
 });
 
 // T-476: a link an AI handed over (core's app-links), opened in a browser that holds no vault yet. It used to be an
-// empty page for an applet's address. Now the screen says the vault isn't here and offers to add a Parachute, and
-// the sign-in comes back to the address the person came for, not to the start.
-test("an applet's link in a browser that holds no vault says so, and the sign-in it offers comes back to the link", async ({ page }) => {
+// empty page. Now the first screen shows there, to sign in (shell/App.tsx `signedOut`), and the sign-in comes back to
+// the address the person came for (links/wanted.ts), not to the start.
+test("an applet's link in a browser that holds no vault opens the first screen, and the sign-in comes back to the link", async ({ page }) => {
   const hub = hubState();
   const applet = await api(hub, "GET", `notes?id=${encodeURIComponent("Applets/Recipes")}`) as Row;
   const link = `/v/${VAULT}/a/${applet.id}`;
   await page.goto(link);
-  await expect(page.getByText("This device doesn't hold that vault.")).toBeVisible();
-  await page.getByRole("link", { name: "Add a Parachute" }).click();
+  // the first screen, at the link's own address
+  await expect(page.getByLabel("Your Parachute's address")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${link}$`));
   const app = new URL(page.url()).origin;
   await page.getByLabel("Your Parachute's address").fill(hub.origin);
   await page.getByRole("radio", { name: "Mine" }).check();
