@@ -65,10 +65,12 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await expect(f.getByRole("region", { name: "By language" })).toContainText("Sanskrit");
     await shot(page, "01-today");
 
-    // a review: the first word of YS 1.1, picture → word, the meaning off its front
+    // a review: the first word of YS 1.1, picture → word with no picture yet: the word itself, never its picture idea,
+    // and the meaning off its front
     await f.getByRole("button", { name: "Review", exact: true }).click();
     await expect(f.getByText("40 left · Picture → word")).toBeVisible();
-    await expect(f.getByText("A notebook opened beside a lamp at dawn")).toBeVisible();
+    await expect(f.locator("p.lang-deva[lang='sa-Deva']")).toHaveText("अथ");
+    await expect(f.getByText("A notebook opened beside a lamp at dawn")).toHaveCount(0);
     await expect(f.getByText("now, here begins")).toHaveCount(0);
     await shot(page, "02-review-front");
     await f.getByRole("button", { name: "Show answer" }).click();
