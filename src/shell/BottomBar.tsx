@@ -18,6 +18,7 @@ import { officialFace, officialPath, SIMPLE_HOME, type OfficialName } from "../a
 import { useVaults } from "../vault/hooks";
 import { useBadge } from "../services/signals";
 import { fromTab } from "./placeMotion";
+import { Glyph } from "../ui/Glyph";
 
 type Item = Found & { place: Place; home: boolean };
 
@@ -69,7 +70,7 @@ export default function BottomBar() {
         <span className="home-bar-held">
           {!wayHome && <AppPlaceLink place={{ screen: "home" }} notes={notes} pathname={pathname} />}
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
-            <span className="home-bar-glyph" aria-hidden="true">⛭</span>Settings
+            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span>Settings
           </Link>
         </span>
       </nav>
@@ -87,7 +88,7 @@ function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes
   if (place.screen === "connect") return <ShippedPlace which="connect" pathname={pathname} />;
   // the home: "/", which opens Parachute's own Vault in Parachute Simplified (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
-  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true">{face.glyph === "⁂" ? face.glyph : `${face.glyph}\uFE0E`}</span>{face.name}</Link>;
+  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
 }
 function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: string }) {
   // named on the bar, it is there, whatever the bundle's publishers say (they decide what is offered on their own: the
@@ -95,7 +96,7 @@ function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: stri
   const home = homeVault(useVaults());
   const href = home ? officialPath(home.key, which) : `/${which}`;
   const face = officialFace(which);
-  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true">{face.glyph}{"\uFE0E"}</span>{face.name}</Link>;
+  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
 }
 
 function Place({ item, current, onHold }: { item: Item; current: boolean; onHold: () => void }) {
@@ -106,7 +107,7 @@ function Place({ item, current, onHold }: { item: Item; current: boolean; onHold
   const shown = current ? 0 : count;
   return (
     <Link className="home-bar-place" to={item.href} aria-current={current ? "page" : undefined} {...hold}>
-      <span className="home-bar-glyph" aria-hidden="true">{item.glyph}{"\uFE0E"}</span>
+      <span className="home-bar-glyph" aria-hidden="true"><Glyph g={item.glyph} /></span>
       {shown > 0 && <span className="home-bar-badge" aria-hidden="true">{shown > 99 ? "99+" : shown}</span>}
       {item.name}{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
     </Link>
@@ -126,7 +127,7 @@ function PlaceSheet({ item, first, last, onClose }: { item: Item; first: boolean
   return (
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={item.name}>
-        <h2><span aria-hidden="true">{item.glyph}</span> {item.name}{item.home && <span className="quiet"> · opens on start</span>}</h2>
+        <h2><span aria-hidden="true"><Glyph g={item.glyph} /></span> {item.name}{item.home && <span className="quiet"> · opens on start</span>}</h2>
         <ul className="plain sheet-list">
           {!first && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => move(item.place, -1))}>Move left</button></li>}
           {!last && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => move(item.place, 1))}>Move right</button></li>}

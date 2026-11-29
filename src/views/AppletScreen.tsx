@@ -13,6 +13,7 @@
 // when they go elsewhere, and shows again at once; hidden, it gets no tap and is told so (`shown`); shown again, its
 // note is read again, and changed code or a changed grant puts the card in its place.
 import { approvalCoversSection } from "../applet/settingsSection";
+import { Glyph } from "../ui/Glyph";
 import { endManageFor } from "../vault/manage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -943,7 +944,7 @@ function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onClo
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
-        <h2><span aria-hidden="true">{glyph}</span> {name}</h2>
+        <h2><span aria-hidden="true"><Glyph g={glyph} /></span> {name}</h2>
         <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>
         <ul className="plain sheet-list">
           {note && <li><Link className="sheet-choice" to={note.href} onClick={onClose}>Open the note in the vault view</Link></li>}

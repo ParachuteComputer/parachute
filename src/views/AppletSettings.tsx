@@ -1,6 +1,7 @@
 // Settings → Applets: the self-test's result (and Run again), and each applet this device has allowed, with Revoke; and
 // for each that reaches across vaults, the vaults it reaches, with Change (docs/ACCESS.md proposal 5).
 import { giveBack } from "../vault/reach";
+import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
 import { runSelfTest, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
@@ -81,7 +82,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
     const r = grants.record(subject);
     return (
       <li key={subject} className="line">
-        <span>{a ? <><span aria-hidden="true">{a.manifest.glyph}{"\uFE0E"}</span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
+        <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
         {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}
         {a && asksVaults(a.app) && <ReachLine subject={approvalSubject(rec, id, a.manifest.id)} name={a.manifest.name} own={refOf(rec)} href={`/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(id)}`} one={!!a.pickOne} />}

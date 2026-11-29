@@ -57,7 +57,7 @@ Three layers, from what no record can touch to what is most yours.
 
 ## The four rules
 
-1. **The bar is your pins.** Its places are tabs ([LOOK.md](LOOK.md)): paper tabs hanging from the foot of the page on a
+1. **The bar is your pins.** Its places are a mark and a name each ([LOOK.md](LOOK.md)), along the foot of the page on a
    phone, a sidebar down the left edge on a Mac (960 px and up), with the page beside it; the place you are in is the tab the colour of the
    page, joined to it (on the Daylight, the black one), and a place opened from its tab rises from it. It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
    pinned in the open bundle (its record's `bar`), in that order (up to 12), then **Applets**, the one way to the list,

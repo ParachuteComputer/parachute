@@ -43,7 +43,10 @@ function whenOf(e: Entry): Date {
 
 const CSS = `
 .day { margin: calc(var(--gap) * 1.8) 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font: italic var(--fs-body) var(--serif); color: var(--muted); }
-.entry { padding: 6px 0 10px; }
+/* an entry holds together: its time right over its words, a hairline to the next */
+.entry { padding: 10px 0 12px; }
+.entry + .entry { border-top: var(--line-row); }
+.entry .when { margin-bottom: 2px; }
 .entry .when, .opened .when { font: 600 var(--fs-label) var(--sans); color: var(--muted); letter-spacing: .03em; }
 /* printed (and on an app of 11-22, whose places turned like pages): a day's name and an entry's time stay with what follows them */
 .day, .entry .when { break-after: avoid; }
