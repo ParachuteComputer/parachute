@@ -20,7 +20,8 @@ const HERE = join(import.meta.dirname, "fixtures", "jobs");
 const SHOTS = process.env.JOBS_SHOTS || "";
 const shot = async (page: Page, name: string) => { if (!SHOTS) return; mkdirSync(SHOTS, { recursive: true }); await page.waitForTimeout(250); await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const hasJobs = spawnSync(BIN, ["jobs", "--help"], { stdio: "pipe" }).status === 0;
-const library = JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", "library.json"), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
+const pack = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", `${name}.json`), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
+const library = pack("library"), languages = pack("languages");
 
 /** The fixture applet's record: words and books to read, its own Jobs/ folder to leave jobs in. */
 const helpers = () => ({
@@ -45,8 +46,9 @@ test.describe("jobs", () => {
   test("an applet leaves a word-sound and a summarize-book job; a runner on the box takes each within seconds; the applet shows the sound and the summary", async ({ page }) => {
     const h = hubState();
     const admin = { ...h, token: mintToken(`vault:${VAULT}:admin`) };
-    // the types, as Library's pack makes them (the word's here: a word and its sound)
-    for (const [name, fields] of Object.entries({ job: library.types.job!.fields, book: library.types.book!.fields, summary: library.types.summary!.fields, word: { word: { type: "string" }, sound: { type: "string" } } })) {
+    // the types, as Library's and Languages' packs make them (the vault is shared with the other specs: the same
+    // definitions, or a field would clash)
+    for (const [name, fields] of Object.entries({ job: library.types.job!.fields, book: library.types.book!.fields, summary: library.types.summary!.fields, word: languages.types.word!.fields })) {
       await api(admin, "PUT", `types/${name}`, { kind: "type", fields });
     }
     const made: string[] = [];
@@ -55,7 +57,7 @@ test.describe("jobs", () => {
     const logs: string[] = [];
     try {
       for (const r of [
-        { path: "Words/Spanish/perro", body: "perro", types: ["word"], metadata: { word: "perro" } },
+        { path: "Words/Spanish/perro", body: "perro", types: ["word"], metadata: { language: "Spanish" } },
         { path: "Books/El faro", body: "Un faro guarda la costa. Cada noche gira su luz.", types: ["book"], metadata: { author: "Nadie" } },
       ]) made.push((await api(h, "POST", "notes", { path: r.path, content: r.body, types: r.types, metadata: r.metadata })).id);
       made.push((await record(h, "create", helpers())).id);
