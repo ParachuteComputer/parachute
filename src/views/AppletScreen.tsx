@@ -70,7 +70,7 @@ import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signsHere, su
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
 import { useCarried } from "../applet/useCarried";
-import { carriedNow, carriedSubject, keepCarried, keepSource, onCloud } from "../applet/carriedStore";
+import { carriedNow, carriedSubject, keepCarried, keepSource, onCloud, releaseHere } from "../applet/carriedStore";
 import { versionsOf } from "../vault/client";
 import { sha256Hex } from "../applet/needs";
 import { userOf } from "../services/signals";
@@ -356,6 +356,24 @@ export default function AppletScreen() {
     const off = onFresh((vault, key) => { if (mine(vault, key) && !t) t = setTimeout(() => { t = null; setRecheck((n) => n + 1); }, 30); });
     return () => { off(); if (t) clearTimeout(t); };
   }, [rec?.key, appletId, askedNote, loaded.state === "ok" ? loaded.imports.map((i) => `${i.host} ${i.vault}`).join() : ""]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // while it is open, its note's changes as they land (the vault's live query): changed code reads again at once, so the
+  // card shows over the old version (or, on Cloud, the new one runs with a quiet line), instead of the old code running
+  // until the person leaves and comes back (sims FINDINGS row 12)
+  const watchPath = loaded.state === "ok" && !loaded.official ? loaded.entry.path : null;
+  useEffect(() => {
+    if (!rec || !appletId || !watchPath) return;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    let off = () => {};
+    try {
+      off = clientFor(rec).subscribe({ pathPrefix: watchPath, includeContent: false } as never, {
+        onSnapshot: () => {},
+        onUpsert: (n: unknown) => { if ((n as { id?: unknown })?.id === appletId && !t) t = setTimeout(() => { t = null; setRecheck((x) => x + 1); }, 30); },
+        onRemove: () => {},
+      }) as unknown as () => void;
+    } catch { /* no live query here: the next open reads it */ }
+    return () => { if (typeof off === "function") off(); if (t) clearTimeout(t); };
+  }, [rec?.key, appletId, watchPath]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const entry = loaded.state === "ok" ? loaded.entry : null;
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
@@ -768,6 +786,7 @@ export default function AppletScreen() {
   const carryAllow = (asked: { face: string[]; others: string[] }) => {
     if (!subject || !keys || loaded.state !== "ok") return;
     keepSource(subject, { code: keys.html, src: loaded.now.hash, from: "card" });
+    releaseHere(subject, keys.html);
     const c = carryOf(asked);
     if (c) void keepCarried(c);
   };

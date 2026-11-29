@@ -105,3 +105,21 @@ export function keepSource(subject: string, k: Known | null): void {
   if (k) m[subject] = k; else delete m[subject];
   try { store()?.setItem(KNOWN_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
+
+// ── versions the person stopped here (Stop it), held at once, whatever the home vault's write does ──
+const HELD_KEY = "parachute.applets.held.v1";
+const readHeld = (): Record<string, string[]> => { try { const v = JSON.parse(store()?.getItem(HELD_KEY) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string[]> : {}; } catch { return {}; } };
+/** The code this device's person stopped for a grant subject. */
+export const heldHere = (subject: string): string[] => { const h = readHeld()[subject]; return Array.isArray(h) ? h.filter((x) => typeof x === "string") : []; };
+export function holdHere(subject: string, code: string): void {
+  const m = readHeld();
+  m[subject] = [...new Set([...heldHere(subject), code])].slice(-50);
+  try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
+}
+/** Allowed on a card after all: no longer held here. */
+export function releaseHere(subject: string, code: string): void {
+  const m = readHeld();
+  if (!m[subject]) return;
+  m[subject] = heldHere(subject).filter((x) => x !== code);
+  try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
+}

@@ -15,7 +15,7 @@ import { grantExpiry, type Grant } from "./grant";
 import type { GrantStore } from "./grants";
 import type { Imported } from "./resolveImports";
 import { carriesHere, ownVaultOnly, quietChange, type Carried, type Was } from "./carried";
-import { accountOf, carriedNow, carriedSubject, keepCarried, keepSource, knownSource, onCloud, readCarried, writersOf } from "./carriedStore";
+import { accountOf, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, writersOf } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" } | { kind: "quiet"; name: string | null; at: string; stop: () => void };
 type Runs = "sealed" | "approved-code";
@@ -61,7 +61,7 @@ export function useCarried(o: {
       if (running) return finish(null);
       const now_ = { code: keys.html, asks: at.asks, face: asked.face, others: asked.others, runs };
       // (b) this exact version, allowed on another device
-      const b = carriesHere(t, now_, now);
+      const b = heldHere(subject).includes(keys.html) ? { ok: false as const } : carriesHere(t, now_, now);
       if (b.ok) {
         if (!o.hubCovers) return finish(null);
         grants.grant(subject, keys.scope, keys.html, runs, () => new Date(b.carried.expires), { face: asked.face, others: asked.others });
@@ -71,7 +71,7 @@ export function useCarried(o: {
       // (c) changed since it was allowed here (or since the carried Allow), by the person's own AI, asking nothing new
       const local = status === "updated" ? r : null;
       const c: Carried | null = t.ok && t.carried.allowed && Date.parse(t.carried.expires) > now ? t.carried : null;
-      const held = c?.held ?? [];
+      const held = [...new Set([...(c?.held ?? []), ...heldHere(subject)])];
       let was: Was | null = null, change: { kind: string; nothingNew: boolean } = { kind: "first", nothingNew: false }, expires: string | null = null;
       if (local) {
         const k = knownSource(subject, local.code);
@@ -93,6 +93,7 @@ export function useCarried(o: {
       void keepCarried(carriedNow({ subject: cs, code: keys.html, src: at.src, asks: at.asks, face: asked.face, others: asked.others, runs, expires: until, held }));
       const stop = () => {
         // the card again, on this device and the others: what was allowed before, and this version held back
+        holdHere(subject, keys.html);
         if (before.local) { const l = before.local; grants.grant(subject, l.scope, l.code, l.grantedUnder, () => new Date(l.expires ?? until), l.asked ?? undefined); keepSource(subject, before.known); }
         else { grants.revoke(subject); keepSource(subject, null); }
         void keepCarried(c ? { ...c, at: new Date().toISOString(), held: [...held, keys.html] }
