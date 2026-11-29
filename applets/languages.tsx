@@ -25,7 +25,7 @@ export type CardState = "new" | "learning" | "review" | "relearning";
 export type Ask = "picture-to-word" | "word-to-meaning" | "script" | "sound";
 
 // FSRS-6, ported from ts-fsrs 6.0.1 (https://github.com/open-spaced-repetition/ts-fsrs, MIT License, Copyright (c)
-// 2023 Open Spaced Repetition): its default weights and its memory model, formula for formula, so a card's stability
+// 2026 Open Spaced Repetition): its default weights and its memory model, formula for formula, so a card's stability
 // (the days until recall falls to 90%) and difficulty are what the package would give (src/languages/fsrs.test.ts
 // holds the port to the package's own output). An applet can import nothing, so the formulas live here.
 export const FSRS_WEIGHTS: readonly number[] = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
@@ -133,16 +133,18 @@ export function recallChance(card: Sched, today: string): number | null {
 /** Days since its last review; for a card scheduled by hand with no lines, as its interval and due day imply. */
 const elapsed = (card: Sched, today: string) => Math.max(0, card.last ? daysBetween(card.last, today) : card.interval + daysBetween(card.due, today));
 
-/** A peek is not a recall: FSRS models whether he retrieved the word, and he didn't. It counts as Again for the
- *  schedule, but not as a lapse (he didn't get it wrong either); the line keeps what he pressed, and says it peeked. */
-export const counted = (rating: Rating, peeked = false): Rating => (peeked ? "again" : rating);
+/** A peek is not a recall: FSRS models whether the word was retrieved, and it wasn't. It counts as Again for the
+ *  schedule, but not as a lapse (nothing was got wrong either); the line keeps what was pressed, and says it peeked.
+ *  On a card's first review there is nothing to recall yet: a peek there counts as Hard, so it is seen again today
+ *  without starting at the highest difficulty. */
+export const counted = (rating: Rating, peeked = false, first = false): Rating => (peeked ? (first ? "hard" : "again") : rating);
 
 // The applet's rules around FSRS, in whole days: Again or Hard on a card being learned keeps it for today (a few cards
 // on, in place of ts-fsrs's 1- and 10-minute steps); Good or Easy graduates it at FSRS's interval. In review, Again
 // is a lapse and relearns today; Hard, Good and Easy each go at least a day past the one below (ts-fsrs's order).
 export function schedule(card: Sched, rating: Rating, today: string, peeked = false): Review {
   parseIsoDay(today);
-  const used = counted(rating, peeked);
+  const used = counted(rating, peeked, card.state === "new");
   const g = GRADE[used];
   const t = card.state === "new" ? 0 : elapsed(card, today);
   const recall = recallChance(card, today);
@@ -206,13 +208,13 @@ export function parseReviewLines(body: string | undefined): ReviewLine[] {
 /** The days of a card's reviews, oldest first. */
 export const reviewDays = (body: string | undefined) => parseReviewLines(body).map((l) => l.day);
 
-/** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. A
- *  peek on a line SM-2 wrote counts as answered, as it did then: history keeps the rules it was made under. */
+/** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. A peek
+ *  counts as this scheduler counts it, on SM-2's lines too: it was never a recall. */
 export function replay(lines: readonly ReviewLine[], upTo?: string): Sched | null {
   let s: Sched | null = null;
   for (const l of lines) {
     if (upTo && l.day > upTo) break;
-    s = schedule(s ?? newSched(l.day), l.rating, l.day, l.peeked && !l.sm2).card;
+    s = schedule(s ?? newSched(l.day), l.rating, l.day, l.peeked).card;
   }
   return s;
 }
@@ -704,7 +706,7 @@ export function weeklyProgress(cards: readonly PlanCard[], words: readonly PlanW
 // The thousand commonest Spanish lemmas, commonest first: frequency.csv of doozan/spanish_data
 // (https://github.com/doozan/spanish_data), which folds the word forms of hermitdave/FrequencyWords
 // (https://github.com/hermitdave/FrequencyWords, counts from OpenSubtitles) into lemmas. That data is CC BY-SA 4.0
-// (FrequencyWords' README; spanish_data's README credits the file to it): this list is too, kept as that file has it,
+// (https://creativecommons.org/licenses/by-sa/4.0/; FrequencyWords' README, which spanish_data's credits): this list is too, kept as that file has it,
 // the rows it flags as duplicates or unused left out, and proper nouns, letters, "oh" and "uh", "OK" and two
 // lemmatiser slips (aforar, tranquilar) besides (scripts/languages-frequency.py). Its order is the default for new words;
 // the learner's own list, a `word-list` record (Lists/Spanish), takes its place once edited.
@@ -1454,7 +1456,7 @@ export default function Languages() {
             {week && (
               <section aria-label="This week">
                 <Card title="This week">
-                  <p className="lang-week">{plural(week.known, "word")} known · {plural(week.minutes, "minute")}{week.of ? ` · ${(Math.round((week.covered / week.of) * 1000) / 10).toLocaleString("en-US")}% of the top ${week.of.toLocaleString("en-US")} ${langName(todayLang)} words begun` : ""}</p>
+                  <p className="lang-week">{plural(week.known, "word")} known · {plural(week.minutes, "minute")}{week.of ? ` · ${(Math.round((week.covered / week.of) * 1000) / 10).toLocaleString("en-US")}% of the top ${week.of.toLocaleString("en-US")} ${listRec ? "on your list" : `${langName(todayLang)} words`} begun` : ""}</p>
                   <p className="lang-muted">{weeks.slice(1).filter((x) => x.minutes || x.known).map((x) => `${when.short(x.from)}: ${x.known} known, ${x.minutes} min`).join(" · ") || "Counted from your reviews: known is past three weeks' stability."}</p>
                 </Card>
               </section>

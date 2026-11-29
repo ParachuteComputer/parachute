@@ -35,7 +35,9 @@ Spanish with English sounds today. The rest is four more pull requests.
   older build answered it) is replayed too.
 - **A peek counts as Again for the schedule, not as a lapse.** FSRS models whether the word was retrieved, and after a
   peek it wasn't. Hard would still grow the interval (3 days to about 8). The answer side then offers only Again, and
-  the card comes back a few cards on; its line says `peeked`.
+  the card comes back a few cards on; its line says `peeked`. Peeks on lines SM-2 wrote count the same way when a card
+  moves over. On a card's first review there is nothing to recall yet, so a peek there counts as Hard: seen again
+  today, without starting the card at the highest difficulty.
 - **Bands** come from stability: shaky (being learned, or under 7 days), solid (to 21 days, Anki's "mature"), known.
   A word is its weakest begun card, and isn't known while one of its cards is still unseen.
 - **Minutes** come from the review times: a minute for each minute with a review, the whole gap after a pause of

@@ -81,6 +81,13 @@ describe("a peek", () => {
     expect(peeked.card).toMatchObject({ state: "relearning", interval: 0, lapses: 0 });
     expect(previewIntervals(c, c.due, true)).toEqual({ again: 0, hard: 0, good: 0, easy: 0 });
   });
+
+  it("on a card's first review, with nothing to recall yet, counts as Hard: again today, not at the top difficulty", () => {
+    const first = schedule(newSched(TODAY), "again", TODAY, true);
+    expect(first.counted).toBe("hard");
+    expect(first.card).toMatchObject({ state: "learning", interval: 0, lapses: 0, difficulty: fsrsStep(null, 0, 2).difficulty });
+    expect(first.card.difficulty).toBeLessThan(fsrsStep(null, 0, 1).difficulty);
+  });
 });
 
 describe("the review line, and reading the lines back", () => {
@@ -156,10 +163,11 @@ describe("moving an SM-2 card to FSRS", () => {
     expect(schedFromCard({ ...hand, ...schedFields(res.card, "2026-11-23T09:00:00Z") }, body, TODAY)).toEqual({ ...res.card, reps: 6 });
   });
 
-  it("a peek SM-2 wrote counts as the answer pressed, as it did then; one written here counts as Again", () => {
+  it("a peek on a line SM-2 wrote counts as Again too, whatever was pressed then: it was never a recall", () => {
     const old = "- 2026-11-01 09-00 · Good · new → 1d · ease 2.50 · due 2026-11-02\n- 2026-11-03 09-00 · Good · 1d → 3d · ease 2.50 · due 2026-11-06 · peeked\n";
-    expect(replay(parseReviewLines(old))).toMatchObject({ state: "review", lapses: 0 });
-    expect(replay(parseReviewLines(old.replace(/ · ease 2\.50/g, "")))).toMatchObject({ state: "relearning", lapses: 0 });
+    const unpeeked = replay(parseReviewLines(old.replace(" · peeked", "")))!;
+    expect(replay(parseReviewLines(old))).toMatchObject({ state: "relearning", lapses: 0 });
+    expect(replay(parseReviewLines(old))!.stability).toBeLessThan(unpeeked.stability);
   });
 
   it("every card of a deck like the real one gets a schedule and keeps its history", () => {
