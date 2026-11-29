@@ -1,6 +1,6 @@
 # Getting Parachute to testers: Google Play and Apple
 
-Plan as of 2026-11-23. The short of it:
+Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
 
 - **Android:** Google Play **internal testing** first (up to 100 testers by email, no review), then **closed testing**.
   The APK from aero stays, for GrapheneOS without Google and for anyone who'd rather not use Play.
@@ -12,7 +12,8 @@ Plan as of 2026-11-23. The short of it:
 - Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
   and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
-- Missing: Aaron's console steps (FOR-AARON) and three secrets, which Uni asks for through a sealed secret card.
+- Secrets: the App Store Connect key and the Developer ID certificate are set (11-29, `gh secret list`); the Play
+  service account key isn't yet. Aaron's Play Console steps are in FOR-AARON.
 - Read from outside once (Gemini Neon, 11-23); what it caught is folded in below.
 
 ## Google Play
@@ -270,8 +271,9 @@ reads them and goes on. It takes the `.p8` as Apple gives it or flattened onto o
    certificate or profile (before 2027-11-29) needs an Admin key again.
 4. ~~The export compliance answer~~: his answer (11-29: standard encryption only, exempt) is in the build as
    `ITSAppUsesNonExemptEncryption` = false (`Info.ios.plist`), so TestFlight asks nothing per build.
-5. Testers: the group has none yet; he adds himself first (TestFlight → Parachute testers → + Testers). Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs
-   external testing, and Apple reviews its first build. External testers and the Beta App Review submission are his.
+5. Testers: the group has none yet; he adds himself first (TestFlight → Parachute testers → + Testers).
+   Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs external
+   testing, and Apple reviews its first build. External testers and the Beta App Review submission are his.
 
 ## The secrets Uni asks for (through a sealed secret card)
 
@@ -295,7 +297,7 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 | What | Who |
 |---|---|
 | Before Aaron's first upload: make the upload key on aero, set the four `PLAY_UPLOAD_*` secrets, build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
-| Set the five Apple secrets; run Mac by hand on `next`; check the summary says notarised | Uni |
+| Run Mac by hand on `next` (its five Apple secrets are set); check the summary says notarised | Uni |
 | A reviewer account on a hub with a password (App access) | Uni |
 | Report and block in rooms (user-generated content) | an app worker |
 | The foreground-service video (emulator, 30 s) | Uni |
