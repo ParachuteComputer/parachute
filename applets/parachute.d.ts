@@ -125,10 +125,10 @@ declare module "parachute" {
      *  with `onProgress` as they land. The record's `upload` field says what landed, so picking the same file again and
      *  uploading it onto the same record goes on from there. Absent in an app before 11-24. */
     upload?(noteId: string, file: PickedFile | string, opts?: { onProgress?(p: { sent: number; size: number }): void }): Promise<UploadManifest>;
-    /** The records under one of its read folders as they change (the vault's live query): `{ upsert }` for one new or
-     *  changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
+    /** The records under one of its read folders as they are, then as they change (the vault's live query): `{ upsert }`
+     *  for each there now and each new or changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
      *  a time. Absent in an app before 11-29. */
-    watch?(pathPrefix: string, cb: (e: { upsert: AppletRecord } | { remove: string }) => void): () => void;
+    watch?(pathPrefix: string, cb: (e: { upsert: AppletRecord } | { remove: string }) => void, onError?: (e: unknown) => void): () => void;
   }
   export const vault: AppletVault;
 
@@ -138,7 +138,9 @@ declare module "parachute" {
     status: "uploading" | "waiting" | "working" | "done" | "failed";
     /** The id of the record the result goes on. */
     target?: string;
-    input?: string | number | boolean;
+    input?: string;
+    /** What it is, in words for a person (never a prompt). */
+    do?: string;
     /** Tries so far. */
     attempts?: number;
     /** Not to be tried again before this time (after a failed try). */
@@ -149,14 +151,16 @@ declare module "parachute" {
     note?: string;
     by?: string;
     taken?: string;
+    /** When its taker's lease ends. */
+    until?: string;
   }
   /** Absent in an app before 11-29. */
   export const jobs: {
     /** A job record, `waiting`, in its Jobs/ folder (the first its card lets it add to, or `folder`). */
-    leave(o: { kind: string; target?: string; input?: string | number | boolean; name?: string; do?: string; folder?: string }): Promise<AppletRecord>;
-    /** `cb(job)` at each change to it (its status, note, result), `cb(null)` when it is removed. Returns the function that
-     *  stops it. */
-    watch(job: { id: string; path: string }, cb: (job: AppletRecord | null) => void): () => void;
+    leave(o: { kind: string; target?: string; input?: string; name?: string; do?: string; folder?: string }): Promise<AppletRecord>;
+    /** `cb(job)` as it is now, then at each change to it (its status, note, result), `cb(null)` when it is removed;
+     *  `onError` if the vault can't be watched. Returns the function that stops it. */
+    watch(job: { id: string; path: string }, cb: (job: AppletRecord | null) => void, onError?: (e: unknown) => void): () => void;
   } | undefined;
 
   // ── Whole-vault / cross-vault API (requires fields.app: ["vaults"] / ["sharing"]) ──

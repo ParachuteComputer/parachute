@@ -916,8 +916,10 @@ describe("vault.watch: the changes under one of its read folders, as they land (
     await expect(w.call("watch", { pathPrefix: "" })).rejects.toMatchObject({ code: "bad_params" });
     const { id } = await w.call("watch", { pathPrefix: "Recipes/Jobs/" }) as { id: string };
     expect(w.asked()).toBe("Recipes/Jobs/");
-    w.push({ snapshot: [rec("s1", "Recipes/Jobs/old")] });
-    expect(w.emitted).toEqual([]); // the first snapshot is what it reads itself
+    w.push({ snapshot: [rec("s1", "Recipes/Jobs/old"), rec("x0", "Journal/Secret")] });
+    // what is there now, so a change between its own read and the watch isn't lost; never a record from elsewhere
+    expect(w.emitted).toEqual([{ id, upsert: expect.objectContaining({ id: "s1" }) }]);
+    w.emitted.length = 0;
     w.push({ upsert: rec("x1", "Journal/Secret") }); // a hub that sent a note from elsewhere: dropped
     w.push({ upsert: rec("x2", "Recipes/Jobs/code", { tags: ["applet"] }) });
     w.push({ upsert: rec("x3", "Recipes/Other") }); // its folder, but not the one watched
@@ -929,14 +931,27 @@ describe("vault.watch: the changes under one of its read folders, as they land (
   it("says a record is gone only if it was shown it; after a dropped connection, what changed meanwhile", async () => {
     const w = make();
     const { id } = await w.call("watch", { pathPrefix: "Recipes/" }) as { id: string };
-    w.push({ snapshot: [rec("s1", "Recipes/a"), rec("s2", "Recipes/b")] });
+    w.push({ snapshot: [rec("s1", "Recipes/a"), rec("s2", "Recipes/b"), rec("s4", "Recipes/d")] });
+    w.emitted.length = 0;
     w.push({ remove: "elsewhere" }); // a delete anywhere in the vault reaches an unscoped live query
     w.push({ remove: "s1" });
     w.push({ upsert: rec("s2", "Journal/moved") }); // moved out of its folders: gone, as far as it may know
-    w.push({ snapshot: [rec("s3", "Recipes/c")] }); // reconnected: s3 is new
-    expect(w.emitted).toEqual([{ id, remove: "s1" }, { id, remove: "s2" }, { id, upsert: expect.objectContaining({ id: "s3" }) }]);
+    w.push({ snapshot: [rec("s3", "Recipes/c")] }); // reconnected: s3 is new, s4 went while it was away
+    expect(w.emitted).toEqual([{ id, remove: "s1" }, { id, remove: "s2" }, { id, remove: "s4" }, { id, upsert: expect.objectContaining({ id: "s3" }) }]);
     w.mod.stop();
     expect(w.stopped()).toBe(1);
+  });
+
+  it("a folder's name without its slash, or climbing out, is refused; eight at a time; unwatch stops one", async () => {
+    const w = make();
+    await expect(w.call("watch", { pathPrefix: "Recipes" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(w.call("watch", { pathPrefix: "Recipes/../Journal/" })).rejects.toMatchObject({ code: "bad_params" });
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push(((await w.call("watch", { pathPrefix: "Recipes/" })) as { id: string }).id);
+    await expect(w.call("watch", { pathPrefix: "Recipes/" })).rejects.toMatchObject({ code: "too_many_pending" });
+    await w.call("unwatch", { id: ids[0] });
+    expect(w.stopped()).toBe(1);
+    await w.call("watch", { pathPrefix: "Recipes/" });
   });
 
   it("stops by itself once the frame that asked has gone", async () => {

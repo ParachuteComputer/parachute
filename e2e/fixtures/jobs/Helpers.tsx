@@ -32,12 +32,15 @@ export default function Helpers() {
   };
   const seeJob = (j: Rec) => { const t = str(j.fields?.target); if (t) setByTarget((m) => ({ ...m, [t]: j })); };
 
+  /** Each job it follows, as the kit hands it on: as it is now, then each change (one watch of the vault for all). */
+  const stops = useRef<(() => void)[]>([]);
+  const follow = (j: Rec) => { seeJob(j); stops.current.push(jobs!.watch(j, (now) => { if (now) seeJob(now as Rec); })); };
   useEffect(() => {
-    // every job in its folder, as it changes (the vault's live query): started before the first read, so none is missed
-    const stop = vault.watch!("Jobs/Helpers/", (e) => { if ("upsert" in e) seeJob(e.upsert as Rec); });
     void load();
-    void vault.queryRecords({ pathPrefix: "Jobs/Helpers/", includeFields: true, limit: 50, orderBy: "updated_at", sort: "asc" }).then((js) => (js as Rec[]).forEach(seeJob));
-    return stop;
+    // the jobs left before this screen opened, still going
+    void vault.queryRecords({ pathPrefix: "Jobs/Helpers/", includeFields: true, limit: 50, orderBy: "updated_at", sort: "asc" })
+      .then((js) => (js as Rec[]).forEach((j) => (str(j.fields?.status) === "done" ? seeJob(j) : follow(j))));
+    return () => stops.current.forEach((s) => s());
   }, []);
 
   // a job done: the record it was for is read again (its sound), or what it made (the summary)
@@ -59,8 +62,8 @@ export default function Helpers() {
   }, [byTarget]);
 
   const leave = async (kind: string, r: Rec) => {
-    const j = await jobs!.leave({ kind, target: r.id, name: `${nameOf(r)} ${kind}` });
-    seeJob(j as Rec);
+    // as JOBS.md says to: leave it, then watch it (a helper may be done before the watch opens: the kit says so)
+    follow(await jobs!.leave({ kind, target: r.id, name: `${nameOf(r)} ${kind}` }) as Rec);
   };
 
   return (

@@ -34,8 +34,9 @@
 // The kit names it `uni.vault.file(id, path)`, a Blob; the kit's Note asks it by itself when given the record's `id`.
 // And `vault.watch {pathPrefix}` / `vault.unwatch {id}` (T-476, docs/design/JOBS.md): the changes to the notes under one
 // of its read folders as they land (the vault's live query), each judged as a read is, as events `vault.events {id,
-// upsert | remove}`; a remove only for a note it was shown, so it never learns of a note outside its folders. After a
-// dropped connection, what changed meanwhile comes as upserts and removes. Eight at a time.
+// upsert | remove}`: first what is there now (so a change between its own read and the watch is never lost), then
+// each change; a remove only for a note it was shown, so it never learns of a note outside its folders. After a
+// dropped connection, what changed meanwhile comes as upserts and removes. Eight at a time; each snapshot costs one.
 // And `vault.attachFrom {noteId, from, path}`: a picture already attached to record `from` (one it reads) attached to
 // `noteId` too (one it may change, judged as `attach` is), through the hub's attach route: no new bytes, so a picture
 // shown on a second record is that record's own as well. It never attaches a file it couldn't already name.
@@ -600,25 +601,29 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const shown = new Set<string>();
           let first = true;
           const fits = (n: VaultNote) => inScope(folders, n.path) && n.path!.startsWith(pathPrefix) && !isAppletCode(n);
-          const stop = deps.watch(pathPrefix, (e) => {
-            if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
-            if ("snapshot" in e) {
-              const now = e.snapshot.filter((n) => n && typeof n.id === "string" && fits(n));
-              // the first is what it read itself; a later one (a dropped connection) is what changed meanwhile
-              if (!first) {
-                const ids = new Set(now.map((n) => n.id));
-                for (const gone of [...shown].filter((x) => !ids.has(x))) { shown.delete(gone); emit("vault.events", { id, remove: gone }); }
-                for (const n of now) emit("vault.events", { id, upsert: publicNote(n, false) });
-              }
-              for (const n of now) shown.add(n.id);
-              first = false;
-            } else if ("upsert" in e) {
-              const n = e.upsert;
-              if (n && typeof n.id === "string" && fits(n)) { shown.add(n.id); emit("vault.events", { id, upsert: publicNote(n, false) }); }
-              // moved out of its folders, or now guarded: gone, as far as it may know
-              else if (n && shown.has(n.id)) { shown.delete(n.id); emit("vault.events", { id, remove: n.id }); }
-            } else if (shown.has(e.remove)) { shown.delete(e.remove); emit("vault.events", { id, remove: e.remove }); }
-          });
+          let stop: () => void;
+          try {
+            stop = deps.watch(pathPrefix, (e) => {
+              if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
+              if ("snapshot" in e) {
+                const now = e.snapshot.filter((n) => n && typeof n.id === "string" && fits(n));
+                // what is there now: the first, so nothing that changed since its own read is lost; a later one (a
+                // dropped connection) with the ones that went meanwhile
+                if (!first) {
+                  try { ctx.charge(1); } catch { /* over its budget: the snapshot still says what changed */ }
+                  const ids = new Set(now.map((n) => n.id));
+                  for (const gone of [...shown].filter((x) => !ids.has(x))) { shown.delete(gone); emit("vault.events", { id, remove: gone }); }
+                }
+                for (const n of now) { shown.add(n.id); emit("vault.events", { id, upsert: publicNote(n, false) }); }
+                first = false;
+              } else if ("upsert" in e) {
+                const n = e.upsert;
+                if (n && typeof n.id === "string" && fits(n)) { shown.add(n.id); emit("vault.events", { id, upsert: publicNote(n, false) }); }
+                // moved out of its folders, or now guarded: gone, as far as it may know
+                else if (n && shown.has(n.id)) { shown.delete(n.id); emit("vault.events", { id, remove: n.id }); }
+              } else if (shown.has(e.remove)) { shown.delete(e.remove); emit("vault.events", { id, remove: e.remove }); }
+            });
+          } catch { throw new ContractError(ERROR_CODES.failed, "the vault's live changes can't be reached from here"); }
           if (ctx.closed()) { stop(); throw new ContractError(ERROR_CODES.failed, "the applet's screen went"); }
           watches.set(id, stop);
           return { id };
