@@ -207,6 +207,22 @@ describe("typed writes: fields, types and tags, in the folders its card names (T
     expect((await frame(resolvedOf(ro.manifest)).fetch("PATCH", "/api/notes/r1", { metadata: { x: 1 }, if_updated_at: "x" })).status).toBe(403);
     expect(saved).toEqual([]);
   });
+  it("writes nothing into the app's own folders, even when its card names them: Parachute/ holds the Allows it carries between devices (T-476)", async () => {
+    // an applet whose card asks to read and change Parachute/: the app trusts what its own sign-in wrote there
+    // (carried.ts), and an applet writes with that same sign-in, so no write of its may land there
+    const wide = parseManifest({ ...RECIPES, search: [], access: [{ vault: "here", allow: [{ path: "Parachute/", verbs: ["read", "create", "update"] }, { path: "parachute/", verbs: ["read", "create", "update"] }] }] });
+    if (!wide.ok) throw new Error(wide.error);
+    notes.push({ id: "c1", path: "Parachute/Allowed/cloud.parachute.computer/devnotes/n-due", content: "allowed", tags: ["parachute-allowed"], metadata: { allowed: { v: 1 } }, updatedAt: "2026-11-02" });
+    notes.push({ id: "c2", path: "Parachute/Allowed/cloud.parachute.computer/devnotes/n-untagged", content: "x", tags: [], updatedAt: "2026-11-02" });
+    const f = frame(resolvedOf(wide.manifest));
+    expect((await f.fetch("GET", "/api/notes/c1")).status).toBe(200);
+    for (const path of ["Parachute/Allowed/cloud.parachute.computer/devnotes/n-other", "parachute/Allowed/x", "Parachute/x"]) expect((await f.fetch("POST", "/api/notes", { path, content: "x" })).status, path).toBe(403);
+    expect((await f.fetch("PATCH", "/api/notes/c1", { content: "forged", if_updated_at: "x" })).status).toBe(403);
+    expect((await f.fetch("PATCH", "/api/notes/c1", { metadata: { allowed: "yes" }, if_updated_at: "x" })).status).toBe(403);
+    expect((await f.fetch("PATCH", "/api/notes/c2", { content: "x", if_updated_at: "x" })).status).toBe(403);
+    expect(created).toEqual([]);
+    expect(saved).toEqual([]);
+  });
   it("never changes a note of the app's own (its settings) through fields or tags", async () => {
     notes.push({ id: "s1", path: "Recipes/Settings", content: "s", tags: ["parachute-settings"], metadata: { parachute: { bar: [] } }, updatedAt: "2026-11-02" });
     const f = frame();

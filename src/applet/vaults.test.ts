@@ -144,7 +144,7 @@ describe("what it never changes", () => {
     await expect(call("create", { vault: "home", bytes: enc({ path: "Books/B", body: "", tags: ["applet"] }) })).rejects.toMatchObject({ code: "out_of_scope" });
   });
   it("writes nothing into Applets/, Parachute/ or .parachute/, nor code; saved views only as views", async () => {
-    for (const p of ["Applets/X", "applets/X", "Parachute/Settings", ".parachute/x", "Books/x.tsx", "../x", "/x", "Books//x"]) expect(writablePath(p), p).toBe(false);
+    for (const p of ["Applets/X", "applets/X", "Parachute/Settings", "Parachute/Allowed/cloud.parachute.computer/v/n1", "parachute/allowed/x", "Parachute/Approvals/h/v/n1", ".parachute/x", "Books/x.tsx", "../x", "/x", "Books//x"]) expect(writablePath(p), p).toBe(false);
     expect(writablePath("Books/x")).toBe(true);
     expect(writablePath("Parachute/Views/book/Read")).toBe(true);
     const { call } = setup(["vaults"]);
