@@ -49,6 +49,9 @@ describe("a refused write says why, in the guide's words", () => {
     }
     const e = await vc.updateRecord("r1", { if_updated_at: "2026-11-02", types: { add: ["firing"] } }).then(() => null, (x: unknown) => x as { message: string });
     expect(e?.message).toMatch(/name it in fields\.opens/);
+    // one of the app's own names: no card can name it, so the message doesn't send the AI to fields.opens
+    const own = await vc.createRecord({ path: "Recipes/Kiln", body: "x", tags: ["applet"] }).then(() => null, (x: unknown) => x as { message: string });
+    expect(own?.message).toMatch(/the app's own names/);
     expect(created).toEqual([]);
   });
   it("a folder it may not add to: says so, not a token", async () => {
