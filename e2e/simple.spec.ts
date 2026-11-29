@@ -102,14 +102,15 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     await justOne.getByRole("button", { name: `Copy the address of ${VAULT}` }).click();
     await expect(justOne.getByRole("button", { name: `Copied the address of ${VAULT}` })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
-    // then what to ask it: a cold AI connected by the address finds no word of applets in the vault (T-476 stranger
-    // walk), so the person hands it the ask and the guide
+    // claude.ai's menu as it is (11-29: Plugins, a name, Continue, then Add)
+    await expect(connect.getByRole("region", { name: "Claude" })).toContainText("Plugins → Add → Add custom connector");
+    // then what to ask it: a plain sentence to finish. The hub hands the AI the applet recipe itself (core's docs tool and
+    // pages-and-applets skill), so no guide's address goes with it (11-29 walks: the link read as noise)
     await expect(connect.getByRole("heading", { name: "Then ask it for an applet" })).toBeVisible();
     await connect.getByRole("button", { name: "Copy what to ask" }).click();
     await expect(connect.getByRole("button", { name: "Copied what to ask" })).toBeVisible();
     const ask = await page.evaluate(() => navigator.clipboard.readText());
-    expect(ask).toContain("Make me one in my Parachute app that");
-    expect(ask).toContain("https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md");
+    expect(ask).toBe("Make me an applet in my Parachute app that ");
 
     // Capture: Parachute's own (docs/design/PARACHUTE-SOURCE.md), no card, nothing written to add it; a line lands in
     // Inbox/ (applets run on a new device once its self-test has passed, as auth.setup waits for it)
