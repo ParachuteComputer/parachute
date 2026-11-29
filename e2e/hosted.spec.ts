@@ -54,6 +54,10 @@ test("served by a Parachute: nothing to type, sign in there, and Vault runs unde
   test.setTimeout(120_000);
   const refused = errors(page);
   const hub = hubState();
+  // an applet's address opened before any sign-in (a link copied to a new phone, 11-29 walk: a blank page): the first
+  // screen, as at the root
+  await page.goto(`${origin}/v/${VAULT}/a/parachute%3Avault`);
+  await expect(page.getByText("Your notes on Parachute Cloud, in your browser.")).toBeVisible();
   await page.goto(`${origin}/`);
   // the host said which Parachute this is: no address to type, no "whose is it"
   await expect(page.getByText("Your notes on Parachute Cloud, in your browser.")).toBeVisible();

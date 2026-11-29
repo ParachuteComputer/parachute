@@ -2,6 +2,7 @@
 // the self-test and the screens that use them (adding a vault, an applet's screen, Settings, a link from outside).
 // Everything else (the vault list, a vault, a note, open-with) is the frame (src/frame), which runs sealed in
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
+import { keepWanted, wantedVault } from "../links/wanted";
 import UpdateLine from "./UpdateLine";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -204,8 +205,16 @@ function ShellRoutes() {
   const decided = useStart();
   const hosted = useHosted();
   useSettings();
-  const shell = /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
+  // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
+  // forever): the first screen, to sign in. The address is kept (links/wanted.ts, below), so the sign-in comes back to it
+  const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
+  const shell = signedOut || /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
+  // a record's or an applet's address in a vault this device doesn't hold (a link an AI handed over, opened in a
+  // browser that isn't signed in): kept, so the sign-in the screen offers comes back to it (links/wanted.ts)
+  const wanted = wantedVault(location.pathname);
+  const absent = wanted !== null && !vaults.some((v) => v.key === wanted);
+  useEffect(() => { if (absent) keepWanted(location); }, [absent, location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!decided) return null;
   // Parachute Simplified's home is Parachute's own Vault, which opens on the vault's notes
   // (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`, the
@@ -219,7 +228,7 @@ function ShellRoutes() {
   const own = keptId(location) !== null;
   return (
     <div className={bar ? "with-bar" : undefined}>
-      {shell && <Routes>
+      {signedOut ? <FirstRun /> : shell && <Routes>
         <Route path="/" element={<FirstRun />} />
         <Route path="/add" element={<AddParachute />} />
         <Route path="/accept" element={<AcceptInvite />} />

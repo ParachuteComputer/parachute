@@ -127,6 +127,20 @@ test.describe("Vault", () => {
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(link);
     await v.getByRole("button", { name: "Unpublish" }).click();
     await expect.poll(unsigned).not.toBe(200);
+
+    // a Parachute Cloud door has no page for published records (the vault's record says door: cloud; this one, in this
+    // page only, is made to): no Publish there, so nothing promises a link (11-29 walks: Publish, then "there is no link")
+    await page.evaluate((vault) => {
+      const l = JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string }[];
+      localStorage.setItem("parachute.vaults.v1", JSON.stringify(l.map((r) => (r.vault === vault ? { ...r, door: "cloud" } : r))));
+    }, VAULT);
+    await page.goto(`/v/${VAULT}/n/${made[1]}`);
+    const onCloud = vaultUi(page).getByRole("article", { name: "Book 01" });
+    const more = onCloud.locator("details", { hasText: "Fields, links, history, sharing" });
+    await expect(more).toBeVisible({ timeout: 20_000 });
+    if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await more.locator("summary").click();
+    await expect(onCloud.getByText("Only you, and what you let in, can read it.")).toBeVisible({ timeout: 20_000 });
+    await expect(onCloud.getByRole("button", { name: "Publish" })).toHaveCount(0);
   });
 
   test("a record no other applet opens opens in Vault; one an applet opens still goes there", async ({ page }) => {

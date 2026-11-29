@@ -67,11 +67,11 @@ test("Languages: no card shows only a picture idea, and the word is one tap away
     // 1. picture → word with no picture yet (every card of the real deck): the word itself, not its picture idea
     await expect(f.getByText("6 left · Picture → word")).toBeVisible();
     await shot(page, "01-picture-to-word-no-picture");
-    await expect.soft(f.getByText("Cold water poured into a glass")).toHaveCount(0);
-    await expect.soft(f.locator("p.lang-big[lang='es']")).toHaveText("el agua");
-    await expect.soft(f.getByText("el A-gwa", { exact: true })).toBeVisible();
-    await expect.soft(f.getByText("water", { exact: true })).toHaveCount(0);
-    await expect.soft(peek).toHaveCount(0);
+    await expect(f.getByText("Cold water poured into a glass")).toHaveCount(0);
+    await expect(f.locator("p.lang-big[lang='es']")).toHaveText("el agua");
+    await expect(f.getByText("el A-gwa", { exact: true })).toBeVisible();
+    await expect(f.getByText("water", { exact: true })).toHaveCount(0);
+    await expect(peek).toHaveCount(0);
     await answer();
 
     // 2. picture → word with its picture: the word hidden, one tap away
@@ -79,21 +79,19 @@ test("Languages: no card shows only a picture idea, and the word is one tap away
     await expect.poll(() => f.locator("img.lang-pic").evaluate((i) => (i as HTMLImageElement).naturalWidth), { timeout: 30_000 }).toBe(480);
     await expect(f.getByText("la montaña")).toHaveCount(0);
     await shot(page, "02-picture-to-word-picture");
-    await expect.soft(peek).toBeVisible();
-    if (await peek.count()) {
-      await peek.click();
-      await expect.soft(f.locator("p.lang-big[lang='es']")).toHaveText("la montaña");
-      await shot(page, "03-picture-to-word-peeked");
-    }
+    await peek.click();
+    await expect(f.locator("p.lang-big[lang='es']")).toHaveText("la montaña");
+    // once peeked, the word isn't typed in to be checked: it's right there
+    await shot(page, "03-picture-to-word-peeked");
     await answer();
 
     // 3. the spelling: its meaning, not the picture idea; the word one tap away
     await expect(f.getByText("4 left · Spelling")).toBeVisible();
     await shot(page, "04-spelling");
-    await expect.soft(f.getByText("A hand over a beating heart")).toHaveCount(0);
-    await expect.soft(f.getByText("heart", { exact: true })).toBeVisible();
+    await expect(f.getByText("A hand over a beating heart")).toHaveCount(0);
+    await expect(f.getByText("heart", { exact: true })).toBeVisible();
     await expect(f.getByText("el corazón")).toHaveCount(0);
-    await expect.soft(peek).toBeVisible();
+    await expect(peek).toBeVisible();
     await answer();
 
     // 4. Devanagari: the word in IAST, its Devanagari one tap away
@@ -101,8 +99,10 @@ test("Languages: no card shows only a picture idea, and the word is one tap away
     await expect(f.getByText("citta", { exact: true })).toBeVisible();
     await expect(f.getByText("चित्त")).toHaveCount(0);
     await shot(page, "05-devanagari");
-    await expect.soft(peek).toBeVisible();
-    if (await peek.count()) { await peek.click(); await expect.soft(f.locator("p.lang-deva")).toHaveText("चित्त"); }
+    await expect(peek).toBeVisible();
+    await peek.click();
+    await expect(f.locator("p.lang-deva")).toHaveText("चित्त");
+    await expect(f.getByRole("textbox")).toHaveCount(0);
     await answer();
 
     // 5. the sound: the word one tap away
@@ -110,20 +110,20 @@ test("Languages: no card shows only a picture idea, and the word is one tap away
     await expect(f.locator("audio.lang-audio")).toHaveAttribute("src", /^blob:/, { timeout: 30_000 });
     await expect(f.getByText("el sol", { exact: true })).toHaveCount(0);
     await shot(page, "06-sound");
-    await expect.soft(peek).toBeVisible();
+    await expect(peek).toBeVisible();
     await answer();
 
     // 6. word → meaning: the word is the front
     await expect(f.getByText("1 left · Word → meaning")).toBeVisible();
     await expect(f.locator("p.lang-big[lang='es']")).toHaveText("la casa");
-    await expect.soft(peek).toHaveCount(0);
+    await expect(peek).toHaveCount(0);
     await shot(page, "07-word-to-meaning");
     await answer();
     await expect(f.getByRole("heading", { name: "Done for now" })).toBeVisible();
 
     // a peek is on the review's line; a review without one says nothing of it
     const line = async (path: string) => ((await api(h, "GET", `notes?id=${encodeURIComponent(path)}`) as Note).content ?? "").trim().split("\n").pop() ?? "";
-    await expect.soft.poll(() => line("Cards/Spanish/la montaña picture-to-word"), { timeout: 15_000 }).toMatch(new RegExp(`^- ${day()} \\d{2}-\\d{2} · Good · 3d → \\d+d · ease 2\\.50 · due \\S+ · peeked$`));
+    await expect.poll(() => line("Cards/Spanish/la montaña picture-to-word"), { timeout: 15_000 }).toMatch(new RegExp(`^- ${day()} \\d{2}-\\d{2} · Good · 3d → \\d+d · ease 2\\.50 · due \\S+ · peeked$`));
     expect(await line("Cards/Spanish/el agua picture-to-word")).toMatch(new RegExp(`^- ${day()} .* · due \\S+$`));
   } finally {
     const all: Note[] = [];

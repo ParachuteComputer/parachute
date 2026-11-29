@@ -53,6 +53,15 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test.beforeAll(() => { dropVault(); cli(hubState(), ["vault", "create", FRESH, "--json", "--no-mirror"]); });
 test.afterAll(dropVault);
 
+test("an applet's address on a device that never signed in: the first screen, not a blank page", async ({ page }) => {
+  // 11-29 walk: a person copied the address their AI gave them to their phone, and saw nothing, forever
+  for (const at of ["/v/kitchen/a/parachute%3Avault", "/v/kitchen/a/01JAAAAAAAAAAAAAAAAAAAAAAA", "/v/kitchen/n/01JAAAAAAAAAAAAAAAAAAAAAAA"]) {
+    await page.goto(at);
+    await expect(page.getByLabel("Your Parachute's address"), at).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  }
+});
+
 test("a new vault: Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
   test.setTimeout(150_000);
   await signInFresh(page);

@@ -81,9 +81,13 @@ describe("the cards a word gets", () => {
     expect(spell).toMatchObject({ meaning: "water", picture: false, word: false, peek: true });
     expect(JSON.stringify(spell)).not.toContain("Cold water");
     expect(spell.big).toBeUndefined();
+    // a word with no meaning yet still has something to spell from: its picture idea, beside the letters
+    expect(cardFace("script", { ...AGUA, picture: null, gloss: "", cue: "Cold water poured into a glass" })).toMatchObject({ meaning: "Cold water poured into a glass", small: "el  a _ _ a" });
     // no card face carries a picture idea, whatever the word has
     for (const ask of ["picture-to-word", "word-to-meaning", "script", "sound"] as const)
       for (const w of [CITTA, AGUA, { ...AGUA, picture: null, cue: "Cold water poured into a glass" }]) expect(JSON.stringify(cardFace(ask, w))).not.toMatch(/A still lake|Cold water/);
+    // never the idea alone: picture → word with no meaning yet is still the word
+    expect(JSON.stringify(cardFace("picture-to-word", { ...AGUA, picture: null, gloss: "", cue: "Cold water poured into a glass" }))).not.toContain("Cold water");
   });
 
   it("the word is on the front, or one peek away, on every card", () => {

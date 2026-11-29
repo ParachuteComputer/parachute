@@ -389,7 +389,7 @@ export function cardFace(ask: Ask, w: WordData): Face {
   if (ask === "word-to-meaning") return { label, prompt: "What does it mean? Picture it", picture: false, audio: false, ...shown, word: true, peek: false };
   if (ask === "sound") return { label, prompt: "Listen: which word?", picture: false, audio: true, word: false, peek: true };
   if (sk) return { label, prompt: "Write it in Devanagari", picture: !!w.picture, audio: false, big: sk.iast, typed: { expected: sk.deva, placeholder: "देवनागरी", lang: "sa-Deva" }, word: false, peek: true };
-  return { label, prompt: "Spell it, with its article and accents", picture: !!w.picture, audio: false, meaning: w.picture ? undefined : w.gloss || undefined, small: spellingHint(w.word), typed: { expected: w.word, placeholder: "Spelling", lang: htmlLang(w.language) }, word: false, peek: true };
+  return { label, prompt: "Spell it, with its article and accents", picture: !!w.picture, audio: false, meaning: w.picture ? undefined : w.gloss || w.cue || undefined, small: spellingHint(w.word), typed: { expected: w.word, placeholder: "Spelling", lang: htmlLang(w.language) }, word: false, peek: true };
 }
 
 /** The shape of a word to spell: first and last letters, the rest as blanks. */
@@ -513,17 +513,19 @@ type Media = { name: string; type: string; bytes: ArrayBuffer; url: string };
 
 /** A picture or sound attached to a word, as a blob: URL (vault.file); `local` is one just added on this device. */
 function useMedia(id: string | undefined, path: string | null | undefined, local?: string): { url: string | null; missing: boolean } {
-  const [got, setGot] = useState<{ url: string | null; missing: boolean }>({ url: local ?? null, missing: false });
+  const key = `${id ?? ""}\n${path ?? ""}\n${local ?? ""}`;
+  const [got, setGot] = useState<{ key: string; url: string | null; missing: boolean }>({ key, url: local ?? null, missing: false });
   useEffect(() => {
-    if (local) { setGot({ url: local, missing: false }); return; }
-    if (!id || !path) { setGot({ url: null, missing: false }); return; }
-    if (typeof vault.file !== "function") { setGot({ url: null, missing: true }); return; }
+    if (local) { setGot({ key, url: local, missing: false }); return; }
+    if (!id || !path) { setGot({ key, url: null, missing: false }); return; }
+    if (typeof vault.file !== "function") { setGot({ key, url: null, missing: true }); return; }
     let on = true, url: string | null = null;
-    setGot({ url: null, missing: false });
-    vault.file(id, path).then((blob: Blob) => { if (!on) return; url = URL.createObjectURL(blob); setGot({ url, missing: false }); }, () => { if (on) setGot({ url: null, missing: true }); });
+    setGot({ key, url: null, missing: false });
+    vault.file(id, path).then((blob: Blob) => { if (!on) return; url = URL.createObjectURL(blob); setGot({ key, url, missing: false }); }, () => { if (on) setGot({ key, url: null, missing: true }); });
     return () => { on = false; if (url) URL.revokeObjectURL(url); };
-  }, [id, path, local]);
-  return got;
+  }, [key, id, path, local]);
+  // what another word's picture or sound did is never this one's (a card changed and the effect hasn't run yet)
+  return got.key === key ? got : { url: local ?? null, missing: false };
 }
 
 /** Every record in a folder, oldest first (so new cards come in the order they were made), as far as the kit pages
@@ -850,12 +852,13 @@ export default function Languages() {
         <Card>
           <p className="lang-prompt">{face.prompt}</p>
           {face.picture && (pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div> : <Loading />)}
+          {pic.missing && w.picture && <p className="lang-muted">Its picture couldn't be read here.</p>}
           {face.audio && (sound.url ? <div className="lang-media"><audio className="lang-audio" controls autoPlay src={sound.url} /></div> : (sound.missing ? <p className="lang-muted">This Parachute can't play the sound yet.</p> : <Loading />))}
-          {face.meaning && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{face.meaning}</p></div>}
+          {face.meaning && <div className="lang-block"><p className="lang-kicker">{w.gloss ? "Meaning" : "Picture idea"}</p><p className="lang-text">{face.meaning}</p></div>}
           {face.big && <p className={face.bigLang === "sa-Deva" ? "lang-deva" : "lang-big"} lang={face.bigLang}>{face.big}</p>}
           {face.small && <p className="lang-translit">{face.small}</p>}
           {face.peek && (peeked ? <Specimen w={w} /> : !revealed && <div className="pa-actions"><Button kind="quiet" small onClick={() => setPeeked(true)}>Peek at the word</Button></div>)}
-          {!revealed && face.typed && (
+          {!revealed && !peeked && face.typed && (
             <div className="lang-gap">
               <Field label="Type it (optional)" placeholder={face.typed.placeholder} value={typed} onChange={setTyped} action="Check" onAction={() => setRevealed(true)} clearOnAction={false} />
             </div>

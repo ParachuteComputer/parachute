@@ -4,18 +4,20 @@
 // vault's own address (`<vault>/mcp`) stays, under "Just one vault". A hub that has no one address (an older hub,
 // Parachute Cloud today) shows each vault's own, as before. The AI asks the person on their hub's page, so nothing here
 // grants anything. It reads the vaults the person gives it and their hubs (`vaults`) and copies on a tap (`copy`); then
-// what to ask the AI for: an applet, with the guide's address, also to copy.
+// what to ask the AI for: an applet, a sentence to copy.
 import { useEffect, useRef, useState } from "react";
 import { app, Button, List, Loading, Page, Problem, vaults } from "parachute";
 
 type Held = { key: string; name: string; mine: boolean; home: boolean; connector?: string };
 type Hub = { host: string; address: string | null; vaults: string[] };
 
-/** The guide an AI reads to write an applet (the released app's: main). A cold AI connected by its address finds no
- *  word of applets in the vault (T-476 stranger walk: it made a record type, not an applet), so the person hands it this.
- *  The blank is last: after the paste, the person just keeps typing what they want. */
+/** What to ask the AI, to copy: the start of a sentence the person finishes with what they want. A hub on core's
+ *  `next` hands an AI the applet recipe itself (the `pages-and-applets` skill and the `docs` tool), so the ask carries no
+ *  address (11-29 walks: a GitHub link in the ask read as noise). No released core has the recipe yet (0.8, and
+ *  0.9.0-pre.2), and the app can't tell from here whether a hub does (only the AI's tools list says). So the guide's
+ *  address stays, as one quiet line under the ask, for the AI that doesn't know how. */
+const ASK = "Make me an applet in my Parachute app that ";
 const GUIDE = "https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md";
-const ASK = `How to write a Parachute applet: ${GUIDE}\nMake me one in my Parachute app that `;
 
 const CSS = `
 .cnx .addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
@@ -26,6 +28,7 @@ const CSS = `
 .cnx .one > p { margin: 0 0 var(--gap); }
 .cnx .ask { white-space: pre-line; }
 .cnx .small { font: var(--fs-small) var(--sans); color: var(--muted); }
+.cnx .guide { margin-top: var(--gap); }
 `;
 
 export default function Connect() {
@@ -85,7 +88,7 @@ export default function Connect() {
     <>
       <section className="how" aria-label="Claude">
         <h2>Claude</h2>
-        <p>On claude.ai: <b>Customize → Connectors → + Add → Add custom connector</b>. Paste the address, press Continue, and allow it when Parachute asks.</p>
+        <p>On claude.ai: <b>Plugins → Add → Add custom connector</b>. Name it Parachute, paste the address, press Continue, then Add, and allow it when Parachute asks.</p>
       </section>
       <section className="how" aria-label="ChatGPT">
         <h2>ChatGPT</h2>
@@ -96,10 +99,11 @@ export default function Connect() {
   const askFor = (
     <section className="how" aria-label="Then ask it for an applet">
       <h2>Then ask it for an applet</h2>
-      <p>Your AI can make you an applet: a small app here that keeps what it needs in your vault. Copy this, paste it to your AI, and finish the sentence with what you want:</p>
+      <p>Your AI can make you an applet: a small app here that keeps what it needs in your vault. Copy this to your AI and finish the sentence:</p>
       <p className="addr ask">{ASK}</p>
       {canCopy && <Button small aria-label={askCopied === "yes" ? "Copied what to ask" : "Copy what to ask"} onClick={() => void copyAsk()}>{askCopied === "yes" ? "Copied" : "Copy"}</Button>}
       {(askCopied === "failed" || !canCopy) && <p className="small">Press and hold the line to select it.</p>}
+      <p className="small guide">If your AI doesn't know how, give it this too: <span className="addr">{GUIDE}</span></p>
     </section>
   );
 

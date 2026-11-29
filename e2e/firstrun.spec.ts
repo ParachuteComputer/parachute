@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
 import { api, hubState, mintToken, MORE_VAULTS, VAULT } from "./hub";
+import { approveUntilBack } from "./helpers";
 
 type Row = { id: string };
 
@@ -128,4 +129,32 @@ test("several vaults: the one holding the settings is offered as home, and Allow
   } finally {
     for (const n of made) await api(at, "DELETE", `notes/${n.id}`, undefined, home).catch(() => {});
   }
+});
+
+// T-476: a link an AI handed over (core's app-links), opened in a browser that holds no vault yet. It used to be an
+// empty page. Now the first screen shows there, to sign in (shell/App.tsx `signedOut`), and the sign-in comes back to
+// the address the person came for (links/wanted.ts), not to the start.
+test("an applet's link in a browser that holds no vault opens the first screen, and the sign-in comes back to the link", async ({ page }) => {
+  const hub = hubState();
+  const applet = await api(hub, "GET", `notes?id=${encodeURIComponent("Applets/Recipes")}`) as Row;
+  const link = `/v/${VAULT}/a/${applet.id}`;
+  await page.goto(link);
+  // the first screen, at the link's own address
+  await expect(page.getByLabel("Your Parachute's address")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${link}$`));
+  const app = new URL(page.url()).origin;
+  await page.getByLabel("Your Parachute's address").fill(hub.origin);
+  await page.getByRole("radio", { name: "Mine" }).check();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((u) => u.origin === hub.origin);
+  if (await page.locator('input[type="password"]').isVisible().catch(() => false)) {
+    await page.locator('input[name="username"]').fill("owner");
+    await page.locator('input[type="password"]').fill(hub.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  }
+  await approveUntilBack(page, hub.origin, app, async (p) => { const home = p.getByRole("radio", { name: VAULT, exact: true }); if (await home.count()) await home.check(); }, link);
+  await expect(page).toHaveURL(new RegExp(`${link}$`));
+  // it arrives as any link from outside does: its card (never allowed on this device), and nothing running
+  await expect(page.getByRole("heading", { name: /^Allow / })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
 });
