@@ -2,6 +2,7 @@
 // the self-test and the screens that use them (adding a vault, an applet's screen, Settings, a link from outside).
 // Everything else (the vault list, a vault, a note, open-with) is the frame (src/frame), which runs sealed in
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
+import { keepWanted, wantedVault } from "../links/wanted";
 import UpdateLine from "./UpdateLine";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -206,6 +207,11 @@ function ShellRoutes() {
   useSettings();
   const shell = /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
+  // a record's or an applet's address in a vault this device doesn't hold (a link an AI handed over, opened in a
+  // browser that isn't signed in): kept, so the sign-in the screen offers comes back to it (links/wanted.ts)
+  const wanted = wantedVault(location.pathname);
+  const absent = wanted !== null && !vaults.some((v) => v.key === wanted);
+  useEffect(() => { if (absent) keepWanted(location); }, [absent, location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!decided) return null;
   // Parachute Simplified's home is Parachute's own Vault, which opens on the vault's notes
   // (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`, the
@@ -226,7 +232,8 @@ function ShellRoutes() {
         <Route path="/key" element={<KeyStart />} />
         <Route path="/key/pair" element={<Pair />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
-        <Route path="/v/:vault/a/:applet" element={own ? null : <AppletRoute />} />
+        {/* with no vault at all there is no kept applet to show it: the route itself says the vault isn't here */}
+        <Route path="/v/:vault/a/:applet" element={own && vaults.length > 0 ? null : <AppletRoute />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/connect" element={<OfficialRoute key="connect" which="connect" />} />
         <Route path="/capture" element={<OfficialRoute key="capture" which="capture" />} />

@@ -1,3 +1,4 @@
+import { takeWanted } from "../links/wanted";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Bar } from "../ui/Bar";
@@ -52,7 +53,9 @@ export default function OAuthCallback() {
       // an applet allowed on its card, and then by the hub: it opens as after the Allow tap (the tap was the person's,
       // and this return is the one their Allow started: its state was this app's, used once)
       if (next.why === "allow" && next.back) markTap(new URL(next.back, window.location.origin).pathname);
-      nav(next.back ?? "/", { replace: true });
+      // the address they came for, when a link led to a vault this device didn't hold yet (links/wanted.ts): it
+      // arrives with no tap mark, so an applet there waits, stopped, as for any link from outside
+      nav(next.back ?? takeWanted((key) => listVaults().some((v) => v.key === key)) ?? "/", { replace: true });
     }, (e: unknown) => {
       if (e instanceof PendingApprovalError) setApprove(e.approveUrl);
       else setError(e instanceof Error ? e.message : "The sign-in didn't finish.");
