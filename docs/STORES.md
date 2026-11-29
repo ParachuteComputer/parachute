@@ -236,6 +236,9 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   three iPhone secrets are set: `IOS_CERTIFICATE` (the Apple Distribution certificate with its key, a .p12, base64),
   `IOS_CERTIFICATE_PASSWORD`, `IOS_MOBILE_PROVISION` (the App Store profile, base64). The upload uses the App Store
   Connect key the Mac workflow uses. None set: it says so and passes. Some set: it fails.
+- **Xcode for App Store builds:** App Store Connect refuses builds made with an SDK older than iOS 26 (from April 2027,
+  iOS 27), so the testflight job runs on `macos-26` (Xcode 26) and checks the .ipa's SDK before uploading. The
+  simulator job stays on `macos-15` (Xcode 16.4), so the drive doesn't yet test the toolchain that ships.
 
 ### Signing, and who may do what
 
