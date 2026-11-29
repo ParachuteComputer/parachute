@@ -519,7 +519,7 @@ export default function AppletScreen() {
     // a frame made again (or gone) holds nothing until it says so
     if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
-    if (sessionNow.current && sessionNow.current !== s) vaultsModule?.stop();
+    if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
     const was = brokerRef.current;
     if (was && was.session !== s) { void was.broker.then((b) => b?.close()); brokerRef.current = null; }
@@ -569,10 +569,12 @@ export default function AppletScreen() {
   useEffect(() => () => { if (managing) endManageFor(managing); }, [managing]);
   // the frame's reads, from the kept copies while its page redraws on fresh data: noted, so it is told only of those
   const reader = useMemo(() => (rec ? keptReaderFor(rec) : null), [rec?.key, rec?.issuer]); // eslint-disable-line react-hooks/exhaustive-deps
+  // its folders' live watches (vault.watch) end with the router they were asked of, and with the frame that asked
+  const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
   const router = useMemo(() => (rec && entry && reader ? createRouter([
     // its `here`: this vault, or for Home's Inbox/ line Capture's (none to add to while that isn't here: no create)
-    ((h, add) => createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
-      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data) }))(
+    ((h, add) => (vaultModRef.current = createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
+      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data) })))(
       loaded.state === "ok" && loaded.here ? findVault(loaded.here) ?? rec : rec, !(loaded.state === "ok" && loaded.here === null)),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
@@ -602,6 +604,7 @@ export default function AppletScreen() {
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
 
   // the note it is handed: one it claims, never its own note, and only to the code that was allowed
   const note = loaded.state === "ok" ? loaded.note : null;

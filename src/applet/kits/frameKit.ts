@@ -18,6 +18,8 @@
 //                                      onRefresh, so a page drawn from that copy is drawn again from the hub's answer.
 //   uni.VaultClient / uni.vault      → surface-client's VaultClient on frameFetch, with the record-worded calls
 //                                      queryRecords/getRecord/createRecord/updateRecord (body, fields) beside its own
+//   uni.vault.watch(folder, cb)      → cb({upsert} | {remove}) as records under one of its read folders change
+//   uni.jobs.leave(o) / .watch(job, cb) → a job record for a helper the owner runs, and its progress (docs/design/JOBS.md)
 //   uni.theme.get() / .on(cb)        → the app's look (src/theme): every token is also a CSS var --<key> on <html>
 //   uni.signal(id, count)            → its own number for a signal its record declares: the bar's count (modules/signals.ts)
 //   uni.app.recent/pins/open         → what it may ask of the app (modules/app.ts), new here: the Uni app has none
@@ -62,7 +64,7 @@
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {};
-  var svcSubs = {}, vaultWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
+  var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   // how many it holds Back for (onBack): the shell is told each change (modules/back.ts), once a tick, so letting go
   // and holding again in one go (an effect run again) says nothing; "again", after a new session, says it anyway
   var backSaid = 0, backSoon = false;
@@ -83,6 +85,8 @@ export const FRAME_KIT = String.raw`(function () {
   var savedVals = {}, savedDirty = null, savedTimer = null, savedFirst = 0, savedOn = false, SAVE_MS = 250, SAVE_MAX_MS = 1000, SCROLL = "parachute:scroll";
   var measuring = false, lastHeight = -1, queued = false;
   var readyP = new Promise(function (r) { readyRes = r; });
+  // a note as the record words have it (its text the body, its data the fields)
+  var asRecord = function (n) { if (!n || typeof n !== "object") return n; var r = {}; Object.keys(n).forEach(function (k) { r[k === "content" ? "body" : k === "metadata" ? "fields" : k] = n[k]; }); return r; };
   var readied = false;
   // the person may take a while: a recording of up to 10 minutes and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
@@ -330,6 +334,12 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "vault.upload") {
       var ud = m.data || {}, uc = uploadCbs[ud.id];
       if (uc) { try { uc({ sent: ud.sent, size: ud.size }); } catch (e) {} }
+      return;
+    }
+    if (m.event === "vault.events") {
+      // a change under a folder it watches (vault.watch), in the record words: body, fields
+      var fd = m.data || {}, fw = folderWatches[fd.id];
+      if (fw) { try { fw(fd.upsert ? { upsert: asRecord(fd.upsert) } : { remove: fd.remove }); } catch (e) {} }
       return;
     }
     if (m.event === "vaults.events") {
@@ -724,7 +734,79 @@ export const FRAME_KIT = String.raw`(function () {
       var done = function () { delete uploadCbs[uid]; };
       return call("vault", "upload", { noteId: noteId, file: h, id: uid }).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
     };
+    // cb({upsert: record} | {remove: id}): first the records under one of its read folders as they are, then each change
+    // as it lands (the vault's live query); onError(e) if it can't be watched. Returns a function that stops it. Eight
+    // at a time.
+    vc.watch = function (pathPrefix, cb, onError) {
+      if (typeof cb !== "function") throw new TypeError("watch needs a function");
+      var id = null, stopped = false;
+      call("vault", "watch", { pathPrefix: pathPrefix }).then(function (r) {
+        if (stopped) { call("vault", "unwatch", { id: r.id }).catch(function () {}); return; }
+        id = r.id; folderWatches[id] = cb;
+      }, function (e) { if (typeof onError === "function") { try { onError(e); } catch (err) {} } });
+      return function () { stopped = true; if (id) { delete folderWatches[id]; call("vault", "unwatch", { id: id }).catch(function () {}); } };
+    };
     uni.vault = vc;
+    // Jobs (docs/design/JOBS.md): work left as a record for a helper the owner runs (a word's sound, a book's summary).
+    //   jobs.leave({kind, target, input, name, do, folder}) -> the job record, waiting, in its Jobs/ folder (the first its
+    //     card lets it add to, or folder): "target" the id of the record the result goes on, "input" text
+    //   jobs.watch(job, cb, onError) -> cb(job as it is now), then at each change (status, note, result), cb(null) if it
+    //     is removed; one watch of the vault for every job in a folder. Returns a function that stops it.
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    var jobFolders = {};
+    uni.jobs = {
+      leave: function (o) {
+        o = o || {};
+        if (typeof o.kind !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(o.kind)) return Promise.reject(new TypeError("a job needs a kind, like word-sound"));
+        if (o.input !== undefined && typeof o.input !== "string") return Promise.reject(new TypeError("a job's input is text"));
+        return readyP.then(function (d) {
+          var folder = o.folder || ((d && d.access) || []).filter(function (a) { return a && typeof a.path === "string" && a.path.indexOf("Jobs/") === 0 && (a.verbs || []).indexOf("create") >= 0; }).map(function (a) { return a.path; })[0];
+          if (!folder) throw new Error("its card names no Jobs/ folder it may add to");
+          var t = new Date();
+          var stamp = t.getFullYear() + "-" + two(t.getMonth() + 1) + "-" + two(t.getDate()) + " " + two(t.getHours()) + "." + two(t.getMinutes()) + "." + two(t.getSeconds());
+          var name = String(o.name || o.kind).replace(/[\/\u0000-\u001f]/g, " ").trim().slice(0, 80) || o.kind;
+          var fields = { kind: o.kind, status: "waiting" };
+          if (o.target) fields.target = o.target;
+          if (o.input !== undefined) fields.input = o.input;
+          if (typeof o["do"] === "string" && o["do"]) fields["do"] = o["do"];
+          return vc.createRecord({ path: folder + stamp + " " + name, body: "", types: ["job"], fields: fields });
+        });
+      },
+      watch: function (job, cb, onError) {
+        if (!job || typeof job.id !== "string" || typeof job.path !== "string") throw new TypeError("watch takes a job record");
+        var folder = job.path.slice(0, job.path.lastIndexOf("/") + 1), f = jobFolders[folder], live = true;
+        if (!f) {
+          f = jobFolders[folder] = { cbs: [], stop: null };
+          f.stop = vc.watch(folder, function (e) {
+            f.cbs.slice().forEach(function (w) {
+              if (e.upsert && e.upsert.id === w.id) w.cb(e.upsert);
+              else if (e.remove === w.id) w.cb(null);
+            });
+          }, function (e) {
+            // a watch that couldn't open isn't kept: the next jobs.watch on the folder tries again
+            if (jobFolders[folder] === f) delete jobFolders[folder];
+            f.cbs.slice().forEach(function (w) { if (w.onError) { try { w.onError(e); } catch (err) {} } });
+          });
+        }
+        // never a version older than one already handed on (the read on joining can answer after a newer change)
+        var last = 0;
+        var mine = { id: job.id, onError: onError, cb: function (j) {
+          if (!live) return;
+          var at = j && typeof j.updatedAt === "string" ? Date.parse(j.updatedAt) : NaN;
+          if (at === at) { if (at < last) return; last = at; }
+          try { cb(j); } catch (e) {}
+        } };
+        f.cbs.push(mine);
+        // as it is now: a watch already open for this folder sent its first records before this job was watched
+        vc.getRecord(job.id).then(function (j) { mine.cb(j); }, function () {});
+        return function () {
+          live = false;
+          var i = f.cbs.indexOf(mine);
+          if (i >= 0) f.cbs.splice(i, 1);
+          if (!f.cbs.length && jobFolders[folder] === f) { delete jobFolders[folder]; f.stop(); }
+        };
+      }
+    };
   }
   Object.freeze(uni.theme);
   var kit = Object.freeze(uni);

@@ -10,4 +10,4 @@ export { MailBody } from "../../../src/kit/parts-mail.tsx";
 export { useTheme } from "../../../src/kit/useTheme.ts";
 export { Drawer } from "../../../src/kit/drawer.tsx";
 export { Link, Linked, link } from "../../../src/kit/links.tsx";
-export { app, launch, onBack, onFresh, onLaunch, onOpen, onProps, onShown, props, ready, saved, services, shown, signal, storage, techne, theme, vault, vaults, voice } from "./web.ts";
+export { app, jobs, launch, onBack, onFresh, onLaunch, onOpen, onProps, onShown, props, ready, saved, services, shown, signal, storage, techne, theme, vault, vaults, voice } from "./web.ts";

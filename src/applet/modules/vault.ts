@@ -32,6 +32,11 @@
 // pictures, or of a short sound, to play it (docs/design/PICTURES.md): only one the hub lists as that record's own, the
 // same check as `vaults.file` (which hands over pictures alone), and a sound's first bytes its type's.
 // The kit names it `uni.vault.file(id, path)`, a Blob; the kit's Note asks it by itself when given the record's `id`.
+// And `vault.watch {pathPrefix}` / `vault.unwatch {id}` (T-476, docs/design/JOBS.md): the changes to the notes under one
+// of its read folders as they land (the vault's live query), each judged as a read is, as events `vault.events {id,
+// upsert | remove}`: first what is there now (so a change between its own read and the watch is never lost), then
+// each change; a remove only for a note it was shown, so it never learns of a note outside its folders. After a
+// dropped connection, what changed meanwhile comes as upserts and removes. Eight at a time; each snapshot costs one.
 // And `vault.attachFrom {noteId, from, path}`: a picture already attached to record `from` (one it reads) attached to
 // `noteId` too (one it may change, judged as `attach` is), through the hub's attach route: no new bytes, so a picture
 // shown on a second record is that record's own as well. It never attaches a file it couldn't already name.
@@ -91,7 +96,12 @@ export type VaultDeps = {
   /** A file the person picked, carried onto the note `id` in pieces (upload.ts), the note's `upload` field saying what
    *  landed. Absent: upload is not_granted. */
   upload?(id: string, file: ChosenFile, progress: (p: Progress) => void, closed: () => boolean): Promise<Manifest>;
+  /** The vault's live query for the notes under a folder, without their content: what is there on each (re)connect,
+   *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
+  watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
 };
+/** What the live query says: the folder's notes as they are (on each connect), a note new or changed, one gone. */
+export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { remove: string };
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
 type FileParams = { id: string; path: string };
 type AttachFromParams = { noteId: string; from: string; path: string };
@@ -217,7 +227,7 @@ const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | n
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress). */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void } = {}): UniModule {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   /** Each note's attachments as the hub listed them in the last 10 s: a note's pictures ask once, not once each. */
@@ -228,6 +238,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   const resumes = new Map<string, Resume>();
   /** Writes of its own so far: a list page that began before one keeps no resume (what it read may be older). */
   let writes = 0;
+  /** Its live watches (vault.watch), by id: each one's stop. */
+  const watches = new Map<string, () => void>();
+  let watchN = 0;
   const remember = (key: string, note: VaultNote) => {
     cache.delete(key);
     cache.set(key, { at: now(), note });
@@ -568,7 +581,59 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
 
   return {
     namespace: "vault",
+    /** Ends every watch (the screen went, or a new session started). */
+    stop() { for (const s of watches.values()) s(); watches.clear(); },
     methods: {
+      watch: {
+        cap: "vault.read",
+        validate: (p: unknown) => (plain(p) && hasOnly(p, ["pathPrefix"]) && typeof p.pathPrefix === "string" && p.pathPrefix.length <= 300 && safeRef(p.pathPrefix) && !hasHidden(p.pathPrefix)
+          ? { ok: true, value: { pathPrefix: p.pathPrefix } } : { ok: false }),
+        async run({ pathPrefix }: { pathPrefix: string }, scopes, ctx) {
+          if (!deps.watch || !opts.emit) throw new ContractError(ERROR_CODES.notGranted, "this screen can't watch the vault");
+          const folders = scopes["vault.read"] ?? [];
+          // a folder it reads, or one inside it: never the vault, nor a prefix that reaches past its folders
+          if (!folders.some((f) => pathPrefix.startsWith(f))) throw new ContractError(ERROR_CODES.outOfScope, "it may watch only a folder it reads");
+          if (watches.size >= 8) throw new ContractError(ERROR_CODES.tooManyPending, "eight watches at most");
+          ctx.charge(1);
+          const id = `v${++watchN}`;
+          const emit = opts.emit;
+          /** The notes it was shown: only those can be said to be gone. */
+          const shown = new Set<string>();
+          let first = true;
+          const fits = (n: VaultNote) => inScope(folders, n.path) && n.path!.startsWith(pathPrefix) && !isAppletCode(n);
+          let stop: () => void;
+          try {
+            stop = deps.watch(pathPrefix, (e) => {
+              if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
+              if ("snapshot" in e) {
+                const now = e.snapshot.filter((n) => n && typeof n.id === "string" && fits(n));
+                // what is there now: the first, so nothing that changed since its own read is lost; a later one (a
+                // dropped connection) with the ones that went meanwhile
+                if (!first) {
+                  try { ctx.charge(1); } catch { /* over its budget: the snapshot still says what changed */ }
+                  const ids = new Set(now.map((n) => n.id));
+                  for (const gone of [...shown].filter((x) => !ids.has(x))) { shown.delete(gone); emit("vault.events", { id, remove: gone }); }
+                }
+                for (const n of now) { shown.add(n.id); emit("vault.events", { id, upsert: publicNote(n, false) }); }
+                first = false;
+              } else if ("upsert" in e) {
+                const n = e.upsert;
+                if (n && typeof n.id === "string" && fits(n)) { shown.add(n.id); emit("vault.events", { id, upsert: publicNote(n, false) }); }
+                // moved out of its folders, or now guarded: gone, as far as it may know
+                else if (n && shown.has(n.id)) { shown.delete(n.id); emit("vault.events", { id, remove: n.id }); }
+              } else if (shown.has(e.remove)) { shown.delete(e.remove); emit("vault.events", { id, remove: e.remove }); }
+            });
+          } catch { throw new ContractError(ERROR_CODES.failed, "the vault's live changes can't be reached from here"); }
+          if (ctx.closed()) { stop(); throw new ContractError(ERROR_CODES.failed, "the applet's screen went"); }
+          watches.set(id, stop);
+          return { id };
+        },
+      },
+      unwatch: {
+        cap: "vault.read",
+        validate: (p: unknown) => (plain(p) && hasOnly(p, ["id"]) && typeof p.id === "string" && /^v\d{1,9}$/.test(p.id) ? { ok: true, value: { id: p.id } } : { ok: false }),
+        run: async ({ id }: { id: string }) => { watches.get(id)?.(); watches.delete(id); return null; },
+      },
       attach: {
         cap: "vault.update",
         validate: (p: unknown) => {
