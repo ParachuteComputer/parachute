@@ -107,12 +107,13 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   const named = () => d.vaults().filter((r) => r.vault === ref.vault);
   if (ref.kind === "short") return (await first(named(), [ref.note], byId)) || maybe(ref.note) || { answer: null };
   const held = d.vaults().filter((r) => holds(r, ref.issuer, ref.vault));
-  // this app's own address, where that is neither the hub's nor the vault's: a vault of the person's by its name, as
-  // the short form names one; found nowhere, it is nothing to open here (a web address: drawn as one, a tap loads it)
-  const own = !held.length && d.self?.() === ref.issuer;
+  // this app's own address: a vault of the person's by its name, as the short form names one, with the short form's
+  // answers whatever hub holds it; found nowhere, it is nothing to open here (a web address: drawn as one, and a tap
+  // loads it). Never the link's screen: held on this origin or not, a note that isn't there answers the same
+  const own = d.self?.() === ref.issuer;
   // an applet's address is the applet or nothing, never the link's screen (which is a note's): held or not, an id
   // that isn't an applet's there answers the same, so asking can't tell which vaults are held
-  if (applet || own) return (await first(own ? named() : held, [ref.note], byId)) || maybe(ref.note) || { answer: null };
+  if (applet || own) return (await first(own ? [...held, ...named().filter((r) => !held.includes(r))] : held, [ref.note], byId)) || maybe(ref.note) || { answer: null };
   return (await first(held, [ref.note], byId)) || maybe(ref.note) || away(ref.issuer, ref.vault, ref.note);
 }
 const away = (issuer: string, vault: string, note: string): Resolved =>

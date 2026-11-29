@@ -95,17 +95,6 @@ describe("resolveLink", () => {
   it("anything else is nothing", async () => {
     for (const raw of ["https://example.com/", "javascript:alert(1)", "/v/kitchen/n/x", ""]) expect(await resolveLink(raw, undefined, deps())).toEqual({ answer: null });
   });
-});
-
-describe("wikiPaths", () => {
-  it("is the target, then beside the note", () => {
-    expect(wikiPaths("Rice", "Recipes/Toast")).toEqual(["Rice", "Recipes/Rice"]);
-    expect(wikiPaths("/Rice", undefined)).toEqual(["Rice"]);
-    expect(wikiPaths("Recipes/Rice", "Recipes/Toast")).toEqual(["Recipes/Rice"]);
-  });
-  it("is nothing for a target that could climb out of a folder the applet may read", () => {
-    for (const t of ["Recipes/../Journal/Private", "../Journal/Private", "Recipes/./x", "Recipes//x", "Recipes\\..\\x"]) expect(wikiPaths(t, "Recipes/Toast"), t).toEqual([]);
-  });
   // T-476: an applet's address in the web app, as an AI hands it over
   it("an applet's address on a held vault opens the applet, with the record to open in it; a note's id there is no applet", async () => {
     const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
@@ -133,10 +122,26 @@ describe("wikiPaths", () => {
     expect(await resolveLink(`https://my.example/v/kitchen/a/${APPLET}?note=${ID}`, undefined, web())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}`, applet: true });
     expect(await resolveLink(`https://my.example/v/garden/n/${ID}`, undefined, web())).toEqual({ answer: null });
     expect(await resolveLink(`https://my.example/v/kitchen/n/${OTHER}`, undefined, web())).toEqual({ answer: null });
-    // served from the hub's own origin, a note's address there is the hub's as before: a missing one, the link's screen
-    expect((await resolveLink(`https://hub.example/vault/kitchen/view/${OTHER}`, undefined, { ...deps(), self: () => "https://hub.example" })).answer).toBe("away");
+    // a note that isn't there answers the same whether its vault is held on this origin or not (here the app is
+    // served by the hub that holds `kitchen`, and holds no `garden`): asking can't tell which vaults are held
+    const hubServed = () => ({ ...deps(), self: () => "https://hub.example" });
+    for (const address of [`https://hub.example/v/kitchen/n/${OTHER}`, `https://hub.example/v/garden/n/${OTHER}`, `https://hub.example/vault/kitchen/view/${OTHER}`, `https://hub.example/vault/garden/view/${OTHER}`]) {
+      expect(await resolveLink(address, undefined, hubServed()), address).toEqual({ answer: null });
+    }
+    expect(await resolveLink(`https://hub.example/vault/kitchen/view/${ID}`, undefined, hubServed())).toEqual({ answer: "note", href: `/v/kitchen/n/${ID}` });
     // the installed app has no web address of its own: the same address is another Parachute's
     expect((await resolveLink(`https://my.example/v/kitchen/n/${ID}`, undefined, deps())).answer).toBe("away");
     delete notes.kitchen[APPLET];
+  });
+});
+
+describe("wikiPaths", () => {
+  it("is the target, then beside the note", () => {
+    expect(wikiPaths("Rice", "Recipes/Toast")).toEqual(["Rice", "Recipes/Rice"]);
+    expect(wikiPaths("/Rice", undefined)).toEqual(["Rice"]);
+    expect(wikiPaths("Recipes/Rice", "Recipes/Toast")).toEqual(["Recipes/Rice"]);
+  });
+  it("is nothing for a target that could climb out of a folder the applet may read", () => {
+    for (const t of ["Recipes/../Journal/Private", "../Journal/Private", "Recipes/./x", "Recipes//x", "Recipes\\..\\x"]) expect(wikiPaths(t, "Recipes/Toast"), t).toEqual([]);
   });
 });

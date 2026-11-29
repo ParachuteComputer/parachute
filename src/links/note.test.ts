@@ -80,7 +80,9 @@ describe("an applet's address in the web app", () => {
     expect(parseNoteRef(`https://my.example/v/home/a/${A}`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: {} });
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: { note: N } });
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=${N}&screen=one`)).toEqual({ kind: "address", issuer: "https://my.example", vault: "home", note: A, applet: { note: N, screen: "one" } });
-    expect(parseNoteRef(`https://hub.example/app/v/home/a/${A}/`)?.kind).toBe("address");
+    expect(parseNoteRef(`https://hub.example/v/home/a/${A}/`)?.kind).toBe("address");
+    // the app lives at its origin's root: an older web app's mount has no applets
+    expect(parseNoteRef(`https://hub.example/app/v/home/a/${A}`)).toBeNull();
   });
   it("leaves out what isn't an id or a screen's name, and is no link at all for Parachute's own applets or another path", () => {
     expect(parseNoteRef(`https://my.example/v/home/a/${A}?note=../x&screen=one`)).toMatchObject({ note: A, applet: {} });

@@ -30,8 +30,14 @@ addresses are handed out, and they don't change: a link written into a chat or a
 
 A record opens in Vault, or in the applet the person's app opens its kind with. An applet opened from outside the app
 shows its card the first time; once allowed it arrives stopped, with one **Open** button (an applet runs only after a
-tap inside the app). In a named applet the record is handed over only when the applet's `opens` claims it. Tapped
-inside the app (a note, a room), all three open in place. `e2e/ailinks.spec.ts` holds them.
+tap inside the app). In a named applet the record is handed over only when the applet's `opens` claims it.
+`e2e/ailinks.spec.ts` holds them.
+
+Tapped inside the app (a note, a room), a link opens in place when the app can tell whose it is: always in the web
+app (its own address names the person's vault), and in the installed app when the address is on the vault's own
+origin (its hub's, or where a hosted vault lives: Parachute Cloud's my.parachute.computer is). An applet's address
+the installed app can't place opens in the browser; a note's goes to the link screen. No `https` link opens the
+installed app from outside it (`STORES.md`); `parachute://open?url=<the link>` does.
 
 ## What stays, and what a bundle changes
 

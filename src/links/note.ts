@@ -49,7 +49,7 @@ export function parseNoteAddress(address: string): Address {
   if (!(u.protocol === "https:" || (u.protocol === "http:" && isLoopback(u.hostname)))) return { ok: false, reason: "The address inside the link isn't a secure web address." };
   const m = u.pathname.match(/^\/vault\/([^/]+)\/view\/([^/]+)\/?$/) ?? u.pathname.match(/^(?:\/surface\/[a-z0-9][a-z0-9_-]*|\/app)?\/v\/([^/]+)\/n\/([^/]+)\/?$/);
   // an applet's address in the web app: the applet is a record too, named by its id
-  const a = m ? null : u.pathname.match(/^(?:\/surface\/[a-z0-9][a-z0-9_-]*|\/app)?\/v\/([^/]+)\/a\/([^/]+)\/?$/);
+  const a = m ? null : u.pathname.match(/^\/v\/([^/]+)\/a\/([^/]+)\/?$/);
   if (!m && !a) return { ok: false, reason: "The address inside the link isn't a note's address." };
   const [, v, n] = (m ?? a)!;
   let vault: string, note: string;
