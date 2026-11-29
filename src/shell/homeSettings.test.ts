@@ -17,7 +17,11 @@ describe("the settings note", () => {
     expect(s.start).toEqual({ vault: "kitchen", applet: "Applets/Home" });
   });
   it("no note, other metadata, or a bad start: an empty bar and no home", () => {
-    for (const m of [null, {}, { parachute: "x" }, { parachute: { bar: "x", start: "Applets/Home" } }, { parachute: { start: { vault: "k" } } }]) expect(settingsFrom(m)).toEqual({ bar: [], start: null, hubs: [], services: [], bundle: null });
+    for (const m of [null, {}, { parachute: "x" }, { parachute: { bar: "x", start: "Applets/Home" } }, { parachute: { start: { vault: "k" } } }]) expect(settingsFrom(m)).toEqual({ bar: [], start: null, hubs: [], services: [], bundle: null, notNew: [] });
+  });
+  it("notNew: the answered applets, each once, as places; anything else is dropped", () => {
+    const s = settingsFrom({ parachute: { notNew: [{ vault: "kitchen", applet: "01A" }, { vault: "kitchen", applet: "01A" }, { vault: "kitchen" }, "x", { vault: "garden", hub: "https://hub.example", applet: "01B" }] } });
+    expect(s.notNew).toEqual([{ vault: "kitchen", applet: "01A" }, { vault: "garden", hub: "https://hub.example", applet: "01B" }]);
   });
   it("a followed bundle's record is found in either folder: the same id under Parachute/Apps and Parachute/Bundles", async () => {
     const { sameRecord } = await import("./homeSettings");
