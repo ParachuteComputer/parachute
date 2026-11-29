@@ -88,8 +88,8 @@ jobs:
     if: github.event_name != 'pull_request'
     # only a build whose drive passed goes to testers (and a build number is taken once)
     needs: simulator
-    # Apple takes uploads built with the iOS 26 SDK or later (11-29: an 18.5 build was refused, 409); macos-26 has
-    # Xcode 26 as its default. The simulator job stays on macos-15, where its drive is settled.
+    # Apple takes uploads built with the iOS 26 SDK or later (11-29: an 18.5 build was refused, 409; from April 2027
+    # the iOS 27 SDK, per the same refusal: move the runner and the 26 below then); macos-26 has Xcode 26 as its default. The simulator job stays on macos-15, where its drive is settled.
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -178,7 +178,10 @@ jobs:
           # altool reads the key from API_PRIVATE_KEYS_DIR as AuthKey_<id>.p8; the folder is removed after
           dir="$RUNNER_TEMP/asc" && mkdir -p "$dir" && chmod 700 "$dir"
           printf '%s\n' "$APPLE_API_KEY_P8" > "$dir/AuthKey_$APPLE_API_KEY.p8" && chmod 600 "$dir/AuthKey_$APPLE_API_KEY.p8"
-          if ! API_PRIVATE_KEYS_DIR="$dir" xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" 2>&1 | tee "$RUNNER_TEMP/altool.log"; then
+          status=0
+          API_PRIVATE_KEYS_DIR="$dir" xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" 2>&1 | tee "$RUNNER_TEMP/altool.log" || status=$?
+          # Xcode 26's altool has been seen to exit 0 on a refused upload: its log decides too
+          if [ "$status" != 0 ] || grep -qE "UPLOAD FAILED|ERROR: \[altool|Validation failed" "$RUNNER_TEMP/altool.log"; then
             # Apple's API can't make an app: until someone makes its record in App Store Connect, no build can go up
             if grep -qiE "no suitable application records|cannot determine the apple id" "$RUNNER_TEMP/altool.log"; then
               echo "::error::App Store Connect has no app for computer.parachute.app yet: make its record (Apps → +, docs/STORES.md), then tag again. The signed .ipa is this run's artifact."
