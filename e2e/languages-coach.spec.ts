@@ -89,14 +89,14 @@ test("Languages: Today's plan opens on Spanish, a review plays, slows and record
     // Today: Spanish first, the plan with a reason on each line
     const plan = f.getByRole("region", { name: "Today's plan" });
     await expect(plan).toBeVisible({ timeout: 60_000 });
-    await expect(f.getByRole("tab", { name: /Spanish/ })).toHaveAttribute("aria-selected", "true");
+    await expect(f.getByRole("navigation", { name: "Language" }).getByRole("button", { name: /Spanish/ })).toHaveAttribute("aria-current", "page");
     await expect(plan).toContainText(/\d+ reviews?/);
     await expect(plan).toContainText("most at risk first");
     await expect(plan).toContainText("5 new words");
-    await expect(plan).toContainText(/commonest/);
+    await expect(plan).toContainText(/#\d+ on your list/);
     await expect(plan).toContainText("Ear drill");
     await expect(plan).toContainText("Shadowing");
-    await expect(plan.getByText("coming")).toHaveCount(2);
+    await expect(plan.getByText("coming", { exact: true })).toHaveCount(2);
     await expect(f.getByRole("region", { name: "This week" })).toContainText(/of the top 1,000/);
     await expect(f.getByRole("region", { name: "Slipping" })).toContainText("la casa");
     await shot(page, "coach-after-01-today");
@@ -108,7 +108,7 @@ test("Languages: Today's plan opens on Spanish, a review plays, slows and record
     await expect(plan).toContainText("5 new words");
 
     // a review: the most at risk first; on a word with a sound, the answer side plays it, slowly, and records him
-    await plan.getByRole("button", { name: /^Start/ }).click();
+    await f.getByRole("button", { name: /^Start · / }).click();
     for (let i = 0; i < 20; i++) {
       await f.getByRole("button", { name: "Show answer" }).click();
       if (await f.getByRole("button", { name: "Slow" }).count()) break;
@@ -138,9 +138,9 @@ test("Languages: Today's plan opens on Spanish, a review plays, slows and record
     await f.getByRole("button", { name: /^Good, next in/ }).click();
 
     // an old card reviewed now: its lines kept, a new one after them, and the schedule FSRS's
-    const cards = await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Cards/")}&include_metadata=true&include_content=true&limit=200`) as Note[];
-    const moved = cards.filter((c) => typeof c.metadata?.stability === "number");
-    expect(moved.length).toBeGreaterThan(0);
+    const read = async () => (await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Cards/")}&include_metadata=true&include_content=true&limit=200`) as Note[]).filter((c) => typeof c.metadata?.stability === "number");
+    await expect.poll(async () => (await read()).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    const moved = await read();
     for (const c of moved) {
       expect(c.metadata).not.toHaveProperty("ease");
       expect(c.metadata?.difficulty).toEqual(expect.any(Number));
@@ -153,8 +153,8 @@ test("Languages: Today's plan opens on Spanish, a review plays, slows and record
     // Words: each with its band, weakest first
     await f.getByRole("button", { name: "← Today" }).click();
     await f.getByRole("button", { name: /^Words · / }).click();
-    await f.getByRole("tab", { name: /Spanish/ }).click();
-    await f.getByRole("tab", { name: "Weakest first" }).click();
+    await f.getByRole("navigation", { name: "Language" }).getByRole("button", { name: /Spanish/ }).click();
+    await f.getByRole("navigation", { name: "Sort" }).getByRole("button", { name: "Weakest first" }).click();
     const list = f.getByRole("region", { name: /^Spanish · / });
     await expect(list).toContainText("shaky");
     await expect(list).toContainText("new");

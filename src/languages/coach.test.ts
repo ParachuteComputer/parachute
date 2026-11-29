@@ -38,9 +38,9 @@ describe("Today's plan", () => {
     ];
     const plan = planToday(cards, ["el sol", "la mano", "el pan", "el árbol"].map(word), { language: "spanish", today: TODAY, list: SPANISH_TOP });
     expect(plan.reviews.map((c) => c.id)).toEqual(["learning", "risky", "ok"]);
-    const lines = planLines(plan, "Spanish");
+    const lines = planLines(plan);
     expect(lines[0]).toMatchObject({ key: "reviews", title: "3 reviews" });
-    expect(lines[0].reason).toBe("Due now, the most at risk first: el pan (being learned), la mano 63%, el sol 91%");
+    expect(lines[0].reason).toBe("Due now, the most at risk first: el pan (being learned), la mano 78%, el sol 91%");
   });
 
   it("new words: up to N in frequency order, skipping words begun, those started today counted, swaps passed over", () => {
@@ -57,16 +57,16 @@ describe("Today's plan", () => {
     const started = [...cards.filter((c) => !c.word.endsWith("la casa")), card("casa p", "la casa", "picture-to-word", [[0, "08-00", "Good"]]), card("casa m", "la casa", "word-to-meaning")];
     expect(planToday(started, words, { language: "spanish", today: TODAY, newWords: 3, list }).fresh.map((f) => f.word)).toEqual(["el agua", "comer"]);
     expect(planToday(cards, words, { language: "spanish", today: TODAY, newWords: 5, list }).fresh.map((f) => f.word)).toEqual(["la casa", "el agua", "comer", "el perro", "despacio"]);
-    const lines = planLines(plan, "Spanish");
+    const lines = planLines(plan);
     expect(lines.find((l) => l.key === "new")).toMatchObject({ title: "3 new words", reason: "Commonest first, from your list" });
-    expect(lines.find((l) => l.key === "new:Words/Spanish/la casa")).toMatchObject({ title: "la casa", reason: "The 2nd commonest on your list" });
+    expect(lines.find((l) => l.key === "new:Words/Spanish/la casa")).toMatchObject({ title: "la casa", reason: "#1 on your list" });
   });
 
   it("when his own new words run out, it names the next on the list he hasn't got, and makes nothing up", () => {
     const plan = planToday([card("sol", "el sol", "sound", [[3, "09-00", "Good"]])], [word("el sol")], { language: "spanish", today: TODAY, list: ["de", "sol", "casa", "agua"] });
     expect(plan.fresh).toEqual([]);
     expect(plan.next.map((n) => n.lemma)).toEqual(["de", "casa", "agua"]);
-    expect(planLines(plan, "Spanish").find((l) => l.key === "new")).toMatchObject({ title: "No new words left", reason: "Next on your list: de, casa, agua. Add one to learn it." });
+    expect(planLines(plan).find((l) => l.key === "new")).toMatchObject({ title: "No new words left", reason: "Next on your list: de, casa, agua. Add one to learn it." });
   });
 
   it("a begun word's next new card comes one a day, never with another card of the word due today", () => {
@@ -80,7 +80,7 @@ describe("Today's plan", () => {
   });
 
   it("ear drill and shadowing are there, said to be coming, with nothing made up", () => {
-    const lines = planLines(planToday([], [], { language: "spanish", today: TODAY, list: SPANISH_TOP }), "Spanish");
+    const lines = planLines(planToday([], [], { language: "spanish", today: TODAY, list: SPANISH_TOP }));
     expect(lines.filter((l) => l.coming).map((l) => l.key)).toEqual(["ear", "shadow"]);
     expect(lines.find((l) => l.key === "ear")!.ids).toEqual([]);
   });
@@ -107,10 +107,13 @@ describe("strength, bands and slipping", () => {
 
   it("slipping: recall under 80%, Again twice in a week, or a peek this week", () => {
     expect(slipping(card("fine", "x", "sound", [[2, "09-00", "Good"]]), TODAY)).toEqual([]);
-    expect(slipping(card("late", "x", "sound", [[9, "09-00", "Good"]]), TODAY)).toEqual(["recall 63%"]);
+    expect(slipping(card("late", "x", "sound", [[9, "09-00", "Good"]]), TODAY)).toEqual(["recall 78%"]);
     expect(slipping(card("again", "x", "sound", [[5, "09-00", "Again"], [5, "09-01", "Good"], [3, "09-00", "Again"], [3, "09-01", "Good"]]), TODAY)).toContain("Again twice this week");
-    expect(slipping(card("peek", "x", "sound", [[1, "09-00", "Good", true], [1, "09-01", "Good"]]), TODAY)).toEqual(["peeked"]);
-    expect(slipping(card("old", "x", "sound", [[30, "09-00", "Again"], [29, "09-00", "Again"], [29, "09-01", "Easy", true], [20, "09-00", "Easy"]]), TODAY)).toEqual([]);
+    expect(slipping(card("peek", "x", "sound", [[1, "09-00", "Good", true], [1, "09-01", "Good"]]), TODAY)).toContain("peeked");
+    // older than a week: neither the Agains nor the peek count
+    const old = slipping(card("old", "x", "sound", [[30, "09-00", "Again"], [29, "09-00", "Again"], [29, "09-01", "Easy", true], [20, "09-00", "Easy"]]), TODAY);
+    expect(old).not.toContain("Again twice this week");
+    expect(old).not.toContain("peeked");
   });
 });
 

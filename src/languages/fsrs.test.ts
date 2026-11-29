@@ -121,7 +121,9 @@ describe("moving an SM-2 card to FSRS", () => {
     let m: { stability: number; difficulty: number } | null = null;
     for (const g of [1, 1, 2, 4] as const) m = fsrsStep(m, 0, g);
     expect(s).toMatchObject({ state: "review", reps: 4, lapses: 0, last: "2026-11-25", stability: m!.stability, difficulty: m!.difficulty });
-    expect(s.due).toBe(addDays("2026-11-25", fsrsInterval(m!.stability)));
+    // Easy goes a day past Good, which after three misses that day is FSRS's shortest, one day
+    expect(fsrsInterval(m!.stability)).toBe(1);
+    expect(s).toMatchObject({ interval: 2, due: "2026-11-27" });
     expect(replay(parseReviewLines(body))).toEqual(s);
   });
 

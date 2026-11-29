@@ -1,12 +1,16 @@
-// Languages: flashcards the Fluent Forever way (Gabriel Wyner), starting with Sanskrit and Spanish: a word with a
-// picture instead of a translation, its sound, a memory of his own, and spaced repetition.
+// Languages: a daily language coach, the Fluent Forever way (Gabriel Wyner), starting with Spanish and Sanskrit: a
+// word with a picture instead of a translation, its sound to hear and repeat, a memory of the learner's own, and a
+// schedule that learns how they forget (FSRS). Today says what to study and why (docs/design/LANGUAGES.md).
 // The records (WEB.md §1, the Languages pack, src/kit/packs/languages.json):
 //   word  Words/<Language>/<word>       language, translit, gloss, grammar, memory, from (the verse, a link), cue,
-//                                       picture, sound; the body carries the picture, so Vault draws it
-//   card  Cards/<Language>/<word> <ask> word (a link), ask, language, state, due, interval, ease, reps, lapses,
-//                                       last_reviewed; the body is one line per review
+//                                       picture, sound (and sound_by, sound_text: whoever made it), attempt (the
+//                                       learner's own recording, kept on Keep); the body carries the picture
+//   card  Cards/<Language>/<word> <ask> word (a link), ask, language, state, due, interval, stability, difficulty,
+//                                       reps, lapses, last_reviewed; the body is one line per review, its history
+//   list  Lists/<Language>              a word list, one a line, commonest first: where new words come from
 // A word gets its cards whenever this applet sees it without them: one added here, by Library ("study this word") or
-// by Uni. A review writes the schedule (SM-2 as Anki has it) to the card and a line to its body.
+// by Uni. A review writes the schedule (FSRS-6) to the card and a line to its body. A card SM-2 scheduled before is
+// replayed from its lines on read, and written as FSRS's at its next review.
 // The block between the "pure" markers is tested as written (src/languages/*.test.ts): keep it free of the kit.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -20,42 +24,72 @@ export type Rating = "again" | "hard" | "good" | "easy";
 export type CardState = "new" | "learning" | "review" | "relearning";
 export type Ask = "picture-to-word" | "word-to-meaning" | "script" | "sound";
 
-export interface Sm2Card {
+// FSRS-6, ported from ts-fsrs 6.0.1 (https://github.com/open-spaced-repetition/ts-fsrs, MIT License, Copyright (c)
+// 2023 Open Spaced Repetition): its default weights and its memory model, formula for formula, so a card's stability
+// (the days until recall falls to 90%) and difficulty are what the package would give (src/languages/fsrs.test.ts
+// holds the port to the package's own output). An applet can import nothing, so the formulas live here.
+export const FSRS_WEIGHTS: readonly number[] = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
+/** The chance of recall each review aims for (FSRS's default). */
+export const RETENTION = 0.9;
+const W = FSRS_WEIGHTS;
+const S_MIN = 0.001, S_MAX = 36_500;
+const MAX_INTERVAL = 36_500;
+const roundTo = (n: number, places: number) => { const f = 10 ** places; return Math.round(n * f) / f; };
+const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
+const DECAY = -W[20];
+const FACTOR = roundTo(Math.exp(Math.log(0.9) / DECAY) - 1, 8);
+const GRADE: Record<Rating, 1 | 2 | 3 | 4> = { again: 1, hard: 2, good: 3, easy: 4 };
+export type Memory = { stability: number; difficulty: number };
+
+/** The chance of recall `t` days after a review that left stability `s`. */
+export const forgettingCurve = (t: number, s: number) => roundTo(Math.pow(1 + (FACTOR * t) / s, DECAY), 8);
+/** The days until recall falls to RETENTION, at least one. */
+export const fsrsInterval = (s: number) => Math.min(MAX_INTERVAL, Math.max(Math.round((s / FACTOR) * (Math.pow(RETENTION, 1 / DECAY) - 1)), 1));
+const initDifficulty = (g: number) => roundTo(W[4] - Math.exp((g - 1) * W[5]) + 1, 8);
+
+/** The memory after a review of grade `g` (1 Again … 4 Easy), `t` days after the last (none: the first). */
+export function fsrsStep(m: Memory | null, t: number, g: 1 | 2 | 3 | 4): Memory {
+  if (!m || (m.stability === 0 && m.difficulty === 0)) return { difficulty: clamp(initDifficulty(g), 1, 10), stability: clamp(W[g - 1], S_MIN, S_MAX) };
+  const { stability: s, difficulty: d } = m;
+  const r = forgettingCurve(t, s);
+  let next: number;
+  if (t === 0) {
+    const sinc = Math.pow(s, -W[19]) * Math.exp(W[17] * (g - 3 + W[18]));
+    next = roundTo(clamp(s * (g >= 2 ? Math.max(sinc, 1) : sinc), S_MIN, S_MAX), 8);
+  } else if (g === 1) {
+    const forget = roundTo(clamp(W[11] * Math.pow(d, -W[12]) * (Math.pow(s + 1, W[13]) - 1) * Math.exp((1 - r) * W[14]), S_MIN, S_MAX), 8);
+    next = clamp(roundTo(s / Math.exp(W[17] * W[18]), 8), S_MIN, forget);
+  } else {
+    next = roundTo(clamp(s * (1 + Math.exp(W[8]) * (11 - d) * Math.pow(s, -W[9]) * (Math.exp((1 - r) * W[10]) - 1) * (g === 2 ? W[15] : 1) * (g === 4 ? W[16] : 1)), S_MIN, S_MAX), 8);
+  }
+  const moved = d + roundTo((-W[6] * (g - 3) * (10 - d)) / 9, 8);
+  return { difficulty: clamp(roundTo(W[7] * initDifficulty(4) + (1 - W[7]) * moved, 8), 1, 10), stability: next };
+}
+
+/** A card's schedule. `interval`: whole days to `due` (0: again today); `last`: the local day of its last review. */
+export interface Sched {
   state: CardState;
   due: string;
   interval: number;
-  ease: number;
+  stability: number;
+  difficulty: number;
   reps: number;
   lapses: number;
-  lastReviewed?: string | null;
+  last: string | null;
 }
 
-export interface Sm2Result {
-  card: Sm2Card;
-  previousInterval: number;
-  previousEase: number;
-  previousState: CardState;
+export interface Review {
+  card: Sched;
+  previous: Sched;
+  /** The answer pressed, and the one the schedule counted (a peek counts as Again). */
   rating: Rating;
+  counted: Rating;
+  /** The chance of recall just before this review (null on its first). */
+  recall: number | null;
 }
 
-// SM-2 as Anki has it (its v2 scheduler), in whole days. A new card: Again or Hard keep it in today's learning, Good
-// graduates it at 1 day, Easy at 4. A card in review: Hard × 1.2, Good × ease, Easy × ease × 1.3, each at least a day
-// more than the answer below it, with days overdue counted (half of them for Good); then Hard takes 0.15 from the ease
-// and Easy adds 0.15. A lapse (Again in review): −0.20 ease, relearn today, then 1 day (Easy: 2). Ease never falls
-// below 1.30. One way it isn't Anki's: learning steps are "again today, a few cards on", not minutes.
-export const STARTING_EASE = 2.5;
-export const MIN_EASE = 1.3;
-const GRADUATING_INTERVAL = 1;
-const EASY_INTERVAL = 4;
-const HARD_FACTOR = 1.2;
-const EASY_BONUS = 1.3;
-const MAX_INTERVAL = 36_500;
 const DAY_MS = 86_400_000;
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
-const clampEase = (e: number) => round2(Math.max(MIN_EASE, Number.isFinite(e) ? e : STARTING_EASE));
-const clampInterval = (d: number) => Math.max(0, Math.min(MAX_INTERVAL, Math.round(Number.isFinite(d) ? d : 0)));
 
 export function parseIsoDay(day: string): number {
   const m = ISO_DAY.exec(day.trim());
@@ -79,71 +113,57 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((parseIsoDay(to) - parseIsoDay(from)) / DAY_MS);
 }
 
-export function newSm2Card(today: string): Sm2Card {
+export function newSched(today: string): Sched {
   parseIsoDay(today);
-  return { state: "new", due: today, interval: 0, ease: STARTING_EASE, reps: 0, lapses: 0, lastReviewed: null };
+  return { state: "new", due: today, interval: 0, stability: 0, difficulty: 0, reps: 0, lapses: 0, last: null };
 }
 
-/** A card's schedule from its fields, tolerating a partial or hand-edited record. */
-export function sm2FromFields(fields: Record<string, unknown> | undefined, today: string): Sm2Card {
-  const f = fields ?? {};
-  const num = (k: string) => (typeof f[k] === "number" && Number.isFinite(f[k]) ? (f[k] as number) : typeof f[k] === "string" && (f[k] as string).trim() !== "" && Number.isFinite(Number(f[k])) ? Number(f[k]) : null);
-  const interval = Math.max(0, Math.round(num("interval") ?? 0));
-  const s = f.state;
-  const state: CardState = s === "new" || s === "learning" || s === "review" || s === "relearning" ? s : interval > 0 ? "review" : "new";
-  const day = typeof f.due === "string" ? f.due.trim().slice(0, 10) : "";
-  const due = validDay(day) ? day : today;
-  const ease = num("ease");
-  const reps = num("reps");
-  const lapses = num("lapses");
-  return {
-    state, due, interval,
-    ease: ease === null ? STARTING_EASE : clampEase(ease),
-    reps: reps !== null && reps >= 0 ? Math.floor(reps) : state === "review" ? 1 : 0,
-    lapses: lapses !== null && lapses >= 0 ? Math.floor(lapses) : 0,
-    lastReviewed: typeof f.last_reviewed === "string" ? f.last_reviewed : null,
-  };
-}
-
-/** Due on `today` or before; a card in (re)learning with no interval is due at once. */
-export function isDue(card: Pick<Sm2Card, "due" | "state" | "interval">, today: string): boolean {
+/** Due on `today` or before; a card being learned with no interval is due at once. */
+export function isDue(card: Pick<Sched, "due" | "state" | "interval">, today: string): boolean {
   if ((card.state === "learning" || card.state === "relearning") && card.interval === 0) return true;
   return card.due <= today;
 }
 
-export function scheduleCard(card: Sm2Card, rating: Rating, today: string, reviewedAt?: string): Sm2Result {
-  parseIsoDay(today);
-  const previousInterval = clampInterval(card.interval);
-  const previousEase = clampEase(card.ease);
-  const previousState = card.state;
-  const lastReviewed = reviewedAt ?? today;
-  const out = (state: CardState, interval: number, ease: number, reps: number, lapses = card.lapses): Sm2Result =>
-    ({ previousInterval, previousEase, previousState, rating, card: { state, due: addDays(today, interval), interval, ease, reps, lapses, lastReviewed } });
-
-  if (previousState === "new" || previousState === "learning") {
-    if (rating === "again" || rating === "hard") return out("learning", 0, previousEase, 0);
-    if (rating === "good") return out("review", GRADUATING_INTERVAL, previousEase, 1);
-    return out("review", EASY_INTERVAL, previousEase, 1);
-  }
-  if (previousState === "relearning") {
-    if (rating === "again" || rating === "hard") return out("relearning", 0, previousEase, 0);
-    return out("review", rating === "easy" ? GRADUATING_INTERVAL + 1 : GRADUATING_INTERVAL, previousEase, 1);
-  }
-  if (rating === "again") return out("relearning", 0, clampEase(previousEase - 0.2), 0, card.lapses + 1);
-
-  // Anki's constrained interval: whole days (truncated), more than `above`, within the cap
-  const ivl = Math.max(1, previousInterval);
-  const delay = Math.max(0, daysBetween(card.due, today));
-  const fit = (days: number, above: number) => clampInterval(Math.max(Math.trunc(days), above + 1));
-  const hardIvl = fit(ivl * HARD_FACTOR, ivl);
-  const goodIvl = fit((ivl + Math.floor(delay / 2)) * previousEase, hardIvl);
-  if (rating === "hard") return out("review", hardIvl, clampEase(previousEase - 0.15), card.reps + 1);
-  if (rating === "good") return out("review", goodIvl, previousEase, card.reps + 1);
-  return out("review", fit((ivl + delay) * previousEase * EASY_BONUS, goodIvl), clampEase(previousEase + 0.15), card.reps + 1);
+/** The chance he recalls it today, from FSRS's forgetting curve: null for a card never reviewed. */
+export function recallChance(card: Sched, today: string): number | null {
+  if (card.state === "new" || card.stability <= 0) return null;
+  return forgettingCurve(elapsed(card, today), card.stability);
 }
 
-export function previewIntervals(card: Sm2Card, today: string): Record<Rating, number> {
-  const ivl = (r: Rating) => scheduleCard(card, r, today).card.interval;
+/** Days since its last review; for a card scheduled by hand with no lines, as its interval and due day imply. */
+const elapsed = (card: Sched, today: string) => Math.max(0, card.last ? daysBetween(card.last, today) : card.interval + daysBetween(card.due, today));
+
+/** A peek is not a recall: FSRS models whether he retrieved the word, and he didn't. It counts as Again for the
+ *  schedule, but not as a lapse (he didn't get it wrong either); the line keeps what he pressed, and says it peeked. */
+export const counted = (rating: Rating, peeked = false): Rating => (peeked ? "again" : rating);
+
+// The applet's rules around FSRS, in whole days: Again or Hard on a card being learned keeps it for today (a few cards
+// on, in place of ts-fsrs's 1- and 10-minute steps); Good or Easy graduates it at FSRS's interval. In review, Again
+// is a lapse and relearns today; Hard, Good and Easy each go at least a day past the one below (ts-fsrs's order).
+export function schedule(card: Sched, rating: Rating, today: string, peeked = false): Review {
+  parseIsoDay(today);
+  const used = counted(rating, peeked);
+  const g = GRADE[used];
+  const t = card.state === "new" ? 0 : elapsed(card, today);
+  const recall = recallChance(card, today);
+  const mem = (grade: 1 | 2 | 3 | 4) => fsrsStep(card.state === "new" ? null : card, t, grade);
+  const m = mem(g);
+  const out = (state: CardState, interval: number, lapses = card.lapses): Review =>
+    ({ previous: card, rating, counted: used, recall, card: { state, due: addDays(today, interval), interval, ...m, reps: card.reps + 1, lapses, last: today } });
+  if (card.state !== "review") {
+    if (g <= 2) return out(card.state === "relearning" ? "relearning" : "learning", 0);
+    const good = fsrsInterval(mem(3).stability);
+    return out("review", g === 3 ? good : Math.max(fsrsInterval(m.stability), good + 1));
+  }
+  if (g === 1) return out("relearning", 0, card.lapses + (peeked ? 0 : 1));
+  const hard = fsrsInterval(mem(2).stability);
+  const good = Math.max(fsrsInterval(mem(3).stability), hard + 1);
+  const easy = Math.max(fsrsInterval(mem(4).stability), good + 1);
+  return out("review", Math.min(MAX_INTERVAL, g === 2 ? hard : g === 3 ? good : easy));
+}
+
+export function previewIntervals(card: Sched, today: string, peeked = false): Record<Rating, number> {
+  const ivl = (r: Rating) => schedule(card, r, today, peeked).card.interval;
   return { again: ivl("again"), hard: ivl("hard"), good: ivl("good"), easy: ivl("easy") };
 }
 
@@ -155,13 +175,15 @@ export function formatInterval(days: number): string {
 }
 
 export const RATING_LABEL: Record<Rating, string> = { again: "Again", hard: "Hard", good: "Good", easy: "Easy" };
+const pct = (r: number) => `${Math.round(r * 100)}%`;
 
 /** The line a review adds to the card's body. `stamp`: when.stamp's "YYYY-MM-DD HH-MM", local time. `peeked`: the word
- *  was shown before the answer, on a card that tests it. */
-export function formatReviewLine(res: Sm2Result, stamp: string, peeked = false): string {
-  const from = res.previousInterval > 0 ? `${res.previousInterval}d` : res.previousState;
+ *  was shown before the answer, on a card that tests it. The lines are the card's history: its schedule is replayed
+ *  from them (`replay`). */
+export function formatReviewLine(res: Review, stamp: string, peeked = false): string {
+  const from = res.previous.interval > 0 ? `${res.previous.interval}d` : res.previous.state;
   const to = res.card.interval > 0 ? `${res.card.interval}d` : res.card.state;
-  return `- ${stamp} · ${RATING_LABEL[res.rating]} · ${from} → ${to} · ease ${res.card.ease.toFixed(2)} · due ${res.card.due}${peeked ? " · peeked" : ""}`;
+  return `- ${stamp} · ${RATING_LABEL[res.rating]} · ${from} → ${to}${res.recall === null ? "" : ` · recall ${pct(res.recall)}`} · due ${res.card.due}${peeked ? " · peeked" : ""}`;
 }
 
 /** A card's body with one more review line at its end. */
@@ -170,9 +192,53 @@ export function appendReviewLine(body: string, line: string): string {
   return clean ? `${clean}\n${line}\n` : `${line}\n`;
 }
 
-/** The days of a card's reviews, oldest first, from its body's lines. */
-export function reviewDays(body: string | undefined): string[] {
-  return [...(body ?? "").matchAll(/^- (\d{4}-\d{2}-\d{2})\b/gm)].map((m) => m[1]);
+export type ReviewLine = { day: string; minute: number | null; rating: Rating; peeked: boolean };
+const RATING_OF: Record<string, Rating> = { Again: "again", Hard: "hard", Good: "good", Easy: "easy" };
+
+/** A card's reviews, oldest first, from its body's lines: SM-2's ("· ease 2.50 ·") and this scheduler's alike. */
+export function parseReviewLines(body: string | undefined): ReviewLine[] {
+  return [...(body ?? "").matchAll(/^- (\d{4}-\d{2}-\d{2})(?: (\d{2})-(\d{2}))? · (Again|Hard|Good|Easy)\b(.*)$/gm)]
+    .filter((m) => validDay(m[1]))
+    .map((m) => ({ day: m[1], minute: m[2] ? Number(m[2]) * 60 + Number(m[3]) : null, rating: RATING_OF[m[4]], peeked: /· peeked\b/.test(m[5]) }));
+}
+
+/** The days of a card's reviews, oldest first. */
+export const reviewDays = (body: string | undefined) => parseReviewLines(body).map((l) => l.day);
+
+/** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. */
+export function replay(lines: readonly ReviewLine[], upTo?: string): Sched | null {
+  let s: Sched | null = null;
+  for (const l of lines) {
+    if (upTo && l.day > upTo) break;
+    s = schedule(s ?? newSched(l.day), l.rating, l.day, l.peeked).card;
+  }
+  return s;
+}
+
+/** A card's schedule. Written by this scheduler (its `stability`, and a review for each line): as written. Otherwise,
+ *  an SM-2 card, or one answered since on an older build: replayed from its lines, so nothing of its history is lost.
+ *  With no lines: a new card as made, or one scheduled by hand from its interval. */
+export function schedFromCard(fields: Record<string, unknown> | undefined, body: string | undefined, today: string): Sched {
+  const f = fields ?? {};
+  const num = (k: string) => (typeof f[k] === "number" && Number.isFinite(f[k]) ? (f[k] as number) : typeof f[k] === "string" && (f[k] as string).trim() !== "" && Number.isFinite(Number(f[k])) ? Number(f[k]) : null);
+  const lines = parseReviewLines(body);
+  const day = typeof f.due === "string" ? f.due.trim().slice(0, 10) : "";
+  const due = validDay(day) ? day : today;
+  const stability = num("stability"), difficulty = num("difficulty");
+  const st = f.state;
+  const state: CardState = st === "new" || st === "learning" || st === "review" || st === "relearning" ? st : (num("interval") ?? 0) > 0 ? "review" : "new";
+  if (stability !== null && stability > 0 && difficulty !== null && num("reps") === lines.length && lines.length > 0) {
+    return { state, due, interval: Math.max(0, Math.round(num("interval") ?? 0)), stability, difficulty: clamp(difficulty, 1, 10), reps: lines.length, lapses: Math.max(0, Math.floor(num("lapses") ?? 0)), last: lines[lines.length - 1].day };
+  }
+  if (lines.length) return replay(lines)!;
+  if (state === "new") return { ...newSched(today), due };
+  const interval = Math.max(1, Math.round(num("interval") ?? 1));
+  return { state, due, interval, stability: stability && stability > 0 ? stability : interval, difficulty: difficulty !== null ? clamp(difficulty, 1, 10) : 5, reps: Math.max(1, Math.floor(num("reps") ?? 1)), lapses: Math.max(0, Math.floor(num("lapses") ?? 0)), last: null };
+}
+
+/** The fields a review writes on the card: its schedule, and SM-2's ease taken away. */
+export function schedFields(s: Sched, at: string): Record<string, string | number | null> {
+  return { state: s.state, due: s.due, interval: s.interval, stability: s.stability, difficulty: s.difficulty, reps: s.reps, lapses: s.lapses, last_reviewed: at, ease: null };
 }
 
 // IAST ↔ Devanagari, for display and for typing a word either way.
@@ -286,8 +352,6 @@ export interface WordData {
 export const WORDS = "Words/";
 export const CARDS = "Cards/";
 export const ASKS: readonly Ask[] = ["picture-to-word", "word-to-meaning", "script", "sound"];
-/** New cards a day, per language (Anki's default). */
-export const NEW_PER_DAY = 20;
 
 export const langKey = (lang: string) => lang.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "other";
 export const langName = (lang: string) => { const k = langKey(lang); return k.charAt(0).toUpperCase() + k.slice(1).replace(/-/g, " "); };
@@ -347,10 +411,10 @@ export type NewCard = { path: string; ask: Ask; fields: Record<string, string | 
 
 /** The cards a word lacks: `have` is the paths of the cards there are. */
 export function missingCards(w: WordData, wordPath: string, today: string, have: ReadonlySet<string>): NewCard[] {
-  const s = newSm2Card(today);
+  parseIsoDay(today);
   return asksFor(w).map((ask) => ({ ask, path: cardPathFor(wordPath, ask) })).filter((c) => !have.has(c.path)).map(({ ask, path }) => ({
     path, ask, body: "",
-    fields: { word: wordPath, ask, language: langKey(w.language), state: s.state, due: s.due, interval: s.interval, ease: s.ease, reps: s.reps, lapses: s.lapses },
+    fields: { word: wordPath, ask, language: langKey(w.language), state: "new", due: today, interval: 0, reps: 0, lapses: 0 },
   }));
 }
 
@@ -399,30 +463,6 @@ export function spellingHint(word: string): string {
     const ch = [...part];
     return ch.length <= 2 ? ch.map(() => "_").join(" ") : [ch[0], ...ch.slice(1, -1).map(() => "_"), ch[ch.length - 1]].join(" ");
   }).join("  ");
-}
-
-export type Scheduled = { id: string; word: string; language: string; sm2: Sm2Card; days: string[] };
-
-/** Today's cards, in the order to study them: those relearning and learning, then those due for review (the most
- *  overdue first), then new ones, at most `newPerDay` a language counting those already started today, and one card
- *  of a word a day (its siblings wait: Anki's "bury siblings"), in the order they were made. */
-export function dueToday(cards: readonly Scheduled[], today: string, newPerDay = NEW_PER_DAY): Scheduled[] {
-  const rank = (s: CardState) => (s === "relearning" ? 0 : s === "learning" ? 1 : 2);
-  const old = cards.filter((c) => c.sm2.state !== "new" && isDue(c.sm2, today))
-    .sort((a, b) => rank(a.sm2.state) - rank(b.sm2.state) || a.sm2.due.localeCompare(b.sm2.due));
-  const touched = new Set(cards.filter((c) => c.days[c.days.length - 1] === today || (c.sm2.state !== "new" && isDue(c.sm2, today))).map((c) => c.word));
-  const started = new Map<string, number>();
-  for (const c of cards) if (c.days[0] === today) started.set(c.language, (started.get(c.language) ?? 0) + 1);
-  const fresh: Scheduled[] = [];
-  for (const c of cards) {
-    if (c.sm2.state !== "new" || touched.has(c.word) || c.sm2.due > today) continue;
-    const n = started.get(c.language) ?? 0;
-    if (n >= newPerDay) continue;
-    started.set(c.language, n + 1);
-    touched.add(c.word);
-    fresh.push(c);
-  }
-  return [...old, ...fresh];
 }
 
 // Made-up starter decks: words from the Yoga Sutras 1.1–1.4 (the sutras are public domain; glosses and grammar notes
@@ -481,6 +521,251 @@ export function starterWords(): { path: string; types: string[]; fields: Record<
   });
 }
 
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// The coach: how strong each word is, what is slipping, what to study today and why, and the weeks' progress. All of
+// it is counted from the cards' review lines and schedules: nothing new is stored.
+
+/** New words a day, per language: a word's first card, its others coming a day at a time after it. */
+export const NEW_WORDS_PER_DAY = 5;
+export type Band = "new" | "shaky" | "solid" | "known";
+/** Weakest first, as the Words list sorts them; a word not begun last. */
+export const BANDS: readonly Band[] = ["shaky", "solid", "known", "new"];
+
+/** A card's band from its stability (the days until recall falls to 90%): being learned or under a week, shaky; to
+ *  three weeks (Anki's "mature"), solid; past that, known. */
+export function cardBand(s: Sched): Band {
+  if (s.state === "new") return "new";
+  if (s.state !== "review" || s.stability < 7) return "shaky";
+  return s.stability < 21 ? "solid" : "known";
+}
+
+/** A word's strength: its weakest begun card, and the lowest chance of recall among them. A word with a card not yet
+ *  seen (a sound card added later) isn't known until that one is tested too. */
+export function wordStrength(cards: readonly { sched: Sched }[], today: string): { band: Band; recall: number | null } {
+  const begun = cards.filter((c) => c.sched.state !== "new");
+  if (!begun.length) return { band: "new", recall: null };
+  let band = begun.map((c) => cardBand(c.sched)).reduce((a, b) => (BANDS.indexOf(b) < BANDS.indexOf(a) ? b : a));
+  if (band === "known" && begun.length < cards.length) band = "solid";
+  const rs = begun.map((c) => recallChance(c.sched, today)).filter((r): r is number => r !== null);
+  return { band, recall: rs.length ? Math.min(...rs) : null };
+}
+
+/** Why a card is slipping, if it is: its chance of recall under 80%, Again twice in the last seven days, a peek in them. */
+export function slipping(card: { sched: Sched; lines: readonly ReviewLine[] }, today: string): string[] {
+  const out: string[] = [];
+  const r = recallChance(card.sched, today);
+  if (card.sched.state === "review" && r !== null && r < 0.8) out.push(`recall ${pct(r)}`);
+  const week = card.lines.filter((l) => { const d = daysBetween(l.day, today); return d >= 0 && d < 7; });
+  if (week.filter((l) => l.rating === "again" && !l.peeked).length >= 2) out.push("Again twice this week");
+  if (week.some((l) => l.peeked)) out.push("peeked");
+  return out;
+}
+
+/** A word as a frequency list has it: Spanish without its article. */
+export function lemmaOf(word: string, language: string): string {
+  const w = word.normalize("NFC").trim().toLowerCase();
+  return langKey(language) === "spanish" ? w.replace(/^(el|la|los|las|un|una|unos|unas|lo)\s+/, "") : w;
+}
+
+/** A word list as he writes it: one word a line (or several on a line), commonest first. */
+export const parseWordList = (text: string) => [...new Set(text.split(/[\n,]+/).map((l) => l.replace(/^\s*[-*\d.]+\s+/, "").trim()).filter(Boolean))];
+
+export type PlanCard = { id: string; word: string; language: string; ask: Ask; sched: Sched; lines: ReviewLine[] };
+export type PlanWord = { path: string; language: string; word: string };
+export interface Plan {
+  language: string;
+  newWords: number;
+  /** Due now: those being learned, then the lowest chance of recall first. */
+  reviews: PlanCard[];
+  /** New words today, commonest first: each with its first card. */
+  fresh: { path: string; word: string; rank: number | null; card: PlanCard }[];
+  /** The next new card of a word begun before, one a word, none of a word already in today's plan. */
+  siblings: PlanCard[];
+  /** The next words on his list that aren't among his words yet. */
+  next: { lemma: string; rank: number }[];
+  unstarted: number;
+  startedToday: number;
+  names: Record<string, string>;
+  today: string;
+}
+
+/** Today's plan for one language. `list`: his frequency list, commonest first; `skip`: words he swapped out today. */
+export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[], o: { language: string; today: string; newWords?: number; list?: readonly string[]; skip?: readonly string[] }): Plan {
+  const lang = langKey(o.language), today = o.today, newWords = o.newWords ?? NEW_WORDS_PER_DAY, list = o.list ?? [];
+  const here = words.filter((w) => langKey(w.language) === lang);
+  const names: Record<string, string> = Object.fromEntries(here.map((w) => [w.path, w.word]));
+  const mine = cards.filter((c) => langKey(c.language) === lang && c.word in names);
+  const rankOf = new Map<string, number>();
+  list.forEach((l, i) => { const k = lemmaOf(l, lang); if (!rankOf.has(k)) rankOf.set(k, i + 1); });
+  const byWord = new Map<string, PlanCard[]>();
+  for (const c of mine) { const l = byWord.get(c.word); if (l) l.push(c); else byWord.set(c.word, [c]); }
+  const learning = (c: PlanCard) => c.sched.state === "learning" || c.sched.state === "relearning";
+  const recall = (c: PlanCard) => recallChance(c.sched, today) ?? 1;
+  const reviews = mine.filter((c) => c.sched.state !== "new" && isDue(c.sched, today))
+    .sort((a, b) => Number(learning(b)) - Number(learning(a)) || recall(a) - recall(b) || a.sched.due.localeCompare(b.sched.due));
+  const busy = new Set([...reviews.map((c) => c.word), ...mine.filter((c) => c.lines.some((l) => l.day === today)).map((c) => c.word)]);
+  let startedToday = 0;
+  const unstarted: [string, PlanCard[]][] = [];
+  for (const [w, cs] of byWord) {
+    const days = cs.flatMap((c) => c.lines.map((l) => l.day)).sort();
+    if (days.length && days[0] === today) startedToday++;
+    if (cs.every((c) => c.sched.state === "new")) unstarted.push([w, cs]);
+  }
+  const first = (cs: PlanCard[]) => [...cs].filter((c) => c.sched.state === "new" && c.sched.due <= today).sort((a, b) => ASKS.indexOf(a.ask) - ASKS.indexOf(b.ask))[0];
+  const rank = (w: string) => rankOf.get(lemmaOf(names[w], lang)) ?? null;
+  const skip = new Set(o.skip ?? []);
+  const fresh = unstarted.map(([w, cs], i) => ({ w, cs, i, r: rank(w) }))
+    .sort((a, b) => (a.r ?? Infinity) - (b.r ?? Infinity) || a.i - b.i)
+    .filter((x) => !skip.has(x.w) && first(x.cs))
+    .slice(0, Math.max(0, newWords - startedToday))
+    .map((x) => ({ path: x.w, word: names[x.w], rank: x.r, card: first(x.cs)! }));
+  const siblings: PlanCard[] = [];
+  for (const [w, cs] of byWord) {
+    if (busy.has(w) || cs.every((c) => c.sched.state === "new")) continue;
+    const c = first(cs);
+    if (c) siblings.push(c);
+  }
+  const have = new Set(here.map((w) => lemmaOf(w.word, lang)));
+  const next = list.map((l, i) => ({ lemma: l, rank: i + 1 })).filter((x) => !have.has(lemmaOf(x.lemma, lang))).slice(0, 3);
+  return { language: lang, newWords, reviews, fresh, siblings, next, unstarted: unstarted.length, startedToday, names, today };
+}
+
+export type PlanLine = { key: string; title: string; reason: string; ids: string[]; coming?: boolean; word?: string };
+const ordinalRank = (n: number) => `#${n.toLocaleString("en-US")}`;
+
+/** The plan as lines to show, each with its reason. */
+export function planLines(plan: Plan): PlanLine[] {
+  const out: PlanLine[] = [];
+  const name = (c: PlanCard) => plan.names[c.word] ?? c.word.split("/").pop()!;
+  const n = plan.reviews.length;
+  out.push(n
+    ? { key: "reviews", title: plural(n, "review"), ids: plan.reviews.map((c) => c.id),
+        reason: `Due now, the most at risk first: ${plan.reviews.slice(0, 3).map((c) => { const r = recallChance(c.sched, plan.today); return c.sched.state === "review" && r !== null ? `${name(c)} ${pct(r)}` : `${name(c)} (being learned)`; }).join(", ")}${n > 3 ? ", …" : ""}` }
+    : { key: "reviews", title: "No reviews due", ids: [], reason: "Each card comes back when its chance of recall nears 90%." });
+  const room = plan.newWords - plan.startedToday;
+  if (plan.fresh.length) {
+    out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: "Commonest first, from your list" });
+    for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: f.rank ? `${ordinalRank(f.rank)} on your list` : "Not on your list: after the words that are" });
+  } else if (room <= 0) {
+    out.push({ key: "new", title: "New words done for today", ids: [], reason: `${plural(plan.startedToday, "word")} begun today` });
+  } else {
+    out.push({ key: "new", title: "No new words left", ids: [], reason: plan.next.length ? `Next on your list: ${plan.next.map((x) => x.lemma).join(", ")}. Add one to learn it.` : "Add a word to learn it." });
+  }
+  if (plan.siblings.length) out.push({ key: "siblings", title: plural(plan.siblings.length, "more card"), ids: plan.siblings.map((c) => c.id), reason: `The next card of a word you've begun: ${plan.siblings.slice(0, 3).map(name).join(", ")}${plan.siblings.length > 3 ? ", …" : ""}` });
+  out.push({ key: "ear", title: "Ear drill", ids: [], coming: true, reason: plan.language === "spanish" ? "Coming: minimal pairs such as pero and perro, in several voices" : "Coming: pairs of sounds that are easy to confuse" });
+  out.push({ key: "shadow", title: "Shadowing", ids: [], coming: true, reason: "Coming: a sentence with this week's words, to hear and say after it" });
+  return out;
+}
+
+/** Minutes studied between two days (both in), from the review times: a minute for each minute with a review, the
+ *  whole gap after a pause of two minutes or less (thinking), one minute to start again after a longer one. */
+export function studyMinutes(lines: readonly ReviewLine[], from: string, to: string): number {
+  const inside = lines.filter((l) => l.day >= from && l.day <= to);
+  const at = [...new Set(inside.filter((l) => l.minute !== null).map((l) => daysBetween(from, l.day) * 1440 + l.minute!))].sort((a, b) => a - b);
+  let total = inside.filter((l) => l.minute === null).length + (at.length ? 1 : 0);
+  for (let i = 1; i < at.length; i++) { const gap = at[i] - at[i - 1]; total += gap <= 2 ? gap : 1; }
+  return total;
+}
+
+export type Week = { from: string; to: string; known: number; minutes: number; covered: number; of: number };
+
+/** Each of the last `weeks` weeks, newest first: words known at its end, minutes studied in it, and how many of the
+ *  list's top thousand he had begun by its end. */
+export function weeklyProgress(cards: readonly PlanCard[], words: readonly PlanWord[], o: { language: string; today: string; list?: readonly string[]; weeks?: number }): Week[] {
+  const lang = langKey(o.language), list = o.list ?? [];
+  const here = words.filter((w) => langKey(w.language) === lang);
+  const top = new Set(list.slice(0, 1000).map((l) => lemmaOf(l, lang)));
+  const byWord = new Map<string, PlanCard[]>();
+  for (const c of cards) if (langKey(c.language) === lang) { const l = byWord.get(c.word); if (l) l.push(c); else byWord.set(c.word, [c]); }
+  const lines = [...byWord.values()].flat().flatMap((c) => c.lines);
+  return Array.from({ length: o.weeks ?? 4 }, (_, k) => {
+    const to = addDays(o.today, -7 * k), from = addDays(to, -6);
+    let known = 0, covered = 0;
+    for (const w of here) {
+      const cs = (byWord.get(w.path) ?? []).map((c) => ({ sched: k === 0 ? c.sched : replay(c.lines, to) ?? newSched(to) }));
+      const s = wordStrength(cs, to);
+      if (s.band === "known") known++;
+      if (s.band !== "new" && top.has(lemmaOf(w.word, lang))) covered++;
+    }
+    return { from, to, known, minutes: studyMinutes(lines, from, to), covered, of: Math.min(1000, list.length) };
+  });
+}
+
+// The thousand commonest Spanish lemmas, commonest first: frequency.csv of doozan/spanish_data
+// (https://github.com/doozan/spanish_data), which folds the word forms of hermitdave/FrequencyWords
+// (https://github.com/hermitdave/FrequencyWords, counts from OpenSubtitles) into lemmas. That data is CC BY-SA 4.0
+// (FrequencyWords' README; spanish_data's README credits the file to it): this list is too, kept as that file has it,
+// the rows it flags as duplicates or unused left out. Its order is the default for new words; his own list, a
+// `word-list` record (Lists/Spanish), takes its place once he edits it.
+export const SPANISH_TOP: readonly string[] = `
+de ella que el ser y en él estar uno haber yo por tener se tú ir con qué suyo hacer poder para del decir este
+todo mío pero si querer al sí como ése bien más ver tuyo saber ese aquí éste nosotros creer ya o dar deber mucho
+otro así ahora vez cuando algo dejar hablar bueno pasar nada cómo solo sentir pensar porque esperar usted día
+año padre venir nuestro gracias cosa dos sin sobre alguno señor mirar hombre tiempo también mismo necesitar casa
+llevar tan entonces encontrar volver llamar parecer nuevo mejor primero verdad hasta quién vida nunca tomar
+quedar grande llegar hola chico poner oír noche mí hijo dónde ni salir favor gustar seguir amigo oh siempre
+hecho papá Dios antes desde conocer poco ahí alguien trabajo mujer entre después parte mi acuerdo escuchar
+momento matar donde seguro mundo gente niño hora buscar problema Estado lugar nadie tal ayudar perder ustedes
+persona tipo claro entender menos fuera acabar tratar tres último trabajar morir cada dinero mañana hermano
+quien vivir valer allí hoy luego mano tanto quizá caso nombre entrar forma empezar conseguir pedir intentar
+ninguno traer pequeño buena importar aún cuenta razón preguntar terminar idea único mal suponer muerto durante
+pasado recordar semana cierto contra tarde segundo cambiar familia usar policía comer conmigo sacar mientras
+mantener realmente serio país contar minuto mierda olvidar propio pues e aunque historia amor lado junto hacia
+manera cabeza punto mayor todavía cualquiera casi mes ciudad importante demasiado preocupar ganar cuánto tío
+puerta palabra ojo agua medio dentro abrir jugar llamado loco ocurrir alto aquel fin camino pagar esposo
+permitir recibir pregunta leer significar suceder muerte millón general dormir realidad caer rápido enviar
+acercar equipo cuál ayuda cuerpo jefe presidente mover comprar supuesto bajo gobierno comenzar buenas joven
+viejo tierra número cuatro feliz final regresar grupo guerra cariño además posible echar clase cual arma cinco
+pronto convertir difícil cara sino genial tocar largo juego escribir meter igual incluso doctor corazón detener
+adiós siquiera ello decidir suerte ayer libro correr según funcionar vivo luz justo miedo modo relación cambio
+público derecho presentar cerca suficiente prueba próximo fuerte existir sentido orden perro humano vuelta listo
+mostrar subir coche servir ox sentar salvar blanco fuerza sistema explicar bastante levantar adelante mil
+considerar paso asegurar aceptar quitar plan calle pueblo cuidado negro allá partido diferente ante fiesta amar
+coger disparar disculpar pie beber frente escuela sangre oportunidad muchacho real situación política ley vender
+teléfono malo extraño perdonar arriba aparecer servicio novio tampoco especial casar puesto cuándo duro nacional
+recuerdo lograr robar seguridad dólar prometer enseñar obra descubrir andar fácil película cuanto lista tras
+ambos español sonar referir vino centro asunto encantar embargo imaginar información habitación aprender falta
+cielo seis realizar negocio sueño atrás social capitán comida bebé libre voz foto abajo par paz confiar culpa
+cerrar ofrecer noticia bajar desear callar música diablo resto siguiente cuidar médico carta preparar don
+correcto programa sitio campo elegir exactamente unido desaparecer hermoso mentir romper invitar bonito peor
+obtener molestar lejos necesario cama utilizar varios abuelo parar viaje demonio perfecto raro tirar despertar
+resultar oficial probablemente oficina continuar responder acción línea agente personal papel OK aire arreglar
+puta principio simplemente empresa diez director través producir ejemplo amo rey cuarto idiota verdadero España
+pesar probar bastar decisión demás control hospital marido fuego tema respuesta nivel evitar estudio secreto
+mensaje resultado error futuro lleno maldito compañero soler reconocer pobre atención zona vista escapar cumplir
+edad comprender mandar abogado Madrid dirección partir temer alegrar estúpido fondo llorar señorito lindo
+compañía tranquilar actuar proceso investigación tonto café duda preferir conducir estado mía ropa valor
+profesor reunión boca cámara conocido espacio encima imagen abierto cargo caballero cantar posibilidad detrás
+proteger universidad sufrir golpear abandonar consejo asesino cuyo vuestro caminar daño sociedad base proyecto
+anoche mesa paciente tercero crear dirigir capaz movimiento increíble divertido principal maestro recoger
+carrera caballo siglo perdón pena antiguo ocupar asesinar banco político mayoría miembro condición efecto
+económico volar brazo ministro libertad asesinato reunir crecer alcanzar devolver interés joder animal destruir
+José sol entregar color caja cliente distinto víctima deseo arte rojo acompañar causa cita trato demostrar
+aforar jamás recuperar merecer hotel estrella sexo normal bailar incluir dolor mitad s gusto canción alrededor
+militar baño querido objetivo reír respecto salud completo sal mente suelo cortar posición medida especie siete
+diferencia formar precio maravilloso pelo York luchar opinión estudiar resolver mercado Iglesia elección
+interior silencio necesidad odio experiencia actividad guardar droga controlar accidente club ejército mar
+ataque imposible contacto privado alma común soldado llave energía barco observar juez atacar preparado río
+tienda señalar negar avión dulce marchar operación encuentro fuente informe izquierda pierna sala apenas nacer
+ocho averiguar esconder señal anterior costar muestra nota derecha escena soltar interesante vosotros menor
+metro entrada regalo edificio enfermedad traje gritar totalmente contestar peligroso salvo jurar agradecer
+disculpa simple uh debido unir disfrutar internacional total equivocado casado cena guardia desarrollo apostar
+presente odiar cuestión pelear acordar dato motivo enfrentar crimen flor boda representar unidad montón éxito
+haz peligro golpe corto construir mencionar revisar Carlos atrapar producto manejar carne placer ventana
+interesar despedir alejar natural oro David cometer huir lamento informar acto cárcel hallar radio enemigo
+profesional local hambre departamento piso finalmente espalda vestido completamente terrible norte cerrado
+aspecto familiar visita aun adónde contrario enterar broma sorpresa juicio defensa depender m regla comunidad
+intento cantidad compartir entendido besar pertenecer repetir engañar nave riesgo justicia central cubrir salida
+americano tren serie sector permanecer viajar apartar preocupado asustar desarrollar uso calmar cabo horrible
+corte prestar dedo discutir esperanza peso opción época delante alemán rato frío testigo pegar admitir ocasión
+área detective triste matrimonio superior árbol destino objeto sentado defender sur cansado azul oscuro superar
+apoyar cine doler oler gracioso bromear limpiar marcha misión cocina isla enfermo encargar responsable declarar
+sentimiento colocar visitar indicar físico prensa actor amable actual francés organización causar afirmar
+celebrar televisión prisa autoridad nervioso caliente lucha entero culo modelo mentira divertir comprobar cenar
+bolsa honor científico falso luna pareja dispuesto directo cerebro especialmente limpio pared
+`.trim().split(/\s+/);
+
 // ── end pure ──
 
 const CSS = `
@@ -501,15 +786,32 @@ const CSS = `
 .lang-muted { margin: 4px 0 0; font: var(--fs-small)/1.45 var(--sans); color: var(--muted); }
 .lang-divider { margin: var(--gap) 0; border: 0; border-top: var(--line-head); }
 .lang-rate { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: var(--gap); }
+.lang-rate.lang-one { grid-template-columns: minmax(0, 1fr); }
 .lang-rate button { width: 100%; min-height: 48px; flex-direction: column; gap: 2px; padding: 6px 4px; }
 .lang-ivl { font: var(--fs-label) var(--sans); opacity: .8; font-variant-numeric: tabular-nums; }
 .lang-match { margin: 0 0 var(--gap); padding: 6px 10px; border-radius: var(--radius-field); background: var(--tint); font: var(--fs-small)/1.4 var(--sans); color: var(--text); }
 .lang-gap { margin-top: var(--gap); }
+.lang-listen { margin: 0 0 var(--gap); }
+.lang-listen .pa-actions { flex-wrap: wrap; }
+.lang-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.lang-compare button { width: 100%; min-height: 44px; }
+.lang-ops { display: inline-flex; gap: 4px; align-items: center; }
+.lang-tag { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); padding-top: 3px; }
+.lang-band { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); }
+.lang-band-shaky { color: var(--danger); }
+.lang-band-solid { color: var(--text); }
+.lang-band-known { color: var(--accent); }
+.lang-band-new { color: var(--muted); }
+.lang-week { margin: 0; font: var(--fs-lead)/1.4 var(--serif); color: var(--text); font-variant-numeric: tabular-nums; }
+.lang-step { display: inline-flex; align-items: center; gap: 6px; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 `;
 
 type WordRec = { rec: AppletRecord; data: WordData };
-type CardRec = { rec: AppletRecord; sm2: Sm2Card; word: string; language: string; ask: Ask; days: string[] };
+type CardRec = { rec: AppletRecord; sched: Sched; word: string; language: string; ask: Ask; lines: ReviewLine[] };
 type Media = { name: string; type: string; bytes: ArrayBuffer; url: string };
+/** What he changed in today's plan: words swapped out, lines dropped (`<language>:<line>`). */
+type PlanEdits = { day: string; skip: string[]; dropped: string[] };
+const LISTS = "Lists/";
 
 /** A picture or sound attached to a word, as a blob: URL (vault.file); `local` is one just added on this device. */
 function useMedia(id: string | undefined, path: string | null | undefined, local?: string): { url: string | null; missing: boolean } {
@@ -550,13 +852,15 @@ async function readAll(pathPrefix: string, includeBody: boolean): Promise<{ rows
 }
 /** Oldest made first (a record with no date last), as the hub's created_at order would give them. */
 const oldestFirst = (rows: AppletRecord[]) => rows.map((r, i) => ({ r, i })).sort((a, b) =>
-  (a.r.createdAt ?? "\uffff").localeCompare(b.r.createdAt ?? "\uffff") || a.i - b.i).map((x) => x.r);
+  (a.r.createdAt ?? "￿").localeCompare(b.r.createdAt ?? "￿") || a.i - b.i).map((x) => x.r);
 
 const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|already exists/i.test(String((e as Error)?.message ?? e));
 
 const today = () => when.stamp(Date.now()).slice(0, 10);
 const storage = (p: string) => (p.startsWith("/api/storage/") ? p : `/api/storage/${p.replace(/^\/+/, "")}`);
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const percent = (r: number | null) => (r === null ? "" : `${Math.round(r * 100)}%`);
+const BAND_LABEL: Record<Band, string> = { new: "new", shaky: "shaky", solid: "solid", known: "known" };
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The word large, with its transliteration: Devanagari and IAST together for Sanskrit. */
 function Specimen({ w }: { w: WordData }) {
@@ -573,12 +877,89 @@ function From({ w, path }: { w: WordData; path: string }) {
   return <p className="lang-text">{p ? <Link to={`[[${p}]]`} from={path}>{fromLabel(p)}</Link> : w.from}</p>;
 }
 
+/** Play an audio element from its start, at `rate` (slow keeps the pitch). */
+const play = (a: HTMLAudioElement | null, rate = 1) => {
+  if (!a) return;
+  a.pause();
+  a.currentTime = 0;
+  a.playbackRate = rate;
+  a.preservesPitch = true;
+  void a.play().catch(() => {});
+};
+const SLOW = 0.7;
+
+/** Listen and repeat: ▶ the word, ▶ slowly, then his own attempt recorded and played beside it. He is the judge; his
+ *  recording stays only on this screen unless he taps Keep (`onKeep`). Without `onKeep`, only the two players. */
+function ListenRepeat({ url, autoPlay, onKeep, kept }: { url: string; autoPlay?: boolean; onKeep?: (m: { bytes: ArrayBuffer; type: string }) => Promise<void>; kept?: string | null }) {
+  const model = useRef<HTMLAudioElement>(null);
+  const yours = useRef<HTMLAudioElement>(null);
+  const [mine, setMine] = useState<{ bytes: ArrayBuffer; type: string; url: string } | null>(null);
+  const [keeping, setKeeping] = useState(false);
+  const [keptNow, setKeptNow] = useState(false);
+  useEffect(() => () => { if (mine) URL.revokeObjectURL(mine.url); }, [mine]);
+  return (
+    <div className="lang-listen">
+      <audio ref={model} className="lang-audio lang-model" src={url} preload="auto" autoPlay={autoPlay} />
+      <div className="pa-actions">
+        <Button small aria-label="Listen" onClick={() => play(model.current)}>▶ Listen</Button>
+        <Button small aria-label="Slow" onClick={() => play(model.current, SLOW)}>▶ Slow</Button>
+        {onKeep && <VoiceRecord small max_s={10} label="Record yourself" onRecorded={(r) => { setKeptNow(false); setMine({ bytes: r.bytes, type: r.type, url: URL.createObjectURL(new Blob([r.bytes], { type: r.type })) }); }}>{mine ? "Record again" : "Record yourself"}</VoiceRecord>}
+      </div>
+      {mine && (
+        <>
+          <audio ref={yours} className="lang-attempt" src={mine.url} preload="auto" autoPlay />
+          <div className="lang-compare" role="group" aria-label="The word and yours">
+            <Button aria-label="Play the word" onClick={() => play(model.current)}>▶ The word</Button>
+            <Button aria-label="Play yours" onClick={() => play(yours.current)}>▶ Yours</Button>
+          </div>
+          <div className="pa-actions lang-gap">
+            {keptNow ? <p className="lang-muted">Kept on the word.</p> : (
+              <>
+                <Button small busy={keeping} onClick={async () => {
+                  if (!onKeep || keeping) return;
+                  setKeeping(true);
+                  try { await onKeep(mine); setKeptNow(true); }
+                  catch (e) { toast(`Yours wasn't kept: ${errText(e)}`, { error: true }); }
+                  finally { setKeeping(false); }
+                }}>Keep</Button>
+                <Button small kind="quiet" onClick={() => setMine(null)}>Let it go</Button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {!mine && kept && <p className="lang-muted">You kept one of yours: it plays on the word's page.</p>}
+    </div>
+  );
+}
+
+/** One line of Today's plan as a row: what, why, and its Swap or Drop. */
+const planRow = (line: PlanLine, onSwap?: () => void, onDrop?: () => void) => ({
+  key: line.key,
+  title: line.title,
+  meta: line.reason,
+  strong: !line.key.startsWith("new:"),
+  aside: line.coming || onSwap || onDrop ? (
+    <span className="lang-ops">
+      {line.coming && <span className="lang-tag">coming</span>}
+      {onSwap && <Button small kind="quiet" aria-label={`Swap ${line.title}`} onClick={onSwap}>Swap</Button>}
+      {onDrop && <Button small kind="quiet" aria-label={`Drop ${line.title}`} onClick={onDrop}>Drop</Button>}
+    </span>
+  ) : undefined,
+});
+
 export default function Languages() {
   const [words, setWords] = useState<WordRec[] | null>(null);
   const [cards, setCards] = useState<CardRec[] | null>(null);
+  const [lists, setLists] = useState<AppletRecord[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [tab, setTab] = useSaved<"today" | "words">("tab", "today");
   const [langFilter, setLangFilter] = useSaved<string>("lang", "all");
+  // Today's language: Spanish first while he has Spanish words (its own key, so an older "all" doesn't hold it)
+  const [todayLangSaved, setTodayLang] = useSaved<string | null>("today-lang", null);
+  const [newWords, setNewWords] = useSaved<number>("new-words", NEW_WORDS_PER_DAY);
+  const [edits, setEdits] = useSaved<PlanEdits | null>("plan", null);
+  const [sortBy, setSortBy] = useSaved<"az" | "weakest">("sort", "az");
   const [query, setQuery] = useState("");
   const [openWordId, setOpenWordId] = useSaved<string | null>("word", null);
   // a review: the cards left, in order (null: not reviewing)
@@ -590,7 +971,8 @@ export default function Languages() {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [cardOpen, setCardOpen] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [editingList, setEditingList] = useState(false);
   const [seeding, setSeeding] = useState(false);
   // pictures and sounds added on this device, shown at once
   const [local, setLocal] = useState<Record<string, string>>({});
@@ -615,7 +997,7 @@ export default function Languages() {
           } catch (e) {
             // there already (another device made it): read on the next load. Anything else stops here, said once.
             if (conflict(e)) continue;
-            toast(`Cards for ${w.data.word} couldn't be made: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+            toast(`Cards for ${w.data.word} couldn't be made: ${errText(e)}`, { error: true });
             return made;
           }
         }
@@ -628,17 +1010,18 @@ export default function Languages() {
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      const [wr, cr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true)]);
+      const [wr, cr, lr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true), readAll(LISTS, true).catch(() => ({ rows: [] as AppletRecord[], whole: true }))]);
       const ws = wr.rows.map((rec) => ({ rec, data: wordFromRecord(rec) }));
       const t = today();
       const cs = cr.rows.map((rec): CardRec => {
         const f = rec.fields ?? {};
         const ask = ASKS.includes(f.ask as Ask) ? (f.ask as Ask) : "word-to-meaning";
         const word = typeof f.word === "string" ? f.word.normalize("NFC") : "";
-        return { rec, sm2: sm2FromFields(f, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, days: reviewDays(rec.body) };
+        return { rec, sched: schedFromCard(f, rec.body, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, lines: parseReviewLines(rec.body) };
       });
       setWords(ws);
       setCards(cs);
+      setLists(lr.rows);
       setLoadError(null);
       // with more than the kit reads, a word's cards may be there unread: none are made then
       if (wr.whole && cr.whole && await makeCards(ws, cs)) return load();
@@ -651,7 +1034,7 @@ export default function Languages() {
     void ready().then(load);
     return onOpen((o) => {
       if (o.note.path.startsWith(CARDS)) { setOpenWordId(null); setQueue([o.note.id]); setRevealed(false); setPeeked(false); setTyped(""); }
-      else { setQueue(null); setOpenWordId(o.note.id); }
+      else if (o.note.path.startsWith(WORDS)) { setQueue(null); setOpenWordId(o.note.id); }
     });
   }, [load, setOpenWordId]);
 
@@ -665,16 +1048,36 @@ export default function Languages() {
     for (const c of cards ?? []) { const l = m.get(c.word); if (l) l.push(c); else m.set(c.word, [c]); }
     return m;
   }, [cards]);
-  const due = useMemo(() => dueToday((cards ?? []).filter((c) => wordByPath.has(c.word)).map((c) => ({ id: c.rec.id, word: c.word, language: c.language, sm2: c.sm2, days: c.days })), day), [cards, wordByPath, day]);
-  const dueIds = useMemo(() => new Set(due.map((c) => c.id)), [due]);
+  const planWords = useMemo(() => (words ?? []).map((w) => ({ path: w.rec.path.normalize("NFC"), language: w.data.language, word: w.data.word })), [words]);
+  const planCards = useMemo(() => (cards ?? []).map((c) => ({ id: c.rec.id, word: c.word, language: c.language, ask: c.ask, sched: c.sched, lines: c.lines })), [cards]);
   const languages = useMemo(() => {
-    const set = new Set(["sanskrit", "spanish"]);
+    const set = new Set<string>();
     for (const w of words ?? []) set.add(w.data.language);
-    return [...set].map((lang) => {
-      const d = due.filter((c) => c.language === lang);
-      return { lang, words: (words ?? []).filter((w) => w.data.language === lang).length, due: d.length, fresh: d.filter((c) => c.sm2.state === "new").length };
-    });
-  }, [words, due]);
+    return [...set].sort((a, b) => (a === "spanish" ? -1 : b === "spanish" ? 1 : a.localeCompare(b)));
+  }, [words]);
+  const todayLang = todayLangSaved && languages.includes(todayLangSaved) ? todayLangSaved : languages.includes("spanish") ? "spanish" : languages[0] ?? "spanish";
+  /** His list for a language, commonest first: his own record once he has one, else the one that ships (Spanish). */
+  const listRec = lists.find((r) => r.path.normalize("NFC") === `${LISTS}${langName(todayLang)}`) ?? null;
+  const list = useMemo(() => (listRec ? parseWordList(listRec.body ?? "") : todayLang === "spanish" ? [...SPANISH_TOP] : []), [listRec, todayLang]);
+  const todayEdits: PlanEdits = edits && edits.day === day ? edits : { day, skip: [], dropped: [] };
+  const plan = useMemo(() => planToday(planCards, planWords, { language: todayLang, today: day, newWords, list, skip: todayEdits.skip }), [planCards, planWords, todayLang, day, newWords, list, todayEdits.skip]);
+  const lines = useMemo(() => planLines(plan), [plan]);
+  const dropped = new Set(todayEdits.dropped.filter((k) => k.startsWith(`${todayLang}:`)).map((k) => k.slice(todayLang.length + 1)));
+  const shownLines = lines.filter((l) => !dropped.has(l.key));
+  const planIds = [...new Set(shownLines.filter((l) => l.key !== "new").flatMap((l) => l.ids))];
+  const weeks = useMemo(() => weeklyProgress(planCards, planWords, { language: todayLang, today: day, list, weeks: 4 }), [planCards, planWords, todayLang, day, list]);
+  /** Each word's strength and what is slipping, by the word's path. */
+  const strength = useMemo(() => {
+    const m = new Map<string, { band: Band; recall: number | null; slipping: string[] }>();
+    for (const [path, cs] of cardsByWord) {
+      const s = wordStrength(cs, day);
+      m.set(path, { ...s, slipping: [...new Set(cs.flatMap((c) => slipping(c, day)))] });
+    }
+    return m;
+  }, [cardsByWord, day]);
+  const dueIds = useMemo(() => new Set((cards ?? []).filter((c) => c.sched.state !== "new" && isDue(c.sched, day)).map((c) => c.rec.id)), [cards, day]);
+
+  const editPlan = (f: (e: PlanEdits) => PlanEdits) => setEdits(f(todayEdits));
 
   const openWord = openWordId ? wordById.get(openWordId) ?? null : null;
   const current = queue?.length ? cardById.get(queue[0]) ?? null : null;
@@ -704,13 +1107,16 @@ export default function Languages() {
     setBusy(true);
     try {
       const at = new Date().toISOString(), stamp = when.stamp(Date.now());
-      /** This answer on the card as `rec` has it: its schedule, its line, and the write. */
+      /** This answer on the card as `rec` has it: its schedule (replayed from its lines if it was SM-2's), its line,
+       *  and the write, which takes SM-2's ease off. */
       const answer = async (rec: AppletRecord) => {
-        const res = scheduleCard(sm2FromFields(rec.fields ?? {}, today()), rating, today(), at);
-        const fields = { state: res.card.state, due: res.card.due, interval: res.card.interval, ease: res.card.ease, reps: res.card.reps, lapses: res.card.lapses, last_reviewed: at };
+        const res = schedule(schedFromCard(rec.fields ?? {}, rec.body, today()), rating, today(), peeked);
+        const fields = schedFields(res.card, at);
         const body = appendReviewLine(rec.body ?? "", formatReviewLine(res, stamp, peeked));
         const saved = await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", body, fields });
-        return { res, rec: { ...rec, updatedAt: saved.updatedAt, body, fields: { ...rec.fields, ...fields } } };
+        const kept: Record<string, unknown> = { ...rec.fields, ...fields };
+        delete kept.ease;
+        return { res, rec: { ...rec, updatedAt: saved.updatedAt, body, fields: kept } };
       };
       let done: Awaited<ReturnType<typeof answer>>;
       try {
@@ -722,8 +1128,7 @@ export default function Languages() {
         if (!fresh?.updatedAt) throw e;
         if ((fresh.fields?.last_reviewed ?? null) !== (current.rec.fields?.last_reviewed ?? null)) {
           // answered on another device since: that answer stands, and this one isn't added on top of it
-          const sm2 = sm2FromFields(fresh.fields ?? {}, today());
-          setCards((cs) => (cs ?? []).map((c) => (c.rec.id === fresh.id ? { ...c, rec: fresh, sm2, days: reviewDays(fresh.body) } : c)));
+          setCards((cs) => (cs ?? []).map((c) => (c.rec.id === fresh.id ? { ...c, rec: fresh, sched: schedFromCard(fresh.fields ?? {}, fresh.body, today()), lines: parseReviewLines(fresh.body) } : c)));
           setQueue((q) => (q ?? []).slice(1));
           setRevealed(false); setPeeked(false);
           setTyped("");
@@ -733,22 +1138,22 @@ export default function Languages() {
         done = await answer(fresh);
       }
       const res = done.res;
-      const next: CardRec = { ...current, rec: done.rec, sm2: res.card, days: reviewDays(done.rec.body) };
+      const next: CardRec = { ...current, rec: done.rec, sched: res.card, lines: parseReviewLines(done.rec.body) };
       setCards((cs) => (cs ?? []).map((c) => (c.rec.id === next.rec.id ? next : c)));
       setReviewed((n) => n + 1);
-      // again today (Again, or Hard on a new card): a few cards on, as Anki's learning steps
+      // again today (Again, Hard while learning, or a peek): a few cards on, in place of FSRS's minute steps
       setQueue((q) => { const rest = (q ?? []).slice(1); return res.card.interval === 0 ? [...rest.slice(0, 3), next.rec.id, ...rest.slice(3)] : rest; });
       setRevealed(false); setPeeked(false);
       setTyped("");
     } catch (e) {
-      toast(`The review wasn't saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      toast(`The review wasn't saved: ${errText(e)}`, { error: true });
     } finally {
       answering.current = false;
       setBusy(false);
     }
   }, [current, peeked]);
 
-  // Space or Enter shows the answer; 1–4 rate it
+  // Space or Enter shows the answer; 1–4 rate it (after a peek, only 1)
   useEffect(() => {
     if (!current) return;
     const onKey = (e: KeyboardEvent) => {
@@ -756,18 +1161,20 @@ export default function Languages() {
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
       if (!revealed && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setRevealed(true); return; }
       const r = ({ "1": "again", "2": "hard", "3": "good", "4": "easy" } as Record<string, Rating>)[e.key];
-      if (revealed && r) { e.preventDefault(); void rate(r); }
+      if (revealed && r && (!peeked || r === "again")) { e.preventDefault(); void rate(r); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [current, revealed, rate]);
+  }, [current, revealed, peeked, rate]);
 
   const shown = currentWord ?? openWord;
   const pic = useMedia(shown?.rec.id, shown?.data.picture, shown?.data.picture ? local[shown.data.picture] : undefined);
   const sound = useMedia(shown?.rec.id, shown?.data.sound, shown?.data.sound ? local[shown.data.sound] : undefined);
+  const attemptPath = typeof openWord?.rec.fields?.attempt === "string" ? (openWord.rec.fields.attempt as string) : null;
+  const attempt = useMedia(openWord?.rec.id, attemptPath, attemptPath ? local[attemptPath] : undefined);
 
   /** Attach a file to a word, write its field (and the picture into its body), and keep it on screen at once. */
-  const attachTo = async (w: WordRec, kind: "picture" | "sound", m: { bytes: ArrayBuffer; type: string }) => {
+  const attachTo = async (w: WordRec, kind: "picture" | "sound" | "attempt", m: { bytes: ArrayBuffer; type: string }) => {
     const up = await vault.attach(w.rec.id, m.bytes, m.type, { transcribe: false });
     const at = storage(up.path);
     const fresh = await vault.getRecord(w.rec.id);
@@ -797,6 +1204,19 @@ export default function Languages() {
     setWords((ws) => ws?.map((x) => (x.rec.id === rec.id ? { rec, data: wordFromRecord(rec) } : x)) ?? ws);
   };
 
+  /** His list for Today's language, saved as its own record (Lists/<Language>), which Uni can edit too. */
+  const saveList = async (text: string) => {
+    const body = `${parseWordList(text).join("\n")}\n`;
+    if (listRec) {
+      const fresh = await vault.getRecord(listRec.id);
+      if (!fresh?.updatedAt) throw new Error("the list couldn't be read");
+      await vault.updateRecord(listRec.id, { if_updated_at: fresh.updatedAt, body });
+    } else {
+      await vault.createRecord({ path: `${LISTS}${langName(todayLang)}`, types: ["word-list"], fields: { language: todayLang }, body });
+    }
+    await load();
+  };
+
   const seed = async () => {
     if (seeding) return;
     setSeeding(true);
@@ -810,7 +1230,7 @@ export default function Languages() {
       await load();
       toast(`${plural(n, "word")} added, with their cards.`);
     } catch (e) {
-      toast(`The starter words weren't all added: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      toast(`The starter words weren't all added: ${errText(e)}`, { error: true });
       await load();
     } finally {
       setSeeding(false);
@@ -831,10 +1251,10 @@ export default function Languages() {
         <Page title="Review" kicker={when.date(Date.now())} back={{ label: "Today", onPress: endReview }}>
           <style>{CSS}</style>
           <Card title="Done for now">
-            <p className="lang-text">{reviewed ? `${plural(reviewed, "card")} reviewed.` : "Nothing left to review."} {due.length ? `${due.length} more due today.` : "Nothing else is due today."}</p>
+            <p className="lang-text">{reviewed ? `${plural(reviewed, "card")} reviewed.` : "Nothing left to review."} {planIds.length ? `${planIds.length} more in today's plan.` : "Nothing else is in today's plan."}</p>
             <div className="pa-actions lang-gap">
               <Button kind="primary" onClick={endReview}>Back to Today</Button>
-              {due.length > 0 && <Button onClick={() => startReview(due.map((c) => c.id))}>Keep going ({due.length})</Button>}
+              {planIds.length > 0 && <Button onClick={() => startReview(planIds)}>Keep going ({planIds.length})</Button>}
             </div>
           </Card>
         </Page>
@@ -843,8 +1263,9 @@ export default function Languages() {
     const w = currentWord.data;
     // a picture that can't be read is no picture: the card shows the word, never the idea in its place
     const face = cardFace(current.ask, pic.missing ? { ...w, picture: null } : w);
-    const ivl = previewIntervals(current.sm2, day);
+    const ivl = previewIntervals(current.sched, day, peeked);
     const ok = revealed && face.typed && typed.trim() ? answersMatch(typed, face.typed.expected) : null;
+    const kept = typeof currentWord.rec.fields?.attempt === "string" ? (currentWord.rec.fields.attempt as string) : null;
     return (
       <Page title={langName(w.language)} kicker={`${queue.length} left · ${face.label}`} back={{ label: "Today", onPress: endReview }}
         aside={<Button kind="quiet" small onClick={() => { setQueue(null); setOpenWordId(currentWord.rec.id); }}>Open word</Button>}>
@@ -853,7 +1274,7 @@ export default function Languages() {
           <p className="lang-prompt">{face.prompt}</p>
           {face.picture && (pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div> : <Loading />)}
           {pic.missing && w.picture && <p className="lang-muted">Its picture couldn't be read here.</p>}
-          {face.audio && (sound.url ? <div className="lang-media"><audio className="lang-audio" controls autoPlay src={sound.url} /></div> : (sound.missing ? <p className="lang-muted">This Parachute can't play the sound yet.</p> : <Loading />))}
+          {face.audio && !revealed && (sound.url ? <ListenRepeat key={`${current.rec.id}:front`} url={sound.url} autoPlay /> : (sound.missing ? <p className="lang-muted">This Parachute can't play the sound yet.</p> : <Loading />))}
           {face.meaning && <div className="lang-block"><p className="lang-kicker">{w.gloss ? "Meaning" : "Picture idea"}</p><p className="lang-text">{face.meaning}</p></div>}
           {face.big && <p className={face.bigLang === "sa-Deva" ? "lang-deva" : "lang-big"} lang={face.bigLang}>{face.big}</p>}
           {face.small && <p className="lang-translit">{face.small}</p>}
@@ -869,17 +1290,17 @@ export default function Languages() {
             <>
               <hr className="lang-divider" />
               {ok !== null && <p className="lang-match">{ok ? "Right." : `You wrote “${typed.trim()}”.`}</p>}
-              {peeked && <p className="lang-match">You peeked at the word.</p>}
+              {peeked && <p className="lang-match">You peeked, so this counts as not recalled yet: it comes back a few cards on.</p>}
               {!face.word && !peeked && <Specimen w={w} />}
               {!face.picture && pic.url && <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div>}
-              {!face.audio && sound.url && <div className="lang-media"><audio className="lang-audio" controls src={sound.url} /></div>}
+              {sound.url && <ListenRepeat key={`${current.rec.id}:back`} url={sound.url} kept={kept} onKeep={async (m) => { await attachTo(currentWord, "attempt", m); await load(); }} />}
               {w.gloss && !face.meaning && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{w.gloss}</p></div>}
               {w.grammar && <div className="lang-block"><p className="lang-kicker">Grammar</p><p className="lang-text">{w.grammar}</p></div>}
               {w.memory && <div className="lang-block"><p className="lang-kicker">My memory</p><p className="lang-memory">{w.memory}</p></div>}
               {w.from && <div className="lang-block"><p className="lang-kicker">Where I met it</p><From w={w} path={currentWord.rec.path} /></div>}
-              <div className="lang-rate" role="group" aria-label="How well did you know it?">
-                {(["again", "hard", "good", "easy"] as const).map((r) => (
-                  <Button key={r} kind={r === "good" ? "primary" : "plain"} disabled={busy} onClick={() => void rate(r)} aria-label={`${RATING_LABEL[r]}, next in ${formatInterval(ivl[r])}`}>
+              <div className={peeked ? "lang-rate lang-one" : "lang-rate"} role="group" aria-label="How well did you know it?">
+                {(peeked ? (["again"] as const) : (["again", "hard", "good", "easy"] as const)).map((r) => (
+                  <Button key={r} kind={r === "good" || peeked ? "primary" : "plain"} disabled={busy} onClick={() => void rate(r)} aria-label={`${RATING_LABEL[r]}, next in ${formatInterval(ivl[r])}`}>
                     <span>{RATING_LABEL[r]}</span><span className="lang-ivl">{formatInterval(ivl[r])}</span>
                   </Button>
                 ))}
@@ -897,26 +1318,38 @@ export default function Languages() {
     const sk = langKey(w.language) === "sanskrit";
     const its = [...(cardsByWord.get(openWord.rec.path.normalize("NFC")) ?? [])].sort((a, b) => ASKS.indexOf(a.ask) - ASKS.indexOf(b.ask));
     const open = cardOpen ? cardById.get(cardOpen) ?? null : null;
+    const st = strength.get(openWord.rec.path.normalize("NFC"));
+    // its cards due now; with none, its next new card (one at a time, as Today brings them)
+    const dueHere = its.filter((c) => dueIds.has(c.rec.id)).map((c) => c.rec.id);
+    const nextNew = its.find((c) => c.sched.state === "new" && c.sched.due <= day);
+    const wordQueue = dueHere.length ? dueHere : nextNew ? [nextNew.rec.id] : [];
+    const cardMeta = (c: CardRec) => {
+      if (c.sched.state === "new") return "not begun";
+      const r = recallChance(c.sched, day);
+      return [BAND_LABEL[cardBand(c.sched)], r !== null ? `recall ${percent(r)}` : "", c.sched.interval ? `every ${formatInterval(c.sched.interval)}` : c.sched.state, c.sched.lapses ? plural(c.sched.lapses, "lapse") : ""].filter(Boolean).join(" · ");
+    };
     return (
-      <Page title={sk ? sanskritPair(w.word, w.translit).deva : w.word} kicker={langName(w.language)} back={{ label: "Words", onPress: closeWord }} onRefresh={load}
-        aside={its.some((c) => dueIds.has(c.rec.id)) ? <Button kind="primary" small onClick={() => startReview(its.filter((c) => dueIds.has(c.rec.id)).map((c) => c.rec.id))}>Review</Button> : undefined}>
+      <Page title={sk ? sanskritPair(w.word, w.translit).deva : w.word} kicker={`${langName(w.language)}${st ? ` · ${BAND_LABEL[st.band]}` : ""}`} back={{ label: "Words", onPress: closeWord }} onRefresh={load}
+        aside={wordQueue.length ? <Button kind="primary" small onClick={() => startReview(wordQueue)}>Review</Button> : undefined}>
         <style>{CSS}</style>
         <p className="lang-translit lang-specimen">{sk ? sanskritPair(w.word, w.translit).iast : w.translit}</p>
         {pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt={w.cue ?? ""} /></div>
           : w.picture ? (pic.missing ? <p className="lang-muted">This Parachute can't show the picture yet.</p> : <Loading />)
           : w.cue ? <p className="lang-cue">Picture idea: {w.cue}</p> : <p className="lang-muted">No picture yet.</p>}
-        {sound.url && <div className="lang-media"><audio className="lang-audio" controls src={sound.url} /></div>}
+        {sound.url && <ListenRepeat key={`${openWord.rec.id}:word`} url={sound.url} onKeep={async (m) => { await attachTo(openWord, "attempt", m); await load(); }} />}
+        {attempt.url && <div className="lang-block"><p className="lang-kicker">Yours, kept</p><audio className="lang-audio" controls src={attempt.url} /></div>}
+        {st && st.slipping.length > 0 && <p className="lang-match">Slipping: {st.slipping.join(", ")}.</p>}
         <div className="pa-actions">
           <Button small onClick={() => void pickPicture().then(async (m) => {
             if (!m) return;
             try { await attachTo(openWord, "picture", m); await load(); toast("Picture attached."); }
-            catch (e) { toast(`The picture wasn't attached: ${e instanceof Error ? e.message : String(e)}`, { error: true }); }
+            catch (e) { toast(`The picture wasn't attached: ${errText(e)}`, { error: true }); }
             finally { URL.revokeObjectURL(m.url); }
           })}>{w.picture ? "Change picture" : "Add a picture"}</Button>
-          <VoiceRecord small max_s={20} label="Record how it sounds" onRecorded={async (r) => {
+          {!w.sound && <VoiceRecord small max_s={20} label="Record how it sounds" onRecorded={async (r) => {
             try { await attachTo(openWord, "sound", r); await load(); toast("Sound saved."); }
-            catch (e) { toast(`The sound wasn't saved: ${e instanceof Error ? e.message : String(e)}`, { error: true }); }
-          }}>{w.sound ? "Record again" : "Record its sound"}</VoiceRecord>
+            catch (e) { toast(`The sound wasn't saved: ${errText(e)}`, { error: true }); }
+          }}>Record its sound</VoiceRecord>}
         </div>
         {w.from && <div className="lang-block lang-gap"><p className="lang-kicker">Where I met it</p><From w={w} path={openWord.rec.path} /></div>}
         <Fields
@@ -929,24 +1362,24 @@ export default function Languages() {
             { name: "cue", label: "Picture idea", value: w.cue ?? "" },
             { name: "from", label: "Where I met it", value: w.from ?? "" },
           ]}
-          onSave={(name, value) => saveField(openWord, name, value).catch((e) => { toast(`Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true }); throw e; })}
+          onSave={(name, value) => saveField(openWord, name, value).catch((e) => { toast(`Not saved: ${errText(e)}`, { error: true }); throw e; })}
         />
         <List
           label={`Cards · ${its.length}`}
           rows={its.map((c) => ({
             key: c.rec.id,
             title: askLabel(c.ask, w.language),
-            meta: c.sm2.state === "new" ? "new" : `${c.sm2.interval ? `every ${formatInterval(c.sm2.interval)}` : c.sm2.state} · ease ${c.sm2.ease.toFixed(2)}${c.sm2.lapses ? ` · ${plural(c.sm2.lapses, "lapse")}` : ""}`,
-            aside: dueIds.has(c.rec.id) ? "due" : c.sm2.state === "new" ? "waiting" : when.short(c.sm2.due),
+            meta: cardMeta(c),
+            aside: dueIds.has(c.rec.id) ? "due" : c.sched.state === "new" ? "waiting" : when.short(c.sched.due),
             onPress: () => setCardOpen(c.rec.id),
           }))}
         />
         <Drawer open={open !== null} onClose={() => setCardOpen(null)} title={open ? askLabel(open.ask, w.language) : undefined}>
           {open && (
             <>
-              <p className="lang-text">{open.sm2.state === "new" ? "Not studied yet." : `${open.sm2.state === "review" ? "Due" : open.sm2.state === "learning" ? "Learning, due" : "Relearning, due"} ${when.short(open.sm2.due)}${open.sm2.interval ? ` · every ${formatInterval(open.sm2.interval)}` : ""} · ease ${open.sm2.ease.toFixed(2)} · ${plural(open.sm2.lapses, "lapse")}`}</p>
+              <p className="lang-text">{open.sched.state === "new" ? "Not studied yet." : `${open.sched.state === "review" ? "Due" : open.sched.state === "learning" ? "Learning, due" : "Relearning, due"} ${when.short(open.sched.due)} · ${cardMeta(open)}`}</p>
               <div className="pa-actions lang-gap"><Button kind="primary" onClick={() => { setCardOpen(null); startReview([open.rec.id]); }}>Review this card</Button></div>
-              {open.days.length > 0 && <List label="Reviews" rows={(open.rec.body ?? "").split("\n").filter((l) => /^- \d{4}-/.test(l)).reverse().map((l, i) => ({ key: String(i), title: l.slice(2) }))} />}
+              {open.lines.length > 0 && <List label="Reviews" rows={(open.rec.body ?? "").split("\n").filter((l) => /^- \d{4}-/.test(l)).reverse().map((l, i) => ({ key: String(i), title: l.slice(2) }))} />}
             </>
           )}
         </Drawer>
@@ -958,13 +1391,19 @@ export default function Languages() {
   const q = query.trim().toLowerCase();
   const listed = (words ?? []).filter((w) => (langFilter === "all" || w.data.language === langFilter)
     && (!q || [w.data.word, w.data.translit ?? "", w.data.gloss, w.data.from ?? ""].some((s) => s.toLowerCase().includes(q))))
-    .sort((a, b) => a.data.language.localeCompare(b.data.language) || (a.data.translit ?? a.data.word).localeCompare(b.data.translit ?? b.data.word));
-  const reviewTimes = (cards ?? []).flatMap((c) => c.days);
+    .map((w) => ({ w, s: strength.get(w.rec.path.normalize("NFC")) ?? { band: "new" as Band, recall: null, slipping: [] } }))
+    .sort((a, b) => (sortBy === "weakest" ? BANDS.indexOf(a.s.band) - BANDS.indexOf(b.s.band) || (a.s.recall ?? 1) - (b.s.recall ?? 1) : 0)
+      || a.w.data.language.localeCompare(b.w.data.language) || (a.w.data.translit ?? a.w.data.word).localeCompare(b.w.data.translit ?? b.w.data.word));
+  const reviewTimes = (cards ?? []).flatMap((c) => c.lines.map((l) => l.day));
+  const slips = (words ?? []).filter((w) => w.data.language === todayLang).map((w) => ({ w, s: strength.get(w.rec.path.normalize("NFC")) })).filter((x) => x.s && x.s.slipping.length);
+  const week = weeks[0];
+  const counts = new Map(languages.map((l) => [l, (words ?? []).filter((w) => w.data.language === l).length]));
+  const drop = (key: string) => editPlan((e) => ({ ...e, dropped: [...e.dropped, `${todayLang}:${key}`] }));
 
   return (
-    <Page title="Languages" kicker={when.date(Date.now())} onRefresh={load} aside={<Button kind="primary" small onClick={() => setAdding(true)}>Add a word</Button>}>
+    <Page title="Languages" kicker={when.date(Date.now())} onRefresh={load} aside={<Button kind="primary" small onClick={() => setAdding("")}>Add a word</Button>}>
       <style>{CSS}</style>
-      <Tabs label="Sections" tabs={[{ key: "today", label: "Today", count: due.length }, { key: "words", label: "Words", count: words?.length ?? 0 }]} current={tab} onChange={(k) => setTab(k as "today" | "words")} />
+      <Tabs label="Sections" tabs={[{ key: "today", label: "Today", count: planIds.length }, { key: "words", label: "Words", count: words?.length ?? 0 }]} current={tab} onChange={(k) => setTab(k as "today" | "words")} />
       {loadError ? (
         <Problem error={loadError} onRetry={() => void load()}>Your words couldn't be read.</Problem>
       ) : words === null || cards === null ? (
@@ -975,55 +1414,105 @@ export default function Languages() {
             <Empty>No words yet. Add one you met in your reading, or start with twenty-one words from the Yoga Sutras 1.1–1.4 and twenty everyday Spanish words.</Empty>
             <div className="pa-actions">
               <Button kind="primary" busy={seeding} onClick={() => void seed()}>{seeding ? "Adding…" : "Add the starter words"}</Button>
-              <Button onClick={() => setAdding(true)}>Add a word</Button>
+              <Button onClick={() => setAdding("")}>Add a word</Button>
             </div>
           </>
         ) : (
           <>
-            <Card title={due.length ? `${plural(due.length, "card")} to review today` : "Nothing more today"}>
-              <p className="lang-summary">{due.length ? languages.filter((l) => l.due).map((l) => `${langName(l.lang)} ${l.due}`).join(" · ") : "Come back tomorrow, or add a word."}</p>
-              {due.length > 0 && <div className="pa-actions"><Button kind="primary" onClick={() => startReview(due.map((c) => c.id))}>Review</Button></div>}
-            </Card>
-            <List label="By language" rows={languages.filter((l) => l.words).map((l) => ({
-              key: l.lang, glyph: langGlyph(l.lang), title: langName(l.lang),
-              meta: `${plural(l.words, "word")}${l.fresh ? ` · ${l.fresh} new today` : ""}`,
-              aside: l.due ? `${l.due} due` : "done",
-              onPress: () => (l.due ? startReview(due.filter((c) => c.language === l.lang).map((c) => c.id)) : (setLangFilter(l.lang), setTab("words"))),
-            }))} />
+            {languages.length > 1 && <Tabs label="Language" tabs={languages.map((l) => ({ key: l, label: langName(l), count: counts.get(l) }))} current={todayLang} onChange={setTodayLang} />}
+            <div className="lang-gap">
+              <Card title={`${langName(todayLang)} today`}>
+                <List label="Today's plan" hideLabel rows={shownLines.map((l) => planRow(l,
+                  l.word ? () => editPlan((e) => ({ ...e, skip: [...e.skip, l.word!] })) : undefined,
+                  l.key === "new" ? undefined : () => drop(l.key)))} />
+                {plan.fresh.length === 0 && plan.next.length > 0 && plan.newWords > plan.startedToday && (
+                  <div className="pa-actions">{plan.next.map((x) => <Button key={x.lemma} small onClick={() => setAdding(x.lemma)}>Add {x.lemma}</Button>)}</div>
+                )}
+                <div className="pa-actions lang-gap">
+                  <Button kind="primary" disabled={!planIds.length} onClick={() => startReview(planIds)}>{planIds.length ? `Start · ${plural(planIds.length, "card")}` : "Nothing to study now"}</Button>
+                  <span className="lang-step" role="group" aria-label="New words a day">
+                    <Button small kind="quiet" aria-label="Fewer new words a day" disabled={newWords <= 0} onClick={() => setNewWords(Math.max(0, newWords - 1))}>−</Button>
+                    {plural(newWords, "new word")} a day
+                    <Button small kind="quiet" aria-label="More new words a day" disabled={newWords >= 30} onClick={() => setNewWords(Math.min(30, newWords + 1))}>+</Button>
+                  </span>
+                </div>
+                <div className="pa-actions">
+                  <Button small kind="quiet" onClick={() => setEditingList(true)}>{listRec ? "Edit your word list" : list.length ? "Edit the word list" : "Make a word list"}</Button>
+                  {(todayEdits.skip.length > 0 || dropped.size > 0) && <Button small kind="quiet" onClick={() => setEdits({ day, skip: [], dropped: todayEdits.dropped.filter((k) => !k.startsWith(`${todayLang}:`)) })}>Undo today's changes</Button>}
+                </div>
+              </Card>
+            </div>
+            {week && (
+              <section aria-label="This week">
+                <Card title="This week">
+                  <p className="lang-week">{plural(week.known, "word")} known · {plural(week.minutes, "minute")}{week.of ? ` · ${(Math.round((week.covered / week.of) * 1000) / 10).toLocaleString("en-US")}% of the top ${week.of.toLocaleString("en-US")} ${langName(todayLang)} words begun` : ""}</p>
+                  <p className="lang-muted">{weeks.slice(1).filter((x) => x.minutes || x.known).map((x) => `${when.short(x.from)}: ${x.known} known, ${x.minutes} min`).join(" · ") || "Counted from your reviews: known is past three weeks' stability."}</p>
+                </Card>
+              </section>
+            )}
+            {slips.length > 0 && (
+              <List label="Slipping" rows={slips.slice(0, 8).map(({ w, s }) => ({
+                key: w.rec.id, glyph: langGlyph(w.data.language), title: <span lang={htmlLang(w.data.language)}>{langKey(w.data.language) === "sanskrit" ? sanskritPair(w.data.word, w.data.translit).deva : w.data.word}</span>,
+                meta: s!.slipping.join(", "), aside: BAND_LABEL[s!.band], onPress: () => setOpenWordId(w.rec.id),
+              }))} />
+            )}
             <Days times={reviewTimes} label="Reviews, the last four weeks" />
           </>
         )
       ) : (
         <>
-          <Tabs label="Language" tabs={[{ key: "all", label: "All", count: words.length }, ...languages.filter((l) => l.words).map((l) => ({ key: l.lang, label: langName(l.lang), count: l.words }))]} current={langFilter} onChange={setLangFilter} />
+          <Tabs label="Language" tabs={[{ key: "all", label: "All", count: words.length }, ...languages.map((l) => ({ key: l, label: langName(l), count: counts.get(l) }))]} current={langFilter} onChange={setLangFilter} />
           <div className="lang-gap"><Search label="Search words" placeholder="A word, IAST or meaning" value={query} onChange={setQuery} onSearch={setQuery} live={150} /></div>
+          <Tabs label="Sort" tabs={[{ key: "az", label: "A–Z" }, { key: "weakest", label: "Weakest first" }]} current={sortBy} onChange={(k) => setSortBy(k as "az" | "weakest")} />
           {listed.length === 0 ? <Empty>{q ? `Nothing matches “${query.trim()}”.` : "No words here yet."}</Empty> : (
-            <List label={`${langFilter === "all" ? "Words" : langName(langFilter)} · ${listed.length}`} rows={listed.map((w) => {
+            <List label={`${langFilter === "all" ? "Words" : langName(langFilter)} · ${listed.length}`} rows={listed.map(({ w, s }) => {
               const n = (cardsByWord.get(w.rec.path.normalize("NFC")) ?? []).filter((c) => dueIds.has(c.rec.id)).length;
               const sk = w.data.language === "sanskrit" ? sanskritPair(w.data.word, w.data.translit) : null;
               return {
                 key: w.rec.id, glyph: langGlyph(w.data.language),
                 title: sk ? <><span lang="sa-Deva">{sk.deva}</span> · {sk.iast}</> : <span lang={htmlLang(w.data.language)}>{w.data.word}</span>,
-                meta: [w.data.gloss, w.data.from ? fromLabel(w.data.from) : "", w.data.picture ? "picture" : "", w.data.sound ? "sound" : ""].filter(Boolean).join(" · "),
-                aside: n ? `${n} due` : undefined,
+                meta: [w.data.gloss, s.slipping.length ? `slipping: ${s.slipping.join(", ")}` : "", n ? `${n} due` : ""].filter(Boolean).join(" · "),
+                aside: <span className={`lang-band lang-band-${s.band}`}>{BAND_LABEL[s.band]}{s.recall !== null && s.band !== "known" ? ` ${percent(s.recall)}` : ""}</span>,
                 onPress: () => setOpenWordId(w.rec.id),
               };
             })} />
           )}
         </>
       )}
-      <AddWord open={adding} onClose={() => setAdding(false)} initial={langFilter === "spanish" ? "spanish" : "sanskrit"} pickPicture={pickPicture}
+      <AddWord open={adding !== null} word={adding ?? ""} onClose={() => setAdding(null)} initial={(adding !== null && tab === "today" ? todayLang : langFilter) === "spanish" ? "spanish" : "sanskrit"} pickPicture={pickPicture}
         exists={(w) => wordByPath.get(wordPathFor(w)) ?? wordByKey.get(wordKey(w)) ?? null}
-        onAdded={async (id) => { setAdding(false); await load(); setOpenWordId(id); }}
+        onAdded={async (id) => { setAdding(null); await load(); setOpenWordId(id); }}
         onLocal={(at, url) => setLocal((l) => ({ ...l, [at]: url }))} />
+      <WordList open={editingList} onClose={() => setEditingList(false)} language={langName(todayLang)} initial={list.join("\n")}
+        onSave={async (text) => { await saveList(text); setEditingList(false); toast("Your word list is saved."); }} />
     </Page>
+  );
+}
+
+/** His frequency list for a language, one word a line, commonest first: new words come from it in this order. */
+function WordList({ open, onClose, language, initial, onSave }: { open: boolean; onClose: () => void; language: string; initial: string; onSave: (text: string) => Promise<void> }) {
+  const [text, setText] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (open) setText(initial); }, [open, initial]);
+  return (
+    <Drawer open={open} onClose={onClose} title={`${language} word list`}>
+      <p className="lang-muted">One word a line, commonest first. New words come in this order, skipping those you have. The list that ships is the thousand commonest Spanish words in film and TV subtitles (FrequencyWords and spanish_data, CC BY-SA 4.0).</p>
+      <div className="lang-gap"><Write label="Words, commonest first" labelled value={text} onChange={setText} /></div>
+      <div className="pa-actions">
+        <Button kind="primary" busy={saving} onClick={async () => {
+          setSaving(true);
+          try { await onSave(text); } catch (e) { toast(`The list wasn't saved: ${errText(e)}`, { error: true }); } finally { setSaving(false); }
+        }}>{saving ? "Saving…" : "Save the list"}</Button>
+        <Button kind="quiet" onClick={onClose}>Cancel</Button>
+      </div>
+    </Drawer>
   );
 }
 
 /** The drawer to add a word: the word (IAST or Devanagari for Sanskrit, shown both ways as typed), its meaning, a
  *  picture, its sound, grammar, his memory, and where he met it. Its cards are made once it is saved. */
-function AddWord({ open, onClose, initial, pickPicture, exists, onAdded, onLocal }: {
-  open: boolean; onClose: () => void; initial: "sanskrit" | "spanish"; pickPicture: () => Promise<Media | null>;
+function AddWord({ open, word: given, onClose, initial, pickPicture, exists, onAdded, onLocal }: {
+  open: boolean; word: string; onClose: () => void; initial: "sanskrit" | "spanish"; pickPicture: () => Promise<Media | null>;
   exists: (w: WordData) => WordRec | null; onAdded: (id: string) => Promise<void>; onLocal: (at: string, url: string) => void;
 }) {
   const [lang, setLang] = useState<"sanskrit" | "spanish">(initial);
@@ -1036,7 +1525,7 @@ function AddWord({ open, onClose, initial, pickPicture, exists, onAdded, onLocal
   const [picture, setPicture] = useState<Media | null>(null);
   const [sound, setSound] = useState<Media | null>(null);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (open) setLang(initial); }, [open, initial]);
+  useEffect(() => { if (open) { setLang(initial); if (given) setWord(given); } }, [open, initial, given]);
   const clear = () => {
     for (const m of [picture, sound]) if (m) URL.revokeObjectURL(m.url);
     setWord(""); setTranslit(""); setGloss(""); setGrammar(""); setMemory(""); setFrom(""); setPicture(null); setSound(null);
@@ -1101,7 +1590,7 @@ function AddWord({ open, onClose, initial, pickPicture, exists, onAdded, onLocal
         )}
         <Field label="Meaning" placeholder="A few words" value={gloss} onChange={setGloss} />
         <div className="pa-actions">
-          <Button small onClick={() => void pickPicture().then((m) => { if (m) { if (picture) URL.revokeObjectURL(picture.url); setPicture(m); } }).catch((e) => toast(String(e), { error: true }))}>{picture ? "Change picture" : "Add a picture"}</Button>
+          <Button small onClick={() => void pickPicture().then((m) => { if (m) { if (picture) URL.revokeObjectURL(picture.url); setPicture(m); } }).catch((e) => toast(errText(e), { error: true }))}>{picture ? "Change picture" : "Add a picture"}</Button>
           <VoiceRecord small max_s={20} label="Record how it sounds" onRecorded={(r) => { if (sound) URL.revokeObjectURL(sound.url); setSound({ name: "sound", type: r.type, bytes: r.bytes, url: URL.createObjectURL(new Blob([r.bytes], { type: r.type })) }); }}>{sound ? "Record again" : "Record its sound"}</VoiceRecord>
         </div>
         {picture && <div className="lang-media lang-gap"><img className="lang-pic" width={480} height={300} src={picture.url} alt="" /></div>}
