@@ -156,11 +156,12 @@ export function formatInterval(days: number): string {
 
 export const RATING_LABEL: Record<Rating, string> = { again: "Again", hard: "Hard", good: "Good", easy: "Easy" };
 
-/** The line a review adds to the card's body. `stamp`: when.stamp's "YYYY-MM-DD HH-MM", local time. */
-export function formatReviewLine(res: Sm2Result, stamp: string): string {
+/** The line a review adds to the card's body. `stamp`: when.stamp's "YYYY-MM-DD HH-MM", local time. `peeked`: the word
+ *  was shown before the answer, on a card that tests it. */
+export function formatReviewLine(res: Sm2Result, stamp: string, peeked = false): string {
   const from = res.previousInterval > 0 ? `${res.previousInterval}d` : res.previousState;
   const to = res.card.interval > 0 ? `${res.card.interval}d` : res.card.state;
-  return `- ${stamp} · ${RATING_LABEL[res.rating]} · ${from} → ${to} · ease ${res.card.ease.toFixed(2)} · due ${res.card.due}`;
+  return `- ${stamp} · ${RATING_LABEL[res.rating]} · ${from} → ${to} · ease ${res.card.ease.toFixed(2)} · due ${res.card.due}${peeked ? " · peeked" : ""}`;
 }
 
 /** A card's body with one more review line at its end. */
@@ -363,24 +364,32 @@ export interface Face {
   big?: string;
   bigLang?: string;
   small?: string;
-  /** Words in place of a picture not yet attached. */
-  cue?: string;
+  /** The meaning, to spell from when there is no picture. */
+  meaning?: string;
   picture: boolean;
   audio: boolean;
   /** An answer to type and check (the script, the spelling). */
   typed?: { expected: string; placeholder: string; lang?: string };
+  /** The front shows the word as written (Devanagari and IAST for Sanskrit). */
+  word: boolean;
+  /** The front hides the word, which is the test: one tap shows it (Peek), and the review says so. */
+  peek: boolean;
 }
 
-/** What the front of a card shows. The meaning in English stays off the front of picture → word while the word has a
- *  picture or a picture idea; with neither, the meaning is all there is to answer from. */
+/** What the front of a card shows. Never only a picture idea (T-532): picture → word with no picture yet shows the
+ *  word itself, to say aloud and picture; the spelling with no picture asks from the meaning. The meaning in English
+ *  stays off the front of picture → word. Where the word is the test, it is one peek away. */
 export function cardFace(ask: Ask, w: WordData): Face {
   const sk = langKey(w.language) === "sanskrit" ? sanskritPair(w.word, w.translit) : null;
   const label = askLabel(ask, w.language);
-  if (ask === "picture-to-word") return { label, prompt: "Say the word", picture: !!w.picture, audio: false, cue: w.picture ? undefined : w.cue ?? w.gloss };
-  if (ask === "word-to-meaning") return { label, prompt: "What does it mean? Picture it", picture: false, audio: false, big: sk ? sk.deva : w.word, bigLang: htmlLang(w.language), small: sk ? sk.iast : w.translit ?? undefined };
-  if (ask === "sound") return { label, prompt: "Listen: which word?", picture: false, audio: true };
-  if (sk) return { label, prompt: "Write it in Devanagari", picture: !!w.picture, audio: false, big: sk.iast, typed: { expected: sk.deva, placeholder: "देवनागरी", lang: "sa-Deva" } };
-  return { label, prompt: "Spell it, with its article and accents", picture: !!w.picture, audio: false, cue: w.picture ? undefined : w.cue ?? w.gloss, small: spellingHint(w.word), typed: { expected: w.word, placeholder: "Spelling", lang: htmlLang(w.language) } };
+  const shown = { big: sk ? sk.deva : w.word, bigLang: sk ? "sa-Deva" : htmlLang(w.language), small: sk ? sk.iast : w.translit ?? undefined };
+  if (ask === "picture-to-word") return w.picture
+    ? { label, prompt: "Say the word", picture: true, audio: false, word: false, peek: true }
+    : { label, prompt: "No picture yet: say it aloud, and picture what it means", picture: false, audio: false, ...shown, word: true, peek: false };
+  if (ask === "word-to-meaning") return { label, prompt: "What does it mean? Picture it", picture: false, audio: false, ...shown, word: true, peek: false };
+  if (ask === "sound") return { label, prompt: "Listen: which word?", picture: false, audio: true, word: false, peek: true };
+  if (sk) return { label, prompt: "Write it in Devanagari", picture: !!w.picture, audio: false, big: sk.iast, typed: { expected: sk.deva, placeholder: "देवनागरी", lang: "sa-Deva" }, word: false, peek: true };
+  return { label, prompt: "Spell it, with its article and accents", picture: !!w.picture, audio: false, meaning: w.picture ? undefined : w.gloss || undefined, small: spellingHint(w.word), typed: { expected: w.word, placeholder: "Spelling", lang: htmlLang(w.language) }, word: false, peek: true };
 }
 
 /** The shape of a word to spell: first and last letters, the rest as blanks. */
@@ -574,6 +583,8 @@ export default function Languages() {
   const [queue, setQueue] = useState<string[] | null>(null);
   const [reviewed, setReviewed] = useState(0);
   const [revealed, setRevealed] = useState(false);
+  // the word shown before the answer, on a card that tests it
+  const [peeked, setPeeked] = useState(false);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [cardOpen, setCardOpen] = useState<string | null>(null);
@@ -637,7 +648,7 @@ export default function Languages() {
   useEffect(() => {
     void ready().then(load);
     return onOpen((o) => {
-      if (o.note.path.startsWith(CARDS)) { setOpenWordId(null); setQueue([o.note.id]); setRevealed(false); setTyped(""); }
+      if (o.note.path.startsWith(CARDS)) { setOpenWordId(null); setQueue([o.note.id]); setRevealed(false); setPeeked(false); setTyped(""); }
       else { setQueue(null); setOpenWordId(o.note.id); }
     });
   }, [load, setOpenWordId]);
@@ -669,7 +680,7 @@ export default function Languages() {
   // once cards and words are read, a card in the queue that isn't there, or whose word isn't, is passed over
   useEffect(() => { if (queue?.length && cards && words && (!current || !currentWord)) setQueue((q) => (q ?? []).slice(1)); }, [queue, cards, words, current, currentWord]);
 
-  const endReview = useCallback(() => { setQueue(null); setRevealed(false); setTyped(""); }, []);
+  const endReview = useCallback(() => { setQueue(null); setRevealed(false); setPeeked(false); setTyped(""); }, []);
   const closeWord = useCallback(() => setOpenWordId(null), [setOpenWordId]);
   useEffect(() => (queue !== null ? onBack(endReview) : openWordId ? onBack(closeWord) : undefined), [queue, openWordId, endReview, closeWord]);
   useEffect(() => { window.scrollTo(0, 0); }, [queue === null, openWordId, current?.rec.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -679,7 +690,7 @@ export default function Languages() {
     setOpenWordId(null);
     setReviewed(0);
     setQueue(ids);
-    setRevealed(false);
+    setRevealed(false); setPeeked(false);
     setTyped("");
   };
 
@@ -695,7 +706,7 @@ export default function Languages() {
       const answer = async (rec: AppletRecord) => {
         const res = scheduleCard(sm2FromFields(rec.fields ?? {}, today()), rating, today(), at);
         const fields = { state: res.card.state, due: res.card.due, interval: res.card.interval, ease: res.card.ease, reps: res.card.reps, lapses: res.card.lapses, last_reviewed: at };
-        const body = appendReviewLine(rec.body ?? "", formatReviewLine(res, stamp));
+        const body = appendReviewLine(rec.body ?? "", formatReviewLine(res, stamp, peeked));
         const saved = await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", body, fields });
         return { res, rec: { ...rec, updatedAt: saved.updatedAt, body, fields: { ...rec.fields, ...fields } } };
       };
@@ -712,7 +723,7 @@ export default function Languages() {
           const sm2 = sm2FromFields(fresh.fields ?? {}, today());
           setCards((cs) => (cs ?? []).map((c) => (c.rec.id === fresh.id ? { ...c, rec: fresh, sm2, days: reviewDays(fresh.body) } : c)));
           setQueue((q) => (q ?? []).slice(1));
-          setRevealed(false);
+          setRevealed(false); setPeeked(false);
           setTyped("");
           toast("This card was just answered on another device. On to the next.");
           return;
@@ -725,7 +736,7 @@ export default function Languages() {
       setReviewed((n) => n + 1);
       // again today (Again, or Hard on a new card): a few cards on, as Anki's learning steps
       setQueue((q) => { const rest = (q ?? []).slice(1); return res.card.interval === 0 ? [...rest.slice(0, 3), next.rec.id, ...rest.slice(3)] : rest; });
-      setRevealed(false);
+      setRevealed(false); setPeeked(false);
       setTyped("");
     } catch (e) {
       toast(`The review wasn't saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
@@ -733,7 +744,7 @@ export default function Languages() {
       answering.current = false;
       setBusy(false);
     }
-  }, [current]);
+  }, [current, peeked]);
 
   // Space or Enter shows the answer; 1–4 rate it
   useEffect(() => {
@@ -828,7 +839,8 @@ export default function Languages() {
       );
     }
     const w = currentWord.data;
-    const face = cardFace(current.ask, w);
+    // a picture that can't be read is no picture: the card shows the word, never the idea in its place
+    const face = cardFace(current.ask, pic.missing ? { ...w, picture: null } : w);
     const ivl = previewIntervals(current.sm2, day);
     const ok = revealed && face.typed && typed.trim() ? answersMatch(typed, face.typed.expected) : null;
     return (
@@ -837,12 +849,12 @@ export default function Languages() {
         <style>{CSS}</style>
         <Card>
           <p className="lang-prompt">{face.prompt}</p>
-          {face.picture && (pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div>
-            : pic.missing ? <p className="lang-cue">{w.cue || w.gloss || "This Parachute can't show the picture yet."}</p> : <Loading />)}
+          {face.picture && (pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div> : <Loading />)}
           {face.audio && (sound.url ? <div className="lang-media"><audio className="lang-audio" controls autoPlay src={sound.url} /></div> : (sound.missing ? <p className="lang-muted">This Parachute can't play the sound yet.</p> : <Loading />))}
+          {face.meaning && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{face.meaning}</p></div>}
           {face.big && <p className={face.bigLang === "sa-Deva" ? "lang-deva" : "lang-big"} lang={face.bigLang}>{face.big}</p>}
           {face.small && <p className="lang-translit">{face.small}</p>}
-          {face.cue && <p className="lang-cue">{face.cue}</p>}
+          {face.peek && (peeked ? <Specimen w={w} /> : !revealed && <div className="pa-actions"><Button kind="quiet" small onClick={() => setPeeked(true)}>Peek at the word</Button></div>)}
           {!revealed && face.typed && (
             <div className="lang-gap">
               <Field label="Type it (optional)" placeholder={face.typed.placeholder} value={typed} onChange={setTyped} action="Check" onAction={() => setRevealed(true)} clearOnAction={false} />
@@ -854,10 +866,11 @@ export default function Languages() {
             <>
               <hr className="lang-divider" />
               {ok !== null && <p className="lang-match">{ok ? "Right." : `You wrote “${typed.trim()}”.`}</p>}
-              {current.ask !== "word-to-meaning" && <Specimen w={w} />}
+              {peeked && <p className="lang-match">You peeked at the word.</p>}
+              {!face.word && !peeked && <Specimen w={w} />}
               {!face.picture && pic.url && <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt="" /></div>}
               {!face.audio && sound.url && <div className="lang-media"><audio className="lang-audio" controls src={sound.url} /></div>}
-              {w.gloss && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{w.gloss}</p></div>}
+              {w.gloss && !face.meaning && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{w.gloss}</p></div>}
               {w.grammar && <div className="lang-block"><p className="lang-kicker">Grammar</p><p className="lang-text">{w.grammar}</p></div>}
               {w.memory && <div className="lang-block"><p className="lang-kicker">My memory</p><p className="lang-memory">{w.memory}</p></div>}
               {w.from && <div className="lang-block"><p className="lang-kicker">Where I met it</p><From w={w} path={currentWord.rec.path} /></div>}
@@ -888,7 +901,7 @@ export default function Languages() {
         <p className="lang-translit lang-specimen">{sk ? sanskritPair(w.word, w.translit).iast : w.translit}</p>
         {pic.url ? <div className="lang-media"><img className="lang-pic" width={480} height={300} src={pic.url} alt={w.cue ?? ""} /></div>
           : w.picture ? (pic.missing ? <p className="lang-muted">This Parachute can't show the picture yet.</p> : <Loading />)
-          : w.cue ? <p className="lang-cue">Picture idea: {w.cue}</p> : <p className="lang-muted">No picture yet: one of your own works best.</p>}
+          : w.cue ? <p className="lang-cue">Picture idea: {w.cue}</p> : <p className="lang-muted">No picture yet.</p>}
         {sound.url && <div className="lang-media"><audio className="lang-audio" controls src={sound.url} /></div>}
         <div className="pa-actions">
           <Button small onClick={() => void pickPicture().then(async (m) => {

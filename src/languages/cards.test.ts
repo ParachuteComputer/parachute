@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { L } from "./applet";
 
-const { appendReviewLine, cardFace, cardPathFor, dueToday, fromPath, missingCards, newSm2Card, reviewDays, starterWords, STARTER, wordFields, wordFromRecord, wordKey, wordPathFor, withPicture } = L;
+const { appendReviewLine, cardFace, cardPathFor, dueToday, formatReviewLine, fromPath, missingCards, newSm2Card, reviewDays, starterWords, STARTER, wordFields, wordFromRecord, wordKey, wordPathFor, withPicture } = L;
 type WordData = Parameters<typeof wordFields>[0];
 type Scheduled = Parameters<typeof dueToday>[0][number];
 const TODAY = "2026-11-23";
@@ -58,15 +58,49 @@ describe("the cards a word gets", () => {
   });
 
   it("keeps the meaning off the front of picture → word, and asks for Devanagari from IAST", () => {
-    expect(cardFace("picture-to-word", { ...AGUA })).toMatchObject({ picture: true, cue: undefined });
-    const p2w = cardFace("picture-to-word", CITTA);
-    expect(p2w.cue).toBe("A still lake");
-    expect(JSON.stringify(p2w)).not.toContain("the mind");
-    expect(cardFace("word-to-meaning", CITTA)).toMatchObject({ big: "चित्त", bigLang: "sa-Deva", small: "citta" });
-    expect(cardFace("script", CITTA)).toMatchObject({ label: "Devanagari", big: "citta", typed: { expected: "चित्त" } });
-    expect(cardFace("script", { ...AGUA, word: "el corazón" })).toMatchObject({ label: "Spelling", small: "el  c _ _ _ _ _ n", typed: { expected: "el corazón" } });
-    expect(cardFace("sound", AGUA)).toMatchObject({ audio: true, picture: false });
+    expect(cardFace("picture-to-word", { ...AGUA })).toMatchObject({ picture: true, word: false, peek: true });
+    expect(JSON.stringify(cardFace("picture-to-word", AGUA))).not.toContain("water");
+    expect(cardFace("word-to-meaning", CITTA)).toMatchObject({ big: "चित्त", bigLang: "sa-Deva", small: "citta", word: true, peek: false });
+    expect(cardFace("script", CITTA)).toMatchObject({ label: "Devanagari", big: "citta", typed: { expected: "चित्त" }, peek: true });
+    expect(cardFace("script", { ...AGUA, word: "el corazón" })).toMatchObject({ label: "Spelling", small: "el  c _ _ _ _ _ n", typed: { expected: "el corazón" }, peek: true });
+    expect(cardFace("sound", AGUA)).toMatchObject({ audio: true, picture: false, peek: true });
     expect(cardFace("sound", AGUA)).not.toHaveProperty("big");
+  });
+
+  it("never shows only a picture idea: with no picture, picture → word shows the word itself (T-532)", () => {
+    // his deck: a picture idea on every word, no picture yet
+    const p2w = cardFace("picture-to-word", CITTA);
+    expect(JSON.stringify(p2w)).not.toContain("A still lake");
+    expect(p2w).toMatchObject({ picture: false, big: "चित्त", bigLang: "sa-Deva", small: "citta", word: true, peek: false });
+    expect(JSON.stringify(p2w)).not.toContain("the mind");
+    const agua = cardFace("picture-to-word", { ...AGUA, picture: null, cue: "Cold water poured into a glass" });
+    expect(agua).toMatchObject({ big: "el agua", bigLang: "es", small: "el A-gwa", word: true });
+    expect(JSON.stringify(agua)).not.toContain("Cold water");
+    // the spelling with no picture: the meaning to spell from, never the idea, and never the word itself
+    const spell = cardFace("script", { ...AGUA, picture: null, cue: "Cold water poured into a glass" });
+    expect(spell).toMatchObject({ meaning: "water", picture: false, word: false, peek: true });
+    expect(JSON.stringify(spell)).not.toContain("Cold water");
+    expect(spell.big).toBeUndefined();
+    // no card face carries a picture idea, whatever the word has
+    for (const ask of ["picture-to-word", "word-to-meaning", "script", "sound"] as const)
+      for (const w of [CITTA, AGUA, { ...AGUA, picture: null, cue: "Cold water poured into a glass" }]) expect(JSON.stringify(cardFace(ask, w))).not.toMatch(/A still lake|Cold water/);
+  });
+
+  it("the word is on the front, or one peek away, on every card", () => {
+    for (const ask of ["picture-to-word", "word-to-meaning", "script", "sound"] as const)
+      for (const w of [CITTA, AGUA, { ...AGUA, picture: null }]) {
+        const face = cardFace(ask, w);
+        expect(face.word || face.peek).toBe(true);
+        // a peek only where the front doesn't show the word already
+        expect(face.word && face.peek).toBe(false);
+      }
+  });
+
+  it("writes a peek on the review's line, and reads the day back as before", () => {
+    const res = { card: { state: "review", due: "2026-11-29", interval: 6, ease: 2.5, reps: 2, lapses: 0 }, previousInterval: 3, previousEase: 2.5, previousState: "review", rating: "good" } as const;
+    expect(formatReviewLine(res, "2026-11-23 08-10")).toBe("- 2026-11-23 08-10 · Good · 3d → 6d · ease 2.50 · due 2026-11-29");
+    expect(formatReviewLine(res, "2026-11-23 08-10", true)).toBe("- 2026-11-23 08-10 · Good · 3d → 6d · ease 2.50 · due 2026-11-29 · peeked");
+    expect(reviewDays(formatReviewLine(res, "2026-11-23 08-10", true))).toEqual(["2026-11-23"]);
   });
 
   it("puts the picture first in the word's body, replacing the one before, and keeps the rest", () => {
