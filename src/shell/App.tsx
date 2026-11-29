@@ -204,7 +204,10 @@ function ShellRoutes() {
   const decided = useStart();
   const hosted = useHosted();
   useSettings();
-  const shell = /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
+  // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
+  // forever): the first screen, to sign in. The sign-in ends where a first one does; it doesn't come back to the link
+  const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
+  const shell = signedOut || /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
   if (!decided) return null;
   // Parachute Simplified's home is Parachute's own Vault, which opens on the vault's notes
@@ -219,7 +222,7 @@ function ShellRoutes() {
   const own = keptId(location) !== null;
   return (
     <div className={bar ? "with-bar" : undefined}>
-      {shell && <Routes>
+      {signedOut ? <FirstRun /> : shell && <Routes>
         <Route path="/" element={<FirstRun />} />
         <Route path="/add" element={<AddParachute />} />
         <Route path="/accept" element={<AcceptInvite />} />
