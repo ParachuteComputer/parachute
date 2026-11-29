@@ -901,7 +901,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
       {canWrite && r.types.some((t) => t !== "template") && !r.types.includes("template") && <div className="acts"><Button small onClick={() => void makeTemplate(v, r).then((x) => x && open(x.id))}>Make this a template</Button></div>}
       {canWrite && <>
         <p className="sect">Sharing</p>
-        <p className="note-meta">{!published ? "Only you, and what you let in, can read it." : v.view === null ? "Marked published, but this Parachute doesn't show published records to others yet: there is no link." : "Published: anyone with its link can read it."}</p>
+        <p className="note-meta">{!published ? "Only you, and what you let in, can read it." : v.view === null ? "Marked published. This Parachute has no link for published records yet." : "Published: anyone with its link can read it."}</p>
         {published && link && <p className="addr">{link}</p>}
         {published && link && (v.reach === "this-device"
           ? <p className="note-meta">Only this computer can open it: your Parachute is on this computer's own address. To send it on, your Parachute needs an address others can reach (its setup's Expose step).</p>

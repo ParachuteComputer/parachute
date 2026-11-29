@@ -205,7 +205,7 @@ function ShellRoutes() {
   const hosted = useHosted();
   useSettings();
   // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
-  // forever): the first screen, to sign in. The sign-in ends where a first one does; it doesn't come back to the link
+  // forever): the first screen, to sign in. The sign-in ends where a first one does; it usually doesn't come back to the link
   const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
   const shell = signedOut || /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);

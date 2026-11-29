@@ -11,11 +11,13 @@ import { app, Button, List, Loading, Page, Problem, vaults } from "parachute";
 type Held = { key: string; name: string; mine: boolean; home: boolean; connector?: string };
 type Hub = { host: string; address: string | null; vaults: string[] };
 
-/** What to ask the AI, to copy: the start of a sentence the person finishes with what they want. The hub hands an AI
- *  the applet recipe itself (core's `pages-and-applets` skill and its `docs` tool, docs/WRITE-AN-APPLET.md), so there is
- *  no guide's address to paste (11-29 walks: a GitHub link read as noise). The app can't tell from here whether a hub
- *  carries the recipe (an older one, 0.8, doesn't; only the AI's tools list says), so no fallback line either. */
+/** What to ask the AI, to copy: the start of a sentence the person finishes with what they want. A hub on core's
+ *  `next` hands an AI the applet recipe itself (the `pages-and-applets` skill and the `docs` tool), so the ask carries no
+ *  address (11-29 walks: a GitHub link in the ask read as noise). No released core has the recipe yet (0.8, and
+ *  0.9.0-pre.2), and the app can't tell from here whether a hub does (only the AI's tools list says). So the guide's
+ *  address stays, as one quiet line under the ask, for the AI that doesn't know how. */
 const ASK = "Make me an applet in my Parachute app that ";
+const GUIDE = "https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md";
 
 const CSS = `
 .cnx .addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
@@ -26,6 +28,7 @@ const CSS = `
 .cnx .one > p { margin: 0 0 var(--gap); }
 .cnx .ask { white-space: pre-line; }
 .cnx .small { font: var(--fs-small) var(--sans); color: var(--muted); }
+.cnx .guide { margin-top: var(--gap); }
 `;
 
 export default function Connect() {
@@ -100,6 +103,7 @@ export default function Connect() {
       <p className="addr ask">{ASK}</p>
       {canCopy && <Button small aria-label={askCopied === "yes" ? "Copied what to ask" : "Copy what to ask"} onClick={() => void copyAsk()}>{askCopied === "yes" ? "Copied" : "Copy"}</Button>}
       {(askCopied === "failed" || !canCopy) && <p className="small">Press and hold the line to select it.</p>}
+      <p className="small guide">If your AI doesn't know how, give it this too: <span className="addr">{GUIDE}</span></p>
     </section>
   );
 

@@ -104,13 +104,14 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
     // claude.ai's menu as it is (11-29: Plugins, a name, Continue, then Add)
     await expect(connect.getByRole("region", { name: "Claude" })).toContainText("Plugins → Add → Add custom connector");
-    // then what to ask it: a plain sentence to finish. The hub hands the AI the applet recipe itself (core's docs tool and
-    // pages-and-applets skill), so no guide's address goes with it (11-29 walks: the link read as noise)
+    // then what to ask it: a plain sentence to finish, with no address in it (11-29 walks: the link in the ask read as
+    // noise). The guide's address stays as a quiet line under it: no released core hands an AI the recipe yet
     await expect(connect.getByRole("heading", { name: "Then ask it for an applet" })).toBeVisible();
     await connect.getByRole("button", { name: "Copy what to ask" }).click();
     await expect(connect.getByRole("button", { name: "Copied what to ask" })).toBeVisible();
     const ask = await page.evaluate(() => navigator.clipboard.readText());
     expect(ask).toBe("Make me an applet in my Parachute app that ");
+    await expect(connect.getByRole("region", { name: "Then ask it for an applet" })).toContainText("If your AI doesn't know how, give it this too: https://github.com/ParachuteComputer/parachute/blob/main/docs/WRITE-AN-APPLET.md");
 
     // Capture: Parachute's own (docs/design/PARACHUTE-SOURCE.md), no card, nothing written to add it; a line lands in
     // Inbox/ (applets run on a new device once its self-test has passed, as auth.setup waits for it)
