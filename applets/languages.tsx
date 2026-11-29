@@ -588,6 +588,8 @@ export interface Plan {
   startedToday: number;
   names: Record<string, string>;
   today: string;
+  /** Whether there is a list to take new words from (none ships for Sanskrit). */
+  listed: boolean;
 }
 
 /** Today's plan for one language. `list`: his frequency list, commonest first; `skip`: words he swapped out today. */
@@ -628,7 +630,7 @@ export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[]
   }
   const have = new Set(here.map((w) => lemmaOf(w.word, lang)));
   const next = list.map((l, i) => ({ lemma: l, rank: i + 1 })).filter((x) => !have.has(lemmaOf(x.lemma, lang))).slice(0, 3);
-  return { language: lang, newWords, reviews, fresh, siblings, next, unstarted: unstarted.length, startedToday, names, today };
+  return { language: lang, newWords, reviews, fresh, siblings, next, unstarted: unstarted.length, startedToday, names, today, listed: list.length > 0 };
 }
 
 export type PlanLine = { key: string; title: string; reason: string; ids: string[]; coming?: boolean; word?: string };
@@ -641,12 +643,12 @@ export function planLines(plan: Plan): PlanLine[] {
   const n = plan.reviews.length;
   out.push(n
     ? { key: "reviews", title: plural(n, "review"), ids: plan.reviews.map((c) => c.id),
-        reason: `Due now, the most at risk first: ${plan.reviews.slice(0, 3).map((c) => { const r = recallChance(c.sched, plan.today); return c.sched.state === "review" && r !== null ? `${name(c)} ${pct(r)}` : `${name(c)} (being learned)`; }).join(", ")}${n > 3 ? ", …" : ""}` }
+        reason: `Due now, the most at risk first: ${plan.reviews.filter((c, i, all) => all.findIndex((x) => x.word === c.word) === i).slice(0, 3).map((c) => { const r = recallChance(c.sched, plan.today); return c.sched.state === "review" && r !== null ? `${name(c)} ${pct(r)}` : `${name(c)} (being learned)`; }).join(", ")}${n > 3 ? ", …" : ""}` }
     : { key: "reviews", title: "No reviews due", ids: [], reason: "Each card comes back when its chance of recall nears 90%." });
   const room = plan.newWords - plan.startedToday;
   if (plan.fresh.length) {
-    out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: "Commonest first, from your list" });
-    for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: f.rank ? `${ordinalRank(f.rank)} on your list` : "Not on your list: after the words that are" });
+    out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: plan.listed ? "Commonest first, from your list" : "In the order you added them" });
+    for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: f.rank ? `${ordinalRank(f.rank)} on your list` : plan.listed ? "Not on your list: after the words that are" : "Next of your words" });
   } else if (room <= 0) {
     out.push({ key: "new", title: "New words done for today", ids: [], reason: `${plural(plan.startedToday, "word")} begun today` });
   } else {

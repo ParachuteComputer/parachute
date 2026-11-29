@@ -79,6 +79,15 @@ describe("Today's plan", () => {
     expect(plan.siblings.map((c) => c.id)).toEqual(["a2"]);
   });
 
+  it("with no list (Sanskrit), new words come in the order he added them, and a reason names a word once", () => {
+    const words = ["el agua", "el pan"].map(word);
+    const cards = [card("a1", "el agua", "picture-to-word", [[9, "09-00", "Good"]]), card("a2", "el agua", "script", [[8, "09-00", "Good"]]), card("p1", "el pan", "picture-to-word")];
+    const lines = planLines(planToday(cards, words, { language: "spanish", today: TODAY, list: [] }));
+    expect(lines.find((l) => l.key === "reviews")!.reason).toBe("Due now, the most at risk first: el agua 78%");
+    expect(lines.find((l) => l.key === "new")!.reason).toBe("In the order you added them");
+    expect(lines.find((l) => l.key === "new:Words/Spanish/el pan")!.reason).toBe("Next of your words");
+  });
+
   it("ear drill and shadowing are there, said to be coming, with nothing made up", () => {
     const lines = planLines(planToday([], [], { language: "spanish", today: TODAY, list: SPANISH_TOP }));
     expect(lines.filter((l) => l.coming).map((l) => l.key)).toEqual(["ear", "shadow"]);
