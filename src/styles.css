@@ -403,7 +403,7 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   :root:has(.applet-screen:not([hidden] *)) { --head-sky: linear-gradient(to bottom, var(--sky-top) 40px, var(--sky-mid) 130px, var(--bg) 210px); }
   .with-bar { padding-left: calc(var(--index-w) + env(safe-area-inset-left)); }
   .home-bar { --desk: var(--bg); top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 2px;
-    padding: 56px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: var(--bg) var(--head-sky) no-repeat; box-shadow: none; }
+    padding: 48px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: var(--bg) var(--head-sky) no-repeat; box-shadow: none; }
   /* one shape for every place, the one you are in too: nothing moves as it changes */
   .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 10px 0 12px; padding: 7px 10px; border: 0; border-radius: var(--radius-field); font-size: var(--fs-body); }
   .home-bar-place[aria-current="page"] { background: var(--tint); }
