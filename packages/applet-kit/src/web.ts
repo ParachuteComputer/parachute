@@ -55,7 +55,8 @@ export const vault = {
     return new Blob([got.bytes], { type: got.type });
   },
   // the records under a folder as they are, then as they change (the vault's live query, straight from the visitor's
-  // browser): the frame's vault.watch. After a reconnect, what changed meanwhile, removes too
+  // browser): the frame's vault.watch. After a reconnect, what changed meanwhile, removes too. onError: only when it
+  // can't open at all (a dropped connection is tried again by itself)
   watch: (pathPrefix: string, cb: (e: { upsert: Rec } | { remove: string }) => void, onError?: (e: unknown) => void) => {
     const shown = new Set<string>();
     try {
@@ -68,7 +69,6 @@ export const vault = {
         },
         onUpsert: (n: unknown) => { shown.add((n as { id: string }).id); cb({ upsert: toRecord(n as never) }); },
         onRemove: (id: string) => { shown.delete(id); cb({ remove: id }); },
-        onError: (e: unknown) => onError?.(e),
       });
     } catch (e) { onError?.(e); return () => {}; }
   },

@@ -782,9 +782,19 @@ export const FRAME_KIT = String.raw`(function () {
               if (e.upsert && e.upsert.id === w.id) w.cb(e.upsert);
               else if (e.remove === w.id) w.cb(null);
             });
-          }, function (e) { f.cbs.slice().forEach(function (w) { if (w.onError) { try { w.onError(e); } catch (err) {} } }); });
+          }, function (e) {
+            // a watch that couldn't open isn't kept: the next jobs.watch on the folder tries again
+            if (jobFolders[folder] === f) delete jobFolders[folder];
+            f.cbs.slice().forEach(function (w) { if (w.onError) { try { w.onError(e); } catch (err) {} } });
+          });
         }
-        var mine = { id: job.id, cb: function (j) { if (live) { try { cb(j); } catch (e) {} } }, onError: onError };
+        // never a version older than one already handed on (the read on joining can answer after a newer change)
+        var last = "";
+        var mine = { id: job.id, onError: onError, cb: function (j) {
+          if (!live) return;
+          if (j && typeof j.updatedAt === "string") { if (j.updatedAt < last) return; last = j.updatedAt; }
+          try { cb(j); } catch (e) {}
+        } };
         f.cbs.push(mine);
         // as it is now: a watch already open for this folder sent its first records before this job was watched
         vc.getRecord(job.id).then(function (j) { mine.cb(j); }, function () {});

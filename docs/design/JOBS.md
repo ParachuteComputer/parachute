@@ -47,7 +47,8 @@ const stop = jobs.watch(job, (j) => setStatus(j?.fields.status));               
   live query for one of its read folders, through the shell (the frame has no network). It sends the records there
   now, then each change. Every record is judged as a read is. A remove is said only for a record it was shown, so a
   delete elsewhere in the vault never reaches it. After a dropped connection, what changed meanwhile arrives as
-  upserts and removes. Eight watches at a time; an `onError` hears one that can't open.
+  upserts and removes. Eight watches at a time; an `onError` hears one that can't open (the next `jobs.watch` on the folder tries again).
+  `jobs.watch` never hands on a version older than one it already gave.
 - **What the person sees:** "Waiting for a helper." while `waiting`; "Being made." while `working`; "Trying again
   soon." after a failed try; "Couldn't be made: <note>" when `failed`; then the result itself (the sound plays, the
   summary shows). Never who took it. When nothing takes a job for a while, the applet says so in its own words
