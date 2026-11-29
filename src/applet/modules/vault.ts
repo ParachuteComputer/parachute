@@ -143,7 +143,19 @@ const json = (status: number, statusText: string, data: unknown): FetchResult =>
     ? { status: 413, statusText: "too_large", headers: { "content-type": "application/json" }, body: '{"error":"too_large"}' }
     : { status, statusText, headers: { "content-type": "application/json" }, body };
 };
-const fail = (status: number, code: ErrorCode | "not_found" | "method_not_allowed" | "conflict") => json(status, code, { error: code });
+const fail = (status: number, code: ErrorCode | "not_found" | "method_not_allowed" | "conflict", message?: string) => json(status, code, message ? { error: code, message } : { error: code });
+/** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
+ *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
+const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
+const CANT_ADD = "This applet's card doesn't let it add records: give it create on a folder in its access";
+const NOT_ADDABLE = "That path is not in a folder this applet may add to: its card's access gives it create on its folders";
+const CANT_CHANGE = "This applet's card doesn't let it change records: give it update on a folder in its access";
+const NOT_CHANGEABLE = "That record is not in a folder this applet may change";
+const APPS_OWN = "That record is the app's own: no applet changes its fields, types or tags";
+const APPS_NAME = "applet, component and parachute-* are the app's own names: no applet gives a record one";
+const CODE = "That record is an applet's code: no applet changes it";
+/** The refusal for types or tags a write gives: one of the app's own names, or one the card doesn't name there. */
+const unnamed = (names: string[], named: Set<string>) => (names.some(appsOwnName) ? fail(403, "not_granted", APPS_NAME) : names.some((t) => !named.has(t)) ? fail(403, "not_granted", NOT_NAMED) : null);
 const notFound = () => fail(404, "not_found");
 const safeRef = (ref: string) => ref.length > 0 && ref.length <= 300 && !/[\u0000-\u001f\\]/.test(ref) && !ref.split("/").some((s) => s === ".." || s === ".");
 /** A path a write may name: plain segments (inScope checks those), no hidden character, no encoded dot or slash, not a code file. */
@@ -496,15 +508,16 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   /** POST /api/notes {path, content, types?, tags?, metadata?}: a new record inside a folder the grant lets it add to. */
   async function create(body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
     const folders = scopes["vault.create"] ?? [];
-    if (!folders.length || !deps.create) return fail(403, "not_granted");
+    if (!folders.length || !deps.create) return fail(403, "not_granted", CANT_ADD);
     const b = bodyOf(body, ["path", "content", "types", "tags", "metadata"], ["path", "content"]);
     if (!b || !writablePath(b.path) || typeof b.content !== "string") return fail(400, "bad_params");
     const types = b.types === undefined ? [] : namesOf(b.types), tags = b.tags === undefined ? [] : namesOf(b.tags);
     const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
     if (!types || !tags || metadata === null) return fail(400, "bad_params");
-    if (!inScope(folders, b.path)) return fail(403, "out_of_scope");
+    if (!inScope(folders, b.path)) return fail(403, "out_of_scope", NOT_ADDABLE);
     const named = namesFor(opens, b.path);
-    if ([...types, ...tags].some((t) => !named.has(t) || appsOwnName(t))) return fail(403, "not_granted");
+    const refused = unnamed([...types, ...tags], named);
+    if (refused) return refused;
     if (ctx.closed()) return fail(502, "failed");
     ctx.charge(1);
     try {
@@ -522,7 +535,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
    *  the grant lets it change, in one call, judged on the note as read now. */
   async function update(ref: string, body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
     const folders = scopes["vault.update"] ?? [];
-    if (!folders.length || !deps.save) return fail(403, "not_granted");
+    if (!folders.length || !deps.save) return fail(403, "not_granted", CANT_CHANGE);
     const b = bodyOf(body, ["content", "if_updated_at", "metadata", "types", "tags"], ["if_updated_at"]);
     if (!b || typeof b.if_updated_at !== "string" || !b.if_updated_at || (b.content !== undefined && typeof b.content !== "string")) return fail(400, "bad_params");
     const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
@@ -536,11 +549,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     let note: VaultNote;
     try { note = await deps.getNote(ref); } catch (e) { if (e instanceof ContractError) throw e; return notFound(); }
     // a note it can't even read is absent (no existence oracle); one it reads but may not change is refused
-    if (!inScope(folders, note.path) || isAppletCode(note)) return inScope(scopes["vault.read"] ?? [], note.path) ? fail(403, "out_of_scope") : notFound();
+    if (!inScope(folders, note.path) || isAppletCode(note)) return inScope(scopes["vault.read"] ?? [], note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
     // the app's own notes (its settings) keep their fields and names
-    if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope");
+    if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope", APPS_OWN);
     const named = namesFor(opens, note.path);
-    if ([...namesIn(more.types), ...namesIn(more.tags)].some((t) => !named.has(t) || appsOwnName(t))) return fail(403, "not_granted");
+    const unnamedNow = unnamed([...namesIn(more.types), ...namesIn(more.tags)], named);
+    if (unnamedNow) return unnamedNow;
     if (ctx.closed()) return fail(502, "failed");
     try {
       const saved = await deps.save(note.id, b.content as string | undefined, b.if_updated_at, typed ? more : undefined);

@@ -670,6 +670,20 @@ export const FRAME_KIT = String.raw`(function () {
   if (VC) {
     uni.VaultClient = VC;
     var vc = new VC({ vaultUrl: "https://vault.invalid", accessToken: "frame", fetchImpl: frameFetch });
+    // A 403 here is the app's own refusal (the hub's answers reach the frame as the shell's), never a token's, but the
+    // client words every 403 "Vault rejected the token". Where the shell says why (a write's card doesn't name a type,
+    // a folder it may not add to), that is the message, so the AI that wrote the applet can mend it; the error's status
+    // and kind stay, and its code is the shell's (not_granted, out_of_scope).
+    var said = function (e) {
+      if (e && e.status === 403 && typeof e.body === "string") {
+        try { var b = JSON.parse(e.body); if (b && typeof b.error === "string" && typeof b.message === "string" && b.message) { e.message = b.message; e.code = b.error; } } catch (err) {}
+      }
+      throw e;
+    };
+    ["vaultInfo", "queryNotes", "queryNotesCursor", "getNote", "createNote", "createNotes", "updateNote", "deleteNote", "listTags", "getTag", "updateTag", "deleteTag"].forEach(function (k) {
+      var f = vc[k];
+      if (typeof f === "function") vc[k] = function () { var r = f.apply(vc, arguments); return r && typeof r.then === "function" ? r.then(null, said) : r; };
+    });
     // The record words (core 0.9's record door): a record's text is its body and its data its fields. The note-named
     // calls stay, for applets written before (and for the Uni app, which has only those).
     var renamed = function (o, map) { if (!o || typeof o !== "object") return o; var r = {}; Object.keys(o).forEach(function (k) { r[map[k] || k] = o[k]; }); return r; };
