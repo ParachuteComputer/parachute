@@ -16,6 +16,23 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
+### Addresses that stay: what an AI hands a person
+
+After an AI creates or changes a record or an applet, the hub's reply carries a ready link into the person's app
+(core `app-links.ts`; the app's address comes from the hub, Parachute Cloud's being my.parachute.computer). Three
+addresses are handed out, and they don't change: a link written into a chat or a note today opens next year.
+
+| Opens | Address |
+|---|---|
+| A record | `<app>/v/<vault>/n/<id>` |
+| An applet | `<app>/v/<vault>/a/<applet's record id>` |
+| A record in a named applet | `<app>/v/<vault>/a/<applet's record id>?note=<id>` (and `&screen=<screen>`) |
+
+A record opens in Vault, or in the applet the person's app opens its kind with. An applet opened from outside the app
+shows its card the first time; once allowed it arrives stopped, with one **Open** button (an applet runs only after a
+tap inside the app). In a named applet the record is handed over only when the applet's `opens` claims it. Tapped
+inside the app (a note, a room), all three open in place. `e2e/ailinks.spec.ts` holds them.
+
 ## What stays, and what a bundle changes
 
 Three layers, from what no record can touch to what is most yours.

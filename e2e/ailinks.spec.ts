@@ -1,0 +1,100 @@
+// The links an AI hands the person open what they name (T-476; Aaron, 11-29: "if an applet gets created, they ideally
+// should get a link to that applet within their parachute app"). After an AI creates or changes a record or an applet,
+// the hub's reply carries a ready link into the person's own Parachute app (core's app-links.ts). The three addresses
+// are this app's own routes, and they are stable: a link handed out today must open next year.
+//
+//   <app>/v/<vault>/n/<id>                    a record: in Vault, or in the applet the person's app opens its kind with
+//   <app>/v/<vault>/a/<applet's id>           an applet
+//   <app>/v/<vault>/a/<applet's id>?note=<id> a record in a named applet (the applet's `opens` must claim it)
+//
+// This makes an applet and two records with the same MCP calls a chat AI makes, then opens each address as a person
+// who tapped the link in a browser does: a cold load of the address. On a hub that gives links (core next from
+// parachute-core's app-links PR) the links in its replies must be exactly these addresses; on an older hub the
+// addresses are built here, so the routes are held either way. Then the same applet address, written in a note, is
+// tapped inside the app and opens the applet.
+import { expect, test, type Page } from "./test";
+import { api, hubState, mcp, VAULT } from "./hub";
+import { expectInVault } from "./helpers";
+
+test.use({ storageState: "e2e/.signed-in.json" });
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
+const APP = `http://localhost:${process.env.E2E_PORT ?? "4173"}`;
+
+const CODE = `<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{font:20px/1.5 var(--sans,system-ui);color:var(--text);margin:12px}</style>
+<h1>Link box</h1>
+<p id="opened">No record opened.</p>
+<script>uni.onOpen(function (o) { document.getElementById("opened").textContent = "Opened: " + o.note.path; });</script>
+`;
+type Reply = { id: string; link?: string; open_in?: { applet: string; link: string }[]; warnings?: unknown };
+
+test("an AI's links open what they name: an applet, a record in Vault, a record in the applet; and an applet's address tapped inside the app", async ({ page }) => {
+  const hub = hubState();
+  const made: string[] = [];
+  const create = async (args: Record<string, unknown>) => {
+    const r = await mcp(hub, "create-record", args) as Reply;
+    made.push(r.id);
+    return r;
+  };
+  try {
+    const applet = await create({
+      path: "Applets/Link box",
+      extension: "html",
+      tags: ["applet"],
+      fields: {
+        applet: { contract: 2, id: "link-box", name: "Link box", access: [{ vault: "here", allow: [{ path: "LinkBox/", verbs: ["read"] }] }] },
+        opens: [{ type: "linkbox-item", path: "LinkBox/" }],
+      },
+      body: CODE,
+    });
+    expect(applet.warnings, "the door takes the applet without a warning").toBeUndefined();
+    const item = await create({ path: "LinkBox/First item", types: ["linkbox-item"], body: "# First item\n\nIn the box." });
+    const plain = await create({ path: "Link notes/Plain note", body: "# Plain note\n\nNo applet opens this." });
+
+    const address = {
+      applet: `${APP}/v/${VAULT}/a/${applet.id}`,
+      inApplet: `${APP}/v/${VAULT}/a/${applet.id}?note=${item.id}`,
+      record: `${APP}/v/${VAULT}/n/${plain.id}`,
+    };
+    // a hub that gives links gives exactly these (an older hub gives none: the addresses above stand in)
+    if (applet.link !== undefined) {
+      expect(applet.link).toBe(address.applet);
+      expect(plain.link).toBe(address.record);
+      expect(plain.open_in).toBeUndefined();
+      expect(item.link).toBe(`${APP}/v/${VAULT}/n/${item.id}`);
+      expect(item.open_in).toEqual([{ applet: "Link box", link: address.inApplet }]);
+    }
+
+    // the applet's link: its card the first time (nothing of it runs before Allow), then the applet
+    await page.goto(address.applet);
+    await expect(page.getByRole("heading", { name: "Allow Link box?" })).toBeVisible();
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expect(frame(page).getByRole("heading", { name: "Link box" })).toBeVisible();
+    await expect(frame(page).locator("#opened")).toHaveText("No record opened.");
+
+    // a record in the named applet. An allowed applet runs only after a tap inside the app, so a link from outside
+    // arrives with it stopped, saying what it will open: one tap, then the applet, handed that record
+    await page.goto(address.inApplet);
+    await expect(page.getByRole("status")).toContainText("Link box is stopped. It will open First item.");
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
+    await page.getByRole("button", { name: "Open Link box" }).click();
+    await expect(frame(page).locator("#opened")).toHaveText("Opened: LinkBox/First item");
+
+    // a record no applet opens: in Vault
+    await page.goto(address.record);
+    await expectInVault(page, VAULT, plain.id, "Plain note");
+
+    // the applet's address written in a note and tapped inside the app (here on the hub's own origin, as a box that
+    // serves the app itself writes it): the applet, not a browser tab
+    const note = await create({ path: "Link notes/Has a link", body: `# Has a link\n\nYour applet: ${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}\n` });
+    await page.goto(`${APP}/v/${VAULT}/n/${note.id}`);
+    await expectInVault(page, VAULT, note.id, "Has a link");
+    await page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("link", { name: new RegExp(`/a/${applet.id}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/${applet.id}\\?note=${item.id}`));
+    await expect(frame(page).locator("#opened")).toHaveText("Opened: LinkBox/First item");
+  } finally {
+    for (const id of made.reverse()) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
+  }
+});

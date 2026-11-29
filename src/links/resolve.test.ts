@@ -106,4 +106,15 @@ describe("wikiPaths", () => {
   it("is nothing for a target that could climb out of a folder the applet may read", () => {
     for (const t of ["Recipes/../Journal/Private", "../Journal/Private", "Recipes/./x", "Recipes//x", "Recipes\\..\\x"]) expect(wikiPaths(t, "Recipes/Toast"), t).toEqual([]);
   });
+  // T-476: an applet's address in the web app, as an AI hands it over
+  it("an applet's address on a held vault opens the applet, with the record to open in it; a note's id there is no applet", async () => {
+    const APPLET = "01KA3Z9V6B2W8XQJ4M7N5P0R1A";
+    notes.kitchen[APPLET] = { id: APPLET, path: "Applets/Recipes", code: true };
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}` });
+    expect(await resolveLink(`https://hub.example/v/kitchen/a/${APPLET}?note=${ID}&screen=one`, undefined, deps())).toEqual({ answer: "note", href: `/v/kitchen/a/${APPLET}?note=${ID}&screen=one` });
+    // a note's id in an applet's address: not an applet, so the link's screen, as for a vault not held
+    expect((await resolveLink(`https://hub.example/v/kitchen/a/${ID}`, undefined, deps())).answer).toBe("away");
+    expect((await resolveLink(`https://other.example/v/kitchen/a/${APPLET}`, undefined, deps())).answer).toBe("away");
+    delete notes.kitchen[APPLET];
+  });
 });

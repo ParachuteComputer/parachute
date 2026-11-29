@@ -82,8 +82,6 @@ export const vaultUrlOf = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => 
 export const connectorAddress = (r: Pick<VaultRecord, "issuer" | "vault" | "url">) => `${vaultUrlOf(r).replace(/\/$/, "")}/mcp`;
 
 export const findVault = (key: string | undefined) => listVaults().find((r) => r.key === key) ?? null;
-/** The vault a web address names: its hub and its name, among the vaults this device holds. */
-export const vaultAt = (issuer: string, vault: string) => listVaults().find((r) => r.issuer === issuer && r.vault === vault) ?? null;
 
 /** Tell everyone who follows the vaults that something about them changed (whose one is, vault/whose.ts). */
 export function touchVaults() { cache = null; listeners.forEach((f) => f()); }

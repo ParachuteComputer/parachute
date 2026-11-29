@@ -20,7 +20,8 @@
 // older id, or a guessed path) is not looked up: it goes to the link's screen, as a vault not held does.
 import { noteHref } from "../vault/notes";
 import { originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
-import { ULID, noteAddress, parseNoteRef } from "./note";
+import { appletPath } from "../open/paths";
+import { ULID, noteAddress, parseNoteRef, type InApplet } from "./note";
 import { linkFor } from "./parse";
 
 export type Answer = "note" | "away" | null;
@@ -45,8 +46,17 @@ export type ResolveDeps = {
 
 const bare = (u: string) => u.replace(/\/+$/, "");
 /** Does `rec` hold the vault an address names: its hub's (`<origin>/vault/<name>`), or where a hosted vault lives. */
-const holds = (rec: VaultRecord, origin: string, vault: string) =>
+export const holds = (rec: VaultRecord, origin: string, vault: string) =>
   rec.vault === vault && (originOf(rec.issuer) === origin || bare(vaultUrlOf(rec)) === `${origin}/vault/${encodeURIComponent(vault)}`);
+
+/** Where an address leads in the app: the note's route, or the applet's (with the record to open in it), T-476. */
+export function hrefIn(key: string, note: string, applet?: InApplet): string {
+  if (!applet) return noteHref(key, note);
+  const q = new URLSearchParams();
+  if (applet.note) { q.set("note", applet.note); if (applet.screen) q.set("screen", applet.screen); }
+  const query = q.toString();
+  return `${appletPath(key, note)}${query ? `?${query}` : ""}`;
+}
 
 /** The folders a wikilink's target may be in: as written (a path), then beside the note it is in. A target that could
  *  climb out of a folder (a `.` or `..` part, `//`, a backslash) is none: the folder check reads the path as written. */
@@ -62,23 +72,26 @@ export async function resolveLink(raw: string, from: string | undefined, d: Reso
   if (!ref) return { answer: null };
   // the vault that couldn't be asked, first: where a note named by its id may still be
   let unasked: VaultRecord | null = null;
+  // an applet's address leads to the applet (and the record to open in it), any other to the note
+  const applet = ref.kind === "address" ? ref.applet : undefined;
   const first = async (recs: readonly VaultRecord[], idsOrPaths: string[], ok: (f: Found) => boolean = () => true): Promise<Resolved | null> => {
     for (const rec of recs) for (const p of idsOrPaths) {
       const f = await d.find(rec, p, ok).catch(() => { if (!unasked && d.unreached?.(rec)) unasked = rec; return null; });
-      if (f && ok(f)) return { answer: "note", href: noteHref(rec.key, f.id) };
+      if (f && ok(f)) return { answer: "note", href: hrefIn(rec.key, f.id, applet) };
     }
     return null;
   };
   // a note named by its id in a held vault that couldn't be asked: its screen, which reads it again (a wikilink names a
   // path, which a guess could probe, so it stays nothing)
-  const maybe = (note: string): Resolved | null => (unasked ? { answer: "note", href: noteHref((unasked as VaultRecord).key, note) } : null);
+  const maybe = (note: string): Resolved | null => (unasked ? { answer: "note", href: hrefIn((unasked as VaultRecord).key, note, applet) } : null);
   if (ref.kind === "wiki") {
     const here = d.here();
     return (here && (await first([here], wikiPaths(ref.target, from).filter((p) => d.mayRead(p)), (f) => d.mayRead(f.path) && !f.code))) || { answer: null };
   }
   // a short form or an address names a note by its id: the hub also answers a path or a title there, which can be
   // guessed in any vault, so only a note whose id it is counts (else an address would map notes outside the grant)
-  const byId = (f: Found) => f.id === ref.note;
+  // an applet's address counts only when the record it names is an applet's code: a note's id there is no applet
+  const byId = (f: Found) => f.id === ref.note && (!applet || f.code);
   // and only an id as core makes them is asked for at all: any other word is a path or a title to the hub
   if (!ULID.test(ref.note)) return ref.kind === "short" ? { answer: null } : away(ref.issuer, ref.vault, ref.note);
   if (ref.kind === "short") return (await first(d.vaults().filter((r) => r.vault === ref.vault), [ref.note], byId)) || maybe(ref.note) || { answer: null };
