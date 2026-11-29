@@ -215,7 +215,9 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   add lands outside the target's build settings, and it writes the export options from the project as it read it.
   So the Xcode project already holds the signing keys (`CODE_SIGN_IDENTITY[sdk=iphoneos*]`, `DEVELOPMENT_TEAM[sdk=…]`,
   `PROVISIONING_PROFILE_SPECIFIER`, `CODE_SIGN_STYLE`), which Tauri then only replaces, and the release configuration,
-  built only for the App Store, is manual with the Apple Distribution certificate. Debug builds stay automatic.
+  built only for the App Store, is manual with the Apple Distribution certificate. Debug builds stay automatic: on
+  a Mac of your own, build for a device with `--debug` (a release build there wants the `IOS_*` certificate and
+  profile, which live only on uni and in the repository's secrets).
 - **Build number** (CFBundleVersion): the commit count alone, as Play's version code (`scripts/play-version-code.sh`),
   beside the version 0.1.0. Not Tauri's `--build-number`, which makes 0.1.0.<count>: Apple reads at most three parts,
   so every build would read as 0.1.0. Build from `next`: a feature branch's count could outrun later builds of `next`,
