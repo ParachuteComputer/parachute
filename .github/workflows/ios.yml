@@ -173,7 +173,7 @@ jobs:
           printf '%s\n' "$APPLE_API_KEY_P8" > "$dir/AuthKey_$APPLE_API_KEY.p8" && chmod 600 "$dir/AuthKey_$APPLE_API_KEY.p8"
           if ! API_PRIVATE_KEYS_DIR="$dir" xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" 2>&1 | tee "$RUNNER_TEMP/altool.log"; then
             # Apple's API can't make an app: until someone makes its record in App Store Connect, no build can go up
-            if grep -qiE "no suitable application records|cannot determine the apple id|could not find .*app" "$RUNNER_TEMP/altool.log"; then
+            if grep -qiE "no suitable application records|cannot determine the apple id" "$RUNNER_TEMP/altool.log"; then
               echo "::error::App Store Connect has no app for computer.parachute.app yet: make its record (Apps → +, docs/STORES.md), then tag again. The signed .ipa is this run's artifact."
             fi
             exit 1

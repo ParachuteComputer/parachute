@@ -30,6 +30,7 @@ const { ASC_KEY_ID: kid, ASC_ISSUER: iss, ASC_KEY_P8: p8 } = process.env;
 // the .p8 as Apple gives it, or flattened onto one line (a key passed through a form or a chat card loses its breaks)
 const pem = (raw) => {
   const body = raw.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, "");
+  if (!body) throw new Error("ASC_KEY_P8 holds no key.");
   return `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g).join("\n")}\n-----END PRIVATE KEY-----\n`;
 };
 if (!kid || !iss || !p8) { console.error("Set ASC_KEY_ID, ASC_ISSUER and ASC_KEY_P8 (the .p8 file's path)."); process.exit(2); }

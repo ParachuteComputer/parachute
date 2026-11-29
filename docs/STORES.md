@@ -7,8 +7,8 @@ Plan as of 2026-11-23. The short of it:
 - **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised**, so it opens with no
   Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
 - **iPhone:** **TestFlight**, built and uploaded by `.github/workflows/ios.yml` (most testers use iPhones; Aaron,
-  11-24). Signing is done (11-29) and a signed build from `next` is made; waiting on one step of Aaron's: the App Store
-  Connect record, which Apple's API can't make ([iPhone](#iphone)).
+  11-24). Signing is done (11-29); the upload waits on one step of Aaron's: the App Store Connect
+  record, which Apple's API can't make ([iPhone](#iphone)).
 - Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
   and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
