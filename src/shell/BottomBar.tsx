@@ -75,7 +75,7 @@ export default function BottomBar() {
         <span className="home-bar-held">
           {!wayHome && <AppPlaceLink place={{ screen: "home" }} notes={notes} pathname={pathname} />}
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
-            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span>Settings
+            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
         </span>
       </nav>
@@ -94,7 +94,7 @@ function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes
   if (place.screen === "connect") return <ShippedPlace which="connect" pathname={pathname} />;
   // the home: "/", which opens Parachute's own Vault in Parachute Simplified (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
-  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
+  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: string }) {
   // named on the bar, it is there, whatever the bundle's publishers say (they decide what is offered on their own: the
@@ -102,7 +102,7 @@ function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: stri
   const home = homeVault(useVaults());
   const href = home ? officialPath(home.key, which) : `/${which}`;
   const face = officialFace(which);
-  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
+  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 
 function Place({ item, current, onHold }: { item: Item; current: boolean; onHold: () => void }) {
@@ -115,7 +115,7 @@ function Place({ item, current, onHold }: { item: Item; current: boolean; onHold
     <Link className="home-bar-place" to={item.href} aria-current={current ? "page" : undefined} {...hold}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={item.glyph} /></span>
       {shown > 0 && <span className="home-bar-badge" aria-hidden="true">{shown > 99 ? "99+" : shown}</span>}
-      {item.name}{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
+      <span className="home-bar-name">{item.name}</span>{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
     </Link>
   );
 }
@@ -127,7 +127,7 @@ function NewPlaceLink({ place, current, onHold }: { place: NewPlace; current: bo
     <Link className="home-bar-place home-bar-fresh" to={place.href} aria-current={current ? "page" : undefined} title={madeLine(place)} {...hold}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={place.glyph} /></span>
       <span className="home-bar-new" aria-hidden="true">New</span>
-      {place.name}<span className="sr-only">, new: {madeLine(place)}</span>
+      <span className="home-bar-name">{place.name}</span><span className="sr-only">, new: {madeLine(place)}</span>
     </Link>
   );
 }
