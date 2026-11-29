@@ -39,7 +39,8 @@ const helpers = () => ({
 });
 
 test.describe("jobs", () => {
-  test.skip(!hasJobs, `${BIN} has no \`jobs\` command (core before T-476's runner)`);
+  // on the leg that says this hub is new enough (E2E_CORE_NEXT), a missing runner is a failure, not a skip
+  test.skip(!hasJobs && process.env.E2E_CORE_NEXT !== "1", `${BIN} has no \`jobs\` command (core before T-476's runner)`);
 
   test("an applet leaves a word-sound and a summarize-book job; a runner on the box takes each within seconds; the applet shows the sound and the summary", async ({ page }) => {
     const h = hubState();
