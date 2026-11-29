@@ -38,7 +38,8 @@ test("a bundle record naming a home opens on it", async ({ page }) => {
 test("the bar is the record's pins, in its order, then Applets and Settings: nothing else of the shell's", async ({ page }) => {
   await app({ sources: [{ vault: VAULT, applet: "*" }], start: RECIPES, bar: [COOK] });
   await page.goto("/settings");
-  const names = async () => (await bar(page).getByRole("link").allInnerTexts()).map((n) => n.split("\n").map((x) => x.trim()).filter(Boolean)[1]);
+  // each place's name: its link's words without its mark (a character or a drawn one) and what only a screen reader hears
+  const names = () => bar(page).getByRole("link").evaluateAll((links) => links.map((l) => { const c = l.cloneNode(true) as Element; c.querySelectorAll("[aria-hidden], .sr-only").forEach((x) => x.remove()); return (c.textContent ?? "").trim(); }));
   await expect.poll(names).toEqual(["Cook mode", "Applets", "Settings"]);
   // pinned in the other order: the bar follows
   const [rec] = await tagged("parachute-bundle");

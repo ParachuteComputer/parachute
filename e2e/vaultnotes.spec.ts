@@ -138,6 +138,13 @@ test.describe("Vault's notes", () => {
     const box = vaultUi(page).getByRole("textbox", { name: "The note's words" });
     await expect(box).toBeVisible();
     expect(await box.evaluate((e) => { const c = getComputedStyle(e); return [c.fontSize, c.lineHeight, c.fontFamily]; })).toEqual(read);
+    // a quick note with no blank line is one paragraph: none of it is drawn as a title
+    await api(hub(), "POST", "notes", { path: "Garden/Call the plumber", content: "Call the plumber\nMonday 9am, ask about the boiler" });
+    await vaultUi(page).getByRole("button", { name: "Done" }).click();
+    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await notes(page).getByRole("button", { name: /Call the plumber/ }).click();
+    await expect(note).toContainText("Monday 9am");
+    expect(await px("p:first-child")).toBe(words);
     // the bar: the app's own places are drawn marks, and a place you are not in is no box (places.spec.ts has the tab you are in)
     await expect(page.locator(".home-bar-settings .home-bar-glyph svg")).toHaveCount(1);
     expect(await page.locator(".home-bar-settings").evaluate((e) => getComputedStyle(e).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");

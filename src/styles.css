@@ -48,6 +48,8 @@ input[type="radio"]:checked::before { background: var(--accent); }
 input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
 input[type="checkbox"]:checked::before { width: 11px; height: 9px; border-radius: 0; background: var(--bg); clip-path: polygon(0 52%, 14% 38%, 38% 62%, 86% 6%, 100% 20%, 38% 94%); }
 :is(input[type="radio"], input[type="checkbox"]):disabled { opacity: .5; cursor: default; }
+/* a system that draws its own colours draws its own boxes */
+@media (forced-colors: active) { input[type="radio"], input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } input[type="radio"]::before, input[type="checkbox"]::before { content: none; } }
 /* a choice whose words run to a second line: they line up under the first, clear of the ring */
 label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) { display: block; padding-left: 26px; text-indent: -26px; }
 label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) > * { text-indent: 0; }

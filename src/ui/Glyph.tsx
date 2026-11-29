@@ -1,11 +1,11 @@
-// The app's own marks, drawn as one set (docs/LOOK.md, "Marks"): a place the app ships (Vault, Journal, Capture,
-// Connect, Settings, Applets…) names its mark with a character in its record, as any applet does; the characters below
-// are drawn as line icons of one weight, so the bar reads as a set on every device, whatever fonts it has. Any other
-// character (an applet someone wrote) is shown as it is, as text.
+// The app's marks, drawn as one set (docs/LOOK.md, "Marks"): a place names its mark with a character in its record
+// (Vault ▦, Journal ✎ …); the characters below, which Parachute's own applets use, are drawn as line icons of one
+// weight, so the bar reads as a set on every device, whatever fonts it has. The set goes by the character, not by who
+// wrote the applet: someone else's applet that names ✉ gets the same envelope. Any other character is shown as text.
 import type { ReactNode } from "react";
 
 const dot = (cx: number, cy: number, r = 1.1) => <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />;
-const DRAWN: Record<string, ReactNode> = {
+const DRAWN = new Map<string, ReactNode>(Object.entries({
   // a table: Vault, Calendar
   "▦": <><rect x="3.5" y="4" width="15" height="14" rx="2.5" /><path d="M3.5 9h15M9.5 9v9" /></>,
   // a pencil: Journal, Writing
@@ -30,11 +30,11 @@ const DRAWN: Record<string, ReactNode> = {
   "☺": <><circle cx="11" cy="7.6" r="3.2" /><path d="M4.6 18a6.4 6.4 0 0 1 12.8 0" /></>,
   // an open book: Library
   "❧": <><path d="M11 6.2C9.4 5 7 4.6 4 4.8v11.6c3-.2 5.4.2 7 1.4 1.6-1.2 4-1.6 7-1.4V4.8c-3-.2-5.4.2-7 1.4z" /><path d="M11 6.2v11.6" /></>,
-};
+}));
 
 /** A mark: the app's own as a line icon, any other character as text (never as an emoji). */
 export function Glyph({ g }: { g: string }) {
-  const drawn = DRAWN[g.replace(/\uFE0E/g, "")];
+  const drawn = DRAWN.get(g.replace(/\uFE0E/g, ""));
   if (!drawn) return <>{g}{g.endsWith("\uFE0E") ? "" : "\uFE0E"}</>;
   return <svg className="glyph" viewBox="0 0 22 22" width="1.2em" height="1.2em" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawn}</svg>;
 }

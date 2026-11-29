@@ -130,8 +130,10 @@ const CSS = `
 @media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px); max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
 .vlt .np .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
-/* every row keeps one inset, in the list's own gutter, so the row that is open is a quiet fill and its words don't move */
-.vlt .np .pa-row { box-sizing: border-box; width: calc(100% + 20px); margin-inline: -10px; padding-inline: 10px; }
+/* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
+   which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
+.vlt .np .pa-list ul { margin-inline: -10px; }
+.vlt .np .pa-row { box-sizing: border-box; padding-inline: 10px; }
 .vlt .np .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px 0 calc(var(--gap) * 1.25 - 8px); padding: 8px 0; }
@@ -243,7 +245,7 @@ function wordsOf(r: { title: string; preview?: string; types: string[] }): strin
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
     .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
     // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
-    .replace(/(^|\s)[-+]\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
+    .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
   const raw = (r.preview ?? "").trim();
   let words = flat(raw);
   const title = flat(r.title).replace(/…$/, "");
@@ -269,6 +271,11 @@ function dayOf(at: string | null, now = Date.now()): string {
   if (t >= month.getTime()) return "Earlier this month";
   if (t >= year.getTime()) return "Earlier this year";
   return "Before this year";
+}
+/** Do a note's words open with a line of their own that can be drawn as its title: one short line, then a blank line or
+ *  nothing. A first paragraph of several lines (a quick note with no blank line) or a long one is words, not a title. */
+function opensWithItsName(body: string): boolean {
+  return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
@@ -872,7 +879,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
             }}><Button kind="quiet" onClick={() => setEditing(null)}>Cancel</Button></Write>)
         : <>
             {/* a tap in the words writes in them (a link, a picture and a selection keep their own tap) */}
-            <div className={saysItsName(r) ? "words named" : "words"} onClick={canWrite ? (e) => { if ((e.target as HTMLElement).closest('a, [role="link"], button, summary, label, input, img, video, audio') || String(getSelection?.() ?? "")) return; write(); } : undefined}>
+            <div className={saysItsName(r) && opensWithItsName(r.body ?? "") ? "words named" : "words"} onClick={canWrite ? (e) => { if ((e.target as HTMLElement).closest('a, [role="link"], button, summary, label, input, img, video, audio') || String(getSelection?.() ?? "")) return; write(); } : undefined}>
               {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onLink={(target) => {
                 const hit = links.find((l) => l.path === target || l.path.split("/").pop() === target);
                 if (hit) { open(hit.id); return; }
