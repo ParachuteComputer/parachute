@@ -12,7 +12,7 @@ Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
 - Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
   and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
-- Secrets: the App Store Connect key and the Developer ID certificate are set (11-29, `gh secret list`); the Play
+- Secrets: the App Store Connect key and the Developer ID certificate are set (checked 11-29 with `gh secret list`); the Play
   service account key isn't yet. Aaron's Play Console steps are in FOR-AARON.
 - Read from outside once (Gemini Neon, 11-23); what it caught is folded in below.
 
