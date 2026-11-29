@@ -7,14 +7,17 @@ import { createRouter } from "./router";
 import { countChanged, readChanges, readWriters, writer, writerName, type PeopleNames, type Writers } from "./changes";
 import { cloudClientName, cloudOwnName } from "../vault/oauth";
 import { NOTION_SOURCE } from "../kit/notion";
+import { forgetWriters } from "../vault/writersKept";
 
 type Call = { method: string; path: string; body?: unknown };
 
 /** A hub with records (by id), their versions (newest first) and deleted records. */
 function hub(opts: { records?: Record<string, Record<string, unknown>>; versions?: Record<string, Record<string, unknown>[]>; deleted?: Record<string, unknown>[] | "refused"; yes?: boolean; self?: string;
-  /** what `GET /writers` answers (absent: 404, as a released core) */ writers?: Record<string, unknown>[]; receipts?: Record<string, unknown>[]; account?: string }) {
+  /** what `GET /writers` answers (absent: 404, as a released core) */ writers?: Record<string, unknown>[]; receipts?: Record<string, unknown>[]; account?: string;
+  /** the writers list answers only once this settles */ writersWait?: Promise<void> }) {
   const calls: Call[] = [];
   const asked: string[] = [];
+  const emitted: string[] = [];
   const records = opts.records ?? {}, versions = opts.versions ?? {};
   const deps: VaultsDeps = {
     list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "https://hub.example/vault/home/mcp", view: null, reach: "this-device" }],
@@ -25,7 +28,7 @@ function hub(opts: { records?: Record<string, Record<string, unknown>>; versions
     async request(_v, method, path, body) {
       calls.push({ method, path, body });
       if (path.startsWith("/types")) return [];
-      if (path === "/writers") { if (!opts.writers) throw Object.assign(new Error("404 not found"), { status: 404 }); return { writers: opts.writers }; }
+      if (path === "/writers") { if (opts.writersWait) await opts.writersWait; if (!opts.writers) throw Object.assign(new Error("404 not found"), { status: 404 }); return { writers: opts.writers }; }
       if (path.startsWith("/records?") && path.includes("tag=parachute-receipt")) return { records: opts.receipts ?? [] };
       if (path.startsWith("/history/deleted")) { if (opts.deleted === "refused") throw Object.assign(new Error("403 insufficient_scope"), { status: 403 }); return { notes: opts.deleted ?? [], total: 0 }; }
       const ver = /^\/records\/([^/?]+)\/versions\/(\d+)$/.exec(path);
@@ -41,11 +44,11 @@ function hub(opts: { records?: Record<string, Record<string, unknown>>; versions
     access: async () => ({ level: "write", mine: true, home: true, hub: "https://hub.example", connector: "", applets: [] }),
     revoke: async () => {}, readOnly: async () => {},
     confirm: async (q) => { asked.push(q.title); return (opts.yes ?? true) ? "yes" : "no"; },
-    emit: () => {},
+    emit: (event) => { emitted.push(event); },
   };
   const router = createRouter([createVaultsModule(["vaults"], deps)]);
   const call = (method: string, params: unknown) => router.call("vaults", method, params, {}, { charge() {}, closed: () => false });
-  return { call, calls, asked, deps };
+  return { call, calls, asked, deps, emitted };
 }
 const soup = { id: "S", path: "Recipes/Soup", body: "by the AI", types: ["recipe"], tags: [], fields: { serves: 4 }, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-21T09:05:00.000Z", createdBy: "u1", createdVia: "api", lastUpdatedBy: "u1", lastUpdatedVia: "key:claude" };
 const v0 = { version_ix: 0, op: "update", path: "Recipes/Soup", body: "first", fields: { serves: 2 }, superseded_at: "2026-11-21T09:05:00.000Z", via: "key:claude", via_kind: "person", actor: "u1" };
@@ -191,43 +194,64 @@ describe("a vault's people by name (sharing, docs/design/SHARING.md)", () => {
 describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writers)", () => {
   const CLAUDE = "key:3f2a0000-1111-4222-8333-944455556666", OTHER = "key:9b1c0000-1111-4222-8333-944455556666";
   const PHONE = "key:5e5e0000-1111-4222-8333-944455556666", MAC = "key:7a7a0000-1111-4222-8333-944455556666";
+  const uuid = (p: string) => `key:${p}0000-1111-4222-8333-944455556666`;
   const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
   const SAFARI_MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
   const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
   const ws = async (list: Record<string, unknown>[]) => readWriters(async () => ({ writers: list }));
   const names: PeopleNames = { "u-me": { name: "Aaron", you: true }, "u-bo": { name: "Bo", you: false } };
-  it("one rule: you here, you elsewhere, a named app, someone else's; no name known reads as today", async () => {
+  const since = () => new Date(Date.now() - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
+  const at = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+  it("one rule: you here; you elsewhere only on the vault's word (kind person); a named app; someone else's; no name known as today", async () => {
     const w: Writers = await ws([
       { via: CLAUDE, name: "Claude", kind: "app" },
+      // Parachute's own app, which the vault says is the person's (Cloud: its own web app; a box: a key the person holds)
       { via: PHONE, name: cloudOwnName(ANDROID), kind: "person" },
       { via: MAC, name: cloudOwnName(SAFARI_MAC), kind: "person" },
-      { via: "key:aaaa0000-1111-4222-8333-944455556666", name: null, kind: "person" },
-      // an app with the app's own name but no kind the vault vouches for (a box): the words only, and only for your own writes
-      { via: "key:bbbb0000-1111-4222-8333-944455556666", name: cloudClientName(IPHONE), kind: null },
-      { via: "key:cccc0000-1111-4222-8333-944455556666", name: null, kind: "app" },
+      { via: uuid("aaaa"), name: null, kind: "person" },
+      { via: uuid("dddd"), name: "Claude desktop", kind: "person" },
+      // the app's own name, but the vault vouches for nothing: a name never makes a writer you
+      { via: uuid("bbbb"), name: cloudClientName(IPHONE), kind: null },
+      { via: uuid("eeee"), name: cloudOwnName(ANDROID), kind: "app" },
+      { via: uuid("cccc"), name: null, kind: "app" },
+      // a key the person minted by name: the vault says person of it too; it reads by its name
       { via: "key:helper", name: null, kind: "person" },
     ]);
     const cases: [string | null, string, boolean, string][] = [
       ["u-me", CLAUDE, true, "You, here"],
       ["u-me", PHONE, false, "You, on your phone"],
+      [null, PHONE, false, "You, on your phone"],
       ["u-me", MAC, false, "You, in Parachute on Mac"],
-      ["u-me", "key:aaaa0000-1111-4222-8333-944455556666", false, "You, in Parachute on another device"],
-      ["u-me", "key:bbbb0000-1111-4222-8333-944455556666", false, "You, on your phone"],
-      ["u-zed", "key:bbbb0000-1111-4222-8333-944455556666", false, "Vault app on iPhone"],
+      ["u-me", uuid("aaaa"), false, "You, in another app of yours"],
+      ["u-me", uuid("dddd"), false, "You, in another app of yours"],
+      ["u-me", uuid("bbbb"), false, "Vault app on iPhone"],
+      [null, uuid("bbbb"), false, "Vault app on iPhone"],
+      ["u-me", uuid("eeee"), false, "Parachute in Chrome on Android"],
+      // someone not named here, on a key the vault says is a person's: never you
+      ["u-zed", PHONE, false, "Parachute in Chrome on Android"],
       ["u-me", CLAUDE, false, "Claude"],
       ["u-bo", CLAUDE, false, "Bo's Claude"],
       ["u-bo", PHONE, false, "Bo"],
-      // someone not named here (their name unknown), on their phone: never "you"
-      ["u-zed", PHONE, false, "Parachute in Chrome on Android"],
-      ["u-me", "key:cccc0000-1111-4222-8333-944455556666", false, "An app (cccc0000)"],
+      ["u-me", uuid("cccc"), false, "An app (cccc0000)"],
       ["u-me", "key:claude", false, "claude"],
-      // a key the person minted by name is theirs too (a box says `person` of it): it reads by its name, not as a device
       ["u-me", "key:helper", false, "helper"],
       ["u-bo", "key:helper", false, "Bo's helper"],
     ];
     for (const [by, via, mine, want] of cases) expect([by, via, writer(by, via, mine, names, "u-me", w)]).toEqual([by, via, want]);
-    // the label of a phone is only words: the vault saying "person" is what makes a writer you, never its name
-    expect(cloudOwnName(ANDROID)).toBe("Parachute in Chrome on Android");
+  });
+  it("an app can't take one of the app's own words for its name: it shows quoted, as an app's", async () => {
+    const chosen = ["You, here", "you, on your phone", "  \u201cYou\u201d", "YOU", "Your hub's operator", "Someone else on your hub", "The Notion import", "the garden import, by Claude",
+      "An app (3f2a0000)", "An app without a name", "A key (ab12cd34…)", "An import", "Not recorded"];
+    const w: Writers = await ws(chosen.map((name, i) => ({ via: uuid(`f${i.toString(16).padStart(3, "0")}`), name, kind: "app" })));
+    chosen.forEach((name, i) => {
+      const via = uuid(`f${i.toString(16).padStart(3, "0")}`);
+      expect(writer("u-me", via, false, names, "u-me", w)).toBe(`An app calling itself \u201c${name.trim()}\u201d`);
+      expect(writer(null, via, false, names, "u-me", w)).toBe(`An app calling itself \u201c${name.trim()}\u201d`);
+      expect(writer("u-bo", via, false, names, "u-me", w)).toBe(`Bo's app calling itself \u201c${name.trim()}\u201d`);
+    });
+    // a plain name, and one that only has "you" inside it, read as they are
+    const plainNames = await ws([{ via: CLAUDE, name: "Claude", kind: "app" }, { via: OTHER, name: "Notes for you", kind: "app" }]);
+    expect(writer("u-me", OTHER, false, names, "u-me", plainNames)).toBe("Notes for you");
   });
   it("a vault that doesn't list its writers (404 on a released core, 403 for a tag-scoped reader, a failure): every writer as today", async () => {
     for (const fail of [Object.assign(new Error("404 not found"), { status: 404 }), Object.assign(new Error("403"), { status: 403 }), new Error("offline")]) {
@@ -237,55 +261,70 @@ describe("who wrote, in plain words (T-476: the vault's writers, GET /api/writer
     }
     expect((await readWriters(async () => ({ writers: [] }))).size).toBe(0);
   });
-  it("two apps of one name are two writers: numbered, each its own run, and the screen asks the vault once", async () => {
-    const now = Date.now(), at = (m: number) => new Date(now - m * 60_000).toISOString();
+  it("two apps of one name are two writers, numbered by who changed something here first; two phones read alike stay two writers", async () => {
     const rec = (id: string) => ({ id, path: `Pantry/${id}`, createdAt: at(60 * 24 * 30), updatedAt: at(5) });
     const ver = (via: string, m: number) => ({ version_ix: 0, superseded_at: at(m), op: "update", via, actor: "u-me", path: "x", body: "", fields: {} });
-    const PHONE2 = "key:6e6e0000-1111-4222-8333-944455556666";
+    const PHONE2 = uuid("6e6e");
+    // OTHER (9b1c…) changed something first: it is "Claude", whatever the ids' order
     const h = hub({ records: { A: rec("A"), B: rec("B"), C: rec("C"), P: rec("P"), Q: rec("Q") },
       versions: { A: [ver(CLAUDE, 10)], B: [ver(OTHER, 20)], C: [ver("key:me0000aa-1111-4222-8333-944455556666", 30)], P: [ver(PHONE, 40)], Q: [ver(PHONE2, 41)] }, deleted: [],
       self: "me0000aa-1111-4222-8333-944455556666", account: "u-me", writers: [{ via: OTHER, name: "Claude", kind: "app" }, { via: CLAUDE, name: "Claude", kind: "app" },
-        // two phones of the person's, read alike: still two writers, so putting back one's changes leaves the other's
         { via: PHONE, name: cloudOwnName(ANDROID), kind: "person" }, { via: PHONE2, name: cloudOwnName(ANDROID), kind: "person" }] });
-    const since = new Date(now - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
-    const page = await h.call("changes", { vault: "home", since }) as { changes: { id: string; who: string; from: string }[] };
+    const page = await h.call("changes", { vault: "home", since: since() }) as { changes: { id: string; who: string; from: string }[] };
     const by = Object.fromEntries(page.changes.map((c) => [c.id, c]));
-    // numbered by stamp, the same on every screen: CLAUDE (3f2a…) before OTHER (9b1c…)
-    expect([by.A.who, by.B.who, by.C.who]).toEqual(["Claude", "Claude (2)", "You, here"]);
+    expect([by.B.who, by.A.who, by.C.who]).toEqual(["Claude", "Claude (2)", "You, here"]);
     expect(new Set([by.A.from, by.B.from, by.C.from]).size).toBe(3);
     expect([by.P.who, by.Q.who]).toEqual(["You, on your phone", "You, on your phone"]);
     expect(by.P.from).not.toBe(by.Q.from);
     // read again (an AI writing as you look): the writers aren't asked again
-    await h.call("changes", { vault: "home", since });
+    await h.call("changes", { vault: "home", since: since() });
     expect(h.calls.filter((c) => c.path === "/writers")).toHaveLength(1);
   });
   it("a released core answers 404 once for the screen: names as today, not asked again on every read", async () => {
-    const now = Date.now(), since = new Date(now - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
-    const h = hub({ records: { A: { id: "A", path: "A", createdAt: new Date(now - 30 * 864e5).toISOString(), updatedAt: new Date(now - 6e5).toISOString() } },
-      versions: { A: [{ version_ix: 0, superseded_at: new Date(now - 6e5).toISOString(), op: "update", via: CLAUDE, actor: "u-me" }] }, deleted: [] });
-    for (let i = 0; i < 3; i++) expect(((await h.call("changes", { vault: "home", since })) as { changes: { who: string }[] }).changes.map((c) => c.who)).toEqual(["An app (3f2a0000)"]);
+    const h = hub({ records: { A: { id: "A", path: "A", createdAt: at(60 * 24 * 30), updatedAt: at(10) } },
+      versions: { A: [{ version_ix: 0, superseded_at: at(10), op: "update", via: CLAUDE, actor: "u-me" }] }, deleted: [] });
+    for (let i = 0; i < 3; i++) expect(((await h.call("changes", { vault: "home", since: since() })) as { changes: { who: string }[] }).changes.map((c) => c.who)).toEqual(["An app (3f2a0000)"]);
     await h.call("history", { vault: "home", id: "A" });
     expect(h.calls.filter((c) => c.path === "/writers")).toHaveLength(1);
   });
-  it("records an import made are the import's (one read of its receipts), in a run of their own; not what it didn't make", async () => {
-    const now = Date.now(), at = (m: number) => new Date(now - m * 60_000).toISOString(), since = new Date(now - 7 * 864e5).toISOString().replace(/\.\d+Z$/, ".000Z");
+  it("what was kept of a vault's writers goes with its sign-in (sign-out, the vault removed)", async () => {
+    const h = hub({ records: {}, deleted: [], writers: [] });
+    await h.call("changes", { vault: "home", since: since() });
+    forgetWriters("home");
+    await h.call("changes", { vault: "home", since: since() });
+    expect(h.calls.filter((c) => c.path === "/writers")).toHaveLength(2);
+  });
+  it("records an import made are the import's (one small read of its receipts); another writer's import says whose; not what it didn't make", async () => {
     const ME = "key:me0000aa-1111-4222-8333-944455556666";
     const made = (id: string, via: string) => ({ id, path: `Notion/${id}`, createdAt: at(30), updatedAt: at(30), createdVia: via, createdBy: "u-me" });
     const receipt = (id: string, name: string, source: string, ids: string[], via: string) => ({ id: `R-${id}`, path: `Parachute/Receipts/${id}`, createdVia: via, tags: ["parachute-receipt"],
       fields: { receipt: { contract: 1, id, name, version: 1, source, made: { types: {}, records: ids.map((x) => ({ path: `Notion/${x}`, id: x, updated_at: null })) } } } });
     const h = hub({ records: { N1: made("N1", ME), N2: made("N2", ME), X: made("X", CLAUDE), Y: made("Y", CLAUDE) }, deleted: [], self: "me0000aa-1111-4222-8333-944455556666",
       writers: [{ via: CLAUDE, name: "Claude", kind: "app" }],
-      // the Notion import's receipt, and one an AI wrote claiming a record it didn't make the import's (Y is Claude's; the receipt is this device's)
+      // this device's Notion import, which lists Y too (Y is Claude's: not the import's); and an import Claude says it made
       receipts: [receipt("notion-1", "Notion: Recipes", NOTION_SOURCE, ["N1", "N2", "Y"], ME), receipt("garden", "Garden: starter", "https://example.com/garden", ["X"], CLAUDE)] });
-    const page = await h.call("changes", { vault: "home", since }) as { changes: { id: string; who: string; from: string }[] };
+    const page = await h.call("changes", { vault: "home", since: since() }) as { changes: { id: string; who: string; from: string }[] };
     const by = Object.fromEntries(page.changes.map((c) => [c.id, c]));
-    expect([by.N1.who, by.N2.who, by.X.who, by.Y.who]).toEqual(["The Notion import", "The Notion import", "The Garden import", "Claude"]);
+    expect([by.N1.who, by.N2.who, by.X.who, by.Y.who]).toEqual(["The Notion import", "The Notion import", "The Garden import, by Claude", "Claude"]);
     expect(by.N1.from).toBe(by.N2.from);
     expect(by.N1.from).not.toBe("self");
     expect(by.X.from).not.toBe(by.Y.from);
-    expect(h.calls.filter((c) => c.path.includes("tag=parachute-receipt"))).toHaveLength(1);
-    // the record's made-by line says the same
+    const receipts = h.calls.filter((c) => c.path.includes("tag=parachute-receipt"));
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0].path).toContain("limit=20");
+    // the record's made-by line says the same, once the names are read
     expect(((await h.call("get", { vault: "home", id: "N1" })) as { madeBy: string; madeMine: boolean })).toMatchObject({ madeBy: "The Notion import", madeMine: true });
+  });
+  it("opening a record never waits on the writers: drawn with the stamp's words, then told to draw again once they are read", async () => {
+    let open!: () => void;
+    const h = hub({ records: { S: { ...soup, lastUpdatedVia: CLAUDE, updatedVia: CLAUDE, updatedBy: "u-me" } }, writers: [{ via: CLAUDE, name: "Claude", kind: "app" }], account: "u-me",
+      writersWait: new Promise<void>((r) => { open = r; }) });
+    const first = await h.call("get", { vault: "home", id: "S" }) as { changedBy: string };
+    expect(first.changedBy).toBe("An app (3f2a0000)");
+    expect(h.emitted).not.toContain("vault.fresh");
+    open();
+    await expect.poll(() => h.emitted).toContain("vault.fresh");
+    expect(((await h.call("get", { vault: "home", id: "S" })) as { changedBy: string }).changedBy).toBe("Claude");
   });
   it("Home's line names writers by the same rule", async () => {
     const now = new Date().toISOString();

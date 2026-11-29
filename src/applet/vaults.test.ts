@@ -292,9 +292,10 @@ describe("what shows, from what was read before (T-476)", () => {
     await c("get", { vault: "home", id: "a" });
     await c("query", { vault: "home", type: "book" });
     await c("types", { vault: "home" });
-    // the record, and the names it is drawn with (its types; who wrote it: the vault's writers and its imports' receipts)
-    expect([...new Set(reads.map((p) => p.split("?")[0]))].sort()).toEqual(["/records", "/records/a", "/types", "/writers"]);
-    expect([...new Set(calls.filter((x) => x.method === "GET").map((x) => x.path.split("?")[0]))].sort()).toEqual(["/records", "/types"]);
+    // the record, and the names it is drawn with
+    expect([...new Set(reads.map((p) => p.split("?")[0]))].sort()).toEqual(["/records/a", "/types"]);
+    // who wrote it is asked of the hub behind it, never waited on (the vault's writers; its imports' receipts are a /records read)
+    expect([...new Set(calls.filter((x) => x.method === "GET").map((x) => x.path.split("?")[0]))].sort()).toEqual(["/records", "/types", "/writers"]);
   });
   it("a change is judged on the hub now: the record as it is, and the types that publish", async () => {
     const { calls, c } = kept();
