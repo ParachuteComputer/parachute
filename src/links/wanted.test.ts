@@ -32,6 +32,9 @@ describe("the address a person came for", () => {
       s.setItem("parachute.wanted.v1", JSON.stringify({ to, at: 0 }));
       expect(takeWanted(() => true, s, 1), to).toBeNull();
     }
+    // a kept path with anything after it stays inside the app: the path is checked again, the query rides along
+    s.setItem("parachute.wanted.v1", JSON.stringify({ to: "/v/home/n/x?//evil.example", at: 0 }));
+    expect(takeWanted(() => true, s, 1)).toBe("/v/home/n/x?//evil.example");
     s.setItem("parachute.wanted.v1", "not json");
     expect(takeWanted(() => true, s, 1)).toBeNull();
     expect(wantedVault("/v/my%20vault/n/x")).toBe("my vault");
