@@ -26,6 +26,46 @@ function shell(opts: { answer?: "yes" | "no" | "untapped"; people?: PeopleRow; r
   return { call, sheets, done };
 }
 
+describe("sharing a vault on Parachute Cloud, by email (T-476)", () => {
+  const ID = "0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0";
+  const cloud = (answer: "yes" | "no" = "yes") => {
+    const s = shell({ answer, people: { people: [{ key: ID, name: "Bo", role: "member", email: "bo@example.com", signsIn: "email" }], invites: [], byEmail: true } });
+    return s;
+  };
+  it("an invite by email says who gets in and how, on the app's own sheet, before anything is sent", async () => {
+    const s = cloud();
+    const sent: unknown[] = [];
+    const r = createRouter([createVaultsModule(["vaults", "sharing"], { ...(s as any), list: () => [{ key: "recipes", name: "recipes", host: "cloud.example", mine: true, home: false, level: "write", connector: "", view: null, reach: "network" }],
+      door: async () => "records", applets: async () => [], request: async () => [], watch: () => () => {}, access: async () => ({}), revoke: async () => {}, readOnly: async () => {}, emit: () => {},
+      confirm: async (q: { title: string; body: string }) => { s.sheets.push(q); return "yes"; },
+      invite: async (...a: unknown[]) => { sent.push(a); return { id: "abcdefghijklmnop", url: "", expires_at: "2026-12-07T00:00:00.000Z", email: "bo@example.com" }; } } as VaultsDeps)]);
+    await r.call("vaults", "invite", { vault: "recipes", name: "Bo", from: "Ada", email: "bo@example.com", can: "read" }, {}, { charge() {}, closed: () => false });
+    expect(s.sheets[0].title).toBe("Invite Bo to recipes?");
+    expect(s.sheets[0].body).toContain("Parachute mails bo@example.com an invite");
+    expect(s.sheets[0].body).toContain("type a code we mail them");
+    expect(s.sheets[0].body).toContain("They can read everything");
+    expect(sent).toEqual([["recipes", "Bo", "Ada", { email: "bo@example.com", can: "read" }]]);
+  });
+  it("refuses a bad address or level before any sheet", async () => {
+    const s = cloud();
+    for (const bad of [{ email: "not an address" }, { email: "bo@example.com", can: "admin" }]) {
+      await expect(s.call("invite", { vault: "recipes", name: "Bo", ...bad })).rejects.toThrow();
+    }
+    expect(s.sheets).toEqual([]);
+  });
+  it("End names a Cloud person by their address (an account id is no key to show), and takes their id", async () => {
+    const s = cloud();
+    await s.call("end", { vault: "recipes", key: ID });
+    expect(s.sheets[0].body).toContain("Bo (bo@example.com) can no longer read or change recipes");
+    expect(s.done).toEqual(["end 0f1e"]);
+  });
+  it("an invite's short id (Cloud's) can be taken back", async () => {
+    const s = cloud();
+    await s.call("takeBack", { vault: "recipes", id: "abcdefghijklmnop" });
+    expect(s.done).toEqual(["take back"]);
+  });
+});
+
 describe("sharing a vault, from an applet", () => {
   it("a link is made only after the person's yes on the app's own sheet, which says who it lets in and from whom", async () => {
     const s = shell();
