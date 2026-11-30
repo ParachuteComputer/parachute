@@ -287,6 +287,8 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
 export const guarded = (r: { path: string; types: string[]; tags: string[]; extension?: unknown }) =>
   isCodeExtension({ path: r.path, extension: typeof r.extension === "string" ? r.extension : null }) || [...r.types, ...r.tags].some(appsOwn);
 
+/** A folder a read may leave out ("House/"): the vault reads a comma as two names, and the path rules are a write's. */
+const outsideOk = (f: unknown): f is string => str(f, 300) && f.endsWith("/") && !f.includes(",") && !hasHidden(f) && f.split("/").every((s) => s !== "..");
 /** How many folders a read may leave out (the vault binds each one: a cloud vault allows 100 values in a read). */
 export const OUTSIDE_MAX = 80;
 type Where = { field: string; op: (typeof OPS)[number]; value: unknown };
@@ -301,7 +303,7 @@ function queryOf(p: unknown): Query | null {
   if (p.path !== undefined) { if (!str(p.path, 300) || !p.path.endsWith("/") || p.path.split("/").some((s) => s === "..")) return null; q.path = p.path; }
   // folders left out of the list (the Vault applet reads each folder by itself and the rest under them)
   if (p.outside !== undefined) {
-    if (!Array.isArray(p.outside) || p.outside.length > OUTSIDE_MAX || !p.outside.every((f) => str(f, 300) && f.endsWith("/") && !f.includes(",") && f.split("/").every((s) => s !== ".."))) return null;
+    if (!Array.isArray(p.outside) || p.outside.length > OUTSIDE_MAX || !p.outside.every(outsideOk)) return null;
     if (p.outside.length) q.outside = p.outside as string[];
   }
   if (p.where !== undefined) {
@@ -520,9 +522,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (typed.length) u.set("exclude_tag", typed.join(","));
             const raw = await deps.request(vault, "GET", `/${door}?${u.toString()}`);
             if (!Array.isArray(raw)) throw new Error("the vault gave no folder list");
-            // (a name with a comma can't be left out of a read: the vault reads a comma as two names; its notes stay in the list.
+            // (a name that can't be left out of a read (a comma, a hidden character) is not listed: its notes stay in the list.
             // Past 80 folders the biggest 80 are kept: the vault takes no more to leave out of a read)
-            return raw.flatMap((r: unknown) => plain(r) && typeof r.group === "string" && r.group && !r.group.includes(",") && typeof r.value === "number" && !appsPath(`${r.group}/`) ? [{ name: r.group, count: r.value }] : [])
+            return raw.flatMap((r: unknown) => plain(r) && typeof r.group === "string" && r.group && outsideOk(`${r.group}/`) && typeof r.value === "number" && !appsPath(`${r.group}/`) ? [{ name: r.group, count: r.value }] : [])
               .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, OUTSIDE_MAX)
               .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
           } catch (e) { throw failed(e); }

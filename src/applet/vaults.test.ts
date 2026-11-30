@@ -558,6 +558,10 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     expect(await lookup("notes").call("folders", { vault: "home" })).toHaveLength(2);
     await expect(lookup("records", { error: "bad" }).call("folders", { vault: "home" })).rejects.toThrow();
   });
+  it("lists no folder the list couldn't leave out, so one odd name can't make the list unreadable", async () => {
+    const got = await lookup("records", [{ group: "\u2764\uFE0F Health", value: 9 }, { group: "a..b", value: 1 }, { group: "House", value: 2 }, { group: "x".repeat(301), value: 3 }]).call("folders", { vault: "home" }) as { name: string }[];
+    expect(got.map((f) => f.name)).toEqual(["a..b", "House"]);
+  });
   it("keeps the 80 biggest folders at most, and leaves out a name with a comma (the vault reads it as two names)", async () => {
     const rows = [{ group: "Tidy, plain", value: 500 }, ...Array.from({ length: 90 }, (_, i) => ({ group: `F${String(i).padStart(2, "0")}`, value: i + 1 }))];
     const got = await lookup("records", rows).call("folders", { vault: "home" }) as { name: string; count: number }[];
@@ -579,6 +583,7 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     await expect(t.call("query", { vault: "home", outside: ["House"] })).rejects.toThrow();
     await expect(t.call("query", { vault: "home", outside: ["../x/"] })).rejects.toThrow();
     await expect(t.call("query", { vault: "home", outside: ["A, B/"] })).rejects.toThrow();
+    await expect(t.call("query", { vault: "home", outside: ["\u2764\uFE0F Health/"] })).rejects.toThrow();
     await expect(t.call("query", { vault: "home", outside: Array.from({ length: 81 }, (_, i) => `f${i}/`) })).rejects.toThrow();
   });
 });

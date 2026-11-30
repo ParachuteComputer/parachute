@@ -425,7 +425,8 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
       setRows(withLocal(mergeHead(head, was, was !== null && n !== null)));
       setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
       setFailed(null);
-      for (const name of fs.map((f) => f.name).filter((f) => openedRef.current.includes(f) && partsRef.current[f])) {
+      // (the most recently opened eight: a frame may read 60 times in 10 s)
+      for (const name of fs.map((f) => f.name).filter((f) => openedRef.current.includes(f) && partsRef.current[f]).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
         readPart(name, 0).then(({ rows: first, next: more }) => setParts((all) => {
           const was = all[name];
           return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: was?.busy ?? false } };
@@ -505,7 +506,11 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   // (the newest as it was when the list came: it stays put while newer notes land above it)
   const [newest, setNewest] = useState<string | null>(null);
   useEffect(() => { setNewest(null); }, [v.key]);
-  useEffect(() => { if (rows && rows.length && !(newest && rows.some((r) => r.id === newest))) setNewest(rows[0].id); }, [rows, newest]);
+  // (a note saved into a folder leaves the list under the folders: it stays the one open; with every note in a folder, the
+  // first of the first folder that is open is)
+  const inFolders = Object.values(parts).flatMap((p) => p.rows);
+  const lead = rows?.[0] ?? inFolders[0];
+  useEffect(() => { if (lead && !(newest && (rows ?? []).concat(inFolders).some((r) => r.id === newest))) setNewest(lead.id); }, [rows, parts, newest]);
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const noteBack = { label: v.name, onPress: () => open(null) };
