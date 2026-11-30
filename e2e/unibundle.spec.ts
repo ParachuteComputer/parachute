@@ -54,8 +54,10 @@ export default function UniSays() { return <main><h1>Uni says</h1><p id="said"><
     // the list: Vault from Parachute, and none of its others (the person's own Home and Journal stand alone)
     const list = ui(page).getByRole("list", { name: "Applets" });
     await expect(list.getByRole("link", { name: /Uni says/ })).toBeVisible();
-    await expect(list.getByRole("link", { name: /^▦?\s*Vault/ })).toBeVisible();
-    for (const name of [/^.?\s*Notes\b/, /^.?\s*Capture\b/, /^.?\s*Journal\b/]) await expect(list.getByRole("link", { name })).toHaveCount(0);
+    // (Parachute's own, under From Parachute)
+    const own = ui(page).getByRole("list", { name: "From Parachute" });
+    await expect(own.getByRole("link", { name: /^▦?\s*Vault/ })).toBeVisible();
+    for (const name of [/^.?\s*Notes\b/, /^.?\s*Capture\b/, /^.?\s*Journal\b/]) await expect(own.getByRole("link", { name })).toHaveCount(0);
 
     for (const [i, link] of [`${VAULT}:${welcome}`, `${origin}/surface/parachute/v/${VAULT}/n/${welcome}/`, `/surface/parachute/v/${VAULT}/n/${welcome}`].entries()) {
       await page.goto("about:blank"); await page.goto("/");

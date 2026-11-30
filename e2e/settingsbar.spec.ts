@@ -101,6 +101,7 @@ test("a bundle whose bar is empty, or names only its own places, still ends with
   await writeBundle({ bar: [{ screen: "home" }, { shipped: "journal" }, { screen: "settings" }] });
   await page.goto("/");
   // a record can't name, move or hide Settings: an entry that says so is left out, and the shell's own is last
-  await expect(bar(page).getByRole("link")).toHaveText([/Applets/, /Journal/, /Settings/]);
-  await settingsInReach(page, "the list");
+  // (its home is Vault, the starting layout's: the record of `start` says so where it doesn't)
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
+  await settingsInReach(page, "Vault");
 });

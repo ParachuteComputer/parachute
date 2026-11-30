@@ -11,8 +11,10 @@ test.afterEach(clearBarAndHome);
 
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
-const pinsOfRecord = async () => ((await bundleOf())?.body.bar ?? []).map((p: { applet: string }) => p.applet);
-async function start(page: Page) { await page.goto("about:blank"); await page.goto("/"); }
+// (the pins: the starting layout's own place, Vault, is first on the bar and no pin)
+const pinsOfRecord = async () => ((await bundleOf())?.body.bar ?? []).filter((p: { applet?: string }) => p.applet).map((p: { applet: string }) => p.applet);
+/** A start, then Applets (the list), one tap away on the bar. */
+async function start(page: Page) { await page.goto("about:blank"); await page.goto("/"); await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click(); }
 
 test("the list: each applet's Pin pins it to the bar and unpins it, written to the bundle", async ({ page }) => {
   await start(page);

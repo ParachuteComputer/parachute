@@ -12,7 +12,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 test("a home the app can't reach: Journal, Settings and the list offer the vaults it can reach, and one tap makes that home", async ({ page }) => {
   // the home's Parachute doesn't answer for it; the person's other vaults (letters, pantry) do
   await page.route(`${hubState().origin}/vault/${VAULT}/**`, (r) => r.abort("connectionrefused"));
-  await page.goto("/");
+  await page.goto("/applets");
   // the list: the home's line says so, and where to go
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByText(`Can't reach ${VAULT}, your home vault, just now.`)).toBeVisible({ timeout: 20_000 });
