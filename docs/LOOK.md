@@ -16,7 +16,11 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
 - **The places are on the bar, and the one you are in is a tab.** Each place on it (Home, Rooms, Journal, Vault, … and
   Applets) is its mark and its name on the desk's colour; the place you are in is a paper tab the colour of the page,
   joined to it. One tap goes to any place. (Until 11-29 every place was a boxed tab: a row of boxes. One tab reads
-  calmer, and says the same thing. The Daylight keeps every place outlined, the one you are in black.)
+  calmer, and says the same thing. The Daylight keeps every place outlined, the one you are in black.) On a Mac the
+  places stand down the left edge on the page's own paper, not a desk: the sky the page beside them starts with runs on
+  under them, so at a page's head the window is one sky (beside a place that scrolls in its frame, the sky stays in the corner above the places), and the
+  place you are in is a quiet wash (`--tint`), every place the same shape so nothing moves as it changes (11-29: the grey
+  sidebar read as a slab beside the page). The Daylight draws a 2 px rule at its edge, the place you are in black.
 - **Marks are one drawn set.** The characters Parachute's own applets name as their marks (▦ Vault, ✎ Journal, ◉ Capture,
   ⌁ Connect, ⛭ Settings, ⁂ Applets, ⌂ Home, ¶ Notes, ✉ Mail, ◎ Rooms, ☺ People, ❧ Library) are drawn as line icons of
   one weight, in the text's colour (`src/ui/Glyph.tsx`), in the shell and the launcher: as characters they were drawn by
@@ -41,7 +45,7 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
 | | Phone (under 960 px wide) | Mac, and a tablet on its side (960 px and up) |
 | --- | --- | --- |
 | A place | One column that scrolls, the width of the screen | One column at a reading measure (760 px); a `wide` place, two columns |
-| Tabs | Along the foot | Down the left edge, a sidebar; the page takes the rest of the width, an applet all of it |
+| Tabs | Along the foot | Down the left edge, a sidebar on the page's paper, under the same sky; the page takes the rest of the width, an applet all of it |
 | Rooms | The room, with the row of rooms at its head | The list of rooms on the left of the page (beside the sidebar), the room on the right |
 
 The app's own screens (Settings, adding a Parachute, a key) are places like the rest: the sky and their name at the
