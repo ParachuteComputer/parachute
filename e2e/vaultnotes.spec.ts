@@ -131,6 +131,26 @@ test.describe("Vault's notes", () => {
     expect(await vaultUi(page).locator("html").evaluate((h) => h.scrollWidth <= h.clientWidth + 1)).toBe(true);
   });
 
+  test("a note saved in a folder stays in its folder when the list is read again: it is not added to the list under the folders", async ({ page }) => {
+    test.setTimeout(60_000);
+    const probe = await fetch(`${hub().origin}/vault/${VAULT}/api/notes?aggregate%5Bgroup_by%5D=folder&aggregate%5Bop%5D=count`, { headers: { authorization: `Bearer ${hub().token}` } });
+    test.skip(!probe.ok && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder: the notes stay one list");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openVault(page);
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
+    const note = vaultUi(page).getByRole("article", { name: "Compost log" });
+    await note.getByText("Turned the pile on Sunday").click();
+    const box = note.getByRole("textbox", { name: "The note's words" });
+    await box.press("Control+End");
+    await box.pressSequentially(" Added leaves.");
+    await expect.poll(async () => (await under("Garden/Compost log"))[0]?.content, { timeout: 10_000 }).toBe("Turned the pile on Sunday. It steams. Added leaves.");
+    await note.getByRole("button", { name: "Done" }).click();
+    // the list is read again as the change lands (a second after it); then the note is in its folder, once, and not under it
+    await page.waitForTimeout(3000);
+    await expect((await garden(page)).getByRole("button", { name: /Compost log/ })).toHaveCount(1);
+    await expect(notes(page).locator(":scope > .pa-list").getByRole("button", { name: /Compost log/ })).toHaveCount(0);
+  });
+
   test("New note is one tap: type, and it is kept without a Save; its first line names it", async ({ page }) => {
     test.setTimeout(60_000);
     await openVault(page);

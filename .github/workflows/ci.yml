@@ -19,7 +19,7 @@ jobs:
       matrix:
         include:
           - core: "0.8.0"
-          - core: "64557ab874901e5e569855c47e9b2afd19f95102"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
+          - core: "45e44c982e4acb4c55a8ae3d2628e0137e38adec"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
             next: "1"
     name: web (core ${{ matrix.core }})
     runs-on: ubuntu-latest
@@ -114,7 +114,7 @@ jobs:
       matrix:
         include:
           - core: "0.8.0"
-          - core: "64557ab874901e5e569855c47e9b2afd19f95102"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
+          - core: "45e44c982e4acb4c55a8ae3d2628e0137e38adec"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
             next: "1"
     name: shell (core ${{ matrix.core }})
     runs-on: ubuntu-latest

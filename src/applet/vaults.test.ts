@@ -558,6 +558,16 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     expect(await lookup("notes").call("folders", { vault: "home" })).toHaveLength(2);
     await expect(lookup("records", { error: "bad" }).call("folders", { vault: "home" })).rejects.toThrow();
   });
+  it("keeps the 80 biggest folders at most, and leaves out a name with a comma (the vault reads it as two names)", async () => {
+    const rows = [{ group: "Tidy, plain", value: 500 }, ...Array.from({ length: 90 }, (_, i) => ({ group: `F${String(i).padStart(2, "0")}`, value: i + 1 }))];
+    const got = await lookup("records", rows).call("folders", { vault: "home" }) as { name: string; count: number }[];
+    expect(got).toHaveLength(80);
+    expect(got.some((f) => f.name.includes(","))).toBe(false);
+    // the biggest are kept (F10 holds 11 notes, F09 holds 10: the 80th is F10), shown by name
+    expect(got.map((f) => f.name)).toContain("F10");
+    expect(got.map((f) => f.name)).not.toContain("F09");
+    expect(got.map((f) => f.name)).toEqual([...got.map((f) => f.name)].sort());
+  });
   it("takes only a vault", async () => {
     await expect(lookup().call("folders", { vault: "home", path: "House/" })).rejects.toThrow();
   });
@@ -568,6 +578,7 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     expect(u.searchParams.getAll("exclude_path_prefix")).toEqual(["House/", "garden/"]);
     await expect(t.call("query", { vault: "home", outside: ["House"] })).rejects.toThrow();
     await expect(t.call("query", { vault: "home", outside: ["../x/"] })).rejects.toThrow();
+    await expect(t.call("query", { vault: "home", outside: ["A, B/"] })).rejects.toThrow();
     await expect(t.call("query", { vault: "home", outside: Array.from({ length: 81 }, (_, i) => `f${i}/`) })).rejects.toThrow();
   });
 });

@@ -395,9 +395,12 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const local = useRef(new Map<string, Rec>());
   /** a folder's rows with what this screen kept laid over them (a note is never added to a folder it isn't in) */
   const overLocal = (list: Rec[]): Rec[] => list.map((r) => { const l = local.current.get(r.id); return l && (l.updatedAt ?? "") > (r.updatedAt ?? "") ? { ...r, ...l } : r; });
+  /** is a path under one of the vault's folders (its notes are read in the folder, not in the list under them) */
+  const folderOfPath = (path: string) => (folderNow.current ?? []).find((x) => path.toLowerCase().startsWith(`${x.name.toLowerCase()}/`))?.name ?? null;
   const withLocal = (list: Rec[]): Rec[] => {
     let out = list;
     for (const [id, r] of [...local.current].reverse()) {
+      if (folderOfPath(r.path)) continue;
       const has = out.find((x) => x.id === id);
       if (has && (has.updatedAt ?? "") >= (r.updatedAt ?? "")) local.current.delete(id); else out = withSaved(out, r);
     }
@@ -406,16 +409,18 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   useEffect(() => () => local.current.clear(), [v.key]);
   // the folders, then the newest notes outside them, laid over what is shown: a note changed comes to the top, one made
   // shows, the rest stay; each open folder's first page is read again beside them
+  // (a read that fails keeps the folders already known: only a vault that can't group by folder, at its first read, has none)
+  const folderNow = useRef<{ name: string; count: number }[] | null>(null);
   const readFolders = (): Promise<{ name: string; count: number }[]> =>
     typeof (vaults as { folders?: unknown }).folders !== "function" ? Promise.resolve([])
-      : vaults.folders(v.key).then((f: { name: string; count: number }[]) => f.filter((x) => !isNotesFolder(x.name)), () => []);
+      : vaults.folders(v.key).then((f: { name: string; count: number }[]) => (folderNow.current = f.filter((x) => !isNotesFolder(x.name))), () => folderNow.current ?? []);
   const readPart = (name: string, offset: number) => notesFrom(v.key, offset, { path: `${name}/` });
   const load = () => readFolders().then((fs) => {
     // the same folders as when the list was read before? Else what was read further down was read at other places
     const same = fs.map((f) => f.name).join("\n") === foldersRef.current;
-    foldersRef.current = fs.map((f) => f.name).join("\n");
-    setFolders(fs);
     return notesFrom(v.key, 0, { outside: outsideOf(fs) }).then(({ rows: head, next: n }) => {
+      foldersRef.current = fs.map((f) => f.name).join("\n");
+      setFolders(fs);
       const was = same ? rowsRef.current : null;
       setRows(withLocal(mergeHead(head, was, was !== null && n !== null)));
       setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
@@ -423,7 +428,7 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
       for (const name of fs.map((f) => f.name).filter((f) => openedRef.current.includes(f) && partsRef.current[f])) {
         readPart(name, 0).then(({ rows: first, next: more }) => setParts((all) => {
           const was = all[name];
-          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: false } };
+          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: was?.busy ?? false } };
         }), () => {});
       }
     });
@@ -455,7 +460,7 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   // the list is read while it shows: on a phone an open note has taken its place, and a note opened straight from a
   // link or from Changes reads only itself (a frame's reads are counted: applet/contract.ts)
   const listed = wide || (record === null && fresh === null);
-  useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; asked.current = new Set(); }, [v.key]);
+  useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; folderNow.current = null; asked.current = new Set(); }, [v.key]);
   // the applets kept in this vault (the person's own, one an AI just wrote): a fourth door, only when there are any.
   // Counted while the list shows (a note opened straight from a link reads only itself)
   const [applets_n, setAppletsN] = useState(0);
@@ -506,9 +511,10 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const noteBack = { label: v.name, onPress: () => open(null) };
   const note = openNow
     ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} open={(id) => open(id)} back={wide ? undefined : noteBack}
-        onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); const f = (folders ?? []).find((x) => n.path.toLowerCase().startsWith(`${x.name.toLowerCase()}/`));
-          if (f) setParts((all) => all[f.name] ? { ...all, [f.name]: { ...all[f.name], rows: withSaved(all[f.name].rows, n) } } : all);
-          else setRows((was: Rec[] | null) => was && withSaved(was, n)); }} />
+        onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
+          const f = folderOfPath(n.path);
+          setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, k === f ? { ...p, rows: withSaved(p.rows, n) } : { ...p, rows: p.rows.filter((r) => r.id !== n.id) }])));
+          setRows((was: Rec[] | null) => was && (f ? was.filter((r) => r.id !== n.id) : withSaved(was, n))); }} />
     : null;
   // a phone: the open note takes the list's place
   if (note && !wide) return <Page className="vlt"><style>{CSS}</style><div className="paper">{note}</div></Page>;

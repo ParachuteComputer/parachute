@@ -37,6 +37,7 @@ const createFn = vi.fn();
 const updateFn = vi.fn();
 const typesFn = vi.fn();
 const foldersFn = vi.fn();
+const watchers: ((e: { remove?: string }) => void)[] = [];
 
 const now = Date.now();
 const ago = (mins: number) => new Date(now - mins * 60_000).toISOString();
@@ -95,7 +96,7 @@ const parachuteKit = {
     folders: (...a: unknown[]) => foldersFn(...a),
     history: vi.fn(async () => []),
     applets: vi.fn(async () => []),
-    watch: () => () => {},
+    watch: (_k: string, _t: unknown, cb: (e: { remove?: string }) => void) => { watchers.push(cb); return () => {}; },
   },
 };
 
@@ -132,6 +133,7 @@ describe("Vault notes view: folders come from the vault, each read when it opens
   beforeEach(() => {
     savedStore.clear();
     toastCalls.length = 0;
+    watchers.length = 0;
     queryFn.mockReset().mockImplementation(hubQuery);
     foldersFn.mockReset().mockImplementation(async () => folderList());
     getFn.mockReset().mockImplementation(async (_v: string, id: string) => SAMPLE_RECORDS.find((r) => r.id === id) ?? SAMPLE_RECORDS[0]);
@@ -219,6 +221,30 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     await section();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search home" }), { target: { value: "warranty" } });
     await waitFor(() => expect(screen.getByRole("region", { name: "Found" }).textContent).toContain("Warranty"));
+  });
+
+  it("a failed read of the folders (a dropped connection on the next refresh) keeps the folders and their notes", async () => {
+    savedStore.set("open:home", ["Archive"]);
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(folder(region, "Archive").textContent).toContain("Warranty"));
+    foldersFn.mockReset().mockRejectedValue(new Error("network"));
+    const before = queryFn.mock.calls.length;
+    watchers.forEach((w) => w({}));
+    await waitFor(() => expect(queryFn.mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+    expect(region.querySelectorAll("details.folder").length).toBe(3);
+    expect(folder(region, "Archive").textContent).toContain("Warranty");
+    expect(region.textContent).toContain("Wifi password");
+  });
+
+  it("a note deleted elsewhere leaves its folder too", async () => {
+    savedStore.set("open:home", ["Archive"]);
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(folder(region, "Archive").textContent).toContain("Warranty"));
+    watchers.forEach((w) => w({ remove: "r-old-2" }));
+    await waitFor(() => expect(folder(region, "Archive").textContent).not.toContain("Warranty"));
+    expect(folder(region, "Archive").textContent).toContain("Tax 2019");
   });
 
   it("a vault that can't list folders keeps the notes as one list, as before", async () => {
