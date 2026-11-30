@@ -8,6 +8,8 @@
 //   app.pins()             what is on the bar: the home applet and the pins, by name, glyph and address
 //   app.open({href})       go to a note or an applet in the app (an applet at a room: ?room=&event=, its launch), during
 //                          a tap only (and a tap there starts it as any tap does)
+//   app.yourAccount()      (open) go to Settings › Your account (Parachute Cloud's account page, linked out from there),
+//                          during a tap only: the one screen of the app's own an applet may send the person to
 //   app.links({links, from?})        (open) what each note link leads to: "note", "away" or null (links/resolve.ts)
 //   app.follow({link, from?, choose?}) (open) open what a note link leads to, during a tap (`choose`: Open with…)
 //   app.address({note})    (open) a note's address in the applet's own vault: the one form a link to a note is written in
@@ -70,6 +72,8 @@ export type AppDeps = {
 export const notTapped = () => new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
 
 export const RECENT_MAX = 40;
+/** Settings › Your account (views/AccountSettings.tsx scrolls to it): never an address an applet names itself. */
+export const YOUR_ACCOUNT = "/settings#account";
 /** The most note links one `links` call asks about. */
 export const LINKS_MAX = LINKS_PER_CALL;
 /** What a links call over the frame's read budget hears: wait, then ask again (kit/links.tsx). */
@@ -116,6 +120,11 @@ export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now:
         run: async (_v: null, _s, ctx) => deps.changes((n) => ctx.charge(n)),
       },
       pins: { cap: null, validate: (p) => { need("pins"); return plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }; }, run: async () => deps.pins() },
+      yourAccount: {
+        cap: null,
+        validate: (p) => { need("open"); return plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }; },
+        run: async () => deps.open(YOUR_ACCOUNT),
+      },
       open: {
         cap: null,
         validate: (p) => { need("open"); return plain(p) && hasOnly(p, ["href"]) && typeof p.href === "string" && p.href.length <= 600 && appHref(p.href) ? { ok: true, value: p.href } : { ok: false }; },

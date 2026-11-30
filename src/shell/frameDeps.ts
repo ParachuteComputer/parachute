@@ -23,6 +23,7 @@ import { originOf, listVaults, hostOf, type VaultRecord } from "../vault/store";
 import { dismissVault, newVaultsOn, opensAs, startAddVault } from "../vault/newVaults";
 import type { HostDeps } from "./frameBridge";
 import { atFirstEntry } from "../ui/history";
+import { newPlaces, notNow, pinNew } from "./newApplets";
 import { barOwnIds, bundleMissing, bundleNewer, barNow, openBundleNow, pinApplet, startApplet } from "./homeSettings";
 import { offered, offersIn, offersOwn, namesApplet, type Bundle } from "./bundles";
 import { chooseStart, forgetStart, START_WAIT_MS } from "./start";
@@ -48,6 +49,7 @@ export const homeNow = () => {
       return { hub: p.hub, host: p.host, name: p.name, home: p.home, signedIn: p.vaults.length > 0, ...(fresh.length ? { fresh, lines } : {}) };
     }), ...(bundle.look === "notes" ? { look: "notes" as const, app: "simple" as const } : {}),
     ...(bundle.live ? { barTheirs: true as const } : {}), ...(() => { const own = barOwnIds(b.entries, bundle); return own.length ? { barOwn: own } : {}; })(), ...(missing ? (newer ? { notice: "bundle-newer" as const, noticeName: newer } : { notice: "bundle-record" as const }) : {}),
+    ...(() => { const n = newPlaces(); return n.length ? { newApplets: n.map((x) => ({ vault: x.vault, noteId: x.noteId })) } : {}; })(),
     ...viewerNow(), ...officialNow() };
 };
 /** A home's copy of one of Parachute's own (the old Add Capture wrote these), listed beside Parachute's own: said so. */
@@ -100,7 +102,10 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
     window.location.assign(await startAddVault(hub, vault));
   },
   dismissVault: (hub, vault) => dismissVault(hub, vault),
-  pin: (vault, noteId, on) => pinApplet(vault, noteId, on),
+  // pinning one the person's AI just made answers it too (shell/newApplets.ts)
+  pin: (vault, noteId, on) => (on && newPlaces().some((n) => n.vault === vault && n.noteId === noteId) ? pinNew(vault, noteId) : pinApplet(vault, noteId, on)),
+  // only one the bar shows as New: a frame can't write anything else into the settings note
+  notNow: async (vault, noteId) => { if (!newPlaces().some((n) => n.vault === vault && n.noteId === noteId)) throw new Error("not_allowed"); await notNow(vault, noteId); },
   start: async (vault, noteId) => {
     await startApplet(vault, noteId);
     if (noteId === null) forgetStart(); else if (from === "built-in") chooseStart(vault, noteId);

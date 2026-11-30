@@ -98,6 +98,7 @@ import { chosenFiles } from "../applet/upload";
 import { takeMark } from "../open/mark";
 import { chooseStart, startChosenHere, takeStart } from "../shell/start";
 import { barNow, barOwnIds, pinApplet, settingsReadNow, useSettings } from "../shell/homeSettings";
+import { madeLine, notNow, pinNew, useNewPlaces } from "../shell/newApplets";
 import { offersOwn } from "../shell/bundles";
 import { backOrLauncher } from "../ui/Bar";
 import NoVault from "../ui/NoVault";
@@ -621,13 +622,17 @@ export default function AppletScreen() {
   // for its notes
   const pinVault = officialOf(pinId) ? homeVault()?.key : rec?.key;
   const pinnedHere = !!pinVault && barHere.pins.some((p) => p.vault === pinVault && p.noteId === pinId);
+  // one the person's AI just made, on the bar as New (shell/newApplets.ts): Pin keeps it there, Not now takes it off;
+  // opening it answers nothing
+  const fresh = useNewPlaces().find((p) => p.vault === pinVault && p.noteId === pinId) ?? null;
   // another applet on this screen: the last one's error doesn't carry over
   useEffect(() => { setPinError(null); }, [rec?.key, appletId]);
-  const togglePin = () => {
+  const pinAct = (f: () => Promise<void>) => {
     if (!pinVault || !pinId || pinBusy) return;
     setPinBusy(true); setPinError(null);
-    pinApplet(pinVault, pinId, !pinnedHere).then(() => setPinBusy(false), (e: unknown) => { setPinError(e instanceof Error ? e.message : "That couldn't be saved."); setPinBusy(false); });
+    f().then(() => setPinBusy(false), (e: unknown) => { setPinError(e instanceof Error ? e.message : "That couldn't be saved."); setPinBusy(false); });
   };
+  const togglePin = () => pinAct(() => (fresh && !pinnedHere ? pinNew(pinVault!, pinId) : pinApplet(pinVault!, pinId, !pinnedHere)));
   // a notification's tap opens the applet at a room and message (services/notifyLink.ts)
   const launch: { room: string; event?: string } | { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" } | null = launchOf(params) ?? (entry?.app.includes("vaults") ? vaultLaunchOf(params) : null);
   const launchKey = launch ? ("room" in launch ? `${launch.room}|${launch.event ?? ""}` : `${launch.vault}|${launch.record ?? ""}|${launch.show ?? ""}|${location.key}`) : "";
@@ -763,6 +768,7 @@ export default function AppletScreen() {
   const pinName = !canPin ? null : entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : null;
   const shell = (body: React.ReactNode, onMenu?: () => void) => <main className="screen applet-screen"><Bar title={entry ? `${entry.manifest.glyph} ${name}${theirsLabel}` : loaded.state === "newer" ? `${loaded.entry.manifest.glyph} ${loaded.entry.manifest.name}${theirsLabel}` : "Applet"} back={true} onBack={back} onMenu={onMenu}>
     {pinName && <PinButton name={pinName} pinned={pinnedHere} busy={pinBusy} onToggle={togglePin} />}
+    {fresh && <button type="button" className="quiet-button" disabled={pinBusy} title={madeLine(fresh)} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button>}
   </Bar>{pinError && <p className="error" role="alert">{pinError}</p>}{atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}{body}</main>;
 
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the

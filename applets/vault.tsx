@@ -18,7 +18,9 @@ import { app, Button, Empty, Field, Fields, link as links_, List, Loading, Note,
 
 type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** where a published record is read (this plus its id): null where the hub has none; absent from an older app */
-  view?: string | null; reach?: "this-device" | "network" | "anyone" };
+  view?: string | null; reach?: "this-device" | "network" | "anyone";
+  /** on Parachute Cloud: who reaches it is on Cloud's account page (Settings › Your account); absent from an older app */
+  cloud?: boolean };
 type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
 type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
 type Rec = { id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
@@ -574,6 +576,8 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   const isTag = type.startsWith("#");
   const name = isTag ? type.slice(1) : type;
   const [spec, setSpec] = useState<TypeRow | null>(null);
+  // the type's fields have been asked for (answered or not): which filters are text is known only then
+  const [specKnown, setSpecKnown] = useState<string | null>(null);
   const [views, setViews] = useState<View[]>([]);
   const [view, setView] = useSaved<View>(`view:${v.key}:${type}`, PLAIN);
   const [rows, setRows] = useState<Rec[] | null>(null);
@@ -587,7 +591,13 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   const asked = useRef(0);
   // how far into the hub's list the pages have read (what lands live isn't part of it)
   const read = useRef(0);
-  const q = (offset: number) => ({ ...(isTag ? { tag: name } : { type: name }), ...(term ? { search: term } : {}), where: view.where,
+  // a filter on a text field finds the words anywhere in it, any case ("Lena" finds "Lena Brandt", T-476 sims): the
+  // hub's query matches whole values only (core has no contains), so such a filter isn't sent; the rows read are
+  // narrowed here. Kept in a view as it always was (op eq), so an older build reads the same view as a whole match
+  const textual = (w: Where) => w.op === "eq" && typeof w.value === "string" && kindOf(spec?.fields?.[w.field]) === "text";
+  const hubWhere = view.where.filter((w) => !textual(w));
+  const words = view.where.filter(textual).map((w) => ({ field: w.field, value: String(w.value).toLocaleLowerCase() }));
+  const q = (offset: number) => ({ ...(isTag ? { tag: name } : { type: name }), ...(term ? { search: term } : {}), where: hubWhere,
     ...(view.group ? { sort: { by: view.group, dir: "asc" } } : view.sort ? { sort: view.sort } : {}), limit: PAGE, offset });
   // read again (a pull, the vault's answer differing from what showed): the rows stay until the new ones come
   const load = (again = false) => {
@@ -606,8 +616,10 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   };
   const readViews = () => vaults.query(v.key, { tag: "parachute-view", path: `${VIEWS}${clean(type) || "_"}/`, limit: 20 })
     .then((x: { records: Rec[] }) => setViews(x.records.flatMap((r) => { const f = r.fields.view as View | undefined; return f && typeof f === "object" ? [{ ...PLAIN, ...f, name: r.title, id: r.id }] : []; })), () => setViews([]));
-  useEffect(() => { vaults.types(v.key).then((t: TypeRow[]) => setSpec(t.find((x) => x.name === name && x.kind === (isTag ? "tag" : "type")) ?? t.find((x) => x.name === name) ?? null), () => setSpec(null)); void readViews(); }, [v.key, type]);
-  useEffect(() => { void load(); }, [v.key, type, term, JSON.stringify(view.where), JSON.stringify(view.sort), view.group]);
+  useEffect(() => { const at = `${v.key}|${type}`; vaults.types(v.key).then((t: TypeRow[]) => setSpec(t.find((x) => x.name === name && x.kind === (isTag ? "tag" : "type")) ?? t.find((x) => x.name === name) ?? null), () => setSpec(null)).finally(() => setSpecKnown(at)); void readViews(); }, [v.key, type]);
+  // (once the fields are known with a filter on: the read waits rather than reading twice)
+  const fieldsKnown = specKnown === `${v.key}|${type}` || view.where.length === 0;
+  useEffect(() => { if (fieldsKnown) void load(); }, [v.key, type, term, JSON.stringify(hubWhere), JSON.stringify(view.sort), view.group, fieldsKnown]);
   // what an AI (or another device) writes lands here as it happens
   const narrowed = useRef(false);
   narrowed.current = !!term || view.where.length > 0;
@@ -653,8 +665,10 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   const columns = [{ key: "title", label: "Name", width: 22, sortable: false }, ...cols.map((c) => ({ key: c, label: label(c), align: ["number"].includes(kindOf(spec?.fields?.[c])) ? "end" as const : "start" as const })), { key: "updated", label: "Updated", width: 9 }];
   const tableRow = (r: Rec) => ({ key: r.id, current: r.id === record, label: `Open ${r.title}`, onPress: () => open(r.id),
     cells: { title: r.title, updated: when.short(r.updatedAt), ...Object.fromEntries(cols.map((c) => [c, shownAs(spec?.fields?.[c], r.fields[c])])) } });
+  // the rows read, narrowed by the text filters (above)
+  const shownRows = rows && words.length ? rows.filter((r) => words.every((w) => shown(r.fields[w.field]).toLocaleLowerCase().includes(w.value))) : rows;
   // each value once, in the order it first comes (a search's order isn't the group's)
-  const groups = view.group && rows ? [...rows.reduce((g: Map<string, Rec[]>, r) => {
+  const groups = view.group && shownRows ? [...shownRows.reduce((g: Map<string, Rec[]>, r) => {
     const k = shownAs(spec?.fields?.[view.group!], r.fields[view.group!]) || "–";
     g.set(k, [...(g.get(k) ?? []), r]);
     return g;
@@ -680,14 +694,17 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
       <div className={`cols${record ? " peek" : ""}`}>
         <section>
           {failed ? <Problem error={failed} onRetry={load}>These records couldn't be read</Problem>
-            : rows === null ? <Loading />
-            : !rows.length ? <Empty>{term || view.where.length ? "Nothing matches." : `No ${label(name)} records yet.`}</Empty>
+            : rows === null || shownRows === null ? <Loading />
+            : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${label(name)} records yet.`}</Empty>
+              {more && <div className="acts"><Button small onClick={next} disabled={busy}>Read more</Button></div>}</>
             : view.layout === "list"
-              ? <List label={label(name)} hideLabel rows={rows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
+              ? <List label={label(name)} hideLabel rows={shownRows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />
               : <Table label={label(name)} columns={columns} sort={view.group ? undefined : view.sort ?? undefined} onSort={(k) => sortBy(k === "updated" ? "updated" : k)}
-                  {...(groups ? { groups: groups.map((g) => ({ key: g.key, label: g.label, count: g.rows.length, rows: g.rows.map(tableRow) })) } : { rows: rows.map(tableRow) })}
+                  {...(groups ? { groups: groups.map((g) => ({ key: g.key, label: g.label, count: g.rows.length, rows: g.rows.map(tableRow) })) } : { rows: shownRows.map(tableRow) })}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />}
+          {/* a text filter narrows only what was read: said while the hub has more */}
+          {words.length > 0 && more && !!shownRows?.length && <p className="note-meta">Matches among the records read so far. More reads more.</p>}
           {canWrite && <Field label={`New ${isTag ? `#${name}` : label(name)}`} placeholder="Its name" action="Add" onAction={add} />}
           {canWrite && template && <p className="note-meta">A new {label(name)} starts from the template {template.title}.</p>}
           {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
@@ -1169,7 +1186,10 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
             {canCopy && <Button small onClick={() => copy(made.url)}>Copy link</Button>}
           </div>}
         </div>}
-        {listed && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
+        {/* on Parachute Cloud the AIs and apps connected are on its account page: one line there, no hub's yes to ask */}
+        {v.cloud && <div className="acts"><p className="note-meta">The AIs and apps connected to {v.name} are on your account page, where you can disconnect them.</p>
+          {typeof (app as { yourAccount?: unknown }).yourAccount === "function" && <Button small kind="quiet" onClick={() => void (app as unknown as { yourAccount(): Promise<boolean> }).yourAccount().catch(() => false)}>Settings › Your account</Button>}</div>}
+        {listed && !v.cloud && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
           : managing === null ? <Loading />
           : !managing && <div className="acts"><p className="note-meta">Your hub keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
@@ -1183,7 +1203,7 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
           ...a.applets.map((x) => ({ key: `applet:${x.noteId}`, glyph: x.glyph, title: x.name, meta: `an applet on this device · ${x.changes ? "reads and changes" : "reads"}${x.since ? ` · since ${when.date(x.since)}` : ""}`,
             aside: <Button small kind="quiet" onClick={() => vaults.revoke(v.key, x.noteId).then(() => { toast(`${x.name} revoked.`); return load(); }, (e: unknown) => quiet(e, "Not revoked"))}>Revoke</Button> })),
           ...apps, ...endedRows("apps")]} />
-        {!listed && <p className="note-meta">The keys and AIs your hub has let in are listed on your hub, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your hub can't list them here yet."}</p>}
+        {!listed && !v.cloud && <p className="note-meta">The keys and AIs your hub has let in are listed on your hub, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your hub can't list them here yet."}</p>}
         {pub && pub.length > 0 && <List label="Anyone with the link" rows={pub.map((r) => ({ key: r.id, title: r.title, meta: v.view === null ? "marked published: this Parachute has no link for it yet" : "published: anyone with its link can read it" }))} />}
       </section>}
     </Page>
