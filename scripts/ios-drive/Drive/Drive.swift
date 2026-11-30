@@ -149,11 +149,15 @@ final class Drive: XCTestCase {
         // Vault first (the starting layout, T-476 11-30); every applet one tap away in Applets, on the bar
         wait("Applets", 60)
         shot("05a-vault")
-        // the bar's link (Vault has an Applets button of its own)
+        // the bar's link (Vault has an Applets of its own): from Settings, where Vault is hidden; a tap a busy
+        // simulator drops is made again
+        press("Settings")
+        wait("Your bar", 30)
         let tab = app.links.matching(NSPredicate(format: "label == %@", "Applets")).firstMatch
         XCTAssert(tab.waitForExistence(timeout: 20), "no Applets on the bar")
-        tab.tap()
-        wait("write a line, see your days", 60)
+        let list = any("label CONTAINS %@ OR value CONTAINS %@", "write a line, see your days", "write a line, see your days")
+        for _ in 0..<3 where !list.exists { tab.tap(); _ = list.waitForExistence(timeout: 20) }
+        wait("write a line, see your days", 30)
         shot("05-applets")
         footOnTheBottom()
 
