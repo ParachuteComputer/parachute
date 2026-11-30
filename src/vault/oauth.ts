@@ -82,7 +82,7 @@ export type Pending = {
   /** at sign-in: the vault asked for is to be this device's home */
   home?: boolean;
   /** at sign-in: whose each listed vault is, as the person said; kept only when the hub's consent comes back */
-  marks?: { listed: string[]; whose: "mine" | "theirs"; mine: string[] | null; solo: boolean };
+  marks?: { listed: string[]; whose: "mine" | "theirs"; mine: string[] | null };
   issuer: string;
   tokenEndpoint: string;
   /** where Sign out ends the sign-in, when the hub names one on its own origin */

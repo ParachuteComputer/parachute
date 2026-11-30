@@ -18,7 +18,7 @@ const KEYS = process.env.BUZZ_KEYS ?? "";
 test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 /** The shell's recorder sheet, recording from the applet's tap: a moment of the fake microphone, then Send. */
 async function recordOnSheet(page: Page, name: string, seconds = 2) {

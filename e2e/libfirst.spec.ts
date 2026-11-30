@@ -43,7 +43,8 @@ async function offered(page: Page, vault: string, admin: boolean, said: string) 
     execFileSync("node", [join(import.meta.dirname, "..", "scripts", "install-applets.ts"), "--hub", h.origin, "--vault", vault, "--token-file", join(dir, "token"), "--applet", "library", "--applet", "languages", "--apply"], { stdio: "pipe" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
   await page.clock.fastForward("01:05");
-  await page.goto("/");
+  // the list, Applets: its foot holds the vaults not open here
+  await page.goto("/applets");
   const open = ui(page).getByRole("button", { name: `Open ${vault}${said}`, exact: true });
   await expect(open).toBeVisible({ timeout: 20_000 });
   return open;
@@ -84,7 +85,7 @@ test("a vault made later, opened from the list: its applet asks on one card, and
   await open.click();
   await page.waitForURL((u) => u.origin === h.origin || u.pathname === "/oauth/callback");
   // every screen until it is back: the hub's, and the app's
-  const asked = await approveUntilBack(page, h.origin, app, async (p) => { await shot(p, "app-which-are-yours"); }, "/", async (p) => { await shot(p, "hub-consent"); });
+  const asked = await approveUntilBack(page, h.origin, app, async (p) => { await shot(p, "app-which-are-yours"); }, "/applets", async (p) => { await shot(p, "hub-consent"); });
   await shot(page, "back-on-the-list");
   const library = ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Library/ });
   await expect(library).toBeVisible({ timeout: 20_000 });
@@ -138,7 +139,7 @@ test("a vault this device already opened as someone else's: Mine in Settings, Li
   await expect(open).toHaveCount(0);
   await marked.click();
   await page.waitForURL((u) => u.origin === h.origin || u.pathname === "/oauth/callback");
-  await approveUntilBack(page, h.origin, app);
+  await approveUntilBack(page, h.origin, app, undefined, "/applets");
   await expect(await libraryCard(page)).toContainText(/someone else's vault/);
   await allow(page, app);
   await frame(page).getByRole("button", { name: "Add a book" }).click();
@@ -154,7 +155,7 @@ test("a vault this device already opened as someone else's: Mine in Settings, Li
   await sheet.getByRole("button", { name: `${ALREADY} is mine` }).click();
   await expect(sheet).toHaveCount(0);
   // Library asks once more (it now asks for the picker); the hub already lets Parachute change notes there
-  await page.goto("/");
+  await page.goto("/applets");
   const card = await libraryCard(page);
   await expect(card).toContainText(`From your vault ${ALREADY}`);
   await expect(card).toContainText(/files you pick/);

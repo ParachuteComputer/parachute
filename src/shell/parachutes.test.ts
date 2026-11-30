@@ -55,46 +55,47 @@ afterEach(() => { vi.unstubAllGlobals(); for (const k of ["garden", "work"]) dro
 
 const settingsWritten = () => writes.find((w) => (w.body.metadata as { parachute?: unknown } | undefined)?.parachute)?.body.metadata as { parachute: Record<string, unknown> } | undefined;
 
-describe("who starts on Parachute Simplified", () => {
-  it("a person new to the app on Parachute Cloud, with their home read only: nothing is written, this device opens Parachute Simplified, and the note follows once they let Parachute change notes there", async () => {
+describe("a sign-in chooses no bundle (T-476, 11-30: no choice means Parachute's own starting layout)", () => {
+  it("a person new to the app on Parachute Cloud, with their home read only: nothing is written, and the list of Parachutes follows (with no bundle) once they let Parachute change notes there", async () => {
     const home = hold("garden");
-    await afterSignIn(HUB, [home], true, true);
+    await afterSignIn(HUB);
     expect(writes).toEqual([]);
-    expect(settingsNow().bundle).toBe("simple");
-    // the person lets Parachute change notes in their home (vault/reach.ts): the list and the app are written then
+    expect(settingsNow().bundle).toBeNull();
     saveVault({ ...home, scope: "vault:garden:read vault:garden:write" });
     dropClient(home.key);
     await listWaiting();
-    expect(settingsWritten()?.parachute).toMatchObject({ bundle: "simple", hubs: [{ hub: HUB }] });
+    expect(settingsWritten()?.parachute).toMatchObject({ hubs: [{ hub: HUB }] });
+    expect(settingsWritten()?.parachute).not.toHaveProperty("bundle");
+    expect(settingsWritten()?.parachute).not.toHaveProperty("app");
     expect(writes.every((w) => w.vault === "garden")).toBe(true);
   });
-  it("a home that may be written already: the note is made with app: simple", async () => {
-    await afterSignIn(HUB, [hold("garden", false, "write")], true, true);
-    expect(settingsWritten()?.parachute).toMatchObject({ bundle: "simple", hubs: [{ hub: HUB }] });
+  it("a home that may be written already: the note is made with the Parachute listed and no bundle", async () => {
+    hold("garden", false, "write");
+    await afterSignIn(HUB);
+    expect(settingsWritten()?.parachute).toMatchObject({ hubs: [{ hub: HUB }] });
+    expect(settingsWritten()?.parachute).not.toHaveProperty("bundle");
   });
   it("a person whose home already holds settings: what the note says stays", async () => {
-    notes.work = [{ id: "s1", path: "Parachute/Settings", tags: ["parachute-settings"], metadata: { parachute: { hubs: [] } }, content: "", updatedAt: "2026-11-01T00:00:00Z" }];
-    await afterSignIn(HUB, [hold("work", false, "write")], true, true);
-    expect(settingsWritten()?.parachute).not.toHaveProperty("bundle");
-    expect(settingsNow().bundle).toBeNull();
+    notes.work = [{ id: "s1", path: "Parachute/Settings", tags: ["parachute-settings"], metadata: { parachute: { hubs: [], bundle: "mine" } }, content: "", updatedAt: "2026-11-01T00:00:00Z" }];
+    hold("work", false, "write");
+    await afterSignIn(HUB);
+    expect(settingsWritten()?.parachute).toMatchObject({ bundle: "mine", hubs: [{ hub: HUB }] });
   });
-  it("a home that couldn't be read may hold settings: no app is chosen", async () => {
-    refuse.add("work");
-    await afterSignIn(HUB, [hold("work")], true, true);
-    expect(settingsWritten()?.parachute ?? {}).not.toHaveProperty("bundle");
-    expect(settingsNow().bundle).toBeNull();
+  it("a person this device started on `simple` before 11-30 (no note written yet): still `simple`, and the note made later says so", async () => {
+    localStorage.setItem("parachute.app.simple-here.v1", "1");
+    try {
+      const home = hold("garden");
+      await afterSignIn(HUB);
+      expect(settingsNow().bundle).toBe("simple");
+      saveVault({ ...home, scope: "vault:garden:read vault:garden:write" });
+      dropClient(home.key);
+      await listWaiting();
+      expect(settingsWritten()?.parachute).toMatchObject({ bundle: "simple", hubs: [{ hub: HUB }] });
+    } finally { localStorage.removeItem("parachute.app.simple-here.v1"); }
   });
-  it("a device that had a home already: no app is chosen", async () => {
-    await afterSignIn(HUB, [hold("garden", false, "write")], true, false);
-    expect(settingsWritten()?.parachute ?? {}).not.toHaveProperty("bundle");
-  });
-  it("someone else's vaults on Cloud only (none of the person's own): no settings note, no app", async () => {
-    await afterSignIn(HUB, [hold("garden", true)], true, true);
+  it("someone else's vaults only (none of the person's own): no settings note", async () => {
+    hold("garden", true);
+    await afterSignIn(HUB);
     expect(settingsWritten()).toBeUndefined();
-  });
-  it("a hub that isn't Parachute Cloud: listed when the home may be written, no app", async () => {
-    await afterSignIn(HUB, [hold("garden", false, "write")], false, true);
-    expect(settingsWritten()?.parachute).toBeDefined();
-    expect(settingsWritten()?.parachute).not.toHaveProperty("bundle");
   });
 });

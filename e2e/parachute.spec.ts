@@ -10,7 +10,7 @@ import { api, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 const hub = () => hubState();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const captureAt = `/v/${VAULT}/a/${encodeURIComponent("parachute:capture")}`;
 const root = join(import.meta.dirname, "..");
 const record = JSON.parse(readFileSync(join(root, "applets/capture.json"), "utf8")) as { path: string; extension: string; tags: string[]; fields: Record<string, unknown>; version?: number };

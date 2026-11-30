@@ -10,7 +10,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 test("Journal's Save: its words stand out from its fill on every frame, through the save", async ({ page }) => {
   const stamp = Date.now().toString(36);
   await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-  const app = page.frameLocator("iframe.applet-frame");
+  const app = page.frameLocator("iframe.applet-frame:visible");
   await app.getByLabel("Write in your journal").fill(`Contrast check ${stamp}`);
   const save = app.getByRole("button", { name: /^Save/ });
   // start sampling in the frame, then tap

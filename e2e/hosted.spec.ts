@@ -19,7 +19,7 @@ let door: CloudDoor, origin = "", seen: string[] = [];
 test.beforeAll(async () => { door = await startCloudDoor(); origin = door.origin; seen = door.seen; });
 test.afterAll(async () => { await door.close(); });
 
-const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame");
+const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const errors = (page: Page) => { const out: string[] = []; page.on("console", (m) => { if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) out.push(m.text().slice(0, 200)); }); return out; };
 
 test("served by a Parachute: nothing to type, sign in there, and Vault runs under the host's policy; a reload stays in the app", async ({ page }) => {

@@ -17,6 +17,7 @@ import { isTechneOrigin, parseTechne, type Techne } from "./techne.ts";
 import { parseSignals, type Signal } from "./signals.ts";
 import { parseSettings, type SettingsSection } from "./settingsSection.ts";
 import { inParachuteSpace } from "./parachuteSource.ts";
+import { copiedFromOf, type CopiedFrom } from "./mine.ts";
 
 /** The app's own applet ids: a note may not take one. */
 export const BUILT_IN_IDS = ["vault"];
@@ -64,6 +65,9 @@ export type AppletEntry = {
   newer?: true;
   /** Why it reads as newer, in a few words: the level it needs, or the manifest's key this app doesn't know. */
   newerWhy?: string;
+  /** Made by Make it mine from one of Parachute's own (mine.ts): which, and the version copied. Only in a vault of the
+   *  person's own; it says where the copy came from, and allows nothing. */
+  copiedFrom?: CopiedFrom;
 };
 export type Discovery = { entries: AppletEntry[]; skipped: number };
 type Row = { id?: unknown; path?: unknown; tags?: unknown; metadata?: unknown };
@@ -116,6 +120,7 @@ export function readApplet(r: Row, vault: string, theirs = false, isHub: (origin
   return { ok: true, entry: { manifest: parsed.manifest, vault, noteId: r.id, path: r.path, opens: opens.ok ? opens.opens : [], app: app.ok ? app.app : [], embeds: theirs ? [] : parseEmbeds(meta.embeds), services: services.ok ? services.services : [],
     signals: signals.ok ? signals.value : [], ...(left.length ? { left } : {}), ...(meta.pick === "one" && app.ok && asksVaults(app.app) ? { pickOne: true as const } : {}), ...(settings.ok && settings.value ? { settings: settings.value } : {}), ...(settings.ok ? {} : { settingsError: settings.error }),
     ...(t ? { techne: t } : {}), ...(techne.ok ? {} : { techneError: techne.error }),
+    ...(!theirs && copiedFromOf(meta.copied_from) ? { copiedFrom: copiedFromOf(meta.copied_from)! } : {}),
     ...(app.ok ? {} : { appError: app.error }), ...(opens.ok ? {} : { opensError: opens.error }), ...(services.ok ? {} : { servicesError: services.error }), ...(signals.ok ? {} : { signalsError: signals.error }) } };
 }
 

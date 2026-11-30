@@ -21,6 +21,9 @@ const sheet = (page: Page) => page.getByRole("dialog", { name: /^Which vaults ma
 /** A device with no picks kept on it (the shared start ticked every vault for Parachute's own): `key`, the person's. */
 async function device(browser: Browser, key?: string): Promise<Page> {
   const ctx = await browser.newContext({ ...phone, storageState: PICK_SIGNED_IN });
+  // (Vault's line to connect an AI hidden here, as a person does with its ×: on a hub without the list of writers it
+  // shows until hidden, and these walks are about the line of what Vault reaches, which comes after it)
+  await ctx.addInitScript(() => { try { localStorage.setItem("parachute.vault.connect-line.v1", JSON.stringify(["kitchen", "letters", "pantry"])); } catch { /* none */ } });
   await ctx.addInitScript(() => { if (window === window.top && !sessionStorage.getItem("picks-cleared")) { localStorage.removeItem("parachute.picks.v1"); sessionStorage.setItem("picks-cleared", "1"); } });
   if (key) await ctx.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, key);
   const page = await ctx.newPage();

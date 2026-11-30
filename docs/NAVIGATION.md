@@ -8,11 +8,12 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 
 | Address | What it is |
 |---|---|
-| `/` | **The list**: the open bundle's applets, one plain list (not by vault). Always there: the bar's **Applets** opens it. |
+| `/applets` | **Applets**: every applet, one plain list (not by vault): **New** first, then your own, newest first, then **From Parachute**. Always there: the bar's **Applets** opens it. In a bundle whose home is the list, `/` is the same screen. |
 | `/v/<vault>` | A vault: in Vault ([VAULT.md](VAULT.md)) when it is there and allowed; else its newest notes, and search. |
 | `/v/<vault>/n/<note>` | A note. It opens in the applet that opens its kind (open-with), else in Vault, else as plain text. |
 | `/v/<vault>/a/<applet>` | An applet. |
 | `/settings` | Settings: always the bar's last place. |
+| `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). `?mine=back` is **Go back** to Parachute's. |
 | `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
@@ -44,16 +45,15 @@ installed app from outside it (`STORES.md`); `parachute://open?url=<the link>` d
 Three layers, from what no record can touch to what is most yours.
 
 1. **What every Parachute has.** The app draws these itself, under any bundle or frame: **Settings**, the bar's last
-   place wherever the bar shows; a way home on the bar (**Applets**, the list of the bundle's applets, or **Vault** in a bundle
-   that looks like Parachute Simplified; added at the end when the bundle's bar names none); the top bar's **⋯** on the app's own screens (Settings, or a running
+   place wherever the bar shows; the way home, **Applets** (every applet), last on the bar before Settings, whatever the bundle's bar says; the top bar's **⋯** on the app's own screens (Settings, or a running
    applet's menu, which ends with Settings); the line that says a newer Parachute is ready; and every card and approval
-   (an applet's access, a frame, the self-test). No record removes them (a bundle's bar may place its way home itself).
+   (an applet's access, a frame, the self-test). No record removes them (a bundle's bar may place its home, Vault, itself).
 2. **The bar.** The rest of the bar is the open bundle's `bar`: its places in its order, or none (`"bar": []` leaves
    only the app's own). A frame of your own ([CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md)) replaces the list, a vault
    and a note, never the bar or what every Parachute has.
 3. **The first screen.** What the app opens on: the bundle's `start`, one of your applets, or the list (`null`; Vault, at your
-   notes, for a bundle that looks like Parachute Simplified). Home is one choice; Rooms is another. You change it in Settings →
-   **Your bundle** → **Opens on** (the list, or one of your applets pinned on the bar), or by long-pressing a place: **Open on start**.
+   notes, in the starting layout and any bundle that looks like it). Home is one choice; Rooms is another. You change it in Settings →
+   **Your bar** → **Opens on** (the list, or one of your applets pinned on the bar), or by long-pressing a place: **Open on start**.
 
 ## The four rules
 
@@ -62,19 +62,19 @@ Three layers, from what no record can touch to what is most yours.
    you are in is the tab the colour of the page, joined to it on a phone, a quiet wash on a Mac (on the Daylight, the black
    one), and a place opened from its tab rises from it. It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
    pinned in the open bundle (its record's `bar`), in that order (up to 12), then **Applets**, the one way to the list,
-   and last **Settings**: nothing else of the app's. Settings is the app's own place, on the bar at every address, held
+   and last **Settings**: nothing else of the app's. The starting layout's bar is Vault alone, so the bar reads Vault, Applets, Settings. Settings is the app's own place, on the bar at every address, held
    at the right edge however full the bar is (at the foot of the sidebar on a Mac); no record names, moves or hides it,
    and a frame of your own can't either. The home applet is on the bar when it is pinned; pin it first to have it there.
    An applet that declares signals shows its count beside its glyph unless it is the screen in front ([design/APP-RECORD.md](design/APP-RECORD.md), "Signals").
-2. **The list is your bundle.** Every applet the open bundle offers ([Bundles](#bundles)), in one plain list. In Everything, that
-   is every applet in every vault. Vaults are not on it, save one kind: a vault of yours that the bundle draws applets
+2. **Applets is your bundle.** Every applet the open bundle offers ([Bundles](#bundles)), in one plain list. In the starting layout, that
+   is every applet in every vault this device opens, with Parachute's own under **From Parachute**. Vaults are not on it, save one kind: a vault of yours that the bundle draws applets
    from and this device doesn't read yet ends the list under **Not open here yet** (*Their applets show here once you
    open them*), **Open <vault>** or **Not now** each (T-476: Aaron's Library sat in such a vault, unseen). The line says
    whose it opens as when that isn't settled yet: *· yours* on a Parachute your key says you run, *· someone else's*
    elsewhere. Otherwise
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
-   and in a Vault applet when the bundle lists one. Nor is Connect an AI: it is a setting (Settings → **Your AI**), a first
-   step in Start here on a new vault, and a place on Parachute Simplified's bar. On Parachute Cloud, what the account
+   and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
+   step in Start here on a new vault, and one line at the top of Vault (*Your AI isn't connected yet · Connect it*, hideable) until an AI has written in the home vault. On Parachute Cloud, what the account
    holds is in Settings → **Your account** (T-476 sims): **Download everything**, **Connected AIs** and **Delete my
    account**, each a link out to Cloud's account page (a new tab; the system browser in the app). On a hub of your own
    there is no such group.
@@ -91,18 +91,17 @@ stopped (pinning runs nothing). A tap puts it on the bar; on the bar it reads **
 off (`src/ui/PinButton.tsx`).
 Long-press (or right-click) an applet in the list: **Open on start** (and **Bring into my Parachute** for someone else's).
 Long-press a place on the bar: **Move left**, **Move right**, **Unpin from the bar**, **Open on start**.
-Settings → **Your bundle** → **On the bar** lists the pins in order, to move up or down or unpin, and **Pin another
+Settings → **Your bar** → **On the bar** lists the pins in order, to move up or down or unpin, and **Pin another
 applet** offers every applet here. On a phone the bar scrolls sideways when it is full; **Applets** (when the app adds
 it) and **Settings** stay held at its right edge, so the way to the list is always in reach. Each goes into the open bundle's record in the home vault, so every device that opens
-the bundle shows the same bar. A bundle someone else offers keeps their bar until **Make a copy of your own**.
+the bundle shows the same bar. The first pin (or unpin, or reorder) in the starting layout writes the record `Parachute/Bundles/start`. A bundle someone else offers keeps their bar until **Make it mine**.
 
-**A new applet shows up by itself** (T-476 sims: an applet the AI had just made hid under Vault › Applets; one person
+**A new applet shows up by itself** (T-476 sims: an applet the AI had just made hid in a list inside Vault; one person
 took 11 taps). An applet your own AI made is on the bar by itself, after the pins, its name marked **New**, in every
-bundle (Parachute Simplified too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
+bundle (the starting layout too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
 and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
 **New**, with **Pin** and **Not now**. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
-answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Vault › Applets and the
-list. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
+answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Applets. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
 that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers
 (`GET <vault>/api/writers`), a key of kind `person` is your Parachute on another device and doesn't count (a vault
 that refuses the list to this sign-in shows none as New; one without the list, by the rule alone), and the
@@ -121,20 +120,20 @@ Any applet in a vault of yours can be your **home**, the screen the app opens on
 [OTHER-PARACHUTES.md](OTHER-PARACHUTES.md)): it opens when the app starts. With no home, the app opens on the list. While the home vault holds nothing of the person's (only the hub's guide notes
 and Parachute's own records), the list starts with **Start here**: *Bring in what you have* (Vault: Import from Notion,
 or a starter pack) and *Connect your AI* (Connect). A record of theirs, or a pack they added, and it is gone (read across the vault, past Parachute's own records and the guide notes, not from the 200 newest alone; a vault with over 2,000 of those and none of theirs shows no Start here). It is read before the list draws (and kept per vault), so
-it never pushes the list down. Parachute Simplified opens on Vault at your notes, not the list, so it has no Start here. An applet opens on start by itself only when two things hold on this device: you allowed its code
+it never pushes the list down. The starting layout opens on Vault at your notes, not the list, so it has no Start here. An applet opens on start by itself only when two things hold on this device: you allowed its code
 (its card), and you chose it as home here (the long-press, or the Open button the app shows the first time). If the
 choice came from somewhere else (your agent wrote it, or a frame of your own set it), the first start shows the
 applet's card or its Open button, and your tap is the choice (also when Allow goes on to your hub's page and back). A
 first sign-in on a new device counts as a start: once it is done, the app opens your home there, not the list (until
 the device's self-test has passed, that screen says applets are off, and shows the card once it has). Once
-chosen here, your home runs whenever you come back to it (Back, or its place on the bar). Settings → **Your bundle** →
+chosen here, your home runs whenever you come back to it (Back, or its place on the bar). Settings → **Your bar** →
 **Opens on** lists the list, the applets of yours on your bar, and the first screen it has now: a tap there is the choice on this device, and is written to the
 bundle's record as the long-press is.
 
 A home applet is an ordinary applet that asks the app for a little more: the newest notes across your vaults, what is
 on your bar, and a way to take you somewhere on a tap (an applet at a room too: `?room=…&event=…`, the launch a
 notification's tap carries). The app's own screens hold no home content: what the first screen shows is the home
-applet's. Two ship with the app: `applets/home` (Parachute Simplified's starter: a line into Inbox, your newest notes,
+applet's. Two ship with the app: `applets/home` (the starting layout's starter: a line into Inbox, your newest notes,
 your pins) and `applets/today` (for a person with rooms and a journal: the greeting in the sky, what wants you as one card, Today (Uni's lines and the journal, the newest first), and a line
 for today's journal under its pages). Guide: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#a-home-applet). Components can sit under its
 own content, each in its own frame: **Add to home** on a component in the list ([OTHER-PARACHUTES.md](OTHER-PARACHUTES.md)).
@@ -142,8 +141,9 @@ own content, each in its own frame: **Add to home** on a component in the list (
 ## A way back
 
 A broken record never locks you out. When the bundle this device chose doesn't load (its record is malformed or gone),
-the app opens the next it can (the settings note's, else Everything) and the list says so: *Your bundle didn't
-load*, with **Settings**. A home applet that throws is only a blank applet: the bar's **Applets** and **Settings** work.
+the app opens the next it can (the settings note's, else the starting layout), and a line at the top of Vault and the
+top of Applets says so: *Your bundle didn't load*, with **Settings**. An old id (`simple`, `everything`) past
+2027-01-31 is no choice at all: the starting layout, with no line. A home applet that throws is only a blank applet: the bar's **Applets** and **Settings** work.
 
 ## Other Parachutes
 
@@ -188,10 +188,11 @@ applet note's path or id. A place that names an applet this device can't find is
 `notNew` lists, by note id, the applets your AI made that you answered (Pin or Not now): none of them is on the bar as
 New again.
 
-`bundle` says which bundle a new device opens: `"simple"` (Parachute Simplified: Vault, Journal, Capture, Connect: [SIMPLE.md](SIMPLE.md)),
-`"everything"` (every applet, and the bar above), or the id of one of your bundle records (below). Left out,
-everything. A person new to the app on Parachute Cloud gets `"simple"` at their first sign-in; Settings → **Your
-bundle** changes it. Until 2026-12-20 write it under its older name `app` too, with the same id: builds from before
+`bundle` says which bundle a new device opens: the id of one of your bundle records (below), or `"start"`, the starting
+layout ([SIMPLE.md](SIMPLE.md)). Left out, the starting layout: nobody is given a bundle at sign-in (until 11-30 a new
+person on Parachute Cloud got `"simple"`). Settings → **Your bar** changes it, when there is more than one to choose.
+The old ids `"simple"` (now named *Vault, Journal and Capture*) and `"everything"` (*Applets first*) are still read for people
+already on them, until 2027-01-31; after it a choice of one opens `start`, unless you have a record of that id of your own. Until 2026-12-20 write it under its older name `app` too, with the same id: builds from before
 11-20 read only `app`, and `app` is read first (a build of those changes it alone).
 
 ## Bundles
@@ -241,13 +242,17 @@ scripts/migrate-bundles.ts` moves them all once no device of yours runs such a b
 - **Someone else's bundle** is followed live: your record says `"live": { "hub": …, "vault": …, "path": … }` and the app
   reads theirs from that vault each time, so their changes show. Its applets still ask you, and ask again when their
   code changes.
-- **Parachute Simplified** (id `simple`) **and Everything** are records the app ships (`src/shell/default-bundles.json`),
-  read like yours; nothing in the app asks which id a bundle has. Your record of the same id says only what it changes:
+- **The starting layout** (id `start`, no name on screen; "Parachute's own" in the chooser) is a record the app ships
+  (`src/shell/default-bundles.json`), read like yours, and so are the two older ones, `simple` and `everything`
+  (see `bundle`, above); nothing in the app asks which id a bundle has. Your record of the same id says only what it changes:
   the rest stays the default's. Any bundle may say `"everywhere": true` (every vault on every Parachute this device
   holds): being listed runs nothing.
 
-Which bundle is open is this device's choice (Settings → **Your bundle**), else the settings note's `bundle`, else
-Everything. Choosing one also makes it the one a new device opens. Your agent can write bundle records; nothing in them
+Which bundle is open is this device's choice (Settings → **Your bar**, whose chooser shows only when there are two or
+more bundles), else the settings note's `bundle`, else the starting layout. Choosing one also makes it the one a new
+device opens. **See what a new person sees** (Settings → **Your bar**) opens the starting layout with none of your pins,
+on this device only and writing nothing; while it is on, every change says to turn it off first. A bundle someone
+else offers has **Make it mine** where it used to say *Make a copy of your own*. Your agent can write bundle records; nothing in them
 lets code start ([design/APP-RECORD.md](design/APP-RECORD.md#what-an-unsigned-record-can-change)).
 
 `hubs` lists your Parachutes ([design/ONE-SIGN-IN.md](design/ONE-SIGN-IN.md)): each an address (`https://…`, the

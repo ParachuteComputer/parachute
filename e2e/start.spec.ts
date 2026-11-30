@@ -9,7 +9,7 @@ import { api, cli, hubState, mintToken } from "./hub";
 import { ui } from "./helpers";
 
 const FRESH = "practice";
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
 const dropVault = () => { try { cli(hubState(), ["vault", "remove", FRESH, "--yes"]); } catch { /* gone already */ } };
 
@@ -65,7 +65,16 @@ test("an applet's address on a device that never signed in: the first screen, no
 test("a new vault: Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
   test.setTimeout(150_000);
   await signInFresh(page);
+  // Vault first, with one line to connect an AI (nothing but the person has written here yet: T-476, 11-30)
   await page.goto("/");
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
+  const connectLine = page.getByRole("status").filter({ hasText: "Your AI isn't connected yet" });
+  await expect(connectLine).toBeVisible({ timeout: 30_000 });
+  await shot(page, "00-connect-line");
+  await connectLine.getByRole("link", { name: "Connect it" }).click();
+  await expect(page).toHaveURL(/\/connect$|parachute%3Aconnect$/);
+  // Start here is at the top of Applets
+  await page.goto("/applets");
   const start = ui(page).getByRole("region", { name: "Start here" });
   await expect(start.getByRole("link", { name: /Bring in what you have/ })).toBeVisible({ timeout: 30_000 });
   await expect(start.getByRole("link", { name: /Connect your AI/ })).toBeVisible();
@@ -74,7 +83,7 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   // Connect: one address, and what to choose so the AI can save
   await start.getByRole("link", { name: /Connect your AI/ }).click();
   await expect(frame(page).getByText(/Write.*so it can (remember|save)/)).toBeVisible({ timeout: 30_000 });
-  await page.goto("/");
+  await page.goto("/applets");
 
   const hub = hubState();
   const probe = await fetch(`${hub.origin}/vault/${FRESH}/api/types/startprobe`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${FRESH}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "type", fields: { x: { type: "string" } } }) });
@@ -92,11 +101,11 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   await app.getByRole("button", { name: "Add Clients and sessions" }).click();
   await expect(app.getByRole("region", { name: "What Clients and sessions did" })).toContainText("Added the types client, session, follow-up and template, 3 templates and the saved view Open.", { timeout: 30_000 });
 
-  // a pack added is a start: back on the list, no Start here (before any record of theirs)
-  await page.goto("/");
+  // a pack added is a start: Applets has no Start here (before any record of theirs)
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible({ timeout: 30_000 });
   await expect(ui(page).getByRole("region", { name: "Start here" })).toHaveCount(0);
-  await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /^Vault/ }).click();
+  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Vault/ }).click();
 
   // the vault has them, and a new session starts from its template
   const types = (await api({ origin: hub.origin, token: mintToken(`vault:${FRESH}:read`) }, "GET", "types?include_schema=true", undefined, FRESH)) as { name: string; fields: Record<string, { type: string }> }[];

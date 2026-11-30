@@ -20,7 +20,7 @@ function NoteRouteKeyed() {
   return <NoteRoute key={location.key} />;
 }
 
-/** The home screen: Notes when the open bundle's look says so (docs/SIMPLE.md), else the list of its applets. */
+/** The home screen: Notes when the open bundle's look says so (docs/NAVIGATION.md), else the list of its applets. */
 function Start() {
   return useHome().look === "notes" ? <NotesHome /> : <Launcher />;
 }
@@ -31,6 +31,8 @@ export default function Frame() {
       <Presses />
       <Routes>
         <Route path="/" element={<Start />} />
+        {/* Applets, on the bar in every bundle: every applet, whatever the home is */}
+        <Route path="/applets" element={<Launcher />} />
         <Route path="/v/:vault" element={<VaultView />} />
         <Route path="/v/:vault/n/:id" element={<NoteRouteKeyed />} />
         <Route path="*" element={<Start />} />

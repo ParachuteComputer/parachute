@@ -45,6 +45,7 @@ test("the vaults stay after a reload, and Sign out of the Parachute forgets them
   // the sign-in read the home; a second vault, opened
   await openAnother(page, MORE_VAULTS[0].vault);
   await page.reload();
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   const recs = await page.evaluate(() => JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string; tokenEndpoint: string; refreshToken: string; clientId: string; revocationEndpoint: string }[]);
   expect(recs.map((r) => r.vault).sort()).toEqual([VAULT, MORE_VAULTS[0].vault].sort());

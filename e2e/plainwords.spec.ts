@@ -249,7 +249,7 @@ const STOPS: Stop[] = [
   { name: "settings", go: async (p) => { await p.goto("/settings"); await see(p, /approved code only|run sealed/); } },
   { name: "journal", go: async (p) => { await p.goto(official("journal")); await see(p, "gate latch"); } },
   { name: "rooms", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.rooms}`); await see(p, "Reading group"); } },
-  { name: "a room", go: async (p) => { await p.frameLocator("iframe.applet-frame").getByRole("button", { name: /Garden/ }).first().click(); await see(p, "cover the kale"); } },
+  { name: "a room", go: async (p) => { await p.frameLocator("iframe.applet-frame:visible").getByRole("button", { name: /Garden/ }).first().click(); await see(p, "cover the kale"); } },
   { name: "mail", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.mail}`); await see(p, "shed roof"); } },
   { name: "calendar", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.calendar}`); await see(p, "Seed swap"); } },
   { name: "habits", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.habits}`); await see(p, "Water the plants"); } },
@@ -288,7 +288,7 @@ test("the Allow card says what an applet asks for in plain words", async ({ page
 test("a box not ticked is the same circle as a ticked one, empty, and every row's title lines up", async ({ page }) => {
   await page.goto(`/v/${VAULT}/a/${world.ids.habits}`);
   await see(page, "Water the plants");
-  const f = page.frameLocator("iframe.applet-frame");
+  const f = page.frameLocator("iframe.applet-frame:visible");
   const marks = f.locator(".pa-row .pa-row-mark");
   await expect(marks).toHaveCount(4);
   const boxes = await marks.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.left), text: (e.textContent ?? "").replace(/\ufe0e/g, "").trim() }; }));

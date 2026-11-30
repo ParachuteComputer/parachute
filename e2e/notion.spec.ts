@@ -12,7 +12,7 @@ import { RECEIPTS } from "../src/kit/packs";
 
 const ZIP = readFileSync(new URL("./fixtures/notion-export.zip", import.meta.url));
 const TYPES = ["reading-list", "projects", "tasks", "sketch-log"];
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 const admin = () => ({ ...hub(), token: mintToken(`vault:${VAULT}:admin`) });
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());

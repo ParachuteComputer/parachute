@@ -6,7 +6,7 @@ import { api, hubState, record, VAULT } from "./hub";
 import { installApplet, ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const openChip = async (page: Page, name: RegExp) => {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name }).click();
@@ -36,7 +36,7 @@ test("a record that needs a newer app is listed, and says to update instead of a
     await openChip(page, /Later journal/);
     await expect(page.getByText("Update Parachute to open Later journal.")).toBeVisible();
     await expect(card(page)).toHaveCount(0);
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally { await later.remove(); }
 });
 
@@ -88,7 +88,7 @@ test("an applet that imports a component made for a newer app says to update, an
     await expect(page.getByText("Update Parachute to open Uses later.")).toBeVisible();
     await expect(page.getByText(/Later card.*newer Parachute/)).toBeVisible();
     await expect(card(page)).toHaveCount(0);
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`);
     await api(hubState(), "DELETE", `notes/${part.id}`);

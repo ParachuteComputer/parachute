@@ -19,9 +19,9 @@ down, it signs the key list and nothing else. Made-up names in examples.
 A bundle is `Parachute/Bundles/<id>` (tagged `parachute-bundle`, under `fields.bundle`; an "app record" at
 `Parachute/Apps/<id>` until 11-20, read until 2026-12-20; builds from before 11-20 read only those names, so until then the app writes the names the
 vault already uses, and `scripts/migrate-bundles.ts` moves them once no device runs such a build): where applets come from (one applet, a vault, every vault on a hub), the bar, the
-home, what opens which kind of note, how many applets stay running, how careful it is (`security`). Parachute
-Simplified (id `simple`) and Everything are records the app ships, read like any other. Each device opens one (Settings → **Your bundle**); a new device opens the one the settings
-note names. An org's bundle is followed live (`live`): read from their vault each time. A record made for a newer
+home, what opens which kind of note, how many applets stay running, how careful it is (`security`). The
+starting layout (id `start`) is a record the app ships, read like any other, and so are `simple` and `everything`, read until 2027-01-31 for people already on them. Each device opens one (Settings → **Your bar**, a chooser only when there are two or more); a new device opens the one the settings
+note names, else the starting layout: no bundle is written at sign-in. An org's bundle is followed live (`live`): read from their vault each time. A record made for a newer
 Parachute says so with `needs`, and an older one then opens the next bundle it can and says to update; a key it doesn't
 know in a place is left out (docs/design/VERSIONS.md).
 
@@ -238,6 +238,7 @@ lists); the gateway then adds one per event. A mail server reporting its own cou
 | The launcher and the home placed on the bar by the app | the record's pins, then Applets and Settings | now (11-19; Settings on every screen 11-22) |
 | `bar` and `start` in `Parachute/Settings` | the bundle record only: never written to the note (11-20); the note's are read while the open bundle has no record | read until 2026-12-20; `scripts/migrate-bundles.ts` copies them into the chosen bundle (the note keeps them for a device on another bundle) |
 | Simple and Everything as shell code (`BUILT_IN_APPS`, `builtInApp`, the bar's `SimplePlaces`, the `everything`-only `everywhere`, `look: notes` offering every applet) | two records the app ships (`src/shell/default-bundles.json`), read like any other | now (11-20) |
+| `simple` set at a new Cloud person's sign-in, `simple-here`, `more=1`; Simplified and Everything offered to everyone | one starting layout (`start`), nothing written at sign-in; the old ids read, offered to nobody new | now (11-30); the old ids are read until 2027-01-31 |
 | Draft PR #50 | this note | closed 11-19, when #66 merged |
 | `security.approve` in a record, and "a passcode set here means approving code asks it" | `security.code` and the levels (a device that kept a passcode before keeps `code: passcode`) | now: `approve` is still read as `code` until no record says it (Uni to check Aaron's, then drop the alias) |
 | The passcode under Settings → Approving code | Settings → Security | now |

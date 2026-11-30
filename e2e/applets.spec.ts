@@ -3,7 +3,7 @@ import { fromAppletMenu, ui, vaultRow } from "./helpers";
 import { api, hubState, VAULT } from "./hub";
 
 const idOf = async (path: string) => (await api(hubState(), "GET", `notes?id=${encodeURIComponent(path)}`)).id as string;
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 async function openFromStrip(page: Page) {
   await page.goto(`/v/${VAULT}?with=vault`);
@@ -24,7 +24,7 @@ test("an applet shows its card first, and runs after Allow, reading only its own
   await expect(card).toContainText("Read, add and change notes in Recipes/");
   await expect(card).toContainText("Open recipe notes in Recipes/ when you tap one");
   await expect(card).toContainText("Tag the notes it adds in Recipes/ as recipe");
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   await page.getByRole("button", { name: "Allow" }).click();
   const list = frame(page).locator("#list li");
   await expect(list).toHaveCount(2);
@@ -63,7 +63,7 @@ test("Stop and Revoke are in the bar's menu (⋯), not over the applet: two taps
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
   const barFoot = await page.locator("header.bar").evaluate((b) => b.getBoundingClientRect().bottom);
-  const frameTop = await page.locator("iframe.applet-frame").evaluate((f) => f.getBoundingClientRect().top);
+  const frameTop = await page.locator("iframe.applet-frame:visible").evaluate((f) => f.getBoundingClientRect().top);
   expect(frameTop - barFoot).toBeLessThan(16);
   // ⋯ opens the applet's menu: how it runs, Stop, Revoke and Settings
   await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
@@ -85,7 +85,7 @@ test("Stop and Revoke are in the bar's menu (⋯), not over the applet: two taps
   // Stop, from the menu
   await fromAppletMenu(page, "Stop");
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // stopped, ⋯ is the way to Settings again
   await expect(page.locator("header.bar").getByRole("link", { name: "Settings" })).toBeVisible();
 });
@@ -94,7 +94,7 @@ test("Revoke takes it back: the card shows again", async ({ page }) => {
   await allow(page);
   await fromAppletMenu(page, "Revoke");
   await expect(page.getByRole("button", { name: "Allow" })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("changed code asks again (approved code only)", async ({ page }) => {
@@ -107,7 +107,7 @@ test("changed code asks again (approved code only)", async ({ page }) => {
     await openFromStrip(page);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow this version" })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     const now = await api(st, "GET", `notes?id=${id}`);
     await api(st, "PATCH", `notes/${id}`, { content: cur.content, if_updated_at: now.updatedAt });
@@ -119,7 +119,7 @@ test("with no tap, it doesn't start: an address typed or restored waits with Ope
   const url = page.url();
   await page.goto(url);
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   await page.getByRole("button", { name: /^Open Recipe box$/ }).click();
   await expect(frame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
 });
@@ -132,20 +132,20 @@ test("a link that isn't a tap doesn't start it, even right after a tap on the sa
   // is kept running, and a link back to it finds that same document, never a new start
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   await expect(frame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
-  const doc = page.locator("iframe.applet-frame").contentFrame().locator("body");
+  const doc = page.locator("iframe.applet-frame:visible").contentFrame().locator("body");
   await doc.evaluate(() => { (window as unknown as { __here: number }).__here = 1; });
   await page.goBack();
   // a navigation that is not a tap, to the same applet
   const link = () => page.evaluate((u) => { history.pushState({}, "", u); dispatchEvent(new PopStateEvent("popstate")); }, url);
   await link();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   expect(await doc.evaluate(() => (window as unknown as { __here?: number }).__here)).toBe(1);
   // stopped, and left: the tap that started it before starts nothing now
   await fromAppletMenu(page, "Stop");
   await page.goBack();
   await link();
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("a link that arrives while the applet runs doesn't inherit its start", async ({ page }) => {
@@ -153,7 +153,7 @@ test("a link that arrives while the applet runs doesn't inherit its start", asyn
   const tomato = await idOf("Recipes/Tomato toast");
   await page.evaluate((u) => { history.pushState({}, "", u); dispatchEvent(new PopStateEvent("popstate")); }, `${new URL(page.url()).pathname}?note=${tomato}`);
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 // Back and Forward start nothing. Since applets are kept running while the person is elsewhere (src/shell/kept.tsx), a
@@ -161,17 +161,17 @@ test("a link that arrives while the applet runs doesn't inherit its start", asyn
 // with Open, as before.
 test("Back and Forward never start it: a screen still running is as it was, a stopped one waits with Open", async ({ page }) => {
   await allow(page);
-  const doc = page.locator("iframe.applet-frame").contentFrame().locator("body");
+  const doc = page.locator("iframe.applet-frame:visible").contentFrame().locator("body");
   await doc.evaluate(() => { (window as unknown as { __here: number }).__here = 1; });
   await page.goBack();
   await page.goForward();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   expect(await doc.evaluate(() => (window as unknown as { __here?: number }).__here)).toBe(1);
   await fromAppletMenu(page, "Stop");
   await page.goBack();
   await page.goForward();
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("Stop holds: leaving and coming Back doesn't start it again", async ({ page }) => {
@@ -185,7 +185,7 @@ test("Stop holds: leaving and coming Back doesn't start it again", async ({ page
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("signing out of a vault ends its applets' grants on this device", async ({ page }) => {

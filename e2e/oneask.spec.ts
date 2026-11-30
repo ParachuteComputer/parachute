@@ -15,7 +15,7 @@ const RELAY = process.env.BUZZ_RELAY, KEYS = process.env.BUZZ_KEYS ?? "", ROOM =
 test.skip(!RELAY || !KEYS || !ROOM || !ENV, "needs BUZZ_RELAY, BUZZ_KEYS, ONEASK_ROOM, ONEASK_ENV");
 test.use({ storageState: "e2e/.signed-in.json" });
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 /** uni-tasks' own CLI, as a room runs it (cwd: the merged uni-tasks worktree). */
 const tasks = (...args: string[]) => execFileSync("bash", ["-c", `. "$0" && cd "$UNI_ASK_DIR/../../uni-tasks" && python3 tasks.py "$@"`, ENV!, ...args], { encoding: "utf8" });
 const list = () => JSON.parse(tasks("ask", "--list", "--all", "--json")) as { id: string; state: string; what: string }[];

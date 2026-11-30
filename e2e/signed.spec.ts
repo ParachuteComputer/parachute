@@ -18,7 +18,7 @@ async function device(browser: Browser, key: string): Promise<Page> {
   return ctx.newPage();
 }
 const card = (p: Page) => p.getByRole("region", { name: /asking for access/ });
-const journal = (p: Page) => p.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" });
+const journal = (p: Page) => p.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" });
 async function open(p: Page) {
   await p.goto(`/v/${VAULT}?with=vault`);
   await ui(p).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
@@ -197,7 +197,7 @@ test("a taking back read from another device removes what the applet saved here;
   const setCode = async (src: string) => { const n = await api(hubState(), "GET", `notes/${made.id}`); await api(hubState(), "PATCH", `notes/${made.id}`, { content: src, if_updated_at: n.updatedAt }); };
   const phoneA = await device(browser, me), laptopB = await device(browser, me);
   const draft = `Half a line on the laptop ${Date.now().toString(36)}`;
-  const box = (p: Page) => p.frameLocator("iframe.applet-frame").getByLabel("Write in your journal");
+  const box = (p: Page) => p.frameLocator("iframe.applet-frame:visible").getByLabel("Write in your journal");
   const onLaptop = () => laptopB.evaluate((d) => Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(d)), draft);
   try {
     await open(phoneA);
@@ -250,7 +250,7 @@ test("a device that allowed it starts on the approvals as it read them last; a t
     const w = window as unknown as { __frames: number };
     w.__frames = 0;
     let had = false;
-    new MutationObserver(() => { const has = !!document.querySelector("iframe.applet-frame"); if (has && !had) w.__frames++; had = has; }).observe(document, { subtree: true, childList: true });
+    new MutationObserver(() => { const has = !!document.querySelector("iframe.applet-frame:visible"); if (has && !had) w.__frames++; had = has; }).observe(document, { subtree: true, childList: true });
   });
   const frames = () => laptopB.evaluate(() => (window as unknown as { __frames: number }).__frames);
   const approve = (p: Page) => p.evaluate(() => { (window as unknown as { __parachuteE2EApprove: string }).__parachuteE2EApprove = "pass"; });
@@ -313,7 +313,7 @@ test("a section added after another device's approval asks again here; one appro
   only = made.id;
   const phoneA = await device(browser, me), laptopB = await device(browser, me);
   const openIt = async (p: Page) => { await p.goto(`/v/${VAULT}?with=vault`); await ui(p).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Glance two/ }).click(); };
-  const runs = (p: Page) => p.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Glance two" });
+  const runs = (p: Page) => p.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Glance two" });
   try {
     // the phone allows it without a section; then a section is added to its record (no code change)
     await openIt(phoneA);

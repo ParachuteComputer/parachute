@@ -22,7 +22,7 @@ export async function journal(page: Page) {
   watched.add(page);
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
-  const app = page.frameLocator("iframe.applet-frame");
+  const app = page.frameLocator("iframe.applet-frame:visible");
   // its card the first time on this device; already allowed after that
   const allow = page.getByRole("button", { name: "Allow" });
   const heading = app.getByRole("heading", { name: "Journal" });

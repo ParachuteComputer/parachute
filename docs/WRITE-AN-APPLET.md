@@ -680,10 +680,10 @@ Then make it the first screen: set `start` in the open bundle's record (`Parachu
 ```
 
 The next time the app starts, it opens on Home and shows its card; once the person taps Allow, it opens there by itself.
-They can also choose it in Settings → **Your bundle** → **Opens on** (it lists the applets on the bar), or long-press it in the list
+They can also choose it in Settings → **Your bar** → **Opens on** (it lists the applets on the bar), or long-press it in Applets
 and tap **Open on start**, and pin it first on the bar.
 
-Two home applets ship with the app, in `applets/`: `home` (Parachute Simplified's starter: a line into `Inbox/`, the
+Two home applets ship with the app, in `applets/`: `home` (the starting layout's starter: a line into `Inbox/`, the
 newest notes, the pins) and `today` (for a person with rooms and a journal: what wants you in your rooms (an open ask, or
 a line that names you since you last read or wrote there, by the read state Rooms keeps), the latest from one key,
 today's journal and a line for it; it reads again each time it is shown; `--set relay=… --set uni=<hex key>`). `app.open` also takes an applet
@@ -824,7 +824,7 @@ empty, and the page says what to write first.
 
 ## What the person sees
 
-1. The applet shows in the vault, beside its name and glyph.
+1. The applet shows in Applets, beside its name and glyph.
 2. The first time they open it, a card says what it asks for ("Read and add notes in Recipes/", "Open recipe notes in
    Recipes/ when you tap one"). Nothing runs until they tap **Allow**.
 3. The app turns the TSX into JavaScript the first time that version is opened (before the card), and keeps it.
@@ -833,6 +833,25 @@ empty, and the page says what to write first.
 
 If the code doesn't compile, the app says so, with the reason, and runs nothing. If it imports something the app doesn't
 provide, or throws while starting, the applet shows one line saying why.
+
+## Changing one of Parachute's own
+
+Vault, Journal, Capture and Home are Parachute's, and their code is the app's: an AI can't edit them in place. When a
+person asks you to change Parachute's Vault (or Journal, Capture, Home), ask them to tap **Make it mine** (on the applet's ⋯
+menu, or its row in Applets). That writes a copy of their own, `Applets/<Name>` in the home vault. Change that copy.
+
+The copy's record carries `copied_from`, in its fields, beside `applet`:
+
+```json
+"copied_from": { "publisher": "https://parachute.computer/applets/", "applet": "vault", "version": 5, "at": "2026-11-30T09:00:00Z" }
+```
+
+Leave it as it is. While the copy's code and fields (all but `copied_from`) are exactly what the app ships, it runs as
+Parachute's own, with no card. Your first change makes it an ordinary applet, so its card asks once, as for any applet
+you write; allowed, it runs. It stops following Parachute's updates: when Parachute's is newer, Applets says so, with
+**Go back**, which puts Parachute's on the bar again and leaves the copy where it is. A record that says `copied_from` but
+isn't Parachute's code gains nothing from it: it is an ordinary applet and its card asks
+([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)).
 
 To change the screens around the notes instead (the list, a vault, a note), see
 [CHANGE-YOUR-FRAME.md](CHANGE-YOUR-FRAME.md).

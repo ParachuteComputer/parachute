@@ -33,7 +33,7 @@ notes instead (`/v/<that vault>/a/parachute:journal`, [ACCESS.md](../ACCESS.md) 
 every pick of Parachute's own, are kept in the home as approvals named `parachute:<id>`. Their saved state, counts and drafts are kept as any
 applet's, under that address. They start without a tap (the person's own code waits for one), and whatever the
 sandbox self-test found (it guards against code the person hasn't trusted), but not while it runs: its probes' escapes
-would stop any frame beside them, so a device's first start waits those few seconds. The Everything list shows them
+would stop any frame beside them, so a device's first start waits those few seconds. Applets shows them
 first, in the home (all but Connect, a setting: Settings → Your AI); a vault's own list doesn't (they aren't in it).
 
 ## Updates
@@ -60,9 +60,9 @@ release. Whoever holds it can ship code that runs as Parachute's, the same power
 
 ## In the bundle
 
-The source is an entry in the bundle record: `"publishers": [{ "url": "https://parachute.computer/applets/" }]`. Both
+The source is an entry in the bundle record: `"publishers": [{ "url": "https://parachute.computer/applets/" }]`. All
 bundles the app ships say it. A record that says `"publishers": []` leaves Parachute's own out of what it offers by itself: not
-listed, not where a record opens (a Vault copy in the home is, as before), not Simplified's home (`src/shell/bundles.ts`
+listed, not where a record opens (a Vault copy in the home is, as before), not the starting layout's home (`src/shell/bundles.ts`
 `parachute`). A place its bar names, and their addresses, still open them: Parachute's own code is trusted either way. A record that says
 nothing takes its default's; a bundle of the person's own with no default (Aaron's `uni`) offers them only once it names
 them. A record can only name the source or leave it
@@ -74,7 +74,7 @@ key and listing its applets and what each asks, after which its signed updates r
 more. Until then, a `publishers` entry other than Parachute's is read as nothing.
 
 **Some of them.** The entry may name which it takes: `{ "url": "https://parachute.computer/applets/", "applets":
-["vault"] }` offers Vault and none of the others (not listed, not pinnable, not Simplified's home). It is for a bundle
+["vault"] }` offers Vault and none of the others (not listed, not pinnable, not the starting layout's home). It is for a bundle
 with its own Home and Journal, as Aaron's `uni` is: two applets called Journal in one list is one too many. Naming only
 narrows: a list that isn't names offers none, and a name the app doesn't know is left out (`bundleTrust.test.ts`). A
 build from before this (#241) doesn't read `applets` and offers all six. `scripts/install-applets.ts --parachute vault`
@@ -93,21 +93,42 @@ writes it (`--parachute all` for every one, `none` to take the entry out).
 | | An update that imports a component from the vault | Refused (`e2e/parachute.spec.ts`) |
 | Whoever holds the release key | Any code, as Parachute | Runs. The same power as shipping an app update; the key is kept off every machine that runs agents (open: Aaron's to make) |
 
+## Make it mine
+
+Parachute's own applets can't be changed in place: their code is the app's. To change one, a person (or their AI, asked)
+copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell/makeMine.ts`.
+
+- **Where.** On one of Parachute's own (Vault, Journal, Capture, Home): the ⋯ menu on the applet, or its row in Applets, which
+  links to `/v/<home>/a/parachute:<name>?mine=1`. One sheet: *Make Vault yours? A copy goes into <vault> as your own
+  applet…*. On yes, the app writes `Applets/<Name>` (or the next free path, `Applets/Vault 2`) in the home vault: the
+  record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`.
+- **On the bar.** On the open bundle's bar the copy takes the original's place, and becomes the home applet when the
+  original was the home screen. Copies are never marked New.
+- **Runs as Parachute's own while untouched.** While the copy's code, extension, tags and fields (all but `copied_from`)
+  are byte for byte what the app ships (or the signed update it took), it runs with no card, as Parachute's own
+  (`shippedCopy`; only in the person's own home vault). Its first change, by anyone, makes it an ordinary applet: its card
+  asks. Nothing is signed or allowed at the copy, so no carried Allow and no quiet-change line can apply to it.
+- **After an app update.** If an update changes Parachute's code, an untouched copy is no longer what the app ships: it asks
+  once with its card, and Applets says *Parachute's Vault is newer than your copy*, with **Go back** (`?mine=back`). Go back puts
+  Parachute's on the bar again. The copy stays in Applets, unpinned. Nothing is deleted.
+- **Asking an AI.** An AI asked to change Parachute's Vault tells the person to tap **Make it mine**, then changes their
+  copy. The card asks once for the changed code ([WRITE-AN-APPLET.md](../WRITE-AN-APPLET.md#changing-one-of-parachutes-own)).
+
 ## What the shell gave up (subtract)
 
 | Was in the shell | Now | Goes |
 |---|---|---|
-| Notes (the frame's `NotesHome.tsx`) as Simplified's home | Parachute's Notes applet | now; the frame's stays only at `/?with=vault`, the way back |
-| Parachute's Notes applet as Simplified's home (a list that sent each note to Vault) | Vault, which opens on a vault's notes (T-476, 11-28) | now; Notes stays one of Parachute's own, for bars and records that name it, until 2026-12-20 |
+| Notes (the frame's `NotesHome.tsx`) as the starting layout's home | Parachute's Notes applet | now; the frame's stays only at `/?with=vault`, the way back |
+| Parachute's Notes applet as the home (a list that sent each note to Vault) | Vault, which opens on a vault's notes (T-476, 11-28) | now; Notes stays one of Parachute's own, for bars and records that name it, until 2026-12-20 |
 | Connect (`src/views/Connect.tsx`, its own copy button) | Parachute's Connect applet; `copy` an app word, on a tap | now (deleted) |
-| **Add Capture**, **Add Journal**, **Add Vault**: a write into the home, then a card (`src/applet/shipped.ts`, `src/views/ShippedEntry.tsx`) | Parachute's own, no write, no card | now (deleted); `/capture`, `/journal`, `/vault`, `/connect` lead to the applet |
+| **Add Capture**, **Add Journal**, **Add Vault**: a write into the home, then a card (`src/applet/shipped.ts`, `src/views/ShippedEntry.tsx`) | Parachute's own, no write, no card; to change one, **Make it mine** (below), whose copy is a write the person asks for | now (deleted); `/capture`, `/journal`, `/vault`, `/connect` lead to the applet |
 | A note opening in the plain note view, Edit in the shell's editor (`NoteEdit.tsx`, Keep mine / Use theirs) | Vault, Edit words (a conflict reads the note again and keeps the words) | now; plain view and editor stay at `?with=vault` |
 | A vault's address opening the plain vault view | Vault | now; plain at `?with=vault` |
 | "Add Vault" in the list, and the line over plain views that adds it | nothing to add | now |
-| The bundle notices on Notes ("Your bundle didn't load") | the list's (Everything) only | now: Simplified no longer says it (gap) |
+| The bundle notices on Notes ("Your bundle didn't load") | A line at the top of Vault, and Applets' (T-476, 11-30) | now |
 | The first write ask in the home (a hub page, then "do it again") | the home at write from the sign-in | now; other vaults still ask, and the person saves again after (gap) |
 | Copies already in a vault (`Applets/Capture`, `Applets/Vault`, Aaron's too) | stay the person's own applets, with their card; Notes labels them "your copy of Parachute's Capture". The bar now leads to Parachute's own, whose drafts are its own: a draft kept by the copy stays with the copy | their call |
-| A vault's address and a note opening in the plain views, for Everything too | Vault, wherever the open bundle keeps Parachute's own; a bundle that leaves it out uses a Vault copy in the home, as before | now |
+| A vault's address and a note opening in the plain views, for a bundle whose home is the list too | Vault, wherever the open bundle keeps Parachute's own; a bundle that leaves it out uses a Vault copy in the home, as before | now |
 
 ## What a newcomer on Parachute Cloud sees
 

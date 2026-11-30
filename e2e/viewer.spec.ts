@@ -6,7 +6,7 @@ import { api, hubState, mintToken, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
-const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame");
+const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 
 /** Core 0.9 serves records with types; 0.8 has neither (this spec's typed half is for 0.9). */

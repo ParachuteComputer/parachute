@@ -1,6 +1,8 @@
 // The applets in one vault, as the app lists them (discovery.ts), read from the vault's notes tagged `applet` and kept
 // for this session. Read again when a screen asks (`refresh`), so a newly published applet shows up.
 import { failureNow, type Failure } from "../vault/failure";
+import { shippedCopy, type CopyNote } from "./mine";
+import { BUNDLED, officialNow } from "./parachuteSource";
 import { hubCheck } from "../services/hubs";
 import { useEffect, useSyncExternalStore } from "react";
 import type { Note, VaultClient } from "@openparachute/surface-client";
@@ -32,7 +34,8 @@ const notify = () => listeners.forEach((f) => f());
  *  `key:<name>`), and when: what tells an applet the person's AI just made (shell/newApplets.ts). null: not stamped. */
 export type Made = { by: string | null; via: string | null; at: string | null };
 /** An applet as read now, with the two keys its status is judged on: the grant's and its code's. */
-export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made };
+/** `shipped`: a copy Make it mine made that is still, byte for byte, Parachute's own (applet/mine.ts shippedCopy). */
+export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true };
 export type Read = { entries: Keyed[]; skipped: number };
 
 /** The rows of a vault's applets, with their code. From someone else's vault (`notMine`), listed without their code and
@@ -65,7 +68,9 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
     const kind = kinds.get(e.noteId)!, source = html.get(e.noteId) ?? "";
     const imp = kind !== "html" && host && importsOf(source).length ? await readImports(host, source).catch(() => null) : null;
     const code = imp?.ok && imp.imports.length && kind !== "html" ? await compositeHash(kind, source, imp.imports) : await codeHash(kind, source);
-    return { ...e, made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
+    const row = e.copiedFrom ? rows.find((r) => r.id === e.noteId) : undefined;
+    const shipped = row && e.copiedFrom && shippedCopy(row as CopyNote, [BUNDLED[e.copiedFrom.applet], await officialNow(e.copiedFrom.applet)]) ? { shipped: true as const } : {};
+    return { ...e, ...shipped, made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
   }));
   return { entries, skipped: rows.length - found.entries.length };
 }

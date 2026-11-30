@@ -38,7 +38,7 @@ test("a drawer applet from the Uni app, published as uni-ops publishes it in ano
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Read, add and change notes in Recipes/");
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const note = async (id: string) => String((await api(st, "GET", `notes?id=${id}`, undefined, VAULT)).content);
 
     // the seeded recipes are listed

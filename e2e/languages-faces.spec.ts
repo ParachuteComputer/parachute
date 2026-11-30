@@ -55,7 +55,7 @@ test("Languages: no card shows only a picture idea, and the word is one tap away
     made.push(applet.id);
     await page.goto(`/v/${VAULT}/a/${applet.id}`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     await expect(f.getByRole("heading", { name: "Spanish today" })).toBeVisible({ timeout: 60_000 });
     await f.getByRole("button", { name: "Start · 5 cards" }).click();
     const peek = f.getByRole("button", { name: "Peek at the word" });

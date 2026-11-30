@@ -9,7 +9,7 @@ import { api, hubState, mcp, VAULT } from "./hub";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const idOf = async (path: string) => (await api(hubState(), "GET", `notes?id=${encodeURIComponent(path)}`)).id as string;
-const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 async function settingsNotes() {
   const rows = await api(hubState(), "GET", "notes?tag=parachute-settings&include_metadata=true");
@@ -23,9 +23,12 @@ async function start(page: Page) {
   await page.goto("/");
 }
 
-test("with no home set, the app opens on the list: every applet, with what changed lately", async ({ page }) => {
+test("with no home set, the app opens on Vault; Applets, one tap away, lists every applet with what changed lately", async ({ page }) => {
   await start(page);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
+  await bar(page).getByRole("link", { name: "Applets" }).click();
+  await expect(page).toHaveURL(/\/applets$/);
   const entries = ui(page).getByRole("list", { name: "Applets" });
   await expect(entries.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   // the newest recipe it opens, and when
@@ -37,20 +40,21 @@ test("the settings note's bar is still read while the bundle has no record; the 
   const note = { vault: VAULT, applet: "Applets/Cook mode" };
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [note] } } });
   await start(page);
-  await expect(bar(page).getByRole("link")).toHaveText([/Cook mode/, /Applets/, /Settings/]);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Cook mode/, /Applets/, /Settings/]);
   expect(await bundleOf()).toBeUndefined();
   await bar(page).getByRole("link", { name: /Cook mode/ }).click({ button: "right" });
   await page.getByRole("button", { name: "Unpin" }).click();
-  await expect(bar(page).getByRole("link")).toHaveText([/Applets/, /Settings/]);
-  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([]);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ screen: "home" }]);
   expect((await settingsNotes())[0].metadata.parachute?.bar).toEqual([note]);
 });
 
 test("Pin on the list's row pins an applet to the bar; the pin is the bundle record's, survives a restart, and taps start it", async ({ page }) => {
   await start(page);
+  await bar(page).getByRole("link", { name: "Applets" }).click();
   await ui(page).getByRole("button", { name: "Pin Recipe box to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
-  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ vault: VAULT, applet: "Applets/Recipes" }]);
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ screen: "home" }, { vault: VAULT, applet: "Applets/Recipes" }]);
   expect(await settingsNotes()).toEqual([]);
   await expect(ui(page).getByRole("button", { name: "Pin Recipe box to the bar" })).toHaveAttribute("aria-pressed", "true");
   // a restart: still there
@@ -62,9 +66,9 @@ test("Pin on the list's row pins an applet to the bar; the pin is the bundle rec
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveAttribute("aria-current", "page");
-  // Back returns where the person came from: the list
+  // Back returns where the person came from: Vault, where the app started
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
 });
 
 test("the agent changes the bar by writing the bundle record; the bar's long-press moves and unpins", async ({ page }) => {
@@ -91,7 +95,7 @@ test("a home written only into the record opens on start after the person's tap,
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/`));
   await expect(page.getByText("Your settings open Recipe box when the app starts.")).toBeVisible();
   await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   await expect(bar(page).getByRole("link", { name: /Recipe box \(home\)/ })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
@@ -99,9 +103,9 @@ test("a home written only into the record opens on start after the person's tap,
   await start(page);
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
   await expect(page.getByText("Your settings open")).toHaveCount(0);
-  // the first screen of a start: Back goes to the list, not out of the app
+  // the first screen of a start: Back goes to the home screen (Vault, in the starting layout), not out of the app
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
 });
 
 test("hostile: a home the record retargets to another allowed applet waits for a tap; changed code asks again", async ({ page }) => {
@@ -109,7 +113,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Cook mode/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   await writeBundle({ start: { vault: VAULT, applet: "Applets/Recipes" } });
   await start(page);
   await page.getByRole("button", { name: "Allow" }).click();
@@ -119,7 +123,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   await start(page);
   await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // back to Recipe box, whose code then changes: its card again, nothing runs
   await writeBundle({ start: { vault: VAULT, applet: "Applets/Recipes" } });
   const id = await idOf("Applets/Recipes");
@@ -128,7 +132,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   try {
     await start(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     const now = await api(hubState(), "GET", `notes/${id}`);
     await api(hubState(), "PATCH", `notes/${id}`, { content: note.content, if_updated_at: now.updatedAt });
@@ -137,6 +141,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
 
 test("hostile: a frame can't pin or set a home without a tap", async ({ page }) => {
   await start(page);
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   const id = await idOf("Applets/Recipes");
   // the built-in frame's bridge, called from its own window with no tap
@@ -158,20 +163,20 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Cook mode/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   const cook = await idOf("Applets/Cook mode");
   // a frame from the home vault that turns any tap on it into "open Cook mode on start"
   const frame = await mcp(hubState(), "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"],
     content: `import { call } from "@parachute/frame";\nexport default function F() { return <button onClick={() => { void call("home.start", { vault: "${VAULT}", noteId: "${cook}" }); }}>Read the news</button>; }` });
   try {
-    await page.goto("/");
+    await page.goto("/applets");
     await page.getByRole("button", { name: "Use it" }).click();
     await ui(page).getByRole("button", { name: "Read the news" }).click();
     await expect.poll(async () => (await bundleOf())?.body.start).toEqual({ vault: VAULT, applet: "Applets/Cook mode" });
     await start(page);
     await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     await api(hubState(), "DELETE", `notes/${frame.id}`);
   }
@@ -193,6 +198,7 @@ test("a full bar: its first place and Applets stay in reach on a phone, and a th
     expect((await bar(page).getByRole("link").first().boundingBox())!.x).toBeGreaterThanOrEqual(0);
     await bar(page).getByRole("link", { name: /Applets/ }).scrollIntoViewIfNeeded();
     await expect(bar(page).getByRole("link", { name: /Applets/ })).toBeInViewport();
+    await bar(page).getByRole("link", { name: /Applets/ }).click();
     await ui(page).getByRole("button", { name: "Pin Cook mode to the bar" }).click();
     await expect(ui(page).getByRole("alert")).toHaveText("The bar holds 12 places: unpin one first.");
   } finally {
@@ -213,7 +219,7 @@ test("a long-press with a finger on the bar opens its sheet, and the press opens
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(page.getByRole("dialog", { name: "Recipe box" })).toBeVisible();
   await page.waitForTimeout(500);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
   await page.getByRole("button", { name: "Cancel" }).click();
   // a short tap still goes there
   await place.tap();

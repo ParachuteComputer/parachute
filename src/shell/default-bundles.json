@@ -1,6 +1,9 @@
 [
-  { "contract": 1, "id": "simple", "name": "Parachute Simplified", "glyph": "¶", "note": "your notes first", "look": "notes", "everywhere": true,
+  { "contract": 1, "id": "start", "name": "Parachute's own", "glyph": "▦", "note": "Vault, with every applet one tap away in Applets", "look": "notes", "everywhere": true,
+    "publishers": [{ "url": "https://parachute.computer/applets/" }],
+    "bar": [{ "screen": "home" }] },
+  { "contract": 1, "id": "simple", "name": "Vault, Journal and Capture", "glyph": "¶", "note": "the bar new people on Parachute Cloud had until 11-30", "look": "notes", "everywhere": true,
     "publishers": [{ "url": "https://parachute.computer/applets/" }],
     "bar": [{ "screen": "home" }, { "shipped": "journal" }, { "shipped": "capture" }, { "screen": "connect" }] },
-  { "contract": 1, "id": "everything", "name": "Everything", "glyph": "⁂", "note": "every applet in every vault you open here, in one list", "look": "launcher", "everywhere": true, "publishers": [{ "url": "https://parachute.computer/applets/" }], "bar": [] }
+  { "contract": 1, "id": "everything", "name": "Applets first", "glyph": "⁂", "note": "opens on the list of every applet in every vault you open here", "look": "launcher", "everywhere": true, "publishers": [{ "url": "https://parachute.computer/applets/" }], "bar": [] }
 ]

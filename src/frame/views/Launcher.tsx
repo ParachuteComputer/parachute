@@ -17,6 +17,10 @@ import { PinButton } from "../../ui/PinButton";
 /** Connect an AI: a setting (Settings → Your AI) and a first step (Start here), not an applet in the list. (Its address
  *  is written out: the frame imports nothing of the shell's applet code, src/frame/boundary.test.ts.) */
 const CONNECT = "parachute:connect";
+/** Notes: Parachute's own until 2026-12-20 for bars that name it; Vault does its work. Not offered in the list. */
+const NOTES = "parachute:notes";
+/** Parachute's own that Make it mine copies into the home (applet/mine.ts MINE_NAMES, written out as above). */
+const MINE = ["parachute:vault", "parachute:journal", "parachute:capture", "parachute:home"];
 
 /** A day inside a line of words: "today", "yesterday", "Monday, November 17". */
 const inLine = (day: string) => (day === "Today" || day === "Yesterday" ? day.toLowerCase() : day);
@@ -24,8 +28,10 @@ const inLine = (day: string) => (day === "Today" || day === "Yesterday" ? day.to
 const updated = (n: Note) => (n as { updatedAt?: string }).updatedAt ?? null;
 
 /**
- * The list: the open app's applets (shell/bundles.ts decides which), one plain list, whatever vault each is in. It is
- * where Back from a first screen lands and what the bar's Applets opens; the home page itself is the app's home applet.
+ * Applets (T-476, 11-30): every applet the person has, one tap from every screen (the bar's Applets, `/applets`). First
+ * what their AI just made (New), then theirs, newest first, whatever vault each is in, then Parachute's own under From
+ * Parachute, each with Pin and Make it mine. The open bundle decides which are listed (shell/bundles.ts); listing runs
+ * nothing. It is also where Back from a first screen lands in a bundle whose home is the list.
  * Vaults are in Settings (and in a Vault applet, when the app lists one); the person's vaults this device doesn't read yet,
  * which the bundle draws applets from, end the list, a tap each to open (T-476: Library sat in one, unseen). Each applet's
  * Pin puts it on the bar or takes it off; a long-press (or a right-click) offers opening it on start.
@@ -40,7 +46,7 @@ export default function Launcher() {
   const count = useCallback((key: string, n: number) => setCounts((c) => (c[key] === n ? c : { ...c, [key]: n })), []);
   // only the vaults held now count (one signed out of while the list shows leaves with its count)
   const read = vaults.every((v) => counts[v.key] !== undefined);
-  const anyApplets = !!home.official?.length || vaults.some((v) => (counts[v.key] ?? 0) > 0);
+  const anyApplets = !!home.official?.some((a) => a.noteId !== CONNECT && a.noteId !== NOTES) || vaults.some((v) => (counts[v.key] ?? 0) > 0);
   const many = vaults.length > 1;
   // Start here, above the list: known before the list draws (and kept per vault), so it never pushes the list down
   const homeVault = vaults.find((v) => v.home);
@@ -56,6 +62,9 @@ export default function Launcher() {
     pinApplet(v.key, a.noteId, on).then(() => setPinning(false), (e: unknown) => { setPinError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap."); setPinning(false); });
   };
   const toOpen = (home.parachutes ?? []).filter((p) => p.fresh?.length);
+  // Parachute's own, in the home vault: listed after the person's own (Connect is in Settings; Notes is Vault's now)
+  const h0 = vaults.find((v) => v.home);
+  const ownOnes = h0 ? (home.official ?? []).filter((a) => a.noteId !== CONNECT && a.noteId !== NOTES) : [];
   return (
     <main className="screen launcher">
       <h1 className="launcher-title">Applets</h1>
@@ -72,14 +81,22 @@ export default function Launcher() {
         </ol>
       </>}
       {fresh && homeVault && <StartHere v={homeVault} />}
-      {fresh && homeVault && <h2 className="lately-label">All applets</h2>}
       {pinError && <p className="error" role="alert">{pinError}</p>}
+      {ownOnes.length > 0 && <h2 className="lately-label">Yours</h2>}
       <ol className="entries" aria-label="Applets">
-        {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: first, from the app */}
-        {(() => { const h = vaults.find((v) => v.home); return h ? (home.official ?? []).filter((a) => a.noteId !== CONNECT).map((a) => <Entry key={a.noteId} v={h} a={a} where="" home={home.start?.vault === h.key && home.start.noteId === a.noteId} pinned={home.bar.some((p) => p.vault === h.key && p.noteId === a.noteId)} busy={pinning} onPin={home.barTheirs || home.barOwn?.includes(a.noteId) ? null : (on) => pin(h, a, on)} onHold={() => setAsked({ v: h, a })} />) : null; })()}
         {vaults.map((v) => <VaultEntries key={v.key} v={v} many={many} otherHome={vaults.some((x) => !x.home && (x.whose ?? "mine") === "mine")} onCount={count} busy={pinning} onPin={home.barTheirs ? null : (a, on) => pin(v, a, on)} onHold={(a) => setAsked({ v, a })} />)}
         {read && !anyApplets && <li className="entry-quiet">No applets here yet.</li>}
+        {read && anyApplets && ownOnes.length > 0 && vaults.every((v) => (counts[v.key] ?? 0) === 0) && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
       </ol>
+      {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, each with Pin and Make it mine */}
+      {ownOnes.length > 0 && h0 && <>
+        <h2 className="lately-label">From Parachute</h2>
+        <ol className="entries" aria-label="From Parachute">
+          {ownOnes.map((a) => <Entry key={a.noteId} v={h0} a={a} where="" home={home.start?.vault === h0.key && home.start.noteId === a.noteId} pinned={home.bar.some((p) => p.vault === h0.key && p.noteId === a.noteId)} busy={pinning}
+            onPin={home.barTheirs || home.barOwn?.includes(a.noteId) ? null : (on) => pin(h0, a, on)} onHold={() => setAsked({ v: h0, a })}
+            after={(h0.whose ?? "mine") === "mine" && MINE.includes(a.noteId) ? <Link className="quiet-button entry-mine" to={`${appletPath(h0.key, a.noteId)}?mine=1`} aria-label={`Make ${a.manifest.name} mine`}>Make it mine</Link> : null} />)}
+        </ol>
+      </>}
       {toOpen.length > 0 && <section className="launcher-closed" aria-label="Your vaults not open here">
         <h2 className="lately-label">Not open here yet</h2>
         <p className="quiet small">Their applets show here once you open them.</p>
@@ -206,7 +223,8 @@ function VaultEntries({ v, many, otherHome, onCount, busy, onPin, onHold }: { v:
   const applets = useApplets(v.key);
   const home = useHome();
   const pointers = usePointers();
-  const shown = applets?.ok ? applets.entries : [];
+  // newest first (when the hub says when each was made); the rest after, as listed
+  const shown = applets?.ok ? [...applets.entries].sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
   useEffect(() => { if (applets) onCount(v.key, shown.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, brought.length, v.key, onCount]);
   const where = many || (v.whose && v.whose !== "mine") ? [v.vault, whoseLine(v, false)].filter(Boolean).join(" · ") : "";
@@ -302,10 +320,13 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: F
         <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
         <span className="entry-name">{a.manifest.name}{home && <span className="entry-home">Home</span>}</span>
         <span className="entry-life">{where && <span className="entry-where">{where} · </span>}{life}</span>
+        {a.copy?.newer && <span className="entry-life entry-newer">Parachute's {a.copy.of} is newer than your copy</span>}
         {o && load.state === "ok" && <span className="entry-days" aria-hidden="true"><Days times={load.data.map(updated)} days={7} inline /></span>}
       </Link>
       {/* (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself) */}
       {onPin && <PinButton name={a.manifest.name} pinned={pinned} busy={busy} onToggle={() => onPin(!pinned)} />}
+      {/* a copy Make it mine made, with Parachute's newer now: Go back is one tap away, on the shell's own sheet */}
+      {a.copy?.newer && <Link className="quiet-button entry-mine" to={`${appletPath(v.key, a.noteId)}?mine=back`} aria-label={`Go back to Parachute's ${a.copy.of}`}>Go back</Link>}
       {after}
     </li>
   );

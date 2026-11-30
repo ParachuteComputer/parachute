@@ -6,7 +6,7 @@ import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
-const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame");
+const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 type Row = { id: string; path: string; content?: string };
 const under = async (prefix: string) => (await api(hub(), "GET", `notes?path_prefix=${encodeURIComponent(prefix)}&include_content=true&limit=50`)) as Row[];

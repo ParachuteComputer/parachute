@@ -82,7 +82,7 @@ const open = async (page: Page) => {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Broker check/ }).click();
 };
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 test("an applet reaches only the servers it declared, the shell signing for it; it never holds the key", async ({ page }) => {
   await withKey(page);
@@ -158,7 +158,7 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
       await record(hubState(), "update", { id: note.id, fields: applet(services(moved.url, http.origin), "").fields, if_updated_at: cur.updatedAt });
       await open(page);
       await expect(page.getByText("It now asks for something other than what you allowed.")).toBeVisible();
-      await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+      await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
       expect(moved.signIns.length).toBe(0);
     } finally { await moved.close(); }
     // and changed code asks again too
@@ -166,7 +166,7 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
     await record(hubState(), "update", { id: note.id, fields: applet(services(relay.url, http.origin), "").fields, body: `${code(theirs.id, http.origin)}<!-- changed -->`, if_updated_at: cur2.updatedAt });
     await open(page);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
 });
 

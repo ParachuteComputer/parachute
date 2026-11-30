@@ -131,7 +131,7 @@ async function main() {
   const p = { ...((was?.metadata?.parachute as Record<string, unknown> | undefined) ?? {}) };
 
   // the bundle record: the bar and the home live there, never in the settings note
-  const id = a.bundle ?? (typeof p.bundle === "string" ? p.bundle : typeof p.app === "string" ? p.app : "everything");
+  const id = a.bundle ?? (typeof p.bundle === "string" ? p.bundle : typeof p.app === "string" ? p.app : "start");
   if (a.bundle || a.bar || a.start || a.parachute) {
     const fresh = await api.find(`Parachute/Bundles/${id}`), old = fresh ? null : await api.find(`Parachute/Apps/${id}`);
     // a new record takes the names the vault already uses: the older ones (which builds from before 11-20 read) until one

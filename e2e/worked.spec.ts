@@ -18,7 +18,7 @@ const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, imp
 const org = (method: string, path: string, body?: unknown) => api(techneState(), method, path, body, ORG_VAULT);
 const home = (method: string, path: string, body?: unknown) => api(hubState(), method, path, body, VAULT);
 const one = (x: unknown) => (Array.isArray(x) ? x[0] : x) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-const host = (page: Page) => page.frameLocator("iframe.applet-frame");
+const host = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const embed = (page: Page, name: string) => page.frameLocator(`iframe.embed-frame[title="${name}"]`);
 const hostOf = (origin: string) => new URL(origin).host;
 const pathHost = () => hostOf(techneState().origin).replace(/[^A-Za-z0-9.-]/g, "-");

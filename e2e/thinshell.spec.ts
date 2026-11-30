@@ -9,7 +9,7 @@ import { api, hubState, record, VAULT } from "./hub";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
-const applet = (page: Page) => page.frameLocator("iframe.applet-frame");
+const applet = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 const made: string[] = [];
@@ -52,7 +52,7 @@ test("the list is the app's applets, not the vaults: no chapters, no vault links
   await app({ sources: [{ vault: VAULT, applet: "Applets/Recipes" }] });
   await page.goto("/settings");
   await bar(page).getByRole("link", { name: /Applets/ }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/applets$/);
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(list.getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
@@ -64,28 +64,33 @@ test("the list is the app's applets, not the vaults: no chapters, no vault links
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}$`));
 });
 
-test("a way back: a record that doesn't load gives the plain list, a calm line and Settings", async ({ page }) => {
+test("a way back: a record that doesn't load gives Parachute's own, a calm line on Vault and in Applets, and Settings", async ({ page }) => {
   // the settings note names an app whose record is malformed (a contract that isn't a number)
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/broken", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: { contract: "one", id: "broken", name: "Broken", start: COOK } } });
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "broken" } } });
   await start(page);
+  // Vault, the starting layout's home, says so above it
+  await expect(page.getByRole("status").filter({ hasText: "Your bundle didn't load, so this is Parachute's own." })).toBeVisible();
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
   await expect(ui(page).getByText("Your bundle didn't load")).toBeVisible();
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(list.getByRole("link", { name: /Cook mode/ })).toBeVisible();
   await ui(page).getByRole("link", { name: "Settings" }).first().click();
-  await expect(page.getByRole("heading", { name: "Your bundle" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
 });
 
 test("a record made for a newer Parachute gives the plain list and says to update (docs/design/VERSIONS.md)", async ({ page }) => {
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/later", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: { contract: 1, needs: 99, id: "later", name: "Later", start: COOK } } });
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "later" } } });
   await start(page);
+  // nothing of it started: no Cook mode at the start, but Vault, which says to update
+  await expect(page.getByRole("status").filter({ hasText: "Update Parachute to open Later." })).toBeVisible();
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
   await expect(ui(page).getByText("Update Parachute to open Later.")).toBeVisible();
   await expect(ui(page).getByText("Your bundle didn't load")).toHaveCount(0);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();
-  // nothing of it started: no Cook mode at the start
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
 });
 
 test("a way back: a home applet that throws still leaves the bar, the list and Settings", async ({ page }) => {
@@ -96,11 +101,11 @@ test("a way back: a home applet that throws still leaves the bar, the list and S
   await app({ sources: [{ vault: VAULT, applet: "*" }], start: { vault: VAULT, applet: "Applets/Thrower" }, bar: [{ vault: VAULT, applet: "Applets/Thrower" }] });
   await start(page);
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   await bar(page).getByRole("link", { name: /Applets/ }).click();
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Thrower/ })).toBeVisible();
   await bar(page).getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { name: "Your bundle" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
 });
 
 test("trust: an unsigned record grants nothing and runs nothing; only home, pins and the list change", async ({ page }) => {
@@ -111,11 +116,11 @@ test("trust: an unsigned record grants nothing and runs nothing; only home, pins
   await start(page);
   // the home opens, and asks: the record's "grants" and "approved" are words it doesn't read
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Recipe box");
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // the pin also asks, as any applet does
   await bar(page).getByRole("link", { name: /Cook mode/ }).click();
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Cook mode");
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // nothing on this device was granted by it
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /grant/i.test(k)).map((k) => localStorage.getItem(k)).join(""))).not.toMatch(/Recipes|Cook/);
   // the built-in frame shows the list: the record's "frame" ran nothing of its own
@@ -128,12 +133,12 @@ test("a way back: an address that doesn't decode leaves the app working, Setting
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: "Your bundle" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
   // in the app (a link, a deep link): the server never sees it
   const go = (to: string) => page.evaluate((u) => { history.pushState({}, "", u); dispatchEvent(new PopStateEvent("popstate")); }, to);
   await go("/v/%/a/x");
   await page.waitForTimeout(500);
   await go("/settings");
-  await expect(page.getByRole("heading", { name: "Your bundle" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
   expect(errors.filter((m) => /URI/.test(m))).toEqual([]);
 });

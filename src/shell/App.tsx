@@ -31,7 +31,8 @@ import { keptId, KeptApplets } from "./kept";
 import { atFirstEntry } from "../ui/history";
 import { startNow, startPlace } from "./start";
 import { offersOwn } from "./bundles";
-import { openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
+import { appletsNow } from "../applet/useApplets";
+import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { relistVaults } from "../vault/newVaults";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
@@ -139,6 +140,10 @@ function useStart(): boolean {
   const location = useLocation();
   const navigate = useNavigate();
   const [decided, setDecided] = useState(() => !(location.pathname === "/" && atFirstEntry() && listVaults().length > 0));
+  // where a start is sending the person, until the address is there
+  const [heading, setHeading] = useState<string | null>(null);
+  const [firstDeciding, setFirstDeciding] = useState(false);
+  useEffect(() => { if (heading !== null && location.pathname !== "/") { setHeading(null); setDecided(true); } }, [heading, location.pathname]);
   // where the start put the person, while it may still be decided again (below), and when
   const landed = useRef<string | null>(null);
   const landedAt = useRef(0);
@@ -149,7 +154,14 @@ function useStart(): boolean {
       if (!on) return;
       // only from where the app started: a link from outside that arrived meanwhile wins, and so does an address that
       // asks something of the host (`/?add=`: HostedLinks acts on it once the host has said what it is)
-      if (to && window.location.pathname === "/" && !asksHost(window.location)) { to.go(); navigate(to.href, { replace: true }); }
+      if (to && window.location.pathname === "/" && !asksHost(window.location)) {
+        to.go(); navigate(to.href, { replace: true });
+        // decided once the address is the home applet's: until then `/` still shows, and the starting layout's own
+        // move from `/` to Vault (ShellRoutes) would take the start's place
+        landed.current = to.href; landedAt.current = Date.now();
+        setHeading(to.href);
+        return;
+      }
       if (window.location.pathname === (to?.href ?? "/")) { landed.current = window.location.pathname; landedAt.current = Date.now(); }
       setDecided(true);
     }, () => { if (on) setDecided(true); });
@@ -164,10 +176,12 @@ function useStart(): boolean {
     // a tap, a key or the focus going into a frame (a tap there) since: the person has taken over
     const touched = () => { landed.current = null; };
     addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true); addEventListener("blur", touched);
+    // (`/` is where the start landed even once it has gone on to Vault, the starting layout's home, by itself)
+    const there = (at: string) => window.location.pathname === at || (at === "/" && /^\/v\/[^/]+\/a\/parachute%3Avault$/.test(window.location.pathname));
     const off = subscribeSettings(() => {
       const at = landed.current;
       if (at !== null && Date.now() - landedAt.current > REDECIDE_MS) { landed.current = null; return; }
-      if (at === null || !settingsReadNow() || window.location.pathname !== at || !atFirstEntry()) { if (at !== null && (window.location.pathname !== at || !atFirstEntry())) landed.current = null; return; }
+      if (at === null || !settingsReadNow() || !there(at) || !atFirstEntry()) { if (at !== null && (!there(at) || !atFirstEntry())) landed.current = null; return; }
       // (a gate closed for a moment, a self-test running again, decides nothing)
       if (gateNow() === "closed") return;
       const to = startNow(), where = to?.href ?? "/";
@@ -188,15 +202,33 @@ function useStart(): boolean {
     // once the sign-in is done and has brought the person to the list (it passes through its own page first)
     if (!firstRun.current || mine === 0 || location.pathname !== "/") return;
     firstRun.current = false;
-    void startPlace({ firstRun: true }).then((to) => { if (to && window.location.pathname === "/") { to.go(); navigate(to.href, { replace: true }); } }, () => {});
+    setFirstDeciding(true);
+    void startPlace({ firstRun: true }).then((to) => {
+      if (to && window.location.pathname === "/" && !asksHost(window.location)) { to.go(); navigate(to.href, { replace: true }); setHeading(to.href); }
+      setFirstDeciding(false);
+    }, () => setFirstDeciding(false));
   }, [mine, location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
-  return decided;
+  // while the first sign-in's start is decided (from the render that first holds a vault of the person's on `/`), and
+  // while a start is on its way to the home applet, nothing is drawn: the starting layout's own move from `/` to Vault
+  // would take its place
+  const firstNow = firstRun.current && mine > 0 && location.pathname === "/";
+  return decided && !firstDeciding && !firstNow && heading === null;
 }
 
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */
 const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
 const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
+
+/** The person's copy of Vault, when Make it mine put it in the home screen's place: the bar names no home screen, and
+ *  the home applet is that copy, in the home vault. Any other home applet is opened by a start only (shell/start.ts). */
+function ownHome(homeKey: string): string | null {
+  const b = barNow();
+  if (!b.start || b.start.vault !== homeKey || b.entries.some((e) => !("href" in e) && "screen" in e && e.screen === "home")) return null;
+  const read = appletsNow(homeKey);
+  const e = read?.state === "ok" ? read.found.entries.find((x) => x.noteId === b.start!.noteId) : undefined;
+  return e?.copiedFrom?.applet === SIMPLE_HOME ? b.start.href : null;
+}
 
 /** The shell's own screens; on any other address the frame shows. */
 function ShellRoutes() {
@@ -216,14 +248,15 @@ function ShellRoutes() {
   const absent = wanted !== null && !vaults.some((v) => v.key === wanted);
   useEffect(() => { if (absent) keepWanted(location); }, [absent, location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!decided) return null;
-  // Parachute Simplified's home is Parachute's own Vault, which opens on the vault's notes
-  // (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`, the
-  // way back if Vault won't run). An address that asks something of the host (`?add=`: HostedLinks) is left to it,
+  // The starting layout's home (any bundle whose look is "notes") is Parachute's own Vault, which opens on the vault's
+  // notes (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`,
+  // the way back if Vault won't run). Where Make it mine put the person's copy of Vault in the home's place (its bar no
+  // longer names the home screen, and the copy is the home applet), `/` is their copy (shell/makeMine.ts). An address that asks something of the host (`?add=`: HostedLinks) is left to it,
   // and held here until the host has said what it is (on a slow link that answer comes after the start is decided:
   // going to Vault first would drop the ask).
   const homeKey = homeVault(vaults)?.key;
   if (location.pathname === "/" && !location.search.includes("with=vault") && !(asksHost(location) && (hosted === undefined || hosted?.cloud)) && !shell && homeKey && openBundleNow().look === "notes" && offersOwn(openBundleNow(), SIMPLE_HOME))
-    return <Navigate to={officialPath(homeKey, SIMPLE_HOME)} replace />;
+    return <Navigate to={ownHome(homeKey) ?? officialPath(homeKey, SIMPLE_HOME)} replace />;
   const bar = withBar(location.pathname, shell) && vaults.length > 0;
   const own = keptId(location) !== null;
   return (

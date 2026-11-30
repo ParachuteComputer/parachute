@@ -176,7 +176,7 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
 - **Where the open bundle leaves Parachute's own out** (`"publishers": []`, or a bundle of the person's own that doesn't
   name them), the plain views stay. That, and `?with=vault`, is the way back if Vault itself breaks (docs/NAVIGATION.md,
   "A way back").
-- **Listed by default**: Simplified's bar has **Vault**, and Everything's list shows it first. Aaron's own bundle gets it
+- **Listed by default**: the starting layout's bar has **Vault**, and Applets lists it first under **From Parachute**. Aaron's own bundle gets it
   only after his yes: a bundle with no default offers Parachute's own only once its record names them.
 
 ## What the shell gave up (subtract)

@@ -52,6 +52,7 @@ test("a vault made after signing in is offered in Settings, and a tap adds it th
   await newLine(page, "garden").click();
   await page.waitForURL((u) => u.origin === hubState().origin);
   expect(await approveUntilBack(page, hubState().origin, app)).toBe(1);
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Seeds/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("link", { name: "Open garden", exact: true })).toBeVisible();
@@ -109,9 +110,10 @@ test("a vault of yours this device doesn't read is offered at the foot of the li
     await setBundle(settings.metadata).catch(() => {});
     await api(hubState(), "DELETE", `notes/${desk.id}`).catch(() => {});
   }
-  // Everything draws from every vault: the app opens again, the hub is asked which vaults are the person's
+  // Parachute's own starting layout draws from every vault: the app opens again, the hub is asked which vaults are the
+  // person's, and Applets ends with the one not open here
   await page.goto("about:blank");
-  await page.goto("/");
+  await page.goto("/applets");
   await expect(list.getByRole("link").first()).toBeVisible();
   const open = toOpen.getByRole("button", { name: /^Open shelf( · (yours|someone else.s))?$/ });
   await expect(open).toBeVisible({ timeout: 15_000 });
@@ -120,7 +122,8 @@ test("a vault of yours this device doesn't read is offered at the foot of the li
   const app = new URL(page.url()).origin;
   await open.click();
   await page.waitForURL((u) => u.origin === hubState().origin);
-  expect(await approveUntilBack(page, hubState().origin, app)).toBe(1);
+  // back to Applets, where it was opened from
+  expect(await approveUntilBack(page, hubState().origin, app, undefined, "/applets")).toBe(1);
   await expect(list.getByRole("link", { name: /Books/ })).toBeVisible({ timeout: 20_000 });
   await expect(toOpen.getByRole("button", { name: /^Open shelf( · (yours|someone else.s))?$/ })).toHaveCount(0);
 });

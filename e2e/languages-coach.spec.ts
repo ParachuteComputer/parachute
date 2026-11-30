@@ -66,7 +66,7 @@ test("Languages: Today's plan opens on Spanish, a review plays, slows and record
     made.push(applet.id);
     await page.goto(`/v/${VAULT}/a/${applet.id}`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     await expect(f.getByRole("heading", { name: "Languages" })).toBeVisible({ timeout: 60_000 });
 
     if (BEFORE) {

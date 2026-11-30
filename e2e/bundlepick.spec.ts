@@ -1,7 +1,9 @@
 // Choosing a bundle (T-476, Aaron 11-23 on a fresh Mac: "I'm not actually sure if we're the Uni app bundle. Or where to
 // select it. In settings I see Parachute simplified and everything; and I'm still a bit curious about what exactly
-// everything implies"). Settings → Your bundle names every bundle in the person's vaults on this device, each with what
-// it puts on the bar, and says what Everything is; choosing one kept in another vault makes that vault the home.
+// everything implies"). Settings → Your bar names every bundle in the person's vaults on this device, each with what
+// it puts on the bar, once there are two or more to choose between (T-476, 11-30: Parachute's own starting layout and
+// the person's records; Simplified and Everything are offered to nobody new); choosing one kept in another vault makes
+// that vault the home.
 import { expect, test, type Page } from "./test";
 import { api, hubState, mintToken } from "./hub";
 import { ui } from "./helpers";
@@ -12,17 +14,18 @@ const PANTRY = "pantry";
 const pantry = () => ({ origin: hubState().origin, token: mintToken(`vault:${PANTRY}:write`) });
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 
-test("Your bundle lists the bundles in the person's other vaults and says what each puts on the bar; choosing one there makes that vault home", async ({ page }) => {
+test("Your bar lists the bundles in the person's other vaults and says what each puts on the bar; choosing one there makes that vault home", async ({ page }) => {
   // a bundle as an older install wrote it (Parachute/Apps/, tagged parachute-app), in a vault that isn't the home
   const made = await api(pantry(), "POST", "notes", { path: "Parachute/Apps/uni", content: "Uni", tags: ["parachute-app"], metadata: { app: {
     contract: 1, id: "uni", name: "Uni", glyph: "◉", sources: [{ vault: PANTRY, applet: "*" }], bar: [{ vault: PANTRY, applet: "Applets/Shelves" }] } } }, PANTRY);
   try {
     await page.goto("/settings");
     const choice = page.getByRole("group", { name: "Which bundle opens" });
-    // what Everything and Simplified are, in plain words
-    await expect(choice.getByRole("radio", { name: /Everything/ })).toBeChecked();
-    await expect(choice).toContainText("Everything: every applet in every vault you open here, in one list. On the bar: Applets.");
-    await expect(choice).toContainText("Parachute Simplified: your notes first. On the bar: Vault, Journal, Capture, Connect.");
+    // Parachute's own starting layout, in plain words; the old ones are offered to nobody new
+    await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();
+    await expect(choice).toContainText("Parachute's own: Vault, with every applet one tap away in Applets. On the bar: Vault.");
+    await expect(choice).not.toContainText("Simplified");
+    await expect(choice.getByRole("radio", { name: /Applets first|Everything/ })).toHaveCount(0);
     // the bundle in pantry, by name, where it is, and its bar
     const uni = choice.getByRole("radio", { name: /Uni/ });
     await expect(uni).toBeVisible();
@@ -45,15 +48,14 @@ test("Your bundle lists the bundles in the person's other vaults and says what e
   }
 });
 
-test("the line says the person's own pins where a bundle has no bar of its own", async ({ page }) => {
-  // the settings note's pins, as an older install kept them, on Everything (which has no bar of its own)
+test("one bundle: no chooser; the settings note's pins follow the starting layout's Vault on the bar", async ({ page }) => {
+  // the settings note's pins, as an older install kept them; no record of the person's (the starting layout has no bar of its own)
   const note = await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [{ vault: "letters", applet: "Applets/Post" }] } } });
   try {
     await page.goto("/settings");
-    const choice = page.getByRole("group", { name: "Which bundle opens" });
-    await expect(choice).toContainText("Everything: every applet in every vault you open here, in one list. On the bar: Post, Applets.");
-    await page.goto("/");
-    await expect(bar(page).getByRole("link", { name: /Post/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Which bundle opens" })).toHaveCount(0);
+    await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Post/, /Applets/, /Settings/]);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
 });
 
@@ -69,7 +71,7 @@ test("choosing a bundle in another vault that can't be saved there leaves the ho
     await choice.getByRole("radio", { name: /Uni/ }).check();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(page.getByRole("radio", { name: "kitchen", exact: true })).toBeChecked();
-    await expect(choice.getByRole("radio", { name: /Everything/ })).toBeChecked();
+    await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();
   } finally {
     await page.unrouteAll();
     await api(pantry(), "DELETE", `notes/${made.id}`, undefined, PANTRY);

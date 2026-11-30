@@ -25,7 +25,7 @@ function swatch(n: number): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(Array(w).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 test("rooms on a real relay: two people talk, with cards, mentions, a reply, a picture and a voice note (no reaction buttons)", async ({ page }) => {
   test.setTimeout(180_000);

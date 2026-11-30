@@ -8,7 +8,7 @@ test("while the keyboard is up the bar steps aside and the applet reaches the fo
   await page.goto("/journal");
   const bar = page.getByRole("navigation", { name: "Bar" });
   await expect(bar).toBeVisible();
-  const frame = page.locator("iframe.applet-frame");
+  const frame = page.locator("iframe.applet-frame:visible");
   await expect(frame).toBeVisible();
   const foot = async () => { const b = await frame.boundingBox(); return Math.round(b!.y + b!.height); };
   const height = page.viewportSize()!.height;

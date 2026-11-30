@@ -32,7 +32,7 @@ test("a form's submit button and Enter in its field reach onSubmit; a disabled b
   try {
     await page.goto(`/v/${VAULT}/a/${note.id}`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     const added = f.getByRole("list", { name: "Added" });
     await f.getByLabel("Title").fill("The Overstory");
     await f.getByRole("button", { name: "Add" }).click();

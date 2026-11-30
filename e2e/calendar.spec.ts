@@ -51,7 +51,7 @@ test("calendar: tomorrow's event shown, moved, a new one added and cancelled, ea
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText(`send requests to ${new URL(browserBase).host} on this device signed as you`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
 
     // tomorrow's event, under Tomorrow, with its time and place
     const tomorrow = app.getByRole("region", { name: /^Tomorrow/ });
@@ -113,7 +113,7 @@ test("calendar: one day of a weekly series cancelled, and a change made elsewher
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Calendar/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const walks = app.getByRole("button", { name: new RegExp(`Walk ${stamp}`) });
     await expect(walks).toHaveCount(2, { timeout: 30_000 });
     // cancel tomorrow's walk only: next week's stays, here and on the door
@@ -150,7 +150,7 @@ test("calendar: a door that refuses the key says so", async ({ page }) => {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Calendar/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByText("Couldn't reach your calendar.")).toBeVisible({ timeout: 30_000 });
     await expect(app.getByText(/pubkey not allowed/)).toBeVisible();
   } finally {

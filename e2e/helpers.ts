@@ -4,15 +4,15 @@ import { withImports, type AppletRecord } from "../applets/record.ts";
 import { keyDoor } from "./keys";
 
 /** The app back from the hub with every vault kept: on the list of applets (once `vault`'s are read: they, or the
- *  line that there are none); or, for a person whose settings choose Parachute Simplified (docs/SIMPLE.md), on Vault,
+ *  line that there are none); or, in Parachute's own starting layout (docs/SIMPLE.md), on Vault,
  *  at their notes. */
 async function backOnTheLauncher(page: Page, vault: string) {
   void vault;
   const list = ui(page).getByRole("list", { name: "Applets" });
-  // the list, or Parachute Simplified's home: Vault, Parachute's own applet (docs/design/PARACHUTE-SOURCE.md), or the frame's Notes
+  // the list, or the starting layout's home: Vault, Parachute's own applet (docs/design/PARACHUTE-SOURCE.md), or the frame's Notes
   await expect(page.locator('iframe.app-frame, iframe.applet-frame[title="Vault"]').first()).toBeVisible({ timeout: 20_000 });
   if (await page.locator('iframe.applet-frame[title="Vault"]').count()) {
-    await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("heading", { level: 1 })).toBeVisible({ timeout: 20_000 });
+    await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 20_000 });
     return;
   }
   await expect(list.getByRole("link").first().or(list.getByText("No applets here yet.")).or(ui(page).getByRole("heading", { level: 1, name: "Notes" }))).toBeVisible({ timeout: 20_000 });
@@ -27,7 +27,7 @@ export async function approveUntilBack(page: Page, hubOrigin: string, appOrigin:
   const pick = page.getByRole("button", { name: "Continue" });
   const where = async () => {
     const u = new URL(page.url());
-    // back on "/" (or where it leads in Parachute Simplified: Parachute's own Vault, at the home's notes)
+    // back on "/" (or where it leads in the starting layout: Parachute's own Vault, at the home's notes)
     if (u.origin === appOrigin && (u.pathname === backAt || (backAt === "/" && /^\/v\/[^/]+\/a\/parachute%3Avault$/.test(u.pathname)))) return "back";
     if (u.origin === appOrigin && await pick.isVisible().catch(() => false)) return "pick";
     return u.origin === hubOrigin && await approve.isVisible().catch(() => false) ? "asked" : "wait";
@@ -206,18 +206,19 @@ const at = (n: Rec) => n.path.replace(/\.md$/, "");
  *  `metadata.app`) or Parachute/Bundles/everything (parachute-bundle, `metadata.bundle`). The bar and the home live here
  *  and nowhere else; the settings note's are only read, as an alias until 2026-12-20, while there is no record. */
 export async function bundleOf(): Promise<{ id: string; body: Record<string, any> } | undefined> {
-  const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/everything");
+  const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/start");
   if (app) return { id: app.id, body: app.metadata.app };
-  const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/everything");
+  const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/start");
   return b && { id: b.id, body: b.metadata.bundle };
 }
 
-/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open bundle's record, made or replaced. */
+/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open bundle's record (the
+ *  person's record of Parachute's own starting layout, `start`), made or replaced. */
 export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[] }) {
-  const app = { contract: 1, id: "everything", name: "Everything", ...parts };
-  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/everything");
+  const app = { contract: 1, id: "start", name: "Parachute's own", ...parts };
+  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/start");
   if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
-  else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/everything", content: "an app", tags: ["parachute-app"], metadata: { app } });
+  else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/start", content: "an app", tags: ["parachute-app"], metadata: { app } });
 }
 
 /** Everything a test may have left of the bar and home: the bundle's record (both tags) and the settings note. */

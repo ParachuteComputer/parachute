@@ -7,9 +7,10 @@
 //                   start: {vault, hub?, applet} | null   the home applet: it opens on start, first on the bar
 //                   hubs:  [{hub, name?}]   the person's Parachutes (docs/design/ONE-SIGN-IN.md): shown, never signed
 //                          in to by themselves
-//                   bundle: "simple" | "everything" | <id>   which bundle this person's devices open (shell/bundles.ts,
-//                          docs/SIMPLE.md): Parachute Simplified (Notes, Journal, Capture, Connect), everything (the launcher, every
-//                          applet), or a bundle record's. Absent: everything. A new person's first sign-in writes "simple".
+//                   bundle: <id>   which bundle this person's devices open (shell/bundles.ts): a bundle record's id.
+//                          Absent: Parachute's own starting layout (`start`: Vault, then Applets and Settings). Nothing
+//                          writes it at a sign-in (until 11-30 a new person's first sign-in on Cloud wrote "simple";
+//                          "simple" and "everything" are still read until 2027-01-31, bundles.ts OLD_UNTIL).
 //                          Until 2026-12-20 it is written under its older name `app` too, which builds from before
 //                          11-20 read, and `app` is read first: only such a build changes one name alone
 //                   services: [{name, kind, url}]   the servers the person's applets reach (docs/design/SERVICES.md):
@@ -39,7 +40,7 @@ import { normalUrl } from "../applet/services";
 import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
-import { ANY_HUB, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, NEWCOMER_BUNDLE, offersOwn, openBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
+import { ANY_HUB, barEntryOf, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, offersOwn, oldChoiceOver, openBundle, startingBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
 
 export const SETTINGS_TAG = "parachute-settings";
 export const SETTINGS_PATH = "Parachute/Settings";
@@ -52,8 +53,8 @@ export type Place = { vault: string; hub?: string; applet: string };
 export type HubEntry = { hub: string; name?: string };
 /** A server the person's applets reach, as the note lists it. */
 export type ServiceEntry = { name: string; kind: "nostr-relay" | "http"; url: string };
-/** Which bundle the person's devices open: "simple" (docs/SIMPLE.md), "everything", or the id of a bundle record
- *  (shell/bundles.ts); null: the note says nothing. Older apps read any other id as everything. */
+/** Which bundle the person's devices open: the id of a bundle record (shell/bundles.ts); null: the note says nothing,
+ *  and the starting layout opens. */
 export type BundleChoice = string;
 /** `bar`: the settings note's is applets only (read until 2026-12-20); the bar a bundle gives (`effective`) may hold the
  *  app's own places too. */
@@ -189,18 +190,22 @@ export function settingsNow(): Settings {
   const k = keptNow();
   const home = homeVault();
   if (k && home && k.vault === home.key && (k.noteId || !simpleHere())) return k.settings;
-  // a new person's simple app, chosen at their first sign-in, until the note can say so (docs/SIMPLE.md): the sign-in
-  // reads the home only, so the note is written the first time they let Parachute change notes there. Only while the
-  // home has no settings note: one there says what it says
-  return simpleHere() && home ? { ...EMPTY, bundle: NEWCOMER_BUNDLE } : { ...EMPTY };
+  // a person new to Cloud between 11-18 and 11-30 started on `simple` on this device before their settings note could
+  // be written (the sign-in reads the home only): read for them as the note would have said, until 2027-01-31
+  // (bundles.ts OLD_UNTIL), and never set any more
+  return simpleHere() && home ? { ...EMPTY, bundle: "simple" } : { ...EMPTY };
 }
-
 const SIMPLE_HERE_KEY = "parachute.app.simple-here.v1";
 const simpleHere = () => { try { return localStorage.getItem(SIMPLE_HERE_KEY) === "1"; } catch { return false; } };
-/** This device starts on Parachute Simplified (a new person on Parachute Cloud), whatever the note says until it says. */
-export function startSimpleHere() { try { localStorage.setItem(SIMPLE_HERE_KEY, "1"); } catch { /* this session */ } bump({}); }
-/** The note now says which app (written, or changed in Settings): the device's own start gives way. */
-export function forgetSimpleHere() { try { localStorage.removeItem(SIMPLE_HERE_KEY); } catch { /* nothing */ } }
+
+// "See what a new person sees" (Settings): this device shows Parachute's own starting layout with the person's data,
+// and writes nothing while it does (a pin, a move, a level: each says to turn it off first). Kept on this device only.
+const NEW_PERSON_KEY = "parachute.app.new-person.v1";
+/** Whether this device shows what a new person sees. */
+export const newPersonView = (): boolean => { try { return localStorage.getItem(NEW_PERSON_KEY) === "1"; } catch { return false; } };
+/** Show (or stop showing) what a new person sees, on this device. Writes nothing to any vault. */
+export function setNewPersonView(on: boolean) { try { if (on) localStorage.setItem(NEW_PERSON_KEY, "1"); else localStorage.removeItem(NEW_PERSON_KEY); } catch { /* this session */ } bump({}); }
+export const NEW_PERSON_WRITES = "This is what a new person sees, and nothing is changed from here: turn it off in Settings first.";
 
 /** Whether the settings note was read from the home vault this session (not only the copy kept from before). Stays
  *  true while a later read runs, so a quick Back to the home doesn't find it "not read"; a read that fails clears it.
@@ -267,6 +272,7 @@ const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x
 /** Change the settings note (a tap's): read it as it is now, change only what was asked, and write it back. Its `bar`
  *  and `start` (from before bundles held them) are left as they are. `creating`: there is no settings note yet. */
 async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => SettingsRaw): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
   if (!home) throw new Error("There's no home vault yet.");
   const c = clientFor(home);
@@ -277,6 +283,8 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [], ...(Array.isArray(was.notNew) ? { notNew: was.notNew } : {}) }, !n);
   // the choice of bundle is written under its new name and, until 2026-12-20, its older one, which the builds before
   // 11-20 read (a new device of the person's may run one)
+  // (the settings note made for a person this device started on `simple` before 11-30 says so, as it would have then)
+  if (!n && !next.bundle && simpleHere()) next.bundle = "simple";
   const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}),
     ...(next.notNew ? { notNew: next.notNew } : {}) };
   if (n) {
@@ -310,6 +318,7 @@ function shownIndices(r: Raw): number[] {
  *  publisher but Parachute's, isn't copied. Only once theirs has been read on this device (`hubOf`): a copy of the
  *  person's bare record would offer nothing. */
 export async function copyBundle(): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const app = openBundleNow();
   if (!app.live) return;
   if (!app.hubOf) throw new Error(`${app.name} can't be read here now, so there's nothing to copy.`);
@@ -330,14 +339,12 @@ export const move = (p: Place, by: -1 | 1) => changeChoices((r) => {
   [bar[i], bar[j]] = [bar[j], bar[i]];
   return { ...r, bar };
 });
-/** Put a Parachute on the person's list (after a sign-in to it), unless it is there; or take it off. `bundleIfNew`:
- *  which bundle their devices open, written only if this write makes their settings note (a new person's first
- *  sign-in): a note already there keeps what it says. */
-export const listHub = (hub: string, on: boolean, name?: string, bundleIfNew?: BundleChoice) => changeSettings((r, creating) => {
+/** Put a Parachute on the person's list (after a sign-in to it), unless it is there; or take it off. No bundle is
+ *  chosen here: a settings note that names none opens the starting layout. */
+export const listHub = (hub: string, on: boolean, name?: string) => changeSettings((r) => {
   const has = r.hubs.some((x) => hubOf(x)?.hub === hub);
-  const withApp = bundleIfNew && creating ? { ...r, bundle: bundleIfNew } : r;
-  if (on) return has ? withApp : { ...withApp, hubs: [...r.hubs, { hub, ...(name ? { name } : {}) }] };
-  return has ? { ...withApp, hubs: r.hubs.filter((x) => hubOf(x)?.hub !== hub) } : withApp;
+  if (on) return has ? r : { ...r, hubs: [...r.hubs, { hub, ...(name ? { name } : {}) }] };
+  return has ? { ...r, hubs: r.hubs.filter((x) => hubOf(x)?.hub !== hub) } : r;
 });
 /** An applet the person's AI made is answered (Pin, or Not now): written to the settings note by its id, so no device
  *  shows it as New again (shell/newApplets.ts). */
@@ -352,7 +359,7 @@ export async function answerNew(vault: string, noteId: string): Promise<void> {
   });
 }
 /** Which bundle the person's devices open (Settings, a tap). */
-export const setBundle = async (bundle: BundleChoice) => { await changeSettings((r) => ({ ...r, bundle })); forgetSimpleHere(); };
+export const setBundle = async (bundle: BundleChoice) => { await changeSettings((r) => ({ ...r, bundle })); try { localStorage.removeItem(SIMPLE_HERE_KEY); } catch { /* nothing kept */ } };
 export const setStart = (p: Place | null) => changeChoices((r) => ({ ...r, start: p }));
 export const samePlace = same;
 
@@ -382,6 +389,22 @@ export async function pinApplet(vault: string, noteId: string, on: boolean): Pro
   const answered = settingsNow().notNew ?? [];
   if (rec && madeByOwnAi(made, rec.clientId ?? null, userOf(rec.accessToken), null) && !answered.some((a) => a.applet === noteId && vaultFor(a)?.key === vault)) await answerNew(vault, noteId).catch(() => undefined);
 }
+/** Make it mine, and Go back (applet/mine.ts, shell/makeMine.ts): put `to` where the open bundle's bar has the first
+ *  entry `match` names, and the home applet with it when the home is that one (`start`: what the home becomes then).
+ *  Nothing on the bar matches: nothing on it changes. Says whether it did. */
+export async function swapOnBar(match: (e: BarEntry) => boolean, to: BarEntry, start: (was: Place | null) => Place | null | undefined, add?: "first" | "last"): Promise<boolean> {
+  let swapped = false;
+  await changeChoices((r) => {
+    const i = r.bar.findIndex((x) => { const e = barEntryOf(x); return !!e && match(e); });
+    swapped = i >= 0;
+    const now = start(placeOf(r.start));
+    // nothing matched: `add` puts it on the bar anyway (Go back for a copy that was unpinned), unless it is there
+    const there = r.bar.some((x) => JSON.stringify(barEntryOf(x)) === JSON.stringify(to));
+    const bar = swapped ? r.bar.map((x, j) => (j === i ? to : x)) : add && !there ? (add === "first" ? [to, ...r.bar] : [...r.bar, to]) : r.bar;
+    return { bar, start: now === undefined ? r.start : now };
+  });
+  return swapped;
+}
 /** Make one of this device's applets the home, or none. */
 export async function startApplet(vault: string, noteId: string | null): Promise<void> {
   // the home applet is in a vault of the person's own: someone else's code never opens by itself (docs/design/EMBED.md)
@@ -393,7 +416,7 @@ export async function startApplet(vault: string, noteId: string | null): Promise
 
 export type Pin = Found & { place: Place };
 /** Parachute's own applets the bar holds as places of the bundle's own (shipped there, Connect, or Vault as the home
- *  screen of a bundle that looks like Parachute Simplified and offers it): on the bar already, but not pins, so they
+ *  screen of a bundle whose look is "notes" and offers it): on the bar already, but not pins, so they
  *  offer no Pin. */
 export function barOwnIds(entries: readonly (Pin | AppPlace)[], bundle: Pick<Bundle, "look" | "parachute" | "own">): string[] {
   return entries.flatMap((e) => ("href" in e ? [] : "shipped" in e ? [officialId(e.shipped)] : e.screen === "connect" ? [officialId("connect")]
@@ -502,6 +525,7 @@ export function deviceBundle(): string | null {
 }
 /** Open this bundle here (Settings → Your bundle), and make it the one a new device opens. */
 export async function chooseBundle(id: string): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
   if (!home) throw new Error("There's no home vault yet.");
   try { const v = JSON.parse(localStorage.getItem(DEVICE_BUNDLE_KEY) ?? "{}") as Record<string, unknown>; localStorage.setItem(DEVICE_BUNDLE_KEY, JSON.stringify({ ...v, [home.key]: id })); } catch { /* this session */ }
@@ -509,14 +533,14 @@ export async function chooseBundle(id: string): Promise<void> {
   await setBundle(id);
 }
 /** The bundle open on this device now. */
-export const openBundleNow = (): Bundle => openBundle(bundlesNow(), deviceBundle(), settingsNow().bundle);
+export const openBundleNow = (): Bundle => (newPersonView() ? startingBundle() : openBundle(bundlesNow(), deviceBundle(), settingsNow().bundle));
 /** The bundle this device (or the settings note) chose, when its record didn't load (malformed, gone, or never read and no
  *  copy kept): the app then opens the next bundle it can (Everything at the end), and the list says so, with Settings. A
  *  broken record never locks the person out. null while the settings are first read, and when the chosen bundle is open. */
 export function bundleMissing(): string | null {
-  if (!settingsReadNow() && state.read !== "unreachable") return null;
+  if (newPersonView() || (!settingsReadNow() && state.read !== "unreachable")) return null;
   const chosen = deviceBundle() ?? settingsNow().bundle;
-  return chosen && chosen !== openBundleNow().id ? chosen : null;
+  return chosen && chosen !== openBundleNow().id && !oldChoiceOver(bundlesNow(), chosen) ? chosen : null;
 }
 
 /** When the bundle that didn't load was made for a newer Parachute (bundles.ts newerBundle): its name, for "Update Parachute to
@@ -532,7 +556,8 @@ export function bundleNewer(chosen: string | null = bundleMissing()): string | n
 /** The bar and home as the open bundle gives them: its own; when its record says none, a default's start of a bar and
  *  then the settings note's pins and home (read until 2026-12-20, when every record holds its own). */
 export function effective(s: Settings, apps: readonly Bundle[]): Settings {
-  const app = openBundle(apps, deviceBundle(), s.bundle);
+  const fresh = newPersonView();
+  const app = fresh ? startingBundle() : openBundle(apps, deviceBundle(), s.bundle);
   // a bundle someone else offers: a place that names no hub is on theirs
   const at = (p: Place): Place => (app.hubOf && !p.hub ? { ...p, hub: app.hubOf } : p);
   // the bundle's own places mean its hub; the settings note's pins are the person's, as written
@@ -545,6 +570,8 @@ export function effective(s: Settings, apps: readonly Bundle[]): Settings {
   const named = bar.some((e) => isAppPlace(e) && "screen" in e && e.screen === "home");
   const first = bar.find(twice);
   const own = bar.flatMap((e): BarEntry[] => (!twice(e) ? [e] : !named && e === first ? [{ screen: "home" }] : [])).map((e) => (isAppPlace(e) ? e : at(e)));
+  // what a new person sees: the starting layout's own places alone, no pins and no home applet of the person's
+  if (fresh) return { ...s, bar: own, start: null };
   return { ...s, bar: app.bar ? own : [...own, ...s.bar], start: app.start === undefined ? s.start : app.start && at(app.start) };
 }
 
@@ -577,6 +604,7 @@ async function changeBundle(change: (was: Record<string, unknown>) => Record<str
 /** A change to the bar or the home: to the open bundle's record, made the first time from what the person has now (a
  *  default's start of a bar, then the settings note's pins and home). The settings note's own are left as they were. */
 async function changeChoices(f: (raw: Raw) => Raw): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   if (openBundleNow().live) throw new Error(`${openBundleNow().name} is offered by someone else: its bar is theirs.`);
   const e = effective(settingsNow(), bundlesNow());
   await changeBundle((was) => {
@@ -589,6 +617,7 @@ async function changeChoices(f: (raw: Raw) => Raw): Promise<void> {
  *  that opens it follows (shell/levels.ts): only `security` changes. A lowering is signed first (`signLowering`);
  *  without that signature this write only ever raises another device. */
 export async function changeSecurity(levels: Levels): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const app = openBundleNow();
   if (app.live) throw new Error(`${app.name} is offered by someone else: its levels are theirs, and yours can only be stricter.`);
   await changeBundle((was) => ({ ...was, security: { approvals: levels.approvals, code: levels.code, join: levels.join, idle: levels.idle } }));

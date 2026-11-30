@@ -10,7 +10,7 @@ import { ui } from "./helpers";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const TRACKER = readFileSync(new URL("./fixtures/typed/Reading tracker.tsx", import.meta.url), "utf8");
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 /** A screenshot for the walkthrough, when WALKTHROUGH_DIR names where. */
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
 const hasDoor = async () => (await fetch(`${hubState().origin}/vault/${VAULT}/api/records?limit=1`, { headers: { authorization: `Bearer ${hubState().token}` } })).status === 200;

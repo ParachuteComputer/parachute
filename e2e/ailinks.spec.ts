@@ -71,7 +71,7 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
     // the applet's link: its card the first time (nothing of it runs before Allow), then the applet
     await page.goto(address.applet);
     await expect(page.getByRole("heading", { name: "Allow Link box?" })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "Link box" })).toBeVisible();
     await expect(frame(page).locator("#opened")).toHaveText("No record opened.");

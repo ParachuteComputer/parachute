@@ -31,7 +31,7 @@ test("a home applet written only by create-note opens on start after Allow: the 
     await expect(card).toContainText("See the titles of the newest notes in the vaults you give it");
     await expect(card).toContainText("See what is on your bar");
     await expect(card).toContainText("Take you to a note or an applet when you tap, see which note links lead to a note, and know its vault's web address");
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     // it reaches the home (its own vault) unless more is ticked on its card (docs/ACCESS.md proposal 5): letters too
     await card.getByRole("group", { name: "Which vaults may it reach?" }).getByRole("checkbox", { name: /^letters\b/ }).check();
     await page.getByRole("button", { name: "Allow" }).click();
@@ -108,7 +108,7 @@ test("hostile: a tap that has worn off moves nothing, and a home the record no l
     await writeBundle({ start: null });
     await page.goto(here);
     await expect(page.getByRole("button", { name: /^Open Home$/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     await api(hubState(), "DELETE", `notes/${home.id}`);
   }

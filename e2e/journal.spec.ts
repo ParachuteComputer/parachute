@@ -21,7 +21,7 @@ test("journal: a line becomes a dated journal note; the days show, voice entries
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Read, add and change notes in Journal/"); // change: a voice entry's recording is attached to it
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(app.getByText(`Walked by the river ${stamp}. The herons were out.`)).toBeVisible();
     await expect(app.getByRole("article", { name: /Entry at/ }).filter({ hasText: "herons" })).toContainText("voice");
@@ -51,7 +51,7 @@ test("journal: a line becomes a dated journal note; the days show, voice entries
     // an entry opened from elsewhere (a note link, the vault's list) is shown, not just the list it is somewhere in
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: /Notes|Search results/ }).getByRole("link", { name: new RegExp(`Walked by the river ${stamp}`) }).click();
-    const opened = page.frameLocator("iframe.applet-frame").getByRole("region", { name: "The entry you opened" });
+    const opened = page.frameLocator("iframe.applet-frame:visible").getByRole("region", { name: "The entry you opened" });
     await expect(opened).toContainText("The herons were out.");
     await opened.getByRole("button", { name: "Close" }).click();
     await expect(opened).toHaveCount(0);
@@ -81,7 +81,7 @@ test("journal offline: lines the vault can't take wait on the device in order an
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const box = app.getByLabel("Write in your journal");
     const waiting = app.getByRole("region", { name: "Waiting to be saved" });
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
@@ -185,12 +185,12 @@ test("a long journal scrolls in one column, each entry's time over its words; th
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByText(`Entry 0 ${stamp}.`)).toBeVisible();
     // one column that scrolls down: each entry's time sits over its own words, nothing laid out sideways
     const apart = await app.locator(".entry").evaluateAll((es) => es.filter((e) => { const t = e.querySelector(".when")?.getBoundingClientRect(), n = e.querySelector(".pa-note")?.getBoundingClientRect(); return t && n && (n.top < t.top || Math.abs(n.left - t.left) > 40); }).map((e) => e.getAttribute("aria-label")));
     expect(apart).toEqual([]);
-    const frame = (await (await page.locator("iframe.applet-frame").elementHandle())!.contentFrame())!;
+    const frame = (await (await page.locator("iframe.applet-frame:visible").elementHandle())!.contentFrame())!;
     expect(await frame.evaluate(() => [document.documentElement.scrollHeight > innerHeight, document.documentElement.scrollWidth <= innerWidth])).toEqual([true, true]);
     // the strip of the last four weeks draws its marks at their own height (a page's marks once flattened them to 1px)
     const tallest = await app.locator(".pa-days rect.pa-mark").evaluateAll((rs) => Math.max(0, ...rs.map((r) => (r as SVGGraphicsElement).getBBox().height)));

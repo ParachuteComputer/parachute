@@ -19,7 +19,7 @@ test.skip(!RELAY || !KEYS, "needs our Buzz relay (BUZZ_RELAY, BUZZ_KEYS): e2e/se
 test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 /** The relay, as this page reaches it, with a switch: `down` closes every connection and refuses new ones (and the
  *  media server's uploads); `cutOn(kind)` cuts the connection when the page sends an event of that kind, before (`drop`)

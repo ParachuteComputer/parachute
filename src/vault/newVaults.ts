@@ -165,7 +165,9 @@ export async function startAddVault(hub: string, vault: string): Promise<string>
   const { whose } = opensAs(h, vault);
   await readHosted();
   const parachute = await describe(h);
-  const b = { parachute, step: "open" as const, vault, level: "read" as const, why: "open" as const, whose };
+  // opened from Applets: the hub's answer comes back there (`/` is Vault in the starting layout)
+  const back = typeof window !== "undefined" && window.location.pathname === "/applets" ? "/applets" : undefined;
+  const b = { parachute, step: "open" as const, vault, level: "read" as const, why: "open" as const, whose, ...(back ? { back } : {}) };
   if (keysHere()) {
     // through the hub's key door, as a sign-in with the key does; a key the hub refuses: the hub's own page
     try {

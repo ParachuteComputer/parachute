@@ -4,7 +4,7 @@ import { clearBarAndHome, expectInVault, ui, writeBundle } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const noteId = async (path: string) => (await api(hubState(), "GET", `notes?id=${encodeURIComponent(path)}`)).id as string;
 const notes = (page: Page) => ui(page).getByRole("list", { name: /Notes|Search results/ });
 async function allowApplet(page: Page, name: string) {
@@ -132,7 +132,7 @@ test("changed code is seen at the tap: the recipe opens plain with a line, and n
   try {
     await tapNote(page, "Tomato toast");
     await expect(ui(page).locator(".open-line")).toContainText("Recipe box or Cook mode can open this.");
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     const now = await api(st, "GET", `notes?id=${cur.id}`);
     await api(st, "PATCH", `notes/${cur.id}`, { content: cur.content, if_updated_at: now.updatedAt });

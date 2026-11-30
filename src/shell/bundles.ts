@@ -5,9 +5,14 @@
 // approval). The person can have several; each device opens one. (Called an "app" record before 11-20: the Parachute
 // app is the app, so the record that picks what it shows is a bundle.)
 //
-// The app ships two bundles as records (DEFAULT_BUNDLES), read like any other and obeying the same contract:
-//   everything  every applet in every vault this device holds; the list is its home
-//   simple      Parachute Simplified: Notes as its home, Journal, Capture and Connect on its bar (docs/SIMPLE.md)
+// The app ships one starting layout as a record (DEFAULT_BUNDLES, id `start`; T-476, Aaron 11-30): Vault on the bar, and
+// beside it the app's own two places, Applets and Settings (BottomBar.tsx). It has no name on screen. Every other
+// applet is one tap away in Applets. A person's device opens it when nothing else is chosen; their first pin writes
+// their record of it (`Parachute/Bundles/start`). Other bundles are records someone writes: their AI, Uni, an
+// organisation's. Two older ids are still read for the people already on them, until OLD_UNTIL, and offered to nobody
+// new (`offeredBundles`):
+//   simple      Vault, Journal, Capture and Connect on the bar (new Cloud people's, 11-18 to 11-30)
+//   everything  opens on the list of every applet
 // The person's record of the same id is read over a default: what it doesn't say, the default says. Nothing here or in
 // the shell asks which id a bundle has; what a bundle does is what its record says. A bundle someone else offers is a record of theirs that the
 // person's own record follows (`live`): read from their vault each time, so their changes show; their code still asks.
@@ -43,7 +48,8 @@ export type OpensChoice = { type: string; hub?: string; vault: string; applet: s
 export type Keep = "auto" | number;
 export type Bundle = {
   id: string; name: string; glyph: string; note: string;
-  /** How its home looks: the launcher, or Parachute Simplified's Notes. */
+  /** How its home looks: "notes" (Vault, Parachute's own; the frame's Notes where the bundle leaves Vault out), or the
+   *  launcher (the list of applets). */
   look: Look;
   sources: Source[]; hide: Place[];
   /** null: the record says none, so the settings note's (read until 2026-12-20), after `base`. */
@@ -85,7 +91,8 @@ function appPlaceOf(x: unknown): AppPlace | null {
   if (only(x, ["shipped"]) && (["capture", "journal", "vault", "notes", "connect", "home"] as unknown[]).includes(x.shipped)) return { shipped: x.shipped as "capture" };
   return null;
 }
-const barEntryOf = (x: unknown): BarEntry | null => appPlaceOf(x) ?? placeOf(x);
+/** One entry of a bar as a record writes it: one of the app's own places, or an applet's; else null. */
+export const barEntryOf = (x: unknown): BarEntry | null => appPlaceOf(x) ?? placeOf(x);
 
 /** A place on the bar, the home, a hidden one: a key it doesn't know (a newer app's) is left out, not the place. */
 export function placeOf(x: unknown): Place | null {
@@ -165,8 +172,8 @@ function ownOf(publishers: unknown, d: Bundle | null): { parachute: boolean; own
 }
 /** Does this bundle offer this one of Parachute's own applets (listed, pinnable, where a record opens)? */
 export const offersOwn = (b: Pick<Bundle, "parachute" | "own">, name: OfficialName): boolean => b.parachute && (!b.own || b.own.includes(name));
-/** The home place of a bundle, as the bar and Settings name it: in Parachute Simplified, Parachute's own Vault where the
- *  bundle offers it (`/` opens it, shell/App.tsx) and the frame's Notes where it doesn't; the list of applets in any
+/** The home place of a bundle, as the bar and Settings name it: in the starting layout (and any bundle whose `look` is
+ *  "notes"), Parachute's own Vault where the bundle offers it (`/` opens it, shell/App.tsx) and the frame's Notes where it doesn't; the list of applets in any
  *  other. `vault`: the home is Vault itself, so Vault named beside it on a bar is the same place. */
 export function homeFace(b: Pick<Bundle, "look" | "parachute" | "own">): { glyph: string; name: string; vault: boolean } {
   if (b.look !== "notes") return { glyph: "⁂", name: "Applets", vault: false };
@@ -179,11 +186,19 @@ export function homeFace(b: Pick<Bundle, "look" | "parachute" | "own">): { glyph
 export const ANY_HUB = "*";
 
 /** The bundles the app ships, as records (default-bundles.json), in the order Settings lists them. Their bar is the start of the bar while the
- *  person's own record says none (the settings note's pins follow it, read until 2026-12-20). A person new to the app on
- *  Parachute Cloud starts on NEWCOMER_BUNDLE; a device whose chosen bundle doesn't load opens FALLBACK_BUNDLE. */
+ *  person's own record says none (the settings note's pins follow it, read until 2026-12-20). Nothing chosen, or a
+ *  chosen bundle that doesn't load: STARTING_BUNDLE. */
 export const DEFAULT_BUNDLES: readonly Record<string, unknown>[] = defaults;
-export const NEWCOMER_BUNDLE = "simple";
-export const FALLBACK_BUNDLE = "everything";
+export const STARTING_BUNDLE = "start";
+/** The ids the app shipped before 11-30, read for the people already on them until OLD_UNTIL (the end of that day,
+ *  UTC); after it a choice of one opens the starting layout, unless the person has a record of that id of their own. */
+export const OLD_BUNDLES: readonly string[] = ["simple", "everything"];
+export const OLD_UNTIL = "2027-01-31";
+const oldOver = (now: number) => now >= Date.parse(`${OLD_UNTIL}T00:00:00Z`) + 86_400_000;
+/** An old id chosen past OLD_UNTIL with no record of the person's own: read as no choice at all (the starting layout,
+ *  and no "didn't load" line). */
+export const oldChoiceOver = (apps: readonly Bundle[], id: string | null, now = Date.now()) =>
+  !!id && OLD_BUNDLES.includes(id) && oldOver(now) && !apps.some((a) => a.id === id && a.noteId !== null);
 /** A default as it is read: its bar is the base the person's pins go after, not a bar of its own. */
 function defaultOf(id: string): Bundle | null {
   const raw = DEFAULT_BUNDLES.find((r) => r.id === id);
@@ -200,10 +215,24 @@ export function bundlesFrom(records: readonly Bundle[]): Bundle[] {
   return [...byId.values()];
 }
 
-/** Which bundle this device opens: its own choice, else the one the settings note names, else the fallback. */
-export function openBundle(apps: readonly Bundle[], device: string | null, settings: string | null): Bundle {
-  return apps.find((a) => a.id === device) ?? apps.find((a) => a.id === settings) ?? apps.find((a) => a.id === FALLBACK_BUNDLE) ?? defaultOf(FALLBACK_BUNDLE)!;
+/** Which bundle this device opens: its own choice, else the one the settings note names, else the starting layout (with
+ *  the person's record of it, when they have pinned). An old id is read until OLD_UNTIL; after it only a record of the
+ *  person's own of that id still opens. */
+export function openBundle(apps: readonly Bundle[], device: string | null, settings: string | null, now = Date.now()): Bundle {
+  const usable = (a: Bundle) => !OLD_BUNDLES.includes(a.id) || a.noteId !== null || !oldOver(now);
+  const pick = (id: string | null) => (id === null ? undefined : apps.find((a) => a.id === id && usable(a)));
+  // nothing chosen, before 11-30, was Everything: a person who pinned then has a record of it, which keeps their pins
+  // (until they have a record of the starting layout's own)
+  // (only when nothing is chosen: a chosen bundle that doesn't load opens the starting layout, which says so)
+  const theirsBefore = device === null && settings === null && !apps.some((a) => a.id === STARTING_BUNDLE && a.noteId !== null) ? apps.find((a) => a.id === "everything" && a.noteId !== null) : undefined;
+  return pick(device) ?? pick(settings) ?? theirsBefore ?? apps.find((a) => a.id === STARTING_BUNDLE) ?? defaultOf(STARTING_BUNDLE)!;
 }
+/** The bundles Settings lists to choose between: every one but the old ids, which only the person already on one (it is
+ *  open, or they have a record of it) sees. A chooser shows only when this holds two or more. */
+export const offeredBundles = (apps: readonly Bundle[], open: Pick<Bundle, "id">): Bundle[] =>
+  apps.filter((a) => !OLD_BUNDLES.includes(a.id) || a.id === open.id || a.noteId !== null);
+/** Parachute's own starting layout as a new person sees it: no record of theirs, no pins ("See what a new person sees"). */
+export const startingBundle = (): Bundle => defaultOf(STARTING_BUNDLE)!;
 
 /** A vault as this device holds it, for matching: its hub's origin and its name. */
 export type Held = { hub: string; vault: string };

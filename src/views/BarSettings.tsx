@@ -1,8 +1,8 @@
-// The bar in Settings → Your bundle (T-476, Aaron 11-23: "I'd also like to be able to select what gets pinned to the menu
+// The bar in Settings → Your bar (T-476, Aaron 11-23: "I'd also like to be able to select what gets pinned to the menu
 // bar. Which should be updating the Bundle as we go right?"): what is on it, in order (the bundle's own places, then the
 // pins to move or unpin), and the applets the bundle offers, to pin. Each change goes into the open bundle's record in
 // the home vault, as the bar's own long-press does, so every device of the person's that opens the bundle shows the same
-// bar. A bundle someone else offers has their bar: the person makes a copy of their own to change it.
+// bar. A bundle someone else offers has their bar: the person makes it theirs (Make it mine) to change it.
 import { useState, useSyncExternalStore } from "react";
 import { Glyph } from "../ui/Glyph";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
@@ -29,7 +29,8 @@ export default function BarSettings() {
   };
   const pinned = new Set(bar.pins.map((p) => `${p.vault} ${p.noteId}`));
   // what the bundle offers and isn't on the bar: Parachute's own (when it offers them), then each vault's, as the list has them
-  const own = OFFICIAL_NAMES.filter((n) => offersOwn(bundle, n)).map((n) => ({ vault: home.key, noteId: officialId(n), name: officialFace(n).name, glyph: officialFace(n).glyph, where: "" }));
+  // (not Connect, a setting: Settings → Your AI; nor Notes, whose work Vault does: as Applets lists them)
+  const own = OFFICIAL_NAMES.filter((n) => offersOwn(bundle, n) && n !== "connect" && n !== "notes").map((n) => ({ vault: home.key, noteId: officialId(n), name: officialFace(n).name, glyph: officialFace(n).glyph, where: "" }));
   const theirs = vaults.flatMap((v) => { const e = appletsNow(v.key); return e?.state === "ok" ? e.found.entries
     .filter((a) => offered(bundle, { hub: originOf(v.issuer), vault: v.vault }, a, originOf(home.issuer)))
     .map((a) => ({ vault: v.key, noteId: a.noteId, name: a.manifest.name, glyph: a.manifest.glyph, where: v.vault })) : []; });
@@ -43,7 +44,7 @@ export default function BarSettings() {
     <fieldset className="plain bar-settings" aria-busy={busy}>
       <legend className="settings-sub">On the bar</legend>
       {bundle.live && (bundle.hubOf
-        ? <p className="small">This bar is the one the bundle's owner offers. <button type="button" className="quiet-button" onClick={() => act(copyBundle)}>Make a copy of your own</button> to change it; their later changes then no longer reach it.</p>
+        ? <p className="small">This bar is the one the bundle's owner offers. <button type="button" className="quiet-button" onClick={() => act(copyBundle)}>Make it mine</button> to change it; their later changes then no longer reach it.</p>
         : <p className="small">This bar is the one the bundle's owner offers, and it can't be read here now, so it can't be copied yet.</p>)}
       {bar.entries.length ? <ol className="plain bar-pins" aria-label="On the bar now">
         {bar.entries.map((e, i) => "href" in e ? (

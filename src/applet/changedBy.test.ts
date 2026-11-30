@@ -65,6 +65,8 @@ describe("an approval of other code made on another device", () => {
   it("where and when, only when the code differs", () => {
     expect(approvedOtherLine({ approved: true, at: at(3 * 24 * 60), device: "Android", code: "tsx:old" }, "tsx:new", NOW)).toBe("You approved another version on Android, 3 days ago.");
     expect(approvedOtherLine({ approved: true, at: at(5), device: "Android", code: "tsx:new" }, "tsx:new", NOW)).toBeNull();
+    // a pick signed alone (a copy Make it mine made, Parachute's own): no version of any code was approved
+    expect(approvedOtherLine({ approved: true, at: at(5), device: "Android", code: "pick" }, "tsx:new", NOW)).toBeNull();
     expect(approvedOtherLine({ approved: false, at: at(5), code: "" }, "tsx:new", NOW)).toBeNull();
   });
 });

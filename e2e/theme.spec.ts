@@ -11,7 +11,7 @@ const PAPER = "rgb(251, 248, 241)"; // the built-in bg, #fbf8f1
 const SAGE = "rgb(236, 238, 233)"; // #eceee9
 const THEME = { colors: { bg: "#eceee9", accent: "#2f5470" }, density: "roomy" };
 
-const applet = (page: Page) => page.frameLocator("iframe.applet-frame");
+const applet = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const shellBg = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const frameBg = (page: Page) => ui(page).locator("body").evaluate((b) => getComputedStyle(b).backgroundColor);
 const appletVar = (page: Page, v: string) => applet(page).locator("html").evaluate((h, name) => getComputedStyle(h).getPropertyValue(name).trim(), v);

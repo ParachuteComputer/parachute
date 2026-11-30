@@ -22,9 +22,9 @@ test("a link from outside never starts an applet: it waits with Open, and one ta
   const id = await noteId("Recipes/Tomato toast");
   await arrive(page, link(`${hubState().origin}/surface/parachute/v/${VAULT}/n/${id}`));
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   await page.getByRole("button", { name: /^Open Recipe box$/ }).click();
-  await expect(page.frameLocator("iframe.applet-frame").locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");
+  await expect(page.frameLocator("iframe.applet-frame:visible").locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");
 });
 
 test("a link to a vault this device doesn't hold is shown, not followed, with Copy", async ({ page }) => {

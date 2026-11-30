@@ -64,7 +64,7 @@ test("a tap is a click at once: the shell and an applet's frame leave out the do
   const rec = await journal(page);
   await expect(rec).toBeVisible();
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe("manipulation");
-  const applet = await page.locator("iframe.applet-frame").elementHandle().then((h) => h!.contentFrame());
+  const applet = await page.locator("iframe.applet-frame:visible").elementHandle().then((h) => h!.contentFrame());
   expect(await applet!.evaluate(() => getComputedStyle(document.documentElement).touchAction)).toBe("manipulation");
 });
 
@@ -76,7 +76,7 @@ test.describe("on a phone 390 wide", () => {
     const stamp = Date.now().toString(36);
     for (let i = 0; i < 14; i++) made.push((await api(hubState(), "POST", "notes", { path: `Journal/2026/11-${String(2 + i).padStart(2, "0")}/07-15 Morning ${i} ${stamp}`, tags: ["journal"], content: `Morning ${i} ${stamp}. ${"The beds, the frost, the light on the fence. ".repeat(4)}` })).id);
     const rec = await journal(page);
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const entry = app.getByRole("article", { name: /Entry at/ }).filter({ hasText: `Morning 13 ${stamp}` });
     await expect(entry).toBeVisible();
     await rec.click();

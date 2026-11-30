@@ -28,7 +28,7 @@ test("an applet's own count (a feed signal) shows on the bar once it has said it
     await page.goto("/");
     await bar(page).getByRole("link", { name: /Inbox/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Inbox" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Inbox" })).toBeVisible();
     await bar(page).getByRole("link", { name: "Applets" }).click();
     await expect(bar(page).getByRole("link", { name: /Inbox/ }).locator(".home-bar-badge")).toHaveText("4");
   } finally {
