@@ -100,9 +100,10 @@ Allow on the card (or a quiet change, below) also keeps a plain record in the ho
 `Parachute/Allowed/<host>/<vault>/<record id>`, tagged `parachute-allowed`, whose `allowed` field names exactly what
 was allowed: the applet (hub, vault, record id, manifest id), its code's hash and its raw source's hash, the asks' hash
 (approvals.ts `asksHash`, the same on every device), every line its card said, how applets ran there, when, and when it
-ends (a year). It is written whole each time, never merged with what was there. Another device with no Allow of its own
+ends (a year). It is written whole each time, never merged with what was there, and its words hold the field itself, so a write that
+changed only the words or only the field doesn't count (an Allow on a card keeps the versions stopped elsewhere held). Another device with no Allow of its own
 opens the applet as allowed, with one line, *Allowed on your other device*, only when all hold: the record is the one
-row at that exact path, tagged so, and names this applet; its last write (`lastUpdatedVia`) is a writer GET
+row at that exact path, tagged so, names this applet, and its words are the app's for its field; its last write (`lastUpdatedVia`) is a writer GET
 `/api/writers` names kind `person`, and `lastUpdatedBy` is this sign-in's own account; it allows this exact code and
 these asks, its card said word for word what this card would, it was made under the warning this device gives
 (approved code only), and its year holds; and the hub already gives this device what the applet needs. Anything else is

@@ -1,7 +1,7 @@
 // The two rules behind fewer Allows on Cloud (carried.ts), as tables of attacks: each row is something an AI, another
 // key, another person or a broken read could try, and what the device must do (the card, unless every check holds).
 import { describe, expect, it } from "vitest";
-import { carriedPath, carriesHere, codeWritesSince, ownVaultOnly, plainName, quietChange, trustedRow, CARRIED_TAG, type Carried, type QuietIn, type Row, type Version, type Writer } from "./carried";
+import { carriedBody, carriedOf, carriedPath, carriesHere, codeWritesSince, ownVaultOnly, plainName, quietChange, trustedRow, CARRIED_TAG, type Carried, type QuietIn, type Row, type Version, type Writer } from "./carried";
 import type { Grant } from "./grant";
 
 const NOW = Date.parse("2026-11-29T12:00:00Z");
@@ -18,7 +18,8 @@ const WRITERS: Writer[] = [
 const subject = { hub: "https://cloud.parachute.computer", vault: "devnotes", record: "n-due", applet: "due" };
 const PATH = carriedPath(subject);
 const carried: Carried = { v: 1, subject, allowed: true, code: "c1", src: "s1", asks: "a1", face: ["Read notes in Exams/"], others: [], runs: "approved-code", from: "card", at: "2026-11-27T10:00:00Z", expires: "2027-11-27T10:00:00Z" };
-const row = (o: Partial<Row> = {}, c: unknown = carried): Row => ({ path: PATH, tags: [CARRIED_TAG], metadata: { allowed: c }, lastUpdatedBy: ME, lastUpdatedVia: APP_VIA, ...o });
+/** A record as the app writes it: its words made from its field (or, for a garbled field, from the good one). */
+const row = (o: Partial<Row> = {}, c: unknown = carried): Row => ({ path: PATH, tags: [CARRIED_TAG], metadata: { allowed: c }, content: carriedBody(carriedOf(c) ?? carried), lastUpdatedBy: ME, lastUpdatedVia: APP_VIA, ...o });
 const ctx = { cloud: true, subject, account: ME, writers: WRITERS };
 const asked = { code: "c1", asks: "a1", face: ["Read notes in Exams/"], others: [], runs: "approved-code" as const };
 
@@ -40,6 +41,8 @@ describe("(b) a carried Allow opens the applet on another device only when the p
     ["without the app's tag", () => trustedRow([row({ tags: [] })], ctx), false],
     ["two records at the path", () => trustedRow([row(), row({ path: `${PATH}.md` })], ctx), false],
     ["the home vault couldn't be read", () => trustedRow(null, ctx), false],
+    ["the AI wrote the field, then the person's app wrote only the words (its own, for another Allow)", () => trustedRow([row({ content: carriedBody({ ...carried, code: "c0" }) }, { ...carried, code: "c9" })], ctx), false],
+    ["words someone else wrote, fields the app's", () => trustedRow([row({ content: "forged" })], ctx), false],
     ["a garbled record", () => trustedRow([row({}, { ...carried, from: "copy" })], ctx), false],
   ];
   for (const [what, run, ok] of cases) it(what, () => expect(run().ok, run().ok ? "" : (run() as { why: string }).why).toBe(ok));

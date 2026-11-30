@@ -6,7 +6,6 @@
 // Allow taken back (or a version stopped) on another device stops it here too.
 import { useEffect, useRef, useState } from "react";
 import type { VaultRecord } from "../vault/store";
-import { versionsOf } from "../vault/client";
 import { homeVault } from "../shell/frameSource";
 import { isMine, whoseOf } from "../vault/whose";
 import { forgetSaved } from "../shell/saved";
@@ -15,7 +14,7 @@ import { grantExpiry, type Grant } from "./grant";
 import type { GrantStore } from "./grants";
 import type { Imported } from "./resolveImports";
 import { carriesHere, ownVaultOnly, quietChange, type Carried, type Was } from "./carried";
-import { accountOf, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, writersOf } from "./carriedStore";
+import { accountOf, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, writersOf } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" } | { kind: "quiet"; name: string | null; at: string; stop: () => void };
 type Runs = "sealed" | "approved-code";
@@ -50,7 +49,7 @@ export function useCarried(o: {
     void (async () => {
       const cs = carriedSubject(rec, at.noteId, at.applet);
       const running = status === "ok";
-      const [t, writers, versions] = await Promise.all([readCarried(cs), running ? null : writersOf(rec), running ? null : versionsOf(rec, at.noteId)]);
+      const [t, writers, versions] = await Promise.all([readCarried(cs), running ? null : writersOf(rec), running ? null : versionsWithin(rec, at.noteId)]);
       if (!on) return;
       const finish = (l: CarriedLine | null) => { if (!on) return; if (l) setLine({ for: subject, line: l }); setDone(key); };
       // taken back on another device, or this version stopped there, after it was allowed here: it stops here too
@@ -101,7 +100,10 @@ export function useCarried(o: {
         holdHere(subject, keys.html);
         if (before.local) { const l = before.local; grants.grant(subject, l.scope, l.code, l.grantedUnder, () => new Date(l.expires ?? until), l.asked ?? undefined); keepSource(subject, before.known); }
         else { grants.revoke(subject); keepSource(subject, null); }
-        void keepCarried(carriedNow({ subject: cs, code: before.was.code, src: before.was.src ?? "", asks: at.asks, face: asked.face, others: asked.others, runs, expires: until, held: [...held, keys.html] }));
+        // (what was allowed before, as its card said it then)
+        const said = before.local?.asked ?? (c ? { face: c.face, others: c.others } : asked);
+        void keepCarried(carriedNow({ subject: cs, code: before.was.code, src: before.was.src ?? "", asks: !before.local && c ? c.asks : at.asks, face: said.face, others: said.others,
+          runs: before.local?.grantedUnder ?? c?.runs ?? runs, expires: until, held: [...held, keys.html] }));
         setLine(null);
         live.current.stopped();
       };

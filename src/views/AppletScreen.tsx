@@ -788,7 +788,7 @@ export default function AppletScreen() {
     keepSource(subject, { code: keys.html, src: loaded.now.hash, from: "card" });
     releaseHere(subject, keys.html);
     const c = carryOf(asked);
-    if (c) void keepCarried(c);
+    if (c) void keepCarried(c, { keepHeld: true });
   };
   const carryAfterHub = (asked: { face: string[]; others: string[] }) => {
     const c = carryOf(asked);

@@ -70,8 +70,12 @@ export function carriedOf(x: unknown): Carried | null {
     from: "card", at: c.at, expires: c.expires, ...(c.held ? { held: [...c.held as string[]] } : {}) };
 }
 
+/** The words of a carried Allow's record: a line for the person, and the field itself, so the record's words and its
+ *  field are written together by the one who wrote them (carriedOf's order, the same on every device). */
+export const carriedBody = (c: Carried): string =>
+  `${c.subject.applet}: ${c.allowed ? "allowed" : "taken back"} on one of your devices, for the others to follow on Parachute Cloud (docs/design/PERMISSIONS.md).\n\n\u0060\u0060\u0060json\n${JSON.stringify(c)}\n\u0060\u0060\u0060\n`;
 /** A row of the home vault as the hub answered it. */
-export type Row = { path?: string | null; tags?: readonly string[] | null; metadata?: Record<string, unknown> | null; lastUpdatedBy?: string | null; lastUpdatedVia?: string | null };
+export type Row = { content?: string | null; path?: string | null; tags?: readonly string[] | null; metadata?: Record<string, unknown> | null; lastUpdatedBy?: string | null; lastUpdatedVia?: string | null };
 
 /** Why a carried Allow doesn't count, or the record. Checks only who wrote it and where (not this code). */
 export type Trusted = { ok: true; carried: Carried } | { ok: false; why: string };
@@ -90,6 +94,9 @@ export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; sub
   if (!w || w.kind !== "person") return { ok: false, why: "not written by your own Parachute app" };
   const c = carriedOf(r.metadata?.allowed);
   if (!c) return { ok: false, why: "it can't be read" };
+  // its words are the app's, made from the field itself: a write that changed only one of them (fields left as someone
+  // else wrote them, words changed by the person's own sign-in) doesn't count
+  if ((r.content ?? "").trim() !== carriedBody(c).trim()) return { ok: false, why: "its words aren't the app's for it" };
   if (!sameSubject(c.subject, o.subject)) return { ok: false, why: "it is for another applet" };
   return { ok: true, carried: c };
 }

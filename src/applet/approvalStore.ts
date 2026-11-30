@@ -143,7 +143,8 @@ export async function takeBack(rec: Pick<VaultRecord, "issuer" | "vault">, recor
   const at = subjectOf(rec, record, applet ?? "");
   raiseFloor(at, revokeFloor(Date.now(), seen, floorOf(at)));
   // on Parachute Cloud: the Allow carried to the person's other devices is taken back too (applet/carriedStore.ts)
-  await withdrawCarried(rec, record, applet).catch(() => {});
+  // (not waited for: stopping here never waits on the hub)
+  void withdrawCarried(rec, record, applet).catch(() => {});
   if (!(await signsHere())) return null;
   try {
     const id = applet ?? await approvedApplet(at);

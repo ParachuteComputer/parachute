@@ -3,13 +3,13 @@
 // what this device knows of the version it allowed (its raw source's hash, and that a card allowed it), which the quiet
 // change needs and the grant store doesn't keep.
 import { hostedNow, servedBy } from "../vault/hosted";
-import { clientFor } from "../vault/client";
+import { clientFor, versionsOf } from "../vault/client";
 import { originOf, type VaultRecord } from "../vault/store";
 import { userOf } from "../services/signals";
 import { homeVault } from "../shell/frameSource";
 import { isMine } from "../vault/whose";
 import { stripExt } from "./contract";
-import { CARRIED_DAYS, CARRIED_TAG, carriedPath, trustedRow, carriedOf, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
+import { CARRIED_DAYS, CARRIED_TAG, carriedPath, trustedRow, carriedOf, carriedBody, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
 
 const inShell = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Whether a vault is on Parachute Cloud, as this page knows it: the page is served by Cloud itself (vault/hosted.ts says
@@ -30,6 +30,9 @@ type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
 
 /** Who wrote in a vault (GET /api/writers), asked of the hub itself; null where it doesn't say (404 on a released core,
  *  an error, a slow answer): then nothing here applies. */
+/** The applet's kept versions (vault/client.ts `versionsOf`), given up after a while as the other reads are. */
+export const versionsWithin = (rec: VaultRecord, id: string) => within(versionsOf(rec, id), null);
+
 export function writersOf(rec: VaultRecord): Promise<Writer[] | null> {
   return within((clientFor(rec) as unknown as Requesting).request<{ writers?: unknown }>("/api/writers").then((r) => {
     if (!r || !Array.isArray(r.writers)) return null;
@@ -44,7 +47,7 @@ type HomeRow = Row & { id: string; updatedAt?: string | null };
 /** The rows at a carried Allow's path in the home vault, asked of the hub itself (never a copy kept on this device: a
  *  record taken back must count at once). null: it couldn't be read. */
 async function rowsAt(home: VaultRecord, s: CarriedSubject): Promise<HomeRow[] | null> {
-  return within(clientFor(home).queryNotes({ pathPrefix: carriedPath(s), includeMetadata: true, includeContent: false, limit: 10 } as never).then((rows) => rows as unknown as HomeRow[]), null);
+  return within(clientFor(home).queryNotes({ pathPrefix: carriedPath(s), includeMetadata: true, includeContent: true, limit: 10 } as never).then((rows) => rows as unknown as HomeRow[]), null);
 }
 
 /** The carried Allow for an applet, judged on who wrote it (carried.ts `trustedRow`). */
@@ -57,18 +60,25 @@ export async function readCarried(s: CarriedSubject): Promise<Trusted> {
 
 /** Keep a carried Allow in the home vault, whole: whatever the record held before (someone else may have written it)
  *  is replaced, never merged in. Resolves to whether it was written. */
-export async function keepCarried(given: Carried): Promise<boolean> {
+export async function keepCarried(given: Carried, o: { keepHeld?: boolean } = {}): Promise<boolean> {
   // (read back as any other: a carried Allow that went through the hub's page waited in this app's storage)
-  const c = carriedOf(given);
+  let c = carriedOf(given);
   const home = homeVault();
   if (!c) return false;
+  // an Allow on a card keeps the versions the person stopped elsewhere held (but the one allowed now)
+  if (o.keepHeld && c.allowed) {
+    const t = await readCarried(c.subject);
+    const held = t.ok && t.carried.allowed ? [...new Set([...(t.carried.held ?? []), ...(c.held ?? [])])].filter((h) => h !== c!.code) : c.held ?? [];
+    c = carriedOf({ ...c, held: held.length ? held : undefined });
+    if (!c) return false;
+  }
   if (!home || !isMine(home) || !onCloud(home)) return false;
   try {
     const client = clientFor(home);
     const path = carriedPath(c.subject);
     const rows = (await rowsAt(home, c.subject)) ?? [];
     const was = rows.find((r) => stripExt(r.path ?? "") === path);
-    const body = `${c.subject.applet}: ${c.allowed ? "allowed" : "taken back"} on one of your devices, for the others to follow on Parachute Cloud. See docs/design/PERMISSIONS.md.`;
+    const body = carriedBody(c);
     if (was) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, tags: { add: [CARRIED_TAG] }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as never);
     else await client.createNote({ path, content: body, tags: [CARRIED_TAG], metadata: { allowed: c } } as never);
     return true;
