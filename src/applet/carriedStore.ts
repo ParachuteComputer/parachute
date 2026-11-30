@@ -28,11 +28,11 @@ const WAIT_MS = 5000;
 const within = <T,>(p: Promise<T>, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), WAIT_MS))]);
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
 
-/** Who wrote in a vault (GET /api/writers), asked of the hub itself; null where it doesn't say (404 on a released core,
- *  an error, a slow answer): then nothing here applies. */
 /** The applet's kept versions (vault/client.ts `versionsOf`), given up after a while as the other reads are. */
 export const versionsWithin = (rec: VaultRecord, id: string) => within(versionsOf(rec, id), null);
 
+/** Who wrote in a vault (GET /api/writers), asked of the hub itself; null where it doesn't say (404 on a released core,
+ *  an error, a slow answer): then nothing here applies. */
 export function writersOf(rec: VaultRecord): Promise<Writer[] | null> {
   return within((clientFor(rec) as unknown as Requesting).request<{ writers?: unknown }>("/api/writers").then((r) => {
     if (!r || !Array.isArray(r.writers)) return null;
@@ -58,21 +58,34 @@ export async function readCarried(s: CarriedSubject): Promise<Trusted> {
   return trustedRow(rows, { cloud: true, subject: s, account: accountOf(home), writers });
 }
 
+/** The most versions a record holds back (carried.ts `carriedOf` reads no more): the newest. */
+const HELD_MAX = 50;
+export const lastHeld = (xs: readonly string[]): string[] => [...new Set(xs)].slice(-HELD_MAX);
+/** One write at a time per applet: a Revoke then an Allow in a row land in that order, never racing each other. */
+const writing = new Map<string, Promise<boolean>>();
+
 /** Keep a carried Allow in the home vault, whole: whatever the record held before (someone else may have written it)
- *  is replaced, never merged in. Resolves to whether it was written. */
-export async function keepCarried(given: Carried, o: { keepHeld?: boolean } = {}): Promise<boolean> {
+ *  is replaced, never merged in. Resolves to whether it was written. `keepHeld` (an Allow on a card): the versions the
+ *  person stopped elsewhere stay held, but the one allowed now. */
+export function keepCarried(given: Carried, o: { keepHeld?: boolean } = {}): Promise<boolean> {
+  const key = carriedPath(given.subject);
+  const next = (writing.get(key) ?? Promise.resolve(true)).catch(() => false).then(() => writeCarried(given, o));
+  writing.set(key, next);
+  void next.finally(() => { if (writing.get(key) === next) writing.delete(key); });
+  return next;
+}
+async function writeCarried(given: Carried, o: { keepHeld?: boolean }): Promise<boolean> {
   // (read back as any other: a carried Allow that went through the hub's page waited in this app's storage)
-  let c = carriedOf(given);
+  let c = carriedOf(given ? { ...given, ...(given.held ? { held: lastHeld(given.held) } : {}) } : given);
   const home = homeVault();
-  if (!c) return false;
-  // an Allow on a card keeps the versions the person stopped elsewhere held (but the one allowed now)
+  if (!c || !home || !isMine(home) || !onCloud(home)) return false;
   if (o.keepHeld && c.allowed) {
     const t = await readCarried(c.subject);
-    const held = t.ok && t.carried.allowed ? [...new Set([...(t.carried.held ?? []), ...(c.held ?? [])])].filter((h) => h !== c!.code) : c.held ?? [];
+    const code = c.code;
+    const held = lastHeld([...(t.ok && t.carried.allowed ? t.carried.held ?? [] : []), ...(c.held ?? [])]).filter((h) => h !== code);
     c = carriedOf({ ...c, held: held.length ? held : undefined });
     if (!c) return false;
   }
-  if (!home || !isMine(home) || !onCloud(home)) return false;
   try {
     const client = clientFor(home);
     const path = carriedPath(c.subject);

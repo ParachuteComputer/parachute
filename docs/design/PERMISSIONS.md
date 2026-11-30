@@ -125,6 +125,11 @@ it too.
 - **What is not covered:** the hub. A hub (or Cloud) that stamps a write falsely can make an applet run on another
   device; signed approvals cover that case, and a device with the person's key still uses them. And the person's own
   web app: code running in it with their sign-in could write the record (that is the app itself; applets are kept out).
+  The stamp names only the last write, so the rule needs that nothing else the person's own app does writes there: in
+  this build only `carriedStore.ts` does (the note editor refuses `Parachute/`, vault/notes.ts `isHousekeeping`; the
+  vault and vaults modules refuse it); a person's write over a record an AI made would otherwise lend it their stamp.
+  An open tab of an older build, whose vault module let an applet the person had allowed to change `Parachute/` write
+  there, is that case too.
 
 ### (c) A change by the person's own AI that asks for nothing new runs, with a quiet line
 

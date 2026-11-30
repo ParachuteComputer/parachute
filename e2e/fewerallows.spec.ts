@@ -54,7 +54,7 @@ const open = async (page: Page) => {
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe cards/ }).click();
 };
 type Row = { id: string; path: string; metadata?: { allowed?: { allowed: boolean; code: string; held?: string[] } }; lastUpdatedVia?: string; updatedAt: string };
-const carriedRows = async (): Promise<Row[]> => (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Parachute/Allowed/")}&include_metadata=true&limit=50`)) as Row[];
+const carriedRows = async (): Promise<Row[]> => (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Parachute/Allowed/")}&include_metadata=true&include_content=true&limit=50`)) as Row[];
 /** A key for the person's AI, named as Cloud names an OAuth app's: its client id, a UUID. */
 const aiKey = (kind: "ai" | "agent") => {
   const name = randomUUID();
@@ -146,6 +146,7 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     expect(forged.metadata).toEqual(kept.metadata);
     expect(forged.tags).toContain("parachute-allowed");
     expect((forged as Row & { content?: string }).content).toBe((kept as Row & { content?: string }).content);
+    expect((kept as Row & { content?: string }).content).toContain('"allowed":true');
     const laptop = await device(browser);
     await open(laptop);
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });

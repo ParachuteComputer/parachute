@@ -14,7 +14,7 @@ import { grantExpiry, type Grant } from "./grant";
 import type { GrantStore } from "./grants";
 import type { Imported } from "./resolveImports";
 import { carriesHere, ownVaultOnly, quietChange, type Carried, type Was } from "./carried";
-import { accountOf, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, writersOf } from "./carriedStore";
+import { accountOf, lastHeld, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, writersOf } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" } | { kind: "quiet"; name: string | null; at: string; stop: () => void };
 type Runs = "sealed" | "approved-code";
@@ -73,7 +73,7 @@ export function useCarried(o: {
       // (c) changed since it was allowed here (or since the carried Allow), by the person's own AI, asking nothing new
       const local = status === "updated" ? r : null;
       const c: Carried | null = t.ok && t.carried.allowed && Date.parse(t.carried.expires) > now ? t.carried : null;
-      const held = [...new Set([...(c?.held ?? []), ...heldHere(subject)])];
+      const held = lastHeld([...(c?.held ?? []), ...heldHere(subject)]);
       let was: Was | null = null, change: { kind: string; nothingNew: boolean } = { kind: "first", nothingNew: false }, expires: string | null = null;
       if (local) {
         const k = knownSource(subject, local.code);
@@ -103,7 +103,7 @@ export function useCarried(o: {
         // (what was allowed before, as its card said it then)
         const said = before.local?.asked ?? (c ? { face: c.face, others: c.others } : asked);
         void keepCarried(carriedNow({ subject: cs, code: before.was.code, src: before.was.src ?? "", asks: !before.local && c ? c.asks : at.asks, face: said.face, others: said.others,
-          runs: before.local?.grantedUnder ?? c?.runs ?? runs, expires: until, held: [...held, keys.html] }));
+          runs: before.local?.grantedUnder ?? c?.runs ?? runs, expires: until, held: lastHeld([...held, keys.html]) }));
         setLine(null);
         live.current.stopped();
       };
