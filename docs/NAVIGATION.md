@@ -141,8 +141,9 @@ own content, each in its own frame: **Add to home** on a component in the list (
 ## A way back
 
 A broken record never locks you out. When the bundle this device chose doesn't load (its record is malformed or gone),
-the app opens the next it can (the settings note's, else the starting layout) and the list says so: *Your bundle didn't
-load*, with **Settings**. A home applet that throws is only a blank applet: the bar's **Applets** and **Settings** work.
+the app opens the next it can (the settings note's, else the starting layout), and a line at the top of Vault and the
+top of Applets says so: *Your bundle didn't load*, with **Settings**. An old id (`simple`, `everything`) past
+2027-01-31 is no choice at all: the starting layout, with no line. A home applet that throws is only a blank applet: the bar's **Applets** and **Settings** work.
 
 ## Other Parachutes
 

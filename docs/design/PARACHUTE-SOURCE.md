@@ -125,7 +125,7 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
 | A note opening in the plain note view, Edit in the shell's editor (`NoteEdit.tsx`, Keep mine / Use theirs) | Vault, Edit words (a conflict reads the note again and keeps the words) | now; plain view and editor stay at `?with=vault` |
 | A vault's address opening the plain vault view | Vault | now; plain at `?with=vault` |
 | "Add Vault" in the list, and the line over plain views that adds it | nothing to add | now |
-| The bundle notices on Notes ("Your bundle didn't load") | Applets' only | now: Vault no longer says it (gap) |
+| The bundle notices on Notes ("Your bundle didn't load") | A line at the top of Vault, and Applets' (T-476, 11-30) | now |
 | The first write ask in the home (a hub page, then "do it again") | the home at write from the sign-in | now; other vaults still ask, and the person saves again after (gap) |
 | Copies already in a vault (`Applets/Capture`, `Applets/Vault`, Aaron's too) | stay the person's own applets, with their card; Notes labels them "your copy of Parachute's Capture". The bar now leads to Parachute's own, whose drafts are its own: a draft kept by the copy stays with the copy | their call |
 | A vault's address and a note opening in the plain views, for a bundle whose home is the list too | Vault, wherever the open bundle keeps Parachute's own; a bundle that leaves it out uses a Vault copy in the home, as before | now |
