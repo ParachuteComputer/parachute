@@ -47,8 +47,11 @@ and Connect on the bar, called Parachute Simplified); the app's other bundle was
 applet). Both ids stay in `src/shell/default-bundles.json`, now named **Vault, Journal and Capture** and **Applets first**,
 and are read for people already on them until 2027-01-31 (`OLD_UNTIL` in `src/shell/bundles.ts`). Nobody new is offered
 them: the Settings chooser lists them only for someone on one. After that date a choice of one opens `start`, unless the
-person has their own record of that id. The name "Parachute Simplified", the `simple-here` device flag and the
-`more=1` link ([HOSTING.md](HOSTING.md)) are gone.
+person has their own record of that id. A person who never chose and pinned before 11-30 has a record of `everything`:
+with nothing chosen, that record opens (their pins, their home) until they have one of `start`. A device that started a
+Cloud person on `simple` before their settings note could be written (the `simple-here` flag) is still read as `simple`,
+and the note made later says so; nothing sets the flag any more. The name "Parachute Simplified" and the `more=1` link
+([HOSTING.md](HOSTING.md)) are gone.
 
 ## What it is made of
 
