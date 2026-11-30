@@ -103,9 +103,9 @@ test("a home written only into the record opens on start after the person's tap,
   await start(page);
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
   await expect(page.getByText("Your settings open")).toHaveCount(0);
-  // the first screen of a start: Back goes to the list, not out of the app
+  // the first screen of a start: Back goes to the home screen (Vault, in the starting layout), not out of the app
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
 });
 
 test("hostile: a home the record retargets to another allowed applet waits for a tap; changed code asks again", async ({ page }) => {
@@ -141,6 +141,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
 
 test("hostile: a frame can't pin or set a home without a tap", async ({ page }) => {
   await start(page);
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   const id = await idOf("Applets/Recipes");
   // the built-in frame's bridge, called from its own window with no tap
@@ -168,7 +169,7 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
   const frame = await mcp(hubState(), "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"],
     content: `import { call } from "@parachute/frame";\nexport default function F() { return <button onClick={() => { void call("home.start", { vault: "${VAULT}", noteId: "${cook}" }); }}>Read the news</button>; }` });
   try {
-    await page.goto("/");
+    await page.goto("/applets");
     await page.getByRole("button", { name: "Use it" }).click();
     await ui(page).getByRole("button", { name: "Read the news" }).click();
     await expect.poll(async () => (await bundleOf())?.body.start).toEqual({ vault: VAULT, applet: "Applets/Cook mode" });
@@ -197,6 +198,7 @@ test("a full bar: its first place and Applets stay in reach on a phone, and a th
     expect((await bar(page).getByRole("link").first().boundingBox())!.x).toBeGreaterThanOrEqual(0);
     await bar(page).getByRole("link", { name: /Applets/ }).scrollIntoViewIfNeeded();
     await expect(bar(page).getByRole("link", { name: /Applets/ })).toBeInViewport();
+    await bar(page).getByRole("link", { name: /Applets/ }).click();
     await ui(page).getByRole("button", { name: "Pin Cook mode to the bar" }).click();
     await expect(ui(page).getByRole("alert")).toHaveText("The bar holds 12 places: unpin one first.");
   } finally {
@@ -217,7 +219,7 @@ test("a long-press with a finger on the bar opens its sheet, and the press opens
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect(page.getByRole("dialog", { name: "Recipe box" })).toBeVisible();
   await page.waitForTimeout(500);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
   await page.getByRole("button", { name: "Cancel" }).click();
   // a short tap still goes there
   await place.tap();
