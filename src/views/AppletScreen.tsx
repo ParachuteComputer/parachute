@@ -66,7 +66,7 @@ import { createStorageModule } from "../applet/modules/storage";
 import { storageFor } from "../shell/device";
 import { deviceSaved, forgetSaved } from "../shell/saved";
 import { asksOf, dOf } from "../applet/approvals";
-import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
+import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
 import { useCarried } from "../applet/useCarried";
@@ -373,7 +373,9 @@ export default function AppletScreen() {
   const entry = loaded.state === "ok" ? loaded.entry : null;
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
   const official = loaded.state === "ok" && loaded.official;
-  useEffect(() => { if (official) setStarted(true); }, [official]);
+  // (a copy that stops being Parachute's code, changed while it ran, waits for a tap again like any applet)
+  const wasOfficial = useRef(false);
+  useEffect(() => { if (official) setStarted(true); else if (wasOfficial.current) setStarted(false); wasOfficial.current = official; }, [official]);
   // read by the saved and signals modules, which a running frame keeps
   const officialRef = useRef(false);
   officialRef.current = official;
@@ -729,6 +731,15 @@ export default function AppletScreen() {
     const h = homeVault();
     const toSign = pickToSign(ticked, h ? refOf(h) : null, official ? null : refOf(rec), pickNow.one);
     if (ownName) return keepOwnPick(ownName, name, toSign, passcode && needsPasscode ? passcode : null, (c) => pickNow.took(c.vaults ?? null));
+    // a copy of Parachute's own running as it (Make it mine, applet/mine.ts): its pick is signed as a pick alone, as
+    // Parachute's own are, never as an approval of its code (no card made one: one signed here would let this code,
+    // or these bytes put back later, run with no card on every device)
+    if (official) {
+      if (await signsHere()) return JSON.parse((await signPick(approvalAt, name, toSign, passcode && needsPasscode ? passcode : null, (c) => pickNow.took(c.vaults ?? null))).ev.content) as Content;
+      if (pickNow.signed) throw new Error("Change it on a device that holds your key: this one reads the vaults you picked there");
+      setDevicePick(dOf(approvalAt), toSign);
+      return null;
+    }
     if (await signsHere()) {
       const code = passcode && needsPasscode ? passcode : null;
       // signed, then kept in the home vault: what it reaches follows at once, not after that write
@@ -812,8 +823,9 @@ export default function AppletScreen() {
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the
   // app's own (docs/design/PARACHUTE-SOURCE.md). Not while it runs, though: its probes' escapes would stop any frame
   // beside them (applet/violations.ts), so a first start waits those few seconds
-  if (officialOf(appletId) && (!selfTest.known || selfTest.running)) return shell(<p className="quiet" role="status">Opening…</p>);
-  if (mode === "closed" && !officialOf(appletId)) return shell(<div className="card" role="status"><p>Applets are off on this device until its self-test passes. See Settings.</p>{plainNote}</div>);
+  const asOfficial = !!officialOf(appletId) || (loaded.state === "ok" && loaded.official);
+  if (asOfficial && (!selfTest.known || selfTest.running)) return shell(<p className="quiet" role="status">Opening…</p>);
+  if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status"><p>Applets are off on this device until its self-test passes. See Settings.</p>{plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own
   // answer (an address, an id) under Details for anything else
@@ -874,9 +886,10 @@ export default function AppletScreen() {
   const mineOf = officialOf(entry.noteId);
   const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
   const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
-  const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={() => setMineAsk(null)}
+  const closeMine = () => { setMineAsk(null); if (params.has("mine")) navigate(location.pathname, { replace: true }); };
+  const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={closeMine}
       onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true }); }} />
-    : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={() => setMineAsk(null)}
+    : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}
       onDone={() => { setMineAsk(null); navigate(officialPath(rec.key, copyFrom.applet), { replace: true }); }} /> : null;
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
@@ -989,7 +1002,7 @@ export default function AppletScreen() {
   };
   return shell(<>
     {mineSheet}
-    {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={copyFrom ? (official ? `Yours, copied from Parachute's${copyFrom.at ? ` ${copiedDay(copyFrom.at)}` : ""}` : "Yours, changed since it was copied from Parachute's") : official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
+    {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={copyFrom && official ? `Yours, copied from Parachute's${copyFrom.at ? ` ${copiedDay(copyFrom.at)}` : ""}` : official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}

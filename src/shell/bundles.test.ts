@@ -1,7 +1,7 @@
 // The bundle record (docs/design/APP-RECORD.md): what an app offers is what its sources name, less what it hides; a record
 // that would widen what is offered is read narrowly; the device's choice wins over the settings note's.
 import { describe, expect, it } from "vitest";
-import { barNames, homeFace, bundleOf, bundlesFrom, DEFAULT_BUNDLES, defaultBundles, offered, offeredBundles, offersIn, offersOwn, openBundle, recordOf } from "./bundles";
+import { barNames, homeFace, bundleOf, bundlesFrom, DEFAULT_BUNDLES, defaultBundles, offered, offeredBundles, offersIn, offersOwn, oldChoiceOver, openBundle, recordOf } from "./bundles";
 const def = (id: string) => defaultBundles().find((b) => b.id === id)!;
 
 const HOME = "https://uni.example";
@@ -156,6 +156,13 @@ describe("Parachute's own starting layout (T-476, Aaron 11-30)", () => {
     // a record of the person's own under an old id is theirs, and stays
     const theirs = bundleOf({ contract: 1, id: "simple", bar: [{ screen: "home" }] }, "Parachute/Bundles/simple", "01S")!;
     expect(openBundle(bundlesFrom([theirs]), null, "simple", FEB_1)).toMatchObject({ id: "simple", noteId: "01S" });
+  });
+  it("an old id past its date is no choice at all: no line says a bundle didn't load", () => {
+    expect(oldChoiceOver(bundlesFrom([]), "simple", JAN_31)).toBe(false);
+    expect(oldChoiceOver(bundlesFrom([]), "simple", FEB_1)).toBe(true);
+    expect(oldChoiceOver(bundlesFrom([]), "uni", FEB_1)).toBe(false);
+    const theirs = bundleOf({ contract: 1, id: "everything", bar: [] }, "Parachute/Bundles/everything", "01E")!;
+    expect(oldChoiceOver(bundlesFrom([theirs]), "everything", FEB_1)).toBe(false);
   });
   it("the chooser offers the old ids to nobody new: only the person on one, or with a record of one, sees it", () => {
     const all = bundlesFrom([]);

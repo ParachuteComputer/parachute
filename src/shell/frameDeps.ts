@@ -1,7 +1,8 @@
 // The shell's real answers to the frame (frameBridge.ts `HostDeps`), from what the shell holds.
 import { onScreen } from "./appDeps";
 import type { Decided, FrameApplet, FrameApplets, FrameViewer } from "../bridge/protocol";
-import { OFFICIAL_NAMES, officialCopyOf, officialFace, officialId, officialNow as officialNowOf } from "../applet/parachuteSource";
+import { codeHash, type CodeKind } from "../applet/code";
+import { BUNDLED, OFFICIAL_NAMES, officialCopyOf, officialFace, officialId, officialNow as officialNowOf } from "../applet/parachuteSource";
 import { copiedDay, newerThanCopy } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { gateKnown, gateNow, selfTestRunning, whenGateKnown } from "../applet/selftest/run";
@@ -126,16 +127,19 @@ async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> 
   const app = openBundleNow(), home = homeVault();
   const held = { hub: originOf(rec.issuer), vault: rec.vault };
   const inApp = (a: { noteId: string; path: string }) => !home || offered(app, held, a, originOf(home.issuer));
-  // a copy Make it mine made (applet/mine.ts), in the home: whose it was, and whether Parachute's is newer now
+  // a copy Make it mine made (applet/mine.ts), in the home: whose it was, and whether Parachute's is newer now. Said
+  // "copied from Parachute's" only while its code is still Parachute's (a record can claim `copied_from`; the code
+  // is what counts, and a changed one asks with its card like any applet)
   const copies = new Map(await Promise.all(e.found.entries.filter((a) => a.copiedFrom && home?.key === rec.key).map(async (a) => {
-    const cf = a.copiedFrom!;
-    return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, await officialNowOf(cf.applet)) }] as const;
+    const cf = a.copiedFrom!, now = await officialNowOf(cf.applet);
+    const hashes = await Promise.all([now, BUNDLED[cf.applet]].map((o) => codeHash(o.record.extension as CodeKind, o.body)));
+    return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, now), same: hashes.includes(a.keys.html) }] as const;
   })));
   return {
     ok: true, skipped: e.found.skipped,
     entries: e.found.entries.filter(inApp).map((a) => { const copy = copies.get(a.noteId); return { noteId: a.noteId, path: a.path, vault: a.vault, opens: a.opens, status: status(a),
-      ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy } : {}),
-      manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copy ? { note: `yours, copied from Parachute's${copy.at ? ` ${copiedDay(copy.at)}` : ""}` } : copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } }; }),
+      ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy: { of: copy.of, at: copy.at, newer: copy.newer } } : {}),
+      manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copy?.same ? { note: `yours, copied from Parachute's${copy.at ? ` ${copiedDay(copy.at)}` : ""}` } : copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } }; }),
   };
 }
 

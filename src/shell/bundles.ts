@@ -195,6 +195,10 @@ export const STARTING_BUNDLE = "start";
 export const OLD_BUNDLES: readonly string[] = ["simple", "everything"];
 export const OLD_UNTIL = "2027-01-31";
 const oldOver = (now: number) => now >= Date.parse(`${OLD_UNTIL}T00:00:00Z`) + 86_400_000;
+/** An old id chosen past OLD_UNTIL with no record of the person's own: read as no choice at all (the starting layout,
+ *  and no "didn't load" line). */
+export const oldChoiceOver = (apps: readonly Bundle[], id: string | null, now = Date.now()) =>
+  !!id && OLD_BUNDLES.includes(id) && oldOver(now) && !apps.some((a) => a.id === id && a.noteId !== null);
 /** A default as it is read: its bar is the base the person's pins go after, not a bar of its own. */
 function defaultOf(id: string): Bundle | null {
   const raw = DEFAULT_BUNDLES.find((r) => r.id === id);

@@ -23,7 +23,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
         <h2><span aria-hidden="true"><Glyph g={face.glyph} /></span> {back ? `Go back to Parachute's ${face.name}?` : `Make ${face.name} yours?`}</h2>
         {back
           ? <p>Parachute's {face.name} goes back on your bar. Your copy stays in Applets, unpinned. Nothing is deleted.</p>
-          : <p>A copy goes into {vaultName} as your own applet. You and your AI can change it. Yours stops following Parachute's updates. You'll be told when theirs is newer, and you can go back any time.</p>}
+          : <p>A copy goes into {vaultName} as your own applet. You and your AI can change it. Yours stops following Parachute's updates. You'll be told when theirs is newer, and you can go back any time. It starts on your home vault alone, as a new applet does: give it more from its menu.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions">
           <button type="button" className="primary" disabled={busy} onClick={act}>{back ? "Go back" : "Make it mine"}</button>

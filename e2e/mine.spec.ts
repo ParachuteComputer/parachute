@@ -7,6 +7,9 @@ import { expect, test } from "./test";
 import { api, hubState } from "./hub";
 import { signIn, ui } from "./helpers";
 
+/** A screenshot for the walkthrough and film, only when WALKTHROUGH_DIR is set (as e2e/start.spec.ts does). */
+const shot = (page: import("./test").Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
+
 type Row = { id: string; path: string; content?: string; tags?: string[]; metadata?: Record<string, unknown> };
 
 test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vault into the home, runs it with no card, and the first change asks", async ({ page }) => {
@@ -24,6 +27,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await expect(vault.getByRole("button", { name: "New note" })).toBeVisible();
     // Vault, then the app's own two places: nothing else is placed for a new person
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
+    await shot(page, "01-vault-first");
 
     // Applets: Parachute's own under From Parachute, with Pin and Make it mine
     await bar.getByRole("link", { name: "Applets" }).click();
@@ -31,9 +35,11 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     const list = ui(page).getByRole("list", { name: "From Parachute" });
     await expect(list.getByRole("link", { name: /Journal/ }).first()).toBeVisible();
     await expect(list.getByRole("link", { name: /Connect/ })).toHaveCount(0);
+    await shot(page, "02-applets");
     // a pin writes the person's own record of the starting layout
     await list.getByRole("button", { name: /Pin Journal/ }).click();
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
+    await shot(page, "03-journal-pinned");
     // (under the older names while the vault holds no record under the newer: builds from before 11-20 read only those)
     const records = async () => [...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
     await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Bundles|Apps)\/start$/));
@@ -42,11 +48,16 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await list.getByRole("link", { name: "Make Vault mine" }).click();
     const sheet = page.getByRole("dialog", { name: "Make Vault yours" });
     await expect(sheet).toContainText("Yours stops following Parachute's updates");
+    await shot(page, "04-make-it-mine");
     await sheet.getByRole("button", { name: "Make it mine" }).click();
     await expect(page).not.toHaveURL(/parachute%3Avault/);
     // the copy runs, with no card
     await expect(vault.getByRole("button", { name: "New note" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Vault menu" })).toContainText("Yours, copied from Parachute's");
+    await shot(page, "05-yours-no-card");
+    await page.keyboard.press("Escape");
     const copy = (await api(hub, "GET", "notes?path_prefix=Applets%2F&include_metadata=true&limit=500") as Row[]).find((n) => !before.has(n.id) && (n.metadata?.copied_from as { applet?: string } | undefined)?.applet === "vault")!;
     expect(copy.path).toMatch(/^Applets\/Vault/);
     expect(copy.metadata!.copied_from).toMatchObject({ publisher: "https://parachute.computer/applets/", applet: "vault" });
@@ -63,6 +74,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     // Go back, from its menu: Parachute's Vault on the bar again; the copy stays, in Applets
     await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Go back to Parachute's Vault" }).click();
+    await shot(page, "06-go-back");
     await page.getByRole("dialog", { name: "Go back to Parachute's Vault" }).getByRole("button", { name: "Go back" }).click();
     await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
     await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", "/");
@@ -73,6 +85,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await api(hub, "PATCH", `notes/${copy.id}`, { content: `${full.content}\n// my change\n`, force: true });
     await page.goto(copyAt);
     await expect(page.getByRole("button", { name: "Allow" })).toBeVisible({ timeout: 15_000 });
+    await shot(page, "07-first-change-asks");
   } finally {
     for (const n of await api(hub, "GET", "notes?path_prefix=Applets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
@@ -93,6 +106,7 @@ test("See what a new person sees: Vault, Applets and Settings with the person's 
     await page.getByRole("button", { name: "See what a new person sees" }).click();
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
     await expect(page.getByText("This device shows what a new person sees")).toBeVisible();
+    await shot(page, "08-new-person-view");
     await page.getByRole("button", { name: "Back to yours" }).click();
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
     // nothing was written

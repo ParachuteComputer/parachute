@@ -40,7 +40,7 @@ import { normalUrl } from "../applet/services";
 import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
-import { ANY_HUB, barEntryOf, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, offersOwn, openBundle, startingBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
+import { ANY_HUB, barEntryOf, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, offersOwn, oldChoiceOver, openBundle, startingBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
 
 export const SETTINGS_TAG = "parachute-settings";
 export const SETTINGS_PATH = "Parachute/Settings";
@@ -267,6 +267,7 @@ const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x
 /** Change the settings note (a tap's): read it as it is now, change only what was asked, and write it back. Its `bar`
  *  and `start` (from before bundles held them) are left as they are. `creating`: there is no settings note yet. */
 async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => SettingsRaw): Promise<void> {
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
   if (!home) throw new Error("There's no home vault yet.");
   const c = clientFor(home);
@@ -529,7 +530,7 @@ export const openBundleNow = (): Bundle => (newPersonView() ? startingBundle() :
 export function bundleMissing(): string | null {
   if (newPersonView() || (!settingsReadNow() && state.read !== "unreachable")) return null;
   const chosen = deviceBundle() ?? settingsNow().bundle;
-  return chosen && chosen !== openBundleNow().id ? chosen : null;
+  return chosen && chosen !== openBundleNow().id && !oldChoiceOver(bundlesNow(), chosen) ? chosen : null;
 }
 
 /** When the bundle that didn't load was made for a newer Parachute (bundles.ts newerBundle): its name, for "Update Parachute to

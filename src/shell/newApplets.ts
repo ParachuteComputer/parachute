@@ -17,7 +17,7 @@ import { clientFor } from "../vault/client";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { userOf } from "../services/signals";
-import { answerNew, barNow, pinApplet, placeFor, settingsNow, subscribeSettings, vaultFor, type Found, type Place } from "./homeSettings";
+import { answerNew, barNow, newPersonView, pinApplet, placeFor, settingsNow, subscribeSettings, vaultFor, type Found, type Place } from "./homeSettings";
 
 /** The most New places the bar shows at once, the newest first. */
 export const MAX_NEW = 3;
@@ -75,6 +75,8 @@ export type NewPlace = Found & { place: Place; who: string | null; at: string | 
 /** The applets the person's AI made that they haven't answered, the newest first (at most MAX_NEW). While a vault's
  *  writers are being read, its applets wait: a writer that turns out to be a person's is never shown as New first. */
 export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace[] {
+  // what a new person sees has nothing of the person's own made by their AI on the bar (and nothing to answer)
+  if (newPersonView()) return [];
   const answered = settingsNow().notNew ?? [];
   const pinned = barNow().pins;
   const out: NewPlace[] = [];
