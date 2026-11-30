@@ -223,11 +223,20 @@ export async function mcp(state: Pick<HubState, "origin" | "token">, tool: strin
 
 /** A key for an AI, as Sharing's Give an AI a key makes one (the hub's /account/keys, kind "agent"), so a hub that lists
  *  its writers names it an agent; a key `keys new` makes on the operator's command line is the person's own (kind
- *  person), which is no AI's. A hub without that route: `keys new`, and the rule alone decides. */
+ *  person), which is no AI's. */
 export async function aiKey(name: string): Promise<string> {
   const hub = hubState();
   const admin = cli(hub, ["auth", "mint-token", "--scope", `vault:${VAULT}:admin`, "--json"]).token as string;
   const r = await fetch(`${hub.origin}/account/keys`, { method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify({ name, vault: VAULT, can: "write", kind: "agent" }) });
-  if (r.ok) { const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key; if (typeof t === "string") return t; throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`); }
-  return cli(hub, ["keys", "new", name, "--vault", VAULT, "--can", "write", "--json"]).token as string;
+  if (!r.ok) throw new Error(`/account/keys: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key;
+  if (typeof t === "string") return t;
+  throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`);
+}
+/** Does the e2e vault list its writers (core's GET /api/writers, T-476)? A released core (0.8.0, 0.9.0-pre.2) doesn't,
+ *  nor makes a key of kind agent: a spec about what the person's AI made skips there (E2E_CORE_WRITERS=1: never). */
+export async function writersListed(): Promise<boolean> {
+  const hub = hubState();
+  const r = await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } });
+  return r.status !== 404 || process.env.E2E_CORE_WRITERS === "1";
 }

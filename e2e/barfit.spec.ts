@@ -2,7 +2,7 @@
 // "ault", "ojects boa"). At a 390 px phone, Parachute Simplified with a pin and a New applet: every place is whole on
 // screen (none cut by the bar's edge or passing under the held Settings), and each name reads from its first letter.
 import { expect, test, type Page } from "./test";
-import { aiKey, api, hubState } from "./hub";
+import { aiKey, api, writersListed, hubState } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json", viewport: { width: 390, height: 844 } });
 
@@ -13,6 +13,7 @@ const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 
 test("at 390 px, Parachute Simplified with a pin and a New applet: every place on the bar is whole, its name readable", async ({ page }) => {
   test.setTimeout(90_000);
+  test.skip(!(await writersListed()), "a vault that doesn't list its writers, nor makes an AI's key of kind agent (core before GET /api/writers)");
   const hub = hubState();
   const stamp = Date.now().toString(36);
   await clean();

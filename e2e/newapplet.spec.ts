@@ -4,7 +4,7 @@
 // Opening one doesn't answer it; Not now takes it off on every device (the settings note says so); Pin keeps it on
 // the bar for good. An applet the person wrote themselves (no AI's key) never shows as New.
 import { expect, test, type Page } from "./test";
-import { aiKey, api, cli, hubState, VAULT } from "./hub";
+import { aiKey, api, writersListed, cli, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -16,6 +16,7 @@ const applet = (name: string, id: string) => ({ path: `Applets/${name}`, extensi
 
 test("an applet the person's AI made is on the bar by itself, marked New, until Pin or Not now; opening it doesn't answer it", async ({ page }) => {
   test.setTimeout(90_000);
+  test.skip(!(await writersListed()), "a vault that doesn't list its writers, nor makes an AI's key of kind agent (core before GET /api/writers)");
   const hub = hubState();
   const stamp = Date.now().toString(36);
   const made: string[] = [];
@@ -88,6 +89,7 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
 
 test("in a bundle with the list, it is first there too, under New, with Not now", async ({ page }) => {
   test.setTimeout(90_000);
+  test.skip(!(await writersListed()), "a vault that doesn't list its writers, nor makes an AI's key of kind agent (core before GET /api/writers)");
   const hub = hubState();
   const stamp = Date.now().toString(36);
   // no settings note: Everything, which opens on the list
