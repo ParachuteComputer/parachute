@@ -124,8 +124,10 @@ export function listFrom(body: unknown): Listed {
   let parsed: { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
   try { parsed = JSON.parse(text ?? "") as typeof parsed; } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
   const vaults = cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name));
-  const shared = (Array.isArray(parsed.shared) ? parsed.shared : []).flatMap((x) =>
-    typeof x?.name === "string" && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const }] : []);
+  // a row with `door` lives on another Parachute (T-476 cross-door, the next slice): this app holds no token there
+  // yet, so it isn't one to open here; the person's AI reaches it through the account door
+  const shared = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; level?: unknown; door?: unknown }[] : []).flatMap((x) =>
+    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const }] : []);
   return { vaults, all: parsed.covered === "all", ...(shared.length ? { shared } : {}) };
 }
 
