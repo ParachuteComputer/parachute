@@ -92,8 +92,14 @@ async function writeCarried(given: Carried, o: { keepHeld?: boolean }): Promise<
     const rows = (await rowsAt(home, c.subject)) ?? [];
     const was = rows.find((r) => stripExt(r.path ?? "") === path);
     const body = carriedBody(c);
-    if (was) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, tags: { add: [CARRIED_TAG] }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as never);
-    else await client.createNote({ path, content: body, tags: [CARRIED_TAG], metadata: { allowed: c } } as never);
+    // a record that holds more than the app writes (another tag, another field, a second row at the path: someone else's
+    // doing) is deleted and made again, so it reads as the app's
+    const clean = was && rows.length === 1 && (was.tags ?? []).join() === CARRIED_TAG && Object.keys(was.metadata ?? {}).every((k) => k === "allowed");
+    if (was && clean) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as never);
+    else {
+      for (const r of rows) await client.deleteNote(r.id);
+      await client.createNote({ path, content: body, tags: [CARRIED_TAG], metadata: { allowed: c } } as never);
+    }
     return true;
   } catch { return false; }
 }
@@ -107,6 +113,9 @@ export function carriedNow(o: { subject: CarriedSubject; code: string; src: stri
 
 /** Taken back on this device (Revoke, here or in Settings): the other devices stop opening it from the record. */
 export async function withdrawCarried(rec: Pick<VaultRecord, "issuer" | "vault">, record: string, applet: string | null): Promise<void> {
+  // stopped here at once, whatever the home vault says yet (or if its write fails): nothing carried opens it again here
+  // until an Allow on its card
+  markWithdrawn(carriedPath(carriedSubject(rec, record, applet ?? "")), true);
   if (!applet || !onCloud(homeVault())) return;
   const at = new Date().toISOString();
   await keepCarried({ v: 1, subject: carriedSubject(rec, record, applet), allowed: false, code: "", src: "", asks: "", face: [], others: [], runs: "sealed", from: "card", at, expires: at });
@@ -146,3 +155,17 @@ export function releaseHere(subject: string, code: string): void {
   m[subject] = heldHere(subject).filter((x) => x !== code);
   try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
+
+// ── applets the person revoked here: no carried Allow opens them here again until a card's Allow ──
+const WITHDRAWN_KEY = "parachute.applets.withdrawn.v1";
+const readWithdrawn = (): Record<string, string> => { try { const v = JSON.parse(store()?.getItem(WITHDRAWN_KEY) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string> : {}; } catch { return {}; } };
+/** Keyed by the carried path (which names no applet id: a Revoke may not know it, its note gone). */
+const withdrawnKey = (path: string) => path;
+export const withdrawnHere = (s: CarriedSubject): boolean => withdrawnKey(carriedPath(s)) in readWithdrawn();
+export function markWithdrawn(path: string, on: boolean): void {
+  const m = readWithdrawn();
+  if (on) m[withdrawnKey(path)] = new Date().toISOString(); else delete m[withdrawnKey(path)];
+  try { store()?.setItem(WITHDRAWN_KEY, JSON.stringify(m)); } catch { /* this session */ }
+}
+/** (for vault/signInFlow.ts, which loads this module late) */
+export const carriedPathOf = carriedPath;

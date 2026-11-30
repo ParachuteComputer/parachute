@@ -39,6 +39,8 @@ describe("(b) a carried Allow opens the applet on another device only when the p
     ["copied from another applet's record (its subject names another)", () => trustedRow([row({}, { ...carried, subject: { ...subject, record: "n-other" } })], ctx), false],
     ["copied from another vault", () => trustedRow([row({}, { ...carried, subject: { ...subject, vault: "elsewhere" } })], ctx), false],
     ["without the app's tag", () => trustedRow([row({ tags: [] })], ctx), false],
+    ["also tagged as another of the app's records (settings: its writes would lend their stamp)", () => trustedRow([row({ tags: [CARRIED_TAG, "parachute-settings"] })], ctx), false],
+    ["a field beside the app's (one another writer merged in)", () => trustedRow([row({ metadata: { allowed: carried, parachute: { bar: [] } } })], ctx), false],
     ["two records at the path", () => trustedRow([row(), row({ path: `${PATH}.md` })], ctx), false],
     ["the home vault couldn't be read", () => trustedRow(null, ctx), false],
     ["the AI wrote the field, then the person's app wrote only the words (its own, for another Allow)", () => trustedRow([row({ content: carriedBody({ ...carried, code: "c0" }) }, { ...carried, code: "c9" })], ctx), false],

@@ -70,7 +70,8 @@ import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signsHere, su
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
 import { useCarried } from "../applet/useCarried";
-import { carriedNow, carriedSubject, keepCarried, keepSource, onCloud, releaseHere } from "../applet/carriedStore";
+import { carriedPath } from "../applet/carried";
+import { carriedNow, carriedSubject, keepCarried, keepSource, markWithdrawn, onCloud, releaseHere } from "../applet/carriedStore";
 import { versionsOf } from "../vault/client";
 import { sha256Hex } from "../applet/needs";
 import { userOf } from "../services/signals";
@@ -787,6 +788,7 @@ export default function AppletScreen() {
     if (!subject || !keys || loaded.state !== "ok") return;
     keepSource(subject, { code: keys.html, src: loaded.now.hash, from: "card" });
     releaseHere(subject, keys.html);
+    if (rec && entry) markWithdrawn(carriedPath(carriedSubject(rec, entry.noteId, entry.manifest.id)), false);
     const c = carryOf(asked);
     if (c) void keepCarried(c, { keepHeld: true });
   };

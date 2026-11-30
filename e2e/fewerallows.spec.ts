@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "./test";
 import { api, cli, hubState, record, VAULT } from "./hub";
-import { approveUntilBack, ui } from "./helpers";
+import { approveUntilBack, fromAppletMenu, ui } from "./helpers";
 import { startCloudDoor, type CloudDoor } from "./cloudDoor";
 
 test.use({ storageState: "e2e/.hub-session.json" });
@@ -170,6 +170,38 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
     await expect(card(phone)).toContainText("changed");
     await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await phone.context().close(); await laptop.context().close();
+  });
+});
+
+test("Revoke on one device holds there, whatever the home vault says yet, and the other device stops too", async ({ browser }) => {
+  test.setTimeout(240_000);
+  await written(async () => {
+    const phone = await device(browser), laptop = await device(browser);
+    await open(phone);
+    await phone.getByRole("button", { name: "Allow" }).click();
+    await expect(frame(phone).getByRole("heading", { name: "Recipe cards" })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => (await carriedRows()).length).toBe(1);
+    await open(laptop);
+    await expect(laptop.getByRole("status").filter({ hasText: "Allowed on your other device" })).toBeVisible({ timeout: 20_000 });
+
+    // Revoke on the phone: stopped, and it stays stopped (the carried Allow it wrote itself doesn't open it again)
+    await fromAppletMenu(phone, "Revoke");
+    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.allowed).toBe(false);
+    await open(phone);
+    await expect(card(phone)).toBeVisible({ timeout: 20_000 });
+    await phone.waitForTimeout(2000);
+    await expect(card(phone)).toBeVisible();
+    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    // the laptop, which opened it from the carried Allow, stops on its next open
+    await open(laptop);
+    await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
+    await expect(laptop.locator("iframe.applet-frame")).toHaveCount(0);
+    // an Allow on the phone's card carries again
+    await phone.getByRole("button", { name: "Allow" }).click();
+    await expect(frame(phone).getByRole("heading", { name: "Recipe cards" })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.allowed).toBe(true);
     await phone.context().close(); await laptop.context().close();
   });
 });

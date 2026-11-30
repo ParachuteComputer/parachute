@@ -285,7 +285,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       const a = pending.allow;
       deviceGrants().grant(a.subject, a.scope, a.html, a.mode, grantExpiry, a.asked);
       if (a.home) chooseStart(a.home.vault, a.home.noteId);
-      if (a.source || a.carry) void import("../applet/carriedStore").then((m) => { if (a.source) { m.keepSource(a.subject, a.source); m.releaseHere(a.subject, a.source.code); } if (a.carry) void m.keepCarried(a.carry as never, { keepHeld: true }); }, () => { /* the next Allow carries it */ });
+      if (a.source || a.carry) void import("../applet/carriedStore").then((m) => { if (a.source) { m.keepSource(a.subject, a.source); m.releaseHere(a.subject, a.source.code); } if (a.carry) { const c = a.carry as Parameters<typeof m.keepCarried>[0]; m.markWithdrawn(m.carriedPathOf(c.subject), false); void m.keepCarried(c, { keepHeld: true }); } }, () => { /* the next Allow carries it */ });
     } else throw new Error(`Your hub gave Parachute read only in ${vault}, so it can't let this applet change notes there. Nothing was allowed.`);
   }
   return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", firstHome: !hadHome && !!pending.home, solo: !!pending.marks?.solo, why: pending.why };

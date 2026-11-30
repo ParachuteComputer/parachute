@@ -87,7 +87,10 @@ export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; sub
   if (!here.length) return { ok: false, why: "none" };
   if (here.length > 1) return { ok: false, why: "more than one record" };
   const r = here[0];
-  if (!(r.tags ?? []).includes(CARRIED_TAG)) return { ok: false, why: "not tagged as the app's own" };
+  // exactly the app's: its one tag and its one field. Another of the app's own writers that finds its notes by a tag or
+  // merges fields (settings, pointers) never touches it, so a record dressed as one of theirs can't borrow their stamp
+  if ((r.tags ?? []).length !== 1 || r.tags![0] !== CARRIED_TAG) return { ok: false, why: "not tagged as the app's own alone" };
+  if (Object.keys(r.metadata ?? {}).join() !== "allowed") return { ok: false, why: "it holds more than the app wrote" };
   if (!o.writers) return { ok: false, why: "the vault doesn't say who wrote what" };
   if (!o.account || !r.lastUpdatedBy || r.lastUpdatedBy !== o.account) return { ok: false, why: "not written for your account" };
   const w = r.lastUpdatedVia ? o.writers.find((x) => x.via === r.lastUpdatedVia) : undefined;

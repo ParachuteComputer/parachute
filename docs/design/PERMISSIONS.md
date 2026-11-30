@@ -107,8 +107,10 @@ row at that exact path, tagged so, names this applet, and its words are the app'
 `/api/writers` names kind `person`, and `lastUpdatedBy` is this sign-in's own account; it allows this exact code and
 these asks, its card said word for word what this card would, it was made under the warning this device gives
 (approved code only), and its year holds; and the hub already gives this device what the applet needs. Anything else is
-the card. Revoke (on the applet's menu or in Settings) writes it taken back; a device that allowed it before then stops
-it too.
+the card. Revoke (on the applet's menu or in Settings) stops it here at once and keeps it stopped here whatever the home vault
+says yet (until an Allow on its card), and writes the record taken back; a device that allowed it before then stops it
+on its next open. That last part is best-effort (it compares the record's time with the device's own grant, and an
+untrusted record stops nothing), as cross-device revoke is for a device without the person's key today.
 
 - **What the removed tap protected against:** an applet running on a device where the person never saw its card, so
   that something other than the person (an AI with access to the vault, a stolen copy of a record, someone else on a
@@ -125,11 +127,14 @@ it too.
 - **What is not covered:** the hub. A hub (or Cloud) that stamps a write falsely can make an applet run on another
   device; signed approvals cover that case, and a device with the person's key still uses them. And the person's own
   web app: code running in it with their sign-in could write the record (that is the app itself; applets are kept out).
-  The stamp names only the last write, so the rule needs that nothing else the person's own app does writes there: in
-  this build only `carriedStore.ts` does (the note editor refuses `Parachute/`, vault/notes.ts `isHousekeeping`; the
-  vault and vaults modules refuse it); a person's write over a record an AI made would otherwise lend it their stamp.
-  An open tab of an older build, whose vault module let an applet the person had allowed to change `Parachute/` write
-  there, is that case too.
+  The stamp names only the last write, so a write by the person's own app over a record an AI made would lend it their
+  stamp. Two things close that: the record counts only when it holds exactly what the app writes (its one tag, its one
+  field, its words made from that field), so a record dressed as another of the app's own (settings, a pointer: writers
+  that find their notes by a tag and merge fields) never counts after such a write; and nothing else the app does
+  writes there (the note editor refuses `Parachute/`, vault/notes.ts `isHousekeeping`; the vault and vaults modules
+  refuse it; packs write only the app's own shipped records, at their own paths, never over one). An open tab of an
+  older build, whose vault module let an applet the person had allowed to change `Parachute/` write there, could still
+  write words and field together: that is a residual until such tabs are gone.
 
 ### (c) A change by the person's own AI that asks for nothing new runs, with a quiet line
 
@@ -150,7 +155,9 @@ person's own app, another person) means the card. The new version is then allowe
 record. **Stop it** puts the card back: what was allowed before is allowed again here, and this version is held, here
 at once and in the record for the other devices (a device that took it already stops it).
 
-While an applet is open, its note is watched (the vault's live query): changed code reads again at once, so the open
+While an applet is open, its note is watched (the vault's live query, beside the screen's `onFresh` recheck: that one
+fires only when a read this screen made answers differently, so it never sees a write made elsewhere while the applet
+runs): changed code reads again at once, so the open
 applet shows the card over the old version, or on Cloud runs the new one with the quiet line, instead of the old code
 running until the person leaves and comes back (sims FINDINGS row 12).
 
@@ -162,7 +169,8 @@ running until the person leaves and comes back (sims FINDINGS row 12).
   vault, nothing sent anywhere the card doesn't already say. The line says who changed it and when, and **Stop it** is
   one tap.
 - **What is not covered, said plainly:** where the device's webview can't block the network (approved code only:
-  Android today), a change of code inside the same grant can add a send of what the applet reads to the internet, and
+  Android, and the web app itself wherever its self-test finds frames can reach the network, as on Cloud's own page
+  today, whose card carries the internet line), a change of code inside the same grant can add a send of what the applet reads to the internet, and
   `nothingNew` won't see it: the grant is the same, only the code differs. The AI could already read that data itself
   through its own access, so nothing new is exposed to the AI; but a prompt-injected AI (one that read hostile words
   somewhere) could now make an applet send what it reads without a tap on any of the person's devices. **The residual
