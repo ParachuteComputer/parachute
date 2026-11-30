@@ -36,6 +36,8 @@ import { isMine } from "../vault/whose";
 import { homeVault, setHome } from "./frameSource";
 import { parseHub } from "../vault/parachute";
 import { normalUrl } from "../applet/services";
+import { madeByOwnAi } from "./ownAi";
+import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
 import { ANY_HUB, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, NEWCOMER_BUNDLE, offersOwn, openBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
 
@@ -342,7 +344,8 @@ export const listHub = (hub: string, on: boolean, name?: string, bundleIfNew?: B
 export async function answerNew(vault: string, noteId: string): Promise<void> {
   const rec = listVaults().find((v) => v.key === vault);
   if (!rec) throw new Error("That vault isn't on this device.");
-  const p = placeFor(rec, noteId);
+  // its hub always written, so the answer names one vault on every device, however many of that name each holds
+  const p: Place = { vault: rec.vault, hub: originOf(rec.issuer), applet: noteId };
   await changeSettings((r) => {
     const was = r.notNew ?? [];
     return was.some((x) => parsedAs(x, (y) => same(y, p))) ? r : { ...r, notNew: [...was, p].slice(-MAX_NOT_NEW) };
@@ -366,7 +369,7 @@ async function appletPlace(vault: string, noteId: string): Promise<Place> {
   return placeFor(rec, stripExt(e.path));
 }
 /** Pin one of this device's applets (after the other pins), or unpin it however the note names it. One a key wrote (an
- *  AI's, shell/newApplets.ts) is answered too, wherever it was pinned or unpinned: unpinned later, it isn't New again. */
+ *  AI's, shell/ownAi.ts, by the stamps alone) is answered too, wherever it was pinned or unpinned: unpinned later, it isn't New again. */
 export async function pinApplet(vault: string, noteId: string, on: boolean): Promise<void> {
   // unpinning needs no read of that vault: what each place names comes from the copy kept when it can't be read
   if (!on) await changeChoices((r) => pinRaw(r, (x) => names(x, vault, noteId), null));
@@ -374,10 +377,10 @@ export async function pinApplet(vault: string, noteId: string, on: boolean): Pro
     const p = await appletPlace(vault, noteId);
     await changeChoices((r) => pinRaw(r, (x) => same(x, p) || names(x, vault, noteId), on ? p : null));
   }
-  const read = appletsNow(vault);
+  const read = appletsNow(vault), rec = listVaults().find((v) => v.key === vault);
   const made = read?.state === "ok" ? read.found.entries.find((e) => e.noteId === noteId)?.made : undefined;
   const answered = settingsNow().notNew ?? [];
-  if (/^key:./.test(made?.via ?? "") && !answered.some((a) => a.applet === noteId && vaultFor(a)?.key === vault)) await answerNew(vault, noteId).catch(() => undefined);
+  if (rec && madeByOwnAi(made, rec.clientId ?? null, userOf(rec.accessToken), null) && !answered.some((a) => a.applet === noteId && vaultFor(a)?.key === vault)) await answerNew(vault, noteId).catch(() => undefined);
 }
 /** Make one of this device's applets the home, or none. */
 export async function startApplet(vault: string, noteId: string | null): Promise<void> {

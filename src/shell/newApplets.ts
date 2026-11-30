@@ -9,32 +9,18 @@
 // each key is: one of kind `person` is the person's own Parachute app on another device, not an AI. A hub without the
 // list (404) is read by the rule alone. Never one the app ships (Parachute's own, a copy of one, the app's own folders).
 import { useSyncExternalStore } from "react";
-import { isSelf } from "../applet/changes";
+import { madeByOwnAi, maybeOwnAi, type Writer, type Writers } from "./ownAi";
+export { madeByOwnAi, type Writer, type Writers };
 import { officialCopyOf } from "../applet/parachuteSource";
-import { appletsNow, subscribeApplets, type Made } from "../applet/useApplets";
+import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { clientFor } from "../vault/client";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { userOf } from "../services/signals";
 import { answerNew, barNow, pinApplet, placeFor, settingsNow, subscribeSettings, vaultFor, type Found, type Place } from "./homeSettings";
 
-/** One of a vault's writers, as the hub lists them. */
-export type Writer = { name: string | null; kind: "app" | "agent" | "person" | "service" | null };
-/** A vault's writers by their `via`; null: the hub keeps no such list (the rule alone decides). */
-export type Writers = ReadonlyMap<string, Writer> | null;
-
 /** The most New places the bar shows at once, the newest first. */
 export const MAX_NEW = 3;
-
-/** Was this applet made by the person's own AI? Pure. `self`: this device's Parachute's client id; `account`: the
- *  person's account on that hub (null: not known here, so not checked); `writers`: the hub's list, when it has one. */
-export function madeByOwnAi(made: Made | undefined, self: string | null, account: string | null, writers: Writers): boolean {
-  const via = made?.via ?? null;
-  if (!via || !/^key:./.test(via) || isSelf(self, via)) return false;
-  if (account && made?.by !== account) return false;
-  // the person's own Parachute on another device writes with a key of its own: a person's, not an AI's
-  return writers?.get(via)?.kind !== "person";
-}
 
 /** The app's own folders: an applet there is the app's, never an AI's new one. */
 const appsOwn = (path: string) => /^\.?parachute\//i.test(path);
@@ -97,7 +83,7 @@ export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace
     const read = appletsNow(rec.key);
     if (read?.state !== "ok") continue;
     const self = rec.clientId ?? null, account = userOf(rec.accessToken);
-    const candidates = read.found.entries.filter((e) => !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && madeByOwnAi(e.made, self, account, null)
+    const candidates = read.found.entries.filter((e) => !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && maybeOwnAi(e.made, self, account)
       && !pinned.some((p) => p.vault === rec.key && p.noteId === e.noteId)
       // an answer names the vault as the device that gave it did: the same vault here, however many of that name
       && !answered.some((a) => a.applet === e.noteId && vaultFor(a, list)?.key === rec.key));

@@ -220,3 +220,14 @@ export async function mcp(state: Pick<HubState, "origin" | "token">, tool: strin
   if (r.status >= 300 || body.error || body.result?.isError) throw new Error(`${tool}: ${r.status} ${JSON.stringify(body).slice(0, 300)}`);
   return JSON.parse(body.result!.content[0].text);
 }
+
+/** A key for an AI, as Sharing's Give an AI a key makes one (the hub's /account/keys, kind "agent"), so a hub that lists
+ *  its writers names it an agent; a key `keys new` makes on the operator's command line is the person's own (kind
+ *  person), which is no AI's. A hub without that route: `keys new`, and the rule alone decides. */
+export async function aiKey(name: string): Promise<string> {
+  const hub = hubState();
+  const admin = cli(hub, ["auth", "mint-token", "--scope", `vault:${VAULT}:admin`, "--json"]).token as string;
+  const r = await fetch(`${hub.origin}/account/keys`, { method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify({ name, vault: VAULT, can: "write", kind: "agent" }) });
+  if (r.ok) { const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key; if (typeof t === "string") return t; throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`); }
+  return cli(hub, ["keys", "new", name, "--vault", VAULT, "--can", "write", "--json"]).token as string;
+}

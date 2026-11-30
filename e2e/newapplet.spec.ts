@@ -4,23 +4,13 @@
 // Opening one doesn't answer it; Not now takes it off on every device (the settings note says so); Pin keeps it on
 // the bar for good. An applet the person wrote themselves (no AI's key) never shows as New.
 import { expect, test, type Page } from "./test";
-import { api, cli, hubState, VAULT } from "./hub";
+import { aiKey, api, cli, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
 type Row = { id: string; path: string; metadata?: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
-/** A key for an AI, as Sharing's Give an AI a key makes one (the hub's /account/keys, kind "agent"), so a hub that lists
- *  its writers names it an agent; a key `keys new` makes on the operator's command line is the person's own (kind
- *  person), which is no AI's. A hub without that route: `keys new`, and the rule alone decides. */
-async function aiKey(name: string): Promise<string> {
-  const hub = hubState();
-  const admin = cli(hub, ["auth", "mint-token", "--scope", `vault:${VAULT}:admin`, "--json"]).token as string;
-  const r = await fetch(`${hub.origin}/account/keys`, { method: "POST", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify({ name, vault: VAULT, can: "write", kind: "agent" }) });
-  if (r.ok) { const b = await r.json() as { token?: string; secret?: string; key?: string }; const t = b.token ?? b.secret ?? b.key; if (typeof t === "string") return t; throw new Error(`no token in ${JSON.stringify(Object.keys(b))}`); }
-  return cli(hub, ["keys", "new", name, "--vault", VAULT, "--can", "write", "--json"]).token as string;
-}
 const applet = (name: string, id: string) => ({ path: `Applets/${name}`, extension: "html", tags: ["applet"], content: `<h1>${name}</h1>`,
   metadata: { applet: { contract: 2, id, name, glyph: "≈" } } });
 

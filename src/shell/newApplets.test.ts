@@ -16,9 +16,14 @@ describe("madeByOwnAi: which applets the bar shows as New", () => {
     for (const via of ["api", "mcp", "token:abc", "nostr:ab12", null, "key:"]) expect(madeByOwnAi(made(via), SELF, ME, null)).toBe(false);
     expect(madeByOwnAi(undefined, SELF, ME, null)).toBe(false);
   });
-  it("never one written for someone else's account; the account unknown here is not checked", () => {
+  it("never one written for someone else's account; with the account unknown here, only a writer the hub calls an app or an agent", () => {
     expect(madeByOwnAi(made("key:claude", "acct-2"), SELF, ME, null)).toBe(false);
-    expect(madeByOwnAi(made("key:claude", "acct-2"), SELF, null, null)).toBe(true);
+    expect(madeByOwnAi(made("key:claude", "acct-2"), SELF, null, null)).toBe(false);
+    const writers = writersFrom({ writers: [{ via: "key:claude", kind: "agent" }, { via: "key:script", kind: "app" }, { via: "key:phone", kind: "person" }] });
+    expect(madeByOwnAi(made("key:claude", "acct-2"), SELF, null, writers)).toBe(true);
+    expect(madeByOwnAi(made("key:script", "acct-2"), SELF, null, writers)).toBe(true);
+    expect(madeByOwnAi(made("key:phone", "acct-2"), SELF, null, writers)).toBe(false);
+    expect(madeByOwnAi(made("key:other", "acct-2"), SELF, null, writers)).toBe(false);
   });
   it("with the hub's list of writers: a key of kind person is the person's own Parachute on another device", () => {
     const writers = writersFrom({ writers: [{ via: "key:phone", name: "Parachute on a phone", kind: "person" }, { via: "key:claude", name: "Claude", kind: "agent" }] });

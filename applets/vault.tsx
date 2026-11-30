@@ -677,7 +677,7 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
         <section>
           {failed ? <Problem error={failed} onRetry={load}>These records couldn't be read</Problem>
             : rows === null || shownRows === null ? <Loading />
-            : !shownRows.length ? <><Empty>{term || view.where.length ? (more ? "Nothing matches in the records read so far." : "Nothing matches.") : `No ${label(name)} records yet.`}</Empty>
+            : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${label(name)} records yet.`}</Empty>
               {more && <div className="acts"><Button small onClick={next} disabled={busy}>Read more</Button></div>}</>
             : view.layout === "list"
               ? <List label={label(name)} hideLabel rows={shownRows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
@@ -685,6 +685,8 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
               : <Table label={label(name)} columns={columns} sort={view.group ? undefined : view.sort ?? undefined} onSort={(k) => sortBy(k === "updated" ? "updated" : k)}
                   {...(groups ? { groups: groups.map((g) => ({ key: g.key, label: g.label, count: g.rows.length, rows: g.rows.map(tableRow) })) } : { rows: shownRows.map(tableRow) })}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />}
+          {/* a text filter narrows only what was read: said while the hub has more */}
+          {words.length > 0 && more && !!shownRows?.length && <p className="note-meta">Matches among the records read so far. More reads more.</p>}
           {canWrite && <Field label={`New ${isTag ? `#${name}` : label(name)}`} placeholder="Its name" action="Add" onAction={add} />}
           {canWrite && template && <p className="note-meta">A new {label(name)} starts from the template {template.title}.</p>}
           {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}

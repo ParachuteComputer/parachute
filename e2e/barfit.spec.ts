@@ -2,7 +2,7 @@
 // "ault", "ojects boa"). At a 390 px phone, Parachute Simplified with a pin and a New applet: every place is whole on
 // screen (none cut by the bar's edge or passing under the held Settings), and each name reads from its first letter.
 import { expect, test, type Page } from "./test";
-import { api, cli, hubState, VAULT } from "./hub";
+import { aiKey, api, hubState } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json", viewport: { width: 390, height: 844 } });
 
@@ -17,7 +17,7 @@ test("at 390 px, Parachute Simplified with a pin and a New applet: every place o
   const stamp = Date.now().toString(36);
   await clean();
   await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings", metadata: { parachute: { bundle: "simple" } } });
-  const ai = { origin: hub.origin, token: cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string };
+  const ai = { origin: hub.origin, token: await aiKey(`claude-${stamp}`) };
   let made: string | null = null;
   try {
     made = (await api(ai, "POST", "notes", { path: `Applets/Clients board ${stamp}`, extension: "html", tags: ["applet"], content: "<h1>Clients</h1>",
