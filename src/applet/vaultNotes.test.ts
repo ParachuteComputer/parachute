@@ -9,13 +9,16 @@ const start = src.indexOf("// ── pure helpers (tested in src/applet/vaultNot
 const end = src.indexOf("// ── end pure helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault.tsx");
 const code = transform(src.slice(start, end), { transforms: ["typescript"] }).code;
-type Row = { id: string; title: string; preview?: string; types: string[]; updatedAt?: string };
-const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved };`)() as {
+type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
+const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder };`)() as {
   opensWithItsName(body: string): boolean;
   wordsOf(r: { title: string; preview?: string; types: string[] }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
+  mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[];
+  outsideOf(folders: { name: string }[]): string[];
+  isNotesFolder(name: string): boolean;
 };
 
 describe("wordsOf: a note's first words in the list", () => {
@@ -94,5 +97,28 @@ describe("withSaved: the list after a save from the note open beside it", () => 
   });
   it("a note the list didn't hold yet is added at the top", () => {
     expect(api.withSaved(rows, { id: "c", title: "Gamma", types: [], body: "g" }).map((r) => r.id)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("mergeHead: the newest read again, laid over what was read further down", () => {
+  const r = (id: string, at: string) => ({ id, updatedAt: at });
+  it("keeps what was read further down, older than the new head, and drops what the head no longer has", () => {
+    const head = [r("a", "2026-11-30T10:00"), r("b", "2026-11-30T09:00")];
+    const was = [r("a", "2026-11-30T08:00"), r("b", "2026-11-30T09:00"), r("c", "2026-11-30T07:00"), r("gone", "2026-11-30T09:30")];
+    expect(api.mergeHead(head, was, true).map((x) => x.id)).toEqual(["a", "b", "c"]);
+  });
+  it("is just the head when nothing is further down, or nothing was read before", () => {
+    const head = [r("a", "2026-11-30T10:00")];
+    expect(api.mergeHead(head, [r("c", "2026-11-29T10:00")], false)).toEqual(head);
+    expect(api.mergeHead(head, null, true)).toEqual(head);
+  });
+});
+
+describe("outsideOf and isNotesFolder: which folders the rest of the list leaves out", () => {
+  it("names each folder as a prefix, and never the folder New note writes to", () => {
+    expect(api.outsideOf([{ name: "House" }, { name: "Trips 2026" }])).toEqual(["House/", "Trips 2026/"]);
+    expect(api.isNotesFolder("Notes")).toBe(true);
+    expect(api.isNotesFolder("notes")).toBe(true);
+    expect(api.isNotesFolder("Notes archive")).toBe(false);
   });
 });
