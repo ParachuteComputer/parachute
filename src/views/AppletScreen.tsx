@@ -100,7 +100,7 @@ import { vaultDeps } from "../applet/vaultDeps";
 import { chosenFiles } from "../applet/upload";
 import { takeMark } from "../open/mark";
 import { chooseStart, startChosenHere, takeStart } from "../shell/start";
-import { barNow, barOwnIds, pinApplet, settingsReadNow, useSettings } from "../shell/homeSettings";
+import { barNow, barOwnIds, bundleMissing, bundleNewer, pinApplet, settingsReadNow, useSettings } from "../shell/homeSettings";
 import { madeLine, notNow, pinNew, useNewPlaces } from "../shell/newApplets";
 import { offersOwn } from "../shell/bundles";
 import { backOrLauncher } from "../ui/Bar";
@@ -867,6 +867,8 @@ export default function AppletScreen() {
   if (!entry || !keys || !subject) return null;
 
   // Connect left the bar: at the top of Vault (Parachute's, or the person's copy), one line until an AI has written here
+  const missing = bundleMissing(), missingNewer = missing ? bundleNewer(missing) : null;
+  const missingLine = !!missing && (officialOf(entry.noteId) === "vault" || entry.copiedFrom?.applet === "vault") && rec.key === homeVault()?.key;
   const connectLine = connectAsk && (officialOf(entry.noteId) === "vault" || entry.copiedFrom?.applet === "vault") && rec.key === homeVault()?.key;
   // which of Parachute's own this screen is, or the copy of: what Make it mine and Go back act on
   const mineOf = officialOf(entry.noteId);
@@ -993,7 +995,9 @@ export default function AppletScreen() {
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {carriedLine()}
-    {connectLine && !pickLines() && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
+    {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
+    {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
+    {connectLine && !missingLine && !pickLines() && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}

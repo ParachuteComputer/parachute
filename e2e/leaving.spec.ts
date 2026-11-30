@@ -51,7 +51,7 @@ test("leaving by Back, a tab or the phone's Back, while it records or after it s
             await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
           }
           await exit.leave(page);
-          await expect(page.locator("iframe.applet-frame:visible")).toBeHidden();
+          await expect(page.locator("iframe.applet-frame")).toBeHidden();
           await expect(sheet).toBeHidden();
           // the microphone is let go at once, and nothing was sent by leaving
           await expect.poll(() => micOpen(page)).toBe(false);

@@ -41,9 +41,9 @@ test("an applet left for another screen keeps running hidden, and is the same fr
 
     // elsewhere in the app (the bar's Applets): its frame stays, hidden; it is told, and a tap-only call is refused
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
-    await expect(page.locator("iframe.applet-frame:visible")).toBeHidden();
+    await expect(page).toHaveURL(/\/applets$/);
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame")).toBeHidden();
 
     // back: the same frame (not booted again), shown at once, and it heard both changes
     await page.goBack();
@@ -57,7 +57,7 @@ test("an applet left for another screen keeps running hidden, and is the same fr
     await record(hubState(), "update", { id: note.id, body: CODE.replace("<h1>Kept</h1>", "<h1>Kept, changed</h1>"), if_updated_at: cur.updatedAt });
     await page.goBack();
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
-    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(frame(page).getByRole("heading", { name: "Kept, changed" })).toBeVisible();
   } finally {
@@ -72,7 +72,7 @@ test("an applet that is stopped or asking is not kept: back to it is as before",
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Kept/ }).click();
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
     await expect(page.locator(".kept-applet")).toHaveCount(0);
     // allowed and then stopped: it goes when the person leaves, and back is the stopped screen
     await page.goBack();
@@ -80,7 +80,7 @@ test("an applet that is stopped or asking is not kept: back to it is as before",
     await expect(frame(page).locator("#booted")).toBeVisible();
     await fromAppletMenu(page, "Stop");
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
     await page.goBack();
     await expect(page.getByText("Kept is stopped.")).toBeVisible();
   } finally {
@@ -101,7 +101,7 @@ test("two applets kept: back and forth between them, each is the frame it was, b
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "Kept too" })).toBeVisible();
     const bootB = (await frame(page).locator("#booted").textContent())!;
-    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(2);
+    await expect(page.locator("iframe.applet-frame")).toHaveCount(2);
     // back to A, then to B again, by their chips: neither frame is loaded again (moving a frame in the page would reload it)
     const chip = (name: RegExp) => ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name });
     await page.goBack();
