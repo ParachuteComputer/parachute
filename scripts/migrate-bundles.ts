@@ -78,7 +78,7 @@ async function main() {
     if (!p || (p.app === undefined && p.bar === undefined && p.start === undefined)) continue;
     const { app, bar, start, ...rest } = p;
     // `app` is the newer when both are said (only a build from before 11-20 changes it alone)
-    const choice = typeof app === "string" ? app : typeof p.bundle === "string" ? p.bundle : "everything";
+    const choice = typeof app === "string" ? app : typeof p.bundle === "string" ? p.bundle : "start";
     if (app !== undefined) { changes++; say(`${n.path}: app ${JSON.stringify(app)} → bundle${p.bundle !== undefined && p.bundle !== app ? ` (over bundle ${JSON.stringify(p.bundle)}, which an older build's change left behind)` : ""}`); }
     if (bar !== undefined || start !== undefined) {
       // the record as it is after the moves above
