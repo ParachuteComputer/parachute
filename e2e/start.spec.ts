@@ -65,7 +65,15 @@ test("an applet's address on a device that never signed in: the first screen, no
 test("a new vault: Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
   test.setTimeout(150_000);
   await signInFresh(page);
-  // Vault first; Start here is at the top of Applets
+  // Vault first, with one line to connect an AI (nothing but the person has written here yet: T-476, 11-30)
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
+  const connectLine = page.getByRole("status").filter({ hasText: "Your AI isn't connected yet" });
+  await expect(connectLine).toBeVisible({ timeout: 30_000 });
+  await shot(page, "00-connect-line");
+  await connectLine.getByRole("link", { name: "Connect it" }).click();
+  await expect(page).toHaveURL(/\/connect$|parachute%3Aconnect$/);
+  // Start here is at the top of Applets
   await page.goto("/applets");
   const start = ui(page).getByRole("region", { name: "Start here" });
   await expect(start.getByRole("link", { name: /Bring in what you have/ })).toBeVisible({ timeout: 30_000 });

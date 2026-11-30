@@ -1011,8 +1011,9 @@ export default function AppletScreen() {
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
-    {connectLine && !missingLine && !pickLines() && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
-    {pickLines()}
+    {connectLine && !missingLine && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
+    {/* one line at most: connecting an AI comes first for a new person, then what Vault reaches */}
+    {!(connectLine && !missingLine) && pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
