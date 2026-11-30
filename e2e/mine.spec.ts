@@ -5,7 +5,7 @@
 // bar; its first change shows the card; Go back puts Parachute's Vault on the bar again and keeps the copy.
 import { expect, test } from "./test";
 import { api, hubState } from "./hub";
-import { ui } from "./helpers";
+import { signIn, ui } from "./helpers";
 
 type Row = { id: string; path: string; content?: string; tags?: string[]; metadata?: Record<string, unknown> };
 
@@ -17,7 +17,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
   for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const before = new Set((await api(hub, "GET", "notes?path_prefix=Applets%2F&limit=500") as Row[]).map((n) => n.id));
   try {
-    await page.goto("/");
+    await signIn(page);
     const bar = page.getByRole("navigation", { name: "Bar" });
     const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
     await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
@@ -34,7 +34,9 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     // a pin writes the person's own record of the starting layout
     await list.getByRole("button", { name: /Pin Journal/ }).click();
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
-    await expect.poll(async () => ((await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[]).map((n) => n.path))).toContain("Parachute/Bundles/start");
+    // (under the older names while the vault holds no record under the newer: builds from before 11-20 read only those)
+    const records = async () => [...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
+    await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Bundles|Apps)\/start$/));
 
     // Make it mine, from the list: the shell's sheet, one tap
     await list.getByRole("link", { name: "Make Vault mine" }).click();
@@ -49,30 +51,31 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     expect(copy.path).toMatch(/^Applets\/Vault/);
     expect(copy.metadata!.copied_from).toMatchObject({ publisher: "https://parachute.computer/applets/", applet: "vault" });
     expect(page.url()).toContain(encodeURIComponent(copy.id));
+    const copyAt = new URL(page.url()).pathname;
     // it took Vault's place on the bar, and is the home now
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
     await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", new RegExp(encodeURIComponent(copy.id)));
-    const rec = (await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[]).find((n) => n.path === "Parachute/Bundles/start")!;
-    const body = rec.metadata!.bundle as { bar: unknown[]; start: unknown };
+    const rec = (await records()).find((n) => /^Parachute\/(Bundles|Apps)\/start$/.test(n.path))!;
+    const body = (rec.metadata!.bundle ?? rec.metadata!.app) as { bar: unknown[]; start: unknown };
     expect(body.bar[0]).toMatchObject({ applet: copy.path });
     expect(body.start).toMatchObject({ applet: copy.path });
-
-    // its first change (an AI's, say): no longer Parachute's code, so its card asks
-    const full = await api(hub, "GET", `notes/${copy.id}?include_content=true`) as Row;
-    await api(hub, "PATCH", `notes/${copy.id}`, { content: `${full.content}\n// my change\n`, force: true });
-    await page.reload();
-    await expect(page.getByRole("button", { name: "Allow" })).toBeVisible({ timeout: 15_000 });
 
     // Go back, from its menu: Parachute's Vault on the bar again; the copy stays, in Applets
     await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Go back to Parachute's Vault" }).click();
     await page.getByRole("dialog", { name: "Go back to Parachute's Vault" }).getByRole("button", { name: "Go back" }).click();
     await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
-    await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", /parachute%3Avault/);
+    await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", "/");
     expect(await api(hub, "GET", `notes/${copy.id}`)).toBeTruthy();
+
+    // its first change (an AI's, say): no longer Parachute's code, so its card asks
+    const full = await api(hub, "GET", `notes/${copy.id}?include_content=true`) as Row;
+    await api(hub, "PATCH", `notes/${copy.id}`, { content: `${full.content}\n// my change\n`, force: true });
+    await page.goto(copyAt);
+    await expect(page.getByRole("button", { name: "Allow" })).toBeVisible({ timeout: 15_000 });
   } finally {
     for (const n of await api(hub, "GET", "notes?path_prefix=Applets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
-    for (const tag of ["parachute-settings", "parachute-bundle"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
+    for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const n of keep) await api(hub, "POST", "notes", { path: n.path, content: n.content ?? "", tags: n.tags, metadata: n.metadata }).catch(() => undefined);
   }
 });
@@ -83,6 +86,7 @@ test("See what a new person sees: Vault, Applets and Settings with the person's 
   for (const n of await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true&include_content=true") as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const rec = await api(hub, "POST", "notes", { path: "Parachute/Bundles/start", tags: ["parachute-bundle"], content: "bundle", metadata: { bundle: { contract: 1, id: "start", name: "Mine", bar: [{ screen: "home" }, { shipped: "capture" }] } } }) as Row;
   try {
+    await signIn(page);
     await page.goto("/settings");
     const bar = page.getByRole("navigation", { name: "Bar" });
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
