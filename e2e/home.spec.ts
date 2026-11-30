@@ -23,9 +23,12 @@ async function start(page: Page) {
   await page.goto("/");
 }
 
-test("with no home set, the app opens on the list: every applet, with what changed lately", async ({ page }) => {
+test("with no home set, the app opens on Vault; Applets, one tap away, lists every applet with what changed lately", async ({ page }) => {
   await start(page);
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
+  await bar(page).getByRole("link", { name: "Applets" }).click();
+  await expect(page).toHaveURL(/\/applets$/);
   const entries = ui(page).getByRole("list", { name: "Applets" });
   await expect(entries.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   // the newest recipe it opens, and when
@@ -37,20 +40,21 @@ test("the settings note's bar is still read while the bundle has no record; the 
   const note = { vault: VAULT, applet: "Applets/Cook mode" };
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [note] } } });
   await start(page);
-  await expect(bar(page).getByRole("link")).toHaveText([/Cook mode/, /Applets/, /Settings/]);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Cook mode/, /Applets/, /Settings/]);
   expect(await bundleOf()).toBeUndefined();
   await bar(page).getByRole("link", { name: /Cook mode/ }).click({ button: "right" });
   await page.getByRole("button", { name: "Unpin" }).click();
-  await expect(bar(page).getByRole("link")).toHaveText([/Applets/, /Settings/]);
-  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([]);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Applets/, /Settings/]);
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ screen: "home" }]);
   expect((await settingsNotes())[0].metadata.parachute?.bar).toEqual([note]);
 });
 
 test("Pin on the list's row pins an applet to the bar; the pin is the bundle record's, survives a restart, and taps start it", async ({ page }) => {
   await start(page);
+  await bar(page).getByRole("link", { name: "Applets" }).click();
   await ui(page).getByRole("button", { name: "Pin Recipe box to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
-  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ vault: VAULT, applet: "Applets/Recipes" }]);
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ screen: "home" }, { vault: VAULT, applet: "Applets/Recipes" }]);
   expect(await settingsNotes()).toEqual([]);
   await expect(ui(page).getByRole("button", { name: "Pin Recipe box to the bar" })).toHaveAttribute("aria-pressed", "true");
   // a restart: still there
@@ -62,9 +66,9 @@ test("Pin on the list's row pins an applet to the bar; the pin is the bundle rec
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveAttribute("aria-current", "page");
-  // Back returns where the person came from: the list
+  // Back returns where the person came from: Vault, where the app started
   await page.getByRole("button", { name: "Back" }).click();
-  await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
+  await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
 });
 
 test("the agent changes the bar by writing the bundle record; the bar's long-press moves and unpins", async ({ page }) => {

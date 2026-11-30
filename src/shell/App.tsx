@@ -31,6 +31,7 @@ import { keptId, KeptApplets } from "./kept";
 import { atFirstEntry } from "../ui/history";
 import { startNow, startPlace } from "./start";
 import { offersOwn } from "./bundles";
+import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { relistVaults } from "../vault/newVaults";
 import { isMine } from "../vault/whose";
@@ -139,6 +140,9 @@ function useStart(): boolean {
   const location = useLocation();
   const navigate = useNavigate();
   const [decided, setDecided] = useState(() => !(location.pathname === "/" && atFirstEntry() && listVaults().length > 0));
+  // where a start is sending the person, until the address is there
+  const [heading, setHeading] = useState<string | null>(null);
+  useEffect(() => { if (heading !== null && location.pathname !== "/") { setHeading(null); setDecided(true); } }, [heading, location.pathname]);
   // where the start put the person, while it may still be decided again (below), and when
   const landed = useRef<string | null>(null);
   const landedAt = useRef(0);
@@ -149,7 +153,14 @@ function useStart(): boolean {
       if (!on) return;
       // only from where the app started: a link from outside that arrived meanwhile wins, and so does an address that
       // asks something of the host (`/?add=`: HostedLinks acts on it once the host has said what it is)
-      if (to && window.location.pathname === "/" && !asksHost(window.location)) { to.go(); navigate(to.href, { replace: true }); }
+      if (to && window.location.pathname === "/" && !asksHost(window.location)) {
+        to.go(); navigate(to.href, { replace: true });
+        // decided once the address is the home applet's: until then `/` still shows, and the starting layout's own
+        // move from `/` to Vault (ShellRoutes) would take the start's place
+        landed.current = to.href; landedAt.current = Date.now();
+        setHeading(to.href);
+        return;
+      }
       if (window.location.pathname === (to?.href ?? "/")) { landed.current = window.location.pathname; landedAt.current = Date.now(); }
       setDecided(true);
     }, () => { if (on) setDecided(true); });
@@ -164,10 +175,12 @@ function useStart(): boolean {
     // a tap, a key or the focus going into a frame (a tap there) since: the person has taken over
     const touched = () => { landed.current = null; };
     addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true); addEventListener("blur", touched);
+    // (`/` is where the start landed even once it has gone on to Vault, the starting layout's home, by itself)
+    const there = (at: string) => window.location.pathname === at || (at === "/" && /^\/v\/[^/]+\/a\/parachute%3Avault$/.test(window.location.pathname));
     const off = subscribeSettings(() => {
       const at = landed.current;
       if (at !== null && Date.now() - landedAt.current > REDECIDE_MS) { landed.current = null; return; }
-      if (at === null || !settingsReadNow() || window.location.pathname !== at || !atFirstEntry()) { if (at !== null && (window.location.pathname !== at || !atFirstEntry())) landed.current = null; return; }
+      if (at === null || !settingsReadNow() || !there(at) || !atFirstEntry()) { if (at !== null && (!there(at) || !atFirstEntry())) landed.current = null; return; }
       // (a gate closed for a moment, a self-test running again, decides nothing)
       if (gateNow() === "closed") return;
       const to = startNow(), where = to?.href ?? "/";
@@ -198,11 +211,14 @@ const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
 const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
 
-/** The person's own home applet in the home vault, when it has taken the home screen's place on the bar (Make it mine). */
+/** The person's copy of Vault, when Make it mine put it in the home screen's place: the bar names no home screen, and
+ *  the home applet is that copy, in the home vault. Any other home applet is opened by a start only (shell/start.ts). */
 function ownHome(homeKey: string): string | null {
   const b = barNow();
-  if (b.entries.some((e) => !("href" in e) && "screen" in e && e.screen === "home")) return null;
-  return b.start && b.start.vault === homeKey ? b.start.href : null;
+  if (!b.start || b.start.vault !== homeKey || b.entries.some((e) => !("href" in e) && "screen" in e && e.screen === "home")) return null;
+  const read = appletsNow(homeKey);
+  const e = read?.state === "ok" ? read.found.entries.find((x) => x.noteId === b.start!.noteId) : undefined;
+  return e?.copiedFrom?.applet === SIMPLE_HOME ? b.start.href : null;
 }
 
 /** The shell's own screens; on any other address the frame shows. */

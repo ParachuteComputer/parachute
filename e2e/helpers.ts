@@ -206,18 +206,19 @@ const at = (n: Rec) => n.path.replace(/\.md$/, "");
  *  `metadata.app`) or Parachute/Bundles/everything (parachute-bundle, `metadata.bundle`). The bar and the home live here
  *  and nowhere else; the settings note's are only read, as an alias until 2026-12-20, while there is no record. */
 export async function bundleOf(): Promise<{ id: string; body: Record<string, any> } | undefined> {
-  const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/everything");
+  const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/start");
   if (app) return { id: app.id, body: app.metadata.app };
-  const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/everything");
+  const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/start");
   return b && { id: b.id, body: b.metadata.bundle };
 }
 
-/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open bundle's record, made or replaced. */
+/** What a chat AI with the Parachute MCP would write to change the bar or the home: the open bundle's record (the
+ *  person's record of Parachute's own starting layout, `start`), made or replaced. */
 export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[] }) {
-  const app = { contract: 1, id: "everything", name: "Everything", ...parts };
-  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/everything");
+  const app = { contract: 1, id: "start", name: "Parachute's own", ...parts };
+  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/start");
   if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
-  else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/everything", content: "an app", tags: ["parachute-app"], metadata: { app } });
+  else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/start", content: "an app", tags: ["parachute-app"], metadata: { app } });
 }
 
 /** Everything a test may have left of the bar and home: the bundle's record (both tags) and the settings note. */
