@@ -391,16 +391,20 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
 /* a Mac (and a tablet on its side): the places stand down the left edge, a sidebar on the page's own paper (T-476, Aaron
    11-23: "the styling on the left and right sides of the mac feels a bit awkward; like there's some strange sidebars";
    11-29: "the grey side bar on the desktop doesn't look great, maybe we can make that feel smoother and more
-   connected"). No ground of its own: it is on the page's paper, and the window's head is one sky across it and the
-   page (the applet's bar is that sky's top colour, 40 px, at every scroll); under that it fades to the paper by the time
-   a page's own sky does, so beside a page scrolled away from its head it is a soft corner, not a band. The place you are
+   connected"). No ground of its own: it is on the page's paper, under the same sky as the page. On the shell's own
+   screens that is the page's sky itself, scrolling with it; beside an applet it is the window's head (the applet's bar is
+   that sky's top colour, 40 px, at every scroll), fading to the paper by the time the applet's own sky does, so beside
+   an applet scrolled away from its head it is a soft corner, not a band. The place you are
    in is a quiet wash (--tint, the row open now), as Things, Craft or Notes do. The page takes the rest of the width, an
    applet all of it, and the foot is free */
 @media (min-width: 960px) {
   :root { --bar-h: 0px; --index-w: 176px; }
   .with-bar { padding-left: calc(var(--index-w) + env(safe-area-inset-left)); }
   .home-bar { --desk: var(--bg); top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 2px;
-    padding: 48px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: var(--bg) linear-gradient(to bottom, var(--sky-top) 40px, color-mix(in srgb, var(--sky-mid) 60%, var(--bg)) 90px, var(--bg) 150px) no-repeat; box-shadow: none; }
+    padding: 48px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: none; box-shadow: none; }
+  /* what shows through it is the body's: a shell screen's own sky (the app layer's rule at the end), which scrolls with
+     the page; beside an applet, the window's head, its bar's colour for 40 px and then a fade to the paper */
+  body { background-image: linear-gradient(to bottom, var(--sky-top) 40px, color-mix(in srgb, var(--sky-mid) 60%, var(--bg)) 90px, var(--bg) 150px); background-size: 100% 150px; }
   /* one shape for every place, the one you are in too: nothing moves as it changes */
   .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 10px 0 12px; padding: 7px 10px; border: 0; border-radius: var(--radius-field); font-size: var(--fs-body); }
   .home-bar-place[aria-current="page"] { background: var(--tint); }

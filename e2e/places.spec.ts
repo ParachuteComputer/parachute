@@ -239,9 +239,11 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
   expect(side.height).toBeGreaterThan(600);
   expect(side.width).toBeLessThan(200);
   // on the page's own paper, not a slab of its own (Aaron 11-29: "the grey side bar on the desktop doesn't look great"):
-  // its ground is the page's, with the page's sky at its head; the place you are in a quiet wash, not a tab of the page
-  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(bg);
-  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("linear-gradient");
+  // it draws no ground of its own: what shows through is the page's, with the page's sky at its head; the place you are
+  // in a quiet wash, not a tab of the page
+  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).toContain("linear-gradient");
   await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(bg);
   // and every place one shape, the one you are in too: nothing moves as it changes
   const boxes = await bar.locator(".home-bar-place").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width, r.height]; }));
