@@ -149,7 +149,10 @@ final class Drive: XCTestCase {
         // Vault first (the starting layout, T-476 11-30); every applet one tap away in Applets, on the bar
         wait("Applets", 60)
         shot("05a-vault")
-        press("Applets")
+        // the bar's link (Vault has an Applets button of its own)
+        let tab = app.links.matching(NSPredicate(format: "label == %@", "Applets")).firstMatch
+        XCTAssert(tab.waitForExistence(timeout: 20), "no Applets on the bar")
+        tab.tap()
         wait("write a line, see your days", 60)
         shot("05-applets")
         footOnTheBottom()
