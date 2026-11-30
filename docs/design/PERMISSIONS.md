@@ -160,11 +160,9 @@ record. **Stop it** puts the card back: what was allowed before is allowed again
 at once and in the record for the other devices (a device that took it already stops it). From then on every change
 shows the card, until the person allows one on a card again.
 
-While an applet is open, its note is watched (the vault's live query, beside the screen's `onFresh` recheck: that one
-fires only when a read this screen made answers differently, so it never sees a write made elsewhere while the applet
-runs): changed code reads again at once, so the open
-applet shows the card over the old version, or on Cloud runs the new one with the quiet line, instead of the old code
-running until the person leaves and comes back (sims FINDINGS row 12).
+An applet already open when its code changes keeps running the version it started with until the person leaves and
+comes back (sims FINDINGS row 12, left for now): a live watch of its note that read it again at once made host pages
+with embeds read again in the middle of an Allow on CI (embed.spec on core 0.9.0-pre.2), and was taken out.
 
 - **What the removed tap protected against:** new code running before the person sees that it changed: a change they
   didn't ask for, or a change that does something they wouldn't want with what the applet reads.

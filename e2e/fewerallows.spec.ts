@@ -111,8 +111,9 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await expect(card(laptop)).toHaveCount(0);
     await shot(laptop, "c-02-second-device.png");
 
-    // the person's AI changes the applet while it is open on the phone: the new version runs there at once, quietly
+    // the person's AI changes the applet; the phone opens it again: the new version runs at once, quietly
     await change(claude, id, 'title="Recipe cards"', 'title="Recipe cards, by Claude"');
+    await open(phone);
     await expect(frame(phone).getByRole("heading", { name: "Recipe cards, by Claude" })).toBeVisible({ timeout: 20_000 });
     const quiet = phone.getByRole("status").filter({ hasText: /Claude changed this (just now|1 minute ago)/ });
     await expect(quiet).toBeVisible();
@@ -182,6 +183,7 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     // a key minted for an agent (not an AI the person connected by OAuth) changes it: the card, saying who
     const agent = aiKey("agent");
     await change(agent, id, 'title="Recipe cards"', 'title="Recipe cards, by an agent"');
+    await open(phone);
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
     await expect(card(phone)).toContainText("changed");
     await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
