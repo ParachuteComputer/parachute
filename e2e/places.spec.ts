@@ -236,7 +236,11 @@ async function oneSky(page: Page, where: string) {
     return rows.map(([a, b], i) => `y ${ys[i]}: ${Math.max(...a.slice(0, 3).map((v, k) => Math.abs(v - b[k])))} (${a.slice(0, 3)} / ${b.slice(0, 3)})`)
       .sort((x, y) => Number(y.split(": ")[1].split(" ")[0]) - Number(x.split(": ")[1].split(" ")[0]))[0];
   };
-  await expect.poll(async () => Number((await worst()).split(": ")[1].split(" ")[0]), { message: `${where}: the sidebar and the page are one sky (${await worst()})`, timeout: 5000 }).toBeLessThanOrEqual(3);
+  // (polled until the place settles; on a failure the message is the last sample's worst row)
+  let last = "";
+  await expect.poll(async () => { last = await worst(); return Number(last.split(": ")[1].split(" ")[0]); },
+    { message: `${where}: the sidebar and the page are one sky`, timeout: 5000 }).toBeLessThanOrEqual(3)
+    .catch((e: Error) => { throw new Error(`${e.message}\nworst row: ${last}`); });
 }
 
 test("the bar's places are tabs: the one you are in is the page's colour, joined to it; on a Mac they stand down the left edge on the page's own paper, and an applet takes the rest", async ({ page }) => {

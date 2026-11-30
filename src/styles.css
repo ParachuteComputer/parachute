@@ -403,13 +403,17 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   /* what shows through it is the body's sky, the one the page beside it starts with: the shell's (its own screens and
      the frame's places draw it, and the app layer's rule at the end has it scroll with a screen of the shell's); beside an
      applet in front, the applet's (its bar in the top colour, 40 px, then the kit's page sky, kit/parts.css), held to
-     the window as that bar is */
-  body { min-height: 100dvh; background-image: linear-gradient(to bottom, var(--sky-top), var(--sky-mid) 70px, var(--bg) 150px); background-size: 100% 150px; }
-  :root:has(.applet-screen:not([hidden] *)) body { background-image: linear-gradient(to bottom, var(--sky-top) calc(40px + var(--above, 0px)), var(--sky-mid) calc(130px + var(--above, 0px)), var(--bg) calc(210px + var(--above, 0px))); background-size: 100% calc(210px + var(--above, 0px)); background-attachment: fixed; }
+     the window as that bar is. (--t: what sits above the page, the status bar of an iPad on its side.) */
+  body { --t: env(safe-area-inset-top); min-height: 100dvh; background-image: linear-gradient(to bottom, var(--sky-top) var(--t), var(--sky-mid) calc(var(--t) + 70px), var(--bg) calc(var(--t) + 150px)); background-size: 100% calc(var(--t) + 150px); }
+  /* an applet in front whose page has no sky of its own (a page with embeds, the card asking for access, while it
+     opens): its bar's strip only */
+  :root:has(.applet-screen:not([hidden] *)) body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); background-size: 100% calc(var(--t) + 40px); background-attachment: fixed; }
+  :root:has(.applet-screen:not([hidden] *) > .applet-frame:not(.applet-frame-sized)) body { background-image: linear-gradient(to bottom, var(--sky-top) calc(var(--t) + 40px + var(--above, 0px)), var(--sky-mid) calc(var(--t) + 130px + var(--above, 0px)), var(--bg) calc(var(--t) + 210px + var(--above, 0px))); background-size: 100% calc(var(--t) + 210px + var(--above, 0px)); }
   /* the line over an applet saying where it keeps its notes (views/VaultPick.tsx) moves its page, and so its sky, down
-     by its own height: one line, of one height, so the sky under the sidebar moves with it */
+     by its own height: one line, of one height, so the sky under the sidebar moves with it (the rarer lines there, an
+     error pinning it or the start line, don't move it) */
   :root { --pick-h: 28px; }
-  .applet-screen > .pick-line { box-sizing: border-box; height: var(--pick-h); }
+  .applet-screen > .pick-line { box-sizing: border-box; height: var(--pick-h); overflow: hidden; }
   :root:has(.applet-screen:not([hidden] *) > .pick-line) { --above: var(--pick-h); }
   /* one shape for every place, the one you are in too: nothing moves as it changes */
   .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 10px 0 12px; padding: 7px 10px; border: 0; border-radius: var(--radius-field); font-size: var(--fs-body); }
