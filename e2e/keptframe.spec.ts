@@ -62,12 +62,12 @@ test("back to the list of applets from an applet, from Settings and by the bar i
     await chip.click();
     await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Here" })).toBeVisible();
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/applets$/);
     await expect(ui(page).getByRole("list", { name: "Applets" }).first()).toBeVisible();
     const { booted, heard } = await same();
     expect(booted).toBe(1);
     // told it was hidden and shown each time, and only the frame's own addresses: never the applet's or Settings'
-    expect(heard!.filter((x) => x.startsWith("/")).every((x) => x === "/" || x === `/v/${VAULT}`)).toBe(true);
+    expect(heard!.filter((x) => x.startsWith("/")).every((x) => x === "/" || x === "/applets" || x === `/v/${VAULT}`)).toBe(true);
     expect(heard!.filter((x) => x.startsWith("shown"))).toEqual(["shown false", "shown true", "shown false", "shown true", "shown false", "shown true"]);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`);
