@@ -6,6 +6,7 @@ import type { PeopleNames } from "../applet/changes";
 import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
 import { withCurrentToken } from "./client";
+import { hostedNow } from "./hosted";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
@@ -42,6 +43,8 @@ async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
   } catch (e) {
     const code = (e as { code?: string }).code;
     if (code === "vault_not_found" || code === "404") return { people: null, invites: null, why: "not_owner" };
+    // a personal Cloudflare door: it invites nobody until its gate (the next slice), and says so
+    if (code === "sharing_unavailable") return { people: null, invites: null, why: "no_hub" };
     throw e;
   }
 }
@@ -186,10 +189,13 @@ export async function joinInvite(hub: string, code: string): Promise<{ email: st
   return { email: j.email };
 }
 
-/** Accept a Cloud invite with the code mailed to its address. On Cloud's own page the browser is signed in as them too. */
-export async function acceptWithCode(hub: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
-  const res = await fetch(`${hub}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
-    credentials: new URL(hub).origin === window.location.origin ? "include" : "omit" });
+/** Accept a Cloud invite with the code mailed to its address, at the Parachute's sign-in origin (`issuer`: Cloud's is
+ *  cloud.parachute.computer while its app is on my.). On a page Cloud serves itself the browser is signed in there as
+ *  them too (with credentials: the two are one site, and Cloud lets only its own origins read the answer). */
+export async function acceptWithCode(issuer: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
+  const own = hostedNow()?.hub === originOf(issuer);
+  const res = await fetch(`${originOf(issuer)}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
+    credentials: own ? "include" : "omit" });
   const j = (await res.json().catch(() => null)) as { vault?: string; can?: string; signed_in?: boolean; error?: string; message?: string } | null;
   if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
   return { vault: j.vault, can: j.can === "read" ? "read" : "write", signed_in: j.signed_in === true };

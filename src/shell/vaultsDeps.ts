@@ -8,8 +8,9 @@ import { endManage, endReach, hubLists, listReach, makeKey, ManageEndedError, ma
 import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
-import { connectorAddress, findVault, hostOf, listVaults, originOf, removeVault, vaultUrlOf, type VaultRecord } from "../vault/store";
+import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
 import { saveFileOut } from "./device";
+import { signOutVault } from "../vault/signOut";
 import { isMine } from "../vault/whose";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
 import { forgetOwnWrite } from "../vault/writeAsk";
@@ -248,8 +249,8 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     leave: async (key) => {
       const v = rec(key);
       const left = await leaveVault(v);
-      // the vault's sign-in ended at Cloud with the membership: it is off this device too
-      if (left) removeVault(v.key);
+      // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
+      if (left) signOutVault(v);
       return left;
     },
     copy: async (key) => { const v = rec(key); await saveFileOut(`${v.vault}.tar`, await (await copyOf(v)).arrayBuffer(), "application/x-tar"); },

@@ -96,7 +96,9 @@ export type SharingTool = "list-access" | "invite-to-vault" | "take-back-invite"
 /** An invite, as the hub reads it to whoever holds it (core api-share-invites.ts). */
 export type InviteView = { vault: string; from: string | null; name: string; can: string; expires_at: string;
   /** Parachute Cloud's invite (T-476): the address it was sent to, which Join mails a code to */
-  join?: "email"; email?: string };
+  join?: "email"; email?: string;
+  /** the inviter's proven address, beside the name they gave themself */
+  from_email?: string | null };
 
 import { inShell } from "../vault/oauth";
 import { shellNative } from "./shellNative";

@@ -1000,7 +1000,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         cap: null, validate: one(vaultOnly(), "sharing"),
         async run({ vault }: { vault: string }, _s, ctx) {
           const v = held(vault); ctx.charge(2);
-          if (!deps.leave) throw refuse("leaving is on Parachute Cloud only");
+          if (!deps.leave || !v.cloud) throw refuse("leaving is for a vault someone shared with you on Parachute Cloud");
           await askFirst(deps, { title: `Leave ${sheetText(v.name)}?`, body: `You can no longer read or change ${sheetText(v.name)} (${sheetText(v.host)}), on any device. What you wrote stays there, under your name. To come back, its owner invites you again.`, act: "Leave" });
           try { return { left: await deps.leave(vault) }; } catch (e) { throw failed(e); }
         },
@@ -1008,8 +1008,10 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       copy: {
         cap: null, validate: one(vaultOnly(), "sharing"),
         async run({ vault }: { vault: string }, _s, ctx) {
-          held(vault); ctx.charge(2);
+          const v = held(vault); ctx.charge(2);
           if (!deps.copy) throw refuse("this Parachute can't save a copy here");
+          // everything the person can read there, into their downloads: theirs to say, on the app's own sheet
+          await askFirst(deps, { title: `Save a copy of ${sheetText(v.name)}?`, body: `Everything you can read in ${sheetText(v.name)} (${sheetText(v.host)}), as Markdown files in one .tar, into your downloads.`, act: "Save" });
           try { await deps.copy(vault); return null; } catch (e) { throw failed(e); }
         },
       },

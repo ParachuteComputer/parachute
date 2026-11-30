@@ -59,6 +59,22 @@ describe("sharing a vault on Parachute Cloud, by email (T-476)", () => {
     expect(s.sheets[0].body).toContain("Bo (bo@example.com) can no longer read or change recipes");
     expect(s.done).toEqual(["end 0f1e"]);
   });
+  it("Leave is only for a Cloud vault shared with you, and asks first; a copy asks too", async () => {
+    const s = cloud();
+    // the test shell's vault is a box's (no `cloud`): refused before any sheet
+    await expect(s.call("leave", { vault: "recipes" })).rejects.toThrow(/shared with you on Parachute Cloud/);
+    expect(s.sheets).toEqual([]);
+    const saved: string[] = [];
+    const r = createRouter([createVaultsModule(["vaults", "sharing"], { ...(s as any), list: () => [{ key: "recipes", name: "recipes", host: "cloud.example", mine: false, home: false, level: "read", connector: "", view: null, reach: "network", cloud: true }],
+      door: async () => "records", applets: async () => [], request: async () => [], watch: () => () => {}, access: async () => ({}), revoke: async () => {}, readOnly: async () => {}, emit: () => {},
+      confirm: async (q: { title: string; body: string }) => { s.sheets.push(q); return "yes"; },
+      leave: async () => { saved.push("left"); return true; }, copy: async () => { saved.push("copy"); } } as VaultsDeps)]);
+    const call = (m: string) => r.call("vaults", m, { vault: "recipes" }, {}, { charge() {}, closed: () => false });
+    await call("copy");
+    await call("leave");
+    expect(s.sheets.map((x) => x.title)).toEqual(["Save a copy of recipes?", "Leave recipes?"]);
+    expect(saved).toEqual(["copy", "left"]);
+  });
   it("an invite's short id (Cloud's) can be taken back", async () => {
     const s = cloud();
     await s.call("takeBack", { vault: "recipes", id: "abcdefghijklmnop" });

@@ -4,6 +4,7 @@ import { useKey } from "../key/key";
 import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink } from "../vault/sharing";
 import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
 import { inShell } from "../vault/oauth";
+import { describe } from "../vault/parachute";
 import type { InviteView } from "../services/native";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
@@ -63,7 +64,9 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
-      const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
+      // accepted where its Parachute signs people in (its issuer), so the sign-in that opens the notebook finds them
+      const issuer = (await describe(invite.hub)).issuer;
+      const r = accepted ? null : await acceptWithCode(issuer, invite.code, signin.replace(/\s+/g, ""));
       if (r) setAccepted(true);
       // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
@@ -119,8 +122,8 @@ export default function AcceptInvite() {
         {error && <p className="error" id="accept-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a notebook in Parachute.</p>
-        <p>{can} Your changes show as {invite.name}'s, and {invite.from ?? "its owner"} can end your access any time.</p>
+        <p className="lead">{invite.from ?? "Someone"}{invite.from_email && invite.from_email !== invite.from ? ` (${invite.from_email})` : ""} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
+        <p>{can} Your changes show under the name {invite.name}, and {invite.from ?? "its owner"} can end your access any time.</p>
         {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a notebook shared with you opens there.</p>
           : !mailed ? <>
             {error && <p className="error" role="alert">{error}</p>}
