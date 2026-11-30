@@ -65,7 +65,8 @@ test("an applet's address on a device that never signed in: the first screen, no
 test("a new vault: Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
   test.setTimeout(150_000);
   await signInFresh(page);
-  await page.goto("/");
+  // Vault first; Start here is at the top of Applets
+  await page.goto("/applets");
   const start = ui(page).getByRole("region", { name: "Start here" });
   await expect(start.getByRole("link", { name: /Bring in what you have/ })).toBeVisible({ timeout: 30_000 });
   await expect(start.getByRole("link", { name: /Connect your AI/ })).toBeVisible();
@@ -74,7 +75,7 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   // Connect: one address, and what to choose so the AI can save
   await start.getByRole("link", { name: /Connect your AI/ }).click();
   await expect(frame(page).getByText(/Write.*so it can (remember|save)/)).toBeVisible({ timeout: 30_000 });
-  await page.goto("/");
+  await page.goto("/applets");
 
   const hub = hubState();
   const probe = await fetch(`${hub.origin}/vault/${FRESH}/api/types/startprobe`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${FRESH}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ kind: "type", fields: { x: { type: "string" } } }) });
@@ -92,11 +93,11 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   await app.getByRole("button", { name: "Add Clients and sessions" }).click();
   await expect(app.getByRole("region", { name: "What Clients and sessions did" })).toContainText("Added the types client, session, follow-up and template, 3 templates and the saved view Open.", { timeout: 30_000 });
 
-  // a pack added is a start: back on the list, no Start here (before any record of theirs)
-  await page.goto("/");
+  // a pack added is a start: Applets has no Start here (before any record of theirs)
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible({ timeout: 30_000 });
   await expect(ui(page).getByRole("region", { name: "Start here" })).toHaveCount(0);
-  await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /^Vault/ }).click();
+  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Vault/ }).click();
 
   // the vault has them, and a new session starts from its template
   const types = (await api({ origin: hub.origin, token: mintToken(`vault:${FRESH}:read`) }, "GET", "types?include_schema=true", undefined, FRESH)) as { name: string; fields: Record<string, { type: string }> }[];

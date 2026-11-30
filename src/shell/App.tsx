@@ -142,6 +142,7 @@ function useStart(): boolean {
   const [decided, setDecided] = useState(() => !(location.pathname === "/" && atFirstEntry() && listVaults().length > 0));
   // where a start is sending the person, until the address is there
   const [heading, setHeading] = useState<string | null>(null);
+  const [firstDeciding, setFirstDeciding] = useState(false);
   useEffect(() => { if (heading !== null && location.pathname !== "/") { setHeading(null); setDecided(true); } }, [heading, location.pathname]);
   // where the start put the person, while it may still be decided again (below), and when
   const landed = useRef<string | null>(null);
@@ -201,9 +202,17 @@ function useStart(): boolean {
     // once the sign-in is done and has brought the person to the list (it passes through its own page first)
     if (!firstRun.current || mine === 0 || location.pathname !== "/") return;
     firstRun.current = false;
-    void startPlace({ firstRun: true }).then((to) => { if (to && window.location.pathname === "/") { to.go(); navigate(to.href, { replace: true }); } }, () => {});
+    setFirstDeciding(true);
+    void startPlace({ firstRun: true }).then((to) => {
+      if (to && window.location.pathname === "/") { to.go(); navigate(to.href, { replace: true }); setHeading(to.href); }
+      setFirstDeciding(false);
+    }, () => setFirstDeciding(false));
   }, [mine, location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
-  return decided;
+  // while the first sign-in's start is decided (from the render that first holds a vault of the person's on `/`), and
+  // while a start is on its way to the home applet, nothing is drawn: the starting layout's own move from `/` to Vault
+  // would take its place
+  const firstNow = firstRun.current && mine > 0 && location.pathname === "/";
+  return decided && !firstDeciding && !firstNow && heading === null;
 }
 
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */

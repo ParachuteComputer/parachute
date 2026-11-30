@@ -49,6 +49,7 @@ test("a fresh sign-in asks for the list of vaults and the home at write; Journal
     // the person runs this hub: which vaults are theirs, and which is home (the first by name, kitchen, to begin with)
     await expect(p.getByRole("radio", { name: VAULT })).toBeChecked();
   }, "/", onConsent);
+  await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible({ timeout: 20_000 });
 
   const HOME = `vault:${VAULT}:read vault:${VAULT}:write`;
@@ -75,6 +76,7 @@ test("a fresh sign-in asks for the list of vaults and the home at write; Journal
     expect(consents[0]).not.toContain(`vault:${OTHER}:write`);
     expect(await held(page)).toEqual({ [VAULT]: HOME, [OTHER]: `vault:${OTHER}:read` });
 
+    await page.goto("/applets");
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).filter({ hasText: OTHER }).click();
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Read, add and change notes in Journal/");
