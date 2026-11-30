@@ -81,6 +81,18 @@ describe("a sign-in chooses no bundle (T-476, 11-30: no choice means Parachute's
     await afterSignIn(HUB);
     expect(settingsWritten()?.parachute).toMatchObject({ bundle: "mine", hubs: [{ hub: HUB }] });
   });
+  it("a person this device started on `simple` before 11-30 (no note written yet): still `simple`, and the note made later says so", async () => {
+    localStorage.setItem("parachute.app.simple-here.v1", "1");
+    try {
+      const home = hold("garden");
+      await afterSignIn(HUB);
+      expect(settingsNow().bundle).toBe("simple");
+      saveVault({ ...home, scope: "vault:garden:read vault:garden:write" });
+      dropClient(home.key);
+      await listWaiting();
+      expect(settingsWritten()?.parachute).toMatchObject({ bundle: "simple", hubs: [{ hub: HUB }] });
+    } finally { localStorage.removeItem("parachute.app.simple-here.v1"); }
+  });
   it("someone else's vaults only (none of the person's own): no settings note", async () => {
     hold("garden", true);
     await afterSignIn(HUB);

@@ -375,7 +375,8 @@ export default function AppletScreen() {
   const official = loaded.state === "ok" && loaded.official;
   // (a copy that stops being Parachute's code, changed while it ran, waits for a tap again like any applet)
   const wasOfficial = useRef(false);
-  useEffect(() => { if (official) setStarted(true); else if (wasOfficial.current) setStarted(false); wasOfficial.current = official; }, [official]);
+  // (judged on a loaded note only: a reload's "loading" in between is neither)
+  useEffect(() => { if (loaded.state !== "ok") return; if (official) setStarted(true); else if (wasOfficial.current) setStarted(false); wasOfficial.current = official; }, [official, loaded.state]);
   // read by the saved and signals modules, which a running frame keeps
   const officialRef = useRef(false);
   officialRef.current = official;

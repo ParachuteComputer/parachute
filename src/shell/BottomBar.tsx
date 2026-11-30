@@ -64,7 +64,7 @@ export default function BottomBar() {
     return () => removeEventListener("resize", show);
   }, [pathname, places, homeKey]);
   // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
-  const listHome = notes.name === "Applets" && !notes.vault;
+  const listHome = bundle.look !== "notes";
   return (
     <>
       <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => { const tab = (e.target as Element).closest(".home-bar-place"); if (tab && e.detail > 0) fromTab(tab); }}>

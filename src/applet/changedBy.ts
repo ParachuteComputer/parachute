@@ -7,6 +7,7 @@
 // count. It is what the hub says: a hub that lies about the author is the case the signature covers, as the code still
 // runs only after a tap. And when this device knows an approval of other code made on another device: when and where.
 // Pure.
+import { PICK_CODE } from "./approvals";
 
 /** What the hub says about one write. */
 export type Changed = { at: string | null; by: string | null; via: string | null };
@@ -98,7 +99,7 @@ export function changedLine(c: Changed, o: { now: number; version?: number | nul
  *  other code than this (not the same code with other asks). */
 export function approvedOtherLine(newest: { approved: boolean; at: string; device?: string; code: string } | null | undefined, code: string, now: number): string | null {
   // (a pick of the vaults an applet reaches, signed alone, approves no version of any code: approvals.ts PICK_CODE)
-  if (!newest || !newest.approved || newest.code === code || newest.code === "pick") return null;
+  if (!newest || !newest.approved || newest.code === code || newest.code === PICK_CODE) return null;
   const when = ago(newest.at, now);
   return `You approved another version${newest.device ? ` on ${newest.device}` : ""}${when ? `, ${when}` : ""}.`;
 }

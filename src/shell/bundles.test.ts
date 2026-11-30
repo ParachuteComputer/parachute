@@ -164,6 +164,14 @@ describe("Parachute's own starting layout (T-476, Aaron 11-30)", () => {
     const theirs = bundleOf({ contract: 1, id: "everything", bar: [] }, "Parachute/Bundles/everything", "01E")!;
     expect(oldChoiceOver(bundlesFrom([theirs]), "everything", FEB_1)).toBe(false);
   });
+  it("nothing chosen, with a record of Everything (a pin before 11-30): that record and its pins, until the starting layout has one", () => {
+    const theirs = bundleOf({ contract: 1, id: "everything", name: "Everything", bar: [{ vault: "home", applet: "Applets/Journal" }] }, "Parachute/Apps/everything", "01E")!;
+    expect(openBundle(bundlesFrom([theirs]), null, null)).toMatchObject({ id: "everything", noteId: "01E" });
+    const start = bundleOf({ contract: 1, id: "start", bar: [{ screen: "home" }] }, "Parachute/Bundles/start", "01T")!;
+    expect(openBundle(bundlesFrom([theirs, start]), null, null).id).toBe("start");
+    // past the date too: it is the person's own record
+    expect(openBundle(bundlesFrom([theirs]), null, null, FEB_1).id).toBe("everything");
+  });
   it("the chooser offers the old ids to nobody new: only the person on one, or with a record of one, sees it", () => {
     const all = bundlesFrom([]);
     expect(offeredBundles(all, openBundle(all, null, null)).map((b) => b.id)).toEqual(["start"]);

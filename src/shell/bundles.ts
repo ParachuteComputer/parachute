@@ -221,7 +221,10 @@ export function bundlesFrom(records: readonly Bundle[]): Bundle[] {
 export function openBundle(apps: readonly Bundle[], device: string | null, settings: string | null, now = Date.now()): Bundle {
   const usable = (a: Bundle) => !OLD_BUNDLES.includes(a.id) || a.noteId !== null || !oldOver(now);
   const pick = (id: string | null) => (id === null ? undefined : apps.find((a) => a.id === id && usable(a)));
-  return pick(device) ?? pick(settings) ?? apps.find((a) => a.id === STARTING_BUNDLE) ?? defaultOf(STARTING_BUNDLE)!;
+  // nothing chosen, before 11-30, was Everything: a person who pinned then has a record of it, which keeps their pins
+  // (until they have a record of the starting layout's own)
+  const theirsBefore = !apps.some((a) => a.id === STARTING_BUNDLE && a.noteId !== null) ? apps.find((a) => a.id === "everything" && a.noteId !== null) : undefined;
+  return pick(device) ?? pick(settings) ?? theirsBefore ?? apps.find((a) => a.id === STARTING_BUNDLE) ?? defaultOf(STARTING_BUNDLE)!;
 }
 /** The bundles Settings lists to choose between: every one but the old ids, which only the person already on one (it is
  *  open, or they have a record of it) sees. A chooser shows only when this holds two or more. */

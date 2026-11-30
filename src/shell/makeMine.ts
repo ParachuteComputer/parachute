@@ -6,12 +6,12 @@
 //   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
 import { BUNDLED, officialId, officialNow, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
-import { refreshApplets } from "../applet/useApplets";
+import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { stripExt } from "../applet/contract";
 import { clientFor } from "../vault/client";
 import { isMine } from "../vault/whose";
 import { homeFace, isAppPlace, type BarEntry } from "./bundles";
-import { find, newPersonView, openBundleNow, placeFor, swapOnBar, type Place } from "./homeSettings";
+import { find, NEW_PERSON_WRITES, newPersonView, openBundleNow, placeFor, swapOnBar, type Place } from "./homeSettings";
 import { homeVault } from "./frameSource";
 import { chooseStart, forgetStart } from "./start";
 
@@ -28,23 +28,36 @@ export function standsFor(e: BarEntry, name: OfficialName, homeIsVault: boolean)
  *  to change) keeps what it has; the copy is still in Applets. */
 export async function makeMine(name: OfficialName): Promise<{ vault: string; noteId: string; onBar: boolean }> {
   if (!MINE_NAMES.includes(name)) throw new Error("That one can't be made your own.");
-  if (newPersonView()) throw new Error("This is what a new person sees, and nothing is changed from here: turn it off in Settings first.");
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
   if (!home || !isMine(home)) throw new Error("Make it mine copies into your home vault, and this device has none of yours yet.");
   const c = clientFor(home);
-  const o = await officialNow(name);
-  // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
-  const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
-  const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
-  const made = await c.createNote(note as Parameters<typeof c.createNote>[0]);
-  await refreshApplets(home).catch(() => false);
-  const copy = placeFor(home, stripExt(note.path));
+  // a copy already there that is still Parachute's code (a tap before, whose bar change didn't land): that one, not another
+  if (appletsNow(home.key)?.state !== "ok") await refreshApplets(home).catch(() => false);
+  const read = appletsNow(home.key);
+  const had = read?.state === "ok" ? read.found.entries.find((e) => e.copiedFrom?.applet === name && e.shipped) : undefined;
+  let made: { id: string; path: string };
+  if (had) made = { id: had.noteId, path: had.path };
+  else {
+    const o = await officialNow(name);
+    // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
+    const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
+    const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
+    made = { id: (await c.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
+    await refreshApplets(home).catch(() => false);
+  }
+  const copy = placeFor(home, stripExt(made.path));
   const bundle = openBundleNow();
   const homeIsVault = homeFace(bundle).vault;
   let onBar = false, wasHome = false;
   if (!bundle.live) {
-    onBar = await swapOnBar((e) => { const hit = standsFor(e, name, homeIsVault); if (hit && isAppPlace(e) && "screen" in e) wasHome = true; return hit; }, copy,
-      (was) => (wasHome || (was && was.applet === officialId(name)) ? copy : undefined));
+    try {
+      onBar = await swapOnBar((e) => { const hit = standsFor(e, name, homeIsVault); if (hit && isAppPlace(e) && "screen" in e) wasHome = true; return hit; }, copy,
+        (was) => (wasHome || (was && was.applet === officialId(name)) ? copy : undefined));
+    } catch (e) {
+      // the copy is made; only the bar wasn't changed (a tap again uses this copy)
+      throw new Error(`Your copy is in Applets, but your bar couldn't be changed: ${e instanceof Error ? e.message.replace(/\.$/, "") : "it wasn't saved"}. Try again to put it there.`);
+    }
   }
   if (wasHome) chooseStart(home.key, made.id);
   return { vault: home.key, noteId: made.id, onBar };
@@ -52,7 +65,7 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
 
 /** Go back: Parachute's own where the copy is on the bar (the home again, when the copy was the home). The copy stays. */
 export async function goBack(name: OfficialName, copy: { vault: string; noteId: string }): Promise<void> {
-  if (newPersonView()) throw new Error("This is what a new person sees, and nothing is changed from here: turn it off in Settings first.");
+  if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
   if (!home) throw new Error("There's no home vault yet.");
   const bundle = openBundleNow();
@@ -61,10 +74,11 @@ export async function goBack(name: OfficialName, copy: { vault: string; noteId: 
   const names = (p: Place | null) => { const f = p ? find(p) : null; return !!f && f.vault === copy.vault && f.noteId === copy.noteId; };
   let wasHome = false;
   const original: BarEntry = homeIsVault ? { screen: "home" } : placeFor(home, officialId(name));
+  // (a copy that was unpinned: Parachute's goes back on the bar all the same, first where it was the home)
   await swapOnBar((e) => !isAppPlace(e) && names(e), original, (was) => {
     if (!names(was)) return undefined;
     wasHome = true;
     return homeIsVault ? null : placeFor(home, officialId(name));
-  });
+  }, homeIsVault ? "first" : "last");
   if (wasHome) forgetStart();
 }

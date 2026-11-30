@@ -189,9 +189,14 @@ const bump = (p: Partial<State> = {}) => { state = { ...state, ...p, rev: state.
 export function settingsNow(): Settings {
   const k = keptNow();
   const home = homeVault();
-  if (k && home && k.vault === home.key) return k.settings;
-  return { ...EMPTY };
+  if (k && home && k.vault === home.key && (k.noteId || !simpleHere())) return k.settings;
+  // a person new to Cloud between 11-18 and 11-30 started on `simple` on this device before their settings note could
+  // be written (the sign-in reads the home only): read for them as the note would have said, until 2027-01-31
+  // (bundles.ts OLD_UNTIL), and never set any more
+  return simpleHere() && home ? { ...EMPTY, bundle: "simple" } : { ...EMPTY };
 }
+const SIMPLE_HERE_KEY = "parachute.app.simple-here.v1";
+const simpleHere = () => { try { return localStorage.getItem(SIMPLE_HERE_KEY) === "1"; } catch { return false; } };
 
 // "See what a new person sees" (Settings): this device shows Parachute's own starting layout with the person's data,
 // and writes nothing while it does (a pin, a move, a level: each says to turn it off first). Kept on this device only.
@@ -200,7 +205,7 @@ const NEW_PERSON_KEY = "parachute.app.new-person.v1";
 export const newPersonView = (): boolean => { try { return localStorage.getItem(NEW_PERSON_KEY) === "1"; } catch { return false; } };
 /** Show (or stop showing) what a new person sees, on this device. Writes nothing to any vault. */
 export function setNewPersonView(on: boolean) { try { if (on) localStorage.setItem(NEW_PERSON_KEY, "1"); else localStorage.removeItem(NEW_PERSON_KEY); } catch { /* this session */ } bump({}); }
-const NEW_PERSON_WRITES = "This is what a new person sees, and nothing is changed from here: turn it off in Settings first.";
+export const NEW_PERSON_WRITES = "This is what a new person sees, and nothing is changed from here: turn it off in Settings first.";
 
 /** Whether the settings note was read from the home vault this session (not only the copy kept from before). Stays
  *  true while a later read runs, so a quick Back to the home doesn't find it "not read"; a read that fails clears it.
@@ -278,6 +283,8 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [], ...(Array.isArray(was.notNew) ? { notNew: was.notNew } : {}) }, !n);
   // the choice of bundle is written under its new name and, until 2026-12-20, its older one, which the builds before
   // 11-20 read (a new device of the person's may run one)
+  // (the settings note made for a person this device started on `simple` before 11-30 says so, as it would have then)
+  if (!n && !next.bundle && simpleHere()) next.bundle = "simple";
   const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}),
     ...(next.notNew ? { notNew: next.notNew } : {}) };
   if (n) {
@@ -352,7 +359,7 @@ export async function answerNew(vault: string, noteId: string): Promise<void> {
   });
 }
 /** Which bundle the person's devices open (Settings, a tap). */
-export const setBundle = (bundle: BundleChoice) => changeSettings((r) => ({ ...r, bundle }));
+export const setBundle = async (bundle: BundleChoice) => { await changeSettings((r) => ({ ...r, bundle })); try { localStorage.removeItem(SIMPLE_HERE_KEY); } catch { /* nothing kept */ } };
 export const setStart = (p: Place | null) => changeChoices((r) => ({ ...r, start: p }));
 export const samePlace = same;
 
@@ -385,13 +392,16 @@ export async function pinApplet(vault: string, noteId: string, on: boolean): Pro
 /** Make it mine, and Go back (applet/mine.ts, shell/makeMine.ts): put `to` where the open bundle's bar has the first
  *  entry `match` names, and the home applet with it when the home is that one (`start`: what the home becomes then).
  *  Nothing on the bar matches: nothing on it changes. Says whether it did. */
-export async function swapOnBar(match: (e: BarEntry) => boolean, to: BarEntry, start: (was: Place | null) => Place | null | undefined): Promise<boolean> {
+export async function swapOnBar(match: (e: BarEntry) => boolean, to: BarEntry, start: (was: Place | null) => Place | null | undefined, add?: "first" | "last"): Promise<boolean> {
   let swapped = false;
   await changeChoices((r) => {
     const i = r.bar.findIndex((x) => { const e = barEntryOf(x); return !!e && match(e); });
     swapped = i >= 0;
     const now = start(placeOf(r.start));
-    return { bar: swapped ? r.bar.map((x, j) => (j === i ? to : x)) : r.bar, start: now === undefined ? r.start : now };
+    // nothing matched: `add` puts it on the bar anyway (Go back for a copy that was unpinned), unless it is there
+    const there = r.bar.some((x) => JSON.stringify(barEntryOf(x)) === JSON.stringify(to));
+    const bar = swapped ? r.bar.map((x, j) => (j === i ? to : x)) : add && !there ? (add === "first" ? [to, ...r.bar] : [...r.bar, to]) : r.bar;
+    return { bar, start: now === undefined ? r.start : now };
   });
   return swapped;
 }
