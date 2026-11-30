@@ -9,7 +9,7 @@ import { api, cli, hubState, mintToken } from "./hub";
 import { ui } from "./helpers";
 
 const FRESH = "practice";
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
 const dropVault = () => { try { cli(hubState(), ["vault", "remove", FRESH, "--yes"]); } catch { /* gone already */ } };
 

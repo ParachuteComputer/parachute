@@ -16,9 +16,9 @@ test.skip(!RELAY || !KEYS, "needs our Buzz relay (BUZZ_RELAY, BUZZ_KEYS): e2e/se
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 /** The applet's own frame, to call its kit as a hostile applet would. */
-const kitFrame = async (page: Page) => (await page.locator("iframe.applet-frame").elementHandle())!.contentFrame();
+const kitFrame = async (page: Page) => (await page.locator("iframe.applet-frame:visible").elementHandle())!.contentFrame();
 
 test("an area's applet: Garden's room beside Garden's notes, its grant one room and one folder, everything else refused", async ({ page }) => {
   test.setTimeout(180_000);

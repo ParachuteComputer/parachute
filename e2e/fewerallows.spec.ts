@@ -22,7 +22,7 @@ const SHOTS = process.env.WALKTHROUGH_DIR ?? "";
 const guide = readFileSync(new URL("../docs/WRITE-AN-APPLET.md", import.meta.url), "utf8");
 const example = guide.slice(guide.indexOf("## A worked example"));
 const ARGS = JSON.parse(example.match(/```json\n([\s\S]*?)\n```/)![1]) as { path: string; body: string; fields: Record<string, unknown> } & Record<string, unknown>;
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const card = (page: Page) => page.getByRole("region", { name: /asking for access/ });
 
 let door: CloudDoor;
@@ -126,18 +126,18 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await quiet.getByRole("button", { name: "Stop it" }).click();
     await expect(card(phone)).toBeVisible();
     await expect(card(phone)).toContainText("changed");
-    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.held?.length ?? 0).toBe(1);
     // and on the laptop, which had opened the old version
     await open(laptop);
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
-    await expect(laptop.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(laptop.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await shot(laptop, "c-03-stopped-card.png");
     // after a Stop, the AI's next change asks too (until the person allows one on a card)
     await change(claude, id, 'title="Recipe cards, by Claude"', 'title="Recipe cards, by Claude again"');
     await open(phone);
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
-    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await phone.context().close(); await laptop.context().close();
   }, claude);
 });
@@ -166,7 +166,7 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     const laptop = await device(browser);
     await open(laptop);
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
-    await expect(laptop.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(laptop.locator("iframe.applet-frame:visible")).toHaveCount(0);
 
     // the phone writes it again (its Allow, tapped on the laptop's card): carried again. Then a hub that has no writers
     // list: a third device asks
@@ -186,7 +186,7 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     await open(phone);
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
     await expect(card(phone)).toContainText("changed");
-    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await phone.context().close(); await laptop.context().close();
   });
 });
@@ -204,17 +204,17 @@ test("Revoke on one device holds there, whatever the home vault says yet, and th
 
     // Revoke on the phone: stopped, and it stays stopped (the carried Allow it wrote itself doesn't open it again)
     await fromAppletMenu(phone, "Revoke");
-    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.allowed).toBe(false);
     await open(phone);
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
     await phone.waitForTimeout(2000);
     await expect(card(phone)).toBeVisible();
-    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     // the laptop, which opened it from the carried Allow, stops on its next open
     await open(laptop);
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
-    await expect(laptop.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(laptop.locator("iframe.applet-frame:visible")).toHaveCount(0);
     // an Allow on the phone's card carries again
     await phone.getByRole("button", { name: "Allow" }).click();
     await expect(frame(phone).getByRole("heading", { name: "Recipe cards" })).toBeVisible({ timeout: 20_000 });

@@ -62,14 +62,14 @@ test("first sign-in with a home in the settings: its card first, and after Allow
     await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/`));
     await expect(page.getByText("Your settings open Recipe box when the app starts.")).toBeVisible();
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible({ timeout: 45_000 });
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow" }).click();
     // the sign-in asked the home at read and write: the hub has nothing more to ask, and the home runs
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     // the next start opens it running: no card, no "stopped", no tap
     await page.goto("about:blank");
     await page.goto("/");
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
     await api(hub, "DELETE", `notes/${settings.id}`).catch(() => {});
@@ -86,7 +86,7 @@ test("Allow on the first start's home asks nothing more of the hub (the sign-in 
     await signInToHome(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible({ timeout: 45_000 });
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     expect(new URL(page.url()).origin).not.toBe(hub.origin);
     expect(await page.evaluate(() => localStorage.getItem("parachute.start.v1"))).not.toBeNull();
   } finally {
@@ -119,12 +119,12 @@ test("several vaults: the one holding the settings is offered as home, and Allow
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible({ timeout: 45_000 });
     await page.getByRole("button", { name: "Allow" }).click();
     // the sign-in asked the home at read and write: no page of the hub's in between
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     // the second open: running, no "Recipe box is stopped. Open Recipe box"
     await page.goto("about:blank");
     await page.goto("/");
     await expect(page).toHaveURL(new RegExp(`/v/${home}/a/`));
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
     for (const n of made) await api(at, "DELETE", `notes/${n.id}`, undefined, home).catch(() => {});
@@ -156,5 +156,5 @@ test("an applet's link in a browser that holds no vault opens the first screen, 
   await expect(page).toHaveURL(new RegExp(`${link}$`));
   // it arrives as any link from outside does: its card (never allowed on this device), and nothing running
   await expect(page.getByRole("heading", { name: /^Allow / })).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });

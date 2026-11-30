@@ -19,7 +19,7 @@ test("saved state: a journal draft and the entry it had open survive closing the
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
     await app.getByLabel("Write in your journal").fill(`Half a thought about the orchard ${stamp}`);
     // the kit sends a change within 250 ms; a page torn down sooner than that loses that last moment
@@ -27,7 +27,7 @@ test("saved state: a journal draft and the entry it had open survive closing the
     // open an entry from the vault: it is shown under the box
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: /Notes|Search results/ }).getByRole("link", { name: new RegExp(`Frost on the beds ${stamp}`) }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("region", { name: "The entry you opened" })).toContainText(`Frost on the beds ${stamp}`);
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("region", { name: "The entry you opened" })).toContainText(`Frost on the beds ${stamp}`);
     await page.waitForTimeout(600);
 
     // the app closes (this page goes) and opens again
@@ -36,7 +36,7 @@ test("saved state: a journal draft and the entry it had open survive closing the
     await again.goto(`/v/${VAULT}/a/${note.id}`);
     // a start by address waits for a tap (start.ts); nothing typed since
     await again.getByRole("button", { name: "Open Journal" }).click();
-    const app2 = again.frameLocator("iframe.applet-frame");
+    const app2 = again.frameLocator("iframe.applet-frame:visible");
     await expect(app2.getByLabel("Write in your journal")).toHaveValue(`Half a thought about the orchard ${stamp}`);
     await expect(app2.getByRole("region", { name: "The entry you opened" })).toContainText(`Frost on the beds ${stamp}`);
 
@@ -47,7 +47,7 @@ test("saved state: a journal draft and the entry it had open survive closing the
     await again.waitForTimeout(600);
     await again.reload();
     await again.getByRole("button", { name: "Open Journal" }).click();
-    const app3 = again.frameLocator("iframe.applet-frame");
+    const app3 = again.frameLocator("iframe.applet-frame:visible");
     await expect(app3.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(app3.getByText(`Half a thought about the orchard ${stamp}`)).toBeVisible();
     await expect(app3.getByLabel("Write in your journal")).toHaveValue("");
@@ -68,7 +68,7 @@ test("Revoke clears what the applet saved: a draft isn't on the device for whate
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await app.getByLabel("Write in your journal").fill(draft);
     await expect.poll(onDevice).toBe(true);
 
@@ -77,11 +77,11 @@ test("Revoke clears what the applet saved: a draft isn't on the device for whate
     await expect.poll(onDevice).toBe(false);
     // allowed again: the box is empty
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" })).toBeVisible();
-    await expect(page.frameLocator("iframe.applet-frame").getByLabel("Write in your journal")).toHaveValue("");
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByLabel("Write in your journal")).toHaveValue("");
 
     // and Revoke in Settings does the same
-    await page.frameLocator("iframe.applet-frame").getByLabel("Write in your journal").fill(draft);
+    await page.frameLocator("iframe.applet-frame:visible").getByLabel("Write in your journal").fill(draft);
     await expect.poll(onDevice).toBe(true);
     await page.goto("/settings");
     await page.getByRole("list", { name: "Allowed applets" }).getByRole("listitem").filter({ hasText: "Journal" }).getByRole("button", { name: "Revoke" }).click();

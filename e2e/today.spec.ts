@@ -17,7 +17,7 @@ test.skip(!RELAY || !KEYS, "needs our Buzz relay (BUZZ_RELAY, BUZZ_KEYS): e2e/se
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 type Row = { id: string; path: string };
 const rows = async (q: string) => { const r = await api(hubState(), "GET", q); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 

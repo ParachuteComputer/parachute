@@ -5,7 +5,7 @@ import { expect, test, type Page } from "./test";
 import { signIn, ui } from "./helpers";
 import { api, hubState, VAULT } from "./hub";
 
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 async function selfTestDone(page: Page) {
   await page.goto("/settings");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });

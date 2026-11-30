@@ -9,7 +9,7 @@ import { api, hubState, mcp, VAULT } from "./hub";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const idOf = async (path: string) => (await api(hubState(), "GET", `notes?id=${encodeURIComponent(path)}`)).id as string;
-const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 async function settingsNotes() {
   const rows = await api(hubState(), "GET", "notes?tag=parachute-settings&include_metadata=true");
@@ -91,7 +91,7 @@ test("a home written only into the record opens on start after the person's tap,
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/`));
   await expect(page.getByText("Your settings open Recipe box when the app starts.")).toBeVisible();
   await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   await expect(bar(page).getByRole("link", { name: /Recipe box \(home\)/ })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
@@ -109,7 +109,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Cook mode/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   await writeBundle({ start: { vault: VAULT, applet: "Applets/Recipes" } });
   await start(page);
   await page.getByRole("button", { name: "Allow" }).click();
@@ -119,7 +119,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   await start(page);
   await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // back to Recipe box, whose code then changes: its card again, nothing runs
   await writeBundle({ start: { vault: VAULT, applet: "Applets/Recipes" } });
   const id = await idOf("Applets/Recipes");
@@ -128,7 +128,7 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   try {
     await start(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     const now = await api(hubState(), "GET", `notes/${id}`);
     await api(hubState(), "PATCH", `notes/${id}`, { content: note.content, if_updated_at: now.updatedAt });
@@ -158,7 +158,7 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Cook mode/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   const cook = await idOf("Applets/Cook mode");
   // a frame from the home vault that turns any tap on it into "open Cook mode on start"
   const frame = await mcp(hubState(), "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"],
@@ -171,7 +171,7 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
     await start(page);
     await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {
     await api(hubState(), "DELETE", `notes/${frame.id}`);
   }

@@ -8,7 +8,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 
 const PAPER = "rgb(251, 248, 241)"; // the built-in --bg, #fbf8f1
 const SURFACE = "rgb(255, 255, 255)"; // --surface, #ffffff
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const style = (page: Page, sel: string, prop: string) => frame(page).locator(sel).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
 const manifest = (id: string, name: string) => ({ applet: { contract: 2, id, name, access: [{ vault: "here", allow: [{ path: "Notes/", verbs: ["read"] }] }] } });

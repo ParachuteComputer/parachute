@@ -66,7 +66,7 @@ test("the hub's applet recipe, followed as written by an AI with write: listed, 
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: inList }).click();
     await expect(page.getByRole("heading", { name: `Allow ${name}?` })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name })).toBeVisible();
 

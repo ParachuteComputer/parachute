@@ -12,12 +12,12 @@ test.use({ storageState: "e2e/.signed-in.json" });
 
 test("Parachute's own Journal and Connect open in WebKit", async ({ page }) => {
   await page.goto(`/v/${VAULT}/a/parachute:journal`);
-  const journal = page.frameLocator("iframe.applet-frame");
+  const journal = page.frameLocator("iframe.applet-frame:visible");
   await expect(journal.getByRole("heading", { name: "Journal" })).toBeVisible({ timeout: 30_000 });
   await expect(journal.getByLabel("Write in your journal")).toBeVisible();
   await page.goto("/connect");
-  await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Connect an AI" })).toBeVisible();
-  await expect(page.frameLocator("iframe.applet-frame").getByText(`${hubState().origin}/account/mcp`)).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Connect an AI" })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByText(`${hubState().origin}/account/mcp`)).toBeVisible();
 });
 
 for (const [which, change] of [
@@ -28,14 +28,14 @@ for (const [which, change] of [
   try {
     await page.goto(`/v/${VAULT}/a/${made.id}`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(app.getByLabel("Write in your journal")).toBeVisible();
   } finally { await made.remove(); }
   await page.goto("/");
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.frameLocator("iframe.applet-frame").getByRole("heading").first()).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading").first()).toBeVisible();
 });
 
 test("a Parachute that doesn't answer: the list and Journal say so in plain words, with what to do", async ({ page }) => {
@@ -59,7 +59,7 @@ test("a Parachute that doesn't answer: the list and Journal say so in plain word
   // answering again: Try again opens it
   await page.unroute(hub);
   await said.getByRole("button", { name: "Try again" }).click();
-  await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible();
 });
 
 // last: it ends this browser's sign-in, as a hub that refused it would

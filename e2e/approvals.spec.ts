@@ -22,7 +22,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 
 const secret = (n: string) => readFileSync(join(KEYS, `${n}.hex`), "utf8").trim();
 const bytes = (h: string) => Uint8Array.from(Buffer.from(h, "hex"));
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
 test("the rooms applet approves Uni's powerful card behind the unlock, gives a secret on the shell's sheet, and refuses a card from another key", async ({ page }) => {

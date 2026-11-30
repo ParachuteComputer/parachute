@@ -340,10 +340,10 @@ test("speed: Aaron-shaped app over a slow line", async ({ browser, page, context
 /** From Home, a journal entry of today tapped: until its words are on screen (the viewer it opens in). */
 async function openRecord(page: Page, allow = false): Promise<number> {
   let row: import("@playwright/test").Locator | null = null;
-  const frames = await page.locator("iframe.applet-frame").all();
+  const frames = await page.locator("iframe.applet-frame:visible").all();
   for (let i = 0; i < frames.length; i++) {
     if (!(await frames[i].isVisible())) continue;
-    const r = page.frameLocator("iframe.applet-frame").nth(i).getByRole("region", { name: "Today", exact: true }).getByRole("button").filter({ hasText: MARK.journal }).first();
+    const r = page.frameLocator("iframe.applet-frame:visible").nth(i).getByRole("region", { name: "Today", exact: true }).getByRole("button").filter({ hasText: MARK.journal }).first();
     if (await r.isVisible().catch(() => false)) { row = r; break; }
   }
   if (!row) throw new Error("no journal row on Home");

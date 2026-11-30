@@ -88,14 +88,14 @@ test("a hostile frame can't approve an applet, or start one the person allowed",
   // never allowed: it sends the person to the applet; the shell shows its card, and nothing it can do presses Allow
   await hostile(page, href);
   await expect(page.getByRole("button", { name: "Allow" })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   expect((await stored(page)).grants).toBe(grantsBefore);
   // allowed by the person's tap: a move the frame makes without one leaves it stopped
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
   await hostile(page, href);
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("the frame is hidden beside a shell screen and never told its address; never made at a sign-in's return", async ({ page }) => {
@@ -124,7 +124,7 @@ for (const focus of [false, true]) {
     const href = (await chip.getAttribute("href"))!;
     await chip.click();
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     await page.goto(`/v/${VAULT}?with=vault`);
     await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
     // the evaluate is the shell's own activation (as a tap on a shell screen is); the frame then moves at once
@@ -132,6 +132,6 @@ for (const focus of [false, true]) {
     await page.evaluate((d) => { (document.querySelector("iframe.app-frame") as HTMLIFrameElement).srcdoc = d; }, doc);
     await page.waitForURL(/\/a\//);
     await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   });
 }

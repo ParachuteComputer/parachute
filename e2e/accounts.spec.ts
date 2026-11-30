@@ -23,7 +23,7 @@ test("Claude accounts: each account's use, and which one new workers use, from t
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Claude accounts/ }).click();
     await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Read notes outside its own folder, in System/");
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByText("New workers use whichever account has room.")).toBeVisible();
     await expect(app.getByRole("group", { name: "Week 96%" })).toContainText("paused: keeping 5% for rooms");
     await expect(app.getByRole("group", { name: "Fable week 16%" })).toBeVisible();

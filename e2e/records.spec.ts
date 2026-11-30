@@ -56,7 +56,7 @@ test("a tag that becomes a type (the door lists it under types, not tags) still 
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  const applet = page.frameLocator("iframe.applet-frame");
+  const applet = page.frameLocator("iframe.applet-frame:visible");
   await applet.getByRole("button", { name: "Add a recipe" }).click();
   await expect(applet.locator("#said")).toContainText("added Recipes/Added");
   const path = (await applet.locator("#said").textContent())!.replace("added ", "");

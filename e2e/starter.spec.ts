@@ -18,7 +18,7 @@ test("the starter applet runs as shipped: lists, adds, opens, edits and saves a 
     await page.goto(`/v/${VAULT}/a/${applet.id}`);
     await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Notes/");
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     await expect(f.getByRole("heading", { name: "Starter" })).toBeVisible();
     await f.getByRole("textbox", { name: "New note" }).fill("Seed packets to sort");
     await f.getByRole("button", { name: "Add" }).click();
@@ -113,7 +113,7 @@ test("the starter draws a picture attached to its note, and attaches it to a sec
 
     await page.goto(`/v/${VAULT}/a/${applet.id}`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     await f.getByRole("button", { name: /^Seedlings \d/ }).click();
     const pic = f.getByRole("img", { name: "seedlings on the sill" });
     await expect(pic).toBeVisible({ timeout: 30_000 });
@@ -130,7 +130,7 @@ test("the starter draws a picture attached to its note, and attaches it to a sec
     await expect(f.locator("img")).toHaveCount(0);
     await shot(page, "02-not-attached");
     // attached there too, from the note it is attached to: the same stored file, no new bytes
-    const frame = await page.locator("iframe.applet-frame").elementHandle().then((e) => e!.contentFrame());
+    const frame = await page.locator("iframe.applet-frame:visible").elementHandle().then((e) => e!.contentFrame());
     const got = await frame!.evaluate(([to, from, src]) => (window as unknown as { parachute: { vault: { attachFrom(a: string, b: string, c: string): Promise<{ path: string }> } } }).parachute.vault.attachFrom(to, from, src),
       [again.id, owl.id, `/api/storage/${stored}`] as const);
     expect(got.path).toBe(stored);

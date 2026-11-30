@@ -111,7 +111,7 @@ test("approving code at the passcode level refuses the unlock alone", async ({ b
     expect((await tagged("parachute-approval")).filter((n) => n.path.endsWith(`/${made.id}`))).toEqual([]);
     await page.getByRole("textbox", { name: "Your passcode" }).fill("garden-gate");
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible();
     expect((await tagged("parachute-approval")).filter((n) => n.path.endsWith(`/${made.id}`))).toHaveLength(1);
   } finally {
     await page.context().close();
@@ -128,7 +128,7 @@ test("the passcode typed for one card isn't left filled in for the next", async 
   const base = String((await api(hubState(), "GET", `notes/${made.id}`)).content);
   const page = await device(browser, newKey());
   const card = page.getByRole("region", { name: /asking for access/ });
-  const journal = page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" });
+  const journal = page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" });
   try {
     await page.goto("/settings");
     await security(page).getByRole("textbox", { name: "New passcode" }).fill("garden-gate");

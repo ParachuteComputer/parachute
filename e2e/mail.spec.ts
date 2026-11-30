@@ -40,7 +40,7 @@ test("mail: alice reads what bob sent, replies after reviewing exactly what will
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText(`With your everyday key: send requests to 127.0.0.1:19952 on this device signed as you`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const inbox = app.getByRole("region", { name: "Inbox" });
     const row = inbox.getByRole("button", { name: new RegExp(`Tomato seedlings ${stamp}`) });
     await expect(row).toBeVisible({ timeout: 30_000 });
@@ -124,7 +124,7 @@ test("mail: Uni's held sends wait for alice; she approves one (bob gets it) and 
     // the access card says approving goes out with the person's key, as high risk
     await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("High risk. With your key: sign its send.approve requests to 127.0.0.1:19952 on this device with your approval key");
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     const places = app.getByRole("navigation", { name: "Places" });
     await expect(places.getByRole("button", { name: /^Waiting · \d+$/ })).toBeVisible({ timeout: 30_000 });
 

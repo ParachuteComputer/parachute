@@ -46,7 +46,7 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await expect(asks).toContainText("Words/");
     await expect(asks).toContainText("Texts/");
     await page.getByRole("button", { name: "Allow" }).click();
-    const f = page.frameLocator("iframe.applet-frame");
+    const f = page.frameLocator("iframe.applet-frame:visible");
     await expect(f.getByRole("heading", { name: "Languages" })).toBeVisible();
     await expect(f.getByText(/No words yet/)).toBeVisible();
 
@@ -110,7 +110,7 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await f.getByRole("button", { name: /^Words · / }).click();
     // forty words scroll down in one column, as any phone list does: no page line, nothing sideways, a finger reaches the end
     await expect(f.getByRole("searchbox", { name: "Search words" })).toBeVisible();
-    const inner = (await (await page.locator("iframe.applet-frame").elementHandle())!.contentFrame())!;
+    const inner = (await (await page.locator("iframe.applet-frame:visible").elementHandle())!.contentFrame())!;
     const geo = () => inner.evaluate(() => ({ y: scrollY, h: document.documentElement.scrollHeight, vh: innerHeight, wide: document.documentElement.scrollWidth - innerWidth }));
     expect((await geo()).h).toBeGreaterThan((await geo()).vh * 1.5);
     expect((await geo()).wide).toBeLessThanOrEqual(0);

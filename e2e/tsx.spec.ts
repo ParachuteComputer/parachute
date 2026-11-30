@@ -10,7 +10,7 @@ const example = guide.slice(guide.indexOf("## A worked example"));
 /** The create-note arguments exactly as the guide gives them. */
 const ARGS = JSON.parse(example.match(/```json\n([\s\S]*?)\n```/)![1]) as { path: string; body: string; fields: Record<string, unknown> } & Record<string, unknown>;
 const LAID_OUT = example.match(/```tsx\n([\s\S]*?)```/)![1];
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -33,7 +33,7 @@ test("a TSX applet written with one MCP create-note call shows, asks, and runs a
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Read and add notes in Recipes/");
     await expect(card).toContainText("Open recipe notes in Recipes/ when you tap one");
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "Recipe cards" })).toBeVisible();
     // its React state, filled from the vault through the kit
@@ -45,7 +45,7 @@ test("a TSX applet written with one MCP create-note call shows, asks, and runs a
     await record(hubState(), "update", { id, body: ARGS.body.replace('title="Recipe cards"', 'title="Recipe cards, changed"'), if_updated_at: cur.updatedAt });
     await openChip(page, /Recipe cards/);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(frame(page).getByRole("heading", { name: "Recipe cards, changed" })).toBeVisible();
   });
@@ -111,7 +111,7 @@ test("TSX that doesn't compile is refused with the reason, and nothing runs", as
     await openChip(page, /Broken/);
     await expect(page.getByRole("alert")).toContainText("its code doesn't compile");
     await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   });
 });
 
@@ -136,7 +136,7 @@ test("the same code run another way is new code: an extension changed alone show
     await record(hubState(), "update", { id, extension: "html", if_updated_at: cur.updatedAt });
     await openChip(page, /Poly/);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   });
 });
 

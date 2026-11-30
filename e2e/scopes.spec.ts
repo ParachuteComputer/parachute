@@ -87,7 +87,7 @@ test("a fresh sign-in asks for the list of vaults and the home at write; Journal
     expect(asks).toEqual([`vault:${OTHER}:read vault:${OTHER}:write`]);
     expect(consents[0]).toContain(`vault:${OTHER}:write`);
     expect(consents[0]).not.toContain(VAULT);
-    const frame = page.frameLocator("iframe.applet-frame");
+    const frame = page.frameLocator("iframe.applet-frame:visible");
     await expect(frame.getByRole("heading", { name: "Journal" })).toBeVisible();
     // exactly its vault: the home is as it was
     expect(await held(page)).toEqual({ [VAULT]: HOME, [OTHER]: `vault:${OTHER}:read vault:${OTHER}:write` });

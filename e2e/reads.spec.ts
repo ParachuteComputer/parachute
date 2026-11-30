@@ -27,7 +27,7 @@ test("an applet opened again draws what it read before at once, then the hub's n
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByText(`Entry 5 ${stamp}: the words of the day.`)).toBeVisible();
     await expect(app.getByText(`Entry 0 ${stamp}: the words of the day.`)).toBeVisible();
     expect(perEntry, "each entry read on its own").toEqual([]);
@@ -62,7 +62,7 @@ test("a record opened again in Vault draws what it read before at once, then the
     // the record opened in Vault once (Parachute's own: no card, it runs at once)
     await page.goto(`/v/${VAULT}/n/${note.id}`);
     await expect(page).toHaveURL(new RegExp(`/a/[^/?]+\\?vault=${VAULT}&record=${note.id}`));
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByText(`First words ${stamp}.`)).toBeVisible();
     const at = page.url();
     // an agent changes it; the hub is slow

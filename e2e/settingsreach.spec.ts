@@ -32,7 +32,7 @@ test("Settings is a few groups; each vault is one line of what Parachute holds a
   const [rec] = (await api({ origin: hubState().origin, token: mintToken("vault:letters:read") }, "GET", `notes?path_prefix=${encodeURIComponent(`Applets/${post.applet}`)}`, undefined, "letters")) as { id: string }[];
   await page.goto(`/v/letters/a/${rec.id}`);
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: post.applet })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: post.applet })).toBeVisible();
   await page.goto("/settings");
   await expect(line(page, "letters")).toHaveText(`reads and changes notes · for ${post.applet}`);
   await expect(await vaultRow(page, "letters")).toContainText(`${post.applet} reaches it, as you allowed on its card.`);

@@ -71,27 +71,27 @@ test("first run: four applets, four short cards; changed code says whether it as
     await expect(card(page).getByText("Keep private notes there (read-state:…), sealed to your key: other apps of yours may share them")).toBeVisible();
     await card(page).getByRole("button", { name: "Hide details" }).click();
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
 
     await open(page, /Mail/);
     await expect(face(page).locator("strong", { hasText: "High risk, with your key:" })).toBeVisible();
     await expect(face(page)).toContainText("signs its send.approve requests to");
     await measure(page, "mail");
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
 
     await open(page, /Journal/);
     await expect(face(page).getByText("Read, add and change notes in Journal/")).toBeVisible();
     await expect(card(page).getByText("Also: opens journal notes you tap, the microphone when you press record")).toBeVisible();
     await measure(page, "journal");
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
 
     await open(page, /Claude accounts/);
     await expect(face(page).getByText("Read notes outside its own folder, in System/")).toBeVisible();
     await measure(page, "accounts");
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
 
     // Journal's code changes, its asks don't: the card says so, and nothing is marked new
     const st = hubState();
@@ -101,10 +101,10 @@ test("first run: four applets, four short cards; changed code says whether it as
     await expect(card(page).getByRole("heading")).toHaveText("Journal changed");
     await expect(card(page).getByRole("status")).toHaveText("This applet's code changed since you allowed it. On this device an applet could send what it reads to the internet, so only code you've approved runs. It asks for no new permissions.");
     await expect(card(page).locator(".grant-new")).toHaveCount(0);
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await measure(page, "journal-code-changed");
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
 
     // Claude accounts asks for more: the new line is marked, and nothing runs until Allow
     const accounts = await api(st, "GET", `notes?id=${made[3].id}`);
@@ -115,10 +115,10 @@ test("first run: four applets, four short cards; changed code says whether it as
     await expect(card(page).getByRole("status")).toHaveText("It now asks for something other than what you allowed. What is new is marked New.");
     await expect(face(page).locator(".grant-fresh .grant-row-line")).toHaveText("New Read and change notes in Workers/");
     await expect(face(page).locator(".grant-fresh")).toHaveCount(1);
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await measure(page, "accounts-asks-more");
     await (await allowOnFirstScreen(page)).click();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   } finally {
     if (SHOTS) writeFileSync(`${SHOTS}/stats.json`, JSON.stringify(stats, null, 1));
     for (const m of made.reverse()) await m.remove();

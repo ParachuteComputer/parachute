@@ -31,7 +31,7 @@ test("matrix: the token is given to the app, never the applet; alice and bob tal
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText(`Use a token you give it for ${new URL(HS!).host} on this device`);
     await page.getByRole("button", { name: "Allow" }).click();
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     // no token yet: the homeserver refuses, and the applet says where to give one (it can't take one itself)
     await expect(app.getByRole("alert")).toContainText("Give this applet one in Settings");
 

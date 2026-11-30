@@ -13,7 +13,7 @@ const SHOTS = process.env.VIEWER_SHOTS ?? "";
 test.use({ storageState: "e2e/.signed-in.json" });
 test.skip(!RUN, "opt-in: VIEWER_5000=1");
 test.setTimeout(240_000);
-const v = (page: Page) => page.frameLocator("iframe.applet-frame");
+const v = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const w = () => ({ ...hubState(), token: mintToken(`vault:${VAULT}:write`) });
 const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
 

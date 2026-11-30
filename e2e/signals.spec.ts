@@ -38,7 +38,7 @@ test("a note someone else adds to Ideas raises its count on the bar while Ideas 
     const card = page.getByRole("region", { name: /asking for access/ });
     await expect(card).toContainText("Show a count on the bar: new ideas from others (notes in Ideas/ that someone else added)");
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Ideas" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Ideas" })).toBeVisible();
     await bar(page).getByRole("link", { name: "Applets" }).click();
     await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
     await expect(badge(page)).toHaveCount(0);
@@ -58,7 +58,7 @@ test("a note someone else adds to Ideas raises its count on the bar while Ideas 
 
     // opening Ideas: its count goes, and stays gone after
     await bar(page).getByRole("link", { name: /Ideas/ }).click();
-    await expect(page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Ideas" })).toBeVisible();
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Ideas" })).toBeVisible();
     await expect(badge(page)).toHaveCount(0);
     await bar(page).getByRole("link", { name: "Applets" }).click();
     await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();

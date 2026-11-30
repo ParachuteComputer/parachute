@@ -77,7 +77,7 @@ async function openMail(page: Page) {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Mail/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
-  const app = page.frameLocator("iframe.applet-frame");
+  const app = page.frameLocator("iframe.applet-frame:visible");
   const inbox = app.getByRole("region", { name: "Inbox" });
   await expect(inbox.getByRole("button", { name: new RegExp(subjectOf("plain-only.eml").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })).toBeVisible({ timeout: 30_000 });
   const read = async (file: string) => {

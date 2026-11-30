@@ -10,7 +10,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 const NOTICE = readFileSync(new URL("./fixtures/techne/Notice board.tsx", import.meta.url), "utf8");
 const org = (method: string, path: string, body?: unknown) => api(techneState(), method, path, body, ORG_VAULT);
 const home = (method: string, path: string, body?: unknown) => api(hubState(), method, path, body, VAULT);
-const applet = (page: Page) => page.frameLocator("iframe.applet-frame");
+const applet = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hostOf = (origin: string) => new URL(origin).host;
 /** One note from a notes query by id (an array on one hub version, the note itself on another). */
 const one = (x: unknown) => (Array.isArray(x) ? x[0] : x) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -80,7 +80,7 @@ test("an applet brought in from Techne: a pointer in the home vault, its card sa
     await page.goto("/");
     await brought(page).click();
     await expect(page.getByText("techne changed «Notice board» since you brought it in")).toBeVisible();
-    await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(applet(page).getByRole("heading", { name: "Notice board, new" })).toBeVisible();
     await expect.poll(async () => one(await home("GET", `notes?id=${pointer.id}&include_metadata=true`)).metadata.pointer.code).not.toBe(pinned);

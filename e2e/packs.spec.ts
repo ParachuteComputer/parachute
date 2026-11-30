@@ -17,7 +17,7 @@ import { applyPack, checkPack, RECEIPTS, receiptRecord, refusalWords, type PackT
 const PACK = checkPack(JSON.parse(readFileSync(new URL("../src/kit/packs/core-types.json", import.meta.url), "utf8")));
 const TYPES = Object.keys(PACK.types);
 const FOLDERS = ["Templates/", "Parachute/Views/task/", RECEIPTS, "Meetings/"];
-const frame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 const admin = () => ({ ...hub(), token: mintToken(`vault:${VAULT}:admin`) });
 const shot = (page: Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());

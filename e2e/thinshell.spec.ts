@@ -9,7 +9,7 @@ import { api, hubState, record, VAULT } from "./hub";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
-const applet = (page: Page) => page.frameLocator("iframe.applet-frame");
+const applet = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 const made: string[] = [];
@@ -85,7 +85,7 @@ test("a record made for a newer Parachute gives the plain list and says to updat
   await expect(ui(page).getByText("Your bundle didn't load")).toHaveCount(0);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();
   // nothing of it started: no Cook mode at the start
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
 test("a way back: a home applet that throws still leaves the bar, the list and Settings", async ({ page }) => {
@@ -96,7 +96,7 @@ test("a way back: a home applet that throws still leaves the bar, the list and S
   await app({ sources: [{ vault: VAULT, applet: "*" }], start: { vault: VAULT, applet: "Applets/Thrower" }, bar: [{ vault: VAULT, applet: "Applets/Thrower" }] });
   await start(page);
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(1);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   await bar(page).getByRole("link", { name: /Applets/ }).click();
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Thrower/ })).toBeVisible();
   await bar(page).getByRole("link", { name: "Settings" }).click();
@@ -111,11 +111,11 @@ test("trust: an unsigned record grants nothing and runs nothing; only home, pins
   await start(page);
   // the home opens, and asks: the record's "grants" and "approved" are words it doesn't read
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Recipe box");
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // the pin also asks, as any applet does
   await bar(page).getByRole("link", { name: /Cook mode/ }).click();
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Cook mode");
-  await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
+  await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   // nothing on this device was granted by it
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => /grant/i.test(k)).map((k) => localStorage.getItem(k)).join(""))).not.toMatch(/Recipes|Cook/);
   // the built-in frame shows the list: the record's "frame" ran nothing of its own

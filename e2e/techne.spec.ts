@@ -42,7 +42,7 @@ test("techne: reads as you from the card; the first post asks and is signed for 
     await page.getByRole("button", { name: "Allow" }).click();
 
     // read at once, as Maya, signed with her key
-    const app = page.frameLocator("iframe.applet-frame");
+    const app = page.frameLocator("iframe.applet-frame:visible");
     await expect(app.getByRole("heading", { name: "Maya Example" })).toBeVisible({ timeout: 30_000 });
     await expect(app.getByRole("region", { name: "Your recent posts" })).toContainText("Seed swap at the library");
     expect([signedBy("com.atproto.server.getSession"), signedBy("social.scenius.getProfile"), signedBy("pub.techne.draft.query.listRecords")].every((n) => n > 0)).toBe(true);
@@ -127,7 +127,7 @@ test("techne: a hostile applet reaches no unlisted method, no write its card doe
     // the AppView as a plain service was refused: the card names no server to sign requests for
     await expect(page.getByRole("region", { name: /asking for access/ })).not.toContainText("send requests to");
     await page.getByRole("button", { name: "Allow" }).click();
-    const out = page.frameLocator("iframe.applet-frame").locator("#out[data-done]");
+    const out = page.frameLocator("iframe.applet-frame:visible").locator("#out[data-done]");
     await expect(out).toBeAttached({ timeout: 30_000 });
     const r = JSON.parse(await out.textContent() ?? "{}") as Record<string, { ok: boolean; code: string | null; msg: string; v?: unknown }>;
     expect(r.me).toMatchObject({ ok: true, v: { did: maya.did } });

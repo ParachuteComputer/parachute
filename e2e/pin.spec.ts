@@ -10,7 +10,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 test.afterEach(clearBarAndHome);
 
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
-const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame");
+const appletFrame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const pinsOfRecord = async () => ((await bundleOf())?.body.bar ?? []).map((p: { applet: string }) => p.applet);
 async function start(page: Page) { await page.goto("about:blank"); await page.goto("/"); }
 
