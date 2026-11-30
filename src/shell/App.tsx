@@ -240,7 +240,7 @@ function ShellRoutes() {
   // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
   // forever): the first screen, to sign in. The address is kept (links/wanted.ts, below), so the sign-in comes back to it
   const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
-  const shell = signedOut || /^\/(add|accept|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
+  const shell = signedOut || /^\/(add|accept|invite|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
   // a record's or an applet's address in a vault this device doesn't hold (a link an AI handed over, opened in a
   // browser that isn't signed in): kept, so the sign-in the screen offers comes back to it (links/wanted.ts)
@@ -265,6 +265,7 @@ function ShellRoutes() {
         <Route path="/" element={<FirstRun />} />
         <Route path="/add" element={<AddParachute />} />
         <Route path="/accept" element={<AcceptInvite />} />
+        <Route path="/invite" element={<AcceptInvite />} />
         <Route path="/key" element={<KeyStart />} />
         <Route path="/key/pair" element={<Pair />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
