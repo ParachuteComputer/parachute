@@ -7,45 +7,17 @@
 // console's `/?add=<vault address>` links go to the vault with one ask.
 // (What only real Cloud can show is walked on its staging: its name on Cloud's consent page, a vault host apart from
 // the sign-in host.)
-import { createServer, type Server } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
 import { approveUntilBack } from "./helpers";
+import { startCloudDoor, type CloudDoor } from "./cloudDoor";
 
 // the hub's own sign-in is kept from the setup (no password here: the hub takes few of those in a row)
 test.use({ storageState: "e2e/.hub-session.json" });
 
-const DIST = join(import.meta.dirname, "..", "dist");
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain" };
-/** What Cloud's identity worker keeps for itself (parachute-cloud workers/identity/src/route-manifest.ts): never the app's page. */
-const KEPT = [/^\/vault(\/|$)/, /^\/mcp(\/|$)/, /^\/oauth\/(?!callback$)/, /^\/account\//, /^\/console(\/|$)/, /^\/login$/, /^\/health$/];
-let server: Server, origin = "";
-const seen: string[] = [];
-/** How long the host takes to say what it is (a slow link). */
-let slowMs = 0;
-
-test.beforeAll(async () => {
-  const hub = hubState();
-  const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[] };
-  // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.
-  const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hub.origin} ${hub.origin.replace(/^http/, "ws")}`);
-  server = createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
-    seen.push(`${req.method} ${path}`);
-    const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { "content-type": type, "content-security-policy": csp, "cache-control": "no-store" }); res.end(body); };
-    if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
-    if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
-    const file = normalize(join(DIST, path));
-    if (file.startsWith(DIST) && path !== "/" && existsSync(file) && statSync(file).isFile()) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
-    // any other address: the app's page (Cloud's not_found_handling = "single-page-application")
-    return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-});
-test.afterAll(async () => { await new Promise((r) => server.close(r)); });
+let door: CloudDoor, origin = "", seen: string[] = [];
+test.beforeAll(async () => { door = await startCloudDoor(); origin = door.origin; seen = door.seen; });
+test.afterAll(async () => { await door.close(); });
 
 const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame");
 const errors = (page: Page) => { const out: string[] = []; page.on("console", (m) => { if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) out.push(m.text().slice(0, 200)); }); return out; };
@@ -133,13 +105,13 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   await tab.goto(`${origin}/`);
   await expect(tab).toHaveURL(new RegExp(`/v/${VAULT}/a/parachute%3Avault`));
   await tab.close();
-  slowMs = 2500;
+  door.slow(2500);
   const slow = await page.context().newPage();
   try {
     await slow.goto(`${origin}/?add=${add}&redirect=${encodeURIComponent("/new")}`);
     await expect(slow).toHaveURL(/show=new/, { timeout: 15_000 });
     await expect(vaultUi(slow).getByRole("textbox", { name: "The note's words" })).toBeVisible({ timeout: 20_000 });
-  } finally { slowMs = 0; await slow.close(); }
+  } finally { door.slow(0); await slow.close(); }
   await page.evaluate(() => localStorage.removeItem("parachute.app.open.v1"));
 
   // an address that isn't one of this Parachute's vaults does nothing: the home, as a plain visit would show it

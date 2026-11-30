@@ -1,6 +1,8 @@
 # How an applet asks
 
-One card per applet, on the screen where it would run. Nothing runs until Allow, and only a real tap counts. The card
+One card per applet, on the screen where it would run. Nothing runs until Allow, and only a real tap counts. (On
+Parachute Cloud an Allow carries to the person's other devices, and a change by their own AI that asks for nothing new
+runs with a quiet line: "Fewer Allows on Cloud" below.) The card
 has a short face and, under **Show details**, every exact line.
 
 ## How it looks (11-19, after Techne's consent page)
@@ -76,6 +78,125 @@ tap.)
 
 To mark what is new, a grant now keeps what its card said (`face`: the face's lines and every detail line) and its imports from someone else's vault
 (`others`). A grant made before has neither: its card says plainly that it changed, and marks nothing.
+
+## Fewer Allows on Cloud (11-29, T-476 pick 5)
+
+The week-long sims found nine Allows in a week; by day 3 Dev tapped Allow without reading (sims FINDINGS row 11). On
+Parachute Cloud, in the web app, two taps go: the Allow on a second device, and the card after a change by the person's
+own AI that asks for nothing new. A wider ask still gets the card, and the card's *On this device an applet could send
+what it reads to the internet* stays on the first Allow and on every wider ask. Rules: `src/applet/carried.ts` (pure,
+with a table of attacks in `carried.test.ts`); reads and writes: `carriedStore.ts`; the screen: `useCarried.ts`.
+
+**Where it applies.** Only on a Cloud door (vault/hosted.ts says `door: "cloud"`, the page is not in the shell, and the
+applet's vault and the home vault are on the hub serving the page), only on a device that checks no signed approvals
+(a device with the person's key keeps those: [APP-RECORD.md](APP-RECORD.md)), only for an applet in a vault of the
+person's own, never for one of Parachute's own, and only once the self-test has said how applets run here. On a box or
+a hub of one's own nothing changes: there a key the person minted is also kind `person`, and an OAuth app may be
+tag-scoped. The app in the shell can't tell it is on Cloud (hosted.ts reads nothing there), so this is the web app's.
+
+### (b) An Allow carries across the person's devices
+
+Allow on the card (or a quiet change, below) also keeps a plain record in the home vault,
+`Parachute/Allowed/<host>/<vault>/<record id>`, tagged `parachute-allowed`, whose `allowed` field names exactly what
+was allowed: the applet (hub, vault, record id, manifest id), its code's hash and its raw source's hash, the asks' hash
+(approvals.ts `asksHash`, the same on every device), every line its card said, how applets ran there, when, and when it
+ends (a year). It is written whole each time, never merged with what was there, and its words hold the field itself, so a write that
+changed only the words or only the field doesn't count (an Allow on a card keeps the versions stopped elsewhere held). Another device with no Allow of its own
+opens the applet as allowed, with one line, *Allowed on your other device*, only when all hold: the record is the one
+row at that exact path, tagged so, names this applet, and its words are the app's for its field; its last write (`lastUpdatedVia`) is a writer GET
+`/api/writers` names kind `person`, and `lastUpdatedBy` is this sign-in's own account; it allows this exact code and
+these asks, its card said word for word what this card would, it was made under the warning this device gives
+(approved code only), and its year holds; and the hub already gives this device what the applet needs. Anything else is
+the card. Revoke (on the applet's menu or in Settings) stops it here at once and keeps it stopped here whatever the home vault
+says yet (until an Allow on its card), and writes the record taken back; a device that allowed it before then stops it
+on its next open. That last part is best-effort (it compares the record's time with the device's own grant, and an
+untrusted record stops nothing), as cross-device revoke is for a device without the person's key today.
+
+- **What the removed tap protected against:** an applet running on a device where the person never saw its card, so
+  that something other than the person (an AI with access to the vault, a stolen copy of a record, someone else on a
+  shared vault) could make an applet run there.
+- **Why it is still covered:** the app trusts a record only when the hub's own stamp says the person's Parachute web
+  app wrote it last, for their account. The stamp comes from the signed token, never from the request, and on Cloud
+  only Parachute's own web app is kind `person` (a client whose every return is Cloud's own /oauth/callback). An AI
+  connected by OAuth writes as kind `app`, a key minted on the account page as `app` or `agent`: a record either wrote
+  or touched last carries nothing. An applet can't write there through the shell: the vault module refuses any write in
+  `Parachute/` whatever its card says (it could create notes there before this change, with the person's own sign-in:
+  `vault.test.ts` "writes nothing into the app's own folders"), and the vaults module, packs and saved views never
+  could. A record copied to another path or vault, made for another applet, older code, other asks, or another card's
+  words is refused.
+- **What is not covered:** the hub. A hub (or Cloud) that stamps a write falsely can make an applet run on another
+  device; signed approvals cover that case, and a device with the person's key still uses them. And the person's own
+  web app: code running in it with their sign-in could write the record (that is the app itself; applets are kept out).
+  The stamp names only the last write, so a write by the person's own app over a record an AI made would lend it their
+  stamp. Two things close that: the record counts only when it holds exactly what the app writes (its one tag, its one
+  field, its words made from that field), so a record dressed as another of the app's own (settings, a pointer: writers
+  that find their notes by a tag and merge fields) never counts after such a write; and nothing else the app does
+  writes there (the note editor refuses `Parachute/`, vault/notes.ts `isHousekeeping`; the vault and vaults modules
+  refuse it; packs write only the app's own shipped records, at their own paths, never over one). An open tab of an
+  older build, whose vault module let an applet the person had allowed to change `Parachute/` write there, could still
+  write words and field together: that is a residual until such tabs are gone.
+
+### (c) A change by the person's own AI that asks for nothing new runs, with a quiet line
+
+When an applet's code changed since this device allowed it (or since the record in (b)), it runs at once with one
+line, *Claude changed this just now* (the writer's name from `/api/writers`, shown as plain words only and cut short;
+*Your AI* when there is none), and **Stop it**, only when all hold: on Cloud, as above; the version allowed was allowed
+by the person on a card (or carried from one, or a quiet change on top of one: never a version the app allowed by
+itself, so a copy the app might one day make without a card can't feed this; the first change to such a copy must
+always show the card); its raw source is known on this device; the change asks for nothing new (face.ts `changeOf`:
+the same grant key, no line of the card new, no import from someone else's vault new, the device's mode where it was;
+not a year run out); what it asks reaches only its own vault (an allowlist: no server, Techne, pick across vaults,
+embed, import of any kind, count sent anywhere, and of the app's words only the bar, taps to notes, files picked,
+Downloads, its own storage and the clipboard; a word added later means the card); and **every** write that changed
+its code since the version allowed, read back through the note's kept versions, was made for the person's own account
+by a writer named `key:<UUID>` (an OAuth client's id) that `/api/writers` names kind `app`; and so were the write
+that made the applet's note and the last write of it (`createdVia`/`lastUpdatedVia`, with `createdBy`/`lastUpdatedBy`
+the person's account: a note deleted and made again under its id by someone else is theirs). A history that doesn't
+reach back to the version allowed, a version with no hash, or one write by anyone else (a minted key, an agent, the
+person's own app, another person) means the card. "Reaches only its own vault" is an allowlist of the grant's own
+fields (`applet`, `vault`, `allow`, `opens`, `app` with the words above, counts of its own notes): any other field it
+asks with (the microphone, a section of Settings, anything added later) means the card. The new version is then allowed here (its year as before) and in the
+record. **Stop it** puts the card back: what was allowed before is allowed again here, and this version is held, here
+at once and in the record for the other devices (a device that took it already stops it). From then on every change
+shows the card, until the person allows one on a card again.
+
+An applet already open when its code changes keeps running the version it started with until the person leaves and
+comes back (sims FINDINGS row 12, left for now): a live watch of its note that read it again at once made host pages
+with embeds read again in the middle of an Allow on CI (embed.spec on core 0.9.0-pre.2), and was taken out.
+
+- **What the removed tap protected against:** new code running before the person sees that it changed: a change they
+  didn't ask for, or a change that does something they wouldn't want with what the applet reads.
+- **Why it is still covered:** it applies only to code written by an AI the person connected to their own account
+  through Cloud's consent page, where the hub stamps the writer from the signed token; anything else, or anything it
+  can't confirm, is the card. The change can't widen what the applet may do: the same grant to the letter, only its own
+  vault, nothing sent anywhere the card doesn't already say. The line says who changed it and when, and **Stop it** is
+  one tap.
+- **What is not covered, said plainly:** "your own AI" is any app connected by OAuth with write on that vault, for
+  the person's account (Claude, ChatGPT, or anything else they approved on Cloud's consent page). Code it changes
+  quietly gets everything the grant already gives, with no tap: the notes in its folders, writes stamped as the person
+  (through the app's sign-in), the files the person picks in it, the clipboard when they tap in it, saving to
+  Downloads, its storage on the device (never the microphone: an applet that asks for it always shows the card). And where the device's webview can't block the network (approved code only:
+  Android, and the web app itself wherever its self-test finds frames can reach the network, as on Cloud's own page
+  today, whose card carries the internet line), a change of code inside the same grant can add a send of what the applet reads to the internet, and
+  `nothingNew` won't see it: the grant is the same, only the code differs. The AI could already read that data itself
+  through its own access, so nothing new is exposed to the AI; but a prompt-injected AI (one that read hostile words
+  somewhere) could now make an applet send what it reads without a tap on any of the person's devices. **The residual
+  is accepted** (Aaron's call, pick 5): calm over a stop the person no longer reads. Dev stopped reading the card by
+  day 3, so the tap no longer protected against this case in practice; a wider ask still shows the card, with the line
+  about the internet.
+
+What the server must guarantee for this to hold (relied on, not checked by the app): the writes a person or an app
+makes to a note (its body, fields, tags, or path, a move or a restore) restamp `lastUpdatedBy`/`lastUpdatedVia` from
+the signed token. Not every write does, and each that doesn't fails closed here: a rename that cascades sets the stamp
+to NULL (no writer: the card, and a carried record not trusted); a transcription stub filled in later, an admin's tag
+rename and a trigger's reply keep the old stamp (a carried record holds exactly one tag, one field and words made from
+them, so a rename of its tag or a change of its words leaves it untrusted; an applet's code changed that way shows no
+code write in its versions it can name, so the card). An account mix-up (a code from another hub's sign-in taken as
+Cloud's) is closed by Cloud naming itself on every return (RFC 9207 `iss`, cloud #462): the app refuses a return that
+names another issuer, and one with none from a hub that says it names it (vault/oauth.ts). On Cloud
+kind `person` goes only to Parachute's own web app; Cloud never names an account-page key with a UUID and kind `app`;
+an OAuth client's key name is its client id; a key's kind never changes; Cloud refuses tag-scoped tokens (a tag-scoped
+read of `/api/writers` answers an empty list, which reads as "unknown" here, so the card).
 
 ## What didn't change
 

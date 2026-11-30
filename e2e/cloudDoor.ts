@@ -1,0 +1,38 @@
+// The web build served the way Parachute Cloud serves it (T-476, docs/HOSTING.md): a small server here stands in for
+// Cloud's identity worker. The built files at the root, the app's page for every address the host doesn't keep for
+// itself, the policy from dist/hosted.json on every answer, `/vault` and `/mcp` kept by the host, and
+// /.well-known/parachute-account on the page's own origin naming the hub people sign in to (as my.parachute.computer
+// names cloud.parachute.computer) with `door: "cloud"`. Used by e2e/hosted.spec.ts and e2e/fewerallows.spec.ts.
+import { createServer, type Server } from "node:http";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, join, normalize } from "node:path";
+import { hubState } from "./hub";
+
+const DIST = join(import.meta.dirname, "..", "dist");
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".txt": "text/plain" };
+/** What Cloud's identity worker keeps for itself (parachute-cloud workers/identity/src/route-manifest.ts): never the app's page. */
+const KEPT = [/^\/vault(\/|$)/, /^\/mcp(\/|$)/, /^\/oauth\/(?!callback$)/, /^\/account\//, /^\/console(\/|$)/, /^\/login$/, /^\/health$/];
+
+export type CloudDoor = { origin: string; seen: string[]; slow(ms: number): void; close(): Promise<void> };
+
+export async function startCloudDoor(): Promise<CloudDoor> {
+  const hub = hubState();
+  const hosted = JSON.parse(readFileSync(join(DIST, "hosted.json"), "utf8")) as { csp: string; spa: string[] };
+  // the tests' hub is on this machine in the clear: a real host's policy takes https only. Nothing else is loosened.
+  const csp = hosted.csp.replace("connect-src 'self'", `connect-src 'self' ${hub.origin} ${hub.origin.replace(/^http/, "ws")}`);
+  const seen: string[] = [];
+  let slowMs = 0;
+  const server: Server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    seen.push(`${req.method} ${path}`);
+    const send = (status: number, type: string, body: string | Buffer) => { res.writeHead(status, { "content-type": type, "content-security-policy": csp, "cache-control": "no-store" }); res.end(body); };
+    if (path === "/.well-known/parachute-account") return void setTimeout(() => send(200, "application/json", JSON.stringify({ issuer: hub.origin, door: "cloud", account_mcp_endpoint: `${hub.origin}/account/mcp`, vault_url_template: `${hub.origin}/vault/{name}` })), slowMs);
+    if (KEPT.some((k) => k.test(path))) return send(503, "application/json", JSON.stringify({ error: "route_missing" }));
+    const file = normalize(join(DIST, path));
+    if (file.startsWith(DIST) && path !== "/" && existsSync(file) && statSync(file).isFile()) return send(200, TYPES[extname(file)] ?? "application/octet-stream", readFileSync(file));
+    // any other address: the app's page (Cloud's not_found_handling = "single-page-application")
+    return send(req.method === "GET" ? 200 : 405, TYPES[".html"], readFileSync(join(DIST, "index.html")));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { origin: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, slow: (ms) => { slowMs = ms; }, close: () => new Promise((r) => server.close(() => r())) };
+}

@@ -67,7 +67,10 @@ import { storageFor } from "../shell/device";
 import { deviceSaved, forgetSaved } from "../shell/saved";
 import { asksOf, dOf } from "../applet/approvals";
 import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
-import { approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
+import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
+import { askedOf } from "../applet/face";
+import { useCarried } from "../applet/useCarried";
+import { carriedNow, carriedSubject, keepCarried, keepSource, markWithdrawn, onCloud, releaseHere } from "../applet/carriedStore";
 import { versionsOf } from "../vault/client";
 import { sha256Hex } from "../applet/needs";
 import { userOf } from "../services/signals";
@@ -430,6 +433,13 @@ export default function AppletScreen() {
     // a section of Settings is out of the approval's hash: the card that was signed must have said it
     && approvalCoversSection(entry?.settings, entry?.manifest.name ?? "", signedNow.content.face);
   const hubCovers = !!entry && !!rec && covers(heldLevel(rec), appletLevel(entry.manifest));
+  // fewer Allows on Parachute Cloud (applet/useCarried.ts): allowed on another device, or changed by the person's own AI
+  // asking nothing new. What the card would say is the measure: worked out as the card does
+  const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cardAsked = useMemo(() => (cardGrant && entry && loaded.state === "ok" ? askedOf(cardGrant, ownFolder(entry.path), lineOptions(keyring), loaded.imports) : null), [cardGrant, keyring]); // eslint-disable-line react-hooks/exhaustive-deps
+  const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" || mode === "sealed" ? mode : null, asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
+    at: entry && loaded.state === "ok" && !loaded.official && cardGrant ? { noteId: entry.noteId, applet: entry.manifest.id, embeds: entry.embeds.length, imports: loaded.imports, src: loaded.now.hash, asks: loaded.asks, grant: cardGrant, live: { createdBy: loaded.now.createdBy, createdVia: loaded.now.createdVia, updatedBy: loaded.now.updatedBy, updatedVia: loaded.now.updatedVia } } : null,
+    stopped: () => bump() });
   useEffect(() => {
     if (!approvedElsewhere || !hubCovers || !subject || !keys || !signedNow?.run) return;
     const c = signedNow.content;
@@ -756,6 +766,22 @@ export default function AppletScreen() {
   useEffect(() => { if (askedChange && pickNow.asks && granted) setPicking({ add: null }); }, [askedChange, pickNow.asks, granted]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, setLineGone] = useState(0);
 
+  // an Allow tapped on the card, on Parachute Cloud where this device checks no signed approvals: kept in the home vault
+  // for the person's other devices (applet/carriedStore.ts), with what this device knows of the version it allowed
+  const carryOf = (asked: { face: string[]; others: string[] }) => (rec && entry && keys && loaded.state === "ok" && signedNow === null && onCloud(rec) && onCloud(homeVault()) && whoseOf(rec) === "mine"
+    ? carriedNow({ subject: carriedSubject(rec, entry.noteId, entry.manifest.id), code: keys.html, src: loaded.now.hash, asks: loaded.asks, face: asked.face, others: asked.others, runs: mode === "approved-code" ? "approved-code" : "sealed" }) : null);
+  const carryAllow = (asked: { face: string[]; others: string[] }) => {
+    if (!subject || !keys || loaded.state !== "ok") return;
+    keepSource(subject, { code: keys.html, src: loaded.now.hash, from: "card" });
+    releaseHere(subject, keys.html);
+    if (rec && entry) markWithdrawn(carriedSubject(rec, entry.noteId, entry.manifest.id), false);
+    const c = carryOf(asked);
+    if (c) void keepCarried(c);
+  };
+  const carryAfterHub = (asked: { face: string[]; others: string[] }) => {
+    const c = carryOf(asked);
+    return c && loaded.state === "ok" && keys ? { carry: c, source: { code: keys.html, src: loaded.now.hash, from: "card" as const } } : loaded.state === "ok" && keys ? { source: { code: keys.html, src: loaded.now.hash, from: "card" as const } } : {};
+  };
   if (!rec) return <NoVault />;
   // Back returns where the person came from; on the first screen of a start, to the launcher
   const back = (nav: Parameters<typeof backOrLauncher>[0]) => { if (!backToApplet()) backOrLauncher(nav); };
@@ -828,7 +854,7 @@ export default function AppletScreen() {
   if (loaded.state === "newer") return shell(<div className="card" role="status"><p><strong>{updateLine(loaded.entry.manifest.name)}</strong></p><p className="quiet">It was made for a newer Parachute than this one, so nothing of it ran here{loaded.entry.newerWhy ? ` (${loaded.entry.newerWhy})` : ""}.</p>{plainNote}</div>);
   if (!entry || !keys || !subject) return null;
 
-  if (!granted && signedNow === undefined) return shell(<p className="quiet" role="status">Opening…</p>);
+  if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
     if (declined) return shell(<div className="card"><p>{name} isn't allowed to run.</p><button type="button" className="primary" onClick={tap(() => setDeclined(false))}>Ask again</button> {plainNote}</div>);
     return shell(<>
@@ -873,11 +899,12 @@ export default function AppletScreen() {
             void askVault(rec, need, "allow", `${location.pathname}${location.search}`, { subject, scope: keys.scope, html: keys.html, mode: mode === "approved-code" ? "approved-code" : "sealed", asked,
               // tapped on the screen a start led to: their choice of it as home, recorded with the grant when the hub says
               // yes (the page goes to the hub and comes back as another)
-              ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}) })
+              ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
               .then((url) => window.location.assign(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your hub didn't answer."));
             return;
           }
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
+          carryAllow(asked);
           // the approval just signed here is the newest: an older read (a taking back dated by a clock that runs ahead)
           // can't hold the card up
           if (mine && signedFor) setSigned({ for: signedFor, d: { run: true, content: mine } });
@@ -907,6 +934,14 @@ export default function AppletScreen() {
     <p>{name} is stopped.{note && claim ? ` It will open ${titleOf(note)}.` : ""}</p>
     <button type="button" className="primary" onClick={tap(() => { chooseHere(); startByTap(); })}>Open {name}</button> {plainNote}
   </div>);
+  // allowed on another device, or changed just now by the person's own AI (applet/useCarried.ts): one quiet line
+  const carriedLine = () => {
+    const l = carried.line;
+    if (!l) return null;
+    const hide = <button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={carried.dismiss}>×</button>;
+    if (l.kind === "carried") return <p className="pick-line" role="status"><span>Allowed on your other device</span>{hide}</p>;
+    return <p className="pick-line" role="status"><span>{l.name ?? "Your AI"} changed this {ago(l.at, Date.now()) ?? "just now"}</span> · <button type="button" className="link-button" onClick={tap(l.stop)}>Stop it</button>{hide}</p>;
+  };
   // how it runs, and Stop and Revoke: in the bar's menu (⋯), so the applet has the screen
   const closeMenu = () => setMenu(false);
   // over it, one line at most: a vault it was opened on that it wasn't given (Home's count of changes), a vault it was
@@ -932,6 +967,7 @@ export default function AppletScreen() {
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
+    {carriedLine()}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}

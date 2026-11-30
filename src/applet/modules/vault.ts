@@ -174,7 +174,13 @@ const writablePath = (p: unknown): p is string => typeof p === "string" && p.len
 /** A note no applet may change: a code note (HTML, TSX, JSX: an applet's or a component's code), or one tagged `applet`,
  *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a bundle record (and one under its older tag), an
  *  approval or the key list (docs/design/APP-RECORD.md). */
-const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys"];
+const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
+/** The app's own folders (`Parachute/`: its approvals, the Allows it carries between devices, its keys; `.parachute/`;
+ *  `Applets/`): never written through this module, whatever its card says (docs/design/PERMISSIONS.md "Fewer Allows on
+ *  Cloud": the app trusts what its own sign-in wrote there). */
+const appsFolder = (p: string | null | undefined) => /^(?:parachute|\.parachute|applets)\//i.test(p ?? "");
+/** A note no applet writes: its code, one of the app's own names, or in the app's own folders. */
+const unwritable = (n: VaultNote) => isAppletCode(n) || appsFolder(n.path);
 export const isAppletCode = (n: VaultNote) => isCodeExtension(n)
   || (n.tags ?? []).some((t) => GUARDED_TAGS.some((g) => t === g || t.startsWith(`${g}/`)));
 const bodyOf = (raw: string | null, keys: readonly string[], required: readonly string[]): Record<string, unknown> | null => {
@@ -527,7 +533,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const types = b.types === undefined ? [] : namesOf(b.types), tags = b.tags === undefined ? [] : namesOf(b.tags);
     const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
     if (!types || !tags || metadata === null) return fail(400, "bad_params");
-    if (!inScope(folders, b.path)) return fail(403, "out_of_scope", NOT_ADDABLE);
+    if (!inScope(folders, b.path) || appsFolder(b.path)) return fail(403, "out_of_scope", NOT_ADDABLE);
     const named = namesFor(opens, b.path);
     const refused = unnamed([...types, ...tags], named);
     if (refused) return refused;
@@ -562,7 +568,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     let note: VaultNote;
     try { note = await deps.getNote(ref); } catch (e) { if (e instanceof ContractError) throw e; return notFound(); }
     // a note it can't even read is absent (no existence oracle); one it reads but may not change is refused
-    if (!inScope(folders, note.path) || isAppletCode(note)) return inScope(scopes["vault.read"] ?? [], note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
+    if (!inScope(folders, note.path) || unwritable(note)) return inScope(scopes["vault.read"] ?? [], note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
     // the app's own notes (its settings) keep their fields and names
     if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope", APPS_OWN);
     const named = namesFor(opens, note.path);
@@ -649,7 +655,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
           // judged as a PATCH is: on the note as read now, never a code note or one the app guards
-          if (!inScope(folders, note.path) || isAppletCode(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!inScope(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
           const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
           forget(v.noteId, note.id, note.path);
@@ -671,7 +677,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ctx.charge(1);
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || isAppletCode(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
           const say = (p: Progress) => { if (v.id && !ctx.closed()) opts.emit?.("vault.upload", { id: v.id, sent: p.sent, size: p.size }); };
           try {
@@ -707,7 +713,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ctx.charge(1);
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || isAppletCode(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           // there already: nothing to do (a save that attaches each time it is made stays one attachment)
           let has: unknown[];
           try { has = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }

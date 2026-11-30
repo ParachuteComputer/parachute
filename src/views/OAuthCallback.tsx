@@ -59,6 +59,9 @@ export default function OAuthCallback() {
       const wanted = takeWanted((key) => listVaults().some((v) => v.key === key));
       nav(next.back ?? wanted ?? "/", { replace: true });
     }, (e: unknown) => {
+      // a return that didn't finish (a state that doesn't match, another issuer): its code leaves the address bar, so
+      // it isn't kept in history or shared with a copied address
+      try { window.history.replaceState(window.history.state, "", window.location.pathname); } catch { /* left as it is */ }
       if (e instanceof PendingApprovalError) setApprove(e.approveUrl);
       else setError(e instanceof Error ? e.message : "The sign-in didn't finish.");
     });

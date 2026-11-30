@@ -13,6 +13,7 @@ import { stripExt } from "./contract";
 import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
 import type { VaultRef } from "./vaultPick";
 import { deviceAgent } from "../shell/agent";
+import { withdrawCarried } from "./carriedStore";
 
 const SEEN_KEY = "parachute.approvals.seen.v1";
 const ANCHOR_KEY = "parachute.anchor.v1";
@@ -141,6 +142,9 @@ export async function signApproval(o: { subject: Subject; name: string; approved
 export async function takeBack(rec: Pick<VaultRecord, "issuer" | "vault">, record: string, name: string, applet: string | null, seen: number | null = null): Promise<string | null> {
   const at = subjectOf(rec, record, applet ?? "");
   raiseFloor(at, revokeFloor(Date.now(), seen, floorOf(at)));
+  // on Parachute Cloud: the Allow carried to the person's other devices is taken back too (applet/carriedStore.ts)
+  // (not waited for: stopping here never waits on the hub)
+  void withdrawCarried(rec, record, applet).catch(() => {});
   if (!(await signsHere())) return null;
   try {
     const id = applet ?? await approvedApplet(at);
