@@ -986,7 +986,8 @@ export default function AppletScreen() {
   const closeMenu = () => setMenu(false);
   // over it, one line at most: a vault it was opened on that it wasn't given (Home's count of changes), a vault it was
   // given that this device doesn't hold, or, for one of Parachute's own with no pick yet, what it reaches
-  const pickLines = () => {
+  // `quiet`: leave out the line that only says what it reaches (the Connect line comes first for a new person)
+  const pickLines = (quiet = false) => {
     if (!pickNow.asks || !approvalAt) return null;
     const launched = launch && "vault" in launch ? findVault(launch.vault) : null;
     if (launched && !pickNow.given(launched.key)) {
@@ -998,7 +999,7 @@ export default function AppletScreen() {
     const d = dOf(approvalAt);
     // Journal and Capture: a choice among the person's own vaults only
     const choices = pickChoices().filter((c) => !(ownName && pickNow.one) || !c.theirs);
-    if (official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
+    if (!quiet && official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
       return <PickLine text={reachLine(name, pickNow.reach, undefined, pickNow.one)} onChange={() => setPicking({ add: null })} onDismiss={() => { hideLine(d); setLineGone((x) => x + 1); }} />;
     return null;
   };
@@ -1013,8 +1014,8 @@ export default function AppletScreen() {
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
     {connectLine && !missingLine && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
-    {/* one line at most: connecting an AI comes first for a new person, then what Vault reaches */}
-    {!(connectLine && !missingLine) && pickLines()}
+    {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
+    {pickLines(connectLine && !missingLine)}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}

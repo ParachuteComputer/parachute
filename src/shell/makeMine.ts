@@ -33,7 +33,8 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
   if (!home || !isMine(home)) throw new Error("Make it mine copies into your home vault, and this device has none of yours yet.");
   const c = clientFor(home);
   // a copy already there that is still Parachute's code (a tap before, whose bar change didn't land): that one, not another
-  if (appletsNow(home.key)?.state !== "ok") await refreshApplets(home).catch(() => false);
+  // (as the hub has them now: one kept from before may have been deleted since)
+  await refreshApplets(home, true).catch(() => false);
   const read = appletsNow(home.key);
   const had = read?.state === "ok" ? read.found.entries.find((e) => e.copiedFrom?.applet === name && e.shipped) : undefined;
   let made: { id: string; path: string };

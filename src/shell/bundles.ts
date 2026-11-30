@@ -223,7 +223,8 @@ export function openBundle(apps: readonly Bundle[], device: string | null, setti
   const pick = (id: string | null) => (id === null ? undefined : apps.find((a) => a.id === id && usable(a)));
   // nothing chosen, before 11-30, was Everything: a person who pinned then has a record of it, which keeps their pins
   // (until they have a record of the starting layout's own)
-  const theirsBefore = !apps.some((a) => a.id === STARTING_BUNDLE && a.noteId !== null) ? apps.find((a) => a.id === "everything" && a.noteId !== null) : undefined;
+  // (only when nothing is chosen: a chosen bundle that doesn't load opens the starting layout, which says so)
+  const theirsBefore = device === null && settings === null && !apps.some((a) => a.id === STARTING_BUNDLE && a.noteId !== null) ? apps.find((a) => a.id === "everything" && a.noteId !== null) : undefined;
   return pick(device) ?? pick(settings) ?? theirsBefore ?? apps.find((a) => a.id === STARTING_BUNDLE) ?? defaultOf(STARTING_BUNDLE)!;
 }
 /** The bundles Settings lists to choose between: every one but the old ids, which only the person already on one (it is
