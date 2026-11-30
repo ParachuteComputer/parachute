@@ -6,23 +6,16 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link } from "react-router";
 import { useVaults } from "../vault/hooks";
-import { listVaults, removeVault, type VaultRecord } from "../vault/store";
+import { listVaults, type VaultRecord } from "../vault/store";
 import { siteOf } from "../vault/site";
-import { dropClient } from "../vault/client";
-import { revoke } from "../vault/oauth";
 import AppletSettings from "./AppletSettings";
 import FrameSettings from "./FrameSettings";
-import { forgetVaultFrame, homeVault, readFrameRecord, useFrameSource } from "../shell/frameSource";
-import { clearDefaults } from "../open/defaults";
-import { forgetVaultStart } from "../shell/start";
-import { forgetVaultSettings } from "../shell/homeSettings";
-import { forgetVaultTheme } from "../theme/store";
+import { homeVault, readFrameRecord, useFrameSource } from "../shell/frameSource";
 import ThemeSettings from "./ThemeSettings";
 import ServicesSettings from "./ServicesSettings";
-import { appletsNow, forgetApplets, subscribeApplets } from "../applet/useApplets";
+import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { deviceGrants, subjectOf } from "../applet/grants";
-import { embedSubjectParts, grantInVault, isEmbedSubject } from "../applet/embeds";
-import { forgetSaved } from "../shell/saved";
+import { embedSubjectParts, isEmbedSubject } from "../applet/embeds";
 import KeySettings from "../key/KeySettings";
 import KeyringSettings from "../key/KeyringSettings";
 import ApprovalSettings from "../key/ApprovalSettings";
@@ -32,6 +25,7 @@ import { AskWhose, WhoseLine } from "./Whose";
 import { useParachutes, type ParachuteLine } from "../shell/parachutes";
 import { listHub } from "../shell/homeSettings";
 import { askVault, signOutOf } from "../vault/signInFlow";
+import { signOutVault } from "../vault/signOut";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
 import AccountSettings from "./AccountSettings";
@@ -50,20 +44,6 @@ import { ownFrame, settingsShown, usesCards } from "./settingsShown";
 /** What the app does with a person's data (docs/PRIVACY.md); the stores ask that it be reachable in the app. */
 const PRIVACY = "https://parachute.computer/privacy/";
 
-/** Signing out of a vault ends what its applets were allowed on this device too, and the embeds on its pages or from it;
- *  what those applets saved here (drafts) goes with them. */
-const revokeVaultGrants = (key: string) => { const g = deviceGrants(); for (const s of g.subjects()) if (grantInVault(s, subjectOf(key, ""), key)) { g.revoke(s); if (!isEmbedSubject(s)) forgetSaved(s); } };
-
-/** What a vault leaves on this device, gone with it: its client, its applets' grants and the embeds from it, its
- *  "Always" choices, its frame, its home applet, its settings and theme. */
-const forgetVault = (key: string) => { dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
-/** Sign out of one vault: off this device, and its sign-in ended at the hub. */
-function signOutVault(v: VaultRecord) {
-  forgetOwnWrite(v);
-  removeVault(v.key);
-  forgetVault(v.key);
-  void revoke(v);
-}
 
 /** One vault this device holds, in one line: its name, and what Parachute holds of it and what for (reachWords.ts). A tap
  *  on it shows why in a sentence, whose it is, and Read only, Sign in again and Sign out; Open stays beside it. */

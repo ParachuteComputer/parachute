@@ -1,7 +1,7 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
 import { describe, expect, it } from "vitest";
-import { parseInviteLink } from "./sharing";
+import { parseInviteLink, signInHubFor } from "./sharing";
 
 const code = "A".repeat(43);
 describe("an invite link", () => {
@@ -15,5 +15,19 @@ describe("an invite link", () => {
       `https://hub.example/invite#${code}/x`, `https://hub.example/invite?code=${code}`, `javascript:alert(1)//invite#${code}`, "Bo", ""]) {
       expect(parseInviteLink(bad), bad).toBeNull();
     }
+  });
+});
+
+// Parachute Cloud's invite page is on my.parachute.computer; its sign-in (the issuer) is cloud.parachute.computer. The
+// code is accepted, and the notebook signed in to, where the person signs in (T-476): else the session lands on the
+// wrong host and Cloud asks for a second code.
+describe("where an invite's person signs in", () => {
+  it("the hub the page's host names, for an invite on this page's own origin; else the invite's own", () => {
+    expect(signInHubFor("https://my.parachute.computer", "https://cloud.parachute.computer", "https://my.parachute.computer")).toBe("https://cloud.parachute.computer");
+    // staging: one origin for both
+    expect(signInHubFor("https://id.example", "https://id.example", "https://id.example")).toBe("https://id.example");
+    // a pasted link to another Parachute, or no host here: the invite's own hub
+    expect(signInHubFor("https://box.example", "https://cloud.parachute.computer", "https://my.parachute.computer")).toBe("https://box.example");
+    expect(signInHubFor("https://my.parachute.computer", null, "tauri://localhost")).toBe("https://my.parachute.computer");
   });
 });

@@ -663,7 +663,10 @@ export const FRAME_KIT = String.raw`(function () {
       revoke: function (vault, noteId) { return call("vaults", "revoke", { vault: vault, noteId: noteId }); },
       readOnly: function (vault) { return call("vaults", "readOnly", { vault: vault }); },
       people: function (vault) { return call("vaults", "people", { vault: vault }); },
-      invite: function (vault, name, from) { return call("vaults", "invite", { vault: vault, name: name, from: from || null }); },
+      // by, on Parachute Cloud: {email, can}, an invite mailed to that address (T-476)
+      invite: function (vault, name, from, by) { return call("vaults", "invite", Object.assign({ vault: vault, name: name, from: from || null }, by && by.email ? { email: by.email, can: by.can || "write" } : {})); },
+      leave: function (vault) { return call("vaults", "leave", { vault: vault }); },
+      copy: function (vault) { return call("vaults", "copy", { vault: vault }); },
       takeBack: function (vault, id) { return call("vaults", "takeBack", { vault: vault, id: id }); },
       end: function (vault, key, name) { return call("vaults", "end", { vault: vault, key: key, name: name || "" }); },
       // who reaches a vault, a key for an AI, ending one (level 6, T-476)

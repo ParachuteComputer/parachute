@@ -196,7 +196,11 @@ declare module "parachute" {
     revoke(vault: string, noteId: string): Promise<unknown>;
     readOnly(vault: string): Promise<unknown>;
     people(vault: string): Promise<unknown>;
-    invite(vault: string, name: string, from?: string): Promise<unknown>;
+    /** `by`: on Parachute Cloud, the address the invite is mailed to and what they may do (T-476). */
+    invite(vault: string, name: string, from?: string | null, by?: { email: string; can?: "read" | "write" }): Promise<unknown>;
+    /** A vault someone shared with you, on Parachute Cloud: leave it; save a copy (its export) first. */
+    leave(vault: string): Promise<unknown>;
+    copy(vault: string): Promise<unknown>;
     takeBack(vault: string, id: string): Promise<unknown>;
     end(vault: string, key: string, name?: string): Promise<unknown>;
     reach(vault: string): Promise<unknown>;

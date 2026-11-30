@@ -6,15 +6,54 @@ import type { PeopleNames } from "../applet/changes";
 import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
 import { withCurrentToken } from "./client";
-import { findVault, originOf, type VaultRecord } from "./store";
+import { hostedNow } from "./hosted";
+import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
 export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null : originOf(rec.issuer));
+
+/** Parachute Cloud shares by email (T-476): its account door, called with the vault's own sign-in, no key. */
+export const sharesByEmail = (rec: VaultRecord): boolean => rec.door === "cloud";
+
+/** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). */
+async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown): Promise<T> {
+  const f = withCurrentToken(rec.key, fetch);
+  const res = await f(`${originOf(rec.issuer)}/account/vaults/${encodeURIComponent(rec.vault)}${path}`, {
+    method, cache: "no-store",
+    headers: { Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const json = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+  if (!res.ok) throw Object.assign(new Error(json?.message ?? `Parachute Cloud answered ${res.status}.`), { code: json?.error ?? String(res.status), status: res.status });
+  return json as T;
+}
+
+type CloudPerson = { id: string; name: string; email: string; can: "read" | "write"; signs_in: "email" | "key" };
+type CloudInvite = { id: string; name: string; email: string; can: "read" | "write"; expires_at: string };
+
+/** Who else is in a vault on Cloud, and its open invites, for its owner. A vault not theirs: `not_owner`. */
+async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
+  try {
+    const r = await cloudCall<{ people: CloudPerson[]; invites: CloudInvite[] }>(rec, "GET", "/people");
+    return {
+      people: r.people.map((p) => ({ key: p.id, name: p.name, role: p.can === "write" ? "member" : "read", email: p.email, signsIn: p.signs_in })),
+      invites: r.invites.map((i) => ({ id: i.id, name: i.name, expires_at: i.expires_at, email: i.email })),
+      from: savedFrom(), byEmail: true,
+    };
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "vault_not_found" || code === "404") return { people: null, invites: null, why: "not_owner" };
+    // a personal Cloudflare door: it invites nobody until its gate (the next slice), and says so
+    if (code === "sharing_unavailable") return { people: null, invites: null, why: "no_hub" };
+    throw e;
+  }
+}
 
 const refusal = (e: unknown) => (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string" ? (e as { code: string; message?: string }) : null);
 
 /** Who else is in the vault, and its open invites: for its owner, signed by the key. */
 export async function vaultPeople(rec: VaultRecord): Promise<PeopleRow> {
+  if (sharesByEmail(rec)) return cloudPeople(rec);
   const hub = sharingHub(rec);
   if (!hub) return { people: null, invites: null, why: "no_hub" };
   const native = await nativeNow();
@@ -54,14 +93,38 @@ async function tool(rec: VaultRecord, name: "invite-to-vault" | "take-back-invit
   return (await native.sharingTool(hub, name, { vault: rec.vault, ...args })) as Record<string, unknown>;
 }
 
-export async function inviteTo(rec: VaultRecord, name: string, from: string | null): Promise<{ id: string; url: string; expires_at: string }> {
+export async function inviteTo(rec: VaultRecord, name: string, from: string | null, by?: { email: string; can: "read" | "write" }): Promise<{ id: string; url: string; expires_at: string; email?: string }> {
+  if (sharesByEmail(rec)) {
+    if (!by) throw new Error("Parachute Cloud invites by email: give their address.");
+    const r = await cloudCall<CloudInvite & { sent: boolean }>(rec, "POST", "/invites", { email: by.email, name, can: by.can, ...(from ? { from } : {}) });
+    if (from) { try { localStorage.setItem(FROM, from); } catch { /* asked again next time */ } }
+    if (!r.sent) throw new Error(`The invite is made, but its mail to ${r.email} didn't go. Take it back and try again.`);
+    return { id: r.id, url: "", expires_at: r.expires_at, email: r.email };
+  }
   const r = await tool(rec, "invite-to-vault", { name, ...(from ? { from } : {}) });
   if (from) { try { localStorage.setItem(FROM, from); } catch { /* kept on the hub too */ } }
   if (typeof r.id !== "string" || typeof r.url !== "string" || typeof r.expires_at !== "string") throw new Error("The hub's answer couldn't be read.");
   return { id: r.id, url: r.url, expires_at: r.expires_at };
 }
-export const takeBackInvite = async (rec: VaultRecord, id: string) => (await tool(rec, "take-back-invite", { id })).taken_back === true;
-export const endAccess = async (rec: VaultRecord, key: string) => (await tool(rec, "revoke-access", { pubkey: key })).revoked === true;
+export const takeBackInvite = async (rec: VaultRecord, id: string) =>
+  sharesByEmail(rec) ? (await cloudCall<{ taken_back?: boolean }>(rec, "DELETE", `/invites/${encodeURIComponent(id)}`)).taken_back === true
+    : (await tool(rec, "take-back-invite", { id })).taken_back === true;
+/** End a person's access: their key on a box, their account (its id) on Cloud. */
+export const endAccess = async (rec: VaultRecord, key: string) =>
+  sharesByEmail(rec) ? (await cloudCall<{ ended?: boolean }>(rec, "DELETE", `/people/${encodeURIComponent(key)}`)).ended === true
+    : (await tool(rec, "revoke-access", { pubkey: key })).revoked === true;
+
+/** Leave a vault someone shared with you (Cloud): your own membership ends; their vault is untouched. */
+export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: boolean }>(rec, "DELETE", "/membership")).left === true;
+
+/** A copy of everything the person can read in a vault, as the vault's own export (a tar of Markdown files and their
+ *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them. */
+export async function copyOf(rec: VaultRecord): Promise<Blob> {
+  const f = withCurrentToken(rec.key, fetch);
+  const res = await f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}` }, cache: "no-store" });
+  if (!res.ok) throw new Error(res.status === 403 ? "This vault doesn't let you take a copy." : `The copy couldn't be made (${res.status}).`);
+  return res.blob();
+}
 
 /** Names already read, per vault and stamp, for this session (a name changes rarely; a new stamp is asked). */
 const known = new Map<string, { name: string | null; you: boolean } | null>();
@@ -70,7 +133,7 @@ const known = new Map<string, { name: string | null; you: boolean } | null>();
  *  only stamps asked about, never a list of everyone in the vault. */
 export async function vaultNames(key: string, bys: string[]): Promise<PeopleNames> {
   const rec = findVault(key);
-  const hub = rec && sharingHub(rec);
+  const hub = rec && (sharesByEmail(rec) ? originOf(rec.issuer) : sharingHub(rec));
   if (!rec || !hub) return {};
   const ask = bys.filter((b) => !known.has(`${key}\u0000${b}`)).slice(0, 100);
   if (ask.length) {
@@ -115,6 +178,34 @@ export async function lookInvite(hub: string, code: string): Promise<InviteView 
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(res.status === 429 ? "The hub asks to wait a moment before trying again." : `The hub didn't answer (${res.status}).`);
   return (await res.json()) as InviteView;
+}
+
+/** Where an invite's person signs in: the Parachute that serves this page when the invite is on this page's own
+ *  origin (Cloud's invite page is on my.parachute.computer, its sign-in on cloud.parachute.computer: the page's host
+ *  names its hub, hosted.ts), else the invite's own hub. Pure. */
+export function signInHubFor(inviteHub: string, hostedHub: string | null, pageOrigin: string): string {
+  return hostedHub && originOf(inviteHub) === pageOrigin ? originOf(hostedHub) : originOf(inviteHub);
+}
+
+/** Parachute Cloud's invite (`join: "email"`): mail the invited address a code. */
+export async function joinInvite(hub: string, code: string): Promise<{ email: string }> {
+  const res = await fetch(`${hub}/account/invites/join`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });
+  const j = (await res.json().catch(() => null)) as { email?: string; message?: string } | null;
+  if (res.status === 404) throw Object.assign(new Error(j?.message ?? "That invite isn't open any more."), { code: "no_invite" });
+  if (!res.ok || typeof j?.email !== "string") throw new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`);
+  return { email: j.email };
+}
+
+/** Accept a Cloud invite with the code mailed to its address, at the Parachute's sign-in origin (`issuer`: Cloud's is
+ *  cloud.parachute.computer while its app is on my.). On a page Cloud serves itself the browser is signed in there as
+ *  them too (with credentials: the two are one site, and Cloud lets only its own origins read the answer). */
+export async function acceptWithCode(issuer: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
+  const own = hostedNow()?.hub === originOf(issuer);
+  const res = await fetch(`${originOf(issuer)}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
+    credentials: own ? "include" : "omit" });
+  const j = (await res.json().catch(() => null)) as { vault?: string; can?: string; signed_in?: boolean; error?: string; message?: string } | null;
+  if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
+  return { vault: j.vault, can: j.can === "read" ? "read" : "write", signed_in: j.signed_in === true };
 }
 
 /** Accept it with the key: null when this device has none (the web), else what it let you into. */

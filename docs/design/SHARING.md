@@ -134,7 +134,7 @@ the stamps, and the token (spec §7.2).
 
 ## Not in this slice
 
-Some types (needs ../grants' table). A member's own AI (spec §5.2). Cloud (below). A hub page at `/invite`. Telling
+Some types (needs ../grants' table). A member's own AI (spec §5.2). A hub page at `/invite`. Telling
 Bo he was invited: the link travels however Aaron sends it. "Ended by Aaron" (a 401 can't say who). Naming an OAuth
 connector apart from its person on a released core: Bo's Claude connector reads "Bo" there; a vault that lists its
 writers reads "Bo's Claude".
@@ -150,13 +150,36 @@ writers reads "Bo's Claude".
 3. **Benjamin: which credential signs owner calls?** The slice: the owner's key, NIP-98, at the account MCP, as
    `grant-access` is today. ../grants' `POST /account/keys` should use the same, so the app has one way.
 4. **Decision G** (spec): the old `v1/sharing.test.ts` levels-and-groups model. This flow assumes 1.0 replaces it.
-5. **Cloud**: no key sign-in at Cloud's identity yet (spec §8), so sharing is box-only, and a friend off the
-   tailnet can't reach a box. Decision F's lean (the first shared vault lives on Cloud) needs that first. The door
-   contracts record it (`deliberate.json` `share-a-vault`).
+5. **Cloud**: settled (T-476, Aaron's five calls of 11-30). Parachute Cloud shares by email; see "On Parachute Cloud"
+   below. The door contracts record both ways (`deliberate.json` `share-a-vault`, `share-by-email`).
 6. **Which app wrote.** Settled (T-476): the vault lists its writers (`GET /api/writers`: each stamp with the name the
    person approved and its kind), so "You, on your phone" and "Bo's Claude" read apart from "You" and "Bo".
 7. **A device gate on inviting.** Invite and End are signed with the everyday key, with no device unlock. Lean: put
    them under the approvals level (KEYRING.md), since an invite lets a person in.
+
+## On Parachute Cloud: by email (T-476)
+
+Aaron, 11-30, on the five leans: no held keys; Cloud first, then a person's own Cloudflare door (after its gate); a code
+before anything opens; can change or can only read, the whole vault, free, owns nothing, about ten to a vault.
+
+1. **Aaron invites.** Sharing → **Invite someone** → their email, what he calls them, **Can change** or **Can only
+   read** → **Send**, after the app's own sheet. Cloud mails the invite (`POST <cloud>/account/vaults/<v>/invites`).
+2. **Bo opens the mail.** The link is the app's own page, `<app>/invite#<code>`: it shows who (the name Aaron gave
+   himself and his address), which notebook and what Bo may do, and opens nothing. **Join as bo@…** mails him a 6-digit
+   code (Cloud's sign-in code: 10 minutes, five tries). He types it: the app sends it to Cloud's sign-in origin (the
+   issuer, `cloud.` while the app is on `my.`: one site, and Cloud answers only its own origins with credentials), so
+   he is in and signed in to Cloud as that address (an account with no vault of its own, free), and the notebook opens
+   as someone else's. No password, no app, no key. A forwarded mail lets nobody in.
+3. **Bo works.** Parachute's own web app is the only app Cloud lets into a shared vault in this slice, at his level,
+   never admin. His writes are stamped with his account, and Changes names them "Bo" (`/account/vaults/<v>/names`).
+4. **Aaron's list** says "Bo · can change · bo@… · signs in by email" (or "with their key", once Bo links his own key
+   to his account: an invite by email then reaches that key too, accepted with the account token the key signs in to).
+5. **End or Leave.** Aaron's **End**, or Bo's **Leave** (Sharing, on a vault shared with him, with **Take a copy**
+   first: the vault's export), ends the membership: his tokens are revoked and the vault refuses him from its next
+   request. A handover of the vault, or either account's delete, ends every member too.
+
+Not in this slice: phones and Macs open a shared Cloud vault in the browser for now (the installed app's sign-in to a
+shared vault, and a member's own AI, come next); the personal Cloudflare door refuses these routes until its gate.
 
 ## Subtract
 

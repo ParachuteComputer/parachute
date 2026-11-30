@@ -1177,9 +1177,10 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
   const [ended, setEnded] = useState<Ended[]>([]);
   const [from, setFrom] = useState<string | null>(null);
   const [made, setMade] = useState<{ id: string; name: string; url: string; until: string } | null>(null);
+  const [sent, setSent] = useState<{ name: string; email: string; until: string } | null>(null);
   useEffect(() => {
     let on = true;
-    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null);
+    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null); setSent(null);
     const ask = (vaults as { hubs?: () => Promise<{ address: string | null; vaults: string[] }[]> }).hubs;
     if (typeof ask === "function") ask().then((hs) => { if (on) setOne(hs.find((h) => h.vaults.includes(v.key))?.address ?? null); }, () => {});
     return () => { on = false; };
@@ -1237,13 +1238,15 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
     ...(fromHub ? [] : np?.people ?? []).filter((p) => !gone(p.key)).map((p) => {
       const name = p.name ?? UNNAMED;
       const vault = v.key;
-      return { key: p.key, title: name, meta: <>{roleWords(p.role)}{p.name ? null : keyDetails(p.key)}</>, aside: endButton(name, () => void (vaults as any).end(vault, p.key).then((r: { ended?: boolean }) => {
+      // on Parachute Cloud a person is their address: how they sign in, never a key to tell them apart by
+      const meta = np?.byEmail ? `${p.role === "read" ? "can only read" : "can change"} · ${p.email ?? ""} · ${p.signsIn === "key" ? "signs in with their key" : "signs in by email"}` : null;
+      return { key: p.key, title: name, meta: meta ?? <>{roleWords(p.role)}{p.name ? null : keyDetails(p.key)}</>, aside: endButton(name, () => void (vaults as any).end(vault, p.key).then((r: { ended?: boolean }) => {
         didEnd({ key: p.key, group: "people", title: name }, vault);
         toast(r?.ended === false ? "Already ended." : `${p.name ? `${p.name}'s` : "Their"} access is ended.`);
         return Promise.all([reach.load(), people.load()]);
-      }, (e: unknown) => quiet(e, "Not ended")), p.name ? null : p.key) };
+      }, (e: unknown) => quiet(e, "Not ended")), p.name || np?.byEmail ? null : p.key) };
     }),
-    ...(np?.invites ?? []).map((i) => ({ key: i.id, title: i.name, meta: `invited · the link works once, until ${when.date(i.expires_at)}`,
+    ...(np?.invites ?? []).map((i) => ({ key: i.id, title: i.name, meta: i.email ? `invited · ${i.email} · until ${when.date(i.expires_at)}` : `invited · the link works once, until ${when.date(i.expires_at)}`,
       aside: <Button small kind="quiet" aria-label={`Take back the invite for ${i.name}`} onClick={() => (vaults as any).takeBack(v.key, i.id).then((r: { takenBack?: boolean }) => { toast(r?.takenBack === false ? `The invite for ${i.name} was already used or taken back.` : `The invite for ${i.name} is taken back.`); if (made?.id === i.id) setMade(null); return people.load(); }, (e: unknown) => quiet(e, "Not taken back"))}>Take back</Button> })),
   ];
   // apps and devices: this Parachute, the applets let in on this device, Parachute on your other devices, app keys
@@ -1286,7 +1289,10 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
             : `Sharing ${v.name} with people isn't on this host yet.`}</p>
             : from === null
               ? <Field label="Your name, as the people you invite see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void setFrom(x) : Promise.reject(new Error("name")))} />
-              : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
+              : np?.byEmail
+                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); void people.load(); }} />
+                : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
+          {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
             <p className="note-meta">Send this link to {made.name} however you like. It works once, until {when.date(made.until)}.</p>
             <p className="addr">{made.url}</p>
@@ -1302,6 +1308,7 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
+        {!v.mine && v.cloud && <Shared v={v} back={back} />}
         {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
         <List label="Apps and devices" rows={[
           { key: "self:app", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,
@@ -1314,6 +1321,50 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
         {pub && pub.length > 0 && <List label="Anyone with the link" rows={pub.map((r) => ({ key: r.id, title: r.title, meta: v.view === null ? "marked published: this Parachute has no link for it yet" : "published: anyone with its link can read it" }))} />}
       </section>}
     </Page>
+  );
+}
+
+/** Invite someone by email (Parachute Cloud, T-476): their address, what you call them, can change or can only read.
+ *  Cloud mails them the invite; they type a code it mails them, and are in. */
+function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string }) => void }) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [can, setCan] = useState<"write" | "read">("write");
+  const [busy, setBusy] = useState(false);
+  const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && name.trim().length > 0;
+  const go = () => {
+    if (!nameOk(name)) return;
+    setBusy(true);
+    (vaults as any).invite(v.key, name.trim(), from, { email: email.trim(), can }).then((r: { email?: string; expires_at: string }) => {
+      sent({ name: name.trim(), email: r.email ?? email.trim(), until: r.expires_at });
+      setEmail(""); setName("");
+    }, (e: unknown) => quiet(e, "Not sent")).finally(() => setBusy(false));
+  };
+  return (
+    <div className="give">
+      <Field label="Their email" value={email} onChange={setEmail} placeholder="bo@example.com" />
+      <Field label="What you call them" value={name} onChange={setName} placeholder="Bo" />
+      <div className="chips" role="group" aria-label="They">
+        <Button small kind={can === "write" ? "primary" : "plain"} aria-pressed={can === "write"} onClick={() => setCan("write")}>Can change</Button>
+        <Button small kind={can === "read" ? "primary" : "plain"} aria-pressed={can === "read"} onClick={() => setCan("read")}>Can only read</Button>
+      </div>
+      <p className="note-meta">We mail them an invite. They type a code we send to that address, and they're in {v.name}: no password, no app. Their changes show as {name.trim() || "theirs"}.</p>
+      <div className="acts"><Button small kind="primary" disabled={!ok} busy={busy} onClick={go}>Send</Button></div>
+    </div>
+  );
+}
+
+/** A vault someone shared with you on Parachute Cloud: take a copy of it, or leave it. */
+function Shared({ v, back }: { v: Held; back: { label: string; onPress: () => void } }) {
+  const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
+  const copy = () => { setBusy("copy"); (vaults as any).copy(v.key).then(() => toast(`A copy of ${v.name} is in your downloads.`), (e: unknown) => quiet(e, "No copy made")).finally(() => setBusy(null)); };
+  const leave = () => { setBusy("leave"); (vaults as any).leave(v.key).then((r: { left?: boolean }) => { if (r?.left) { toast(`You left ${v.name}.`); back.onPress(); } }, (e: unknown) => quiet(e, "Not left")).finally(() => setBusy(null)); };
+  return (
+    <section aria-label="Shared with you">
+      <p className="sect">Shared with you</p>
+      <p className="note-meta">{v.name} is someone else's. You can take a copy of everything in it before you leave.</p>
+      <div className="acts"><Button small busy={busy === "copy"} disabled={busy !== null} onClick={copy}>Take a copy</Button> <Button small kind="quiet" busy={busy === "leave"} disabled={busy !== null} onClick={leave}>Leave</Button></div>
+    </section>
   );
 }
 

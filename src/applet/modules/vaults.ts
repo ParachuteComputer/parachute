@@ -42,6 +42,8 @@
 //     people({vault})                          who else is in the vault, for its owner: {people, invites}, or
 //                                              {people: null, why} where this can't be read (docs/design/SHARING.md)
 //     invite({vault, name, from?})             a link that lets one person in (read and change everything): {url, ...}
+//     invite({vault, name, from?, email, can}) on Parachute Cloud: an invite mailed to `email`, can "write" or "read"
+//     leave({vault}) / copy({vault})           a vault someone shared with you (Cloud): leave it; save a copy first
 //     takeBack({vault, id})                    an invite nobody took yet, taken back
 //     end({vault, key})                        a person's access ended: their next request is refused
 //     reach({vault})                           who reaches the vault, each key, AI, app and person by name (level 6,
@@ -110,11 +112,18 @@ export type AppletRow = { id: string; name: string; glyph: string; href: string;
   copyOf?: string };
 export type WatchEvent = { upsert?: Rec } | { remove?: string };
 /** A person in a vault, as its owner sees them (the hub's `list-access`): their key, what they may do, their name. */
-export type PersonRow = { key: string; name: string | null; role: "read" | "member" | "write" | string };
-export type InviteRow = { id: string; name: string; expires_at: string };
+/** An address as Cloud takes one for an invite; a Cloud account's id (a person on a vault there, T-476). */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export type PersonRow = { key: string; name: string | null; role: "read" | "member" | "write" | string;
+  /** on Parachute Cloud (T-476): their address, and whether they sign in by email or with their own key */
+  email?: string; signsIn?: "email" | "key" };
+export type InviteRow = { id: string; name: string; expires_at: string; email?: string };
 export type PeopleRow = { people: PersonRow[]; invites: InviteRow[];
   /** the person's own name as the people they invite see it, kept on this device (null: not given yet) */
-  from?: string | null } | { people: null; invites: null; why: "no_key" | "not_owner" | "no_hub" | "unknown_key" };
+  from?: string | null;
+  /** the hub invites by email (Parachute Cloud), not by a link the owner sends */
+  byEmail?: boolean } | { people: null; invites: null; why: "no_key" | "not_owner" | "no_hub" | "unknown_key" };
 /** One key, AI or app that reaches a vault, as the hub lists it (vault/manage.ts): what it may do, to which types (null:
  *  all of them), until when. `self`: this device's Parachute. */
 export type ReachRow = { id: string; name: string; who: "person" | "agent" | "app" | "service"; app: string | null; can: "read" | "change" | "manage" | "backup";
@@ -168,7 +177,10 @@ export type VaultsDeps = {
   knownNames?(vault: string, bys: string[]): PeopleNames;
   /** Sharing with people (docs/design/SHARING.md): each a request the person's key signs at the vault's hub. */
   people?(vault: string): Promise<PeopleRow>;
-  invite?(vault: string, name: string, from: string | null): Promise<{ id: string; url: string; expires_at: string }>;
+  invite?(vault: string, name: string, from: string | null, by?: { email: string; can: "read" | "write" }): Promise<{ id: string; url: string; expires_at: string; email?: string }>;
+  /** Leave a vault someone shared with you (Parachute Cloud), and a copy of it to take first. */
+  leave?(vault: string): Promise<boolean>;
+  copy?(vault: string): Promise<void>;
   takeBack?(vault: string, id: string): Promise<boolean>;
   end?(vault: string, key: string): Promise<boolean>;
   /** Who reaches a vault (vault/manage.ts), while Parachute manages it; null when it doesn't now; false when the hub
@@ -963,19 +975,48 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       },
       invite: {
         cap: null,
-        validate: one((p) => (vaultOnly(["name", "from"])(p) && personName(p.name)
-          && (p.from === undefined || p.from === null || personName(p.from)) ? p as { vault: string; name: string; from?: string | null } : null), "sharing"),
-        async run({ vault, name, from }: { vault: string; name: string; from?: string | null }, _s, ctx) {
+        validate: one((p) => (vaultOnly(["name", "from", "email", "can"])(p) && personName(p.name)
+          && (p.from === undefined || p.from === null || personName(p.from))
+          && (p.email === undefined || (typeof p.email === "string" && EMAIL.test(p.email.trim()) && p.email.length <= 254))
+          && (p.can === undefined || p.can === "read" || p.can === "write")
+          ? p as { vault: string; name: string; from?: string | null; email?: string; can?: "read" | "write" } : null), "sharing"),
+        async run({ vault, name, from, email, can }: { vault: string; name: string; from?: string | null; email?: string; can?: "read" | "write" }, _s, ctx) {
           const v = held(vault); ctx.charge(2);
           if (!deps.invite) throw refuse("inviting people needs your key: use Parachute on your phone or Mac");
-          // a link that lets someone in is the person's to make, on the app's own sheet: an applet never gets one unasked
+          const signed = from?.trim() ? ` It says it is from ${sheetText(from.trim())}.` : "";
+          // letting someone in is the person's own act, on the app's own sheet: an applet never does it unasked
+          if (email !== undefined) {
+            const what = can === "read" ? "read everything" : "read and change everything";
+            await askFirst(deps, { title: `Invite ${sheetText(name)} to ${sheetText(v.name)}?`,
+              body: `Parachute mails ${sheetText(email.trim())} an invite. Only someone who can read that inbox gets in: they type a code we mail them. They can ${what} in ${sheetText(v.name)}, for 7 days to accept, and you can end it any time.${signed}`, act: "Send" });
+            try { return await deps.invite(vault, name.trim(), from?.trim() || null, { email: email.trim(), can: can ?? "write" }); } catch (e) { throw failed(e); }
+          }
           await askFirst(deps, { title: `Invite ${sheetText(name)} to ${sheetText(v.name)}?`,
-            body: `You get a link to send ${sheetText(name)}. Whoever opens it with their own key can read and change everything in ${sheetText(v.name)} (${sheetText(v.host)}). It works once, for 7 days, and you can end it any time.${from?.trim() ? ` It says it is from ${sheetText(from.trim())}.` : ""}`, act: "Make the link" });
+            body: `You get a link to send ${sheetText(name)}. Whoever opens it with their own key can read and change everything in ${sheetText(v.name)} (${sheetText(v.host)}). It works once, for 7 days, and you can end it any time.${signed}`, act: "Make the link" });
           try { return await deps.invite(vault, name.trim(), from?.trim() || null); } catch (e) { throw failed(e); }
         },
       },
+      leave: {
+        cap: null, validate: one(vaultOnly(), "sharing"),
+        async run({ vault }: { vault: string }, _s, ctx) {
+          const v = held(vault); ctx.charge(2);
+          if (!deps.leave || !v.cloud) throw refuse("leaving is for a vault someone shared with you on Parachute Cloud");
+          await askFirst(deps, { title: `Leave ${sheetText(v.name)}?`, body: `You can no longer read or change ${sheetText(v.name)} (${sheetText(v.host)}), on any device. What you wrote stays there, under your name. To come back, its owner invites you again.`, act: "Leave" });
+          try { return { left: await deps.leave(vault) }; } catch (e) { throw failed(e); }
+        },
+      },
+      copy: {
+        cap: null, validate: one(vaultOnly(), "sharing"),
+        async run({ vault }: { vault: string }, _s, ctx) {
+          const v = held(vault); ctx.charge(2);
+          if (!deps.copy) throw refuse("this Parachute can't save a copy here");
+          // everything the person can read there, into their downloads: theirs to say, on the app's own sheet
+          await askFirst(deps, { title: `Save a copy of ${sheetText(v.name)}?`, body: `Everything you can read in ${sheetText(v.name)} (${sheetText(v.host)}), as Markdown files in one .tar, into your downloads.`, act: "Save" });
+          try { await deps.copy(vault); return null; } catch (e) { throw failed(e); }
+        },
+      },
       takeBack: {
-        cap: null, validate: one((p) => (vaultOnly(["id"])(p) && typeof p.id === "string" && /^[0-9a-f]{64}$/.test(p.id) ? p as { vault: string; id: string } : null), "sharing"),
+        cap: null, validate: one((p) => (vaultOnly(["id"])(p) && typeof p.id === "string" && /^(?:[0-9a-f]{64}|[A-Za-z0-9_-]{16})$/.test(p.id) ? p as { vault: string; id: string } : null), "sharing"),
         async run({ vault, id }: { vault: string; id: string }, _s, ctx) {
           held(vault); ctx.charge(1);
           if (!deps.takeBack) throw refuse("this needs your key");
@@ -983,7 +1024,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         },
       },
       end: {
-        cap: null, validate: one((p) => (vaultOnly(["key", "name"])(p) && typeof p.key === "string" && /^[0-9a-f]{64}$/.test(p.key) && (p.name === undefined || typeof p.name === "string") ? p as { vault: string; key: string; name?: string } : null), "sharing"),
+        cap: null, validate: one((p) => (vaultOnly(["key", "name"])(p) && typeof p.key === "string" && (/^[0-9a-f]{64}$/.test(p.key) || UUID.test(p.key)) && (p.name === undefined || typeof p.name === "string") ? p as { vault: string; key: string; name?: string } : null), "sharing"),
         async run({ vault, key }: { vault: string; key: string }, _s, ctx) {
           const v = held(vault); ctx.charge(2);
           if (!deps.end || !deps.people) throw refuse("this needs your key");
@@ -993,7 +1034,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!person) throw refuse("no one with that key is in this vault");
           const short = `${key.slice(0, 8)}…`;
           const who = person.name ? sheetText(person.name) : `The key ${short}`;
-          await askFirst(deps, { title: `End ${who}'s access to ${sheetText(v.name)}?`, body: `${who} (key ${short}) can no longer read or change ${sheetText(v.name)} (${sheetText(v.host)}), on any device. What they wrote stays, under their name.`, act: "End" });
+          // on Cloud a person is their address (T-476); on a box, their key
+          const known = person.email ? sheetText(person.email) : `key ${short}`;
+          await askFirst(deps, { title: `End ${who}'s access to ${sheetText(v.name)}?`, body: `${who} (${known}) can no longer read or change ${sheetText(v.name)} (${sheetText(v.host)}), on any device. What they wrote stays, under their name.`, act: "End" });
           try { return { ended: await deps.end(vault, key) }; } catch (e) { throw failed(e); }
         },
       },

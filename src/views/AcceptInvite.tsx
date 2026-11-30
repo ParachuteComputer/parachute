@@ -1,35 +1,83 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Bar } from "../ui/Bar";
 import { useKey } from "../key/key";
-import { acceptWithKey, lookInvite, parseInviteLink } from "../vault/sharing";
-import { startSignIn, signInWords } from "../vault/signInFlow";
+import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
+import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
+import { inShell } from "../vault/oauth";
+import { readHosted } from "../vault/hosted";
 import type { InviteView } from "../services/native";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
+type Held = InviteView & { hub: string; code: string };
 
-/** Accept an invite to someone's vault (docs/design/SHARING.md): paste the link, read who and what, Accept. Your key
- *  signs the acceptance; then the usual sign-in to their Parachute, as someone else's, and the vault opens. */
+/** The invite in this page's own address (`/invite#<code>`, the link Parachute Cloud mails), else null. */
+function fromAddress(): { hub: string; code: string } | null {
+  if (typeof window === "undefined" || window.location.pathname.replace(/\/+$/, "") !== "/invite") return null;
+  return parseInviteLink(window.location.href);
+}
+
+/** Accept an invite to someone's vault (docs/design/SHARING.md). Two kinds:
+ *  - Parachute Cloud's, by email (T-476): the mailed link opens this page; Join mails the invited address a code; the
+ *    code lets them in (no password, no app, no key), and their notebook opens.
+ *  - a box's, by link: paste it, read who and what, Accept; your key signs the acceptance, then the usual sign-in. */
 export default function AcceptInvite() {
   const key = useKey();
   const [link, setLink] = useState("");
-  const [invite, setInvite] = useState<(InviteView & { hub: string; code: string }) | null>(null);
+  const [invite, setInvite] = useState<Held | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // accepted already (the sign-in after it is what's left): Accept again would find the invite used
   const [accepted, setAccepted] = useState(false);
   // an accept that failed without the hub's answer may have gone through: then a second one finds the invite used
   const [unsure, setUnsure] = useState(false);
+  // Cloud's: the address the code was mailed to, once Join was pressed; and the code typed
+  const [mailed, setMailed] = useState<string | null>(null);
+  const [signin, setSignin] = useState("");
 
-  async function read(e: FormEvent) {
-    e.preventDefault();
-    const at = parseInviteLink(link);
-    if (!at) { setError("That isn't an invite link. It looks like https://their-hub.example/invite#…"); return; }
+  async function lookAt(at: { hub: string; code: string }) {
     setBusy(true); setError(null);
     try {
       const v = await lookInvite(at.hub, at.code);
       if (!v) setError("That invite isn't open: it may be used, taken back or past its date. Ask for a new one.");
       else setInvite({ ...v, ...at });
     } catch (x) { setError(x instanceof Error ? x.message : "The hub didn't answer."); } finally { setBusy(false); }
+  }
+
+  // opened from the mailed link: read it at once (reading changes nothing; Join and the code are buttons)
+  useEffect(() => { const at = fromAddress(); if (at) void lookAt(at); }, []);
+
+  async function read(e: FormEvent) {
+    e.preventDefault();
+    const at = parseInviteLink(link);
+    if (!at) { setError("That isn't an invite link. It looks like https://their-hub.example/invite#…"); return; }
+    await lookAt(at);
+  }
+
+  async function join() {
+    if (!invite) return;
+    setBusy(true); setError(null);
+    try { setMailed((await joinInvite(invite.hub, invite.code)).email); } catch (x) { setError(signInWords(x)); } finally { setBusy(false); }
+  }
+
+  async function openWithCode(e: FormEvent) {
+    e.preventDefault();
+    if (!invite) return;
+    setBusy(true); setError(null);
+    try {
+      // accepted where its Parachute signs people in (its issuer: cloud. while this page is on my.), so the sign-in that
+      // opens the notebook finds them signed in
+      const hub = signInHubFor(invite.hub, (await readHosted())?.hub ?? null, window.location.origin);
+      const r = accepted ? null : await acceptWithCode(hub, invite.code, signin.replace(/\s+/g, ""));
+      if (r) setAccepted(true);
+      // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
+      // signed this browser in; elsewhere Cloud's sign-in page asks for it)
+      const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
+      window.location.assign(next.go);
+    } catch (x) {
+      setBusy(false);
+      const r = x as { code?: string; message?: string };
+      setError(r?.code === "bad_code" ? "That code didn't work. Check the newest mail, or ask for a new code." : signInWords(x));
+    }
   }
 
   async function accept() {
@@ -59,10 +107,14 @@ export default function AcceptInvite() {
     }
   }
 
+  const byEmail = invite?.join === "email";
+  const can = invite?.can === "read" ? "You can read everything in it." : "You can read and change everything in it.";
   return (
     <main className="screen">
-      <Bar title="Accept an invite" back="/settings" />
-      {!invite ? <form className="card stack" onSubmit={read}>
+      <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/settings" />
+      {!invite ? (fromAddress() ? <section className="card stack" aria-label="The invite">
+        {error ? <p className="error" role="alert">{error}</p> : <p>Reading the invite…</p>}
+      </section> : <form className="card stack" onSubmit={read}>
         <label className="field">
           <span>The invite link</span>
           <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://their-hub.example/invite#…"
@@ -70,7 +122,25 @@ export default function AcceptInvite() {
         </label>
         {error && <p className="error" id="accept-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
-      </form> : <section className="card stack" aria-label="The invite">
+      </form>) : byEmail ? <section className="card stack" aria-label="The invite">
+        <p className="lead">{invite.from ?? "Someone"}{invite.from_email && invite.from_email !== invite.from ? ` (${invite.from_email})` : ""} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
+        <p>{can} Your changes show under the name {invite.name}, and {invite.from ?? "its owner"} can end your access any time.</p>
+        {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a notebook shared with you opens there.</p>
+          : !mailed ? <>
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="primary" type="button" disabled={busy} onClick={() => void join()}>{busy ? "Sending…" : `Join as ${invite.email}`}</button>
+            <p className="small">We mail a code to {invite.email}. No password, no app, and it's free.</p>
+          </> : <form className="stack" onSubmit={openWithCode}>
+            <label className="field">
+              <span>The code we mailed to {mailed}</span>
+              <input inputMode="numeric" autoComplete="one-time-code" placeholder="123 456" value={signin} onChange={(e) => setSignin(e.target.value)}
+                aria-invalid={!!error} aria-describedby={error ? "code-error" : undefined} />
+            </label>
+            {error && <p className="error" id="code-error" role="alert">{error}</p>}
+            <button className="primary" type="submit" disabled={busy || signin.replace(/\s+/g, "").length !== 6}>{busy ? "Opening…" : `Open ${invite.vault}`}</button>
+            <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>
+          </form>}
+      </section> : <section className="card stack" aria-label="The invite">
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, on {hostOf(invite.hub)}.</p>
         <p>You can read and change everything in it. Your changes show as {invite.name}'s{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
         {error && <p className="error" role="alert">{error}</p>}

@@ -9,6 +9,8 @@ import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
 import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
+import { saveFileOut } from "./device";
+import { signOutVault } from "../vault/signOut";
 import { isMine } from "../vault/whose";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
 import { forgetOwnWrite } from "../vault/writeAsk";
@@ -23,7 +25,7 @@ import { dOf } from "../applet/approvals";
 import { setDevicePick } from "../applet/pickStore";
 import { forgetSaved } from "./saved";
 import { officialCopyOf } from "../applet/parachuteSource";
-import { endAccess, inviteTo, knownNames, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
+import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
@@ -243,7 +245,15 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     names: (key, bys) => (opts.given(key) ? vaultNames(key, bys) : Promise.reject(new Error(NOT_GIVEN))),
     knownNames: (key, bys) => (opts.given(key) ? knownNames(key, bys) : {}),
     people: (key) => vaultPeople(rec(key)),
-    invite: (key, name, from) => inviteTo(rec(key), name, from),
+    invite: (key, name, from, by) => inviteTo(rec(key), name, from, by),
+    leave: async (key) => {
+      const v = rec(key);
+      const left = await leaveVault(v);
+      // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
+      if (left) signOutVault(v);
+      return left;
+    },
+    copy: async (key) => { const v = rec(key); await saveFileOut(`${v.vault}.tar`, await (await copyOf(v)).arrayBuffer(), "application/x-tar"); },
     takeBack: (key, id) => takeBackInvite(rec(key), id),
     end: (key, pubkey) => endAccess(rec(key), pubkey),
     confirm: opts.confirm,

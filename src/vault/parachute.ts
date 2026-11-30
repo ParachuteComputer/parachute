@@ -111,7 +111,9 @@ export function rpcAnswer(text: string): unknown {
 /** The vaults the hub lists for the person, and whether they are every vault on it (`covered: "all"`: the person runs
  *  the hub) rather than the ones given to them. `home`: the one that holds their settings or app record, when the sign-in
  *  could ask (homeFrom). */
-export type Listed = { vaults: string[]; all: boolean; home?: string | null };
+export type Listed = { vaults: string[]; all: boolean; home?: string | null;
+  /** Vaults someone else owns and shared with the person (Parachute Cloud's `shared`, T-476): each at the level given. */
+  shared?: { name: string; level: Level }[] };
 
 /** What the hub answered to `list-vaults` (a JSON-RPC result whose text is JSON). Only names a vault can have, each once,
  *  sorted; at most MAX_VAULTS. */
@@ -119,9 +121,14 @@ export function listFrom(body: unknown): Listed {
   const r = body as { result?: { isError?: boolean; content?: { type?: string; text?: string }[] }; error?: unknown } | null;
   if (!r || r.error || r.result?.isError) throw new Error("The hub didn't list your vaults.");
   const text = r.result?.content?.find((c) => c.type === "text")?.text;
-  let parsed: { vaults?: { name?: unknown }[]; covered?: unknown };
+  let parsed: { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
   try { parsed = JSON.parse(text ?? "") as typeof parsed; } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
-  return { vaults: cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name)), all: parsed.covered === "all" };
+  const vaults = cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name));
+  // a row with `door` lives on another Parachute (T-476 cross-door, the next slice): this app holds no token there
+  // yet, so it isn't one to open here; the person's AI reaches it through the account door
+  const shared = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; level?: unknown; door?: unknown }[] : []).flatMap((x) =>
+    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const }] : []);
+  return { vaults, all: parsed.covered === "all", ...(shared.length ? { shared } : {}) };
 }
 
 /** The one call that lists the person's vaults: `list-vaults` on the hub's account MCP. */
