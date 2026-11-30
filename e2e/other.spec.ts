@@ -46,7 +46,7 @@ test("the org's vault, added with the person's key as someone else's, is marked 
 test("an applet brought in from Techne: a pointer in the home vault, its card says whose, it reads only Techne, and a change upstream asks again", async ({ page }) => {
   await signInWithKey(page, techneState(), ORG_VAULT);
   await withNoticeBoard(async (id) => {
-    await page.goto("/");
+    await page.goto("/applets");
     // long-press (a right-click) on Techne's applet: bring it in; open on start isn't offered for someone else's code
     await theirs(page).click({ button: "right" });
     const sheet = ui(page).getByRole("dialog", { name: "Notice board" });
@@ -77,7 +77,7 @@ test("an applet brought in from Techne: a pointer in the home vault, its card sa
     // Techne changes it: the card comes back, headed so, and nothing runs until Allow, which re-pins the pointer
     const cur = one(await org("GET", `notes?id=${id}`));
     await org("PATCH", `notes/${id}`, { content: NOTICE.replace("<h1>Notice board</h1>", "<h1>Notice board, new</h1>"), if_updated_at: cur.updatedAt });
-    await page.goto("/");
+    await page.goto("/applets");
     await brought(page).click();
     await expect(page.getByText("techne changed «Notice board» since you brought it in")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);

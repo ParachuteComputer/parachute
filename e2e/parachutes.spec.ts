@@ -61,6 +61,7 @@ test("sign in once per hub with the key: the home read, every other vault of you
 
   // another vault, opened: the hub asks to read that one, and its applet runs through that vault's own token
   expect(await openVault(page, "letters")).toBe(1);
+  await page.goto("/applets");
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Post/ }).filter({ hasText: "letters" }).click();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.frameLocator("iframe.applet-frame:visible").getByText("In letters.")).toBeVisible();

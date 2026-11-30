@@ -20,7 +20,7 @@ type Row = { id: string; path: string; updatedAt: string; metadata: Record<strin
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 // a vault with no record under the newer names gets a new one under the older (Parachute/Apps, parachute-app, fields.app),
 // which builds from before 11-20 read: a raise made here reaches a device still on one (shell/homeSettings.ts changeBundle)
-const appRecord = async () => (await tagged("parachute-app")).find((n) => n.path.replace(/\.md$/, "") === "Parachute/Apps/everything");
+const appRecord = async () => (await tagged("parachute-app")).find((n) => n.path.replace(/\.md$/, "") === "Parachute/Apps/start");
 const security = (p: Page) => p.locator("section", { has: p.getByRole("heading", { name: "Security" }) });
 const group = (p: Page, name: string) => security(p).getByRole("group", { name });
 const locked = (p: Page) => p.getByRole("dialog", { name: "Parachute is locked" });
@@ -66,8 +66,8 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     await group(page, "Lock after").getByRole("button", { name: "Off" }).click();
     await security(page).getByRole("button", { name: "Change" }).click();
     await expect(security(page).getByRole("status")).toContainText("signed for your other devices");
-    const signed = (await tagged("parachute-approval")).find((n) => n.path.endsWith("/security-everything"));
-    expect(JSON.parse(signed!.metadata.approval.content)).toMatchObject({ approved: true, code: "levels:v1:approvals=unlock,code=unlock,join=passcode,idle=0", subject: { vault: VAULT, record: "security-everything", applet: "security" } });
+    const signed = (await tagged("parachute-approval")).find((n) => n.path.endsWith("/security-start"));
+    expect(JSON.parse(signed!.metadata.approval.content)).toMatchObject({ approved: true, code: "levels:v1:approvals=unlock,code=unlock,join=passcode,idle=0", subject: { vault: VAULT, record: "security-start", applet: "security" } });
     await expect.poll(async () => (await appRecord())?.metadata.app.security.idle).toBe(0);
 
     // someone who can write the vault, without the key: cards to a tap, joining to a tap. Nothing loosens here
