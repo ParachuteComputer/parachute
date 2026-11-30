@@ -154,7 +154,7 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await expect(v.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
   const boRun = v.getByRole("region", { name: /^Bo, Today$/ });
   await expect(boRun.getByRole("button", { name: /Changed Leek soup/ })).toBeVisible({ timeout: 20_000 });
-  await expect(v.getByRole("region", { name: /^You, in Parachute here, Today$/ }).getByRole("button", { name: /Changed Bread/ })).toBeVisible();
+  await expect(v.getByRole("region", { name: /^You, here, Today$/ }).getByRole("button", { name: /Changed Bread/ })).toBeVisible();
   // the record's History says Bo too
   await boRun.getByRole("button", { name: /Changed Leek soup/ }).click();
   await expect(v.getByRole("article", { name: "Changed Leek soup" })).toContainText("Changed by Bo");
@@ -165,7 +165,7 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   const bv = vaultApplet(bo.page);
   await expect(bv.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
   await expect(bv.getByRole("region", { name: /^Aaron, Today$/ }).getByRole("button", { name: /Changed Bread/ })).toBeVisible({ timeout: 20_000 });
-  await expect(bv.getByRole("region", { name: /^You, in Parachute here, Today$/ }).getByRole("button", { name: /Changed Leek soup/ })).toBeVisible();
+  await expect(bv.getByRole("region", { name: /^You, here, Today$/ }).getByRole("button", { name: /Changed Leek soup/ })).toBeVisible();
 
   // ── Aaron ends it: Bo's next read is refused
   const boToken = await bo.page.evaluate((vault) => (JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string; accessToken: string }[]).find((r) => r.vault === vault)?.accessToken ?? null, SHARED);

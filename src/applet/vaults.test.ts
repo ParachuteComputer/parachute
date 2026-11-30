@@ -294,6 +294,7 @@ describe("what shows, from what was read before (T-476)", () => {
     await c("types", { vault: "home" });
     // the record, and the names it is drawn with
     expect([...new Set(reads.map((p) => p.split("?")[0]))].sort()).toEqual(["/records/a", "/types"]);
+    // a record that says no writer: the vault's writers aren't asked
     expect([...new Set(calls.filter((x) => x.method === "GET").map((x) => x.path.split("?")[0]))].sort()).toEqual(["/records", "/types"]);
   });
   it("a change is judged on the hub now: the record as it is, and the types that publish", async () => {
