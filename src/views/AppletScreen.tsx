@@ -362,17 +362,18 @@ export default function AppletScreen() {
   // card shows over the old version (or, on Cloud, the new one runs with a quiet line), instead of the old code running
   // until the person leaves and comes back (sims FINDINGS row 12)
   const watchPath = loaded.state === "ok" && !loaded.official ? loaded.entry.path : null;
-  const loadedAt = useRef<string | null>(null);
-  loadedAt.current = loaded.state === "ok" ? loaded.now.updatedAt : null;
+  const loadedCode = useRef<string | null>(null);
+  loadedCode.current = loaded.state === "ok" ? loaded.source.text : null;
   useEffect(() => {
     if (!rec || !appletId || !watchPath) return;
     let t: ReturnType<typeof setTimeout> | null = null;
     let off = () => {};
     try {
-      off = clientFor(rec).subscribe({ pathPrefix: watchPath, includeContent: false } as never, {
+      off = clientFor(rec).subscribe({ pathPrefix: watchPath, includeContent: true } as never, {
         onSnapshot: () => {},
-        // (a write it already read, re-sent on a reconnect, reads nothing again)
-        onUpsert: (n: unknown) => { if ((n as { id?: unknown })?.id === appletId && (n as { updatedAt?: unknown }).updatedAt !== loadedAt.current && !t) t = setTimeout(() => { t = null; setRecheck((x) => x + 1); }, 30); },
+        // only its code changing reads it again (a write of its fields, or one it already read, leaves the screen as the
+        // other rechecks find it, as before)
+        onUpsert: (n: unknown) => { const c = (n as { content?: unknown })?.content; if ((n as { id?: unknown })?.id === appletId && typeof c === "string" && loadedCode.current !== null && c !== loadedCode.current && !t) t = setTimeout(() => { t = null; setRecheck((x) => x + 1); }, 30); },
         onRemove: () => {},
       }) as unknown as () => void;
     } catch { /* no live query here: the next open reads it */ }
