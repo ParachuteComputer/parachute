@@ -29,7 +29,7 @@ type Rec = { id: string; path: string; title: string; createdAt: string | null; 
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
   body?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
-  /** who made it and who changed it last, as a person reads them (level 5) */ madeBy?: string; changedBy?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
+  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 type Where = { field: string; op: string; value: unknown };
 type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
 type At = { vault: string | null; type: string | null; record: string | null; sharing?: boolean; changes?: boolean; packs?: boolean;
@@ -37,7 +37,8 @@ type At = { vault: string | null; type: string | null; record: string | null; sh
   /** the applets kept in this vault (the person's own, an AI's): one step from its notes */ applets?: boolean;
   /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null };
 type Change = { key: string; id: string; path: string; title: string; op: "created" | "changed" | "deleted" | "restored"; at: string; via: string | null; kind: string | null;
-  by: string | null; mine: boolean; who: string; unnamed?: boolean; before: number | null; after: number | null; gone: boolean; own: boolean; made?: string | null; recreated?: boolean; seen?: string | null };
+  by: string | null; mine: boolean; who: string;
+  /** which writer it was (changes.ts `writerKey`): each writer's changes run together by this, never by the name */ from?: string; unnamed?: boolean; before: number | null; after: number | null; gone: boolean; own: boolean; made?: string | null; recreated?: boolean; seen?: string | null };
 type Side = { path: string; body: string; fields: Record<string, unknown>; types?: string[]; tags?: string[] };
 type Sides = { before: Side | null; after: Side | null };
 
@@ -293,6 +294,23 @@ function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?:
   const { body, ...row } = n;
   const was = rows.find((r) => r.id === n.id);
   return [{ ...(was ?? {}), ...(row as unknown as T), ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }, ...rows.filter((r) => r.id !== n.id)];
+}
+/** One shown name, one writer: two writers shown alike on one screen (two apps both named "Claude", two phones) are
+ *  told apart by number, over everything the screen shows (Changes after Older changes, a record's History with its
+ *  maker). The writer whose first change shown is earliest keeps the name; the next is "Claude (an app) (2)". By which
+ *  writer it was (`from`), never by the name, so a name someone chose ("Claude (2)") can't take another's place. */
+const ONE_WRITER_LABEL = /\(an app\)$|^You, (?:on |in )/;
+function numberedWho<T extends { from?: string; at: string; who: string }>(items: readonly T[]): T[] {
+  const first = new Map<string, { at: string; who: string }>();
+  for (const x of items) { const f = x.from ?? x.who, was = first.get(f); if (!was || x.at < was.at) first.set(f, { at: x.at, who: x.who }); }
+  const byWho = new Map<string, string[]>();
+  for (const [f, w] of [...first].sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1))) byWho.set(w.who, [...(byWho.get(w.who) ?? []), f]);
+  const label = new Map<string, string>();
+  // Only names that stand for one writer each are numbered: a name an app chose ("… (an app)") and one of the person's
+  // own devices ("You, on …", "You, in …"). A person's name, "Not recorded" and the like cover one person over every
+  // channel they wrote through (mcp, api, no stamp): never "Bo (2)".
+  for (const [who, fs] of byWho) if (ONE_WRITER_LABEL.test(who)) fs.forEach((f, i) => label.set(f, i ? `${who} (${i + 1})` : who));
+  return items.map((x) => { const l = label.get(x.from ?? x.who); return l && l !== x.who ? { ...x, who: l } : x; });
 }
 // ── end pure helpers ──
 /** Is the frame as wide as a computer's page, where the open note sits beside the list? Follows the window. */
@@ -1249,17 +1267,18 @@ function GiveKey({ v, taken, cancel, made }: { v: Held; taken: string[]; cancel:
 const opWord = (c: Pick<Change, "op">) => (c.op === "created" ? "Made" : c.op === "deleted" ? "Deleted" : c.op === "restored" ? "Put back" : "Changed");
 /** A record's history as changes, newest first: each kept version is the record before a write, so its after is the
  *  version above it (or the record as it is now); the first is its making. */
-function historyRows(r: Rec, history: { ix: number; at: string; via: string | null; op?: string; kind?: string | null; who?: string; mine?: boolean }[]): Change[] {
+function historyRows(r: Rec, history: { ix: number; at: string; via: string | null; op?: string; kind?: string | null; who?: string; mine?: boolean; from?: string }[]): Change[] {
   // the app's own records (an applet's code, its settings) aren't put back here, as in Changes
   const own = /^(?:applets|parachute|\.parachute)\//i.test(r.path) || /\.(?:html?|tsx|jsx)$/i.test(r.path)
     || [...r.types, ...r.tags].some((t) => /^parachute/i.test(t) || /^(?:applet|component)(?:\/|$)/.test(t));
   const base = { id: r.id, path: r.path, title: r.title, by: null, gone: false, own, seen: r.updatedAt };
   const rows: Change[] = history.map((h, i) => ({ ...base, key: `${r.id}:${h.ix}`, op: h.op === "restore" ? "restored" as const : h.op === "delete" ? "deleted" as const : "changed" as const,
-    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, who: h.who ?? h.via ?? "Not recorded", before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
+    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, who: h.who ?? h.via ?? "Not recorded", from: h.from, before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
     ...(h.op === "restore" && history[i + 1]?.op === "delete" ? { recreated: true } : {}) }));
-  if (r.createdAt) rows.push({ ...base, key: `${r.id}:new`, op: "created", at: r.createdAt, via: r.createdVia ?? null, kind: null, mine: r.madeBy === "You, in Parachute here", who: r.madeBy ?? r.createdVia ?? "Not recorded",
+  if (r.createdAt) rows.push({ ...base, key: `${r.id}:new`, op: "created", at: r.createdAt, via: r.createdVia ?? null, kind: null, mine: !!r.madeMine, who: r.madeBy ?? r.createdVia ?? "Not recorded", from: r.madeFrom,
     before: null, after: history.length ? history[history.length - 1].ix : null });
-  return rows;
+  // its maker and its versions numbered together, when two writers read alike
+  return numberedWho(rows);
 }
 
 /** Lines that went and came between two texts (a longest common run of lines); long stretches the same are folded. */
@@ -1349,7 +1368,7 @@ function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v: Held; 
   const nb = names(b), na = names(a);
   return (
     <article aria-label={`${opWord(c)} ${c.title}`}>
-      <p className="note-meta">{opWord(c)} by {c.who}{c.kind && !c.mine && c.kind !== "person" ? ` (${c.kind === "agent" ? "an agent" : c.kind === "app" ? "an app" : "a service"})` : ""} · {when.full(c.at)}{c.via && c.via !== "api" && c.via !== "mcp" && c.who !== c.via.replace(/^key:/, "") && !c.mine ? ` · its key: ${c.via.replace(/^key:/, "")}` : ""}</p>
+      <p className="note-meta">{opWord(c)} by {c.who}{c.kind && !c.mine && c.kind !== "person" && !/\(an app\)/.test(c.who) ? ` (${c.kind === "agent" ? "an agent" : c.kind === "app" ? "an app" : "a service"})` : ""} · {when.full(c.at)}{c.via && c.via !== "api" && c.via !== "mcp" && !/^key:[0-9a-f]{8}-[0-9a-f]{4}-/i.test(c.via) && c.who !== c.via.replace(/^key:/, "") && !c.mine ? ` · its key: ${c.via.replace(/^key:/, "")}` : ""}</p>
       {failed ? <Problem error={failed} onRetry={() => vaults.compare(v.key, c.id, c.before, c.after).then((x: Sides) => { setD(x); setFailed(null); }, setFailed)}>This change couldn't be read</Problem>
         : !d ? <Loading />
         : <>
@@ -1508,14 +1527,16 @@ function ChangesScreen({ v, back, open }: { v: Held; back: { label: string; onPr
     } else { const d = days < 30 ? 30 : 180; setDays(d); setOffset(0); void load(d); }
   };
   const canWrite = v.mine || v.level === "write";
-  const all = page?.changes ?? [];
-  // each writer's changes in a row, under the day the newest of them was made
-  const runs: { key: string; day: string; who: string; mine: boolean; changes: Change[] }[] = [];
+  // two writers shown alike, numbered over all that shows (pages merged by Older changes too)
+  const all = useMemo(() => numberedWho(page?.changes ?? []), [page]);
+  // each writer's changes in a row, under the day the newest of them was made: by which writer it was, not its name, so
+  // putting back one writer's run never takes another's (two apps of one name stay two runs)
+  const runs: { key: string; day: string; who: string; from: string; mine: boolean; changes: Change[] }[] = [];
   for (const c of all) {
     const last = runs[runs.length - 1];
-    const day = when.day(c.at);
-    if (last && last.who === c.who && last.day === day) last.changes.push(c);
-    else runs.push({ key: c.key, day, who: c.who, mine: c.mine, changes: [c] });
+    const day = when.day(c.at), from = c.from ?? c.who;
+    if (last && last.from === from && last.day === day) last.changes.push(c);
+    else runs.push({ key: c.key, day, who: c.who, from, mine: c.mine, changes: [c] });
   }
   /** A run put back: each record to how it was before the run's first change to it. */
   const putRun = async (run: (typeof runs)[number]) => {

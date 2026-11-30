@@ -410,28 +410,50 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   .launcher { padding: 28px 64px 32px; }
   .entry-glyph { width: 50px; height: 50px; }
 }
-/* a Mac (and a tablet on its side): the places stand down the left edge, a sidebar the page is joined to (T-476, Aaron
-   11-23: "the styling on the left and right sides of the mac feels a bit awkward; like there's some strange sidebars");
-   the page takes the rest of the width, an applet all of it, and the foot is free */
+/* a Mac (and a tablet on its side): the places stand down the left edge, a sidebar on the page's own paper (T-476, Aaron
+   11-23: "the styling on the left and right sides of the mac feels a bit awkward; like there's some strange sidebars";
+   11-29: "the grey side bar on the desktop doesn't look great, maybe we can make that feel smoother and more
+   connected"). No ground of its own: it is on the page's paper, under the sky the page beside it starts with, so at
+   the head of a page the window is one sky; beside a page scrolled away from its head, the sky stays in the corner
+   above the places. The place you are in is a quiet wash (--tint, the row open now), as Things, Craft or Notes do.
+   The page takes the rest of the width, an applet all of it, and the foot is free */
 @media (min-width: 960px) {
   :root { --bar-h: 0px; --index-w: 176px; }
   .with-bar { padding-left: calc(var(--index-w) + env(safe-area-inset-left)); }
-  .home-bar { top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 4px;
-    padding: 64px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; box-shadow: inset -1px 0 0 var(--line); }
-  .home-bar-place { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 0 0 12px; padding: 8px 12px; border: 1px solid transparent; border-right: 0; border-radius: 12px 0 0 12px; font-size: var(--fs-body); }
-  .home-bar-place[aria-current="page"] { margin: 0 -1px 0 12px; padding: 8px 13px 8px 12px; }
+  .home-bar { --desk: var(--bg); top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 2px;
+    padding: 48px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: none; box-shadow: none; }
+  /* what shows through it is the body's sky, the one the page beside it starts with: the shell's (its own screens and
+     the frame's places draw it, and the app layer's rule at the end has it scroll with a screen of the shell's); beside an
+     applet in front, the applet's (its bar in the top colour, 40 px, then the kit's page sky, kit/parts.css), held to
+     the window as that bar is. (--t: what sits above the page, the status bar of an iPad on its side.) */
+  body { --t: env(safe-area-inset-top); min-height: 100dvh; background-image: linear-gradient(to bottom, var(--sky-top) var(--t), var(--sky-mid) calc(var(--t) + 70px), var(--bg) calc(var(--t) + 150px)); background-size: 100% calc(var(--t) + 150px); }
+  /* an applet in front whose page has no sky of its own (a page with embeds, the card asking for access, while it
+     opens): its bar's strip only */
+  :root:has(.applet-screen:not([hidden] *)) body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); background-size: 100% calc(var(--t) + 40px); background-attachment: fixed; }
+  :root:has(.applet-screen:not([hidden] *) > .applet-frame:not(.applet-frame-sized)) body { background-image: linear-gradient(to bottom, var(--sky-top) calc(var(--t) + 40px + var(--above, 0px)), var(--sky-mid) calc(var(--t) + 130px + var(--above, 0px)), var(--bg) calc(var(--t) + 210px + var(--above, 0px))); background-size: 100% calc(var(--t) + 210px + var(--above, 0px)); }
+  /* the line over an applet saying where it keeps its notes (views/VaultPick.tsx) moves its page, and so its sky, down
+     by its own height: one line, of one height, so the sky under the sidebar moves with it (the rarer lines there, an
+     error pinning it or the start line, don't move it) */
+  :root { --pick-h: 28px; }
+  .applet-screen > .pick-line { box-sizing: border-box; height: var(--pick-h); overflow: hidden; }
+  :root:has(.applet-screen:not([hidden] *) > .pick-line) { --above: var(--pick-h); }
+  /* one shape for every place, the one you are in too: nothing moves as it changes */
+  .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 10px 0 12px; padding: 7px 10px; border: 0; border-radius: var(--radius-field); font-size: var(--fs-body); }
+  .home-bar-place[aria-current="page"] { background: var(--tint); }
   .home-bar-glyph { font-size: var(--fs-lead); }
   .home-bar-glyph .glyph { width: 20px; height: 20px; }
-  .home-bar-badge { top: 4px; left: 28px; }
+  .home-bar-badge { top: 3px; left: 24px; }
   /* in the sidebar a name is one line, cut with "…" (a flex item shrinks only with min-width 0) */
   .home-bar-name { min-width: 0; }
   /* in the sidebar, after the name */
   .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
-  /* Settings at the foot of the sidebar */
+  /* Settings at the foot of the sidebar, on the paper, so the places a full bar scrolls pass under it */
   .home-bar { scroll-padding-block-end: 80px; }
   /* (:root: over Daylight's current tab, which sets its top margin) */
   .home-bar-held { display: contents; }
-  :root .home-bar .home-bar-settings, :root .home-bar .home-bar-settings[aria-current="page"] { position: sticky; right: auto; bottom: 16px; margin-top: auto; margin-bottom: 16px; box-shadow: -2px -6px 0 var(--desk), -2px 16px 0 var(--desk); }
+  :root .home-bar .home-bar-settings, :root .home-bar .home-bar-settings[aria-current="page"] { position: sticky; right: auto; bottom: 16px; margin-top: auto; margin-bottom: 16px; box-shadow: 0 -6px 0 var(--bg), 0 16px 0 var(--bg); }
+  :root .home-bar .home-bar-settings:not([aria-current="page"]) { background: var(--bg); }
+  :root .home-bar .home-bar-settings[aria-current="page"], :root .home-bar .home-bar-settings:active { background: linear-gradient(var(--tint), var(--tint)) var(--bg); }
   /* (a width of its own: an iframe left at width auto between left and right is its default 300px) */
   .with-bar .app-frame { left: calc(env(safe-area-inset-left) + var(--index-w)); right: env(safe-area-inset-right); width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - var(--index-w)); }
   /* an applet takes the whole page beside the sidebar: its own sky reaches both edges, and it sets its own measure */
@@ -441,8 +463,10 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   /* what sits along the foot (a newer build's line, the shell's passing line) stays beside the sidebar, not under it */
   .with-bar .update-line { left: var(--index-w); }
   .with-bar .shell-line { left: calc(var(--index-w) + (100% - var(--index-w)) / 2); }
+  /* Daylight: no sky and no tints; a 2 px rule at the sidebar's edge, the place you are in the black one */
   :root[data-look="daylight"] .home-bar { box-shadow: inset -2px 0 0 var(--text); }
-  :root[data-look="daylight"] .home-bar-place { border: 2px solid var(--text); border-right: 0; }
+  :root[data-look="daylight"] .home-bar-place { border: 0; background: none; }
+  :root[data-look="daylight"] .home-bar-place[aria-current="page"], :root[data-look="daylight"] .home-bar .home-bar-settings[aria-current="page"] { background: var(--text); color: var(--bg); }
 }
 
 .swatches { display: flex; gap: 6px; margin: 6px 0; }
@@ -512,6 +536,12 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
 :is(.primary, .secondary, .quiet-button, .notes-new, .part-chip):active:not(:disabled, [aria-disabled="true"]) { transform: scale(.97); }
 :is(.bar-back, .bar-menu, .home-bar-place, .row, .entry, .sheet-choice) { transition: background-color var(--t-press, 0ms) ease; }
 @media (hover: hover) and (pointer: fine) {
+  /* the sidebar's places: half the wash of the one you are in */
+  @media (min-width: 960px) {
+    .home-bar-place:hover:not([aria-current="page"], :active) { background: color-mix(in srgb, var(--tint) 55%, transparent); }
+    /* Settings stays opaque under the pointer: a full bar's places pass under it */
+    :root .home-bar .home-bar-settings:hover:not([aria-current="page"], :active) { background: linear-gradient(color-mix(in srgb, var(--tint) 55%, transparent), color-mix(in srgb, var(--tint) 55%, transparent)) var(--bg); }
+  }
   :is(.secondary, .quiet-button, .part-chip):hover:not(:disabled) { border-color: var(--muted); }
   .primary:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--primary) 86%, var(--bg)); }
   :is(.row, .entry, .sheet-choice):hover:not(:active) { background: var(--tint); }

@@ -92,11 +92,10 @@ A **job** is a record that asks for work. Any AI with the vault can find it, tak
   scope stays narrow. The type is what an AI watches for, not the folder.
 - **Taking one:** an AI sets `status: working` and `by`, with `if_updated_at` on the version it read. If two AIs see
   the same job, the second gets a 409 and leaves it.
-- **Who watches:** nothing polls.
-  - **Now:** Uni runs `import_book.py --jobs` when it is told that a book was added. That takes every waiting
-    `import-book` job once.
-  - **Next:** a hub trigger wakes Uni instead (core's `triggers.ts` webhook fires on a write tagged `job`), so Aaron
-    doesn't have to tell it.
+- **Who watches:** core's `parachute jobs run` (11-29, [JOBS.md](JOBS.md)), woken by the vault's live query within a
+  second of the write, with no timer. For `import-book` it runs the importer with `--wake` (`--job {id}`), and the
+  importer claims and writes as before. Until the box runs it, Uni's 3-minute stopgap timer runs `import_book.py
+  --jobs`.
   - **Over MCP:** any AI can find jobs with `query-notes` (`tag: job`, `status: waiting`).
 - **A job no tool can do** stays `waiting` for an AI that can. The importer takes only an epub (`kind: import-book`,
   type `application/epub+zip`). A PDF waits for an AI that reads PDFs (Uni with a model, by hand).
@@ -192,7 +191,7 @@ Anything else is kept and served as a download (`application/octet-stream`, `nos
 | **The app, an applet** | `app.pick({accept})` opens the shell's own picker (`src/views/DeviceSheets.tsx:284`); the shell reads each file whole (`f.arrayBuffer()`, `:297`) and hands the **bytes** to the applet. Then `vault.attach(id, bytes, type)` sends them back through the shell (`src/applet/modules/vault.ts:550`) to upload-then-attach (`src/applet/vaultDeps.ts:58`). | 25 MB a file, 10 a pick (`FILE_MAX`, `PICK_MAX`, `src/applet/files.ts:6`) | The bytes cross the frame twice and sit in memory three times (shell, applet, request). No progress (surface-client's `uploadStorageFile` has `onProgress`; nobody passes it). No retry: a phone that loses signal loses the file. |
 | **The app, Capture and voice** | The shell's recorder, then the same `vault.attach` with `transcribe` | 10 minutes of audio (`RECORD_MAX_S`); Cloud transcribes 25 MiB at most (`MAX_TRANSCRIBE_BYTES`) | as above |
 | **The app, Notion import** | `vaults.importNotion`: the shell's picker reads the zip whole, unpacks it in memory and uploads each file (`src/shell/vaultsDeps.ts:123`) | 200 MB a zip, 5,000 files (`src/kit/zip.ts:13-14`) | A 200 MB zip is held whole on the phone, unpacked beside itself. |
-| **An applet's sound or picture, back out** | `vault.file` / `vaults.file` hand bytes to the applet | a picture 25 MB, a sound 512 KB (`AUDIO_MAX`, `files.ts:76`; `docs/design/PICTURES.md`) | by design: only what an applet draws or plays |
+| **An applet's sound or picture, back out** | `vault.file` / `vaults.file` hand bytes to the applet | a picture 25 MB, a sound 1 MB (`AUDIO_MAX`, `files.ts`; `docs/design/PICTURES.md`) | by design: only what an applet draws or plays |
 | **The phone's share sheet** | **None.** The Android manifest has only `MAIN` and the `parachute:` deep link (`src-tauri/gen/android/app/src/main/AndroidManifest.xml:36-51`); no `ACTION_SEND`. iOS and Mac have no share extension. | — | You can't send a file to Parachute from another app. |
 | **An AI over MCP** | `attachment-url {action: upload}` then a PUT from the agent's own runtime | 100 MiB | Claude's sandbox can't reach our host (the Claude-sandbox study): the tool call works, the PUT is refused. Its proposal: `add-attachment` with base64 bytes in the call, 1 MiB. |
 | **A script** (the book importer) | upload-then-attach over REST with a key (`tools/library-import/import_book.py`) | 25 MB a picture, 150 MB a book (its own caps) | fine for pictures; it reads the epub from local disk, never from a vault |

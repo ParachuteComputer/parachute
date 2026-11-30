@@ -19,7 +19,7 @@ Bases, Anytype, Capacities).
 | Packs | **Installed packs** (version, when, **Update** when the app ships a newer one), and Parachute's own to add with one tap (Core types; Clients and sessions; Reading list; Library): what each adds, then **Add**. What it added, and what it left as the person had it, said in plain words ([PACKS.md](PACKS.md)) |
 | A type | its records as a table: the type's fields are the columns, a header's tap sorts by it, the first column stays in view as the rest scroll across. **Filter** (a field's value; on a text field, words anywhere in it, any case: "Lena" finds "Lena Brandt", among the records read so far, with **Read more**), **Group** (by a field), **List** or **Table**, a search. Saved views as tabs. **New …** adds a record of the type, starting from its default template when it has one ([PACKS.md](PACKS.md)). A record opens beside the table on a computer, in its place on a phone |
 | A record | **its words first**, read as written; a tap in them (or **Edit words**) writes, kept as you go, **Done** reads them again. Words changed somewhere else while you wrote are never written over unasked: your words stay, with **Keep mine** and **Use theirs**; leave with neither chosen and yours are kept as a note of their own. A published record's words are saved when you say (**Save**), since each change to it asks on the app's own sheet. Under one line, **Fields, links, history, sharing** (open for a record of a type or with fields, and beside a table; closed for a plain note): its fields, changed where they stand (a choice from the type's list, a box for yes or no, a number, a date; a reference to another record by its path, many as a list of paths; in the type's table a reference reads as the record's name), its types and tags, what it links to and what links to it, its history (each change, by whom: an AI by its key's name; tap one for its before and after, and **Put it back**), **Make this a template**, and **Publish** |
-| Changes | what changed in the vault in the last 7 days (**Older changes** reaches back further), newest first, each writer's run of changes together under its name (`claude`; "You, in Parachute here"; "You, in another app" for a write for your own account by a key with no name; "Someone else on your hub"; or "An app without a name", with a line saying the hub doesn't tell which). Each change says what it did ("serves 2 → 4, the words") and opens to its before and after: fields, the words line by line, a move, links added or gone. **Put it back** for one change, or **Put all 4 back** for a writer's run: each record goes back to how it was before the run's first change to it, a record the run made is taken away, and one it deleted comes back. The number counts records, so when a run has more changes than that, a line says why ("Put all 6 back covers 6 of these 9 changes. Not counted: 2 already put back, 1 more change to a record already counted"). When a record changed again after, it says so first. Home says it in a line: "claude changed 4 things today", with **See what changed** |
+| Changes | what changed in the vault in the last 7 days (**Older changes** reaches back further), newest first, each writer's run of changes together under its name ("Claude"; "You, here"; "You, on your phone"; "The Notion import"; "Bo"; on a released core, "You, in another app" for a write for your own account by a key with no name, "Someone else on your hub", or "An app without a name", with a line saying the hub doesn't tell which). A run is one writer's, told apart by which writer it was, not by its name, so two apps both named "Claude" are two runs ("Claude", "Claude (2)"). Each change says what it did ("serves 2 → 4, the words") and opens to its before and after: fields, the words line by line, a move, links added or gone. **Put it back** for one change, or **Put all 4 back** for a writer's run (never another writer's changes): each record goes back to how it was before the run's first change to it, a record the run made is taken away, and one it deleted comes back. The number counts records, so when a run has more changes than that, a line says why ("Put all 6 back covers 6 of these 9 changes. Not counted: 2 already put back, 1 more change to a record already counted"). When a record changed again after, it says so first. Home says it in a line: "Claude changed 4 things today", with **See what changed** |
 | Sharing | **Who reaches** the vault, in one list: **Connect an AI** (its address, or **Give an AI a key**: its name; read, or read and change; every type or some; the secret shown once with its address on the app's own sheet) and **Invite someone** (a link to send) at the top; then **AIs and agents**, **People** (you, each person by the name you gave them, invites nobody took yet with **Take back**), **Apps and devices** (this app, **Read only**; the applets allowed here on this device, **Revoke**; Parachute on your other devices; app keys), and what anyone with a link can read. Each row says what it reaches (reads; reads and changes; to which types; until when; when last used) and has **End**; what was ended stays in the list, said so. AIs, other devices and app keys show after **Show them all**; people show at once to the vault's owner. **Invite someone**, **Show them all**, **Make the key**, **End**, **Publish**, **Revoke** and **Read only** each ask on the app's own sheet first, naming what they grant or take and the vault's host |
 
 What an AI writes shows as it lands: the type's table, an open record and Changes follow the vault's live changes (the
@@ -79,23 +79,45 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   access may list it since core T-476).
 - **Putting back is a change too.** One change: `POST …/restore` to the version before it (`vaults.restore`), to the
   record as the hub has it now; a record the AI made is deleted (`vaults.remove`; its tombstone is kept). The vault
-  records it as a restore by this app's key, so the record's history shows "Put back by You, in Parachute here" beside
+  records it as a restore by this app's key, so the record's history shows "Put back by You, here" beside
   the AI's change. Nothing in history is rewritten.
-- **Names.** A writer is shown by its key's name. `key:claude` is `claude`; this device's Parachute (its key is named
-  for its client id) is "You, in Parachute here"; an app approved over OAuth is named by the hub for its client id, so
-  it shows as "An app (0f8a6c2e)" until the hub can say its name (gap 8). In a vault shared with someone, their writes
-  read as their name ("Bo"), and an AI key's writes for them as "Bo's claude": the hub names a vault's people by the
-  stamp their writes carry (`/account/vaults/<v>/names`; changes.ts `writer`, [design/SHARING.md](design/SHARING.md)).
+- **Names.** One rule wherever a writer shows (Changes, a record's History, its made and changed by, Home's line;
+  changes.ts `writer`). This device's Parachute is "You, here". An app connected over OAuth writes as a key of its own
+  (`key:<client id>`), and the vault lists its writers (`GET /api/writers`, read once a minute at most per vault: each
+  stamp with the name the person approved on the consent page and its kind), so it reads "Claude (an app)". A name is
+  the app's own choice (its `client_name`), so it is never shown bare: always with the app mark, "(an app)". One that
+  could pass for something else isn't shown at all, and the writer reads by its stamp ("An app (3f2a0000)"): letters of
+  two scripts ("Yоu" with a Cyrillic о), an invisible or format character, the app's own words even with accents
+  ("You…", "Your…", "Someone else…", "The … import", "An app…", "Not recorded"), or the name of someone of the vault
+  ("Bo", "Bo's Claude"). Two writers shown alike on one screen are numbered by which changed something there first,
+  over all the screen shows (after Older changes too; a record's History with its maker): "Claude (an app)", "Claude
+  (an app) (2)". Only the app makes a "You…" label, and only on the vault's word: kind `person` (on Parachute Cloud,
+  stamped only for Parachute's own web app; on a box, a key a person holds), named by an app or by no more than its
+  client id, written for no one stamped, for your account, or for the person the vault says is you. Its device comes
+  from the app's own name pattern ("Parachute in Chrome on Android" is "You, on your phone", an Android tablet too;
+  "Parachute in Safari on a Mac" is "You, in Parachute on Mac"); else "You, in another app of yours". Such a key for
+  someone else is their name, or "Someone else's Parachute". A name alone never makes a writer you. A key minted with a name, `key:claude`, is `claude`, though a box says `person` of
+  it too. The making of a record an import made is "The Notion import" (its receipt lists the record and was written
+  by the same writer; one read of the 20 newest receipts with their fields, a minute); an import another writer wrote
+  says whose: "The Notion import, by Claude (an app)". A receipt's name passes the same rule as an app's, else "An
+  import". A record opens at once with the stamp's words while the writers are read,
+  then draws again with their names. What was kept of a vault's writers goes with its sign-in (sign-out, the vault
+  removed, another account). In a vault shared with someone, their writes read as their name ("Bo"), and their AI's as
+  "Bo's Claude": the hub names a vault's people by the stamp their writes carry (`/account/vaults/<v>/names`;
+  [design/SHARING.md](design/SHARING.md)). A released core lists no writers (404): there an OAuth app is "An app
+  (0f8a6c2e)", and Cloud's writes "You, in another app", as before. What Cloud says rests on core
+  [#185](https://github.com/ParachuteComputer/parachute-core/pull/185) (the writers list, a key per OAuth app) and a
+  Cloud PR to come (kind `person` for its own web app only).
 - **What it reads:** the 20 records changed most lately, each with its versions, and the 12 deleted most lately,
   six reads at a time; **Older changes** reads the next of each (one read costs at most 34 of a frame's 60 reads in ten
-  seconds, charged before the first read). A change's two sides as it shows them (`vaults.compare`), the first ten behind
+  seconds, charged before the first read, and two more once a minute for the writers and the receipts). A change's two sides as it shows them (`vaults.compare`), the first ten behind
   the list, kept until the record changes. While an AI writes, the list is read again at most every eight seconds. Home's
-  line is lighter: per vault, one read of what changed today, one of what was deleted, and six deletions' tombstones at
-  most (six vaults fit a frame's reads); it waits four seconds at most, then shows no line rather than hold the notes
+  line is lighter: per vault, one read of what changed today, one of what was deleted, four deletions' tombstones at
+  most, and the writers and the receipts, kept a minute (six vaults, with the recent notes, fit a frame's 60 reads); it waits four seconds at most, then shows no line rather than hold the notes
   back, and a vault it couldn't read makes its count "4+".
 - **What it shows of the app's own records.** An applet's code, settings, approvals or saved views changed by another
   writer (an AI with a write key) show, marked the app's own, and aren't put back here. This device's Parachute keeping
-  them isn't shown; another device's Parachute keeping them is (it signs in as another app: gap 8). Home's count leaves
+  them isn't shown; another device's Parachute keeping them is (it signs in as another app: "You, on your phone" where the vault says it is yours). Home's count leaves
   out the app's own keeping, on any device; an applet's code an AI changed counts.
 - **What putting back can't do.** It never overwrites a write made after the list was read: the record's `updatedAt`
   must still be what the list saw, else it says "It changed again since you looked" and reads the list again. Putting a
@@ -198,11 +220,14 @@ reads their notes. They go when Parachute's own applets load from a trusted sour
 7. **What shows first.** Vault shows a record from what this device read before, at once, and asks the hub behind it
    (lists and the types are read from the hub); when the hub's answer differs, the record view reads again (never while you are writing in it).
    A change is judged on the record as the hub has it now, never on the copy.
-8. **An app's name beside its key.** A key minted with a name (`parachute keys new claude`) writes as `key:claude`, which
-   is a name. An app approved over OAuth is a key the hub names for its client id (core `keys.ts` `baseName`), a random
-   id, and the vault can't read the client's name (`client_name` is the hub's). Changes shows it as "An app (0f8a6c2e)". A write by a key with no name at all (`api` or `mcp`) is stamped with the channel and the person it was for, not which key: Changes says "You, in another app" for your own account, "Someone else on your hub" for another account's, else "An app without a name". It can't give that key's creation date or offer to name it, because the stamp doesn't say which key it was; the key's name is given where it is made (`parachute keys new <name>`).
-   Proposal for core: gap 1's access list, giving each key its client's name and keeping it after a revoke, so old
-   writes still read; the v1 attribution contract (`app:<client id>`) is the stamp, and the list is where its name is.
+8. **An app's name beside its key.** Closed (T-476), on a core with the writers list: every OAuth-connected app's token
+   gets a key of its own (`key:<client id>`, on Cloud too, where writes used to say `mcp` or `api`), and the vault
+   serves `GET /api/writers` (read scope; a tag-scoped reader gets none): each stamp with the name the person approved
+   on the consent page and its kind. Changes and History read "Claude", "You, on your phone" (core
+   [#185](https://github.com/ParachuteComputer/parachute-core/pull/185); Cloud's part in a PR to come). Left: a released core
+   (0.8.0, 0.9.0-pre.2) answers 404, and there an OAuth app still reads "An app (0f8a6c2e)" and a write by no named key
+   (`api`, `mcp`) "You, in another app", "Someone else on your hub" or "An app without a name", since that stamp
+   doesn't say which key it was.
 9. **Types and tags aren't in history.** A kept version holds the words, fields, path and extension, not the record's
    types or tags. So Changes can't say a type was added, and a deleted record comes back without its types and tags
    (core: "re-creates it … untagged"); Changes says so before it is put back. Core 0.9.4's revisions (core #114) keep

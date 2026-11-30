@@ -73,6 +73,12 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     file: (path) => c.fetchAttachmentBlob(`/api/storage/${path.split("/").map(encodeURIComponent).join("/")}`),
     // a file already in storage onto another note (the hub's attach route alone: no new bytes)
     attachPath: async (id, path, mimeType) => { const a = await c.addAttachment(id, { path, mimeType }); return { id: a.id, path: a.path ?? path, mimeType: a.mimeType ?? mimeType }; },
+    // the live query for a folder, without bodies: the snapshot on each (re)connect, then each change (vault.watch)
+    watch: (pathPrefix, on) => c.subscribe({ pathPrefix, includeContent: false }, {
+      onSnapshot: (notes: unknown) => on({ snapshot: (Array.isArray(notes) ? notes : []) as VaultNote[] }),
+      onUpsert: (n: unknown) => on({ upsert: n as VaultNote }),
+      onRemove: (id: string) => on({ remove: id }),
+    }),
     // a picked file onto the note, in pieces (upload.ts): the hub's own upload and attach routes, and the note's
     // `upload` field (fields merge on the hub: nothing else of the note changes)
     upload: (id, chosen, progress, closed) => {

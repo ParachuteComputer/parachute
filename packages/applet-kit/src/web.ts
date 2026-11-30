@@ -54,6 +54,46 @@ export const vault = {
     const got = await attachedMedia(want, await c.listAttachments(id), (p) => c.fetchAttachmentBlob(`/api/storage/${p.split("/").map(encodeURIComponent).join("/")}`), (e) => e as never);
     return new Blob([got.bytes], { type: got.type });
   },
+  // the records under a folder as they are, then as they change (the vault's live query, straight from the visitor's
+  // browser): the frame's vault.watch. After a reconnect, what changed meanwhile, removes too. onError: only when it
+  // can't open at all (a dropped connection is tried again by itself)
+  watch: (pathPrefix: string, cb: (e: { upsert: Rec } | { remove: string }) => void, onError?: (e: unknown) => void) => {
+    const shown = new Set<string>();
+    try {
+      return need().subscribe({ pathPrefix, includeContent: false }, {
+        onSnapshot: (notes: unknown) => {
+          const now = (Array.isArray(notes) ? notes : []) as { id: string }[];
+          const ids = new Set(now.map((n) => n.id));
+          for (const gone of [...shown].filter((x) => !ids.has(x))) { shown.delete(gone); cb({ remove: gone }); }
+          for (const n of now) { shown.add(n.id); cb({ upsert: toRecord(n as never) }); }
+        },
+        onUpsert: (n: unknown) => { shown.add((n as { id: string }).id); cb({ upsert: toRecord(n as never) }); },
+        onRemove: (id: string) => { shown.delete(id); cb({ remove: id }); },
+      });
+    } catch (e) { onError?.(e); return () => {}; }
+  },
+};
+
+/** Jobs (docs/design/JOBS.md), as the frame's kit has them; a website names no folders on a card, so a job goes in
+ *  `folder` or `Jobs/<the applet's name>/`. */
+const two = (n: number) => String(n).padStart(2, "0");
+const plainName = (s: string) => s.replace(/[/\u0000-\u001f]/g, " ").trim().slice(0, 80);
+export const jobs = {
+  leave: async (o: { kind: string; target?: string; input?: string; name?: string; do?: string; folder?: string }) => {
+    if (typeof o?.kind !== "string" || !/^[a-z][a-z0-9-]{0,62}$/.test(o.kind)) throw new TypeError("a job needs a kind, like word-sound");
+    if (o.input !== undefined && typeof o.input !== "string") throw new TypeError("a job's input is text");
+    const t = new Date();
+    const stamp = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}.${two(t.getMinutes())}.${two(t.getSeconds())}`;
+    const fields: Rec = { kind: o.kind, status: "waiting", ...(o.target ? { target: o.target } : {}), ...(o.input !== undefined ? { input: o.input } : {}), ...(o.do ? { do: o.do } : {}) };
+    return vault.createRecord({ path: `${o.folder ?? `Jobs/${plainName(applet.name) || "Applet"}/`}${stamp} ${plainName(o.name || o.kind) || o.kind}`, body: "", types: ["job"], fields });
+  },
+  watch: (job: { id: string; path: string }, cb: (j: Rec | null) => void, onError?: (e: unknown) => void) => {
+    if (!job || typeof job.id !== "string" || typeof job.path !== "string") throw new TypeError("watch takes a job record");
+    return vault.watch(job.path.slice(0, job.path.lastIndexOf("/") + 1), (e) => {
+      if ("upsert" in e && (e.upsert as { id?: string }).id === job.id) cb(e.upsert);
+      else if ("remove" in e && e.remove === job.id) cb(null);
+    }, onError);
+  },
 };
 
 /** What it saved (useSaved), kept in this browser, under the applet's id and the vault linked. */
