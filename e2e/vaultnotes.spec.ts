@@ -11,7 +11,7 @@ const hub = () => hubState();
 type Row = { id: string; path: string; content?: string };
 const under = async (prefix: string) => (await api(hub(), "GET", `notes?path_prefix=${encodeURIComponent(prefix)}&include_content=true&limit=50`)) as Row[];
 async function cleanup() {
-  for (const p of ["Garden/", "Notes/", "House/", "Books/"]) for (const n of await under(p)) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
+  for (const p of ["Garden/", "Notes/", "House/", "Books/", "Archive/", "Loose "]) for (const n of await under(p)) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
   for (const n of await under("Wifi password")) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
 }
 async function seed() {
@@ -23,6 +23,15 @@ async function seed() {
   ]) await api(hub(), "POST", "notes", { path, content });
 }
 const notes = (page: Page) => vaultUi(page).getByRole("region", { name: "Notes" });
+/** A folder's section, opened if it is folded (folders start folded: a folder's notes are read when it opens). */
+async function folderOf(page: Page, name: string) {
+  const d = notes(page).locator(`details.folder[data-folder="${name}"]`);
+  await expect(d).toBeVisible();
+  if (!(await d.evaluate((e: HTMLDetailsElement) => e.open))) await d.locator("summary").click();
+  await expect(d).toHaveAttribute("open", "");
+  return d;
+}
+const garden = (page: Page) => folderOf(page, "Garden");
 /** Vault, at the test's vault: picked from Your vaults when Vault holds more than one. */
 async function openVault(page: Page) {
   await page.goto("/vault");
@@ -38,8 +47,7 @@ test.describe("Vault's notes", () => {
 
   test("opens on the vault's notes, newest first, each with its first words; search narrows; tables are one step away", async ({ page }) => {
     await openVault(page);
-    const garden = notes(page).locator('details.folder[data-folder="Garden"]');
-    const rows = garden.getByRole("button");
+    const rows = (await garden(page)).getByRole("button");
     await expect(rows.first()).toContainText("Tomato trellis ideas");
     // its first words, without its own title said twice
     await expect(rows.first()).toContainText("Cattle panel arch over the path");
@@ -62,62 +70,64 @@ test.describe("Vault's notes", () => {
     await expect(rows.first()).toContainText("Tomato trellis ideas");
   });
 
-  // T-476 (Aaron approved 11-30): plain (untyped) notes group under their top folder as collapsible sections,
-  // with notes outside any folder first; typed records stay ungrouped by folder and keep browsing by type.
-  test("groups untyped notes under their top folder as collapsible sections, with loose notes first and typed records unchanged", async ({ page }) => {
-    test.setTimeout(60_000);
-    await api(hub(), "POST", "notes", { path: "Wifi password", content: "Network: CedarHouse5G\nPassword: cedar-pine-4829" });
+  // T-476 (Aaron approved 11-30): plain (untyped) notes sit under their top folder, as sections that fold. The folders
+  // are the vault's own list (a core that can group by folder: older ones keep the notes as one list), so a folder is
+  // never missing because its notes are old, and each folder's notes are read when it opens.
+  test("every folder is listed, also one whose notes are older than the list's first pages; each reads its own notes when opened", async ({ page }) => {
+    test.setTimeout(120_000);
+    const probe = await fetch(`${hub().origin}/vault/${VAULT}/api/notes?aggregate%5Bgroup_by%5D=folder&aggregate%5Bop%5D=count`, { headers: { authorization: `Bearer ${hub().token}` } });
+    test.skip(!probe.ok && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder (core before T-476's folder aggregate): the notes stay one list");
+    // the oldest notes are written first: a folder whose notes are all older than 55 notes outside any folder
+    await api(hub(), "POST", "notes", { path: "Archive/Tax 2019", content: "Filed in the blue box." });
+    await api(hub(), "POST", "notes", { path: "Archive/Warranty", content: "Dishwasher, five years." });
+    for (let i = 0; i < 55; i++) await api(hub(), "POST", "notes", { path: `Loose ${String(i).padStart(2, "0")}`, content: `Loose note ${i}` });
     await api(hub(), "POST", "notes", { path: "House/Paint colours", content: "Kitchen walls: Slipper Satin." });
     await api(hub(), "POST", "notes", { path: "House/Upstairs/Bedroom paint", content: "North wall: Pigeon." });
     const hasRecords = (await fetch(`${hub().origin}/vault/${VAULT}/api/records?limit=1`, { headers: { authorization: `Bearer ${hub().token}` } })).status === 200;
-    if (hasRecords) {
-      await record(hub(), "create", { path: "Books/The Overstory", body: "Interlocking stories about trees.", types: ["book"], fields: { author: "Richard Powers" } });
-    }
+    if (hasRecords) await record(hub(), "create", { path: "Books/The Overstory", body: "Interlocking stories about trees.", types: ["book"], fields: { author: "Richard Powers" } });
 
     await openVault(page);
     const region = notes(page);
-    const garden = region.locator('details.folder[data-folder="Garden"]');
-    const house = region.locator('details.folder[data-folder="House"]');
-    await expect(garden).toBeVisible();
-    await expect(house).toBeVisible();
-    await expect(house.locator("summary")).toContainText("House");
-    await expect(house.locator("summary")).toContainText("2");
+    const folder = (name: string) => region.locator(`details.folder[data-folder="${name}"]`);
+    // all the folders are there at once, folded, with how many notes each holds
+    for (const name of ["Archive", "Garden", "House"]) { await expect(folder(name)).toBeVisible(); await expect(folder(name)).not.toHaveAttribute("open", ""); }
+    await expect(folder("Archive").locator("summary")).toContainText("2");
+    await expect(folder("House").locator("summary")).toContainText("2");
+    // a folder of notes of a type only is not a folder here: those are browsed by type
+    if (hasRecords) { await expect(folder("Books")).toHaveCount(0); await expect(region.getByRole("button", { name: /The Overstory/ })).toBeVisible(); }
+    // the notes outside folders are the list under them, and the folders' notes are not in it
+    await expect(region.getByRole("button", { name: /Loose 54/ })).toBeVisible();
+    await expect(region.getByRole("button", { name: /Paint colours/ })).toBeHidden();
 
-    // nested subfolder note sits under its top folder (House)
-    await expect(house.getByRole("button", { name: /Paint colours/ })).toBeVisible();
-    await expect(house.getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
+    // the oldest folder opens to its notes (they were never in the first pages)
+    await folder("Archive").locator("summary").click();
+    await expect(folder("Archive").getByRole("button", { name: /Tax 2019/ })).toBeVisible();
+    await expect(folder("Archive").getByRole("button", { name: /Warranty/ })).toBeVisible();
+    // a nested note sits under its top folder
+    await folder("House").locator("summary").click();
+    await expect(folder("House").getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
 
-    // notes outside any folder (Wifi password, Welcome) appear before the first folder section
-    const order = await region.evaluate((el) =>
-      [...el.querySelectorAll("button.pa-row .pa-row-title, details.folder > summary .folder-name")].map((n) => n.textContent?.trim()),
-    );
-    expect(order.indexOf("Wifi password")).toBeGreaterThanOrEqual(0);
-    expect(order.indexOf("Wifi password")).toBeLessThan(order.indexOf("Garden"));
-    expect(order.indexOf("Garden")).toBeLessThan(order.indexOf("House"));
+    // the older notes outside folders come under the list (as its end scrolls near, or Older notes is tapped): the oldest
+    // of them is there in the end, and no folder gained or lost a note
+    const archiveRows = await folder("Archive").getByRole("button").count();
+    await expect(async () => {
+      const more = region.getByRole("button", { name: "Older notes" });
+      if (await more.count()) await more.click({ timeout: 2000 }).catch(() => {});
+      await expect(region.getByRole("button", { name: /Loose 00/ })).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 30_000 });
+    await expect(folder("Archive").getByRole("button")).toHaveCount(archiveRows);
+    await expect(region.getByRole("button", { name: "Older notes" })).toHaveCount(0);
 
-    // typed records are not placed into folder sections
-    if (hasRecords) {
-      await expect(region.locator('details.folder[data-folder="Books"]')).toHaveCount(0);
-      await expect(region.getByRole("button", { name: /The Overstory/ })).toBeVisible();
-    }
-
-    // collapsing a folder hides its notes, and re-expanding brings them back
-    await house.locator("summary").click();
-    await expect(house).not.toHaveAttribute("open", "");
-    await expect(house.getByRole("button", { name: /Paint colours/ })).toBeHidden();
-    await expect(garden.getByRole("button", { name: /Tomato trellis ideas/ })).toBeVisible();
-
-    // collapsed state holds across opening a note and returning
-    await garden.getByRole("button", { name: /Compost log/ }).click();
-    await expect(vaultUi(page).getByRole("article", { name: "Compost log" })).toBeVisible();
+    // folding hides a folder's notes; the choice holds across opening a note and coming back
+    await folder("House").locator("summary").click();
+    await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeHidden();
+    await folder("Archive").getByRole("button", { name: /Warranty/ }).click();
+    await expect(vaultUi(page).getByRole("article", { name: "Warranty" })).toBeVisible();
     await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
-    await expect(house.getByRole("button", { name: /Paint colours/ })).toBeHidden();
-
-    // re-expand House and verify desktop layout (1280) has no horizontal overflow
-    await house.locator("summary").click();
-    await expect(house.getByRole("button", { name: /Paint colours/ })).toBeVisible();
+    await expect(folder("Archive").getByRole("button", { name: /Tax 2019/ })).toBeVisible();
+    await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeHidden();
+    // the desktop layout has no sideways scroll
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(house.getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
     expect(await vaultUi(page).locator("html").evaluate((h) => h.scrollWidth <= h.clientWidth + 1)).toBe(true);
   });
 
@@ -140,8 +150,8 @@ test.describe("Vault's notes", () => {
     await expect(vaultUi(page).getByRole("article", { name: "Bee course notes" })).toContainText("Smoke first, then lift the lid. Wear the veil.");
     await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
     // a note written here sits outside any folder: first on the list, above the folders (T-476)
-    await expect(notes(page).getByRole("button").first()).toContainText("Bee course notes");
-    await expect(notes(page).getByRole("button").first()).toContainText("Smoke first");
+    await expect(notes(page).locator("button.pa-row").first()).toContainText("Bee course notes");
+    await expect(notes(page).locator("button.pa-row").first()).toContainText("Smoke first");
     await expect(notes(page).locator('details.folder[data-folder="Notes"]')).toHaveCount(0);
   });
 
@@ -151,21 +161,21 @@ test.describe("Vault's notes", () => {
     await api(hub(), "POST", "notes", { path: "Garden/From Uni", content: `The swap list is here: ${VAULT}:${swap.id}\n\nBy its address: /surface/parachute/v/${VAULT}/n/${swap.id}` });
     await openVault(page);
     for (const which of [0, 1]) {
-      await notes(page).getByRole("button", { name: /From Uni/ }).click();
+      await (await garden(page)).getByRole("button", { name: /From Uni/ }).click();
       const note = vaultUi(page).getByRole("article", { name: "From Uni" });
       await note.getByRole("link").nth(which).click();
       await expect(vaultUi(page).getByRole("article", { name: "Seed swap" })).toContainText("Mira brings the beans", { timeout: 15_000 });
       await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
       // and from there the vault's notes are one step back
       await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
-      await expect(notes(page).getByRole("button", { name: /From Uni/ })).toBeVisible();
+      await expect((await garden(page)).getByRole("button", { name: /From Uni/ })).toBeVisible();
     }
   });
 
   test("a note opens to its words; a tap in them writes, kept as you go; fields, links and history are under one line", async ({ page }) => {
     test.setTimeout(60_000);
     await openVault(page);
-    await notes(page).getByRole("button", { name: /Compost log/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
     await expect(note).toContainText("Turned the pile on Sunday. It steams.");
     // a plain note: its fields and history are there, closed
@@ -189,7 +199,7 @@ test.describe("Vault's notes", () => {
   test("a note reads like a page: its first line is its title, a ## is bigger than the words under it, and the editor has the reader's type", async ({ page }) => {
     await api(hub(), "POST", "notes", { path: "Garden/Beds for spring", content: "Beds for spring\n\n## South bed\n\nTomatoes on the trellis, basil under them." });
     await openVault(page);
-    await notes(page).getByRole("button", { name: /Beds for spring/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Beds for spring/ }).click();
     const note = vaultUi(page).locator(".paper .pa-note");
     const px = (sel: string) => note.locator(sel).first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     const words = await px("p:nth-of-type(2)");
@@ -205,7 +215,7 @@ test.describe("Vault's notes", () => {
     await api(hub(), "POST", "notes", { path: "Garden/Call the plumber", content: "Call the plumber\nMonday 9am, ask about the boiler" });
     await vaultUi(page).getByRole("button", { name: "Done" }).click();
     await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
-    await notes(page).getByRole("button", { name: /Call the plumber/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Call the plumber/ }).click();
     await expect(note).toContainText("Monday 9am");
     expect(await px("p:first-child")).toBe(words);
     // the bar: the app's own places are drawn marks, and a place you are not in is no box (places.spec.ts has the tab you are in)
@@ -215,16 +225,16 @@ test.describe("Vault's notes", () => {
 
   test("on a computer the notes stay beside the open note; on a phone the note takes their place", async ({ page }) => {
     await openVault(page);
-    await notes(page).getByRole("button", { name: /Seed swap/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Seed swap/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Seed swap" })).toBeVisible();
     await expect(notes(page)).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(vaultUi(page).getByRole("article", { name: "Seed swap" })).toBeVisible();
-    await expect(notes(page).getByRole("button", { name: /Seed swap/ })).toHaveAttribute("aria-current", "true");
+    await expect((await garden(page)).getByRole("button", { name: /Seed swap/ })).toHaveAttribute("aria-current", "true");
     // another note, without leaving the list
-    await notes(page).getByRole("button", { name: /Compost log/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Compost log" })).toBeVisible();
-    await expect(notes(page).getByRole("button", { name: /Tomato trellis ideas/ })).toBeVisible();
+    await expect((await garden(page)).getByRole("button", { name: /Tomato trellis ideas/ })).toBeVisible();
   });
 
   // What a review of this screen found by walking it (T-476): each of these lost words or left the wrong thing open.
@@ -233,10 +243,10 @@ test.describe("Vault's notes", () => {
     await openVault(page);
     // the list's first note is open beside it: the vault's Welcome, a plain note outside any folder, above the folders
     // (T-476), though the trellis was changed since
-    await expect(notes(page).getByRole("button").first()).toContainText("Welcome");
+    await expect(notes(page).locator("button.pa-row").first()).toContainText("Welcome");
     const newest = vaultUi(page).getByRole("article", { name: "Welcome" });
     await expect(newest).toContainText("A plain note. It opens in the vault view.");
-    await expect(notes(page).getByRole("button").first()).toHaveAttribute("aria-current", "true");
+    await expect(notes(page).locator("button.pa-row").first()).toHaveAttribute("aria-current", "true");
     await vaultUi(page).getByRole("button", { name: "New note" }).click();
     await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toBeFocused();
     await vaultUi(page).getByRole("button", { name: "Done" }).click();
@@ -244,7 +254,7 @@ test.describe("Vault's notes", () => {
     await expect(newest).toContainText("A plain note. It opens in the vault view.");
     await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
     // and leaving it for another writes nothing anywhere
-    await notes(page).getByRole("button", { name: /Compost log/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Compost log" })).toBeVisible();
     expect(await under("Notes/")).toHaveLength(0);
     expect((await under("Garden/Tomato trellis ideas"))[0]?.content).toBe("# Tomato trellis ideas\n\nCattle panel arch over the path, or strings from a ridge pole.");
@@ -261,7 +271,7 @@ test.describe("Vault's notes", () => {
     expect((await under("Notes/")).map((n) => n.content)).toEqual(["Frost dates\n\nFirst frost came on the 26th."]);
     // and in a note already there: type, Done at once
     await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
-    await notes(page).getByRole("button", { name: /Compost log/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
     await note.getByRole("button", { name: "Edit words" }).click();
     const words = note.getByRole("textbox", { name: "The note's words" });
@@ -284,7 +294,7 @@ test.describe("Vault's notes", () => {
     await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
     await expect.poll(async () => (await under("Notes/")).map((n) => n.content), { timeout: 10_000 }).toEqual(["Hose\n\nFix the leak by the tap."]);
     // it shows on the list as it lands, and the list is still what shows
-    await expect(notes(page).getByRole("button").first()).toContainText("Hose", { timeout: 10_000 });
+    await expect(notes(page).locator("button.pa-row").first()).toContainText("Hose", { timeout: 10_000 });
     await expect(vaultUi(page).getByRole("article")).toHaveCount(0);
   });
 
@@ -298,13 +308,13 @@ test.describe("Vault's notes", () => {
     await expect(search).toHaveValue("ridge pole");
     await expect(vaultUi(page).getByRole("region", { name: "Found" }).getByRole("button")).toHaveCount(1);
     await search.fill("");
-    await expect(notes(page).getByRole("button", { name: /Compost log/ })).toBeVisible();
+    await expect((await garden(page)).getByRole("button", { name: /Compost log/ })).toBeVisible();
   });
 
   test("words changed somewhere else while you wrote are never written over, and never lost: leaving keeps yours as a new note", async ({ page }) => {
     test.setTimeout(60_000);
     await openVault(page);
-    await notes(page).getByRole("button", { name: /Compost log/ }).click();
+    await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
     await note.getByRole("button", { name: "Edit words" }).click();
     const compost = (await under("Garden/Compost log"))[0];

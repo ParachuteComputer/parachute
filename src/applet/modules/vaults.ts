@@ -287,16 +287,23 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
 export const guarded = (r: { path: string; types: string[]; tags: string[]; extension?: unknown }) =>
   isCodeExtension({ path: r.path, extension: typeof r.extension === "string" ? r.extension : null }) || [...r.types, ...r.tags].some(appsOwn);
 
+/** How many folders a read may leave out (the vault binds each one: a cloud vault allows 100 values in a read). */
+export const OUTSIDE_MAX = 80;
 type Where = { field: string; op: (typeof OPS)[number]; value: unknown };
-type Query = { vault: string; type?: string; tag?: string; search?: string; path?: string; where: Where[]; sort?: { by: string; dir: "asc" | "desc" }; limit: number; offset: number };
+type Query = { vault: string; type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where: Where[]; sort?: { by: string; dir: "asc" | "desc" }; limit: number; offset: number };
 const scalar = (v: unknown) => typeof v === "string" ? v.length <= 500 : typeof v === "number" ? Number.isFinite(v) : typeof v === "boolean";
 
 function queryOf(p: unknown): Query | null {
-  if (!plain(p) || !hasOnly(p, ["vault", "type", "tag", "search", "path", "where", "sort", "limit", "offset"]) || !vaultOk(p.vault)) return null;
+  if (!plain(p) || !hasOnly(p, ["vault", "type", "tag", "search", "path", "outside", "where", "sort", "limit", "offset"]) || !vaultOk(p.vault)) return null;
   const q: Query = { vault: p.vault, where: [], limit: 50, offset: 0 };
   for (const k of ["type", "tag"] as const) if (p[k] !== undefined) { if (typeof p[k] !== "string" || !NAME.test(p[k] as string)) return null; q[k] = p[k] as string; }
   if (p.search !== undefined) { if (typeof p.search !== "string" || p.search.length > 300 || hasHidden(p.search)) return null; if (p.search.trim()) q.search = p.search.trim(); }
   if (p.path !== undefined) { if (!str(p.path, 300) || !p.path.endsWith("/") || p.path.split("/").some((s) => s === "..")) return null; q.path = p.path; }
+  // folders left out of the list (the Vault applet reads each folder by itself and the rest under them)
+  if (p.outside !== undefined) {
+    if (!Array.isArray(p.outside) || p.outside.length > OUTSIDE_MAX || !p.outside.every((f) => str(f, 300) && f.endsWith("/") && f.split("/").every((s) => s !== ".."))) return null;
+    if (p.outside.length) q.outside = p.outside as string[];
+  }
   if (p.where !== undefined) {
     if (!Array.isArray(p.where) || p.where.length > 8) return null;
     for (const w of p.where) {
@@ -323,6 +330,7 @@ export function queryPath(q: Query, door: "records" | "notes"): string {
   if (tag) u.set("tag", tag);
   if (q.search) u.set("search", q.search);
   if (q.path) u.set("path_prefix", q.path);
+  for (const f of q.outside ?? []) u.append("exclude_path_prefix", f);
   // field filters as the hub's JSON form, which keeps a value's type (`true`, `5`), unlike meta[field][op]=text
   if (q.where.length) {
     const m: Record<string, Record<string, unknown>> = Object.create(null);
@@ -498,6 +506,24 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       types: {
         cap: null, validate: one(vaultOnly()),
         run: async ({ vault }: { vault: string }, _s, ctx) => { held(vault); ctx.charge(1); return types(vault).catch((e) => { throw failed(e); }); },
+      },
+      // T-476: the folders that hold notes of no type, in one read of the vault (not paged out of its notes): [{ name, count }]
+      folders: {
+        cap: null, validate: one(vaultOnly()),
+        async run({ vault }: { vault: string }, _s, ctx) {
+          held(vault); ctx.charge(1);
+          try {
+            const door = await deps.door(vault);
+            const u = new URLSearchParams({ "aggregate[group_by]": "folder", "aggregate[op]": "count" });
+            // a note of a type is browsed by its type: the folders are of what has none (the first 80 types, the most the vault binds)
+            const typed = [...await namesFor(vault)].slice(0, OUTSIDE_MAX);
+            if (typed.length) u.set("exclude_tag", typed.join(","));
+            const raw = await deps.request(vault, "GET", `/${door}?${u.toString()}`);
+            if (!Array.isArray(raw)) throw new Error("the vault gave no folder list");
+            return raw.flatMap((r: unknown) => plain(r) && typeof r.group === "string" && r.group && typeof r.value === "number" && !appsPath(`${r.group}/`) ? [{ name: r.group, count: r.value }] : [])
+              .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
+          } catch (e) { throw failed(e); }
+        },
       },
       query: {
         cap: null, validate: one(queryOf),

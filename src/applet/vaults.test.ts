@@ -531,3 +531,43 @@ describe("vaults.file: a picture's bytes, only of a file attached to the record 
     await expect(make({ big: true }).call({ vault: "home", id: "ideas", path: `/api/storage/${OWL}` })).rejects.toMatchObject({ code: "too_large" });
   });
 });
+
+describe("vaults.folders and the query's outside (T-476: a folder list that does not page)", () => {
+  const lookup = (door: "records" | "notes" = "records", rows: unknown = [{ group: null, value: 4 }, { group: "House", value: 3 }, { group: "garden", value: 2 }, { group: "Parachute", value: 9 }, { group: ".parachute", value: 1 }]) => {
+    const calls: string[] = [];
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
+      door: async () => door,
+      request: async (_v: string, _m: string, path: string) => { calls.push(path); return path.startsWith("/types") || path.startsWith("/tags") ? [{ name: "book", kind: "type", count: 2, fields: {} }, { name: "task", kind: "type", count: 1, fields: {} }] : rows; },
+      watch: () => () => {},
+    } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    return { calls, call: (method: string, params: unknown) => router.call("vaults", method, params, {}, { charge() {}, closed: () => false }) };
+  };
+  it("asks the vault once for its folders of notes with no type, and gives their names, not the app's own, in order", async () => {
+    const t = lookup();
+    expect(await t.call("folders", { vault: "home" })).toEqual([{ name: "garden", count: 2 }, { name: "House", count: 3 }]);
+    const asked = t.calls.find((c) => c.includes("aggregate"))!;
+    const u = new URL(asked, "https://x");
+    expect(u.pathname).toBe("/records");
+    expect(u.searchParams.get("aggregate[group_by]")).toBe("folder");
+    expect(u.searchParams.get("aggregate[op]")).toBe("count");
+    expect(u.searchParams.get("exclude_tag")).toBe("book,task");
+  });
+  it("on the older door too, and a vault that can't group by folder is a failure the app can catch", async () => {
+    expect(await lookup("notes").call("folders", { vault: "home" })).toHaveLength(2);
+    await expect(lookup("records", { error: "bad" }).call("folders", { vault: "home" })).rejects.toThrow();
+  });
+  it("takes only a vault", async () => {
+    await expect(lookup().call("folders", { vault: "home", path: "House/" })).rejects.toThrow();
+  });
+  it("outside leaves each folder out of a read, and refuses what is no folder", async () => {
+    const t = lookup();
+    await t.call("query", { vault: "home", outside: ["House/", "garden/"], limit: 5 });
+    const u = new URL(t.calls.find((c) => c.includes("exclude_path_prefix"))!, "https://x");
+    expect(u.searchParams.getAll("exclude_path_prefix")).toEqual(["House/", "garden/"]);
+    await expect(t.call("query", { vault: "home", outside: ["House"] })).rejects.toThrow();
+    await expect(t.call("query", { vault: "home", outside: ["../x/"] })).rejects.toThrow();
+    await expect(t.call("query", { vault: "home", outside: Array.from({ length: 81 }, (_, i) => `f${i}/`) })).rejects.toThrow();
+  });
+});
