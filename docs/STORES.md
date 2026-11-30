@@ -1,18 +1,19 @@
 # Getting Parachute to testers: Google Play and Apple
 
-Plan as of 2026-11-23. The short of it:
+Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
 
 - **Android:** Google Play **internal testing** first (up to 100 testers by email, no review), then **closed testing**.
   The APK from aero stays, for GrapheneOS without Google and for anyone who'd rather not use Play.
 - **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised**, so it opens with no
   Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
 - **iPhone:** **TestFlight**, built and uploaded by `.github/workflows/ios.yml` (most testers use iPhones; Aaron,
-  11-24). Signing is done (11-29); the upload waits on one step of Aaron's: the App Store Connect
-  record, which Apple's API can't make ([iPhone](#iphone)).
+  11-24). On TestFlight since 11-29: app "Parachute: Connected Thinking" (Apple id 6840772843), build 0.1.0 (545)
+  ready for internal testing in the group "Parachute testers" ([iPhone](#iphone)).
 - Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
   and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
-- Missing: Aaron's console steps (FOR-AARON) and three secrets, which Uni asks for through a sealed secret card.
+- Secrets: the App Store Connect key and the Developer ID certificate are set (checked 11-29 with `gh secret list`); the Play
+  service account key isn't yet. Aaron's Play Console steps are in FOR-AARON.
 - Read from outside once (Gemini Neon, 11-23); what it caught is folded in below.
 
 ## Google Play
@@ -264,20 +265,20 @@ reads them and goes on. It takes the `.p8` as Apple gives it or flattened onto o
 ### Aaron's steps
 
 1. ~~The signing files~~: done 11-29 with his temporary Admin key.
-2. The app record: App Store Connect → Apps → + → New App, iOS, name **Parachute: your own vault** (the Play listing's;
-   plain "Parachute" is another company's app; if that name is taken too, **Parachute Vault**), primary language
-   English (U.S.), bundle id `computer.parachute.app`, SKU `parachute-ios`, Full Access. Then Uni makes the internal
-   group (`scripts/ios-signing.mjs --group`, which needs the Admin key) and tags `testflight-<n>` on `next`.
-3. Revoke the temporary Admin key (Users and Access → Integrations → Team Keys), after step 2's group is made.
+2. ~~The app record~~: made 11-29, **Parachute: Connected Thinking** (Apple id 6840772843). Uni made the internal
+   group "Parachute testers" (every build). Build 0.1.0 (545), from tag `testflight-4`, is ready for testing in it.
+3. Revoke the temporary Admin key (Users and Access → Integrations → Team Keys). Nothing left needs it; renewing the
+   certificate or profile (before 2027-11-29) needs an Admin key again.
 4. ~~The export compliance answer~~: his answer (11-29: standard encryption only, exempt) is in the build as
    `ITSAppUsesNonExemptEncryption` = false (`Info.ios.plist`), so TestFlight asks nothing per build.
-5. Testers. Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs
-   external testing, and Apple reviews its first build. External testers and the Beta App Review submission are his.
+5. Testers: the group has none yet; he adds himself first (TestFlight → Parachute testers → + Testers).
+   Internal testing (no review) is for members of his App Store Connect team, up to 100. Anyone else needs external
+   testing, and Apple reviews its first build. External testers and the Beta App Review submission are his.
 
 ## The secrets Uni asks for (through a sealed secret card)
 
 Three things, as the files Apple and Google give (Uni base64-encodes what needs it). Each goes into the repository's
-Actions secrets; none is ever printed, pasted in chat or committed.
+Actions secrets; none is ever printed, pasted in chat or committed. As of 11-29, 1 and 2 are set; only 3 is open.
 
 1. **App Store Connect API key** (Team key, role Developer): the `.p8` file, its Key ID, and the Issuer ID →
    `APPLE_API_KEY_P8`, `APPLE_API_KEY`, `APPLE_API_ISSUER`.
@@ -295,8 +296,8 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 
 | What | Who |
 |---|---|
-| Before Aaron's first upload: make the upload key on aero, set the four `PLAY_UPLOAD_*` secrets, build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
-| Set the five Apple secrets; run Mac by hand on `next`; check the summary says notarised | Uni |
+| Before Aaron's first upload: the four `PLAY_UPLOAD_*` secrets are set (checked 11-29); build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
+| Run Mac by hand on `next` (its five Apple secrets are set); check the summary says notarised | Uni |
 | A reviewer account on a hub with a password (App access) | Uni |
 | Report and block in rooms (user-generated content) | an app worker |
 | The foreground-service video (emulator, 30 s) | Uni |
@@ -304,5 +305,6 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 | The app's part on parachute.computer/privacy/ | Uni, with Aaron's go-ahead for the site |
 | A Play upload script (service account), after the first manual upload | a worker |
 | Add the play-test key's fingerprint under Android developer verification | Uni, before 2027 |
-| iPhone: once Aaron has made the app record, run `scripts/ios-signing.mjs --group` with the Admin key, then tag a commit of `next` `testflight-<n>` and push the tag (build 1 to TestFlight); then Aaron revokes the key | Uni |
+| iPhone: a new TestFlight build: tag a commit of `next` `testflight-<n>` and push the tag | Uni |
+| iPhone: put the simulator drive on `macos-26` too, so it tests the Xcode the TestFlight build ships with | a worker |
 | iPhone: notifications while closed (Apple push), background recording, a save-to-folder picker | an app worker |
