@@ -3,6 +3,7 @@
 //   swift scripts/mac-ax.swift <process> dump                  print the window's tree (role, title, value)
 //   swift scripts/mac-ax.swift <process> wait <text> [secs]    wait until something shows <text>
 //   swift scripts/mac-ax.swift <process> press <text>          press the button, link or disclosure that says <text>
+//   swift scripts/mac-ax.swift <process> press-link <text>     press the link that says <text>
 //   swift scripts/mac-ax.swift <process> type <field> <text>   type into the field labelled or placeholdered <field>
 // press and type wait up to 10 s for what they look for (a page may still be loading); exit 1 when it never shows.
 import AppKit
@@ -83,8 +84,10 @@ case "wait":
   let secs = args.count > 4 ? (Double(args[4]) ?? 20) : 20
   if soon(within: secs, { find(args[3]) }) != nil { exit(0) }
   fputs("nothing shows \"\(args[3])\" after \(Int(secs)) s\n", stderr); exit(1)
-case "press":
-  guard let e = soon({ find(args[3], roles: ["AXButton", "AXLink", "AXDisclosureTriangle", "AXGroup", "AXCheckBox"]) }) else {
+case "press", "press-link":
+  // press-link: a link only (the bar's Applets, where a section of the same name comes first)
+  let roles: Set<String> = args[2] == "press-link" ? ["AXLink"] : ["AXButton", "AXLink", "AXDisclosureTriangle", "AXGroup", "AXCheckBox"]
+  guard let e = soon({ find(args[3], roles: roles) }) else {
     fputs("no button or link says \"\(args[3])\"\n", stderr); exit(1)
   }
   let r = AXUIElementPerformAction(e, kAXPressAction as CFString)
