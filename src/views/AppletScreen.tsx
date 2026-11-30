@@ -454,7 +454,7 @@ export default function AppletScreen() {
   // asking nothing new. What the card would say is the measure: worked out as the card does
   const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const cardAsked = useMemo(() => (cardGrant && entry && loaded.state === "ok" ? askedOf(cardGrant, ownFolder(entry.path), lineOptions(keyring), loaded.imports) : null), [cardGrant, keyring]); // eslint-disable-line react-hooks/exhaustive-deps
-  const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" ? "approved-code" : "sealed", asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
+  const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" || mode === "sealed" ? mode : null, asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
     at: entry && loaded.state === "ok" && !loaded.official && cardGrant ? { noteId: entry.noteId, applet: entry.manifest.id, embeds: entry.embeds.length, imports: loaded.imports, src: loaded.now.hash, asks: loaded.asks, grant: cardGrant } : null,
     stopped: () => bump() });
   useEffect(() => {

@@ -12,6 +12,8 @@ const WRITERS: Writer[] = [
   { via: CLAUDE, name: "Claude", kind: "app" },
   { via: MINTED, name: "claude", kind: "agent" },
   { via: AGENT, name: "Helper", kind: "agent" },
+  // a key minted on Cloud's account page, kind app, by a name the person gave it
+  { via: "key:my-claude", name: "my-claude", kind: "app" },
 ];
 const subject = { hub: "https://cloud.parachute.computer", vault: "devnotes", record: "n-due", applet: "due" };
 const PATH = carriedPath(subject);
@@ -105,6 +107,7 @@ describe("(c) a change by the person's own AI that asks nothing new runs with a 
     ["the asks' hash moved (carried record)", { ...base, was: { ...base.was!, scopeSame: false } }, false],
     ["it reaches beyond its vault", { ...base, reach: false }, false],
     ["a key minted on the account page wrote it", { ...base, versions: [v("s1", MINTED)] }, false],
+    ["a key minted on the account page as an app's, by name (it may be narrow and typed)", { ...base, versions: [v("s1", "key:my-claude")] }, false],
     ["an agent's key with a UUID name", { ...base, versions: [v("s1", AGENT)] }, false],
     ["the person's own app (kind person) wrote it", { ...base, versions: [v("s1", APP_VIA)] }, false],
     ["through MCP with no key", { ...base, versions: [v("s1", "mcp")] }, false],

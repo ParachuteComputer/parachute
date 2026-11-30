@@ -95,6 +95,9 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await expect(frame(laptop).getByRole("heading", { name: "Recipe cards" })).toBeVisible({ timeout: 20_000 });
     await expect(laptop.getByRole("status").filter({ hasText: "Allowed on your other device" })).toBeVisible();
     await expect(card(laptop)).toHaveCount(0);
+    // and it stays open (decided once the device knows how applets run here, not before)
+    await laptop.waitForTimeout(2000);
+    await expect(card(laptop)).toHaveCount(0);
     await shot(laptop, "c-02-second-device.png");
 
     // the person's AI changes the applet while it is open on the phone: the new version runs there at once, quietly
@@ -136,6 +139,12 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
     // the AI rewrites the carried Allow, word for word as the app wrote it: it is the AI's write now, so it carries nothing
     const claude = aiKey("ai");
     await api(claude, "PATCH", `notes/${kept.id}`, { content: "forged", metadata: kept.metadata, if_updated_at: kept.updatedAt });
+    // (what the hub now says of it: the AI's write, for the person's own account, the record otherwise as the app wrote it)
+    const [forged] = await carriedRows() as (Row & { lastUpdatedBy?: string; tags?: string[] })[];
+    expect(forged.lastUpdatedVia).toMatch(/^key:[0-9a-f-]{36}$/);
+    expect(forged.lastUpdatedBy).toBe((kept as Row & { lastUpdatedBy?: string }).lastUpdatedBy);
+    expect(forged.metadata).toEqual(kept.metadata);
+    expect(forged.tags).toContain("parachute-allowed");
     const laptop = await device(browser);
     await open(laptop);
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });

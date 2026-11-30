@@ -24,7 +24,9 @@ export function useCarried(o: {
   grants: GrantStore; rec: VaultRecord | null | undefined;
   /** null until the applet is read, and for one of Parachute's own */
   at: { noteId: string; applet: string; embeds: number; imports: readonly Imported[]; src: string; asks: string; grant: Grant } | null;
-  subject: string | null; keys: { scope: string; html: string } | null; status: "none" | "ok" | "updated"; runs: Runs;
+  subject: string | null; keys: { scope: string; html: string } | null; status: "none" | "ok" | "updated";
+  /** how applets run here; null while the self-test hasn't said (applets don't run then, and nothing is decided) */
+  runs: Runs | null;
   /** what this card would say (face.ts `askedOf`) */
   asked: { face: string[]; others: string[] } | null;
   /** what the device's signed approvals said: only `null` (it checks none) lets any of this apply */
@@ -32,10 +34,11 @@ export function useCarried(o: {
   /** told when it stopped the applet here (taken back elsewhere, or Stop it) */
   stopped: () => void;
 }): { reading: boolean; line: CarriedLine | null; dismiss: () => void } {
-  const { grants, rec, at, subject, keys, status, runs, asked } = o;
+  const { grants, rec, at, subject, keys, status, asked } = o;
+  const runs = o.runs ?? "sealed";
   const home = homeVault();
-  const eligible = !!rec && !!at && !!subject && !!keys && !!asked && o.signed === null && onCloud(rec) && !!home && isMine(home) && onCloud(home) && whoseOf(rec) === "mine";
-  const key = eligible ? `${subject}|${keys!.html}|${at!.asks}|${status}|${o.hubCovers}|${o.recheck}` : null;
+  const eligible = !!o.runs && !!rec && !!at && !!subject && !!keys && !!asked && o.signed === null && onCloud(rec) && !!home && isMine(home) && onCloud(home) && whoseOf(rec) === "mine";
+  const key = eligible ? `${subject}|${keys!.html}|${at!.asks}|${status}|${runs}|${o.hubCovers}|${o.recheck}` : null;
   const [done, setDone] = useState<string | null>(null);
   const [line, setLine] = useState<{ for: string; line: CarriedLine } | null>(null);
   const live = useRef(o);
@@ -62,12 +65,12 @@ export function useCarried(o: {
       const now_ = { code: keys.html, asks: at.asks, face: asked.face, others: asked.others, runs };
       // (b) this exact version, allowed on another device
       const b = heldHere(subject).includes(keys.html) ? { ok: false as const } : carriesHere(t, now_, now);
-      if (b.ok) {
-        if (!o.hubCovers) return finish(null);
+      const carry = () => {
+        if (!b.ok || !o.hubCovers) return finish(null);
         grants.grant(subject, keys.scope, keys.html, runs, () => new Date(b.carried.expires), { face: asked.face, others: asked.others });
         keepSource(subject, { code: keys.html, src: at.src, from: "card" });
         return finish({ kind: "carried" });
-      }
+      };
       // (c) changed since it was allowed here (or since the carried Allow), by the person's own AI, asking nothing new
       const local = status === "updated" ? r : null;
       const c: Carried | null = t.ok && t.carried.allowed && Date.parse(t.carried.expires) > now ? t.carried : null;
@@ -85,7 +88,9 @@ export function useCarried(o: {
       }
       const reach = ownVaultOnly(at.grant, { imports: at.imports, embeds: at.embeds, mine: true, brought: o.brought });
       const q = quietChange({ cloud: true, was, code: keys.html, src: at.src, change, reach, versions, writers, account: accountOf(rec) });
-      if (!q.quiet || !o.hubCovers || !was) return finish(null);
+      // a change this device can name (allowed here, then changed by the person's AI) says so, even when another device
+      // already took it; else the version allowed elsewhere, else the card
+      if (!q.quiet || !o.hubCovers || !was || (!local && b.ok)) return carry();
       const until = expires ?? grantExpiry(new Date(now)).toISOString();
       const before = { local, known: local ? knownSource(subject, local.code) : null, was };
       grants.grant(subject, keys.scope, keys.html, runs, () => new Date(until), { face: asked.face, others: asked.others });
@@ -96,8 +101,7 @@ export function useCarried(o: {
         holdHere(subject, keys.html);
         if (before.local) { const l = before.local; grants.grant(subject, l.scope, l.code, l.grantedUnder, () => new Date(l.expires ?? until), l.asked ?? undefined); keepSource(subject, before.known); }
         else { grants.revoke(subject); keepSource(subject, null); }
-        void keepCarried(c ? { ...c, at: new Date().toISOString(), held: [...held, keys.html] }
-          : carriedNow({ subject: cs, code: before.was.code, src: before.was.src ?? "", asks: at.asks, face: asked.face, others: asked.others, runs, expires: until, held: [...held, keys.html] }));
+        void keepCarried(carriedNow({ subject: cs, code: before.was.code, src: before.was.src ?? "", asks: at.asks, face: asked.face, others: asked.others, runs, expires: until, held: [...held, keys.html] }));
         setLine(null);
         live.current.stopped();
       };
