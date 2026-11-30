@@ -825,6 +825,7 @@ export default function AppletScreen() {
   // beside them (applet/violations.ts), so a first start waits those few seconds
   const asOfficial = !!officialOf(appletId) || (loaded.state === "ok" && loaded.official);
   if (asOfficial && (!selfTest.known || selfTest.running)) return shell(<p className="quiet" role="status">Opening…</p>);
+  if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status"><p>Applets are off on this device until its self-test passes. See Settings.</p>{plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own
@@ -886,7 +887,7 @@ export default function AppletScreen() {
   const mineOf = officialOf(entry.noteId);
   const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
   const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
-  const closeMine = () => { setMineAsk(null); if (params.has("mine")) navigate(location.pathname, { replace: true }); };
+  const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true }); } };
   const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={closeMine}
       onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true }); }} />
     : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}

@@ -8,7 +8,7 @@ import { api, hubState } from "./hub";
 import { signIn, ui } from "./helpers";
 
 /** A screenshot for the walkthrough and film, only when WALKTHROUGH_DIR is set (as e2e/start.spec.ts does). */
-const shot = (page: import("./test").Page, name: string) => (process.env.WALKTHROUGH_DIR ? page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }) : Promise.resolve());
+const shot = async (page: import("./test").Page, name: string) => { if (!process.env.WALKTHROUGH_DIR) return; await page.waitForTimeout(600); await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }); };
 
 type Row = { id: string; path: string; content?: string; tags?: string[]; metadata?: Record<string, unknown> };
 

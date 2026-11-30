@@ -1,8 +1,7 @@
 // The shell's real answers to the frame (frameBridge.ts `HostDeps`), from what the shell holds.
 import { onScreen } from "./appDeps";
 import type { Decided, FrameApplet, FrameApplets, FrameViewer } from "../bridge/protocol";
-import { codeHash, type CodeKind } from "../applet/code";
-import { BUNDLED, OFFICIAL_NAMES, officialCopyOf, officialFace, officialId, officialNow as officialNowOf } from "../applet/parachuteSource";
+import { OFFICIAL_NAMES, officialCopyOf, officialFace, officialId, officialNow as officialNowOf } from "../applet/parachuteSource";
 import { copiedDay, newerThanCopy } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { gateKnown, gateNow, selfTestRunning, whenGateKnown } from "../applet/selftest/run";
@@ -132,8 +131,7 @@ async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> 
   // is what counts, and a changed one asks with its card like any applet)
   const copies = new Map(await Promise.all(e.found.entries.filter((a) => a.copiedFrom && home?.key === rec.key).map(async (a) => {
     const cf = a.copiedFrom!, now = await officialNowOf(cf.applet);
-    const hashes = await Promise.all([now, BUNDLED[cf.applet]].map((o) => codeHash(o.record.extension as CodeKind, o.body)));
-    return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, now), same: hashes.includes(a.keys.html) }] as const;
+    return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, now), same: !!a.shipped }] as const;
   })));
   return {
     ok: true, skipped: e.found.skipped,

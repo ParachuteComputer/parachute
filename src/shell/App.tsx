@@ -204,7 +204,7 @@ function useStart(): boolean {
     firstRun.current = false;
     setFirstDeciding(true);
     void startPlace({ firstRun: true }).then((to) => {
-      if (to && window.location.pathname === "/") { to.go(); navigate(to.href, { replace: true }); setHeading(to.href); }
+      if (to && window.location.pathname === "/" && !asksHost(window.location)) { to.go(); navigate(to.href, { replace: true }); setHeading(to.href); }
       setFirstDeciding(false);
     }, () => setFirstDeciding(false));
   }, [mine, location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
