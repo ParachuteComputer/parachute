@@ -8,7 +8,7 @@ is the same Parachute app with a smaller set of screens, and Settings switches b
 come with the app, run with no card and write nothing into a vault to be added. It leaves out **Rooms** and approval
 cards (they need a relay, a key and an agent), **Mail** (a mail gateway that checks a key's signature; a Cloud account
 has neither), the agent's applets (accounts, areas), Matrix, and the key and pairing screens. An applet the person or
-their AI writes into their home shows in Vault behind **Applets** (a fourth small button, once there is one), where its card asks.
+their AI writes into their home shows in Vault behind **Applets** (a fourth small button, once there is one), where its card asks; one their AI made is also on the bar by itself, marked **New**, until they pin it or say **Not now** ([NAVIGATION.md](NAVIGATION.md#pinning)).
 
 ## What a person sees
 

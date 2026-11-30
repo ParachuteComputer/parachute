@@ -28,7 +28,7 @@ export type HostDeps = {
     /** Open the hub's consent for a vault it offers (only ever called during a tap). */
     addVault(hub: string, vault: string): Promise<void>;
     /** Stop offering that vault on this device (only ever called during a tap). */
-    dismissVault(hub: string, vault: string): void };
+    dismissVault(hub: string, vault: string): void; notNow(vault: string, noteId: string): Promise<void> };
   components(rec: VaultRecord): Promise<FrameComponents>;
   pointers(): Promise<FramePointer[]>;
   go(to: string, replace: boolean): void;
@@ -84,7 +84,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
   };
   // hidden behind a shell screen (an applet, Settings, a sign-in), the frame may still read, but it moves nothing: no
   // address, no Back, no decision for an entry, nothing a tap would do
-  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault"];
+  const MOVES: readonly Method[] = ["nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out", "defaults.set", "home.pin", "home.start", "home.bringIn", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow"];
   const run = async (method: Method, p: Record<string, unknown>): Promise<unknown> => {
     if (!deps.shown() && MOVES.includes(method)) {
       if (method === "clipboard.write" || method === "link.out") return false;
@@ -109,6 +109,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       case "home.addEmbed": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); return deps.home.addEmbed(p.vault as string, p.noteId as string);
       case "home.addVault": if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.addVault(p.hub as string, p.vault as string); return null;
       case "home.dismissVault": if (!deps.tapNow()) throw new Error("not_allowed"); deps.home.dismissVault(p.hub as string, p.vault as string); return null;
+      case "home.notNow": vault(p.vault as string); if (!deps.tapNow()) throw new Error("not_allowed"); await deps.home.notNow(p.vault as string, p.noteId as string); return null;
       case "components.list": return deps.components(vault(p.vault as string));
       case "nav.go": {
         const to = p.to as string;

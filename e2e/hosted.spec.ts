@@ -120,3 +120,39 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   await expect(page).toHaveURL((u) => u.origin === origin && !/elsewhere/.test(u.href));
   await expect(page.locator("nav[aria-label=Bar]")).toBeVisible();
 });
+
+test("on Parachute Cloud, Settings › Your account links out to the account page; Sharing sends there instead of asking the hub", async ({ page }) => {
+  // (FINDINGS 2 and 7, T-476 sims: export, connected AIs and delete were only on that page, which nothing in the app led to)
+  test.setTimeout(120_000);
+  const hub = hubState();
+  await page.goto(`${origin}/`);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((u) => u.origin === hub.origin);
+  await approveUntilBack(page, hub.origin, origin, async (p) => { const home = p.getByRole("radio", { name: VAULT, exact: true }); if (await home.count()) await home.check(); });
+  await page.goto(`${origin}/settings`);
+  const account = page.getByRole("group", { name: "Your account" });
+  await expect(account).toBeVisible();
+  // (SHOTS: a folder for the walkthrough's pictures)
+  if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-01-settings-your-account.png` }); }
+  // the page that serves the app serves the account page too (my.parachute.computer/console): links out, in a new tab
+  for (const [name, href] of [["Download everything", `${origin}/console#vaults`], ["Connected AIs", `${origin}/console#vaults`], ["Delete my account", `${origin}/console`]]) {
+    const link = account.getByRole("link", { name });
+    await expect(link).toHaveAttribute("href", href);
+    await expect(link).toHaveAttribute("target", "_blank");
+  }
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), account.getByRole("link", { name: "Connected AIs" }).click()]);
+  await expect.poll(() => tab.url()).toBe(`${origin}/console#vaults`);
+  await tab.close();
+
+  // Vault › Sharing: no "Show them all" (it asked the hub for admin and still never listed what Cloud connects), one line
+  // that goes to Settings › Your account
+  await page.goto(`${origin}/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=sharing`);
+  const ui = vaultUi(page);
+  await expect(ui.getByRole("heading", { level: 1, name: "Sharing" })).toBeVisible({ timeout: 30_000 });
+  await expect(ui.getByText(`The AIs and apps connected to ${VAULT} are on your account page`)).toBeVisible();
+  await expect(ui.getByRole("button", { name: "Show them all" })).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/a-03-sharing-on-cloud.png` });
+  await ui.getByRole("button", { name: "Settings › Your account" }).click();
+  await expect(page).toHaveURL(`${origin}/settings#account`);
+  await expect(page.getByRole("group", { name: "Your account" })).toBeInViewport();
+});

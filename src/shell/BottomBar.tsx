@@ -5,7 +5,8 @@
 // however full the bar is (T-476). The home applet is on it when it is pinned. The shell draws it, under the frame and
 // under applets, so it is there on every screen, under a frame of the person's own too. A tap on a place is a real tap on a link inside the app: it marks that
 // address, so an allowed applet starts. A long-press (or a right-click) on a place offers moving it, unpinning it, and
-// open on start.
+// open on start. After the pins, an applet the person's AI just made, marked New (shell/newApplets.ts), until they pin it
+// or say Not now: a long-press on it offers both.
 import { useEffect, useRef, useState } from "react";
 import { useHold } from "../ui/hold";
 import { Link, useLocation } from "react-router";
@@ -19,6 +20,7 @@ import { useVaults } from "../vault/hooks";
 import { useBadge } from "../services/signals";
 import { fromTab } from "./placeMotion";
 import { Glyph } from "../ui/Glyph";
+import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
 
 type Item = Found & { place: Place; home: boolean };
 
@@ -27,15 +29,17 @@ export default function BottomBar() {
   const notes = homeFace(bundle);
   const { pathname } = useLocation();
   const [asked, setAsked] = useState<Item | null>(null);
+  const fresh = useNewPlaces();
+  const [askedNew, setAskedNew] = useState<NewPlace | null>(null);
   const item = (p: Pin): Item => ({ ...p, home: !!bar.start && bar.start.href === p.href });
   const items = bar.pins.map(item);
   const here = (href: string) => pathname === href;
-  useEffect(() => { setAsked(null); }, [pathname]);
+  useEffect(() => { setAsked(null); setAskedNew(null); }, [pathname]);
   // a phone's bar scrolls sideways when full: the place you are in is brought into view, clear of the held Applets and
   // Settings (a start, or the hub's page coming back, opens it scrolled to its left end)
   const wayHome = bar.entries.some((e) => "screen" in e && e.screen === "home");
   const nav = useRef<HTMLElement>(null);
-  const places = bar.entries.map((e) => ("href" in e ? e.href : JSON.stringify(e))).join(" ");
+  const places = [...bar.entries.map((e) => ("href" in e ? e.href : JSON.stringify(e))), ...fresh.map((p) => p.href)].join(" ");
   // (the app's own places on the bar lead into the home vault, once it is read)
   const homeKey = homeVault(useVaults())?.key;
   useEffect(() => {
@@ -65,16 +69,18 @@ export default function BottomBar() {
         {bar.entries.map((e) => ("href" in e
           ? <Place key={e.href} item={item(e)} current={here(e.href)} onHold={() => setAsked(item(e))} />
           : <AppPlaceLink key={JSON.stringify(e)} place={e} notes={notes} pathname={pathname} />))}
+        {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
         {/* the way home the app adds, and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a
             frame of the person's own says; held together at the edge, so a full bar scrolls under them */}
         <span className="home-bar-held">
           {!wayHome && <AppPlaceLink place={{ screen: "home" }} notes={notes} pathname={pathname} />}
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
-            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span>Settings
+            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
         </span>
       </nav>
       {asked && <PlaceSheet item={asked} first={items[0]?.href === asked.href} last={items.at(-1)?.href === asked.href} onClose={() => setAsked(null)} />}
+      {askedNew && <NewSheet place={askedNew} canPin={!bundle.live} onClose={() => setAskedNew(null)} />}
     </>
   );
 }
@@ -88,7 +94,7 @@ function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes
   if (place.screen === "connect") return <ShippedPlace which="connect" pathname={pathname} />;
   // the home: "/", which opens Parachute's own Vault in Parachute Simplified (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
-  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
+  return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: string }) {
   // named on the bar, it is there, whatever the bundle's publishers say (they decide what is offered on their own: the
@@ -96,7 +102,7 @@ function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: stri
   const home = homeVault(useVaults());
   const href = home ? officialPath(home.key, which) : `/${which}`;
   const face = officialFace(which);
-  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span>{face.name}</Link>;
+  return <Link className="home-bar-place" to={href} aria-current={pathname === href || pathname === `/${which}` ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 
 function Place({ item, current, onHold }: { item: Item; current: boolean; onHold: () => void }) {
@@ -109,8 +115,46 @@ function Place({ item, current, onHold }: { item: Item; current: boolean; onHold
     <Link className="home-bar-place" to={item.href} aria-current={current ? "page" : undefined} {...hold}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={item.glyph} /></span>
       {shown > 0 && <span className="home-bar-badge" aria-hidden="true">{shown > 99 ? "99+" : shown}</span>}
-      {item.name}{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
+      <span className="home-bar-name">{item.name}</span>{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
     </Link>
+  );
+}
+
+/** An applet the person's AI just made, on the bar by itself until they answer it: its mark, its name and New. */
+function NewPlaceLink({ place, current, onHold }: { place: NewPlace; current: boolean; onHold: () => void }) {
+  const hold = useHold(onHold, clearMark);
+  return (
+    <Link className="home-bar-place home-bar-fresh" to={place.href} aria-current={current ? "page" : undefined} title={madeLine(place)} {...hold}>
+      <span className="home-bar-glyph" aria-hidden="true"><Glyph g={place.glyph} /></span>
+      <span className="home-bar-new" aria-hidden="true">New</span>
+      <span className="home-bar-name">{place.name}</span><span className="sr-only">, new: {madeLine(place)}</span>
+    </Link>
+  );
+}
+
+/** What a long-press on a New place offers: keep it on the bar, or Not now. On a bar someone else offers, only Not now. */
+function NewSheet({ place, canPin, onClose }: { place: NewPlace; canPin: boolean; onClose: () => void }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const act = (f: () => Promise<void>) => (e: React.MouseEvent) => {
+    if (!e.isTrusted || busy) return;
+    setBusy(true); setError("");
+    f().then(onClose, (err: unknown) => { setError(err instanceof Error ? err.message : "That couldn't be saved."); setBusy(false); });
+  };
+  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  return (
+    <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className="sheet" role="dialog" aria-modal="true" aria-label={place.name}>
+        <h2><span aria-hidden="true"><Glyph g={place.glyph} /></span> {place.name}<span className="quiet"> · new</span></h2>
+        <p className="small quiet">{madeLine(place)}. It stays on the bar until you pin it or say not now; either way it is in Vault › Applets.</p>
+        <ul className="plain sheet-list">
+          {canPin && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => pinNew(place.vault, place.noteId))}>Pin to the bar</button></li>}
+          <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => notNow(place.vault, place.noteId))}>Not now</button></li>
+        </ul>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>Cancel</button></div>
+      </section>
+    </div>
   );
 }
 

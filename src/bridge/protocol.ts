@@ -61,6 +61,9 @@ export type FrameHome = { start: FramePlace | null; bar: FramePlace[]; parachute
   /** Pin: `barTheirs`, the open bundle is someone else's and its bar is theirs (nothing can be pinned); `barOwn`, Parachute's
    *  own applets on the bar as the bundle's own places (on it, but not pins) */
   barTheirs?: true; barOwn?: string[];
+  /** Applets the person's AI made that they haven't pinned or put off (shell/newApplets.ts): the list shows them first,
+   *  under New, with Pin and Not now */
+  newApplets?: FramePlace[];
   /** Parachute's own applets (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, not from any vault's list */
   official?: FrameApplet[] };
 /** What a read of the vault may ask: a read-only subset of the vault's notes query. */
@@ -103,6 +106,8 @@ export type Calls = {
   "home.addVault": [{ hub: string; vault: string }, null];
   /** Don't offer that vault again on this device; only during a tap. */
   "home.dismissVault": [{ hub: string; vault: string }, null];
+  /** Not now for an applet the person's AI made: off the bar and the list's New (during a tap only) */
+  "home.notNow": [{ vault: string; noteId: string }, null];
   /** Go to an address in the app. `carryFrom`: the address a tap led to, which the app now sends on to `to`. */
   "nav.go": [{ to: string; replace?: boolean; carryFrom?: string }, null];
   "nav.back": [Record<string, never>, null];
@@ -116,7 +121,7 @@ export type Calls = {
 export type Method = keyof Calls;
 export type Params<M extends Method> = Calls[M][0];
 export type Result<M extends Method> = Calls[M][1];
-export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
+export const METHODS = ["vaults.list", "vault.query", "vault.note", "vault.roles", "applets.list", "defaults.get", "defaults.set", "home.get", "home.pin", "home.start", "pointers.list", "home.bringIn", "components.list", "home.addEmbed", "home.addVault", "home.dismissVault", "home.notNow", "nav.go", "nav.back", "nav.decided", "clipboard.write", "link.out"] as const satisfies readonly Method[];
 
 export type Events = { location: FrameLocation;
   /** what: "note": the hub's answer for a note the frame read from the copy (`vault.note` with `kept`) differs from it */
@@ -151,7 +156,7 @@ export function parseRequest(data: unknown): { id: string; method: Method; param
 function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   switch (m) {
     case "vaults.list": case "nav.back": case "home.get": case "pointers.list": return only(p, []);
-    case "home.bringIn": case "home.addEmbed": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && str(p.noteId);
+    case "home.bringIn": case "home.addEmbed": case "home.notNow": return only(p, ["vault", "noteId"]) && str(p.vault, 120) && str(p.noteId);
     case "components.list": return only(p, ["vault"]) && str(p.vault, 120);
     case "home.addVault": case "home.dismissVault": return only(p, ["hub", "vault"]) && str(p.hub, 500) && str(p.vault, 120);
     case "home.pin": return only(p, ["vault", "noteId", "on"]) && str(p.vault, 120) && str(p.noteId) && typeof p.on === "boolean";

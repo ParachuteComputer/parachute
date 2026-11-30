@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { updateLine } from "../../applet/level";
 import type { Note } from "@openparachute/surface-client";
 import type { FrameApplet, FrameComponent, FrameParachute, FramePointer, FrameVault } from "../../bridge/protocol";
-import { addEmbed, addVault, bringIn, dismissVault, pinApplet, readerFor, startApplet, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
+import { addEmbed, addVault, bringIn, dismissVault, notNowApplet, pinApplet, readerFor, startApplet, useApplets, useComponents, useHome, usePointers, useShownAgain, useVaultQuery, useVaults, useVaultsLoaded, useHomeLoaded } from "../data";
 import { titleOf } from "../../vault/notes";
 import { Days } from "../../kit/parts";
 import { when } from "../../kit/when";
@@ -62,6 +62,15 @@ export default function Launcher() {
       {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so here is every applet. <Link to="/settings">Settings</Link></p>}
       {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your bundle")} For now this is another bundle. <Link to="/settings">Settings</Link></p>}
       {fresh === undefined ? <Loading /> : <>
+      {/* what the person's AI just made (shell/newApplets.ts): first, under New, until Pin or Not now */}
+      {(home.newApplets ?? []).length > 0 && <>
+        <h2 className="lately-label">New</h2>
+        <ol className="entries" aria-label="New">
+          {(home.newApplets ?? []).map((p) => { const v = vaults.find((x) => x.key === p.vault); return v ? <NewEntry key={`${p.vault} ${p.noteId}`} v={v} noteId={p.noteId} busy={pinning}
+            onPin={home.barTheirs ? null : (a) => pin(v, a, true)} onNotNow={() => { if (pinning) return; setPinning(true); setPinError(""); notNowApplet(v.key, p.noteId).then(() => setPinning(false), (e: unknown) => { setPinError(e instanceof Error && e.message !== "not_allowed" ? e.message : "That needs a tap."); setPinning(false); }); }}
+            onHold={(a) => setAsked({ v, a })} /> : null; })}
+        </ol>
+      </>}
       {fresh && homeVault && <StartHere v={homeVault} />}
       {fresh && homeVault && <h2 className="lately-label">All applets</h2>}
       {pinError && <p className="error" role="alert">{pinError}</p>}
@@ -269,7 +278,16 @@ export function whoseLine(v: FrameVault, many: boolean): string | null {
   return null;
 }
 
-function Entry({ v, a, where, home, pinned, busy, onPin, onHold }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void }) {
+/** One the person's AI made, in the list's New: its row, then Pin and Not now. */
+function NewEntry({ v, noteId, busy, onPin, onNotNow, onHold }: { v: FrameVault; noteId: string; busy: boolean; onPin: ((a: FrameApplet) => void) | null; onNotNow: () => void; onHold: (a: FrameApplet) => void }) {
+  const applets = useApplets(v.key, false);
+  const a = applets?.ok ? applets.entries.find((x) => x.noteId === noteId) : undefined;
+  if (!a) return null;
+  return <Entry v={v} a={a} where="" home={false} pinned={false} busy={busy} onPin={onPin && (() => onPin(a))} onHold={() => onHold(a)}
+    after={<button type="button" className="quiet-button" disabled={busy} aria-label={`Not now: ${a.manifest.name}`} onClick={onNotNow}>Not now</button>} />;
+}
+
+function Entry({ v, a, where, home, pinned, busy, onPin, onHold, after }: { v: FrameVault; a: FrameApplet; where: string; home: boolean; pinned: boolean; busy: boolean; onPin: ((on: boolean) => void) | null; onHold: () => void; after?: React.ReactNode }) {
   const hold = useHold(onHold);
   const o = a.opens[0];
   const load = useVaultQuery<Note[]>(o ? v : null, (r) => r.queryNotes({ tag: o!.type, pathPrefix: o!.path, orderBy: "updated_at", sort: "desc", limit: 30 }), [o?.type, o?.path]);
@@ -288,6 +306,7 @@ function Entry({ v, a, where, home, pinned, busy, onPin, onHold }: { v: FrameVau
       </Link>
       {/* (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself) */}
       {onPin && <PinButton name={a.manifest.name} pinned={pinned} busy={busy} onToggle={() => onPin(!pinned)} />}
+      {after}
     </li>
   );
 }

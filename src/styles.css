@@ -269,6 +269,21 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
    a sidebar (below). */
 .home-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; scroll-padding-inline-end: calc(96px + env(safe-area-inset-right)); justify-content: safe center; align-items: stretch; gap: 2px; height: calc(var(--bar-h) + env(safe-area-inset-bottom)); padding: 0 calc(env(safe-area-inset-right) + 6px) env(safe-area-inset-bottom) calc(env(safe-area-inset-left) + 6px); background: var(--surface); border-top: var(--line-head); overflow-x: auto; }
 .home-bar-place { flex: 0 1 auto; min-width: 64px; max-width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 4px 8px 2px; color: var(--text); text-decoration: none; font-size: var(--fs-small); line-height: 1.2; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; -webkit-touch-callout: none; user-select: none; }
+/* a place's name: on a phone the places share the bar's width, none narrower than its longest word, and a name of two words takes two
+   lines under a smaller mark, so six or seven places read whole at 390 px (T-476 sims: a full bar read "Clie", "ault",
+   "ojects boa"); more than fit, the bar scrolls. In the sidebar a name is one line, cut with "…" */
+.home-bar-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 959px) {
+  .home-bar { gap: 2px; justify-content: start; }
+  .home-bar-held { gap: 2px; }
+  :root .home-bar-place, :root .home-bar-place[aria-current="page"] { flex: 1 1 auto; min-width: min-content; max-width: 96px; margin-bottom: 4px; padding: 4px 3px 3px; font-size: var(--fs-label); line-height: 1.1; white-space: normal; }
+  :root .home-bar-place[aria-current="page"] { padding-top: 5px; }
+  .home-bar .home-bar-settings { flex: 0 0 auto; min-width: 54px; }
+  .home-bar-glyph { height: 20px; }
+  .home-bar-glyph .glyph { width: 18px; height: 18px; }
+  .home-bar-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; }
+  .home-bar .home-bar-new { top: 0; left: auto; right: 0; padding: 0 3px; }
+}
 /* a place's mark: the app's own are one drawn set (ui/Glyph.tsx), an applet's own character is text; both sit in one
    box of one height, so every word on the bar is on one line */
 .home-bar-glyph { display: grid; place-items: center; height: 24px; font: var(--fs-head)/1 var(--serif); }
@@ -301,6 +316,9 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 /* an applet's signals (services/signals.ts): its count, beside its glyph */
 .home-bar-place { position: relative; }
 .home-bar-badge { position: absolute; top: 1px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--primary); color: var(--on-primary); font: 700 var(--fs-label) var(--sans); line-height: 17px; text-align: center; }
+/* an applet the person's AI just made (shell/newApplets.ts): "New" in small ink beside its mark, until it is pinned or
+   put off with Not now */
+.home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--desk, var(--bg)); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
 /* Settings, the shell's own place, last on the bar, and before it the way to the list the app adds when the bar names
    none: held together at the right edge, on screen however full the bar is (T-476: with five pins, Applets scrolled out
    of sight on a phone). The places before them pass under; the desk's colour closes the gaps beside them, starting under
@@ -377,6 +395,10 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 /* a link drawn as a button reads as the button, not a link */
 a.quiet-button { color: var(--text); text-decoration: none; display: inline-block; }
 /* a vault made there since this device signed in (vault/newVaults.ts): one quiet line, a tap adds it (Notes, Settings) */
+/* Settings › Your account (views/AccountSettings.tsx): a link out a line, what it opens under it */
+.account-rows { margin: 4px 0 2px; }
+.account-rows li { padding: 6px 0; }
+.account-rows li > span { display: block; }
 .parachute-new { margin: 8px 0 4px; }
 .parachute-new li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
 .parachute-new-add { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; font: italic var(--fs-lead)/1.4 var(--serif); color: var(--muted); }
@@ -421,6 +443,10 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   .home-bar-glyph { font-size: var(--fs-lead); }
   .home-bar-glyph .glyph { width: 20px; height: 20px; }
   .home-bar-badge { top: 3px; left: 24px; }
+  /* in the sidebar a name is one line, cut with "…" (a flex item shrinks only with min-width 0) */
+  .home-bar-name { min-width: 0; }
+  /* in the sidebar, after the name */
+  .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
   /* Settings at the foot of the sidebar, on the paper, so the places a full bar scrolls pass under it */
   .home-bar { scroll-padding-block-end: 80px; }
   /* (:root: over Daylight's current tab, which sets its top margin) */

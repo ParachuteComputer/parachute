@@ -15,6 +15,7 @@ import { forgetOwnWrite } from "../vault/writeAsk";
 import { homeVault } from "./frameSource";
 import { userOf } from "../services/signals";
 import { reachOf, viewBase } from "../vault/published";
+import { onCloud } from "../vault/onCloud";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { subjectOf as approvalSubjectOf, takeBack } from "../applet/approvalStore";
@@ -37,7 +38,7 @@ const held = (key: string): VaultRecord => {
 /** The vaults this device holds, as the `vaults` words show them; `given`: only those (an applet's pick). */
 export function heldVaults(given?: (key: string) => boolean): HeldVault[] {
   const home = homeVault();
-  return listVaults().filter((v) => !given || given(v.key)).map((v) => ({ key: v.key, name: v.vault, host: hostOf(v.issuer), mine: isMine(v), home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)) }));
+  return listVaults().filter((v) => !given || given(v.key)).map((v) => ({ key: v.key, name: v.vault, host: hostOf(v.issuer), mine: isMine(v), home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud: onCloud(v) }));
 }
 
 /** Each hub's one address, asked of its description once a session. A hub that doesn't answer within 4 s, or can't

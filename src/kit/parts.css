@@ -130,6 +130,11 @@ div.pa-row { cursor: default; }
 .pa-button:disabled { opacity: .5; cursor: default; }
 .pa-button.pa-primary:disabled:not([aria-busy="true"]) { opacity: 1; border-color: var(--line); background: none; color: var(--muted); }
 .pa-button[aria-busy="true"] { opacity: .7; }
+/* a button that turns disabled (Save once the box is empty) changes at once: its words went muted at once while a
+   primary's coral faded out under them, near invisible for that moment (T-476 sims, the Journal's Save) */
+.pa-button:disabled { transition: none; }
+/* a primary at work ("Saving…") keeps its coral and white whole: faded, its words fell to 2.3:1; the words say it is busy */
+.pa-button.pa-primary[aria-busy="true"] { opacity: 1; cursor: progress; }
 /* Page's way back: a quiet button, in the serif, above the title */
 .pa-button.pa-back { display: flex; justify-content: start; margin: 0 0 2px; padding-left: 0; font: italic var(--fs-body) var(--serif); text-decoration: none; }
 

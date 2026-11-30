@@ -28,8 +28,11 @@ const freshSet = new Map<string, number>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
+/** Who first wrote an applet's record, as the hub stamped it (`createdBy`: the account; `createdVia`: the key or channel,
+ *  `key:<name>`), and when: what tells an applet the person's AI just made (shell/newApplets.ts). null: not stamped. */
+export type Made = { by: string | null; via: string | null; at: string | null };
 /** An applet as read now, with the two keys its status is judged on: the grant's and its code's. */
-export type Keyed = AppletEntry & { keys: { scope: string; html: string } };
+export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made };
 export type Read = { entries: Keyed[]; skipped: number };
 
 /** The rows of a vault's applets, with their code. From someone else's vault (`notMine`), listed without their code and
@@ -50,6 +53,8 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
   const found: Discovery = discoverApplets(rows.filter((r) => codeKindOf(r as { extension?: string }) !== null), vault, notMine, hubCheck());
   const html = new Map(rows.map((r) => [r.id, r.content ?? ""]));
   const kinds = new Map(rows.map((r) => [r.id, codeKindOf(r as { extension?: string })]));
+  const str = (x: unknown) => (typeof x === "string" ? x : null);
+  const made = new Map(rows.map((r) => { const s = r as { createdBy?: unknown; createdVia?: unknown; createdAt?: unknown }; return [r.id, { by: str(s.createdBy), via: str(s.createdVia), at: str(s.createdAt) }] as const; }));
   // as the applet screen reads them: the vault's role tags dropped first, so the keys match its keys
   // as the applet screen keys them: a page that shows things from someone else's vaults says so in its key
   const pointers = found.entries.some((e) => e.embeds.length) && host ? await readPointers() : [];
@@ -60,7 +65,7 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
     const kind = kinds.get(e.noteId)!, source = html.get(e.noteId) ?? "";
     const imp = kind !== "html" && host && importsOf(source).length ? await readImports(host, source).catch(() => null) : null;
     const code = imp?.ok && imp.imports.length && kind !== "html" ? await compositeHash(kind, source, imp.imports) : await codeHash(kind, source);
-    return { ...e, keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
+    return { ...e, made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
   }));
   return { entries, skipped: rows.length - found.entries.length };
 }

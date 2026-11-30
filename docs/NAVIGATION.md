@@ -74,7 +74,10 @@ Three layers, from what no record can touch to what is most yours.
    elsewhere. Otherwise
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI: it is a setting (Settings → **Your AI**), a first
-   step in Start here on a new vault, and a place on Parachute Simplified's bar.
+   step in Start here on a new vault, and a place on Parachute Simplified's bar. On Parachute Cloud, what the account
+   holds is in Settings → **Your account** (T-476 sims): **Download everything**, **Connected AIs** and **Delete my
+   account**, each a link out to Cloud's account page (a new tab; the system browser in the app). On a hub of your own
+   there is no such group.
 3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
    the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
@@ -92,6 +95,19 @@ Settings → **Your bundle** → **On the bar** lists the pins in order, to move
 applet** offers every applet here. On a phone the bar scrolls sideways when it is full; **Applets** (when the app adds
 it) and **Settings** stay held at its right edge, so the way to the list is always in reach. Each goes into the open bundle's record in the home vault, so every device that opens
 the bundle shows the same bar. A bundle someone else offers keeps their bar until **Make a copy of your own**.
+
+**A new applet shows up by itself** (T-476 sims: an applet the AI had just made hid under Vault › Applets; one person
+took 11 taps). An applet your own AI made is on the bar by itself, after the pins, its name marked **New**, in every
+bundle (Parachute Simplified too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
+and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
+**New**, with **Pin** and **Not now**. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
+answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Vault › Applets and the
+list. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
+that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers
+(`GET <vault>/api/writers`), a key of kind `person` is your Parachute on another device and doesn't count (a vault
+that refuses the list to this sign-in shows none as New; one without the list, by the rule alone), and the
+writer's name says who made it ("Claude made this"). Parachute's own applets, copies of them and the app's own folders
+never do. At most three at once, the newest first.
 
 ## A running applet's menu
 
@@ -159,7 +175,8 @@ hasn't touched anything yet; otherwise the next start opens the new home.
       "start": { "vault": "kitchen", "applet": "Applets/Home" },
       "hubs": [{ "hub": "https://uni.example" }, { "hub": "https://techne.example", "name": "Techne" }],
       "bundle": "everything",
-      "app": "everything"
+      "app": "everything",
+      "notNew": [{ "vault": "kitchen", "applet": "01JQ…" }]
     }
   }
 }
@@ -168,6 +185,8 @@ hasn't touched anything yet; otherwise the next start opens the new home.
 That is the record as `create-record` takes it (on a hub before 0.9, `create-note`, with `metadata` for `fields`).
 `vault` is the vault's name (add `"hub": "https://…"` when two hubs hold vaults of the same name). `applet` is the
 applet note's path or id. A place that names an applet this device can't find is left off the bar, not an error.
+`notNew` lists, by note id, the applets your AI made that you answered (Pin or Not now): none of them is on the bar as
+New again.
 
 `bundle` says which bundle a new device opens: `"simple"` (Parachute Simplified: Vault, Journal, Capture, Connect: [SIMPLE.md](SIMPLE.md)),
 `"everything"` (every applet, and the bar above), or the id of one of your bundle records (below). Left out,
