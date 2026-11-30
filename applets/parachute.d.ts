@@ -171,7 +171,10 @@ declare module "parachute" {
      *  sees the list picked from; after a change the applet starts again on the new pick. */
     ask(): Promise<{ changed: boolean }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
-    query(vault: string, q?: { type?: string; tag?: string; search?: string; path?: string; where?: { field: string; op: string; value: unknown }[]; sort?: { by: string; dir: "asc" | "desc" }; limit?: number; offset?: number }): Promise<{ records: VaultsRecord[]; more: boolean }>;
+    /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
+     *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error. */
+    folders(vault: string): Promise<{ name: string; count: number }[]>;
+    query(vault: string, q?: { type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where?: { field: string; op: string; value: unknown }[]; sort?: { by: string; dir: "asc" | "desc" }; limit?: number; offset?: number }): Promise<{ records: VaultsRecord[]; more: boolean }>;
     get(vault: string, id: string): Promise<VaultsRecord>;
     /** A picture attached to that record, as its words link it (`/api/storage/…`): give it to the Note as fetchBlob. */
     file(vault: string, id: string, path: string): Promise<Blob>;

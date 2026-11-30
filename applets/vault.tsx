@@ -139,6 +139,20 @@ const CSS = `
 .vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
 .vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
 .vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+/* folders (what the vault holds of notes of no type, by their top folder): collapsible sections on the theme's own rules and type */
+.vlt .folder { margin: 0 0 calc(var(--gap) * 1.25); }
+.vlt .folder:not([open]) { margin-bottom: 0; }
+.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -10px; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
+.vlt .folder > summary::-webkit-details-marker { display: none; }
+.vlt .folder:not([open]) > summary { border-bottom: var(--line-head); border-radius: 0; }
+.vlt .folder > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .vlt .folder > summary:hover { background: var(--tint); } }
+@media (pointer: coarse) { .vlt .folder > summary { min-height: 44px; } }
+.vlt .folder-mark { flex: none; display: inline-block; color: var(--muted); transition: transform var(--t-press) var(--ease-out); }
+.vlt .folder[open] > summary .folder-mark { transform: rotate(90deg); }
+.vlt .folder-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 600 var(--fs-small) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--text); }
+.vlt .folder-count { flex: none; font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); }
+.vlt .folder > .pa-list { margin-bottom: 0; }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
@@ -230,11 +244,11 @@ function Vaults({ list, onOpen, onRecord }: { list: Held[]; onOpen: (key: string
 
 /** A page of the vault's notes, newest first: what the person (or their AI) wrote, read past a run of the app's own
  *  (approvals, settings), four of the hub's pages at most. `next`: where the page after starts, or null at the end. */
-async function notesFrom(vault: string, offset: number): Promise<{ rows: Rec[]; next: number | null }> {
+async function notesFrom(vault: string, offset: number, where: { path?: string; outside?: string[] } = {}): Promise<{ rows: Rec[]; next: number | null }> {
   const rows: Rec[] = [];
   let more = true;
   for (let i = 0; i < 4 && rows.length < 30 && more; i++) {
-    const x: { records: Rec[]; more: boolean; read?: number } = await vaults.query(vault, { limit: 50, offset });
+    const x: { records: Rec[]; more: boolean; read?: number } = await vaults.query(vault, { limit: 50, offset, ...(where.path ? { path: where.path } : {}), ...(where.outside?.length ? { outside: where.outside } : {}) });
     rows.push(...x.records.filter((r) => !r.own));
     more = x.more;
     offset += x.read ?? x.records.length;
@@ -281,11 +295,13 @@ function dayOf(at: string | null, now = Date.now()): string {
 function opensWithItsName(body: string): boolean {
   return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
+/** A path's last part that is an id, not a name (a ULID, a UUID, or New note's hex) */
+const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
 function saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean {
   const last = (r.path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, "");
-  if (!r.id || !last || /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i.test(last)) return true;
+  if (!r.id || !last || ID_NAME.test(last)) return true;
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
   return !!first && first.toLowerCase() === r.title.trim().toLowerCase();
 }
@@ -294,6 +310,16 @@ function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?:
   const { body, ...row } = n;
   const was = rows.find((r) => r.id === n.id);
   return [{ ...(was ?? {}), ...(row as unknown as T), ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }, ...rows.filter((r) => r.id !== n.id)];
+}
+/** The folders to leave out of the list of the notes outside them ("House" → "House/"). */
+const outsideOf = (folders: { name: string }[]): string[] => folders.map((f) => `${f.name}/`);
+/** Is a folder the one New note writes to ("Notes/<id>"): it is no folder the person chose, its notes stay in the list. */
+const isNotesFolder = (name: string) => name.toLowerCase() === "notes";
+/** Rows read further down, laid under a newer read of the head (what should be in the head and isn't was deleted or moved out). */
+function mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[] {
+  if (!was || !moreBelow) return [...head];
+  const ids = new Set(head.map((r) => r.id)), oldest = head[head.length - 1]?.updatedAt ?? "";
+  return [...head, ...was.filter((r) => !ids.has(r.id) && (r.updatedAt ?? "") < oldest)];
 }
 /** One shown name, one writer: two writers shown alike on one screen (two apps both named "Claude", two phones) are
  *  told apart by number, over everything the screen shows (Changes after Older changes, a record's History with its
@@ -341,6 +367,21 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<Rec[] | null>(null);
+  // the folders that hold notes of no type, as the vault itself lists them (one read: never missing because its notes are
+  // old). Null until read; empty when the vault can't say (the notes are then one list, as they were)
+  const [folders, setFolders] = useState<{ name: string; count: number }[] | null>(null);
+  // which folders are open on this device (they start folded: a folder's notes are read when it opens)
+  const [opened, setOpened] = useSaved<string[]>(`open:${v.key}`, []);
+  // each open folder's own notes, a page at a time
+  type Part = { rows: Rec[]; next: number | null; busy: boolean };
+  const [parts, setParts] = useState<Record<string, Part>>({});
+  const partsRef = useRef(parts);
+  partsRef.current = parts;
+  const foldersRef = useRef<string>("");
+  const openedRef = useRef(opened);
+  openedRef.current = opened;
+  // the folders whose first page was asked for (an open folder is read once, then kept up as the list is)
+  const asked = useRef(new Set<string>());
   const wide = useWide();
   // the box a new note is written in stays the same box once the note is made (its id comes after its first words)
   const slot = useRef<{ key: string; id: string | null } | null>(null);
@@ -352,34 +393,75 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   // what this screen itself just kept (a save from the note beside the list, a note made as the person left it): a read
   // of the list that began before the vault had it would otherwise put the older row back, or leave the new note out
   const local = useRef(new Map<string, Rec>());
+  /** a folder's rows with what this screen kept laid over them (a note is never added to a folder it isn't in) */
+  const overLocal = (list: Rec[]): Rec[] => list.map((r) => { const l = local.current.get(r.id); return l && (l.updatedAt ?? "") > (r.updatedAt ?? "") ? { ...r, ...l } : r; });
+  /** is a path under one of the vault's folders (its notes are read in the folder, not in the list under them) */
+  const folderOfPath = (path: string) => (folderNow.current ?? []).find((x) => path.toLowerCase().startsWith(`${x.name.toLowerCase()}/`))?.name ?? null;
   const withLocal = (list: Rec[]): Rec[] => {
     let out = list;
     for (const [id, r] of [...local.current].reverse()) {
+      if (folderOfPath(r.path)) continue;
       const has = out.find((x) => x.id === id);
       if (has && (has.updatedAt ?? "") >= (r.updatedAt ?? "")) local.current.delete(id); else out = withSaved(out, r);
     }
     return out;
   };
   useEffect(() => () => local.current.clear(), [v.key]);
-  // the newest again, laid over what is shown: a note changed comes to the top, one made shows, the rest stay
-  const load = () => notesFrom(v.key, 0).then(({ rows: head, next: n }) => {
-    const ids = new Set(head.map((r) => r.id)), was = rowsRef.current;
-    const oldest = head[head.length - 1]?.updatedAt ?? "";
-    // what was read further down stays; what should be in the newest page and isn't was deleted or moved out
-    setRows(withLocal(was && n !== null ? [...head, ...was.filter((r) => !ids.has(r.id) && (r.updatedAt ?? "") < oldest)] : head));
-    setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
-    setFailed(null);
-  }, setFailed);
+  // the folders, then the newest notes outside them, laid over what is shown: a note changed comes to the top, one made
+  // shows, the rest stay; each open folder's first page is read again beside them
+  // (a read that fails keeps the folders already known: only a vault that can't group by folder, at its first read, has none)
+  const folderNow = useRef<{ name: string; count: number }[] | null>(null);
+  const readFolders = (): Promise<{ name: string; count: number }[]> =>
+    typeof (vaults as { folders?: unknown }).folders !== "function" ? Promise.resolve([])
+      : vaults.folders(v.key).then((f: { name: string; count: number }[]) => (folderNow.current = f.filter((x) => !isNotesFolder(x.name))), () => folderNow.current ?? []);
+  const readPart = (name: string, offset: number) => notesFrom(v.key, offset, { path: `${name}/` });
+  const load = () => readFolders().then((fs) => {
+    // the same folders as when the list was read before? Else what was read further down was read at other places
+    const same = fs.map((f) => f.name).join("\n") === foldersRef.current;
+    return notesFrom(v.key, 0, { outside: outsideOf(fs) }).then(({ rows: head, next: n }) => {
+      foldersRef.current = fs.map((f) => f.name).join("\n");
+      setFolders(fs);
+      const was = same ? rowsRef.current : null;
+      setRows(withLocal(mergeHead(head, was, was !== null && n !== null)));
+      setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
+      setFailed(null);
+      // (the most recently opened eight: a frame may read 60 times in 10 s)
+      for (const name of fs.map((f) => f.name).filter((f) => openedRef.current.includes(f) && partsRef.current[f]).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
+        readPart(name, 0).then(({ rows: first, next: more }) => setParts((all) => {
+          const was = all[name];
+          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: was?.busy ?? false } };
+        }), () => {});
+      }
+    });
+  }).catch(setFailed);
   const older = () => {
     if (next === null || busy) return;
     setBusy(true);
-    notesFrom(v.key, next).then(({ rows: page, next: n }) => { setRows((was: Rec[] | null) => { const ids = new Set((was ?? []).map((r) => r.id)); return [...(was ?? []), ...page.filter((r) => !ids.has(r.id))]; }); setNext(n); },
+    notesFrom(v.key, next, { outside: outsideOf(folders ?? []) }).then(({ rows: page, next: n }) => { setRows((was: Rec[] | null) => { const ids = new Set((was ?? []).map((r) => r.id)); return [...(was ?? []), ...page.filter((r) => !ids.has(r.id))]; }); setNext(n); },
       (e: unknown) => toast(`Older notes couldn't be read: ${said(e)}`, { error: true })).then(() => setBusy(false));
   };
+  // a folder opens: its notes are read (the first page), or more of them (the page after the last)
+  const readMore = (name: string) => {
+    const was = partsRef.current[name];
+    if (was?.busy || (was && was.next === null)) return;
+    setParts((all) => ({ ...all, [name]: { rows: was?.rows ?? [], next: was?.next ?? 0, busy: true } }));
+    readPart(name, was ? (was.next as number) : 0).then(({ rows: page, next: n }) => setParts((all) => {
+      const now = all[name]?.rows ?? [], ids = new Set(now.map((r) => r.id));
+      return { ...all, [name]: { rows: overLocal([...now, ...page.filter((r) => !ids.has(r.id))]), next: n, busy: false } };
+    }), (e: unknown) => { toast(`${name} couldn't be read: ${said(e)}`, { error: true }); setParts((all) => ({ ...all, [name]: { rows: all[name]?.rows ?? [], next: all[name]?.next ?? 0, busy: false } })); });
+  };
+  // (a section's toggle also comes when it is drawn: only a change is kept)
+  const setFolderOpen = (name: string, open: boolean) => {
+    if (open === opened.includes(name)) return;
+    setOpened((was: string[]) => (open ? [...was.filter((x) => x !== name), name] : was.filter((x) => x !== name)));
+  };
+  useEffect(() => {
+    for (const f of folders ?? []) if (opened.includes(f.name) && !asked.current.has(f.name)) { asked.current.add(f.name); readMore(f.name); }
+  }, [folders, opened]);
   // the list is read while it shows: on a phone an open note has taken its place, and a note opened straight from a
   // link or from Changes reads only itself (a frame's reads are counted: applet/contract.ts)
   const listed = wide || (record === null && fresh === null);
-  useEffect(() => { setRows(null); setNext(null); }, [v.key]);
+  useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; folderNow.current = null; asked.current = new Set(); }, [v.key]);
   // the applets kept in this vault (the person's own, one an AI just wrote): a fourth door, only when there are any.
   // Counted while the list shows (a note opened straight from a link reads only itself)
   const [applets_n, setAppletsN] = useState(0);
@@ -396,7 +478,7 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
     // what an AI writes shows as it lands: one read again for each second of changes
     let soon: ReturnType<typeof setTimeout> | null = null;
     const stop = vaults.watch(v.key, null, (e: { remove?: string }) => {
-      if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); }
+      if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, { ...p, rows: p.rows.filter((r) => r.id !== e.remove) }]))); }
       soon ??= setTimeout(() => { soon = null; void load(); }, 1000);
     });
     return () => { stop(); if (soon) clearTimeout(soon); };
@@ -424,18 +506,27 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   // (the newest as it was when the list came: it stays put while newer notes land above it)
   const [newest, setNewest] = useState<string | null>(null);
   useEffect(() => { setNewest(null); }, [v.key]);
-  useEffect(() => { if (rows && rows.length && !(newest && rows.some((r) => r.id === newest))) setNewest(rows[0].id); }, [rows, newest]);
+  // (a note saved into a folder leaves the list under the folders: it stays the one open; with every note in a folder, the
+  // first of the first folder that is open is)
+  const inFolders = Object.values(parts).flatMap((p) => p.rows);
+  const lead = rows?.[0] ?? inFolders[0];
+  useEffect(() => { if (lead && !(newest && (rows ?? []).concat(inFolders).some((r) => r.id === newest))) setNewest(lead.id); }, [rows, parts, newest]);
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const noteBack = { label: v.name, onPress: () => open(null) };
   const note = openNow
     ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} open={(id) => open(id)} back={wide ? undefined : noteBack}
-        onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); setRows((was: Rec[] | null) => was && withSaved(was, n)); }} />
+        onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
+          const f = folderOfPath(n.path);
+          setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, k === f ? { ...p, rows: withSaved(p.rows, n) } : { ...p, rows: p.rows.filter((r) => r.id !== n.id) }])));
+          setRows((was: Rec[] | null) => was && (f ? was.filter((r) => r.id !== n.id) : withSaved(was, n))); }} />
     : null;
   // a phone: the open note takes the list's place
   if (note && !wide) return <Page className="vlt"><style>{CSS}</style><div className="paper">{note}</div></Page>;
-  // under Today and Yesterday a row says its time (the stretch already says the day); further back, its day
-  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r), aside: day === "Today" || day === "Yesterday" ? when.time(r.updatedAt) : when.short(r.updatedAt), current: r.id === shown, onPress: () => open(r.id) });
+  // under Today and Yesterday a row says its time (the stretch already says the day); in a folder or further back, Today says its time and older notes say their day
+  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r),
+    aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
+    current: r.id === shown, onPress: () => open(r.id) });
   const days: { day: string; rows: Rec[] }[] = [];
   for (const r of rows ?? []) { const day = dayOf(r.updatedAt); if (days[days.length - 1]?.day === day) days[days.length - 1].rows.push(r); else days.push({ day, rows: [r] }); }
   return (
@@ -449,8 +540,24 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
-            : !rows.length ? <Empty>{canWrite ? "Nothing written here yet. New note starts one." : "Nothing written here yet."}</Empty>
+            : !rows.length && !folders?.length ? <Empty>{canWrite ? "Nothing written here yet. New note starts one." : "Nothing written here yet."}</Empty>
             : <section aria-label="Notes">
+                {(folders ?? []).map((g) => {
+                  const part = parts[g.name];
+                  return (
+                    <details key={g.name} className="folder" data-folder={g.name} open={opened.includes(g.name)}
+                      onToggle={(e) => setFolderOpen(g.name, (e.currentTarget as HTMLDetailsElement).open)}>
+                      <summary>
+                        <svg className="folder-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.25 2.5L7.75 6L4.25 9.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                        <span className="folder-name">{g.name}</span>
+                        <span className="folder-count">{g.count}</span>
+                      </summary>
+                      {!part || (part.busy && !part.rows.length) ? <Loading>Reading {g.name}…</Loading>
+                        : <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}
+                    </details>
+                  );
+                })}
+                {days.length > 0 && !!folders?.length && <p className="sect">Not in a folder</p>}
                 {days.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === days.length - 1 && next !== null ? { label: "Older notes", onPress: older, busy } : undefined} />)}
                 <div ref={end} />
               </section>}

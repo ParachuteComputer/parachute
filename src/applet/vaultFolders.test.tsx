@@ -1,0 +1,259 @@
+// Component tests for Vault's folder grouping of plain (untyped) notes (applets/vault.tsx, T-476).
+// Loads applets/vault.tsx through the app's sucrase transpiler (`transpile`), matching the sealed frame's loader.
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import React from "react";
+import * as JSXRuntime from "react/jsx-runtime";
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { transpile } from "./code";
+import * as KitParts from "../kit/parts";
+import * as KitScreen from "../kit/screen";
+import * as KitData from "../kit/parts-data";
+import { when } from "../kit/when";
+
+configure({ asyncUtilTimeout: 5000 });
+
+type MockRec = {
+  id: string;
+  path: string;
+  title: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  types: string[];
+  tags: string[];
+  fields: Record<string, unknown>;
+  preview?: string;
+  body?: string;
+  own?: boolean;
+};
+
+const savedStore = new Map<string, unknown>();
+const toastCalls: { text: string; opts?: { error?: boolean } }[] = [];
+const queryFn = vi.fn();
+const getFn = vi.fn();
+const createFn = vi.fn();
+const updateFn = vi.fn();
+const typesFn = vi.fn();
+const foldersFn = vi.fn();
+const watchers: ((e: { remove?: string }) => void)[] = [];
+
+const now = Date.now();
+const ago = (mins: number) => new Date(now - mins * 60_000).toISOString();
+
+// made-up vault: 120 notes, newest first. Every "Archive" note is older than the first pages of the whole list.
+const rec = (id: string, path: string, mins: number, extra: Partial<MockRec> = {}): MockRec => ({ id, path, title: path.split("/").pop()!, preview: `About ${path}`, body: `About ${path}`, types: [], tags: [], fields: {}, createdAt: ago(mins + 5), updatedAt: ago(mins), ...extra });
+const SAMPLE_RECORDS: MockRec[] = [
+  rec("r-wifi", "Wifi password", 5),
+  rec("r-book", "Books/The Overstory", 8, { types: ["book"], fields: { author: "Richard Powers" } }),
+  rec("r-trellis", "Garden/Tomato trellis ideas", 10),
+  rec("r-bees", "Notes/3f9a2c41d07be6a1b2c3", 12, { title: "Bee course notes" }),
+  rec("r-plan", "Notes/Plan", 14),
+  rec("r-paint", "House/Paint colours", 16),
+  rec("r-house-book", "House/Manual", 18, { types: ["book"] }),
+  ...Array.from({ length: 100 }, (_, n) => rec(`r-n${n}`, `Garden/Row ${n}`, 20 + n)),
+  ...Array.from({ length: 120 }, (_, n) => rec(`r-l${n}`, `Loose ${n}`, 200 + n)),
+  rec("r-old-1", "Archive/Tax 2019", 5000),
+  rec("r-old-2", "Archive/Warranty", 5100),
+  rec("r-old-3", "Loose old thing", 5200),
+];
+const topOf = (path: string) => (path.includes("/") ? path.split("/")[0] : "");
+const folderList = () => {
+  const by = new Map<string, number>();
+  for (const r of SAMPLE_RECORDS) if (!r.types.length && topOf(r.path) && topOf(r.path) !== "Notes") by.set(topOf(r.path), (by.get(topOf(r.path)) ?? 0) + 1);
+  return [...by].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+};
+/** the hub's list: newest first, a page of `limit` after `offset`, folders left out or read by themselves */
+const hubQuery = async (_v: string, q: { search?: string; path?: string; outside?: string[]; limit?: number; offset?: number }) => {
+  let all = SAMPLE_RECORDS.filter((r) => !q.path || r.path.toLowerCase().startsWith(q.path.toLowerCase()));
+  all = all.filter((r) => !(q.outside ?? []).some((o) => r.path.toLowerCase().startsWith(o.toLowerCase())));
+  if (q.search) all = all.filter((r) => `${r.title} ${r.preview ?? ""}`.toLowerCase().includes(q.search!.toLowerCase()));
+  const page = all.slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 50));
+  return { records: page, more: (q.offset ?? 0) + page.length < all.length, read: page.length };
+};
+
+const parachuteKit = {
+  ...KitParts,
+  ...KitScreen,
+  ...KitData,
+  when,
+  Note: ({ body }: { body: string }) => <div data-testid="note-body">{body}</div>,
+  link: { parse: () => null, follow: vi.fn() },
+  app: { open: vi.fn(), copy: vi.fn() },
+  toast: (text: string, opts?: { error?: boolean }) => { toastCalls.push({ text, opts }); },
+  ready: vi.fn(async () => ({ launch: null })),
+  onLaunch: () => () => {},
+  onShown: () => () => {},
+  onFresh: () => () => {},
+  vaults: {
+    list: vi.fn(async () => [{ key: "home", name: "home", host: "127.0.0.1", mine: true, home: true, level: "write" as const }]),
+    query: (...a: unknown[]) => queryFn(...a),
+    get: (...a: unknown[]) => getFn(...a),
+    create: (...a: unknown[]) => createFn(...a),
+    update: (...a: unknown[]) => updateFn(...a),
+    types: (...a: unknown[]) => typesFn(...a),
+    folders: (...a: unknown[]) => foldersFn(...a),
+    history: vi.fn(async () => []),
+    applets: vi.fn(async () => []),
+    watch: (_k: string, _t: unknown, cb: (e: { remove?: string }) => void) => { watchers.push(cb); return () => {}; },
+  },
+};
+
+(globalThis as unknown as { parachute: { saved: { get(k: string): unknown; set(k: string, v: unknown): void } } }).parachute = {
+  saved: {
+    get: (k: string) => savedStore.get(k),
+    set: (k: string, v: unknown) => {
+      if (v === null || v === undefined) savedStore.delete(k);
+      else savedStore.set(k, v);
+    },
+  },
+};
+
+const vaultSrc = readFileSync(join(process.cwd(), "applets", "vault.tsx"), "utf8");
+const compiled = await transpile(vaultSrc, "tsx");
+if (!compiled.ok) throw new Error(`applets/vault.tsx failed to compile: ${compiled.error}`);
+const vaultExports: Record<string, unknown> = {};
+const req = (id: string) => {
+  if (id === "react") return React;
+  if (id === "react/jsx-runtime") return JSXRuntime;
+  if (id === "parachute") return parachuteKit;
+  throw new Error(`unexpected import in applets/vault.tsx: ${id}`);
+};
+new Function("require", "exports", compiled.js)(req, vaultExports);
+if (!vaultExports.default) throw new Error("applets/vault.tsx did not export default");
+const Vault = vaultExports.default as React.ComponentType;
+
+const names = (el: Element) => [...el.querySelectorAll(".pa-row")].map((r) => r.textContent ?? "");
+const section = async () => screen.findByRole("region", { name: "Notes" });
+const folder = (region: HTMLElement, name: string) => region.querySelector<HTMLDetailsElement>(`details.folder[data-folder="${name}"]`)!;
+const openFolder = (d: HTMLDetailsElement) => { d.open = true; fireEvent(d, new Event("toggle")); };
+
+describe("Vault notes view: folders come from the vault, each read when it opens", () => {
+  beforeEach(() => {
+    savedStore.clear();
+    toastCalls.length = 0;
+    watchers.length = 0;
+    queryFn.mockReset().mockImplementation(hubQuery);
+    foldersFn.mockReset().mockImplementation(async () => folderList());
+    getFn.mockReset().mockImplementation(async (_v: string, id: string) => SAMPLE_RECORDS.find((r) => r.id === id) ?? SAMPLE_RECORDS[0]);
+    typesFn.mockReset().mockResolvedValue([{ name: "book", kind: "type", count: 2, description: null, fields: { author: { type: "string" } } }]);
+  });
+  afterEach(() => { cleanup(); });
+
+  it("lists every folder, also one whose notes are all older than the list's first pages, folded and with its count", async () => {
+    render(<Vault />);
+    const region = await section();
+    const dets = [...region.querySelectorAll<HTMLDetailsElement>("details.folder")];
+    expect(dets.map((d) => d.dataset.folder)).toEqual(["Archive", "Garden", "House"]);
+    expect(dets.every((d) => !d.open)).toBe(true);
+    expect(dets.map((d) => d.querySelector(".folder-count")?.textContent)).toEqual(["2", "101", "1"]);
+    // nothing of a folder is read until it opens
+    expect(queryFn.mock.calls.every(([, q]) => !q.path)).toBe(true);
+  });
+
+  it("reads a folder's notes when it opens, in a page, with More under them for the rest", async () => {
+    render(<Vault />);
+    const region = await section();
+    openFolder(folder(region, "Archive"));
+    await waitFor(() => expect(names(folder(region, "Archive")).join("|")).toContain("Tax 2019"));
+    expect(names(folder(region, "Archive")).length).toBe(2);
+    openFolder(folder(region, "Garden"));
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThanOrEqual(30));
+    const before = names(folder(region, "Garden")).length;
+    fireEvent.click(within(folder(region, "Garden")).getByRole("button", { name: "More" }));
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThan(before));
+    expect(queryFn.mock.calls.some(([, q]) => q.path === "Garden/" && q.offset > 0)).toBe(true);
+  });
+
+  it("keeps notes outside folders, and typed records, in the list under the folders; the folders' own notes are not read there", async () => {
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(region.textContent).toContain("Wifi password"));
+    const stream = region.textContent ?? "";
+    for (const w of ["Wifi password", "The Overstory", "Bee course notes", "Plan"]) expect(stream).toContain(w);
+    expect(stream).not.toContain("Tomato trellis");
+    expect(stream).not.toContain("Paint colours");
+    // the list is asked to leave the folders out; Notes (where New note writes) is no folder
+    const asked = queryFn.mock.calls.map(([, q]) => q).find((q) => !q.path && !q.search);
+    expect(asked.outside).toEqual(["Archive/", "Garden/", "House/"]);
+    expect([...region.children].findIndex((c) => c.classList.contains("folder"))).toBeLessThan([...region.children].findIndex((c) => c.classList.contains("sect")));
+  });
+
+  it("Older notes reads the list under the folders, and what it brings lands above its own button, in no folder", async () => {
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(region.textContent).toContain("Wifi password"));
+    const rows = () => region.querySelectorAll(":scope > .pa-list .pa-row").length;
+    const had = rows();
+    const folderRows = [...region.querySelectorAll("details.folder .pa-row")].length;
+    fireEvent.click(screen.getByRole("button", { name: "Older notes" }));
+    await waitFor(() => expect(rows()).toBeGreaterThan(had));
+    expect(region.textContent).toContain("Loose 60");
+    // the list's own reads never ask for a folder's notes, and no folder gained one
+    expect(queryFn.mock.calls.filter(([, q]) => !q.path && !q.search).every(([, q]) => q.outside.length === 3)).toBe(true);
+    expect([...region.querySelectorAll("details.folder .pa-row")].length).toBe(folderRows);
+  });
+
+  it("remembers which folders are open on this device, and reads an open one when the screen starts", async () => {
+    savedStore.set("open:home", ["Archive"]);
+    render(<Vault />);
+    const region = await section();
+    expect(folder(region, "Archive").open).toBe(true);
+    await waitFor(() => expect(folder(region, "Archive").textContent).toContain("Warranty"));
+    openFolder(folder(region, "House"));
+    await waitFor(() => expect(savedStore.get("open:home")).toEqual(["Archive", "House"]));
+    const house = folder(region, "House");
+    house.open = false; fireEvent(house, new Event("toggle"));
+    await waitFor(() => expect(savedStore.get("open:home")).toEqual(["Archive"]));
+  });
+
+  it("shows a folder's typed records too, so none is lost from the list when its folder leaves it", async () => {
+    render(<Vault />);
+    const region = await section();
+    openFolder(folder(region, "House"));
+    await waitFor(() => expect(folder(region, "House").textContent).toContain("Manual"));
+    expect(folder(region, "House").textContent).toContain("Paint colours");
+  });
+
+  it("keeps search flat across folders", async () => {
+    render(<Vault />);
+    await section();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search home" }), { target: { value: "warranty" } });
+    await waitFor(() => expect(screen.getByRole("region", { name: "Found" }).textContent).toContain("Warranty"));
+  });
+
+  it("a failed read of the folders (a dropped connection on the next refresh) keeps the folders and their notes", async () => {
+    savedStore.set("open:home", ["Archive"]);
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(folder(region, "Archive").textContent).toContain("Warranty"));
+    foldersFn.mockReset().mockRejectedValue(new Error("network"));
+    const before = queryFn.mock.calls.length;
+    watchers.forEach((w) => w({}));
+    await waitFor(() => expect(queryFn.mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+    expect(region.querySelectorAll("details.folder").length).toBe(3);
+    expect(folder(region, "Archive").textContent).toContain("Warranty");
+    expect(region.textContent).toContain("Wifi password");
+  });
+
+  it("a note deleted elsewhere leaves its folder too", async () => {
+    savedStore.set("open:home", ["Archive"]);
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(folder(region, "Archive").textContent).toContain("Warranty"));
+    watchers.forEach((w) => w({ remove: "r-old-2" }));
+    await waitFor(() => expect(folder(region, "Archive").textContent).not.toContain("Warranty"));
+    expect(folder(region, "Archive").textContent).toContain("Tax 2019");
+  });
+
+  it("a vault that can't list folders keeps the notes as one list, as before", async () => {
+    foldersFn.mockReset().mockRejectedValue(new Error("invalid aggregate"));
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(region.textContent).toContain("Wifi password"));
+    expect(region.querySelectorAll("details.folder").length).toBe(0);
+    expect(region.textContent).toContain("Tomato trellis");
+    expect(region.querySelector(".sect")).toBeNull();
+  });
+});
