@@ -32,7 +32,7 @@ for (const [which, change] of [
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(app.getByLabel("Write in your journal")).toBeVisible();
   } finally { await made.remove(); }
-  await page.goto("/");
+  await page.goto("/applets");
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading").first()).toBeVisible();
@@ -44,7 +44,7 @@ test("a Parachute that doesn't answer: the list and Journal say so in plain word
   // (a device that has read nothing of it yet: one that has draws from the copies it kept)
   const hub = `${hubState().origin}/**`;
   await page.route(hub, (r) => r.abort("connectionrefused"));
-  await page.goto("/");
+  await page.goto("/applets");
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByText(`Can't reach ${VAULT}, your home vault, just now.`)).toBeVisible({ timeout: 30_000 });
   await expect(list.getByText(/couldn't be read/)).toHaveCount(0);
