@@ -71,7 +71,8 @@ export { storagePath };
 import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import { packMethods } from "./packs.ts";
-import { isSelf, namesOf as peopleNamesOf, readChanges, writer, type PeopleNames } from "../changes.ts";
+import { importName, isSelf, namesOf as peopleNamesOf, readChanges, readImports, readWriters, writer, writerKey, type Imports, type PeopleNames, type Writers } from "../changes.ts";
+import { keptWriters } from "../../vault/writersKept.ts";
 import { isAppOwn, titleOf } from "../../vault/notes.ts";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
@@ -99,7 +100,8 @@ export type Rec = {
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> };
 export type Version = { ix: number; at: string; actor: string | null; via: string | null;
   /** level 5: what the write was (`update`, `restore`, `delete`, …), the key's kind, the writer as a person reads it */
-  op?: string; kind?: string | null; who?: string; mine?: boolean };
+  op?: string; kind?: string | null; who?: string; mine?: boolean;
+  /** which writer it was (changes.ts `writerKey`), for the screen to tell two writers shown alike apart */ from?: string };
 export type AccessRow = { level: "read" | "write" | null; mine: boolean; home: boolean; hub: string; connector: string; applets: { noteId: string; name: string; glyph: string; since: string | null; changes: boolean }[] };
 export type AppletRow = { id: string; name: string; glyph: string; href: string; allowed: boolean;
   /** a copy of one of Parachute's own kept in the vault (the old Add Capture wrote these): its name, to tell the two apart */
@@ -408,6 +410,16 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   const held = (vault: string) => { const v = deps.list().find((x) => x.key === vault); if (!v) throw refuse(NOT_GIVEN); return v; };
   /** The names of a vault's people, for naming its writers (changes.ts `writer`); none where the shell can't ask. */
   const people = (vault: string) => (deps.names ? (bys: string[]) => deps.names!(vault, bys) : undefined);
+  /** A vault's writers by name and the records its imports made (changes.ts `readWriters`, `readImports`): two reads,
+   *  kept a minute for every screen that names a writer (vault/writersKept.ts; forgotten with the vault's sign-in). One
+   *  that fails (a released core has no writers: 404) is kept as none for that minute too, so a list read again every
+   *  few seconds doesn't ask again. Kept per account too: another account's sign-in never reads them. */
+  const kept = keptWriters();
+  const writersOf = (vault: string, door: "records" | "notes", charge: (n: number) => void, imports = true) => kept.get(`${vault} ${deps.account?.(vault) ?? ""}`, () => {
+    const get = (path: string) => deps.request(vault, "GET", path);
+    // the receipts only on the records door (a notes door has none), and only for a screen that names makers
+    return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
+  }, () => charge(imports && door === "records" ? 2 : 1), imports);
   /** Each vault's type names, as last read (a 0.8 door lists them among tags). */
   const typeNames = new Map<string, Set<string>>();
   const watches = new Map<string, () => void>();
@@ -475,7 +487,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   };
 
   return {
-    stop() { for (const s of watches.values()) s(); watches.clear(); },
+    stop() { for (const s of watches.values()) s(); watches.clear(); kept.release(); },
     namespace: "vaults",
     methods: {
       list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => deps.list() },
@@ -511,12 +523,20 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             // who made it and who changed it last, by name (an AI by its key's name; this device's Parachute as you)
             const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
             if (r.createdVia === undefined) return r;
+            const named = writersOf(vault, await deps.door(vault), (n) => ctx.charge(n));
+            // never waited on: drawn with the writers' names when they are read, else as the stamps say, and the frame
+            // told to draw again once they are (only when there are names to show)
+            const { writers, imports } = named.settled ?? { writers: new Map() as Writers, imports: new Map() as Imports };
+            if (!named.settled) void Promise.all([named.writers, named.imports]).then(([w, i]) => { if (w.size || i.size) deps.emit("vault.fresh", {}); }, () => {});
             // drawn at once (a record opened again comes from the copy kept): names known already, the rest asked behind
             const bys = [r.createdBy, r.updatedBy].filter((b): b is string => typeof b === "string");
             const names = deps.knownNames?.(vault, bys) ?? {};
             if (deps.names && bys.some((b) => !names[b])) void deps.names(vault, bys).catch(() => {});
-            return { ...r, madeBy: writer(r.createdBy ?? null, r.createdVia ?? null, isSelf(cid, r.createdVia ?? null), names, account),
-              changedBy: writer(r.updatedBy ?? null, r.updatedVia ?? null, isSelf(cid, r.updatedVia ?? null), names, account) };
+            const made = imports.get(r.id), madeMine = isSelf(cid, r.createdVia ?? null);
+            const maker = writer(r.createdBy ?? null, r.createdVia ?? null, madeMine, names, account, writers);
+            return { ...r, madeMine, madeFrom: made && made.via !== null && made.via === r.createdVia ? `import:${made.receipt}|${r.createdVia}` : writerKey(r.createdVia ?? null, r.createdBy ?? null, madeMine),
+              madeBy: made && made.via !== null && made.via === r.createdVia ? importName(made.label, madeMine, maker) : maker,
+              changedBy: writer(r.updatedBy ?? null, r.updatedVia ?? null, isSelf(cid, r.updatedVia ?? null), names, account, writers) };
           } catch (e) { throw failed(e); }
         },
       },
@@ -545,10 +565,15 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           });
           const list = plain(raw) && Array.isArray(raw.versions) ? raw.versions : [];
           const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
-          const names = await peopleNamesOf(people(vault), list.map((v: unknown) => (plain(v) ? strOr(v.actor) : null)));
-          return list.flatMap((v: unknown): Version[] => (plain(v) && typeof v.superseded_at === "string" && typeof v.version_ix === "number"
-            ? [{ ix: v.version_ix, at: v.superseded_at, actor: strOr(v.actor), via: strOr(v.via), op: typeof v.op === "string" ? v.op : "update", kind: strOr(v.via_kind),
-              mine: isSelf(cid, strOr(v.via)), who: writer(strOr(v.actor), strOr(v.via), isSelf(cid, strOr(v.via)), names, account) }] : []));
+          const [names, writers] = await Promise.all([peopleNamesOf(people(vault), list.map((v: unknown) => (plain(v) ? strOr(v.actor) : null))),
+            writersOf(vault, door, (n) => ctx.charge(n), false).writers]);
+          const rows = list.flatMap((v: unknown) => (plain(v) && typeof v.superseded_at === "string" && typeof v.version_ix === "number" ? [(() => {
+            const via = strOr(v.via), actor = strOr(v.actor), mine = isSelf(cid, via);
+            return { ix: v.version_ix as number, at: v.superseded_at as string, actor, via, op: typeof v.op === "string" ? v.op : "update", kind: strOr(v.via_kind), mine,
+              who: writer(actor, via, mine, names, account, writers), from: writerKey(via, actor, mine) };
+          })()] : []));
+          // (two writers shown alike are numbered by the screen, with the record's maker: applets/vault.tsx `numberedWho`)
+          return rows as Version[];
         },
       },
       version: {
@@ -573,11 +598,12 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           try {
             const door = await deps.door(vault);
             const cid = deps.self?.(vault) ?? null;
+            const named = writersOf(vault, door, (n) => ctx.charge(n));
             return await readChanges({
               get: (path) => deps.request(vault, "GET", path), door, since, offset, charge: (n) => ctx.charge(n),
               self: (via) => isSelf(cid, via), account: deps.account?.(vault) ?? null,
               own: ownKind,
-              people: people(vault),
+              people: people(vault), writers: () => named.writers, imports: () => named.imports,
             });
           } catch (e) { throw failed(e); }
         },

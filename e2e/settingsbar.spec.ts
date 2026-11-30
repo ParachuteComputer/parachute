@@ -73,14 +73,14 @@ test("Settings is on the bar at every place, in reach with a full bar, at a phon
       if (size.width < 960) await notUnderSettings(page, "Extra 6");
     }
     // a computer's window too short for the sidebar: Settings is held at its foot, and the places pass above it
-    await page.setViewportSize({ width: 1440, height: 640 });
+    await page.setViewportSize({ width: 1440, height: 560 });
     await page.goto("/");
     await expect(bar(page).getByRole("link", { name: /Extra 11/ })).toBeAttached();
     expect(await bar(page).evaluate((n) => n.scrollHeight > n.clientHeight), "the sidebar overflows").toBe(true);
-    await settingsInReach(page, "the list at 1440×640");
+    await settingsInReach(page, "the list at 1440×560");
     await notUnderSettings(page, "Extra 11");
     await bar(page).evaluate((n) => { n.scrollTop = n.scrollHeight; });
-    await settingsInReach(page, "the list at 1440×640, scrolled to the end");
+    await settingsInReach(page, "the list at 1440×560, scrolled to the end");
     // on Daylight, Settings open: still at the sidebar's foot
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));

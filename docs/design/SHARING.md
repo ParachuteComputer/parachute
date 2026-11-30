@@ -18,7 +18,7 @@ member on today's hub, not yet a signed grant); the open questions are the right
    **Accept** signs the acceptance with Bo's key. The app then signs him in to Aaron's Parachute the usual way
    (Someone else's, Sign in with your key, the hub's Approve) and opens `recipes`.
 3. **Bo edits.** In Changes and in a record's History, Aaron reads "Bo" for Bo's edits and Bo reads "Aaron" for
-   Aaron's. Each reads "You, in Parachute here" for their own from this device.
+   Aaron's. Each reads "You, here" for their own from this device.
 4. **Aaron sees who is in.** Sharing's People lists the people on the vault: Aaron (owner, no End), Bo (reads and changes
    everything, with a short form of his key), and an invite nobody has taken yet. **End** on a person, **Take back**
    on an invite.
@@ -91,12 +91,23 @@ it. The slice changes no stamp; the app names `by` through `names`.
   to use the app on a phone or Mac.
 - **Names in Changes, History and Home's line**: one rule (`changes.ts` `writer`), at every place a writer is named (Changes, the
   record's History in `modules/vaults.ts`, Home's line):
-  - this device's sign-in wrote it: "You, in Parachute here";
-  - a named key (an AI): its name, and when it wrote for someone else, "Aaron's claude";
-  - another person, through their app: their name ("Bo");
-  - no name known (an older hub, a stamp of no one in the vault): as today. A record opened straight from a link
-    draws at once from the kept copy with the names already known, and asks for the rest behind it. Your own sign-ins on other devices stay
-    "An app (…)": the hub can't yet tell your Parachute from a connector (open item 6).
+  - this device's sign-in wrote it: "You, here";
+  - another person: their name ("Bo"), through their own Parachute too; their AI, "Bo's claude" ("Bo's Claude" where
+    the vault names its writers);
+  - you elsewhere, only on the vault's word and made only by the app: a writer of kind `person` (on Parachute Cloud
+    only Parachute's own web app; on a box a key a person holds), named by an app or by no more than its client id,
+    for no one stamped, your account, or the person the vault says is you: "You, on your phone", "You, in Parachute on
+    Mac" (the device from the app's own name pattern), else "You, in another app of yours"; for someone else, their
+    name or "Someone else's Parachute". A name never makes a writer you; a key a person minted by name reads by it;
+  - an app the vault names (`GET /api/writers`: the name the app registered and the person approved), always with
+    the app mark: "Claude (an app)", "Bo's Claude (an app)". A name that could pass for something else (two scripts,
+    an invisible character, the app's own words, a person of the vault) isn't shown: the stamp's words instead. Two
+    writers shown alike on one screen are numbered: "Claude (an app) (2)";
+  - the making of a record an import made (its receipt lists it): "The Notion import"; another writer's import, "The
+    Notion import, by Claude (an app)";
+  - no name known (a released core, which has no writers list; a stamp of no one in the vault): as today. A record
+    opened straight from a link draws at once from the kept copy with the names already known, and asks for the rest
+    (people and writers) behind it, drawing again once they are read.
 - **Ended**: when a vault answers 401 and the hub refuses to refresh the sign-in, Vault says "You no longer reach
   recipes. Its owner may have ended your access; you can remove it in Settings." in place of "Vault rejected the token
   (401)"; for your own vault, "Parachute's sign-in to recipes has ended. Sign in again from Settings." A hub that
@@ -125,7 +136,8 @@ the stamps, and the token (spec §7.2).
 
 Some types (needs ../grants' table). A member's own AI (spec §5.2). Cloud (below). A hub page at `/invite`. Telling
 Bo he was invited: the link travels however Aaron sends it. "Ended by Aaron" (a 401 can't say who). Naming an OAuth
-connector apart from its person: Bo's Claude connector reads "Bo" until the hub names clients.
+connector apart from its person on a released core: Bo's Claude connector reads "Bo" there; a vault that lists its
+writers reads "Bo's Claude".
 
 ## Open, for Aaron and Benjamin
 
@@ -141,8 +153,8 @@ connector apart from its person: Bo's Claude connector reads "Bo" until the hub 
 5. **Cloud**: no key sign-in at Cloud's identity yet (spec §8), so sharing is box-only, and a friend off the
    tailnet can't reach a box. Decision F's lean (the first shared vault lives on Cloud) needs that first. The door
    contracts record it (`deliberate.json` `share-a-vault`).
-6. **Which app wrote.** The hub stamps an app's writes `key:<client id>`; it could also give the app's registered
-   name, so "You, on your phone" and "Bo's Claude" read apart from "You" and "Bo". Lean: yes, in `names`.
+6. **Which app wrote.** Settled (T-476): the vault lists its writers (`GET /api/writers`: each stamp with the name the
+   person approved and its kind), so "You, on your phone" and "Bo's Claude" read apart from "You" and "Bo".
 7. **A device gate on inviting.** Invite and End are signed with the everyday key, with no device unlock. Lean: put
    them under the approvals level (KEYRING.md), since an invite lets a person in.
 

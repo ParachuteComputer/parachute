@@ -1,6 +1,6 @@
 // Languages (applets/languages.tsx) against a real hub, on a phone 390 wide: the starter words go in and get their
-// cards; Today says what is due (twenty new a language, one card of a word a day); a review writes the schedule to the
-// card and a line to its body; a word's verse is a link (the Languages pack's `from`), and so is a card's word; a
+// cards; Today's plan says what to study and why (five new words a language, one card of a word a day); a review writes
+// the FSRS schedule to the card and a line to its body; a word's verse is a link (the Languages pack's `from`), and so is a card's word; a
 // picture picked on the shell's picker and a sound from the app's recorder are attached to a word and come back
 // through vault.file (the sound by the audio gate); a word typed in IAST is saved in Devanagari, with its cards.
 // WALKTHROUGH_DIR=<dir> keeps a screenshot of each step (WALKTHROUGH.md).
@@ -52,7 +52,9 @@ test("Languages: starter words, today's cards, a review written to the card, a p
 
     // the starter words, and the cards Languages makes for them
     await f.getByRole("button", { name: "Add the starter words" }).click();
-    await expect(f.getByRole("heading", { name: "40 cards to review today" })).toBeVisible({ timeout: 180_000 });
+    // Today opens on Spanish while there are Spanish words; Sanskrit is a tab away
+    await expect(f.getByRole("heading", { name: "Spanish today" })).toBeVisible({ timeout: 180_000 });
+    await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("5 new words", { timeout: 120_000 });
     const words = await list("Words/"), cards = await list("Cards/");
     expect(words.map((w) => w.path).sort()).toEqual((starter.words as { path: string }[]).map((w) => w.path).sort());
     expect(cards).toHaveLength(words.length * 3);
@@ -62,13 +64,14 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     expect(citta.metadata).not.toHaveProperty("memory");
     if (hasTypes) expect(citta.links?.filter((l) => l.relationship === "from").map((l) => l.targetNote.path)).toEqual(["Texts/Yoga Sutras/YS 1.2"]);
     if (hasTypes) expect(citta.links?.filter((l) => l.relationship === "word").map((l) => l.sourceNote.path).sort()).toEqual(["Cards/Sanskrit/चित्त picture-to-word", "Cards/Sanskrit/चित्त script", "Cards/Sanskrit/चित्त word-to-meaning"]);
-    await expect(f.getByRole("region", { name: "By language" })).toContainText("Sanskrit");
     await shot(page, "01-today");
+    await f.getByRole("navigation", { name: "Language" }).getByRole("button", { name: /Sanskrit/ }).click();
+    await expect(f.getByRole("heading", { name: "Sanskrit today" })).toBeVisible();
 
     // a review: the first word of YS 1.1, picture → word with no picture yet: the word itself, never its picture idea,
     // and the meaning off its front
-    await f.getByRole("button", { name: "Review", exact: true }).click();
-    await expect(f.getByText("40 left · Picture → word")).toBeVisible();
+    await f.getByRole("button", { name: "Start · 5 cards" }).click();
+    await expect(f.getByText("5 left · Picture → word")).toBeVisible();
     await expect(f.locator("p.lang-deva[lang='sa-Deva']")).toHaveText("अथ");
     await expect(f.getByText("A notebook opened beside a lamp at dawn")).toHaveCount(0);
     await expect(f.getByText("now, here begins")).toHaveCount(0);
@@ -80,27 +83,28 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     // where he met it: the verse, a link that opens it
     await expect(f.getByRole("link", { name: "YS 1.1" })).toBeVisible({ timeout: 15_000 });
     await shot(page, "03-review-answer");
-    await f.getByRole("button", { name: /^Good, next in 1d/ }).click();
-    await expect(f.getByText("39 left")).toBeVisible();
+    await f.getByRole("button", { name: /^Good, next in 2d/ }).click();
+    await expect(f.getByText("4 left")).toBeVisible();
     const atha = await get("Cards/Sanskrit/अथ picture-to-word");
-    expect(atha.metadata).toMatchObject({ state: "review", interval: 1, ease: 2.5, reps: 1, lapses: 0, due: day(1) });
+    expect(atha.metadata).toMatchObject({ state: "review", interval: 2, stability: 2.3065, reps: 1, lapses: 0, due: day(2) });
+    expect(atha.metadata).not.toHaveProperty("ease");
     expect(atha.content?.trim().split("\n")).toHaveLength(1);
-    expect(atha.content).toMatch(new RegExp(`^- ${day()} \\d{2}-\\d{2} · Good · new → 1d · ease 2\\.50 · due ${day(1)}`));
+    expect(atha.content).toMatch(new RegExp(`^- ${day()} \\d{2}-\\d{2} · Good · new → 2d · due ${day(2)}$`, "m"));
     // Again: back a few cards on, learning
     await f.getByRole("button", { name: "Show answer" }).click();
     await f.getByRole("button", { name: /^Again, next in now/ }).click();
     await expect.poll(async () => (await get("Cards/Sanskrit/योग picture-to-word")).metadata?.state, { timeout: 15_000 }).toBe("learning");
-    await expect(f.getByText("39 left")).toBeVisible();
+    await expect(f.getByText("4 left")).toBeVisible();
     // a double tap on an answer: one answer, one card off the queue, one line on the card
     await f.getByRole("button", { name: "Show answer" }).click();
-    await expect(f.getByText(/^39 left · /)).toBeVisible();
+    await expect(f.getByText(/^4 left · /)).toBeVisible();
     await f.getByRole("button", { name: /^Good, next in/ }).dblclick();
-    await expect(f.getByText(/^38 left · /)).toBeVisible({ timeout: 20_000 });
+    await expect(f.getByText(/^3 left · /)).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(2_000);
-    await expect(f.getByText(/^38 left · /)).toBeVisible();
+    await expect(f.getByText(/^3 left · /)).toBeVisible();
     expect((await list("Cards/")).filter((c) => c.metadata?.last_reviewed).map((c) => (c.content ?? "").trim().split("\n").length)).toEqual([1, 1, 1]);
     await f.getByRole("button", { name: "← Today" }).click();
-    await expect(f.getByRole("heading", { name: "38 cards to review today" })).toBeVisible();
+    await expect(f.getByRole("region", { name: "Today's plan" })).toContainText(/\d+ reviews?/);
 
     // a word: its picture from the shell's picker, its sound from the app's recorder, both back through vault.file
     await f.getByRole("button", { name: /^Words · / }).click();
@@ -150,7 +154,7 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await shot(page, "05-review-picture");
     await f.getByRole("button", { name: "Show answer" }).click();
     await expect(f.locator("audio.lang-audio")).toHaveAttribute("src", /^blob:/, { timeout: 30_000 });
-    await f.getByRole("button", { name: /^Good, next in 1d/ }).click();
+    await f.getByRole("button", { name: /^Good, next in 2d/ }).click();
     await expect(f.getByRole("heading", { name: "Done for now" })).toBeVisible();
     await f.getByRole("button", { name: "Back to Today" }).click();
 

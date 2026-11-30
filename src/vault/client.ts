@@ -7,6 +7,7 @@ import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, markWritten } from "./readCache";
+import { forgetWriters } from "./writersKept";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
  *  call, so a change of whose it is applies at once. */
@@ -128,6 +129,8 @@ export function clientFor(rec: VaultRecord): VaultClient {
   const hit = clients.get(rec.key);
   const at = `${rec.issuer} ${rec.vault} ${rec.url ?? ""}`;
   if (hit && hit.at === at) return hit.client;
+  // another sign-in for this vault: nothing kept of the last one names its writers
+  if (hit) forgetWriters(rec.key);
   const client = makeClient(rec, chainFor(rec));
   clients.set(rec.key, { at, client });
   return client;
@@ -161,7 +164,7 @@ export function keptReaderFor(rec: VaultRecord): { client: VaultClient; reads: S
 }
 
 /** Sign-out: the vault's clients, and what was kept of its reads. */
-export const dropClient = (key: string) => { clients.delete(key); keptClients.delete(key); void dropKept(key); };
+export const dropClient = (key: string) => { clients.delete(key); keptClients.delete(key); void dropKept(key); forgetWriters(key); };
 
 /**
  * Is this vault's sign-in still good, when a call to its hub failed with no answer the app could read? A hub may refuse a

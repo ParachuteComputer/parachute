@@ -10,6 +10,8 @@
 // Pure: it asks `get` (a GET under the vault's API, its JSON) and counts each read with `charge`.
 import { plain } from "./contract.ts";
 import { titleOf as noteTitle } from "../vault/notes.ts";
+import { receiptOf, RECEIPT_TAG, RECEIPTS } from "../kit/packs.ts";
+import { NOTION_SOURCE } from "../kit/notion.ts";
 
 export type ChangeOp = "created" | "changed" | "deleted" | "restored";
 export type Change = {
@@ -26,8 +28,11 @@ export type Change = {
   by: string | null;
   /** this device's Parachute wrote it */
   mine: boolean;
-  /** the writer's name, as a person reads it (`writerName`) */
+  /** the writer's name, as a person reads it (`writer`) */
   who: string;
+  /** which writer it was, for keeping each writer's changes together (`writerKey`): never the name, so two apps both
+   *  named "Claude" stay apart */
+  from: string;
   /** the writer is a key the hub gave no name (`An app without a name`): the hub can't say which one it was */
   unnamed: boolean;
   /** the version holding the record before the change (null: it was made by it) */
@@ -48,7 +53,7 @@ export type Change = {
 export type ChangesPage = { changes: Change[]; deletes: "shown" | "hidden"; more: boolean };
 
 /** How many of today's deletions Home's line reads the tombstone of, per vault. */
-export const HOME_DELETED = 6;
+export const HOME_DELETED = 4;
 /** How many records one read of changes looks into (each costs a read of its versions). */
 export const CHANGES_RECORDS = 20;
 /** How many deleted records it looks into (each a read of its tombstone): with the records, within a frame's reads (60
@@ -87,6 +92,9 @@ export async function readChanges(opts: {
   account?: string | null;
   /** The names of the people behind these writers, asked once for the page (`writer`); absent or failing: by key only. */
   people?: People;
+  /** The vault's writers by name (`readWriters`), and the records its imports made (`readImports`); absent: by key only. */
+  writers?: () => Promise<Writers>;
+  imports?: () => Promise<Imports>;
 }): Promise<ChangesPage> {
   const { get, door, since, charge, self, own } = opts;
   const account = opts.account ?? null;
@@ -99,11 +107,11 @@ export async function readChanges(opts: {
   const raw = await get(`/${door}?${u.toString()}`);
   const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
   const page = all.slice(0, CHANGES_RECORDS).filter(plain) as Record<string, unknown>[];
-  const add = (c: Omit<Change, "key" | "mine" | "title" | "who" | "own" | "unnamed">, kind: "code" | "app" | null) => {
+  const add = (c: Omit<Change, "key" | "mine" | "title" | "who" | "own" | "unnamed" | "from">, kind: "code" | "app" | null) => {
     const mine = self(c.via);
     // this device's Parachute keeping its own records (settings, approvals, saved views) isn't a change to show
     if (kind === "app" && mine) return;
-    out.push({ ...c, own: kind !== null, key: `${c.id}:${c.before ?? "new"}`, title: noteTitle({ id: c.id, path: c.path, createdAt: c.made ?? null, updatedAt: c.at }), mine, who: writerName(c.via, mine, { by: c.by, account }), unnamed: isUnnamed(c.via, mine, c.by, account) });
+    out.push({ ...c, own: kind !== null, key: `${c.id}:${c.before ?? "new"}`, title: noteTitle({ id: c.id, path: c.path, createdAt: c.made ?? null, updatedAt: c.at }), mine, who: writerName(c.via, mine, { by: c.by, account }), from: writerKey(c.via, c.by, mine), unnamed: isUnnamed(c.via, mine, c.by, account) });
   };
   /** A record's kept versions, newest first, as changes since then. */
   const fromRows = (id: string, path: string, rows: Row[], kind: "code" | "app" | null, gone: boolean, seen: string | null) => rows.forEach((v, i) => {
@@ -148,11 +156,15 @@ export async function readChanges(opts: {
     });
   }
   // a record deleted between the two reads is in both: once
-  // a vault's people by name (docs/design/SHARING.md), asked once for the page
-  const named = await namesOf(opts.people, out.map((c) => c.by));
+  // a vault's people by name (docs/design/SHARING.md), its writers by name and what its imports made, each asked once
+  const [named, writers, imports] = await Promise.all([namesOf(opts.people, out.map((c) => c.by)), quietly(opts.writers), quietly(opts.imports)]);
+  // (two writers shown alike are numbered by the screen, over everything it shows: applets/vault.tsx `numberedWho`)
   for (const c of out) {
-    c.who = writer(c.by, c.via, c.mine, named, account);
-    if (c.unnamed && personOf(c.by, named)) c.unnamed = false;
+    const imp = importOf(imports, c);
+    const w = writer(c.by, c.via, c.mine, named, account, writers);
+    c.who = imp ? importName(imp.label, c.mine, w) : w;
+    c.from = imp ? `import:${imp.receipt}|${c.via ?? ""}` : writerKey(c.via, c.by, c.mine);
+    if (c.unnamed && (imp || personOf(c.by, named) || c.who !== writerName(c.via, c.mine, { by: c.by, account }))) c.unnamed = false;
   }
   const once = [...new Map(out.map((c) => [c.key, c])).values()];
   once.sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : a.key.localeCompare(b.key)));
@@ -191,28 +203,161 @@ const personOf = (by: string | null, names: PeopleNames | null | undefined) => {
   return p && !p.you && p.name ? p.name : null;
 };
 
+/** This device's Parachute, as every list names it. */
+export const YOU_HERE = "You, here";
+
+/** A vault's writers, by the stamp their writes carry (`via`), as the vault names them (`GET /api/writers`, core T-476):
+ *  the name the person approved for the app on the consent page, and its kind (`person`: Parachute's own app, signed in
+ *  on one of the person's devices; `app`, `agent`, `service`; null). `n`: the writer's place among those of the same
+ *  name (1, 2 …, by stamp), so two apps both named "Claude" read "Claude" and "Claude (2)". */
+export type WriterInfo = { name: string | null; kind: string | null };
+export type Writers = Map<string, WriterInfo>;
+/** The records the vault's imports made (a pack's receipt, src/kit/packs.ts): each by id, with the import's name, the
+ *  receipt, and the writer that applied it. */
+export type Imports = Map<string, { label: string; receipt: string; via: string | null }>;
+
+/** The vault's writers, one read. A vault that doesn't list them (a released core: 404), refuses (403), or fails:
+ *  none, and every writer reads as its stamp does. */
+export async function readWriters(get: Get): Promise<Writers> {
+  const raw = await get("/writers").catch(() => null);
+  const list = plain(raw) && Array.isArray(raw.writers) ? raw.writers : [];
+  const out: Writers = new Map();
+  for (const w of list) {
+    if (!plain(w) || typeof w.via !== "string" || !w.via) continue;
+    const name = typeof w.name === "string" && w.name.trim() ? w.name.trim().slice(0, 64) : null;
+    out.set(w.via, { name, kind: strOr(w.kind) });
+  }
+  return out;
+}
+
+/** How many receipts one read takes (each with its fields: the records its import made). */
+export const RECEIPTS_READ = 20;
+/** The records the vault's imports made, from their receipts: one read of at most `RECEIPTS_READ` (the records door
+ *  only; none on a notes door, or when it fails). A receipt names the records its import made; Notion's reads "The
+ *  Notion import". */
+export async function readImports(get: Get, door: "records" | "notes"): Promise<Imports> {
+  const out: Imports = new Map();
+  if (door !== "records") return out;
+  const u = new URLSearchParams({ tag: RECEIPT_TAG, path_prefix: RECEIPTS, include_fields: "true", include_body: "false", order_by: "updated_at", sort: "desc", limit: String(RECEIPTS_READ) });
+  const raw = await get(`/records?${u}`).catch(() => null);
+  const rows: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : [];
+  for (const x of rows) {
+    if (!plain(x) || typeof x.path !== "string" || !x.path.startsWith(RECEIPTS) || !plain(x.fields)) continue;
+    const r = receiptOf(x.fields);
+    if (!r) continue;
+    // a receipt's name is whoever wrote it's choice: by the same rule as an app's, else no name
+    const name = r.source === NOTION_SOURCE ? "Notion" : shownName(r.name.split(":")[0].trim());
+    for (const m of r.made.records) if (plain(m) && typeof m.id === "string") out.set(m.id, { label: name ? `The ${name} import` : "An import", receipt: r.id, via: strOr(x.createdVia) });
+  }
+  return out;
+}
+
+/** The import that made this record, when the change is its making, by the writer that wrote the import's receipt (a
+ *  receipt names records; it can name only what its own writer made). */
+const importOf = (imports: Imports, c: Pick<Change, "op" | "id" | "via">) => {
+  const imp = c.op === "created" ? imports.get(c.id) : undefined;
+  return imp && imp.via !== null && imp.via === c.via ? imp : null;
+};
+/** An import's name, on its writer's word: this device's, as it is ("The Notion import"); another writer's, with who
+ *  that was ("The Notion import, by Claude"), since any writer can write a receipt. */
+export const importName = (label: string, mine: boolean, by: string) => (mine ? label : `${label}, by ${by}`);
+const quietly = async <T>(read: (() => Promise<Map<string, T>>) | undefined): Promise<Map<string, T>> => {
+  try { return read ? await read() : new Map(); } catch { return new Map(); }
+};
+
+/** Which writer a change is (its run in Changes): this device's Parachute; else its stamp and the person it was for, so
+ *  a channel's writes for two people, or an AI's for two, stay apart. Never the name: names can be the same. */
+export const writerKey = (via: string | null, by: string | null, mine: boolean) => (mine ? "self" : `${via ?? ""}|${by ?? ""}`);
+
+/** The device in the name Parachute's own app registers under (src/vault/oauth.ts: "Parachute in Chrome on Android",
+ *  "Vault app on iPhone", "Parachute"): "" for none; null when the name isn't the app's own. Read only for a writer
+ *  the vault already says is the person's (kind `person`): a name alone makes no one you. */
+const deviceIn = (name: string | null) => {
+  const m = name ? /^(?:Parachute(?: in [A-Za-z]+)?|Vault app)(?: on (.+))?$/.exec(name) : null;
+  return m ? (m[1] ?? "").replace(/^an? /, "") : null;
+};
+/** Android tablets read "your phone" too: the app's name says Android, not which kind of device. */
+const youOn = (device: string | null) =>
+  device === null ? "You, in another app of yours" : /^(?:Android|iPhone)$/.test(device) ? "You, on your phone" : device ? `You, in Parachute on ${device}` : "You, in Parachute on another device";
+
+/** The scripts a name's letters may come from, each its own: a name whose letters come from two ("Yоu" with a Cyrillic
+ *  о) is a look-alike. Han, kana and Hangul are read as one (Japanese and Korean mix them). */
+const SCRIPTS: [string, RegExp][] = [["Latin", /\p{Script=Latin}/u], ["Cyrillic", /\p{Script=Cyrillic}/u], ["Greek", /\p{Script=Greek}/u],
+  ["Armenian", /\p{Script=Armenian}/u], ["Georgian", /\p{Script=Georgian}/u], ["Hebrew", /\p{Script=Hebrew}/u], ["Arabic", /\p{Script=Arabic}/u],
+  ["CJK", /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u], ["Devanagari", /\p{Script=Devanagari}/u], ["Thai", /\p{Script=Thai}/u]];
+const scriptOf = (ch: string) => SCRIPTS.find(([, re]) => re.test(ch))?.[0] ?? "other";
+/** The app's own words, which no chosen name may begin with (even with its accents taken off: "Ýou"). */
+const OWN_WORDS = /^(?:you\b|your\b|someone else\b|an? (?:app|key)\b|an import\b|the\b.*\bimport\b|not recorded\b)/;
+
+/**
+ * A name someone chose (an app's OAuth `client_name`, a receipt's), as it may be shown, or null: then it isn't shown at
+ * all and the writer reads by its stamp. Never one with an invisible or format character ("Y\u200bou"), any space but a
+ * plain one, letters of two scripts ("Yоu" with a Cyrillic о), or marks over Latin, Cyrillic or Greek letters left
+ * after composing; nor one that begins, accents aside, with the app's own words ("You…", "Your hub…", "The … import")
+ * or with the name of someone of the vault (`people`: "Bo", "Bo's Claude"). What passes is still shown with its app
+ * mark (`appName`), never bare.
+ */
+export function shownName(raw: string, people: readonly string[] = []): string | null {
+  const name = raw.normalize("NFC").trim();
+  if (!name || name.length > 64 || /[\p{Cf}\p{Cc}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(name) || /[^\S ]/u.test(name)) return null;
+  const letters = [...name].filter((ch) => /\p{L}/u.test(ch));
+  const scripts = new Set(letters.map(scriptOf));
+  if (scripts.size > 1) return null;
+  if (/\p{M}/u.test(name) && [...scripts].some((x) => x === "Latin" || x === "Cyrillic" || x === "Greek")) return null;
+  const bare = name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/^[^\p{L}\p{N}]+/u, "");
+  if (OWN_WORDS.test(bare)) return null;
+  if (people.some((p) => { const q = p.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trim(); return !!q && (bare === q || bare.startsWith(q) && !/[\p{L}\p{N}]/u.test(bare[q.length])); })) return null;
+  return name;
+}
+/** The mark every name an app chose carries, so none reads as a person or as the app's own words. */
+export const APP_MARK = " (an app)";
+const appName = (name: string, whose: string | null) => `${whose ? `${whose}'s ` : ""}${name}${APP_MARK}`;
+
 /**
  * Who wrote, by one rule at every place a writer is named (Changes, a record's History, its made and changed by, Home's
- * line; docs/design/SHARING.md):
- *   this device's Parachute wrote it: "You, in Parachute here";
- *   a named key (an AI): its name, and when it wrote for someone else, "Bo's claude";
- *   someone else of the vault, through an app or a channel: their name, "Bo";
- *   otherwise as the key reads (`writerName`, with the person's own account when known).
+ * line; docs/design/SHARING.md). Only the app makes a "You…" label; a name someone chose never does.
+ *   this device's Parachute wrote it: "You, here";
+ *   someone else of the vault: their name, "Bo", and their AI's, "Bo's claude" (or "Bo's Claude (an app)");
+ *   a key the vault says is a person's (kind `person`: on Parachute Cloud only Parachute's own app; on a box a key a
+ *     person holds), named by an app or by no more than its client id: when it wrote for you (or for no one stamped),
+ *     "You, on your phone", "You, in Parachute on Mac" (the device from the app's own name pattern), else "You, in
+ *     another app of yours"; for someone else, their name, else "Someone else's Parachute". A key a person minted by
+ *     name reads by that name;
+ *   a writer the vault names: that name with its mark, "Claude (an app)", if it passes `shownName`; else by its stamp;
+ *   otherwise as the stamp reads (`writerName`, with the person's own account when known).
+ * The making of a record an import made is the import's ("The Notion import": `readChanges`, before all of these).
+ * Two writers shown alike are numbered by the screen that shows them ("Claude (an app) (2)").
  */
-export function writer(by: string | null, via: string | null, mine: boolean, names: PeopleNames | null | undefined, account: string | null = null): string {
+export function writer(by: string | null, via: string | null, mine: boolean, names: PeopleNames | null | undefined, account: string | null = null, writers?: Writers | null): string {
   if (mine) return writerName(via, true);
   const other = personOf(by, names);
-  if (other && via?.startsWith("key:")) return APP_CLIENT.test(via.slice(4)) ? other : `${other}'s ${via.slice(4)}`;
+  const w = via ? writers?.get(via) : undefined;
+  const key = via?.startsWith("key:") ? via.slice(4) : null;
+  const people = Object.values(names ?? {}).flatMap((p) => (p.name ? [p.name] : []));
+  const chosen = w?.name ? shownName(w.name, people) : null;
+  // a person's own Parachute, on the vault's word: named by an app, or by nothing but a client id (a key minted by name keeps it)
+  const theirs = w?.kind === "person" && key !== null && (!!w.name || APP_CLIENT.test(key));
+  if (theirs) {
+    // yours only on a positive match: for no one stamped, for your account, or for the person the vault says is you
+    const you = !by || (!!account && by === account) || !!names?.[by]?.you;
+    return you ? youOn(deviceIn(w!.name)) : other ?? "Someone else's Parachute";
+  }
+  if (other && key !== null) {
+    if (chosen) return appName(chosen, other);
+    return APP_CLIENT.test(key) ? other : `${other}'s ${key}`;
+  }
   if (other && (via === null || via === "api" || via === "mcp" || via.startsWith("nostr:"))) return other;
+  if (chosen) return appName(chosen, null);
   return writerName(via, false, { by, account });
 }
 
-/** A writer's name, as a person reads it. `key:<name>` is its name; an app approved over OAuth is named for its client
- *  id (a long random id) until the hub can name it (docs/VAULT.md, gaps). A write by no named key is the person's own
+/** A writer's name from its stamp alone, as a person reads it (`writer` first asks the vault's names). `key:<name>` is
+ *  its name; an app approved over OAuth is named for its client id (a long random id) where the vault doesn't list its
+ *  writers (a released core). A write by no named key is the person's own
  *  when it was for their account (`who.account`, from their sign-in); else another person's on the hub, or "An app
  *  without a name": the hub stamps no more than that (not which key, so not when it was made). No jargon in a title. */
 export function writerName(via: string | null, mine: boolean, who?: { by: string | null; account: string | null }): string {
-  if (mine) return "You, in Parachute here";
+  if (mine) return YOU_HERE;
   if (!via) return "Not recorded";
   if (via.startsWith("key:")) {
     const name = via.slice(4);
@@ -235,15 +380,17 @@ export function writerName(via: string | null, mine: boolean, who?: { by: string
  * last wrote.
  */
 export async function countChanged(opts: { get: Get; door: "records" | "notes"; since: string; charge: (n: number) => void; self: (via: string | null) => boolean; account?: string | null;
-  own: (r: { path: string; extension: string | null; names: string[] }) => "code" | "app" | null; people?: People }): Promise<{ count: number; names: Map<string, string>; more: boolean }> {
+  own: (r: { path: string; extension: string | null; names: string[] }) => "code" | "app" | null; people?: People;
+  writers?: () => Promise<Writers>; imports?: () => Promise<Imports> }): Promise<{ count: number; names: Map<string, string>; more: boolean }> {
   const { get, door, since, charge, self, own } = opts;
   const account = opts.account ?? null;
   /** each write's stamps and when, named once all are read */
-  const seen: { by: string | null; via: string | null; at: string }[] = [];
-  const note = (via: string | null, at: string, by: string | null) => { seen.push({ by, via, at }); };
+  const seen: { by: string | null; via: string | null; at: string; id: string; made: boolean }[] = [];
+  const note = (via: string | null, at: string, by: string | null, id: string, made = false) => { seen.push({ by, via, at, id, made }); };
   const u = new URLSearchParams({ "meta[updated_at][gte]": since, order_by: "updated_at", sort: "desc", limit: "201" });
   u.set(door === "records" ? "include_body" : "include_content", "false");
-  // the most it reads, charged first (six vaults fit a frame's 60 reads)
+  // the most it reads, charged first (with the writers and the imports, two reads a vault asked by the caller, and
+  // Home's recent notes, six vaults fit a frame's 60 reads)
   charge(2 + HOME_DELETED);
   const raw = await get(`/${door}?${u.toString()}`);
   const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
@@ -255,7 +402,10 @@ export async function countChanged(opts: { get: Get; door: "records" | "notes"; 
     // the app keeping its own records, on another device, isn't a change to count
     const names = [...(Array.isArray(r.types) ? r.types : []), ...(Array.isArray(r.tags) ? r.tags : [])].filter((t): t is string => typeof t === "string");
     if (own({ path: typeof r.path === "string" ? r.path : "", extension: strOr(r.extension), names }) === "app") continue;
-    count++; note(via, strOr(r.updatedAt) ?? since, strOr(r.lastUpdatedBy));
+    // last written by the writer that made it: an import's, when an import made it (an import writes its records more
+    // than once: their words, then their links)
+    const made = strOr(r.createdVia) === via;
+    count++; note(via, strOr(r.updatedAt) ?? since, strOr(r.lastUpdatedBy), typeof r.id === "string" ? r.id : "", made);
   }
   const gone = await get("/history/deleted?limit=50").catch(() => null);
   const listed = (plain(gone) && Array.isArray(gone.notes) ? gone.notes : []).filter((n: unknown): n is Record<string, unknown> => plain(n) && typeof n.id === "string" && typeof n.deleted_at === "string" && n.deleted_at >= since);
@@ -263,11 +413,16 @@ export async function countChanged(opts: { get: Get; door: "records" | "notes"; 
   for (const v of await Promise.all(rows.map((n) => get(`/${door}/${encodeURIComponent(n.id as string)}/versions?limit=1`).then(rowsOf, () => [] as Row[])))) {
     const t = v[0];
     if (!t || t.op !== "delete" || t.via === null || self(t.via) || own({ path: t.path ?? "", extension: null, names: [] }) === "app") continue;
-    count++; note(t.via, t.at, t.by);
+    count++; note(t.via, t.at, t.by, "");
   }
   /** each writer's name, and when it last wrote */
   const names = new Map<string, string>();
-  const people = await namesOf(opts.people, seen.map((w) => w.by));
-  for (const w of seen) { const n = writer(w.by, w.via, false, people, account); if ((names.get(n) ?? "") < w.at) names.set(n, w.at); }
+  const [people, writers, imports] = await Promise.all([namesOf(opts.people, seen.map((w) => w.by)), quietly(opts.writers), quietly(opts.imports)]);
+  for (const w of seen) {
+    const imp = importOf(imports, { op: w.made ? "created" : "changed", id: w.id, via: w.via });
+    const who = writer(w.by, w.via, false, people, account, writers);
+    const n = imp ? importName(imp.label, false, who) : who;
+    if ((names.get(n) ?? "") < w.at) names.set(n, w.at);
+  }
   return { count, names, more: all.length > 200 || listed.length > HOME_DELETED };
 }

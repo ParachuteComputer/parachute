@@ -98,6 +98,16 @@ ax wait "Open work" 20 || fail "the other vault isn't offered to open"
 shot 14b-settings-vaults
 ax dump > "$out/14-settings-ui.txt" 2>&1 || true
 ax press "Back" || fail "no Back from Settings"
+# the sidebar (docs/LOOK.md): a window as wide as the screen stands the bar down the left edge; light, then dark
+sysev() { osascript -e "tell application \"System Events\" to $1" > /dev/null 2>&1; }
+sysev 'tell process "'"$exe"'" to set position of window 1 to {0, 25}' && sysev 'tell process "'"$exe"'" to set size of window 1 to {1024, 743}' || echo "(the window couldn't be widened)"
+sleep 2
+shot 14c-sidebar
+ax press "Settings" && shot 14d-sidebar-settings && ax press "Back" || true
+if sysev 'tell appearance preferences to set dark mode to true'; then
+  sleep 2; shot 14e-sidebar-dark; sysev 'tell appearance preferences to set dark mode to false' || true
+else echo "(no dark mode on this runner)"; fi
+sysev 'tell process "'"$exe"'" to set size of window 1 to {900, 760}' || true
 
 say "remove the key, make a new one"
 remove_key
