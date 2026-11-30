@@ -14,7 +14,7 @@ import { grantExpiry, type Grant } from "./grant";
 import type { GrantStore } from "./grants";
 import type { Imported } from "./resolveImports";
 import { carriesHere, ownVaultOnly, quietChange, type Carried, type Was } from "./carried";
-import { accountOf, lastHeld, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, withdrawnHere, writersOf } from "./carriedStore";
+import { accountOf, lastHeld, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, withdrawnAt, writersOf } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" } | { kind: "quiet"; name: string | null; at: string; stop: () => void };
 type Runs = "sealed" | "approved-code";
@@ -63,8 +63,9 @@ export function useCarried(o: {
       if (running) return finish(null);
       const now_ = { code: keys.html, asks: at.asks, face: asked.face, others: asked.others, runs };
       // (b) this exact version, allowed on another device
-      // revoked here: nothing carried opens it here again until an Allow on its card
-      if (withdrawnHere(cs)) return finish(null);
+      // revoked here: only an Allow made after it (on a card here, or on another device) opens it here again
+      const revoked = withdrawnAt(cs);
+      if (revoked && !(t.ok && t.carried.allowed && Date.parse(t.carried.at) > Date.parse(revoked))) return finish(null);
       const b = heldHere(subject).includes(keys.html) ? { ok: false as const } : carriesHere(t, now_, now);
       const carry = () => {
         if (!b.ok || !o.hubCovers) return finish(null);

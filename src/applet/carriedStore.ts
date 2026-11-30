@@ -9,7 +9,7 @@ import { userOf } from "../services/signals";
 import { homeVault } from "../shell/frameSource";
 import { isMine } from "../vault/whose";
 import { stripExt } from "./contract";
-import { CARRIED_DAYS, CARRIED_TAG, carriedPath, trustedRow, carriedOf, carriedBody, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
+import { CARRIED_DAYS, CARRIED_TAG, carriedPath, trustedRow, carriedOf, carriedBody, appsShape, type Carried, type CarriedSubject, type Row, type Trusted, type Writer } from "./carried";
 
 const inShell = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** Whether a vault is on Parachute Cloud, as this page knows it: the page is served by Cloud itself (vault/hosted.ts says
@@ -47,7 +47,9 @@ type HomeRow = Row & { id: string; updatedAt?: string | null };
 /** The rows at a carried Allow's path in the home vault, asked of the hub itself (never a copy kept on this device: a
  *  record taken back must count at once). null: it couldn't be read. */
 async function rowsAt(home: VaultRecord, s: CarriedSubject): Promise<HomeRow[] | null> {
-  return within(clientFor(home).queryNotes({ pathPrefix: carriedPath(s), includeMetadata: true, includeContent: true, limit: 10 } as never).then((rows) => rows as unknown as HomeRow[]), null);
+  const path = carriedPath(s);
+  // (a prefix: another record's path may begin with this one's; only this exact path, with or without an extension)
+  return within(clientFor(home).queryNotes({ pathPrefix: path, includeMetadata: true, includeContent: true, limit: 10 } as never).then((rows) => (rows as unknown as HomeRow[]).filter((r) => stripExt(r.path ?? "") === path)), null);
 }
 
 /** The carried Allow for an applet, judged on who wrote it (carried.ts `trustedRow`). */
@@ -90,11 +92,11 @@ async function writeCarried(given: Carried, o: { keepHeld?: boolean }): Promise<
     const client = clientFor(home);
     const path = carriedPath(c.subject);
     const rows = (await rowsAt(home, c.subject)) ?? [];
-    const was = rows.find((r) => stripExt(r.path ?? "") === path);
+    const was = rows[0];
     const body = carriedBody(c);
     // a record that holds more than the app writes (another tag, another field, a second row at the path: someone else's
     // doing) is deleted and made again, so it reads as the app's
-    const clean = was && rows.length === 1 && (was.tags ?? []).join() === CARRIED_TAG && Object.keys(was.metadata ?? {}).every((k) => k === "allowed");
+    const clean = was && rows.length === 1 && appsShape(was);
     if (was && clean) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as never);
     else {
       for (const r of rows) await client.deleteNote(r.id);
@@ -115,7 +117,7 @@ export function carriedNow(o: { subject: CarriedSubject; code: string; src: stri
 export async function withdrawCarried(rec: Pick<VaultRecord, "issuer" | "vault">, record: string, applet: string | null): Promise<void> {
   // stopped here at once, whatever the home vault says yet (or if its write fails): nothing carried opens it again here
   // until an Allow on its card
-  markWithdrawn(carriedPath(carriedSubject(rec, record, applet ?? "")), true);
+  markWithdrawn(carriedSubject(rec, record, applet ?? ""), true);
   if (!applet || !onCloud(homeVault())) return;
   const at = new Date().toISOString();
   await keepCarried({ v: 1, subject: carriedSubject(rec, record, applet), allowed: false, code: "", src: "", asks: "", face: [], others: [], runs: "sealed", from: "card", at, expires: at });
@@ -156,16 +158,14 @@ export function releaseHere(subject: string, code: string): void {
   try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
 
-// ── applets the person revoked here: no carried Allow opens them here again until a card's Allow ──
+// ── applets the person revoked here: a carried Allow made before the Revoke never opens them here again ──
 const WITHDRAWN_KEY = "parachute.applets.withdrawn.v1";
 const readWithdrawn = (): Record<string, string> => { try { const v = JSON.parse(store()?.getItem(WITHDRAWN_KEY) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string> : {}; } catch { return {}; } };
-/** Keyed by the carried path (which names no applet id: a Revoke may not know it, its note gone). */
-const withdrawnKey = (path: string) => path;
-export const withdrawnHere = (s: CarriedSubject): boolean => withdrawnKey(carriedPath(s)) in readWithdrawn();
-export function markWithdrawn(path: string, on: boolean): void {
+/** When this device revoked the applet (by its carried path, which names no applet id: a Revoke may not know it), or
+ *  null. A carried Allow counts here again only when made after it (an Allow on another device's card, later). */
+export const withdrawnAt = (s: CarriedSubject): string | null => { const v = readWithdrawn()[carriedPath(s)]; return typeof v === "string" && !isNaN(Date.parse(v)) ? v : null; };
+export function markWithdrawn(s: CarriedSubject, on: boolean): void {
   const m = readWithdrawn();
-  if (on) m[withdrawnKey(path)] = new Date().toISOString(); else delete m[withdrawnKey(path)];
+  if (on) m[carriedPath(s)] = new Date().toISOString(); else delete m[carriedPath(s)];
   try { store()?.setItem(WITHDRAWN_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
-/** (for vault/signInFlow.ts, which loads this module late) */
-export const carriedPathOf = carriedPath;

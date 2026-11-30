@@ -77,6 +77,8 @@ export const carriedBody = (c: Carried): string =>
 /** A row of the home vault as the hub answered it. */
 export type Row = { content?: string | null; path?: string | null; tags?: readonly string[] | null; metadata?: Record<string, unknown> | null; lastUpdatedBy?: string | null; lastUpdatedVia?: string | null };
 
+/** Whether a row holds exactly what the app writes there: its one tag and its one field. */
+export const appsShape = (r: Row): boolean => (r.tags ?? []).length === 1 && r.tags![0] === CARRIED_TAG && Object.keys(r.metadata ?? {}).join() === "allowed";
 /** Why a carried Allow doesn't count, or the record. Checks only who wrote it and where (not this code). */
 export type Trusted = { ok: true; carried: Carried } | { ok: false; why: string };
 export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; subject: CarriedSubject; account: string | null; writers: readonly Writer[] | null }): Trusted {
@@ -89,8 +91,7 @@ export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; sub
   const r = here[0];
   // exactly the app's: its one tag and its one field. Another of the app's own writers that finds its notes by a tag or
   // merges fields (settings, pointers) never touches it, so a record dressed as one of theirs can't borrow their stamp
-  if ((r.tags ?? []).length !== 1 || r.tags![0] !== CARRIED_TAG) return { ok: false, why: "not tagged as the app's own alone" };
-  if (Object.keys(r.metadata ?? {}).join() !== "allowed") return { ok: false, why: "it holds more than the app wrote" };
+  if (!appsShape(r)) return { ok: false, why: "it holds more than the app writes" };
   if (!o.writers) return { ok: false, why: "the vault doesn't say who wrote what" };
   if (!o.account || !r.lastUpdatedBy || r.lastUpdatedBy !== o.account) return { ok: false, why: "not written for your account" };
   const w = r.lastUpdatedVia ? o.writers.find((x) => x.via === r.lastUpdatedVia) : undefined;
