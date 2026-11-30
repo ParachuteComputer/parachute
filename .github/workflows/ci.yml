@@ -13,13 +13,13 @@ jobs:
     # their specs must run: E2E_CORE_NEXT turns their skip into a failure. When the app needs core before a release has
     # it, a leg may name a core commit instead (built from source, .github/actions/core): move it on purpose, in the PR
     # that needs it, and the shell job's second leg with it. The Services workflow follows core's next as it moves.
-    # (T-476: the 0.9 leg is a core commit with `aggregate[group_by]=folder`, which Vault's folders read; 0.8.0 keeps the notes as one list)
+    # (T-476: the 0.9 leg is 0.9.0-pre.2 plus `aggregate[group_by]=folder`, which Vault's folders read: the grants, onelist and sharing specs fail on core's next; 0.8.0 keeps the notes as one list)
     strategy:
       fail-fast: false
       matrix:
         include:
           - core: "0.8.0"
-          - core: "45e44c982e4acb4c55a8ae3d2628e0137e38adec"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
+          - core: "6ec3460c81f3af930540a77a53362fa401dd11e3"   # 0.9.0-pre.2 plus the folder aggregate (parachute-core#188, branch uni/t476-folder-aggregate-on-pre2); move to the release that has it
             next: "1"
     name: web (core ${{ matrix.core }})
     runs-on: ubuntu-latest
@@ -114,7 +114,7 @@ jobs:
       matrix:
         include:
           - core: "0.8.0"
-          - core: "45e44c982e4acb4c55a8ae3d2628e0137e38adec"   # core next with the folder aggregate (parachute-core#188); move to next when it is in
+          - core: "6ec3460c81f3af930540a77a53362fa401dd11e3"   # 0.9.0-pre.2 plus the folder aggregate (parachute-core#188, branch uni/t476-folder-aggregate-on-pre2); move to the release that has it
             next: "1"
     name: shell (core ${{ matrix.core }})
     runs-on: ubuntu-latest

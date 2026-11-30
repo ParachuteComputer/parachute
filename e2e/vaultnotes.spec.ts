@@ -23,8 +23,13 @@ async function seed() {
   ]) await api(hub(), "POST", "notes", { path, content });
 }
 const notes = (page: Page) => vaultUi(page).getByRole("region", { name: "Notes" });
-/** A folder's section, opened if it is folded (folders start folded: a folder's notes are read when it opens). */
+/** Can this hub group by folder (core's `aggregate[group_by]=folder`)? An older one keeps the notes as one list. */
+let grouped: boolean | null = null;
+const hasFolders = async () => (grouped ??= (await fetch(`${hub().origin}/vault/${VAULT}/api/notes?aggregate%5Bgroup_by%5D=folder&aggregate%5Bop%5D=count`, { headers: { authorization: `Bearer ${hub().token}` } })).ok);
+/** A folder's section, opened if it is folded (folders start folded: a folder's notes are read when it opens); on a hub
+ *  that can't group by folder, the one list its notes are in. */
 async function folderOf(page: Page, name: string) {
+  if (!(await hasFolders())) return notes(page);
   const d = notes(page).locator(`details.folder[data-folder="${name}"]`);
   await expect(d).toBeVisible();
   if (!(await d.evaluate((e: HTMLDetailsElement) => e.open))) await d.locator("summary").click();
@@ -75,8 +80,7 @@ test.describe("Vault's notes", () => {
   // never missing because its notes are old, and each folder's notes are read when it opens.
   test("every folder is listed, also one whose notes are older than the list's first pages; each reads its own notes when opened", async ({ page }) => {
     test.setTimeout(120_000);
-    const probe = await fetch(`${hub().origin}/vault/${VAULT}/api/notes?aggregate%5Bgroup_by%5D=folder&aggregate%5Bop%5D=count`, { headers: { authorization: `Bearer ${hub().token}` } });
-    test.skip(!probe.ok && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder (core before T-476's folder aggregate): the notes stay one list");
+    test.skip(!(await hasFolders()) && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder (core before T-476's folder aggregate): the notes stay one list");
     // the oldest notes are written first: a folder whose notes are all older than 55 notes outside any folder
     await api(hub(), "POST", "notes", { path: "Archive/Tax 2019", content: "Filed in the blue box." });
     await api(hub(), "POST", "notes", { path: "Archive/Warranty", content: "Dishwasher, five years." });
@@ -133,8 +137,7 @@ test.describe("Vault's notes", () => {
 
   test("a note saved in a folder stays in its folder when the list is read again: it is not added to the list under the folders", async ({ page }) => {
     test.setTimeout(60_000);
-    const probe = await fetch(`${hub().origin}/vault/${VAULT}/api/notes?aggregate%5Bgroup_by%5D=folder&aggregate%5Bop%5D=count`, { headers: { authorization: `Bearer ${hub().token}` } });
-    test.skip(!probe.ok && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder: the notes stay one list");
+    test.skip(!(await hasFolders()) && process.env.E2E_CORE_NEXT !== "1", "a hub that can't group by folder: the notes stay one list");
     await page.setViewportSize({ width: 1280, height: 800 });
     await openVault(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
@@ -261,17 +264,18 @@ test.describe("Vault's notes", () => {
   test("on a computer, New note left with no words leaves nothing: no note made, and the note beside the list untouched", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openVault(page);
-    // the list's first note is open beside it: the vault's Welcome, a plain note outside any folder, above the folders
-    // (T-476), though the trellis was changed since
-    await expect(notes(page).locator("button.pa-row").first()).toContainText("Welcome");
-    const newest = vaultUi(page).getByRole("article", { name: "Welcome" });
-    await expect(newest).toContainText("A plain note. It opens in the vault view.");
+    // the list's first note is open beside it: where the vault groups by folder, the vault's Welcome (a plain note outside
+    // any folder: the folders' notes are in their folders); else the newest, the trellis
+    const [lead, words] = (await hasFolders()) ? ["Welcome", "A plain note. It opens in the vault view."] : ["Tomato trellis ideas", "Cattle panel arch over the path"];
+    await expect(notes(page).locator("button.pa-row").first()).toContainText(lead);
+    const newest = vaultUi(page).getByRole("article", { name: lead });
+    await expect(newest).toContainText(words);
     await expect(notes(page).locator("button.pa-row").first()).toHaveAttribute("aria-current", "true");
     await vaultUi(page).getByRole("button", { name: "New note" }).click();
     await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toBeFocused();
     await vaultUi(page).getByRole("button", { name: "Done" }).click();
     // back to the note that was open, read, not an empty box in its name
-    await expect(newest).toContainText("A plain note. It opens in the vault view.");
+    await expect(newest).toContainText(words);
     await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
     // and leaving it for another writes nothing anywhere
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
