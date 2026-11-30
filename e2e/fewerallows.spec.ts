@@ -27,6 +27,14 @@ const card = (page: Page) => page.getByRole("region", { name: /asking for access
 
 let door: CloudDoor;
 test.beforeAll(async () => { door = await startCloudDoor(); });
+// Needs a vault that lists its writers (core's GET /api/writers, T-476): on a released core (404) these skip, as
+// changes.spec.ts does; E2E_CORE_WRITERS=1 makes them run (and fail) there.
+test.beforeEach(async () => {
+  const hub = hubState();
+  const r = await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } });
+  test.skip(r.status === 404 && process.env.E2E_CORE_WRITERS !== "1", "a vault that doesn't list its writers (core before GET /api/writers)");
+  expect(r.status).toBe(200);
+});
 test.afterAll(async () => { await door.close(); });
 
 /** The kinds Cloud would say: the AI's key `app` (named Claude), a minted agent key `agent`, every other key the hub
