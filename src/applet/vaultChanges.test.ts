@@ -41,4 +41,14 @@ describe("numberedWho: one shown name, one writer", () => {
     const history = [{ from: "b", at: "2026-11-29T10:00:00Z", who: "Claude (an app)" }, { from: "a", at: "2026-11-01T10:00:00Z", who: "Claude (an app)" }];
     expect(who(numberedWho(history))).toEqual(["Claude (an app) (2)", "Claude (an app)"]);
   });
+  it("never numbers one person over the channels they wrote through (review round 3)", () => {
+    const xs = [
+      { from: "mcp|bo", at: "2026-11-29T10:00:00Z", who: "Bo" },
+      { from: "api|bo", at: "2026-11-29T11:00:00Z", who: "Bo" },
+      { from: "|bo", at: "2026-11-29T12:00:00Z", who: "Bo" },
+      { from: "|x", at: "2026-11-29T12:30:00Z", who: "Not recorded" },
+      { from: "|y", at: "2026-11-29T12:40:00Z", who: "Not recorded" },
+    ];
+    expect(who(numberedWho(xs))).toEqual(["Bo", "Bo", "Bo", "Not recorded", "Not recorded"]);
+  });
 });

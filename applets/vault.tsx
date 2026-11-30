@@ -297,13 +297,17 @@ function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?:
  *  told apart by number, over everything the screen shows (Changes after Older changes, a record's History with its
  *  maker). The writer whose first change shown is earliest keeps the name; the next is "Claude (an app) (2)". By which
  *  writer it was (`from`), never by the name, so a name someone chose ("Claude (2)") can't take another's place. */
+const ONE_WRITER_LABEL = /\(an app\)$|^You, (?:on |in )/;
 function numberedWho<T extends { from?: string; at: string; who: string }>(items: readonly T[]): T[] {
   const first = new Map<string, { at: string; who: string }>();
   for (const x of items) { const f = x.from ?? x.who, was = first.get(f); if (!was || x.at < was.at) first.set(f, { at: x.at, who: x.who }); }
   const byWho = new Map<string, string[]>();
   for (const [f, w] of [...first].sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1))) byWho.set(w.who, [...(byWho.get(w.who) ?? []), f]);
   const label = new Map<string, string>();
-  for (const [who, fs] of byWho) fs.forEach((f, i) => label.set(f, i ? `${who} (${i + 1})` : who));
+  // Only names that stand for one writer each are numbered: a name an app chose ("… (an app)") and one of the person's
+  // own devices ("You, on …", "You, in …"). A person's name, "Not recorded" and the like cover one person over every
+  // channel they wrote through (mcp, api, no stamp): never "Bo (2)".
+  for (const [who, fs] of byWho) if (ONE_WRITER_LABEL.test(who)) fs.forEach((f, i) => label.set(f, i ? `${who} (${i + 1})` : who));
   return items.map((x) => { const l = label.get(x.from ?? x.who); return l && l !== x.who ? { ...x, who: l } : x; });
 }
 // ── end pure helpers ──
