@@ -278,7 +278,7 @@ reads them and goes on. It takes the `.p8` as Apple gives it or flattened onto o
 ## The secrets Uni asks for (through a sealed secret card)
 
 Three things, as the files Apple and Google give (Uni base64-encodes what needs it). Each goes into the repository's
-Actions secrets; none is ever printed, pasted in chat or committed.
+Actions secrets; none is ever printed, pasted in chat or committed. As of 11-29, 1 and 2 are set; only 3 is open.
 
 1. **App Store Connect API key** (Team key, role Developer): the `.p8` file, its Key ID, and the Issuer ID →
    `APPLE_API_KEY_P8`, `APPLE_API_KEY`, `APPLE_API_ISSUER`.
@@ -296,7 +296,7 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 
 | What | Who |
 |---|---|
-| Before Aaron's first upload: make the upload key on aero, set the four `PLAY_UPLOAD_*` secrets, build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
+| Before Aaron's first upload: the four `PLAY_UPLOAD_*` secrets are set (checked 11-29); build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
 | Run Mac by hand on `next` (its five Apple secrets are set); check the summary says notarised | Uni |
 | A reviewer account on a hub with a password (App access) | Uni |
 | Report and block in rooms (user-generated content) | an app worker |
