@@ -139,6 +139,22 @@ const CSS = `
 .vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
 .vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
 .vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+/* plain (untyped) notes grouped by top folder: collapsible sections on the theme's own rules and type */
+.vlt .folder { margin: 0 0 calc(var(--gap) * 1.25); }
+.vlt .folder:not([open]) { margin-bottom: 0; }
+.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -10px; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
+.vlt .folder > summary::-webkit-details-marker { display: none; }
+.vlt .folder:not([open]) > summary { border-bottom: var(--line-head); border-radius: 0; }
+.vlt .folder > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .vlt .folder > summary:hover { background: var(--tint); } }
+@media (pointer: coarse) { .vlt .folder > summary { min-height: 44px; } }
+.vlt .folder-mark { flex: none; display: inline-block; color: var(--muted); transition: transform var(--t-press) var(--ease-out); }
+.vlt .folder[open] > summary .folder-mark { transform: rotate(90deg); }
+.vlt .folder-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 600 var(--fs-small) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--text); }
+.vlt .folder-count { flex: none; font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); }
+.vlt .folder > .pa-list { margin-bottom: 0; }
+/* Older notes under the folders, the kit's own button (a folded folder can't hide it): its list is empty */
+.vlt .older ul { display: none; }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
@@ -281,11 +297,13 @@ function dayOf(at: string | null, now = Date.now()): string {
 function opensWithItsName(body: string): boolean {
   return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
 }
+/** A path's last part that is an id, not a name (a ULID, a UUID, or New note's hex) */
+const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
 function saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean {
   const last = (r.path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, "");
-  if (!r.id || !last || /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i.test(last)) return true;
+  if (!r.id || !last || ID_NAME.test(last)) return true;
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
   return !!first && first.toLowerCase() === r.title.trim().toLowerCase();
 }
@@ -294,6 +312,33 @@ function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?:
   const { body, ...row } = n;
   const was = rows.find((r) => r.id === n.id);
   return [{ ...(was ?? {}), ...(row as unknown as T), ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }, ...rows.filter((r) => r.id !== n.id)];
+}
+/** The top folder of a note's path ("House/Paint/Kitchen" → "House"), or "" for a note outside any folder. A note New
+ *  note wrote (Notes/<its id>) is in no folder the person chose: it counts as outside any. "Notes/Plan" is in Notes. */
+function topFolderOf(path: string): string {
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length === 2 && parts[0] === "Notes" && ID_NAME.test(parts[1].replace(/\.(md|html?|tsx|jsx)$/i, ""))) return "";
+  return parts.length > 1 ? parts[0] : "";
+}
+/** Group a vault's notes for the notes view: plain (untyped) notes outside any folder first, then plain notes under
+ *  their top folder (alphabetical, newest first within each), and typed records kept separate and unchanged. */
+function groupNotes<T extends { path: string; types: string[] }>(rows: readonly T[]): { loose: T[]; folders: { folder: string; rows: T[] }[]; typed: T[] } {
+  const loose: T[] = [];
+  const byFolder = new Map<string, T[]>();
+  const typed: T[] = [];
+  for (const r of rows) {
+    if (r.types.length > 0) { typed.push(r); continue; }
+    const f = topFolderOf(r.path);
+    if (!f) loose.push(r);
+    else {
+      const list = byFolder.get(f);
+      if (list) list.push(r); else byFolder.set(f, [r]);
+    }
+  }
+  const folders = [...byFolder.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" }) || a.localeCompare(b))
+    .map(([folder, list]) => ({ folder, rows: list }));
+  return { loose, folders, typed };
 }
 /** One shown name, one writer: two writers shown alike on one screen (two apps both named "Claude", two phones) are
  *  told apart by number, over everything the screen shows (Changes after Older changes, a record's History with its
@@ -341,6 +386,10 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<Rec[] | null>(null);
+  // which top-folder sections are collapsed on this device (new folders start open)
+  const [closed, setClosed] = useSaved<string[]>(`closed:${v.key}`, []);
+  // (a section's toggle also comes when it is drawn open: only a change is kept)
+  const setFolderOpen = (folder: string, open: boolean) => { if (open === closed.includes(folder)) setClosed((was: string[]) => (open ? was.filter((x) => x !== folder) : [...was.filter((x) => x !== folder), folder])); };
   const wide = useWide();
   // the box a new note is written in stays the same box once the note is made (its id comes after its first words)
   const slot = useRef<{ key: string; id: string | null } | null>(null);
@@ -420,11 +469,14 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   }, []);
   useEffect(() => () => io.current?.disconnect(), []);
   const canWrite = v.mine || v.level === "write";
-  // on a computer a note is always open beside the list, as in any notes app: the one picked, else the newest
-  // (the newest as it was when the list came: it stays put while newer notes land above it)
+  // on a computer a note is always open beside the list, as in any notes app: the one picked, else the list's first
+  // (plain notes outside any folder, then each open folder's, then typed records), as it was when the list came: it
+  // stays put while newer notes land above it
+  const { loose, folders, typed } = useMemo(() => groupNotes(rows ?? []), [rows]);
+  const first = loose[0] ?? folders.find((g) => !closed.includes(g.folder))?.rows[0] ?? typed[0] ?? rows?.[0];
   const [newest, setNewest] = useState<string | null>(null);
   useEffect(() => { setNewest(null); }, [v.key]);
-  useEffect(() => { if (rows && rows.length && !(newest && rows.some((r) => r.id === newest))) setNewest(rows[0].id); }, [rows, newest]);
+  useEffect(() => { if (rows && first && !(newest && rows.some((r) => r.id === newest))) setNewest(first.id); }, [rows, newest, first]);
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const noteBack = { label: v.name, onPress: () => open(null) };
@@ -434,10 +486,12 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
     : null;
   // a phone: the open note takes the list's place
   if (note && !wide) return <Page className="vlt"><style>{CSS}</style><div className="paper">{note}</div></Page>;
-  // under Today and Yesterday a row says its time (the stretch already says the day); further back, its day
-  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r), aside: day === "Today" || day === "Yesterday" ? when.time(r.updatedAt) : when.short(r.updatedAt), current: r.id === shown, onPress: () => open(r.id) });
+  // under Today and Yesterday a row says its time (the stretch already says the day); in a folder or further back, Today says its time and older notes say their day
+  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r),
+    aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
+    current: r.id === shown, onPress: () => open(r.id) });
   const days: { day: string; rows: Rec[] }[] = [];
-  for (const r of rows ?? []) { const day = dayOf(r.updatedAt); if (days[days.length - 1]?.day === day) days[days.length - 1].rows.push(r); else days.push({ day, rows: [r] }); }
+  for (const r of typed) { const day = dayOf(r.updatedAt); if (days[days.length - 1]?.day === day) days[days.length - 1].rows.push(r); else days.push({ day, rows: [r] }); }
   return (
     <Page title={v.name} kicker={v.mine ? "Your vault" : "Someone else's vault"} back={back} wide className="vlt" onRefresh={load}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : undefined}>
@@ -451,7 +505,21 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
             : !rows ? <Loading>Reading your notes…</Loading>
             : !rows.length ? <Empty>{canWrite ? "Nothing written here yet. New note starts one." : "Nothing written here yet."}</Empty>
             : <section aria-label="Notes">
-                {days.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === days.length - 1 && next !== null ? { label: "Older notes", onPress: older, busy } : undefined} />)}
+                {loose.length > 0 && <List rows={loose.map((r) => row(r))} />}
+                {folders.map((g) => (
+                  <details key={g.folder} className="folder" data-folder={g.folder} open={!closed.includes(g.folder)}
+                    onToggle={(e) => setFolderOpen(g.folder, (e.currentTarget as HTMLDetailsElement).open)}>
+                    <summary>
+                      <svg className="folder-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.25 2.5L7.75 6L4.25 9.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      <span className="folder-name">{g.folder}</span>
+                      {next === null && <span className="folder-count">{g.rows.length}</span>}
+                    </summary>
+                    <List rows={g.rows.map((r) => row(r))} />
+                  </details>
+                ))}
+                {days.length > 0 && (loose.length > 0 || folders.length > 0) && <p className="sect">Typed records</p>}
+                {days.map((d) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} />)}
+                {next !== null && <div className="older"><List rows={[]} more={{ label: "Older notes", onPress: older, busy }} /></div>}
                 <div ref={end} />
               </section>}
         </div>

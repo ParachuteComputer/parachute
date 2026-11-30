@@ -9,13 +9,15 @@ const start = src.indexOf("// ── pure helpers (tested in src/applet/vaultNot
 const end = src.indexOf("// ── end pure helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault.tsx");
 const code = transform(src.slice(start, end), { transforms: ["typescript"] }).code;
-type Row = { id: string; title: string; preview?: string; types: string[]; updatedAt?: string };
-const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved };`)() as {
+type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
+const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, topFolderOf, groupNotes };`)() as {
   opensWithItsName(body: string): boolean;
   wordsOf(r: { title: string; preview?: string; types: string[] }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
+  topFolderOf(path: string): string;
+  groupNotes<T extends { path: string; types: string[] }>(rows: readonly T[]): { loose: T[]; folders: { folder: string; rows: T[] }[]; typed: T[] };
 };
 
 describe("wordsOf: a note's first words in the list", () => {
@@ -94,5 +96,65 @@ describe("withSaved: the list after a save from the note open beside it", () => 
   });
   it("a note the list didn't hold yet is added at the top", () => {
     expect(api.withSaved(rows, { id: "c", title: "Gamma", types: [], body: "g" }).map((r) => r.id)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("topFolderOf: a note's top folder from its path", () => {
+  it("returns empty string for notes outside any folder", () => {
+    expect(api.topFolderOf("Wifi password")).toBe("");
+    expect(api.topFolderOf("Welcome")).toBe("");
+    expect(api.topFolderOf("/Welcome")).toBe("");
+    expect(api.topFolderOf("")).toBe("");
+    expect(api.topFolderOf("/")).toBe("");
+    expect(api.topFolderOf("Notes/3f9a2c41d07be6a1b2c3")).toBe("");
+    expect(api.topFolderOf("Notes/3f9a2c41d07be6a1b2c3.md")).toBe("");
+  });
+  it("returns the first segment for single and nested folders", () => {
+    expect(api.topFolderOf("Garden/Tomato trellis ideas")).toBe("Garden");
+    expect(api.topFolderOf("House/Paint colours")).toBe("House");
+    expect(api.topFolderOf("House/Upstairs/Bedroom paint")).toBe("House");
+    // a note filed under Notes by name is in the Notes folder; only New note's Notes/<id> counts as outside any
+    expect(api.topFolderOf("Notes/Meeting with Bob")).toBe("Notes");
+    expect(api.topFolderOf("Notes/Work/Plan")).toBe("Notes");
+    expect(api.topFolderOf("/Work/2026/Q4/Plan")).toBe("Work");
+  });
+});
+
+describe("groupNotes: untyped notes grouped by top folder, typed records unchanged", () => {
+  const note = (id: string, path: string, types: string[] = [], tags: string[] = []) => ({ id, path, types, tags });
+  it("places untyped notes outside any folder first, groups folded untyped notes under their top folder alphabetically, and keeps newest-first order within each", () => {
+    const input = [
+      note("1", "Notes/3f9a2c41d07be6a1b2c3"),
+      note("2", "House/Paint colours", [], ["home"]),
+      note("3", "Wifi password"),
+      note("4", "Garden/Tomato trellis ideas"),
+      note("5", "House/Upstairs/Bedroom paint"),
+      note("6", "Welcome"),
+      note("7", "Garden/Compost log"),
+    ];
+    const grouped = api.groupNotes(input);
+    // a note written with New note (Notes/<id>) counts as outside any folder: it is the person's own, newest first
+    expect(grouped.loose.map((r) => r.id)).toEqual(["1", "3", "6"]);
+    expect(grouped.folders.map((g) => g.folder)).toEqual(["Garden", "House"]);
+    expect(grouped.folders[0].rows.map((r) => r.id)).toEqual(["4", "7"]);
+    expect(grouped.folders[1].rows.map((r) => r.id)).toEqual(["2", "5"]);
+    expect(grouped.typed).toEqual([]);
+  });
+  it("keeps typed records separate from folder groups even when they share a folder name with untyped notes", () => {
+    const input = [
+      note("b1", "Books/The Overstory", ["book"]),
+      note("b2", "Books/Reading notes", []),
+      note("t1", "Tasks/Order seedlings", ["task"]),
+      note("w1", "Wifi password", []),
+    ];
+    const grouped = api.groupNotes(input);
+    expect(grouped.loose.map((r) => r.id)).toEqual(["w1"]);
+    expect(grouped.folders.map((g) => ({ folder: g.folder, ids: g.rows.map((r) => r.id) }))).toEqual([
+      { folder: "Books", ids: ["b2"] },
+    ]);
+    expect(grouped.typed.map((r) => r.id)).toEqual(["b1", "t1"]);
+  });
+  it("handles an empty list cleanly", () => {
+    expect(api.groupNotes([])).toEqual({ loose: [], folders: [], typed: [] });
   });
 });
