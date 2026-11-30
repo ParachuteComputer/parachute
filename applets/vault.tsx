@@ -558,6 +558,8 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   const isTag = type.startsWith("#");
   const name = isTag ? type.slice(1) : type;
   const [spec, setSpec] = useState<TypeRow | null>(null);
+  // the type's fields have been asked for (answered or not): which filters are text is known only then
+  const [specKnown, setSpecKnown] = useState<string | null>(null);
   const [views, setViews] = useState<View[]>([]);
   const [view, setView] = useSaved<View>(`view:${v.key}:${type}`, PLAIN);
   const [rows, setRows] = useState<Rec[] | null>(null);
@@ -596,8 +598,10 @@ function TypeScreen({ v, type, record, open, back }: { v: Held; type: string; re
   };
   const readViews = () => vaults.query(v.key, { tag: "parachute-view", path: `${VIEWS}${clean(type) || "_"}/`, limit: 20 })
     .then((x: { records: Rec[] }) => setViews(x.records.flatMap((r) => { const f = r.fields.view as View | undefined; return f && typeof f === "object" ? [{ ...PLAIN, ...f, name: r.title, id: r.id }] : []; })), () => setViews([]));
-  useEffect(() => { vaults.types(v.key).then((t: TypeRow[]) => setSpec(t.find((x) => x.name === name && x.kind === (isTag ? "tag" : "type")) ?? t.find((x) => x.name === name) ?? null), () => setSpec(null)); void readViews(); }, [v.key, type]);
-  useEffect(() => { void load(); }, [v.key, type, term, JSON.stringify(hubWhere), JSON.stringify(view.sort), view.group]);
+  useEffect(() => { const at = `${v.key}|${type}`; vaults.types(v.key).then((t: TypeRow[]) => setSpec(t.find((x) => x.name === name && x.kind === (isTag ? "tag" : "type")) ?? t.find((x) => x.name === name) ?? null), () => setSpec(null)).finally(() => setSpecKnown(at)); void readViews(); }, [v.key, type]);
+  // (once the fields are known with a filter on: the read waits rather than reading twice)
+  const fieldsKnown = specKnown === `${v.key}|${type}` || view.where.length === 0;
+  useEffect(() => { if (fieldsKnown) void load(); }, [v.key, type, term, JSON.stringify(hubWhere), JSON.stringify(view.sort), view.group, fieldsKnown]);
   // what an AI (or another device) writes lands here as it happens
   const narrowed = useRef(false);
   narrowed.current = !!term || view.where.length > 0;

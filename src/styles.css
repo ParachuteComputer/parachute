@@ -423,6 +423,8 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
   .home-bar-glyph { font-size: var(--fs-lead); }
   .home-bar-glyph .glyph { width: 20px; height: 20px; }
   .home-bar-badge { top: 4px; left: 28px; }
+  /* in the sidebar a name is one line, cut with "…" (a flex item shrinks only with min-width 0) */
+  .home-bar-name { min-width: 0; }
   /* in the sidebar, after the name */
   .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
   /* Settings at the foot of the sidebar */

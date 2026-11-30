@@ -16,7 +16,7 @@ import { clientFor } from "../vault/client";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { userOf } from "../services/signals";
-import { answerNew, barNow, pinApplet, placeFor, settingsNow, subscribeSettings, samePlace, type Found, type Place } from "./homeSettings";
+import { answerNew, barNow, pinApplet, placeFor, settingsNow, subscribeSettings, vaultFor, type Found, type Place } from "./homeSettings";
 
 /** One of a vault's writers, as the hub lists them. */
 export type Writer = { name: string | null; kind: "app" | "agent" | "person" | "service" | null };
@@ -41,7 +41,10 @@ const appsOwn = (path: string) => /^\.?parachute\//i.test(path);
 
 // ── the writers of each vault, read once a session (a hub without the list says so once) ──
 
-type WritersRead = { state: "reading" } | { state: "read"; writers: Writers };
+/** `hidden`: the hub has the list but won't give it to this sign-in (403): a writer can't be told apart, so none shows
+ *  as New there. `failed`: no answer (the network): asked again after RETRY_MS. */
+type WritersRead = { state: "reading" } | { state: "read"; writers: Writers } | { state: "hidden" } | { state: "failed"; at: number };
+const RETRY_MS = 60_000;
 const writersRead = new Map<string, WritersRead>();
 const listeners = new Set<() => void>();
 let rev = 0;
@@ -65,16 +68,17 @@ export function writersFrom(body: unknown): Map<string, Writer> {
 function readWriters(rec: VaultRecord): Writers | undefined {
   const was = writersRead.get(rec.key);
   if (was?.state === "read") return was.writers;
-  if (was) return undefined;
+  if (was && (was.state !== "failed" || Date.now() - was.at < RETRY_MS)) return undefined;
   writersRead.set(rec.key, { state: "reading" });
   void (clientFor(rec) as unknown as Requesting).request<unknown>("/api/writers", { cache: "no-store" }).then(
     (body) => { writersRead.set(rec.key, { state: "read", writers: writersFrom(body) }); bump(); },
     (e: unknown) => {
-      // no such list on this hub (core 0.8, 0.9.0-pre.2), or not for this sign-in: the rule alone, for this session
-      const status = (e as { status?: number })?.status;
-      if ([403, 404, 405].includes(status ?? 0) || /\b40[345]\b|not.?found/i.test(String((e as Error)?.message ?? e))) { writersRead.set(rec.key, { state: "read", writers: null }); bump(); }
-      // anything else (the network): asked again next time
-      else writersRead.delete(rec.key);
+      // no such list on this hub (core 0.8, 0.9.0-pre.2): the rule alone, for this session
+      const status = (e as { status?: number })?.status, said = String((e as Error)?.message ?? e);
+      if (status === 404 || status === 405 || /\b40[45]\b|not.?found/i.test(said)) { writersRead.set(rec.key, { state: "read", writers: null }); bump(); }
+      else if (status === 403 || /\b403\b/.test(said)) { writersRead.set(rec.key, { state: "hidden" }); bump(); }
+      // anything else (the network): asked again in a minute, not on every draw
+      else writersRead.set(rec.key, { state: "failed", at: Date.now() });
     });
   return undefined;
 }
@@ -95,7 +99,8 @@ export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace
     const self = rec.clientId ?? null, account = userOf(rec.accessToken);
     const candidates = read.found.entries.filter((e) => !officialCopyOf(e.manifest.id) && !appsOwn(e.path) && madeByOwnAi(e.made, self, account, null)
       && !pinned.some((p) => p.vault === rec.key && p.noteId === e.noteId)
-      && !answered.some((a) => samePlace(a, placeFor(rec, e.noteId, list))));
+      // an answer names the vault as the device that gave it did: the same vault here, however many of that name
+      && !answered.some((a) => a.applet === e.noteId && vaultFor(a, list)?.key === rec.key));
     if (!candidates.length) continue;
     const writers = readWriters(rec);
     if (writers === undefined) continue;
@@ -108,11 +113,9 @@ export function newPlaces(list: readonly VaultRecord[] = listVaults()): NewPlace
   return out.sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")).slice(0, MAX_NEW);
 }
 
-/** Pin it (the bar keeps it) and answer it, so unpinning later doesn't bring New back. */
-export async function pinNew(vault: string, noteId: string): Promise<void> {
-  await pinApplet(vault, noteId, true);
-  await answerNew(vault, noteId);
-}
+/** Pin it: the bar keeps it, and pinning answers it (homeSettings.ts pinApplet), so unpinning later doesn't bring New
+ *  back. */
+export const pinNew = (vault: string, noteId: string) => pinApplet(vault, noteId, true);
 /** Not now: off the bar, on every device; it stays in Vault › Applets and the list. */
 export const notNow = (vault: string, noteId: string) => answerNew(vault, noteId);
 
@@ -130,7 +133,7 @@ let shown: { key: string; places: NewPlace[] } = { key: "", places: [] };
 export function useNewPlaces(): NewPlace[] {
   return useSyncExternalStore(subscribeNewPlaces, () => {
     const places = newPlaces();
-    const key = `${rev}|${places.map((p) => `${p.vault} ${p.noteId} ${p.who ?? ""}`).join("|")}`;
+    const key = `${rev}|${places.map((p) => `${p.vault} ${p.noteId} ${p.name} ${p.glyph} ${p.who ?? ""}`).join("|")}`;
     if (key !== shown.key) shown = { key, places };
     return shown.places;
   });

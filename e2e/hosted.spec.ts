@@ -160,6 +160,8 @@ test("on Parachute Cloud, Settings › Your account links out to the account pag
   await page.goto(`${origin}/settings`);
   const account = page.getByRole("group", { name: "Your account" });
   await expect(account).toBeVisible();
+  // (SHOTS: a folder for the walkthrough's pictures)
+  if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-01-settings-your-account.png` }); }
   // the page that serves the app serves the account page too (my.parachute.computer/console): links out, in a new tab
   for (const [name, href] of [["Download everything", `${origin}/console#vaults`], ["Connected AIs", `${origin}/console#vaults`], ["Delete my account", `${origin}/console`]]) {
     const link = account.getByRole("link", { name });
@@ -177,6 +179,7 @@ test("on Parachute Cloud, Settings › Your account links out to the account pag
   await expect(ui.getByRole("heading", { level: 1, name: "Sharing" })).toBeVisible({ timeout: 30_000 });
   await expect(ui.getByText(`The AIs and apps connected to ${VAULT} are on your account page`)).toBeVisible();
   await expect(ui.getByRole("button", { name: "Show them all" })).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/a-03-sharing-on-cloud.png` });
   await ui.getByRole("button", { name: "Settings › Your account" }).click();
   await expect(page).toHaveURL(`${origin}/settings#account`);
   await expect(page.getByRole("group", { name: "Your account" })).toBeInViewport();

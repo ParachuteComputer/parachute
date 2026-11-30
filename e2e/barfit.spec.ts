@@ -30,7 +30,8 @@ test("at 390 px, Parachute Simplified with a pin and a New applet: every place o
     await page.goto("/");
     await expect(bar(page).getByRole("link", { name: /Clients board/ })).toBeVisible({ timeout: 20_000 });
     await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
-    await page.screenshot({ path: `${process.env.SHOTS ?? "test-results"}/barfit.png` });
+    // (SHOTS: a folder for the walkthrough's pictures)
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/a-02-new-on-the-phone-bar.png` });
     const places = await bar(page).locator(".home-bar-place").evaluateAll((els) => {
       const nav = els[0].closest("nav")!.getBoundingClientRect();
       const held = els[0].closest("nav")!.querySelector(".home-bar-held")!.getBoundingClientRect();

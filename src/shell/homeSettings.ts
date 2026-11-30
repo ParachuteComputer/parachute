@@ -365,12 +365,19 @@ async function appletPlace(vault: string, noteId: string): Promise<Place> {
   if (!rec || !e) throw new Error("That isn't an applet this vault has.");
   return placeFor(rec, stripExt(e.path));
 }
-/** Pin one of this device's applets (after the other pins), or unpin it however the note names it. */
+/** Pin one of this device's applets (after the other pins), or unpin it however the note names it. One a key wrote (an
+ *  AI's, shell/newApplets.ts) is answered too, wherever it was pinned or unpinned: unpinned later, it isn't New again. */
 export async function pinApplet(vault: string, noteId: string, on: boolean): Promise<void> {
   // unpinning needs no read of that vault: what each place names comes from the copy kept when it can't be read
-  if (!on) return changeChoices((r) => pinRaw(r, (x) => names(x, vault, noteId), null));
-  const p = await appletPlace(vault, noteId);
-  return changeChoices((r) => pinRaw(r, (x) => same(x, p) || names(x, vault, noteId), on ? p : null));
+  if (!on) await changeChoices((r) => pinRaw(r, (x) => names(x, vault, noteId), null));
+  else {
+    const p = await appletPlace(vault, noteId);
+    await changeChoices((r) => pinRaw(r, (x) => same(x, p) || names(x, vault, noteId), on ? p : null));
+  }
+  const read = appletsNow(vault);
+  const made = read?.state === "ok" ? read.found.entries.find((e) => e.noteId === noteId)?.made : undefined;
+  const answered = settingsNow().notNew ?? [];
+  if (/^key:./.test(made?.via ?? "") && !answered.some((a) => a.applet === noteId && vaultFor(a)?.key === vault)) await answerNew(vault, noteId).catch(() => undefined);
 }
 /** Make one of this device's applets the home, or none. */
 export async function startApplet(vault: string, noteId: string | null): Promise<void> {

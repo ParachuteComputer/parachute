@@ -100,10 +100,11 @@ took 11 taps). An applet your own AI made is on the bar by itself, after the pin
 bundle (Parachute Simplified too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
 and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
 **New**, with **Pin** and **Not now**. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
-answer is written to the settings note (`notNew`, below), so every device agrees; it stays in Vault › Applets and the
+answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Vault › Applets and the
 list. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
 that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers
-(`GET <vault>/api/writers`), a key of kind `person` is your Parachute on another device and doesn't count, and the
+(`GET <vault>/api/writers`), a key of kind `person` is your Parachute on another device and doesn't count (a vault
+that refuses the list to this sign-in shows none as New; one without the list, by the rule alone), and the
 writer's name says who made it ("Claude made this"). Parachute's own applets, copies of them and the app's own folders
 never do. At most three at once, the newest first.
 

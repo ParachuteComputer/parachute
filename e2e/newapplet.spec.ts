@@ -83,6 +83,13 @@ test("an applet the person's AI made is on the bar by itself, marked New, until 
     const knotsLink = bar(page).getByRole("link", { name: `Knots ${stamp}` });
     await expect(knotsLink).toBeVisible({ timeout: 20_000 });
     await expect(knotsLink).not.toContainText("New");
+    // unpinned later: off the bar, and not New again (pinning answered it)
+    await knotsLink.click({ button: "right" });
+    await page.getByRole("dialog", { name: `Knots ${stamp}` }).getByRole("button", { name: "Unpin from the bar" }).click();
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toHaveCount(0);
+    await page.reload();
+    await expect(bar(page).getByRole("link", { name: "Vault" })).toBeVisible({ timeout: 20_000 });
+    await expect(bar(page).getByRole("link", { name: new RegExp(`Knots ${stamp}`) })).toHaveCount(0);
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
     for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
