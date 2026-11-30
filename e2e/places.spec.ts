@@ -219,6 +219,26 @@ test("a place has the hour's sky at its head, fading into the paper", async ({ p
   expect(await inner.evaluate(() => getComputedStyle(document.body).backgroundImage)).toContain("linear-gradient");
 });
 
+/** At a page's head, the sidebar (beside its places, at its right edge) and the page just past it are one colour, row by
+ *  row down the sky: no seam where the two meet (each channel within 3 of the other), once the place has settled. */
+async function oneSky(page: Page, where: string) {
+  const side = (await page.getByRole("navigation", { name: "Bar" }).boundingBox())!;
+  await page.mouse.move(side.width + 400, 890);
+  const ys = [8, 30, 60, 100, 140, 190];
+  const worst = async () => {
+    const png = (await page.screenshot({ clip: { x: side.width - 4, y: 0, width: 20, height: 200 }, scale: "css" })).toString("base64");
+    const rows = await page.evaluate(async ({ png, ys }) => {
+      const img = new Image(); img.src = `data:image/png;base64,${png}`; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const g = c.getContext("2d")!; g.drawImage(img, 0, 0);
+      return ys.map((y) => [Array.from(g.getImageData(1, y, 1, 1).data), Array.from(g.getImageData(14, y, 1, 1).data)]);
+    }, { png, ys });
+    return rows.map(([a, b], i) => `y ${ys[i]}: ${Math.max(...a.slice(0, 3).map((v, k) => Math.abs(v - b[k])))} (${a.slice(0, 3)} / ${b.slice(0, 3)})`)
+      .sort((x, y) => Number(y.split(": ")[1].split(" ")[0]) - Number(x.split(": ")[1].split(" ")[0]))[0];
+  };
+  await expect.poll(async () => Number((await worst()).split(": ")[1].split(" ")[0]), { message: `${where}: the sidebar and the page are one sky (${await worst()})`, timeout: 5000 }).toBeLessThanOrEqual(3);
+}
+
 test("the bar's places are tabs: the one you are in is the page's colour, joined to it; on a Mac they stand down the left edge on the page's own paper, and an applet takes the rest", async ({ page }) => {
   await openLeaves(page);
   const bar = page.getByRole("navigation", { name: "Bar" });
@@ -239,11 +259,10 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
   expect(side.height).toBeGreaterThan(600);
   expect(side.width).toBeLessThan(200);
   // on the page's own paper, not a slab of its own (Aaron 11-29: "the grey side bar on the desktop doesn't look great"):
-  // it draws no ground of its own: what shows through is the page's, with the page's sky at its head; the place you are
-  // in a quiet wash, not a tab of the page
+  // it draws no ground of its own: the place you are in is a quiet wash, not a tab of the page, and what shows through
+  // the sidebar is the sky the page beside it starts with (at a page's head the window is one sky, no seam)
   expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
-  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
-  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundImage)).toContain("linear-gradient");
+  await oneSky(page, "the list");
   await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(bg);
   // and every place one shape, the one you are in too: nothing moves as it changes
   const boxes = await bar.locator(".home-bar-place").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.width, r.height]; }));
@@ -260,5 +279,6 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
     const frame = (await page.locator("iframe.applet-frame").boundingBox({ timeout: 20_000 }))!;
     expect(Math.abs(frame.x - (side.x + side.width))).toBeLessThan(2);
     expect(frame.x + frame.width).toBeGreaterThan(width - 2);
+    if (width === 1440) { await page.frameLocator("iframe.applet-frame").getByRole("heading", { name: "Journal" }).waitFor({ timeout: 20_000 }); await oneSky(page, "Journal"); }
   }
 });
