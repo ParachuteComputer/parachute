@@ -9,14 +9,15 @@
       "id": "languages",
       "name": "Languages",
       "glyph": "अ",
-      "note": "Flashcards the Fluent Forever way: a picture, a sound and your own memory on each word, reviewed on Anki's schedule",
+      "note": "A daily coach: commonest words first, a sound to hear and repeat, and a schedule that learns how you forget",
       "access": [
         {
           "vault": "here",
           "allow": [
             { "path": "Words/", "verbs": ["read", "create", "update"] },
             { "path": "Cards/", "verbs": ["read", "create", "update"] },
-            { "path": "Texts/", "verbs": ["read"] }
+            { "path": "Texts/", "verbs": ["read"] },
+            { "path": "Lists/", "verbs": ["read", "create", "update"] }
           ]
         }
       ],
@@ -33,7 +34,8 @@
     "app": ["open", "attach"],
     "opens": [
       { "type": "word", "path": "Words/", "screen": "words" },
-      { "type": "card", "path": "Cards/", "screen": "today" }
+      { "type": "card", "path": "Cards/", "screen": "today" },
+      { "type": "word-list", "path": "Lists/", "screen": "today" }
     ]
   }
 }

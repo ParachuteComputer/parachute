@@ -4,9 +4,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { L } from "./applet";
 
-const { appendReviewLine, cardFace, cardPathFor, dueToday, formatReviewLine, fromPath, missingCards, newSm2Card, reviewDays, starterWords, STARTER, wordFields, wordFromRecord, wordKey, wordPathFor, withPicture } = L;
+const { appendReviewLine, cardFace, cardPathFor, fromPath, missingCards, reviewDays, starterWords, STARTER, wordFields, wordFromRecord, wordKey, wordPathFor, withPicture } = L;
 type WordData = Parameters<typeof wordFields>[0];
-type Scheduled = Parameters<typeof dueToday>[0][number];
 const TODAY = "2026-11-23";
 
 const CITTA: WordData = { language: "sanskrit", word: "चित्त", translit: "citta", gloss: "the mind", grammar: "neut. a-stem", memory: null, cue: "A still lake", picture: null, sound: null, from: "Texts/Yoga Sutras/YS 1.2" };
@@ -47,7 +46,7 @@ describe("the cards a word gets", () => {
   it("picture → word, word → meaning and its spelling; a sound card once it has a sound", () => {
     const made = missingCards(CITTA, "Words/Sanskrit/चित्त", TODAY, new Set());
     expect(made.map((c) => c.path)).toEqual(["Cards/Sanskrit/चित्त picture-to-word", "Cards/Sanskrit/चित्त word-to-meaning", "Cards/Sanskrit/चित्त script"]);
-    expect(made[0].fields).toEqual({ word: "Words/Sanskrit/चित्त", ask: "picture-to-word", language: "sanskrit", state: "new", due: TODAY, interval: 0, ease: 2.5, reps: 0, lapses: 0 });
+    expect(made[0].fields).toEqual({ word: "Words/Sanskrit/चित्त", ask: "picture-to-word", language: "sanskrit", state: "new", due: TODAY, interval: 0, reps: 0, lapses: 0 });
     expect(missingCards(AGUA, "Words/Spanish/el agua", TODAY, new Set()).map((c) => c.ask)).toEqual(["picture-to-word", "word-to-meaning", "script", "sound"]);
   });
 
@@ -100,13 +99,6 @@ describe("the cards a word gets", () => {
       }
   });
 
-  it("writes a peek on the review's line, and reads the day back as before", () => {
-    const res = { card: { state: "review", due: "2026-11-29", interval: 6, ease: 2.5, reps: 2, lapses: 0 }, previousInterval: 3, previousEase: 2.5, previousState: "review", rating: "good" } as const;
-    expect(formatReviewLine(res, "2026-11-23 08-10")).toBe("- 2026-11-23 08-10 · Good · 3d → 6d · ease 2.50 · due 2026-11-29");
-    expect(formatReviewLine(res, "2026-11-23 08-10", true)).toBe("- 2026-11-23 08-10 · Good · 3d → 6d · ease 2.50 · due 2026-11-29 · peeked");
-    expect(reviewDays(formatReviewLine(res, "2026-11-23 08-10", true))).toEqual(["2026-11-23"]);
-  });
-
   it("puts the picture first in the word's body, replacing the one before, and keeps the rest", () => {
     const one = withPicture("", "/api/storage/a.png", "a lake");
     expect(one).toBe("![a lake](/api/storage/a.png)\n");
@@ -117,33 +109,6 @@ describe("the cards a word gets", () => {
     const body = appendReviewLine(appendReviewLine("", "- 2026-11-22 09-00 · Good · new → 1d · ease 2.50 · due 2026-11-23"), "- 2026-11-23 08-10 · Good · 1d → 6d · ease 2.50 · due 2026-11-29");
     expect(body.split("\n").filter(Boolean)).toHaveLength(2);
     expect(reviewDays(body)).toEqual(["2026-11-22", "2026-11-23"]);
-  });
-});
-
-describe("what is due today", () => {
-  const card = (id: string, word: string, over: Partial<Scheduled> = {}, sm2 = {}): Scheduled =>
-    ({ id, word, language: "sanskrit", sm2: { ...newSm2Card(TODAY), ...sm2 }, days: [], ...over });
-
-  it("learning first, then reviews (most overdue first), then new cards in the order they were made", () => {
-    const got = dueToday([
-      card("n1", "w1"), card("r1", "w2", {}, { state: "review", due: "2026-11-20", interval: 3 }), card("l1", "w3", {}, { state: "relearning", interval: 0 }),
-      card("r2", "w4", {}, { state: "review", due: "2026-11-10", interval: 9 }), card("later", "w5", {}, { state: "review", due: "2026-11-30", interval: 7 }),
-    ], TODAY);
-    expect(got.map((c) => c.id)).toEqual(["l1", "r2", "r1", "n1"]);
-  });
-
-  it("one card of a word a day: its new siblings wait for another day", () => {
-    const got = dueToday([card("a1", "A"), card("a2", "A"), card("b1", "B"), card("c1", "C", { days: ["2026-11-23"] }, { state: "review", due: "2026-11-24", interval: 1 }), card("c2", "C")], TODAY);
-    expect(got.map((c) => c.id)).toEqual(["a1", "b1"]);
-  });
-
-  it("at most twenty new a language a day, counting those started today", () => {
-    const many = Array.from({ length: 30 }, (_, i) => card(`s${i}`, `s${i}`));
-    expect(dueToday(many, TODAY)).toHaveLength(20);
-    const startedToday = Array.from({ length: 5 }, (_, i) => card(`t${i}`, `t${i}`, { days: [TODAY] }, { state: "review", due: "2026-11-24", interval: 1 }));
-    expect(dueToday([...startedToday, ...many], TODAY)).toHaveLength(15);
-    // each language has its own twenty
-    expect(dueToday([...many, ...many.map((c) => ({ ...c, id: `es${c.id}`, word: `es${c.word}`, language: "spanish" }))], TODAY)).toHaveLength(40);
   });
 });
 
