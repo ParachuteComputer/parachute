@@ -35,9 +35,7 @@ export type VaultPick = { hub: string; vaults: string[]; askMine: boolean; mine:
  *  account token, ends that token, and gives the address to open (the hub's consent for the new home). `end` ends the
  *  token when the person leaves instead. */
 export type FirstVault = { hub: string; make: (name: string) => Promise<string>; end: () => Promise<void> };
-export type Next = { go: string } | { pick: VaultPick } | { first: FirstVault } | { done: VaultRecord; parachute: Parachute; back?: string; signIn: boolean; firstHome: boolean;
-  /** the sign-in listed one vault, the person's own (a new person on Cloud has one; another vault may hold settings) */
-  solo: boolean; why: Why };
+export type Next = { go: string } | { pick: VaultPick } | { first: FirstVault } | { done: VaultRecord; parachute: Parachute; back?: string; signIn: boolean; why: Why };
 
 const fetchFor = (whose: "mine" | "theirs") => (whose === "mine" ? fetch.bind(globalThis) : limitedFetch());
 
@@ -49,7 +47,7 @@ function homeHere(parachute: Parachute, vaults: readonly string[]): string | nul
 
 /** What the person says of the vaults a sign-in listed (whose each is), carried through the hub's consent and kept only
  *  when it comes back (finishStep): a sign-in stopped at the hub changes nothing. */
-export type Marks = { listed: string[]; whose: "mine" | "theirs"; mine: string[] | null; solo: boolean };
+export type Marks = { listed: string[]; whose: "mine" | "theirs"; mine: string[] | null };
 
 /** Say whose each listed vault is, as the person did: on a hub they run, by their pick; else what they said of the
  *  Parachute, for each vault this device hasn't been told about (signing in again never changes what they already said
@@ -90,7 +88,7 @@ function readFirst(parachute: Parachute, listed: Listed, whose: "mine" | "theirs
   // offered first: the home this device has there, else the vault that holds the person's settings or app record, else
   // the first by name
   const first = known ?? (listed.home && candidates.includes(listed.home) ? listed.home : null) ?? [...candidates].sort()[0] ?? listed.vaults[0];
-  const marks = (m: string[] | null): Marks => ({ listed: listed.vaults, whose, mine: m, solo: (m ?? candidates).length === 1 && listed.vaults.length === 1 });
+  const marks = (m: string[] | null): Marks => ({ listed: listed.vaults, whose, mine: m });
   if (!askMine && (known || candidates.length <= 1)) return { go: open(first, home, marks(null)) };
   return { pick: { hub: parachute.hub, vaults: listed.vaults, askMine, mine, first, home,
     go: (m, f) => open(f, home && (!askMine || m.includes(f)), marks(askMine ? m : null)) } };
@@ -141,11 +139,11 @@ export function vaultNamed(template: string, address: string): string | null {
  *  welcome mail: `/?add=<the vault's address>`, with `redirect=/new` or `/import`): to Vault at that vault when this
  *  device holds it; else one sign-in for that vault alone, no listing first, so the hub asks once. null when the
  *  address isn't a vault of that Parachute's: nothing is done with it. `then`: start a new note there (`redirect=/new`),
- *  or show its types and tables, where Import from Notion is (`redirect=/import`). `more`: that Parachute said the
- *  person has other vaults too (`more=1`), so they aren't taken for new to the app by this one holding no settings:
- *  no Parachute Simplified is started for them. (The vault is still this browser's home when it has none, and the
- *  Parachute is still listed in its settings there; choosing the home among several is the full sign-in's.) */
-export async function startAdded(hub: string, address: string, then: "new" | "tables" | null, more = false): Promise<{ go: string } | { open: string } | null> {
+ *  or show its types and tables, where Import from Notion is (`redirect=/import`). (The vault is this browser's
+ *  home when it has none, and the Parachute is listed in its settings there; choosing the home among several is the
+ *  full sign-in's. No bundle is chosen for anyone here: until 11-30 a `more=1` kept a person with other vaults from
+ *  being started on one.) */
+export async function startAdded(hub: string, address: string, then: "new" | "tables" | null): Promise<{ go: string } | { open: string } | null> {
   const f = fetchFor("mine");
   await readHosted();
   const parachute = await describe(hub, f);
@@ -154,12 +152,10 @@ export async function startAdded(hub: string, address: string, then: "new" | "ta
   const held = listVaults().find((v) => originOf(v.issuer) === originOf(parachute.issuer) && v.vault === vault);
   const at = (key: string) => `/vault?${new URLSearchParams({ vault: key, ...(then ? { show: then } : {}) })}`;
   if (held) return { open: at(held.key) };
-  // the person came from that Parachute's own page for this vault: it is theirs, and the home when this device has none.
-  // (`solo`: their only vault, unless the link said they have more: someone new to the app there starts simply; with
-  // more, another vault may hold the person's settings, so no bundle is chosen for them here.)
+  // the person came from that Parachute's own page for this vault: it is theirs, and the home when this device has none
   const home = !homeVault();
   return { go: await beginSignIn({ parachute, step: "open", vault, level: "write", why: "signin", whose: "mine", how: "page", fresh: true, home,
-    marks: { listed: [vault], whose: "mine", mine: null, solo: !more }, ...(home && !then ? {} : { back: at(keyFor(listVaults(), parachute.issuer, vault)) }) }, f) };
+    marks: { listed: [vault], whose: "mine", mine: null }, ...(home && !then ? {} : { back: at(keyFor(listVaults(), parachute.issuer, vault)) }) }, f) };
 }
 
 /** Ask a Parachute this device is signed in to for one vault, at a level (vault/reach.ts says when): through the key
@@ -264,13 +260,12 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       throw new Error("That vault isn't on this device any more. Nothing changed.");
     }
     holdManage(pending, token, vault!);
-    return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: false, firstHome: false, solo: false, why: "manage" };
+    return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: false, why: "manage" };
   }
 
   // a sign-in's first vault: the device's home stays where it is until this sign-in says otherwise (a new record of a
   // vault it held would otherwise count as newer)
   if (pending.why === "signin") holdHome();
-  const hadHome = !!homeVault();
   // whose each listed vault is, as the person said before the consent
   if (pending.why === "signin" && pending.marks) sayWhose(p.issuer, pending.marks);
   const rec = keep(pending, token, vault!);
@@ -289,7 +284,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       if (a.source || a.carry) void import("../applet/carriedStore").then((m) => { if (a.source) { m.keepSource(a.subject, a.source); m.releaseHere(a.subject, a.source.code); } const c = a.carry ? carriedOf(a.carry) : null; if (c) { m.markWithdrawn(c.subject, false); void m.keepCarried(c); } }, () => { /* the next Allow carries it */ });
     } else throw new Error(`Your hub gave Parachute read only in ${vault}, so it can't let this applet change notes there. Nothing was allowed.`);
   }
-  return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", firstHome: !hadHome && !!pending.home, solo: !!pending.marks?.solo, why: pending.why };
+  return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", why: pending.why };
 }
 
 /** Keep one vault, with its own token; an older sign-in of the same vault here is ended. */

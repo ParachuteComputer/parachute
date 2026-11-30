@@ -1,7 +1,8 @@
 // The shell's real answers to the frame (frameBridge.ts `HostDeps`), from what the shell holds.
 import { onScreen } from "./appDeps";
 import type { Decided, FrameApplet, FrameApplets, FrameViewer } from "../bridge/protocol";
-import { OFFICIAL_NAMES, officialCopyOf, officialFace, officialId } from "../applet/parachuteSource";
+import { OFFICIAL_NAMES, officialCopyOf, officialFace, officialId, officialNow as officialNowOf } from "../applet/parachuteSource";
+import { copiedDay, newerThanCopy } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { gateKnown, gateNow, selfTestRunning, whenGateKnown } from "../applet/selftest/run";
 import { statusOf } from "../open/status";
@@ -125,10 +126,16 @@ async function applets(rec: VaultRecord, fresh: boolean): Promise<FrameApplets> 
   const app = openBundleNow(), home = homeVault();
   const held = { hub: originOf(rec.issuer), vault: rec.vault };
   const inApp = (a: { noteId: string; path: string }) => !home || offered(app, held, a, originOf(home.issuer));
+  // a copy Make it mine made (applet/mine.ts), in the home: whose it was, and whether Parachute's is newer now
+  const copies = new Map(await Promise.all(e.found.entries.filter((a) => a.copiedFrom && home?.key === rec.key).map(async (a) => {
+    const cf = a.copiedFrom!;
+    return [a.noteId, { of: officialFace(cf.applet).name, at: cf.at, newer: newerThanCopy(cf, await officialNowOf(cf.applet)) }] as const;
+  })));
   return {
     ok: true, skipped: e.found.skipped,
-    entries: e.found.entries.filter(inApp).map((a) => ({ noteId: a.noteId, path: a.path, vault: a.vault, opens: a.opens, status: status(a),
-      manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } })),
+    entries: e.found.entries.filter(inApp).map((a) => { const copy = copies.get(a.noteId); return { noteId: a.noteId, path: a.path, vault: a.vault, opens: a.opens, status: status(a),
+      ...(a.made?.at ? { made: a.made.at } : {}), ...(copy ? { copy } : {}),
+      manifest: { id: a.manifest.id, name: a.manifest.name, glyph: a.manifest.glyph, ...(copy ? { note: `yours, copied from Parachute's${copy.at ? ` ${copiedDay(copy.at)}` : ""}` } : copyNote(rec, a.manifest.id) ?? (a.manifest.note ? { note: a.manifest.note } : {})), screens: a.manifest.screens } }; }),
   };
 }
 

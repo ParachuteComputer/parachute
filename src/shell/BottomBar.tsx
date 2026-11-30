@@ -1,8 +1,7 @@
 // The bar (docs/NAVIGATION.md): at the foot of the list, a vault, a note, an applet and Settings. The open bundle's bar,
 // in its order: the app's own places it names (its home screen, Connect, Capture) and the pins this device can find.
-// When nothing on it leads to the home screen, the shell adds that one place (the list, or Notes): a record can't take
-// the way back away. Then, always last, Settings: the shell's own, which no record names, moves or hides, held on screen
-// however full the bar is (T-476). The home applet is on it when it is pinned. The shell draws it, under the frame and
+// Then, always last, the app's own two places, which no record names, moves or hides, held on screen however full the
+// bar is (T-476): Applets (every applet, `/applets`: the way back, whatever a record says) and Settings. The home applet is on it when it is pinned. The shell draws it, under the frame and
 // under applets, so it is there on every screen, under a frame of the person's own too. A tap on a place is a real tap on a link inside the app: it marks that
 // address, so an allowed applet starts. A long-press (or a right-click) on a place offers moving it, unpinning it, and
 // open on start. After the pins, an applet the person's AI just made, marked New (shell/newApplets.ts), until they pin it
@@ -23,6 +22,8 @@ import { Glyph } from "../ui/Glyph";
 import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
 
 type Item = Found & { place: Place; home: boolean };
+/** Applets, the app's own list of every applet (the frame draws it, src/frame/views/Launcher.tsx). */
+export const APPLETS = "/applets";
 
 export default function BottomBar() {
   const { bar, bundle } = useSettings();
@@ -37,7 +38,6 @@ export default function BottomBar() {
   useEffect(() => { setAsked(null); setAskedNew(null); }, [pathname]);
   // a phone's bar scrolls sideways when full: the place you are in is brought into view, clear of the held Applets and
   // Settings (a start, or the hub's page coming back, opens it scrolled to its left end)
-  const wayHome = bar.entries.some((e) => "screen" in e && e.screen === "home");
   const nav = useRef<HTMLElement>(null);
   const places = [...bar.entries.map((e) => ("href" in e ? e.href : JSON.stringify(e))), ...fresh.map((p) => p.href)].join(" ");
   // (the app's own places on the bar lead into the home vault, once it is read)
@@ -62,18 +62,22 @@ export default function BottomBar() {
     // a turn of the phone or a narrower window moves it under them again
     addEventListener("resize", show);
     return () => removeEventListener("resize", show);
-  }, [pathname, places, wayHome, homeKey]);
+  }, [pathname, places, homeKey]);
+  // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
+  const listHome = notes.name === "Applets" && !notes.vault;
   return (
     <>
       <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => { const tab = (e.target as Element).closest(".home-bar-place"); if (tab && e.detail > 0) fromTab(tab); }}>
         {bar.entries.map((e) => ("href" in e
           ? <Place key={e.href} item={item(e)} current={here(e.href)} onHold={() => setAsked(item(e))} />
-          : <AppPlaceLink key={JSON.stringify(e)} place={e} notes={notes} pathname={pathname} />))}
+          : listHome && "screen" in e && e.screen === "home" ? null : <AppPlaceLink key={JSON.stringify(e)} place={e} notes={notes} pathname={pathname} />))}
         {fresh.map((p) => <NewPlaceLink key={p.href} place={p} current={here(p.href)} onHold={() => setAskedNew(p)} />)}
-        {/* the way home the app adds, and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a
-            frame of the person's own says; held together at the edge, so a full bar scrolls under them */}
+        {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
+            person's own says; held together at the edge, so a full bar scrolls under them */}
         <span className="home-bar-held">
-          {!wayHome && <AppPlaceLink place={{ screen: "home" }} notes={notes} pathname={pathname} />}
+          <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") ? "page" : undefined}>
+            <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
+          </Link>
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
@@ -92,13 +96,13 @@ function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes
   if ("shipped" in place) return <ShippedPlace which={place.shipped} pathname={pathname} />;
   // Connect is Parachute's own applet now (docs/design/PARACHUTE-SOURCE.md)
   if (place.screen === "connect") return <ShippedPlace which="connect" pathname={pathname} />;
-  // the home: "/", which opens Parachute's own Vault in Parachute Simplified (shell/App.tsx), or the list
+  // the home: "/", which opens Parachute's own Vault in the starting layout (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
   return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;
 }
 function ShippedPlace({ which, pathname }: { which: OfficialName; pathname: string }) {
   // named on the bar, it is there, whatever the bundle's publishers say (they decide what is offered on their own: the
-  // list, where a record opens, Simplified's home)
+  // list, where a record opens, the home)
   const home = homeVault(useVaults());
   const href = home ? officialPath(home.key, which) : `/${which}`;
   const face = officialFace(which);
@@ -146,7 +150,7 @@ function NewSheet({ place, canPin, onClose }: { place: NewPlace; canPin: boolean
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={place.name}>
         <h2><span aria-hidden="true"><Glyph g={place.glyph} /></span> {place.name}<span className="quiet"> · new</span></h2>
-        <p className="small quiet">{madeLine(place)}. It stays on the bar until you pin it or say not now; either way it is in Vault › Applets.</p>
+        <p className="small quiet">{madeLine(place)}. It stays on the bar until you pin it or say not now; either way it is in Applets.</p>
         <ul className="plain sheet-list">
           {canPin && <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => pinNew(place.vault, place.noteId))}>Pin to the bar</button></li>}
           <li><button type="button" className="sheet-choice" disabled={busy} onClick={act(() => notNow(place.vault, place.noteId))}>Not now</button></li>

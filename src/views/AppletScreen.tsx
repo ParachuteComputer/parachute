@@ -106,7 +106,11 @@ import { offersOwn } from "../shell/bundles";
 import { backOrLauncher } from "../ui/Bar";
 import NoVault from "../ui/NoVault";
 import { useKept } from "../shell/kept";
-import { BUNDLED, inParachuteSpace, officialFace, officialNow, officialOf, type OfficialName } from "../applet/parachuteSource";
+import { BUNDLED, inParachuteSpace, officialFace, officialNow, officialOf, officialPath, type OfficialName } from "../applet/parachuteSource";
+import { copiedDay, copiedFromOf, MINE_NAMES, shippedCopy, type CopyNote } from "../applet/mine";
+import MineSheet from "./MineSheet";
+import { hideConnectLine, useConnectLine } from "../shell/newApplets";
+import { plain } from "../applet/contract";
 import { failureNow, settled, type Failure } from "../vault/failure";
 import { OtherHomes } from "./HomeChoice";
 import { siteOf } from "../vault/site";
@@ -223,6 +227,9 @@ export default function AppletScreen() {
   // the hub couldn't be asked for what an Allow needs
   const [hubError, setHubError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const connectAsk = useConnectLine(rec ?? null);
+  // Make it mine, or Go back from a copy (views/MineSheet.tsx): from the ⋯ menu, or the list's link (`?mine=1`, `?mine=back`)
+  const [mineAsk, setMineAsk] = useState<"make" | "back" | null>(() => (params.get("mine") === "1" ? "make" : params.get("mine") === "back" ? "back" : null));
   const [, setBump] = useState(0);
   const bump = () => setBump((n) => n + 1);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
@@ -286,6 +293,11 @@ export default function AppletScreen() {
         // the note is the one asked for: a hub that answers with another id (one in Parachute's own space, say) would
         // give it another applet's saved state, counts and Revoke
         if (!o && (n.id !== appletId || inParachuteSpace(n.id))) { if (on) setLoaded({ state: "refused", error: "the hub answered with another note than the one asked for" }); return; }
+        // Make it mine (applet/mine.ts): a copy of Parachute's own in the person's home vault that is still, byte for
+        // byte, what this app ships runs as Parachute's own does, with no card; changed in any way, its card asks
+        const copyOf = !o && isMine(rec) && rec.key === homeVault()?.key ? copiedFromOf(plain(n.metadata) ? (n.metadata as Record<string, unknown>).copied_from : undefined) : null;
+        const asShipped = copyOf && shippedCopy(n as CopyNote, [BUNDLED[copyOf.applet], await officialNow(copyOf.applet)]) ? copyOf.applet : null;
+        if (!on) return;
         const kind = codeKindOf(n as { extension?: string });
         if (!kind) { if (on) setLoaded({ state: "refused", error: `its note is ${extensionOf(n as { extension?: string })}, and an applet's note is html, tsx or jsx` }); return; }
         if (notMine && (n.content ?? "").length > MAX_CODE_CHARS) { if (on) setLoaded({ state: "refused", error: "its code is bigger than an applet from someone else's vault may be" }); return; }
@@ -300,7 +312,7 @@ export default function AppletScreen() {
         // someone else's code is only hashed here; it is transpiled once it is allowed (below)
         // a page that shows things from someone else's vaults says so on its card, and in its key (docs/design/EMBED.md)
         // Parachute's own run with no card, so nothing of a vault's may come into them: no imports, no embeds
-        if (o && (a.entry.embeds.length || importsOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
+        if ((o || asShipped) && (a.entry.embeds.length || importsOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
         const from = a.entry.embeds.length ? await embedsFrom(rec, a.entry.embeds) : [];
         // what it imports (component:<id>), from the person's own vaults or ones they trust: its hash covers each
         const imp = kind === "html" ? { ok: true as const, imports: [] } : await readImports(rec, source);
@@ -309,7 +321,7 @@ export default function AppletScreen() {
         // code from someone else's vault, its own or imported, is transpiled only once it is allowed
         const late = notMine || imports.some((i) => i.whose !== "mine");
         const [scope, code, pointer] = await Promise.all([grantKey({ ...grantOf(a.entry.manifest, rec.key, a.entry.opens, a.entry.app, a.entry.services, a.entry.signals, a.entry.settings, a.entry.techne, !!a.entry.pickOne), embedsFrom: from }, a.entry.path),
-          late || imports.length ? codeHash(kind, source).then((hash) => ({ hash, compiled: null })) : prepare(source, kind), o ? null : pointerFor(rec, n.id).catch(() => null)]);
+          late || imports.length ? codeHash(kind, source).then((hash) => ({ hash, compiled: null })) : prepare(source, kind), o || asShipped ? null : pointerFor(rec, n.id).catch(() => null)]);
         const hash = imports.length && kind !== "html" ? await compositeHash(kind, source, imports) : code.hash;
         if (!on) return;
         // a recheck that finds what it allowed as it was keeps the screen as it is, unless its note itself changed (a page
@@ -332,7 +344,7 @@ export default function AppletScreen() {
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
         if (!quiet) { setSigned(null); setWaitedFor(null); }
-        setLoaded({ state: "ok", entry: a.entry, official: !!o, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, ...(here !== undefined ? { here } : {}) });
+        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, ...(here !== undefined ? { here } : {}) });
         setKeys({ scope, html: hash });
         setBrought(pointer);
       } catch (e) {
@@ -854,10 +866,21 @@ export default function AppletScreen() {
   if (loaded.state === "newer") return shell(<div className="card" role="status"><p><strong>{updateLine(loaded.entry.manifest.name)}</strong></p><p className="quiet">It was made for a newer Parachute than this one, so nothing of it ran here{loaded.entry.newerWhy ? ` (${loaded.entry.newerWhy})` : ""}.</p>{plainNote}</div>);
   if (!entry || !keys || !subject) return null;
 
+  // Connect left the bar: at the top of Vault (Parachute's, or the person's copy), one line until an AI has written here
+  const connectLine = connectAsk && (officialOf(entry.noteId) === "vault" || entry.copiedFrom?.applet === "vault") && rec.key === homeVault()?.key;
+  // which of Parachute's own this screen is, or the copy of: what Make it mine and Go back act on
+  const mineOf = officialOf(entry.noteId);
+  const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
+  const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
+  const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={() => setMineAsk(null)}
+      onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true }); }} />
+    : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={() => setMineAsk(null)}
+      onDone={() => { setMineAsk(null); navigate(officialPath(rec.key, copyFrom.applet), { replace: true }); }} /> : null;
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
     if (declined) return shell(<div className="card"><p>{name} isn't allowed to run.</p><button type="button" className="primary" onClick={tap(() => setDeclined(false))}>Ask again</button> {plainNote}</div>);
     return shell(<>
+      {mineSheet}
       {note && <p className="quiet">{name} asks before it opens {titleOf(note)}.</p>}
       {hubError && <p className="error" role="alert">{hubError}</p>}
       {needsPasscode && !approvedElsewhere && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
@@ -963,11 +986,14 @@ export default function AppletScreen() {
     return null;
   };
   return shell(<>
-    {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
+    {mineSheet}
+    {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={copyFrom ? (official ? `Yours, copied from Parachute's${copyFrom.at ? ` ${copiedDay(copyFrom.at)}` : ""}` : "Yours, changed since it was copied from Parachute's") : official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
+      onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {carriedLine()}
+    {connectLine && !pickLines() && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
@@ -983,8 +1009,9 @@ export default function AppletScreen() {
 
 /** A running applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault,
  *  Stop, Revoke and Settings. A sheet over the frame, as the bar's own long-press menu is. */
-function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onClose }: { glyph: string; name: string; runs: string; note: { title?: string; href: string } | null;
-  onStop: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null; onVaults: ((e: React.MouseEvent) => void) | null; onClose: () => void }) {
+function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onMine, mineLabel, onClose }: { glyph: string; name: string; runs: string; note: { title?: string; href: string } | null;
+  onStop: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null; onVaults: ((e: React.MouseEvent) => void) | null;
+  /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine: ((e: React.MouseEvent) => void) | null; mineLabel: string; onClose: () => void }) {
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -994,6 +1021,7 @@ function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onClo
         <ul className="plain sheet-list">
           {note && <li><Link className="sheet-choice" to={note.href} onClick={onClose}>Open the note in the vault view</Link></li>}
           {onVaults && <li><button type="button" className="sheet-choice" onClick={onVaults}>Vaults it reaches</button></li>}
+          {onMine && <li><button type="button" className="sheet-choice" onClick={onMine}>{mineLabel}</button></li>}
           <li><button type="button" className="sheet-choice" onClick={onStop}>Stop</button></li>
           {onRevoke && <li><button type="button" className="sheet-choice" onClick={onRevoke}>Revoke</button></li>}
           <li><Link className="sheet-choice" to="/settings" onClick={onClose}>Settings</Link></li>

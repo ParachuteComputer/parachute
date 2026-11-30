@@ -124,3 +124,28 @@ export function useNewPlaces(): NewPlace[] {
     return shown.places;
   });
 }
+
+// ── Connect, at the top of Vault (T-476, 11-30): Connect left the bar; one line at the top of Vault says to connect an
+// AI until one has written in the home vault (its writers, read above, name one that is no person's and not Parachute),
+// or the person hides the line on this device. A hub without the list of writers can't say: the line shows until hidden.
+
+const AI_LINE_KEY = "parachute.vault.connect-line.v1";
+const lineHiddenFor = (vault: string) => { try { return (JSON.parse(localStorage.getItem(AI_LINE_KEY) ?? "[]") as unknown[]).includes(vault); } catch { return false; } };
+/** Hide the Connect line in this vault's Vault, on this device. */
+export function hideConnectLine(vault: string) {
+  try { const was = JSON.parse(localStorage.getItem(AI_LINE_KEY) ?? "[]") as unknown; localStorage.setItem(AI_LINE_KEY, JSON.stringify([...(Array.isArray(was) ? was : []), vault].slice(-20))); } catch { /* this session */ }
+  bump();
+}
+/** Has an AI written in this vault, as its writers say: true, false, or undefined while they are read (or can't be). */
+export function aiWrote(writers: Writers | undefined): boolean | undefined {
+  if (writers === undefined) return undefined;
+  if (writers === null) return false;
+  return [...writers.values()].some((w) => (w.kind === "app" || w.kind === "agent") && !/^parachute\b/i.test(w.name ?? ""));
+}
+/** Whether the Connect line shows at the top of Vault in this vault: never while its writers are being read. */
+export function useConnectLine(rec: VaultRecord | null): boolean {
+  return useSyncExternalStore(subscribeNewPlaces, () => {
+    if (!rec || !isMine(rec) || lineHiddenFor(rec.key)) return false;
+    return aiWrote(readWriters(rec)) === false;
+  });
+}

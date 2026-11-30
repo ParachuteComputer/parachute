@@ -31,7 +31,7 @@ import { keptId, KeptApplets } from "./kept";
 import { atFirstEntry } from "../ui/history";
 import { startNow, startPlace } from "./start";
 import { offersOwn } from "./bundles";
-import { openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
+import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { relistVaults } from "../vault/newVaults";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
@@ -198,6 +198,13 @@ const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
 const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
 
+/** The person's own home applet in the home vault, when it has taken the home screen's place on the bar (Make it mine). */
+function ownHome(homeKey: string): string | null {
+  const b = barNow();
+  if (b.entries.some((e) => !("href" in e) && "screen" in e && e.screen === "home")) return null;
+  return b.start && b.start.vault === homeKey ? b.start.href : null;
+}
+
 /** The shell's own screens; on any other address the frame shows. */
 function ShellRoutes() {
   const location = useLocation();
@@ -216,14 +223,15 @@ function ShellRoutes() {
   const absent = wanted !== null && !vaults.some((v) => v.key === wanted);
   useEffect(() => { if (absent) keepWanted(location); }, [absent, location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!decided) return null;
-  // Parachute Simplified's home is Parachute's own Vault, which opens on the vault's notes
-  // (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`, the
-  // way back if Vault won't run). An address that asks something of the host (`?add=`: HostedLinks) is left to it,
+  // The starting layout's home (any bundle whose look is "notes") is Parachute's own Vault, which opens on the vault's
+  // notes (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`,
+  // the way back if Vault won't run). Where Make it mine put the person's copy of Vault in the home's place (its bar no
+  // longer names the home screen, and the copy is the home applet), `/` is their copy (shell/makeMine.ts). An address that asks something of the host (`?add=`: HostedLinks) is left to it,
   // and held here until the host has said what it is (on a slow link that answer comes after the start is decided:
   // going to Vault first would drop the ask).
   const homeKey = homeVault(vaults)?.key;
   if (location.pathname === "/" && !location.search.includes("with=vault") && !(asksHost(location) && (hosted === undefined || hosted?.cloud)) && !shell && homeKey && openBundleNow().look === "notes" && offersOwn(openBundleNow(), SIMPLE_HOME))
-    return <Navigate to={officialPath(homeKey, SIMPLE_HOME)} replace />;
+    return <Navigate to={ownHome(homeKey) ?? officialPath(homeKey, SIMPLE_HOME)} replace />;
   const bar = withBar(location.pathname, shell) && vaults.length > 0;
   const own = keptId(location) !== null;
   return (

@@ -1,14 +1,16 @@
-// Which bundle opens (docs/NAVIGATION.md "Bundles"): Parachute Simplified, Everything, or one of the person's bundle records, and the
-// home vault that holds them. The choice is this device's, and the settings note's `bundle` follows it, so a new device
+// Your bar (docs/NAVIGATION.md "Bundles"; T-476, 11-30): what is on the bar, what opens first and, only when the person
+// has two or more bundles, which one opens. Most people have none of their own, then one (their first pin writes it), so
+// most never see a chooser. "See what a new person sees" shows Parachute's own starting layout on this device with
+// their data, and writes nothing. The home vault holds the records. The choice is this device's, and the settings note's `bundle` follows it, so a new device
 // of theirs opens the same one; their agent can change that note too (`bundle` and `app` alike until 2026-12-20).
 // Under it, what the open bundle opens on (its `start`): the list, or one of the applets on its bar. A tap here is the
 // person's choice on this device, as the bar's long-press "Open on start" is (shell/start.ts).
 import BarSettings from "./BarSettings";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState, type ChangeEvent } from "react";
-import { bundlesIn, chooseBundle, chooseBundleIn, effective, find, readSettings, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
+import { bundlesIn, chooseBundle, chooseBundleIn, effective, find, newPersonView, readSettings, setNewPersonView, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
 import { chooseStart, forgetStart } from "../shell/start";
-import { barNames, DEFAULT_BUNDLES, homeFace, isAppPlace, type Bundle } from "../shell/bundles";
+import { barNames, DEFAULT_BUNDLES, homeFace, isAppPlace, offeredBundles, type Bundle } from "../shell/bundles";
 import { homeVault, setHome } from "../shell/frameSource";
 import { useVaults } from "../vault/hooks";
 import type { VaultRecord } from "../vault/store";
@@ -61,23 +63,30 @@ export default function BundleChoice() {
       if (to) chooseStart(to.vault, to.noteId); else forgetStart();
     }, (e: unknown) => { setError(e instanceof Error ? e.message : "That couldn't be saved."); }).finally(() => { setBusy(false); setChoosing(null); });
   };
-  // the ones the app ships first, in their order, then the person's own, by name
-  const order = [...bundles].sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name));
+  // the ones the app ships first, in their order, then the person's own, by name; the old ids only for whoever is on one
+  const order = offeredBundles(bundles, bundle).sort((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name));
+  const others_ = others.filter((o) => o.v.key !== home.key);
+  // a chooser only with two or more to choose between
+  const choose = order.length + others_.length >= 2;
+  const fresh = newPersonView();
   return (
     <section className="card" aria-labelledby="s-bundle">
-      <h3 id="s-bundle">Your bundle</h3>
-      <fieldset className="plain" disabled={busy}>
-        <legend className="sr-only">Which bundle opens</legend>
+      <h3 id="s-bundle">Your bar</h3>
+      {fresh
+        ? <p className="small" role="status">This device shows what a new person sees: Parachute's own, with your notes and applets. Nothing is changed from here. <button type="button" className="link-button" onClick={() => setNewPersonView(false)}>Back to yours</button></p>
+        : <p className="small quiet"><button type="button" className="link-button" onClick={() => setNewPersonView(true)}>See what a new person sees</button> on this device. It writes nothing.</p>}
+      {choose && !fresh && <fieldset className="plain" disabled={busy}>
+        <legend className="settings-sub">Which bundle opens</legend>
         {order.map((a) => (
           <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
         ))}
-        {others.filter((o) => o.v.key !== home.key).map(({ v, b }) => (
+        {others_.map(({ v, b }) => (
           <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
-      </fieldset>
-      <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others.some((o) => o.v.key !== home.key) ? " Choosing a bundle kept in another vault makes that vault your home." : ""}</p>
+      </fieldset>}
+      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bundle kept in another vault makes that vault your home." : ""}</p>}
       {/* someone else's bundle: its first screen is theirs, as its bar is */}
-      {!bundle.live && <fieldset className="plain" disabled={busy}>
+      {!bundle.live && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>
         <label className="line"><span><input type="radio" name="opens-on" checked={now === ""} onChange={(e) => opensOn(e, null)} /> <span aria-hidden="true"><Glyph g={homeFace(bundle).glyph} /></span> <b>{homeFace(bundle).name}</b></span></label>
         {firsts.map((p) => (
@@ -85,7 +94,7 @@ export default function BundleChoice() {
         ))}
       </fieldset>}
       {/* what is on the open bundle's bar: move, unpin, pin another (BarSettings.tsx) */}
-      <BarSettings />
+      {!fresh && <BarSettings />}
       {/* where each is, only when they are on more than one Parachute */}
       {mine.length > 1 && (
         <fieldset className="plain">

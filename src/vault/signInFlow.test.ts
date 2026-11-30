@@ -56,8 +56,8 @@ describe("a new person's first vault, made in the app", () => {
     expect(seen.revoked).toBe(1);
     expect(go.origin + go.pathname).toBe(`${HUB}/oauth/authorize`);
     expect(go.searchParams.get("scope")).toBe("vault:practice:read vault:practice:write");
-    const next = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean; marks?: { solo: boolean } };
-    expect([next.step, next.vault, next.home, next.marks?.solo]).toEqual(["open", "practice", true, true]);
+    const next = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    expect([next.step, next.vault, next.home]).toEqual(["open", "practice", true]);
     // leaving afterwards ends nothing twice
     await f.end();
     expect(seen.revoked).toBe(1);

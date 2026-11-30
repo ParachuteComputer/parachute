@@ -54,7 +54,7 @@ function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: st
 }
 
 /**
- * Notes: Parachute Simplified's home (docs/SIMPLE.md). Every vault's newest notes in one list, a search across them, the
+ * Notes: the home of a bundle whose look is "notes" where it leaves Vault out (docs/NAVIGATION.md). Every vault's newest notes in one list, a search across them, the
  * vaults as tabs, and a new note. A tap opens the note (where Edit is); the bar below has Journal, Capture and Connect.
  */
 export default function NotesHome() {
@@ -88,8 +88,8 @@ export default function NotesHome() {
         <h1>Notes</h1>
         {into && <Link className="primary notes-new" to={`/v/${encodeURIComponent(into.key)}/new`}>New note</Link>}
       </header>
-      {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so this is Parachute Simplified. <Link to="/settings">Settings</Link></p>}
-      {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bundle")} For now this is Parachute Simplified. <Link to="/settings">Settings</Link></p>}
+      {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so this is Parachute's own. <Link to="/settings">Settings</Link></p>}
+      {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bundle")} For now this is Parachute's own. <Link to="/settings">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />
       {all.length > 1 && <Tabs label="Vaults" current={chosen?.key ?? ""} onChange={tab} tabs={[{ key: "", label: "All" }, ...all.map((v) => ({ key: v.key, label: v.vault }))]} />}
       {parachutes.map((p) => <VaultsToOpen key={p.hub} p={p} />)}

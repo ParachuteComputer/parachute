@@ -1,0 +1,70 @@
+// Make it mine, and Go back (applet/mine.ts; docs/design/PARACHUTE-SOURCE.md "Make it mine"). Each is one tap on the
+// shell's own sheet (views/MineSheet.tsx), never a frame's or an applet's: the copy is written into the person's home
+// vault by the app, and nothing is signed or allowed (the copy runs with no card while it is Parachute's own code).
+//   Make it mine   writes the copy (`Applets/Vault`, or the next path free) with `copied_from`, then puts it where
+//                  Parachute's was on the open bundle's bar, and makes it the home applet when Parachute's was the home.
+//   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
+import { BUNDLED, officialId, officialNow, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
+import { copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
+import { refreshApplets } from "../applet/useApplets";
+import { stripExt } from "../applet/contract";
+import { clientFor } from "../vault/client";
+import { isMine } from "../vault/whose";
+import { homeFace, isAppPlace, type BarEntry } from "./bundles";
+import { find, newPersonView, openBundleNow, placeFor, swapOnBar, type Place } from "./homeSettings";
+import { homeVault } from "./frameSource";
+import { chooseStart, forgetStart } from "./start";
+
+/** Does this bar entry stand for Parachute's own `name`: its place on the bar (`shipped`), the home screen when the
+ *  home is it (Vault), Connect's own, or a pin of it. */
+export function standsFor(e: BarEntry, name: OfficialName, homeIsVault: boolean): boolean {
+  if (!isAppPlace(e)) return e.applet === officialId(name);
+  if ("shipped" in e) return e.shipped === name;
+  if (e.screen === "home") return homeIsVault && name === SIMPLE_HOME;
+  return e.screen === "connect" && name === "connect";
+}
+
+/** The copy's note, made: where it is. Then the bar: the copy where Parachute's was. A bar someone else offers (theirs
+ *  to change) keeps what it has; the copy is still in Applets. */
+export async function makeMine(name: OfficialName): Promise<{ vault: string; noteId: string; onBar: boolean }> {
+  if (!MINE_NAMES.includes(name)) throw new Error("That one can't be made your own.");
+  if (newPersonView()) throw new Error("This is what a new person sees, and nothing is changed from here: turn it off in Settings first.");
+  const home = homeVault();
+  if (!home || !isMine(home)) throw new Error("Make it mine copies into your home vault, and this device has none of yours yet.");
+  const c = clientFor(home);
+  const o = await officialNow(name);
+  // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
+  const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
+  const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
+  const made = await c.createNote(note as Parameters<typeof c.createNote>[0]);
+  await refreshApplets(home).catch(() => false);
+  const copy = placeFor(home, stripExt(note.path));
+  const bundle = openBundleNow();
+  const homeIsVault = homeFace(bundle).vault;
+  let onBar = false, wasHome = false;
+  if (!bundle.live) {
+    onBar = await swapOnBar((e) => { const hit = standsFor(e, name, homeIsVault); if (hit && isAppPlace(e) && "screen" in e) wasHome = true; return hit; }, copy,
+      (was) => (wasHome || (was && was.applet === officialId(name)) ? copy : undefined));
+  }
+  if (wasHome) chooseStart(home.key, made.id);
+  return { vault: home.key, noteId: made.id, onBar };
+}
+
+/** Go back: Parachute's own where the copy is on the bar (the home again, when the copy was the home). The copy stays. */
+export async function goBack(name: OfficialName, copy: { vault: string; noteId: string }): Promise<void> {
+  if (newPersonView()) throw new Error("This is what a new person sees, and nothing is changed from here: turn it off in Settings first.");
+  const home = homeVault();
+  if (!home) throw new Error("There's no home vault yet.");
+  const bundle = openBundleNow();
+  if (bundle.live) throw new Error(`${bundle.name} is offered by someone else: its bar is theirs.`);
+  const homeIsVault = homeFace(bundle).vault && name === SIMPLE_HOME;
+  const names = (p: Place | null) => { const f = p ? find(p) : null; return !!f && f.vault === copy.vault && f.noteId === copy.noteId; };
+  let wasHome = false;
+  const original: BarEntry = homeIsVault ? { screen: "home" } : placeFor(home, officialId(name));
+  await swapOnBar((e) => !isAppPlace(e) && names(e), original, (was) => {
+    if (!names(was)) return undefined;
+    wasHome = true;
+    return homeIsVault ? null : placeFor(home, officialId(name));
+  });
+  if (wasHome) forgetStart();
+}

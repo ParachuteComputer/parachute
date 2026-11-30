@@ -37,6 +37,11 @@ export type FrameApplet = {
   noteId: string; path: string; vault: string; opens: Opens[];
   manifest: { id: string; name: string; glyph: string; note?: string; screens: { id: string; name: string }[] };
   status: "ok" | "updated" | "none" | "off";
+  /** when its note was made, where the hub says (the list's newest first) */
+  made?: string;
+  /** a copy of one of Parachute's own made by Make it mine (applet/mine.ts): whose it was (`of`, its name), the day it
+   *  was copied, and whether Parachute's is newer now */
+  copy?: { of: string; at: string | null; newer: boolean };
 };
 /** `why` when it failed: its Parachute wasn't reached, or refused this device's sign-in (vault/failure.ts). */
 export type FrameApplets = { ok: true; entries: FrameApplet[]; skipped: number } | { ok: false; error: string; why?: "offline" | "refused" };

@@ -94,9 +94,10 @@ describe("an unsigned bundle record", () => {
   it("can't lower them by breaking the record, deleting it, or naming another app that says less", () => {
     const strict = bundleOf({ ...HOSTILE, security: { code: "passcode" } }, "Parachute/Bundles/uni", "n")!;
     const device = raise(DEFAULTS, strict.security);
-    // the record broken or gone: the device opens the next app it can (Everything, or what the settings note names)
+    // the record broken or gone: the device opens the next app it can (what the settings note names, or Parachute's own
+    // starting layout)
     const fallback = openBundle(bundlesFrom([]), "uni", null);
-    expect(fallback.id).toBe("everything");
+    expect(fallback.id).toBe("start");
     expect(raise(device, fallback.security).code).toBe("passcode");
     // a new record of the agent's, saying less, named in the settings note
     const other = bundleOf({ contract: 1, id: "uni2", name: "Uni 2", sources: [{ vault: "home", applet: "*" }], security: { code: "unlock", approvals: "none" } }, "Parachute/Bundles/uni2", "m")!;
@@ -119,7 +120,7 @@ describe("an unsigned bundle record", () => {
   it("a record that doesn't parse is no app: the device opens the next one it can, never nothing", () => {
     const broken = [bundleOf({ contract: 9, id: "uni", name: "Uni" }, "Parachute/Bundles/uni", "n"), bundleOf({ contract: 1, id: "Uni!", name: "Uni" }, "Parachute/Bundles/Uni!", "n"), bundleOf("not an object", "Parachute/Bundles/uni", "n")];
     expect(broken).toEqual([null, null, null]);
-    expect(openBundle(bundlesFrom([]), "uni", "uni").id).toBe("everything");
+    expect(openBundle(bundlesFrom([]), "uni", "uni").id).toBe("start");
     expect(openBundle(bundlesFrom([]), "uni", "simple").id).toBe("simple");
   });
 });

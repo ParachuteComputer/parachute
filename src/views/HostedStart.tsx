@@ -21,7 +21,6 @@ export function AddedVault({ hosted }: { hosted: Hosted }) {
   const add = params.get("add");
   const redirect = params.get("redirect");
   const then = redirect === "/new" ? "new" as const : redirect === "/import" ? "tables" as const : null;
-  const more = params.get("more") === "1";
   const once = useRef<string | null>(null);
   useEffect(() => {
     if (!add || once.current === add) return;
@@ -30,12 +29,12 @@ export function AddedVault({ hosted }: { hosted: Hosted }) {
     const plain = () => nav("/", { replace: true });
     if (add.length > 500 || cameBack()) { plain(); return; }
     let on = true;
-    startAdded(hosted.hub, add, then, more).then((next) => {
+    startAdded(hosted.hub, add, then).then((next) => {
       if (!on) return;
       if (!next) plain(); else if ("open" in next) nav(next.open, { replace: true }); else window.location.assign(next.go);
     }, plain);
     return () => { on = false; };
-  }, [add, then, more, hosted.hub, nav]);
+  }, [add, then, hosted.hub, nav]);
   return null;
 }
 

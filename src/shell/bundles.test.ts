@@ -1,7 +1,7 @@
 // The bundle record (docs/design/APP-RECORD.md): what an app offers is what its sources name, less what it hides; a record
 // that would widen what is offered is read narrowly; the device's choice wins over the settings note's.
 import { describe, expect, it } from "vitest";
-import { barNames, homeFace, bundleOf, bundlesFrom, DEFAULT_BUNDLES, defaultBundles, offered, offersIn, openBundle, recordOf } from "./bundles";
+import { barNames, homeFace, bundleOf, bundlesFrom, DEFAULT_BUNDLES, defaultBundles, offered, offeredBundles, offersIn, offersOwn, openBundle, recordOf } from "./bundles";
 const def = (id: string) => defaultBundles().find((b) => b.id === id)!;
 
 const HOME = "https://uni.example";
@@ -46,7 +46,7 @@ describe("the bundle record", () => {
   });
   it("a person's record of a default's id says only what it changes: the rest is the default's", () => {
     const mine = bundleOf({ contract: 1, id: "simple", bar: [{ screen: "home" }, { vault: "home", applet: "Applets/Journal" }] }, "Parachute/Bundles/simple", "01S")!;
-    expect(mine).toMatchObject({ name: "Parachute Simplified", look: "notes", sources: [{ hub: "*", vault: "*", applet: "*" }], bar: [{ screen: "home" }, { vault: "home", applet: "Applets/Journal" }] });
+    expect(mine).toMatchObject({ name: "Vault, Journal and Capture", look: "notes", sources: [{ hub: "*", vault: "*", applet: "*" }], bar: [{ screen: "home" }, { vault: "home", applet: "Applets/Journal" }] });
     // a record of any other id names itself
     expect(bundleOf({ contract: 1, id: "lab" }, "Parachute/Bundles/lab", "n")).toBeNull();
     // an app place it doesn't know (a newer app's) is left out, not the bar
@@ -54,11 +54,11 @@ describe("the bundle record", () => {
   });
   it("the defaults are always there; a record changes them; the device's choice wins, then the settings note's, then the fallback", () => {
     const apps = bundlesFrom([uni, bundleOf({ contract: 1, id: "simple", name: "Parachute Simplified", look: "notes", sources: [{ vault: "home", applet: "Applets/Capture" }] }, "Parachute/Bundles/simple", "01S")!]);
-    expect(apps.map((x) => x.id).sort()).toEqual(["everything", "simple", "uni"]);
+    expect(apps.map((x) => x.id).sort()).toEqual(["everything", "simple", "start", "uni"]);
     expect(apps.find((x) => x.id === "simple")!.noteId).toBe("01S");
     expect(openBundle(apps, "uni", "simple").id).toBe("uni");
     expect(openBundle(apps, null, "simple").id).toBe("simple");
-    expect(openBundle(apps, "gone", null).id).toBe("everything");
+    expect(openBundle(apps, "gone", null).id).toBe("start");
     expect(offered(def("everything"), v("anything", "https://any.example"), a("1", "A"), HOME)).toBe(true);
   });
   it("what the app writes for a bundle reads back as it", () => {
@@ -74,7 +74,8 @@ describe("the bar and home an app gives", async () => {
   const { effective, barOwnIds } = await import("./homeSettings");
   const S = { bar: [{ vault: "home", applet: "Applets/Mail" }], start: { vault: "home", applet: "Applets/Rooms" }, hubs: [], services: [], bundle: null as string | null };
   it("no record: the default's start of a bar, then the settings note's pins and home (read until 2026-12-20)", () => {
-    expect(effective(S, bundlesFrom([]))).toMatchObject({ bar: S.bar, start: S.start });
+    // nothing chosen: Parachute's own starting layout, Vault (its home), then the pins
+    expect(effective(S, bundlesFrom([]))).toMatchObject({ bar: [{ screen: "home" }, ...S.bar], start: S.start });
     expect(effective({ ...S, bundle: "simple" }, bundlesFrom([]))).toMatchObject({ bar: [{ screen: "home" }, { shipped: "journal" }, { shipped: "capture" }, { screen: "connect" }, ...S.bar], start: S.start });
     // Simplified's home is Vault now (T-476): a bar written when it was Notes names Vault beside the home, and shows it once
     const older = bundleOf({ contract: 1, id: "simple", bar: [{ screen: "home" }, { shipped: "journal" }, { shipped: "vault" }, { screen: "connect" }] }, "Parachute/Bundles/simple", "01S")!;
@@ -129,5 +130,41 @@ describe("what a bundle puts on the bar", () => {
     expect(barNames(def("simple"), pins)).toEqual(["Vault", "Journal", "Capture", "Connect", "Post", "Rooms"]);
     // a bar of its own: the pins aren't on it
     expect(barNames(uni, pins)).toEqual(["Journal", "Applets"]);
+  });
+});
+
+describe("Parachute's own starting layout (T-476, Aaron 11-30)", () => {
+  const JAN_31 = Date.parse("2027-01-31T23:59:00Z"), FEB_1 = Date.parse("2027-02-01T00:00:01Z");
+  it("nothing chosen: Vault alone on the bar, every applet of every vault listed, Parachute's own offered to pin", () => {
+    const b = openBundle(bundlesFrom([]), null, null);
+    expect(b.id).toBe("start");
+    expect(b.base).toEqual([{ screen: "home" }]);
+    expect(homeFace(b)).toMatchObject({ name: "Vault", vault: true });
+    expect(barNames(b)).toEqual(["Vault"]);
+    expect(offered(b, v("anything", "https://any.example"), a("1", "A"), HOME)).toBe(true);
+    for (const n of ["journal", "capture", "vault"] as const) expect(offersOwn(b, n)).toBe(true);
+  });
+  it("a person's first pin writes their record of it: their bar, the rest Parachute's", () => {
+    const mine = bundleOf({ contract: 1, id: "start", bar: [{ screen: "home" }, { vault: "home", applet: "parachute:journal" }] }, "Parachute/Bundles/start", "01T")!;
+    expect(openBundle(bundlesFrom([mine]), null, null)).toMatchObject({ id: "start", noteId: "01T", look: "notes", bar: [{ screen: "home" }, { vault: "home", applet: "parachute:journal" }] });
+  });
+  it("the old ids are read for the people on them until 2027-01-31, then the starting layout opens", () => {
+    expect(openBundle(bundlesFrom([]), null, "simple", JAN_31).id).toBe("simple");
+    expect(openBundle(bundlesFrom([]), "everything", null, JAN_31).id).toBe("everything");
+    expect(openBundle(bundlesFrom([]), null, "simple", FEB_1).id).toBe("start");
+    expect(openBundle(bundlesFrom([]), "everything", "simple", FEB_1).id).toBe("start");
+    // a record of the person's own under an old id is theirs, and stays
+    const theirs = bundleOf({ contract: 1, id: "simple", bar: [{ screen: "home" }] }, "Parachute/Bundles/simple", "01S")!;
+    expect(openBundle(bundlesFrom([theirs]), null, "simple", FEB_1)).toMatchObject({ id: "simple", noteId: "01S" });
+  });
+  it("the chooser offers the old ids to nobody new: only the person on one, or with a record of one, sees it", () => {
+    const all = bundlesFrom([]);
+    expect(offeredBundles(all, openBundle(all, null, null)).map((b) => b.id)).toEqual(["start"]);
+    expect(offeredBundles(all, openBundle(all, null, "simple")).map((b) => b.id)).toEqual(["start", "simple"]);
+    expect(offeredBundles(bundlesFrom([uni]), openBundle(all, null, null)).map((b) => b.id).sort()).toEqual(["start", "uni"]);
+  });
+  it("no name of the old ones is shown: Parachute Simplified is retired on screen", () => {
+    expect(DEFAULT_BUNDLES.map((r) => r.name)).not.toContain("Parachute Simplified");
+    expect(DEFAULT_BUNDLES.map((r) => r.name)).not.toContain("Everything");
   });
 });
