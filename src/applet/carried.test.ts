@@ -87,6 +87,11 @@ describe("what reaches only the vault it lives in (an allowlist)", () => {
     ["an import, even its own", ownVaultOnly(grant(), { ...plain, imports: [{ own: true } as never] }), false],
     ["a count sent through a gateway", ownVaultOnly(grant({ signals: [{ id: "s", name: "s", from: { kind: "vault", path: "Due/" }, via: "https://push.example" }] }), plain), false],
     ["a count of a relay", ownVaultOnly(grant({ signals: [{ id: "s", name: "s", from: { kind: "relay", service: "r" } }] }), plain), false],
+    ["the microphone (reach)", ownVaultOnly(grant({ reach: ["voice"] as Grant["reach"] }), plain), false],
+    ["a section of Settings", ownVaultOnly(grant({ settings: { id: "s" } as unknown as Grant["settings"] }), plain), false],
+    ["a pick across vaults", ownVaultOnly(grant({ pickOne: true }), plain), false],
+    ["a field the rule doesn't know (added later)", ownVaultOnly({ ...grant(), later: ["x"] } as unknown as Grant, plain), false],
+    ["empty fields ask nothing", ownVaultOnly(grant({ services: [], embedsFrom: [], signals: [], reach: [], pickOne: false }), plain), true],
     ["a count of its own notes", ownVaultOnly(grant({ signals: [{ id: "s", name: "s", from: { kind: "vault", path: "Due/" } }] }), plain), true],
     ["someone else's vault", ownVaultOnly(grant(), { ...plain, mine: false }), false],
     ["brought in from someone else's vault", ownVaultOnly(grant(), { ...plain, brought: true }), false],
@@ -97,15 +102,20 @@ describe("what reaches only the vault it lives in (an allowlist)", () => {
 const v = (before: string | null, via: string | null, by: string | null = ME, at = "2026-11-29T11:59:00Z"): Version => ({ content_hash: before, via, actor: by, superseded_at: at });
 describe("(c) a change by the person's own AI that asks nothing new runs with a quiet line", () => {
   const base: QuietIn = { cloud: true, was: { code: "c1", src: "s1", from: "card", scopeSame: true, held: [] }, code: "c2", src: "s2", change: { kind: "code", nothingNew: true }, reach: true,
-    versions: [v("s1", CLAUDE)], writers: WRITERS, account: ME };
+    versions: [v("s1", CLAUDE)], writers: WRITERS, account: ME, live: { createdBy: ME, createdVia: CLAUDE, updatedBy: ME, updatedVia: CLAUDE } };
   const cases: [string, QuietIn, boolean][] = [
     ["Claude (connected by OAuth) changed it, nothing new", base, true],
-    ["two changes, both Claude's, one only of fields between", { ...base, versions: [v("s1b", CLAUDE), v("s1b", APP_VIA), v("s1", CLAUDE)] }, true],
+    ["two changes, both Claude's, one only of fields between", { ...base, versions: [v("s1b", CLAUDE), v("s1b", CLAUDE), v("s1", CLAUDE)] }, true],
     ["not on Cloud", { ...base, cloud: false }, false],
     ["never allowed here or carried", { ...base, was: null }, false],
     ["the version allowed came without a card (a copy the app made)", { ...base, was: { ...base.was!, from: null } }, false],
     ["an older grant, its source unknown", { ...base, was: { ...base.was!, src: null } }, false],
     ["the person stopped this version", { ...base, was: { ...base.was!, held: ["c2"] } }, false],
+    ["the person stopped an earlier change (every later one asks, until a card's Allow)", { ...base, was: { ...base.was!, held: ["c1b"] } }, false],
+    ["the note was deleted and made again under its id by a minted key", { ...base, live: { ...base.live, createdVia: MINTED } }, false],
+    ["its note was last written by an agent's key (a field write after Claude's)", { ...base, live: { ...base.live, updatedVia: AGENT } }, false],
+    ["its note was made for someone else", { ...base, live: { ...base.live, createdBy: OTHER } }, false],
+    ["the hub doesn't say who made its note", { ...base, live: { ...base.live, createdVia: null } }, false],
     ["it asks for something else", { ...base, change: { kind: "asks", nothingNew: false } }, false],
     ["its card says a new line", { ...base, change: { kind: "code", nothingNew: false } }, false],
     ["its year ran out too", { ...base, change: { kind: "expired", nothingNew: true } }, false],

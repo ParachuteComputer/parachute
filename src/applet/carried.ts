@@ -130,12 +130,18 @@ const QUIET_WORDS: readonly AppWord[] = ["pins", "open", "save", "attach", "stor
 /** Whether what an applet asks reaches only the vault it lives in (an allowlist): no server, no Techne, no pick across
  *  vaults, no embeds or imports, no count sent anywhere, only quiet app words, and the vault is the person's own and
  *  not brought in from someone else's. */
+/** The grant's fields a quiet change may carry, each with what it may hold. Any other field the grant has (the
+ *  microphone, a section of Settings, Techne, servers, a pick, embeds from elsewhere, anything added later) means the
+ *  card; an empty one (no element, false, undefined) asks nothing. */
+const QUIET_FIELDS: Record<string, (v: unknown) => boolean> = {
+  applet: () => true, vault: () => true, allow: () => true, opens: () => true,
+  app: (v) => Array.isArray(v) && v.every((w) => (QUIET_WORDS as readonly unknown[]).includes(w)),
+  signals: (v) => Array.isArray(v) && (v as Grant["signals"] & unknown[]).every((s) => s.from.kind === "vault" && !s.from.others && !s.via),
+};
+const asksNothing = (v: unknown) => v === undefined || v === null || v === false || (Array.isArray(v) && v.length === 0);
 export function ownVaultOnly(g: Grant, o: { imports: readonly Imported[]; embeds: number; mine: boolean; brought: boolean }): boolean {
-  if (!o.mine || o.brought || o.imports.length || o.embeds || (g.embedsFrom?.length ?? 0) > 0) return false;
-  if ((g.services?.length ?? 0) > 0 || g.techne || g.pickOne) return false;
-  if (!g.app.every((w) => QUIET_WORDS.includes(w))) return false;
-  if ((g.signals ?? []).some((s) => s.from.kind !== "vault" || s.from.others || s.via)) return false;
-  return true;
+  if (!o.mine || o.brought || o.imports.length || o.embeds) return false;
+  return Object.entries(g).every(([k, v]) => asksNothing(v) || (QUIET_FIELDS[k]?.(v) ?? false));
 }
 
 /** One kept version as /versions lists it (changedBy.ts `Version`). */
@@ -165,6 +171,9 @@ export type QuietIn = {
   cloud: boolean; was: Was | null; code: string; src: string;
   change: { kind: string; nothingNew: boolean };
   reach: boolean; versions: readonly Version[] | null; writers: readonly Writer[] | null; account: string | null;
+  /** the applet's note as the hub says it is now: who made it and who wrote it last, each held to the same test as
+   *  every code write (a note deleted and made again under its id by someone else is theirs) */
+  live: { createdBy: string | null; createdVia: string | null; updatedBy: string | null; updatedVia: string | null };
 };
 export type Quiet = { quiet: true; name: string | null; at: string } | { quiet: false; why: string };
 export function quietChange(i: QuietIn): Quiet {
@@ -174,14 +183,16 @@ export function quietChange(i: QuietIn): Quiet {
   if (w.from !== "card") return { quiet: false, why: "the version allowed wasn't allowed on a card" };
   if (!w.src) return { quiet: false, why: "what was allowed isn't known by its source" };
   if (w.code === i.code) return { quiet: false, why: "the same code" };
-  if (w.held.includes(i.code)) return { quiet: false, why: "you stopped this version" };
+  // after a Stop, every later change asks with the card until the person allows one on a card again
+  if (w.held.length) return { quiet: false, why: "you stopped a change since you last allowed it" };
   if (i.change.kind !== "code" || !i.change.nothingNew || !w.scopeSame) return { quiet: false, why: "it asks for something new" };
   if (!i.reach) return { quiet: false, why: "it reaches more than its own vault" };
   if (!i.writers || !i.account) return { quiet: false, why: "the vault doesn't say who wrote what" };
   const writes = codeWritesSince(i.src, i.versions, w.src);
   if (!writes || !writes.length) return { quiet: false, why: "its history doesn't reach the version allowed" };
   let name: string | null = null;
-  for (const x of writes) {
+  const live = [{ via: i.live.updatedVia, by: i.live.updatedBy }, { via: i.live.createdVia, by: i.live.createdBy }];
+  for (const x of [...writes, ...live]) {
     if (!x.via || !OAUTH_VIA.test(x.via)) return { quiet: false, why: "a change not made by an AI you connected" };
     if (x.by !== i.account) return { quiet: false, why: "a change made for someone else" };
     const k = i.writers.find((y) => y.via === x.via);

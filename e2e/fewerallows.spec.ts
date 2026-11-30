@@ -64,8 +64,9 @@ const aiKey = (kind: "ai" | "agent") => {
 };
 const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}` }); };
 
-async function written(run: (id: string) => Promise<void>) {
-  const note = await record(hubState(), "create", ARGS);
+/** The applet, made by `by` (the person's AI, as on Cloud; else the hub's own token). */
+async function written(run: (id: string) => Promise<void>, by: { origin: string; token: string } = hubState()) {
+  const note = await record(by, "create", ARGS);
   try { await run(note.id as string); } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
     for (const r of await carriedRows().catch(() => [])) await api(hubState(), "DELETE", `notes/${r.id}`).catch(() => {});
@@ -78,6 +79,8 @@ const change = async (key: { origin: string; token: string }, id: string, from: 
 
 test("allowed on one device, it opens on the other; a change by the person's AI runs with a quiet line, and Stop it puts the card back on both", async ({ browser }) => {
   test.setTimeout(240_000);
+  // the person's AI made the applet and changes it: its key named as Cloud names an OAuth app's
+  const claude = aiKey("ai");
   await written(async (id) => {
     const phone = await device(browser), laptop = await device(browser);
     // the phone: the card, Allow, it runs; the Allow is kept in the home vault, written by this app's own sign-in
@@ -101,7 +104,6 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await shot(laptop, "c-02-second-device.png");
 
     // the person's AI changes the applet while it is open on the phone: the new version runs there at once, quietly
-    const claude = aiKey("ai");
     await change(claude, id, 'title="Recipe cards"', 'title="Recipe cards, by Claude"');
     await expect(frame(phone).getByRole("heading", { name: "Recipe cards, by Claude" })).toBeVisible({ timeout: 20_000 });
     const quiet = phone.getByRole("status").filter({ hasText: /Claude changed this (just now|1 minute ago)/ });
@@ -122,8 +124,13 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
     await expect(laptop.locator("iframe.applet-frame")).toHaveCount(0);
     await shot(laptop, "c-03-stopped-card.png");
+    // after a Stop, the AI's next change asks too (until the person allows one on a card)
+    await change(claude, id, 'title="Recipe cards, by Claude"', 'title="Recipe cards, by Claude again"');
+    await open(phone);
+    await expect(card(phone)).toBeVisible({ timeout: 20_000 });
+    await expect(phone.locator("iframe.applet-frame")).toHaveCount(0);
     await phone.context().close(); await laptop.context().close();
-  });
+  }, claude);
 });
 
 test("the card, as before: an Allow the AI forged, a hub that doesn't say who wrote, a change by a minted key", async ({ browser }) => {

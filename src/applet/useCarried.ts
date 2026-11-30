@@ -13,7 +13,7 @@ import { changeOf } from "./face";
 import { grantExpiry, type Grant } from "./grant";
 import type { GrantStore } from "./grants";
 import type { Imported } from "./resolveImports";
-import { carriesHere, ownVaultOnly, quietChange, type Carried, type Was } from "./carried";
+import { carriesHere, ownVaultOnly, quietChange, type Carried, type QuietIn, type Was } from "./carried";
 import { accountOf, lastHeld, carriedNow, carriedSubject, keepCarried, heldHere, holdHere, keepSource, knownSource, onCloud, readCarried, versionsWithin, withdrawnAt, writersOf } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" } | { kind: "quiet"; name: string | null; at: string; stop: () => void };
@@ -22,7 +22,7 @@ type Runs = "sealed" | "approved-code";
 export function useCarried(o: {
   grants: GrantStore; rec: VaultRecord | null | undefined;
   /** null until the applet is read, and for one of Parachute's own */
-  at: { noteId: string; applet: string; embeds: number; imports: readonly Imported[]; src: string; asks: string; grant: Grant } | null;
+  at: { noteId: string; applet: string; embeds: number; imports: readonly Imported[]; src: string; asks: string; grant: Grant; live: QuietIn["live"] } | null;
   subject: string | null; keys: { scope: string; html: string } | null; status: "none" | "ok" | "updated";
   /** how applets run here; null while the self-test hasn't said (applets don't run then, and nothing is decided) */
   runs: Runs | null;
@@ -89,7 +89,7 @@ export function useCarried(o: {
         expires = c.expires;
       }
       const reach = ownVaultOnly(at.grant, { imports: at.imports, embeds: at.embeds, mine: true, brought: o.brought });
-      const q = quietChange({ cloud: true, was, code: keys.html, src: at.src, change, reach, versions, writers, account: accountOf(rec) });
+      const q = quietChange({ cloud: true, was, code: keys.html, src: at.src, change, reach, versions, writers, account: accountOf(rec), live: at.live });
       // a change this device can name (allowed here, then changed by the person's AI) says so, even when another device
       // already took it; else the version allowed elsewhere, else the card
       if (!q.quiet || !o.hubCovers || !was || (!local && b.ok)) return carry();

@@ -455,7 +455,7 @@ export default function AppletScreen() {
   const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const cardAsked = useMemo(() => (cardGrant && entry && loaded.state === "ok" ? askedOf(cardGrant, ownFolder(entry.path), lineOptions(keyring), loaded.imports) : null), [cardGrant, keyring]); // eslint-disable-line react-hooks/exhaustive-deps
   const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" || mode === "sealed" ? mode : null, asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
-    at: entry && loaded.state === "ok" && !loaded.official && cardGrant ? { noteId: entry.noteId, applet: entry.manifest.id, embeds: entry.embeds.length, imports: loaded.imports, src: loaded.now.hash, asks: loaded.asks, grant: cardGrant } : null,
+    at: entry && loaded.state === "ok" && !loaded.official && cardGrant ? { noteId: entry.noteId, applet: entry.manifest.id, embeds: entry.embeds.length, imports: loaded.imports, src: loaded.now.hash, asks: loaded.asks, grant: cardGrant, live: { createdBy: loaded.now.createdBy, createdVia: loaded.now.createdVia, updatedBy: loaded.now.updatedBy, updatedVia: loaded.now.updatedVia } } : null,
     stopped: () => bump() });
   useEffect(() => {
     if (!approvedElsewhere || !hubCovers || !subject || !keys || !signedNow?.run) return;
@@ -789,7 +789,7 @@ export default function AppletScreen() {
     releaseHere(subject, keys.html);
     if (rec && entry) markWithdrawn(carriedSubject(rec, entry.noteId, entry.manifest.id), false);
     const c = carryOf(asked);
-    if (c) void keepCarried(c, { keepHeld: true });
+    if (c) void keepCarried(c);
   };
   const carryAfterHub = (asked: { face: string[]; others: string[] }) => {
     const c = carryOf(asked);

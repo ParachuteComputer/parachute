@@ -151,10 +151,11 @@ export function holdHere(subject: string, code: string): void {
   try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
 /** Allowed on a card after all: no longer held here. */
-export function releaseHere(subject: string, code: string): void {
+export function releaseHere(subject: string, _code: string): void {
   const m = readHeld();
   if (!m[subject]) return;
-  m[subject] = heldHere(subject).filter((x) => x !== code);
+  // an Allow on a card ends the Stop: later changes may be quiet again
+  delete m[subject];
   try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }
 
