@@ -11,7 +11,9 @@ applet someone already has; `e2e/airecipe.spec.ts` makes that example and change
 workflow, on core's next). **Changing one:** read the record, then `update-record` with `body_edit` (or `body`) for the
 code. A hub's `fields` merge one level deep, so a change to the manifest sends the whole `applet` object; from #180 a
 write that leaves a record the app can't read answers with a warning (`applet_manifest`). The card shows again before
-changed code runs.
+changed code runs, except on Parachute Cloud when the change was yours (an AI the person connected) and asks for
+nothing new: then the new version runs with a quiet line naming you, and the person can stop it
+([PERMISSIONS.md](design/PERMISSIONS.md) "Fewer Allows on Cloud").
 
 ## The record
 
@@ -826,7 +828,8 @@ empty, and the page says what to write first.
 2. The first time they open it, a card says what it asks for ("Read and add notes in Recipes/", "Open recipe notes in
    Recipes/ when you tap one"). Nothing runs until they tap **Allow**.
 3. The app turns the TSX into JavaScript the first time that version is opened (before the card), and keeps it.
-4. When you change the code or what it asks for, the card shows again before the new version runs.
+4. When you change the code or what it asks for, the card shows again before the new version runs (on Parachute Cloud a
+   change of code alone, in an applet that reaches only its own vault, runs at once with a quiet line instead).
 
 If the code doesn't compile, the app says so, with the reason, and runs nothing. If it imports something the app doesn't
 provide, or throws while starting, the applet shows one line saying why.
