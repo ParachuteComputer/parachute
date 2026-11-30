@@ -1,6 +1,6 @@
 // Parachute on an iPhone, driven as a person would, through what the screen offers to VoiceOver (as scripts/mac-ax.swift
 // does on the Mac): paste a secret key, sign in to a Parachute with it (the pick of vaults, the hub's Approve page),
-// see the list of applets, open Rooms, allow it with Face ID, and see a room on the relay. scripts/ios-drive.sh starts
+// see Vault, then the list of applets (Applets, on the bar), open Rooms, allow it with Face ID, and see a room on the relay. scripts/ios-drive.sh starts
 // the hub, the relay and the simulator, and passes PARACHUTE_HUB, PARACHUTE_KEY, PARACHUTE_ROOM and PARACHUTE_SHOTS.
 import XCTest
 
@@ -146,6 +146,10 @@ final class Drive: XCTestCase {
         wait("Approve Parachute?")
         shot("04-hub-approve")
         press("Approve")
+        // Vault first (the starting layout, T-476 11-30); every applet one tap away in Applets, on the bar
+        wait("Applets", 60)
+        shot("05a-vault")
+        press("Applets")
         wait("write a line, see your days", 60)
         shot("05-applets")
         footOnTheBottom()

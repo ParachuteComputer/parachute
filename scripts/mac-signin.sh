@@ -85,8 +85,12 @@ ax press "Continue" || fail "no Continue on the pick"
 ax wait "Approve Parachute?" 30 || fail "the hub's Approve page didn't open"
 shot 13-hub-consent
 ax press "Approve" || fail "no Approve on the hub's page"
-# the list of the app's applets (Parachute's own first: docs/design/PARACHUTE-SOURCE.md); in Settings, the home (recipes,
-# the first by name, chosen on the pick) to open, and the other vault counted on one line, to open (the sign-in read the home only)
+# Vault first (the starting layout, T-476 11-30), and beside it on the bar Applets, the list of the app's applets
+# (Parachute's own under From Parachute: docs/design/PARACHUTE-SOURCE.md); in Settings, the home (recipes, the first by
+# name, chosen on the pick) to open, and the other vault counted on one line, to open (the sign-in read the home only)
+ax wait "Applets" 40 || fail "the bar didn't show"
+shot 14a-vault
+ax press "Applets" || fail "no Applets on the bar"
 ax wait "write a line, see your days" 40 || fail "the list of applets didn't open"
 sleep 2
 shot 14-list

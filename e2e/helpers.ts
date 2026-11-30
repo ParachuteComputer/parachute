@@ -12,7 +12,7 @@ async function backOnTheLauncher(page: Page, vault: string) {
   // the list, or the starting layout's home: Vault, Parachute's own applet (docs/design/PARACHUTE-SOURCE.md), or the frame's Notes
   await expect(page.locator('iframe.app-frame, iframe.applet-frame[title="Vault"]').first()).toBeVisible({ timeout: 20_000 });
   if (await page.locator('iframe.applet-frame[title="Vault"]').count()) {
-    await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("heading", { level: 1 })).toBeVisible({ timeout: 20_000 });
+    await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 20_000 });
     return;
   }
   await expect(list.getByRole("link").first().or(list.getByText("No applets here yet.")).or(ui(page).getByRole("heading", { level: 1, name: "Notes" }))).toBeVisible({ timeout: 20_000 });
