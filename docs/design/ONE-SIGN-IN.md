@@ -58,7 +58,7 @@ vaults; the per-vault steps after it came back with no page, as the source said.
   the ask, as for any app that registered itself.
 - **On Android** the Cloud page opens inside the app's sign-in; the 6-digit code from the mail works there as well as
   the link. The first run now offers **Start with Parachute Cloud** before any key, and then another Parachute by its
-  address (`KeyStart`, docs/SIMPLE.md).
+  address (`KeyStart`, docs/SIMPLE.md; no bundle is chosen at sign-in, 11-30).
 - **A new person** (2026-11-23, T-476): a new email at Cloud's sign-in makes the account, with no vault. Cloud's listing
   consent then offers **Create new vaults** (parachute-cloud#443; before it, a dead end), and its token says so
   (`account:<id>:vault-create`). The app keeps that one token a moment longer: **Your first vault** asks a name, the

@@ -42,11 +42,10 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
 - **Your key.** You sign in with your Nostr key. Pair it from a device that has it (the Uni app or Buzz desktop sends it
   over the Buzz pairing relay, encrypted end to end), make a new one, or paste one. It stays in the app's native side, in
   the platform's secure storage.
-- **Parachute Simplified.** For a person whose notes are on Parachute Cloud: their notes across the vaults they've opened
+- **The starting layout.** For a person whose notes are on Parachute Cloud: their notes across the vaults they've opened
   (find, read, edit, write), Journal (a line a day, written or said), Capture (a line or a voice note into Inbox/), Vault
   (each vault's types, a type's records as a table, a record's fields, links and history, and what changed, by whom, with
-  Put it back) and Connect an AI (the hub's one address for your vaults, `<hub>/mcp`, each vault's own for one vault only, and what to ask it for: an applet): Parachute's own applets, which come with the app and ask nothing ([docs/design/PARACHUTE-SOURCE.md](docs/design/PARACHUTE-SOURCE.md)). A new Cloud person starts there; Settings → Your bundle switches to
-  everything ([docs/SIMPLE.md](docs/SIMPLE.md)).
+  Put it back) and Connect an AI (the hub's one address for your vaults, `<hub>/mcp`, each vault's own for one vault only, and what to ask it for: an applet): Parachute's own applets, which come with the app and ask nothing ([docs/design/PARACHUTE-SOURCE.md](docs/design/PARACHUTE-SOURCE.md)). Vault is on the bar, with Applets (every applet, each with Pin and Make it mine) and Settings beside it; nobody is given another bundle at sign-in ([docs/SIMPLE.md](docs/SIMPLE.md)).
 - **Your Parachutes.** Sign in once per hub, with your key or another way the hub offers (a password, or Cloud's own
   sign-in). The sign-in reads and writes your home vault only; each other vault you can reach there is one tap away in
   Settings, under its Parachute, and an applet asks your hub for its vault when you allow it

@@ -1,4 +1,4 @@
-// The bar in Settings → Your bundle (T-476, Aaron 11-23: "I'd also like to be able to select what gets pinned to the menu
+// The bar in Settings → Your bar (T-476, Aaron 11-23: "I'd also like to be able to select what gets pinned to the menu
 // bar. Which should be updating the Bundle as we go right?"): what is on it, in order (the bundle's own places, then the
 // pins to move or unpin), and the applets the bundle offers, to pin. Each change goes into the open bundle's record in
 // the home vault, as the bar's own long-press does, so every device of the person's that opens the bundle shows the same

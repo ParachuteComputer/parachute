@@ -7,7 +7,7 @@ in your home vault. The app never takes sign-ins, grants or the permission card 
 ## Start from the built-in frame
 
 In the app, Settings → Frame → **Make this mine** (Settings shows Frame once you have a frame, or more than one vault of your
-own; the home vault is chosen under Your bundle). The app copies its built-in frame into your home vault as the note `Parachute/Frame`
+own; the home vault is chosen under Your bar). The app copies its built-in frame into your home vault as the note `Parachute/Frame`
 and runs it. Or ask your AI to write that note from the built-in frame's code (`src/frame/default-frame.tsx` in the
 app's repository). From then on it is yours. When a newer built-in frame comes with an app update,
 Settings offers it; taking it keeps your old code beside it as a note of its own. It is never written over yours
@@ -29,7 +29,7 @@ Its code may import only `react`, `react-dom`, `react-dom/client`, `react/jsx-ru
 
 | From `@parachute/frame` | What it is |
 |---|---|
-| `Launcher`, `NotesHome`, `VaultView`, `NoteRoute`, `NoteView`, `NoVault`, `Sheet`, `Bar` | The built-in screens and parts (`Launcher` is the list of the app's applets, `Home` its older name; `NotesHome` is Parachute Simplified's home where the bundle leaves Parachute's own out, and at `/?with=vault`, [SIMPLE.md](SIMPLE.md); `VaultView` and `NoteRoute` carry on to Vault, Parachute's own, [VAULT.md](VAULT.md)) |
+| `Launcher`, `NotesHome`, `VaultView`, `NoteRoute`, `NoteView`, `NoVault`, `Sheet`, `Bar` | The built-in screens and parts (`Launcher` is the list of the app's applets, `Home` its older name; `NotesHome` is the starting layout's home where the bundle leaves Parachute's own out, and at `/?with=vault`, [SIMPLE.md](SIMPLE.md); `VaultView` and `NoteRoute` carry on to Vault, Parachute's own, [VAULT.md](VAULT.md)) |
 | `Note`, `Days`, `List`, `Card`, `Field`, `Empty` | The parts applets have ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)), in the theme's look |
 | `installLongPress`, `openSheet`, `closeSheet`, `useOpenWith` | Open with, and the long-press that offers it. `useOpenWith(vault, note)` decides on the note and applets as the hub has them now; `useOpenWith(vault, note, "copy-first")`, as `NoteRoute` does, decides at once from what this device read before when that only shows the note, and waits for the hub otherwise |
 | `useVaults`, `useVault`, `useVaultQuery`, `readerFor`, `useApplets`, `useDefaults` | The vaults this device holds and reads of them (no sign-ins) |
