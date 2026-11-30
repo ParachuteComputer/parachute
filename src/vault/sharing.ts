@@ -180,6 +180,13 @@ export async function lookInvite(hub: string, code: string): Promise<InviteView 
   return (await res.json()) as InviteView;
 }
 
+/** Where an invite's person signs in: the Parachute that serves this page when the invite is on this page's own
+ *  origin (Cloud's invite page is on my.parachute.computer, its sign-in on cloud.parachute.computer: the page's host
+ *  names its hub, hosted.ts), else the invite's own hub. Pure. */
+export function signInHubFor(inviteHub: string, hostedHub: string | null, pageOrigin: string): string {
+  return hostedHub && originOf(inviteHub) === pageOrigin ? originOf(hostedHub) : originOf(inviteHub);
+}
+
 /** Parachute Cloud's invite (`join: "email"`): mail the invited address a code. */
 export async function joinInvite(hub: string, code: string): Promise<{ email: string }> {
   const res = await fetch(`${hub}/account/invites/join`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Bar } from "../ui/Bar";
 import { useKey } from "../key/key";
-import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink } from "../vault/sharing";
+import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
 import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
 import { inShell } from "../vault/oauth";
-import { describe } from "../vault/parachute";
+import { readHosted } from "../vault/hosted";
 import type { InviteView } from "../services/native";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
@@ -64,13 +64,14 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
-      // accepted where its Parachute signs people in (its issuer), so the sign-in that opens the notebook finds them
-      const issuer = (await describe(invite.hub)).issuer;
-      const r = accepted ? null : await acceptWithCode(issuer, invite.code, signin.replace(/\s+/g, ""));
+      // accepted where its Parachute signs people in (its issuer: cloud. while this page is on my.), so the sign-in that
+      // opens the notebook finds them signed in
+      const hub = signInHubFor(invite.hub, (await readHosted())?.hub ?? null, window.location.origin);
+      const r = accepted ? null : await acceptWithCode(hub, invite.code, signin.replace(/\s+/g, ""));
       if (r) setAccepted(true);
       // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
-      const next = await startShared(invite.hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
+      const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
       window.location.assign(next.go);
     } catch (x) {
       setBusy(false);
