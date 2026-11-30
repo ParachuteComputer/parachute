@@ -80,18 +80,23 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
 - **Names.** One rule wherever a writer shows (Changes, a record's History, its made and changed by, Home's line;
   changes.ts `writer`). This device's Parachute is "You, here". An app connected over OAuth writes as a key of its own
   (`key:<client id>`), and the vault lists its writers (`GET /api/writers`, read once a minute at most per vault: each
-  stamp with the name the person approved on the consent page and its kind), so it reads "Claude". Two apps of the
-  same name on one screen are numbered by which changed something there first: "Claude", "Claude (2)". A name is the
-  app's own choice (its `client_name`), so one that could read as the app's own words ("You…", "Your hub…", "Someone
-  else…", "The … import", "An app…", "Not recorded") shows quoted: An app calling itself "You, here". Only the vault's
-  word makes a writer you: kind `person` (on Parachute Cloud, stamped only for Parachute's own web app; on a box, a key
-  the person holds), named by an app or by no more than its client id, for you or for no one stamped. Its device comes
-  from the app's own name when it has one ("Parachute in Chrome on Android" is "You, on your phone", an Android tablet
-  too; "Parachute in Safari on a Mac" is "You, in Parachute on Mac"); else "You, in another app of yours". A name
-  alone never makes a writer you. A key minted with a name, `key:claude`, is `claude`, though a box says `person` of
+  stamp with the name the person approved on the consent page and its kind), so it reads "Claude (an app)". A name is
+  the app's own choice (its `client_name`), so it is never shown bare: always with the app mark, "(an app)". One that
+  could pass for something else isn't shown at all, and the writer reads by its stamp ("An app (3f2a0000)"): letters of
+  two scripts ("Yоu" with a Cyrillic о), an invisible or format character, the app's own words even with accents
+  ("You…", "Your…", "Someone else…", "The … import", "An app…", "Not recorded"), or the name of someone of the vault
+  ("Bo", "Bo's Claude"). Two writers shown alike on one screen are numbered by which changed something there first,
+  over all the screen shows (after Older changes too; a record's History with its maker): "Claude (an app)", "Claude
+  (an app) (2)". Only the app makes a "You…" label, and only on the vault's word: kind `person` (on Parachute Cloud,
+  stamped only for Parachute's own web app; on a box, a key a person holds), named by an app or by no more than its
+  client id, written for no one stamped, for your account, or for the person the vault says is you. Its device comes
+  from the app's own name pattern ("Parachute in Chrome on Android" is "You, on your phone", an Android tablet too;
+  "Parachute in Safari on a Mac" is "You, in Parachute on Mac"); else "You, in another app of yours". Such a key for
+  someone else is their name, or "Someone else's Parachute". A name alone never makes a writer you. A key minted with a name, `key:claude`, is `claude`, though a box says `person` of
   it too. The making of a record an import made is "The Notion import" (its receipt lists the record and was written
-  by the same writer; one read of at most 20 receipts with their fields, a minute); an import another writer wrote
-  says whose: "The Notion import, by Claude". A record opens at once with the stamp's words while the writers are read,
+  by the same writer; one read of the 20 newest receipts with their fields, a minute); an import another writer wrote
+  says whose: "The Notion import, by Claude (an app)". A receipt's name passes the same rule as an app's, else "An
+  import". A record opens at once with the stamp's words while the writers are read,
   then draws again with their names. What was kept of a vault's writers goes with its sign-in (sign-out, the vault
   removed, another account). In a vault shared with someone, their writes read as their name ("Bo"), and their AI's as
   "Bo's Claude": the hub names a vault's people by the stamp their writes carry (`/account/vaults/<v>/names`;

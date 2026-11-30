@@ -70,7 +70,8 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   else await expect(vault.getByText("Deleted records aren't listed: this vault's hub shows them only to its admin.")).toBeVisible();
   // the person's own hub token reads as them, in plain words: not "A key with no name (REST)"
   // (other specs on the same hub write as the person too: the run that holds the cake)
-  const you = vault.getByRole("region", { name: "You, in another app, Today" }).filter({ has: vault.getByRole("button", { name: /Cake: see what changed/ }) });
+  // (another writer that reads alike, the token over MCP from another spec, is numbered: "You, in another app (2)")
+  const you = vault.getByRole("region", { name: /^You, in another app(?: \(\d+\))?, Today$/ }).filter({ has: vault.getByRole("button", { name: /Cake: see what changed/ }) });
   await expect(you).toBeVisible();
   await expect(vault.getByText(/with no name|\bREST\b|\bMCP\b/i)).toHaveCount(0);
   // and its counts agree: the group says how many changes it has, "Put all N back" says how many records that puts back,
@@ -191,7 +192,8 @@ test("two writers with the same name are two runs: putting back one leaves the o
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
   const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
   await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
-  const alike = vault.getByRole("region", { name: "You, in another app, Today" });
+  // the two read alike, so the screen numbers one: "You, in another app" and "You, in another app (2)"
+  const alike = vault.getByRole("region", { name: /^You, in another app(?: \(\d+\))?, Today$/ });
   const overMcp = alike.filter({ has: vault.getByRole("button", { name: /Changed Jug/ }) });
   await expect(overMcp).toBeVisible();
   // the jug's run is the MCP writer's alone: the cup's change over REST is another run, with its own Put back
@@ -259,7 +261,10 @@ test("apps connected by OAuth read by the name the person approved: Claude, and 
   const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
   await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
   // by name, never by a client id; the two Claudes apart, each with its own put back
-  const claude = vault.getByRole("region", { name: /^Claude(?: \(\d+\))?, Today$/ });
+  // a name an app chose always carries the app mark; the second of that name is numbered
+  const claude = vault.getByRole("region", { name: /^Claude \(an app\)(?: \(\d+\))?, Today$/ });
+  await expect(vault.getByRole("region", { name: "Claude (an app), Today" })).toHaveCount(1);
+  await expect(vault.getByRole("region", { name: "Claude (an app) (2), Today" })).toHaveCount(1);
   await expect(claude.filter({ has: vault.getByRole("button", { name: /Pot: see what changed/ }) })).toBeVisible();
   await expect(claude.filter({ has: vault.getByRole("button", { name: /Twine: see what changed/ }) })).toBeVisible();
   const potRun = claude.filter({ has: vault.getByRole("button", { name: /Pot/ }) });
@@ -270,5 +275,5 @@ test("apps connected by OAuth read by the name the person approved: Claude, and 
   // Home's line names it too
   await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
   const home = page.frameLocator('iframe.applet-frame[title="Home"]');
-  await expect(home.locator("p.changed").filter({ hasText: /changed \d+\+? things? today/ })).toContainText("Claude", { timeout: 30_000 });
+  await expect(home.locator("p.changed").filter({ hasText: /changed \d+\+? things? today/ })).toContainText("Claude (an app)", { timeout: 30_000 });
 });

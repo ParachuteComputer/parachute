@@ -154,7 +154,7 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
           const door = await d.door(rec.key);
           // the vault's writers by name and what its imports made: two reads a vault, kept a minute (with countChanged's
           // six and the recent notes, six vaults are the frame's 60)
-          const { writers, imports } = homeWriters.get(`${rec.key} ${d.account?.(rec.key) ?? ""}`, () => ({ writers: readWriters(get), imports: readImports(get, door) }), () => charge(2));
+          const { writers, imports } = homeWriters.get(`${rec.key} ${d.account?.(rec.key) ?? ""}`, () => ({ writers: readWriters(get), imports: readImports(get, door) }), () => charge(door === "records" ? 2 : 1));
           return { rec, ...(await countChanged({ get, door, since, charge, self, account: d.account?.(rec.key) ?? null, own: ownKind,
             people: d.names ? (bys: string[]) => d.names!(rec.key, bys) : undefined, writers: () => writers, imports: () => imports })) };
         }

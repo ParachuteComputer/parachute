@@ -3,21 +3,22 @@
 // vault's sign-in (client.ts dropClient: sign-out, another account, the vault removed), so no name outlives it.
 import type { Imports, Writers } from "../applet/changes";
 
-export type KeptWriters = { at: number; writers: Promise<Writers>; imports: Promise<Imports>;
+export type KeptWriters = { at: number; writers: Promise<Writers>; imports: Promise<Imports>; /** the receipts were read too */ full: boolean;
   /** both, once read (a screen that must not wait draws with these, or with none) */ settled?: { writers: Writers; imports: Imports } };
 const all = new Set<Map<string, KeptWriters>>();
 const MINUTE = 60_000;
 
 /** A place to keep them (keyed `<vault>` or `<vault> <how>`); `release` when its screen goes. */
-export function keptWriters(): { get(key: string, read: () => { writers: Promise<Writers>; imports: Promise<Imports> }, charge: () => void): KeptWriters; release(): void } {
+export function keptWriters(): { get(key: string, read: () => { writers: Promise<Writers>; imports: Promise<Imports> }, charge: () => void, full?: boolean): KeptWriters; release(): void } {
   const m = new Map<string, KeptWriters>();
   all.add(m);
   return {
-    get(key, read, charge) {
+    get(key, read, charge, full = true) {
       const k = m.get(key);
-      if (k && Date.now() - k.at < MINUTE) return k;
+      // charged only for what is read: none when kept; the receipts too only when asked for
+      if (k && Date.now() - k.at < MINUTE && (k.full || !full)) return k;
       charge();
-      const n: KeptWriters = { at: Date.now(), ...read() };
+      const n: KeptWriters = { at: Date.now(), ...read(), full };
       void Promise.all([n.writers, n.imports]).then(([writers, imports]) => { n.settled = { writers, imports }; }, () => {});
       m.set(key, n);
       return n;

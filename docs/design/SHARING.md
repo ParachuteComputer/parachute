@@ -94,16 +94,17 @@ it. The slice changes no stamp; the app names `by` through `names`.
   - this device's sign-in wrote it: "You, here";
   - another person: their name ("Bo"), through their own Parachute too; their AI, "Bo's claude" ("Bo's Claude" where
     the vault names its writers);
-  - you elsewhere, only on the vault's word: a writer of kind `person` (on Parachute Cloud only Parachute's own web
-    app; on a box a key the person holds), named by an app or by no more than its client id, for you or for no one
-    stamped: "You, on your phone", "You, in Parachute on Mac" (the device from the app's own name), else "You, in
-    another app of yours". A name alone never makes a writer you; a key the person minted by name reads by it;
-  - an app the vault names (`GET /api/writers`: the name the app registered and the person approved): "Claude", and
-    "Claude (2)" for a second of that name on the same screen, by which changed something there first. A name that
-    could read as the app's own words ("You…", "Your hub…", "The … import", "An app…") shows quoted: An app calling
-    itself "You, here";
+  - you elsewhere, only on the vault's word and made only by the app: a writer of kind `person` (on Parachute Cloud
+    only Parachute's own web app; on a box a key a person holds), named by an app or by no more than its client id,
+    for no one stamped, your account, or the person the vault says is you: "You, on your phone", "You, in Parachute on
+    Mac" (the device from the app's own name pattern), else "You, in another app of yours"; for someone else, their
+    name or "Someone else's Parachute". A name never makes a writer you; a key a person minted by name reads by it;
+  - an app the vault names (`GET /api/writers`: the name the app registered and the person approved), always with
+    the app mark: "Claude (an app)", "Bo's Claude (an app)". A name that could pass for something else (two scripts,
+    an invisible character, the app's own words, a person of the vault) isn't shown: the stamp's words instead. Two
+    writers shown alike on one screen are numbered: "Claude (an app) (2)";
   - the making of a record an import made (its receipt lists it): "The Notion import"; another writer's import, "The
-    Notion import, by Claude";
+    Notion import, by Claude (an app)";
   - no name known (a released core, which has no writers list; a stamp of no one in the vault): as today. A record
     opened straight from a link draws at once from the kept copy with the names already known, and asks for the rest
     (people and writers) behind it, drawing again once they are read.
