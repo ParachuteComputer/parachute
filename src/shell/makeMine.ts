@@ -30,7 +30,7 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
   if (!MINE_NAMES.includes(name)) throw new Error("That one can't be made your own.");
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
-  if (!home || !isMine(home)) throw new Error("Make it mine copies into your home vault, and this device has none of yours yet.");
+  if (!home || !isMine(home)) throw new Error("Make it mine copies into your main vault, and this device has none of yours yet.");
   const c = clientFor(home);
   // a copy already there that is still Parachute's code (a tap before, whose bar change didn't land): that one, not another
   // (as the hub has them now: one kept from before may have been deleted since)
@@ -68,7 +68,7 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
 export async function goBack(name: OfficialName, copy: { vault: string; noteId: string }): Promise<void> {
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   const bundle = openBundleNow();
   if (bundle.live) throw new Error(`${bundle.name} is offered by someone else: its bar is theirs.`);
   const homeIsVault = homeFace(bundle).vault && name === SIMPLE_HOME;

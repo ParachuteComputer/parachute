@@ -72,10 +72,14 @@ function levelAt(parachute: Parachute, vault: string): Level {
  *  Parachute of theirs with more than one vault, when this device has no home yet. A home already chosen never moves. */
 const asksHome = (whose: "mine" | "theirs", listed: Listed) => whose === "mine" && listed.vaults.length > 1 && !homeVault();
 
+/** What a sign-in's listing said was shared with the person, to keep (vault/newVaults.ts); none from a hub that lists none. */
+const sharedOf = (p: Parachute, l: Listed) => (l.shared || l.elsewhere || p.door === "cloud"
+  ? { shared: l.shared ?? [], elsewhere: l.elsewhere ?? [], front: new URL(p.accountMcp).origin } : undefined);
+
 /** After the listing: keep what it found, then the vault to read first (the home on a Parachute of the person's own),
  *  asked of the person only when it isn't clear. */
 function readFirst(parachute: Parachute, listed: Listed, whose: "mine" | "theirs", open: (first: string, home: boolean, marks: Marks) => Promise<string>): { go: Promise<string> } | { pick: VaultPick } {
-  noteListed(parachute.hub, listed.vaults);
+  noteListed(parachute.hub, listed.vaults, sharedOf(parachute, listed));
   // a new sign-in offers again the vaults waved away on this device
   undismissOn(parachute.hub);
   const at = (vault: string) => ({ issuer: parachute.issuer, vault });
@@ -240,7 +244,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       const ask = pending.whose === "mine" && theirs.vaults.length > 1;
       const [all, home] = await Promise.all([ask && reachesEvery(p.hub, theirs.vaults, f),
         asksHome(pending.whose ?? "theirs", theirs) ? homeWithToken(p.accountMcp, token.access_token, theirs.vaults, f) : null]);
-      listed = { vaults: theirs.vaults, all, home, ...(theirs.shared?.length ? { shared: theirs.shared } : {}) };
+      listed = { vaults: theirs.vaults, all, home, ...(theirs.shared?.length ? { shared: theirs.shared } : {}), ...(theirs.elsewhere?.length ? { elsewhere: theirs.elsewhere } : {}) };
       // no vault yet, on a Parachute of the person's own whose page let the sign-in make one: the token is kept for that
       // one call, and ended right after it (or when the person leaves)
       if (!listed.vaults.length && pending.whose === "mine" && canCreate(token.scope)) first = firstVault(p, pending.how, token.access_token, end, f);
@@ -257,6 +261,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // no vault of their own, only vaults shared with them (a guest on Parachute Cloud, T-476): the first of those opens,
     // as someone else's, at the level they were given
     if (!listed.vaults.length && listed.shared?.length) {
+      noteListed(p.hub, [], sharedOf(p, listed));
       const s0 = listed.shared[0]!;
       return { go: await beginSignIn({ parachute: p, step: "open", vault: s0.name, level: s0.level, why: "signin", whose: "theirs", how: pending.how,
         marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };

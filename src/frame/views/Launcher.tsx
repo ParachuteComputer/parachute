@@ -242,7 +242,7 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
     })}
     {brought.map((p) => <Brought key={p.noteId} p={p} />)}
     {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
-    {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your home vault, just now. <Link to="/settings">{otherHome ? "Choose another home" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
+    {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
       : applets.why === "refused" ? <>{v.vault} wants you to sign in again: <Link to="/settings">Settings</Link>.</> : `The applets in ${v.vault} couldn't be read.`}</li>}
   </>;
 }
@@ -296,7 +296,7 @@ export function VaultsToOpen({ p }: { p: FrameParachute }) {
 
 /** Whose a chapter is, under its name: the home, or someone else's (and where). The person's other vaults need no word. */
 export function whoseLine(v: FrameVault, many: boolean): string | null {
-  if (v.home) return many ? "your home" : null;
+  if (v.home) return many ? "your main vault" : null;
   if (v.whose === "trusted") return `someone else's, trusted · at ${siteOfHost(v.host)}`;
   if (v.whose === "theirs") return `someone else's · at ${siteOfHost(v.host)}`;
   return null;

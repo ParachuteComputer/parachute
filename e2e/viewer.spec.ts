@@ -7,6 +7,13 @@ import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
+/** Vault at the test's vault: it opens there the first time (the main vault), or on its list, where a tap opens it. */
+async function toKitchen(v: ReturnType<typeof vaultUi>) {
+  const open = v.getByRole("heading", { level: 1, name: VAULT }), row = v.getByRole("button", { name: new RegExp(`^${VAULT}`) });
+  await expect(open.or(row)).toBeVisible();
+  if (!(await open.isVisible())) await row.click();
+  await expect(open).toBeVisible();
+}
 const hub = () => hubState();
 
 /** Core 0.9 serves records with types; 0.8 has neither (this spec's typed half is for 0.9). */
@@ -60,7 +67,7 @@ test.describe("Vault", () => {
 
     // the person's vaults (three at home), then one: its notes, and one step away its types with how many records each has
     const v = vaultUi(page);
-    await v.getByRole("button", { name: new RegExp(`^${VAULT}`) }).click();
+    await toKitchen(v);
     await v.getByRole("button", { name: "Types and tables" }).click();
     const types = v.getByRole("region", { name: "Types" });
     await expect(types.getByRole("button", { name: /shelfbook.*30/ })).toBeVisible();
@@ -187,7 +194,7 @@ test.describe("Vault", () => {
     test.skip(!(await typed()), "types are core 0.9's");
     await addAndAllow(page);
     const v = vaultUi(page);
-    await v.getByRole("button", { name: new RegExp(`^${VAULT}`) }).click();
+    await toKitchen(v);
     await v.getByRole("button", { name: "Types and tables" }).click();
     await v.getByRole("region", { name: "Types" }).getByRole("button", { name: /shelfbook/ }).click();
     const table = v.getByRole("table", { name: "shelfbook" });
@@ -207,7 +214,7 @@ test.describe("Vault", () => {
     test.skip(!(await typed()), "types are core 0.9's");
     await addAndAllow(page);
     const v = vaultUi(page);
-    await v.getByRole("button", { name: new RegExp(`^${VAULT}`) }).click();
+    await toKitchen(v);
     await v.getByRole("button", { name: "Types and tables" }).click();
     await v.getByRole("region", { name: "Types" }).getByRole("button", { name: /shelfbook/ }).click();
     const table = v.getByRole("table", { name: "shelfbook" });

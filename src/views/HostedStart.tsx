@@ -57,7 +57,7 @@ export default function HostedStart({ hosted }: { hosted: Hosted }) {
       <Bar title="Parachute" />
       <section className="card stack">
         <p className="lead">{hosted.cloud ? `Your notes on ${CLOUD_NAME}, in your browser.` : `Your notes on ${host}, in your browser.`}</p>
-        <p className="quiet">Sign in once. Parachute reads and writes your home vault, and asks before it reads any other.</p>
+        <p className="quiet">Sign in once, and Parachute opens your notes here.</p>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" type="button" disabled={busy} onClick={() => void signIn()}>{busy ? "Opening sign-in…" : "Sign in"}</button>
         <p className="small"><Link to="/add">Sign in to another Parachute</Link></p>

@@ -7,6 +7,7 @@
 // console's `/?add=<vault address>` links go to the vault with one ask.
 // (What only real Cloud can show is walked on its staging: its name on Cloud's consent page, a vault host apart from
 // the sign-in host.)
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
 import { approveUntilBack } from "./helpers";
@@ -96,7 +97,8 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   // the same link again, signed in: no hub page, the vault opens
   await page.goto(`${origin}/?add=${add}`);
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/parachute%3Avault\\?vault=${VAULT}`));
-  await expect(vaultUi(page).getByRole("heading", { level: 1, name: VAULT })).toBeVisible({ timeout: 20_000 });
+  // (the only vault this browser holds: its notes, headed Notes, with no vault words: T-476)
+  await expect(vaultUi(page).getByRole("heading", { level: 1, name: "Notes" })).toBeVisible({ timeout: 20_000 });
 
   // a person on Parachute Simplified, whose home opens on Vault, taps "Write a note" in a new tab on a slow link: the
   // host says what it is only after the app has decided where to start. The link still acts (going home first dropped it).
@@ -121,8 +123,9 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   await expect(page.locator("nav[aria-label=Bar]")).toBeVisible();
 });
 
-test("on Parachute Cloud, Settings › Your account links out to the account page; Sharing sends there instead of asking the hub", async ({ page }) => {
-  // (FINDINGS 2 and 7, T-476 sims: export, connected AIs and delete were only on that page, which nothing in the app led to)
+test("on Parachute Cloud, Settings › Your account downloads a vault in the app, and says which links open the account page; Sharing sends there instead of asking the hub", async ({ page }) => {
+  // (FINDINGS 2 and 7, T-476 sims: export, connected AIs and delete were only on that page, which nothing in the app led to.
+  // Aaron 12-01: "if I click to download my data it brings me to a cloud console that is disconnected in style and flow")
   test.setTimeout(120_000);
   const hub = hubState();
   await page.goto(`${origin}/`);
@@ -134,13 +137,44 @@ test("on Parachute Cloud, Settings › Your account links out to the account pag
   await expect(account).toBeVisible();
   // (SHOTS: a folder for the walkthrough's pictures)
   if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-01-settings-your-account.png` }); }
-  // the page that serves the app serves the account page too (my.parachute.computer/console): links out, in a new tab
-  for (const [name, href] of [["Download everything", `${origin}/console#download`], ["Connected AIs", `${origin}/console#connected`], ["Delete my account", `${origin}/console#delete`]]) {
-    const link = account.getByRole("link", { name });
+
+  // Download is done here: no link out, a button that saves the vault's own export (a tar of Markdown files)
+  await expect(account.getByRole("link", { name: "Download everything" })).toHaveCount(0);
+  const button = account.getByRole("button", { name: new RegExp(`^Download (${VAULT}|my vault)$`) });
+  await expect(button).toBeVisible();
+  // (a hub before 0.9 has no export to give: there the app says so in a line, and still opens no other page)
+  const has = (await fetch(`${hub.origin}/vault/${VAULT}/api/export`, { headers: { authorization: `Bearer ${hub.token}` } })).status !== 404;
+  const pages = page.context().pages().length;
+  if (has) {
+    const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
+    expect(file.suggestedFilename()).toMatch(new RegExp(`^${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar$`));
+    const bytes = readFileSync(await file.path());
+    // a tar (its magic at 257), holding the vault's notes as Markdown files
+    expect(bytes.subarray(257, 262).toString("latin1")).toBe("ustar");
+    expect(bytes.includes(Buffer.from("Welcome.md"))).toBe(true);
+    await expect(account.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
+  } else {
+    // E2E_CORE_NEXT=1: this hub is a core that has the route (CI's 0.9 leg), so the download must run there: never this branch
+    expect(process.env.E2E_CORE_NEXT, "this hub must have the export route").not.toBe("1");
+    test.info().annotations.push({ type: "not exercised", description: "this hub has no export route (before 0.9): the download itself did not run" });
+    await button.click();
+    await expect(account.getByRole("alert")).toContainText("couldn't be made");
+  }
+  expect(page.context().pages().length, "no other page opened").toBe(pages);
+  expect(page.url()).toBe(`${origin}/settings`);
+  if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-02-downloaded.png` }); }
+
+  // what only Cloud's page does is under a heading that says where the tap goes and how to come back
+  // (the page that serves the app serves the account page too, my.parachute.computer/console: links out, in a new tab)
+  const out = account.getByRole("group", { name: "On your Parachute Cloud account page" });
+  await expect(out).toContainText("These open that page in a new tab. It is Parachute Cloud's own page, for your account. Come back here when you're done.");
+  await expect(account.getByRole("link")).toHaveCount(3);
+  for (const [name, href] of [["Connected AIs", `${origin}/console#connected`], ["Delete my account", `${origin}/console#delete`], ["A vault that isn't on this device", `${origin}/console#download`]]) {
+    const link = out.getByRole("link", { name });
     await expect(link).toHaveAttribute("href", href);
     await expect(link).toHaveAttribute("target", "_blank");
   }
-  const [tab] = await Promise.all([page.context().waitForEvent("page"), account.getByRole("link", { name: "Connected AIs" }).click()]);
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), out.getByRole("link", { name: "Connected AIs" }).click()]);
   await expect.poll(() => tab.url()).toBe(`${origin}/console#connected`);
   await tab.close();
 

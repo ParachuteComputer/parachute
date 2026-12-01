@@ -1,7 +1,7 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { inviteTo, leaveVault, parseInviteLink, signInHubFor } from "./sharing";
+import { copyOf, inviteTo, leaveVault, parseInviteLink, signInHubFor } from "./sharing";
 import { setWhose } from "./whose";
 import { findVault, saveVault } from "./store";
 
@@ -59,6 +59,36 @@ describe("an invite by email, as Cloud answers it", () => {
     await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).resolves.toMatchObject({ id: made.id, email: made.email });
     expect(seen.filter((s) => s.startsWith("POST /account/vaults/shared/invites"))).toEqual(["POST /account/vaults/shared/invites Bearer old", "POST /account/vaults/shared/invites Bearer new"]);
     expect(findVault("shared")?.accessToken).toBe("new");
+  });
+  // Settings › Your account › Download (T-476): the vault's own export, asked with this device's sign-in
+  it("a vault's export half an hour signed in: the sign-in is renewed and the export asked again, once", async () => {
+    const seen = cloud({ invites: (auth) => (auth === "Bearer new" ? new Response("tar bytes") : new Response(null, { status: 401 })) });
+    const b = await copyOf(findVault("shared")!, "download");
+    expect(b.size).toBe("tar bytes".length);
+    expect(seen.filter((s) => s.includes("/api/export"))).toEqual(["GET /vault/shared/api/export Bearer old", "GET /vault/shared/api/export Bearer new"]);
+  });
+  it("an export Cloud refuses is said in the words of what was asked: a download, or a copy; a sign-in it won't renew, as everywhere", async () => {
+    cloud({ invites: () => new Response(null, { status: 500 }) });
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("The download couldn't be made (500).");
+    await expect(copyOf(findVault("shared")!)).rejects.toThrow("The copy couldn't be made (500).");
+    setWhose(rec, "mine");
+    cloud({ refuses: true });
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended. Sign in again from Settings.");
+  });
+  it("an export larger than the caller can save is refused before it is read; a renewal that couldn't be asked for is \"try again\", not an ended sign-in; a fetch that throws is said plainly", async () => {
+    // (its body is let go, not read to the end)
+    let letGo = false;
+    const big = new Response(new ReadableStream({ cancel() { letGo = true; } }), { headers: { "content-length": String(30 * 1024 * 1024) } });
+    cloud({ invites: () => big });
+    await expect(copyOf(findVault("shared")!, "download", 25 * 1024 * 1024)).rejects.toMatchObject({ code: "too_big", message: "shared is 30 MB, more than the app can save in one file yet (25 MB)." });
+    await Promise.resolve();
+    expect(letGo).toBe(true);
+    // the token endpoint is down (not a no): nothing has ended
+    setWhose(rec, "mine");
+    vi.stubGlobal("fetch", (async (u: unknown) => (String(u).endsWith("/oauth/token") ? new Response(null, { status: 503 }) : new Response(null, { status: 401 }))) as typeof fetch);
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute couldn't renew its sign-in to shared just now. Try again.");
+    vi.stubGlobal("fetch", (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch);
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Couldn't reach shared. Check your connection and try again.");
   });
   it("a sign-in Cloud won't renew says so in plain words, not a bare 401", async () => {
     setWhose(rec, "mine");

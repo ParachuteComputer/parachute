@@ -1,8 +1,10 @@
 // Connect an AI: one of Parachute's own applets (docs/design/PARACHUTE-SOURCE.md). The address to paste into Claude,
 // ChatGPT or any app that speaks MCP, and how. It leads with the hub's one address (`<hub>/mcp`, T-476): the AI then
 // reaches every vault the person gives it on the hub's page, names one on each call, and may make new ones. Each
-// vault's own address (`<vault>/mcp`) stays, under "Just one vault". A hub that has no one address (an older hub,
-// Parachute Cloud today) shows each vault's own, as before. The AI asks the person on their hub's page, so nothing here
+// vault's own address (`<vault>/mcp`) stays, under "Just one vault". One address for each Parachute the person holds a
+// vault on, each named by its door (T-476: Connect is given every door, though only its pick's vaults). Parachute Cloud's
+// account door is its one address once its descriptor says it carries the brief (`account_mcp_brief`, vault/parachute.ts
+// oneAddress). A hub that has no one address (an older hub, an older Cloud) shows each vault's own, as before. The AI asks the person on their hub's page, so nothing here
 // grants anything. It reads the vaults the person gives it and their hubs (`vaults`) and copies on a tap (`copy`); then
 // what to ask the AI for: an applet, a sentence to copy.
 import { useEffect, useRef, useState } from "react";

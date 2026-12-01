@@ -58,7 +58,7 @@ export default function OAuthCallback() {
       // left before the answer came: the first-vault step never shows, so its token is ended here
       if ("first" in next) { if (!live.current) void next.first.end(); else setFirst(next.first); return; }
       // on to the hub's next ask in place of this page, so Back never lands on it (its code is used)
-      if ("go" in next) { setSaying("Asking your hub for your home vault…"); window.location.replace(next.go); return; }
+      if ("go" in next) { setSaying("Asking your hub for your notes…"); window.location.replace(next.go); return; }
       setSaying(next.signIn ? "Signed in." : next.why === "manage" ? `You can manage who reaches ${next.done.vault}.` : `Parachute now ${next.done.scope.includes(`vault:${next.done.vault}:write`) ? "reads and changes" : "reads"} ${next.done.vault}.`);
       if (next.signIn) await afterSignIn(next.parachute.hub).catch(() => undefined);
       // the home may be written now: the person's list of Parachutes, waiting for that, goes there
@@ -81,14 +81,15 @@ export default function OAuthCallback() {
   }, [params, nav]);
   return (
     <main className="screen">
-      <Bar title={first ? "Your first vault" : "Signing in"} back="/" />
+      <Bar title={first ? "Your first vault" : "Signing in"} back="/" deadEnd />
       {first ? <section className="card stack"><FirstVault first={first} onCancel={() => nav("/", { replace: true })} onError={(e) => { setFirst(null); setError(signInWords(e)); }} /></section> : pick ? <section className="card stack"><PickVaults pick={pick} onCancel={() => nav(`/add?hub=${encodeURIComponent(pick.hub)}`, { replace: true })} onError={(e) => { setPick(null); setError(signInWords(e)); }} /></section> : <div className="card" role="status">
         {approve ? <>
           <p>Your hub hasn't approved Parachute yet. Approve it there, then sign in again.</p>
           <a className="primary" href={approve}>Approve on your hub</a>
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
-          {back ? <Link to={back}>Go back</Link> : listVaults().length ? <Link to="/applets">Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"}>Try again</Link>}
+          {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
+          {back ? <Link to={back} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}
       </div>}
     </main>

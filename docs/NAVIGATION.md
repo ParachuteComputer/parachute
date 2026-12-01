@@ -76,12 +76,21 @@ Three layers, from what no record can touch to what is most yours.
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
    step in Start here on a new vault, and one line at the top of Vault (*Your AI isn't connected yet · Connect it*, hideable) until an AI has written in the home vault. On Parachute Cloud, what the account
-   holds is in Settings → **Your account** (T-476 sims): **Download everything**, **Connected AIs** and **Delete my
-   account**, each a link out to its own part of Cloud's account page (`#download`, `#connected`, `#delete`; a new tab,
-   the system browser in the app). On a hub of your own
+   holds is in Settings → **Your account** (T-476 sims). **Download everything** is done there, in the app: one button
+   for each vault this device reads on that Parachute, which saves that vault's own export (`<vault>-export-<date>.tar`,
+   Markdown files and attachments). The installed app saves a file up to 25 MB; a larger vault says so and offers
+   Cloud's page. What only Cloud's account page does sits under **On your Parachute Cloud account page**, which says
+   before the tap that it opens that page (a new tab; the system browser in the app): **Connected AIs** (`#connected`),
+   **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
+   and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of your own
    there is no such group.
-3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
-   the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.
+3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did,
+   to the screen and the scroll you left: Settings › Add a Parachute › Back is Settings, where you were on it. Back
+   never adds a step: no screen's Back is a link to a fixed place (until 12-01 Add a Parachute's was, to the list). On
+   the first screen of a start, or a screen a link from outside opened, there is no step back: the app's Back goes to
+   the place that screen names (the list, or Settings for a screen of Settings'), in its place, and the phone's Back
+   leaves the app. A dead end ("Not here", a link that can't be opened) always goes to the list, in its place.
+   `e2e/back.spec.ts` holds it.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 

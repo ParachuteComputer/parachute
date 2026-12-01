@@ -1,0 +1,52 @@
+// Vault's list of every vault the person reaches (T-476, several vaults; Aaron's call 2, 11-30): the vaults this device
+// holds (vaultsDeps.ts heldVaults), and here the ones it doesn't: a vault of theirs the hub listed at sign-in and they
+// haven't opened here (vault/newVaults.ts), one someone shared with them on Parachute Cloud, and one on another Parachute
+// their AI reaches through Cloud's account door. Listing reads nothing; a tap opens a vault for reading, through the hub's
+// own consent, as Settings' "Open" line does.
+import type { OtherVault } from "../applet/modules/vaults";
+import { refKey } from "../applet/vaultPick";
+import { elsewhereOn, frontOf, newVaultsOn, opensAs, sharedOn, startAddVault } from "../vault/newVaults";
+import { askVault } from "../vault/signInFlow";
+import { hostOf, listVaults, originOf } from "../vault/store";
+
+type Other = OtherVault & { open: ((back: string) => Promise<string>) | null };
+
+/** Where the person says what their AI may do in a vault shared with them (Parachute Cloud's account pages, T-476):
+ *  one on the same door, by its name; one on another door, as the account door names it (`<name>@<host>`). */
+export const aiPageFor = (front: string, vault: string, elsewhere = false) =>
+  `${front}/account/${elsewhere ? "door-share" : "shared-vault"}?vault=${encodeURIComponent(vault)}`;
+
+function others(hidden: ReadonlySet<string>): Other[] {
+  const hubs = [...new Set(listVaults().map((v) => originOf(v.issuer)))];
+  const held = new Set(listVaults().map((v) => refKey({ hub: originOf(v.issuer), vault: v.vault })));
+  const out: Other[] = [];
+  const add = (o: Other) => { if (!held.has(o.ref) && !out.some((x) => x.ref === o.ref)) out.push(o); };
+  for (const hub of hubs) {
+    const front = frontOf(hub);
+    for (const vault of newVaultsOn(hub)) {
+      const ref = refKey({ hub, vault });
+      add({ ref, name: vault, host: hostOf(hub), mine: opensAs(hub, vault).whose === "mine", may: null, hidden: hidden.has(ref), elsewhere: false, page: null,
+        open: () => startAddVault(hub, vault) });
+    }
+    for (const s of sharedOn(hub)) {
+      const ref = refKey({ hub, vault: s.name });
+      add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: front ? aiPageFor(front, s.name) : null,
+        open: (back) => askVault({ issuer: hub, vault: s.name }, "read", "open", back) });
+    }
+    for (const e of elsewhereOn(hub)) {
+      const ref = refKey({ hub: e.door, vault: e.name });
+      add({ ref, name: e.name, host: hostOf(e.door), mine: false, may: e.may, hidden: hidden.has(ref), elsewhere: true, page: front ? aiPageFor(front, e.ref, true) : null, open: null });
+    }
+  }
+  return out;
+}
+
+/** The vaults the person reaches that this device doesn't hold, as Vault lists them. */
+export const otherVaults = (hidden: ReadonlySet<string>): OtherVault[] => others(hidden).map(({ open: _open, ...o }) => o);
+
+/** Open one for reading: resolves to the hub's address to go to. A vault on another Parachute isn't opened in the app. */
+export async function openOtherVault(ref: string, back: string): Promise<string> {
+  const o = others(new Set()).find((x) => x.ref === ref);
+  if (!o?.open) throw new Error(o ? "That vault is reached through your AI, not opened here yet." : "That vault isn't on offer here.");
+  return o.open(back);
+}
