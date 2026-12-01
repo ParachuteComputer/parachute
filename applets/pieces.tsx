@@ -344,6 +344,9 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
         const merged = withTranscript(latest.current, base.current, r.body ?? "", marker.current);
         if (merged === null) return;
         latest.current = merged; setBody(merged); remember("");
+        // and saved soon, so the merged words never wait on the next keystroke
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => { void save().catch(() => {}); }, 0);
       } else {
         setBody(r.body ?? ""); latest.current = r.body ?? ""; bodies.set(piece.id, r.body ?? ""); onBody();
         if (marker.current && !(r.body ?? "").includes(marker.current)) remember("");
