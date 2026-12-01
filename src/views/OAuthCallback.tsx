@@ -12,6 +12,13 @@ import { listVaults } from "../vault/store";
 import { hostedNow } from "../vault/hosted";
 import { markTap } from "../open/mark";
 
+/** The sign-ins whose return this tab took (their `state`), this session: a return page reached again (Back, after the
+ *  app moved on from it) goes into the app, never to "This sign-in has expired or was already used" (T-476 walk: Back
+ *  on a phone landed there, as if signed out). */
+const USED_KEY = "parachute.oauth.used.v1";
+const usedHere = (state: string) => { try { return (JSON.parse(sessionStorage.getItem(USED_KEY) ?? "[]") as unknown[]).includes(state); } catch { return false; } };
+const markUsed = (state: string) => { try { const was = JSON.parse(sessionStorage.getItem(USED_KEY) ?? "[]") as unknown; sessionStorage.setItem(USED_KEY, JSON.stringify([...(Array.isArray(was) ? was : []), state].slice(-10))); } catch { /* this page only */ } };
+
 /** Where the hub sends the person back: after a sign-in's listing, on to the consent for one vault (or a pick first);
  *  after a vault's consent, to the launcher, or back where the ask came from (an applet's Allow, a change that needed
  *  write, the launcher's Open). */
@@ -41,11 +48,17 @@ export default function OAuthCallback() {
       return;
     }
     if (!code || !state) { setError("This page needs a sign-in from a hub."); return; }
+    // taken here before: the app moved on from this page, and Back brought it here again
+    if (usedHere(state)) { nav(listVaults().length || hostedNow()?.cloud ? "/" : "/add", { replace: true }); return; }
+    // a return of the sign-in this tab started is taken now, whatever comes of it (its code is used up); one that isn't
+    // (another tab's, a stale one) says why each time
+    if (peekPending(state)) markUsed(state);
     finishStep(code, state, params.get("iss")).then(async (next) => {
       if ("pick" in next) { setPick(next.pick); return; }
       // left before the answer came: the first-vault step never shows, so its token is ended here
       if ("first" in next) { if (!live.current) void next.first.end(); else setFirst(next.first); return; }
-      if ("go" in next) { setSaying("Asking your hub for your home vault…"); window.location.assign(next.go); return; }
+      // on to the hub's next ask in place of this page, so Back never lands on it (its code is used)
+      if ("go" in next) { setSaying("Asking your hub for your home vault…"); window.location.replace(next.go); return; }
       setSaying(next.signIn ? "Signed in." : next.why === "manage" ? `You can manage who reaches ${next.done.vault}.` : `Parachute now ${next.done.scope.includes(`vault:${next.done.vault}:write`) ? "reads and changes" : "reads"} ${next.done.vault}.`);
       if (next.signIn) await afterSignIn(next.parachute.hub).catch(() => undefined);
       // the home may be written now: the person's list of Parachutes, waiting for that, goes there

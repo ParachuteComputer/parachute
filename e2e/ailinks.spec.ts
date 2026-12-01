@@ -77,9 +77,13 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
     await expect(frame(page).locator("#opened")).toHaveText("No record opened.");
 
     // a record in the named applet. An allowed applet runs only after a tap inside the app, so a link from outside
-    // arrives with it stopped, saying what it will open: one tap, then the applet, handed that record
+    // arrives with it not started, saying what it will open: one tap, then the applet, handed that record. Not
+    // "stopped": nobody stopped it, and nothing failed (T-476 walk: it read as broken)
     await page.goto(address.inApplet);
-    await expect(page.getByRole("status")).toContainText("Link box is stopped. It will open First item.");
+    await expect(page.getByRole("button", { name: "Open Link box" })).toBeVisible();
+    if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/b7-applet-link.png` });
+    await expect(page.getByRole("status")).toContainText("Link box will open First item.");
+    await expect(page.getByText(/is stopped/)).toHaveCount(0);
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Open Link box" }).click();
     await expect(frame(page).locator("#opened")).toHaveText("Opened: LinkBox/First item");
@@ -101,7 +105,7 @@ test("an AI's links open what they name: an applet, a record in Vault, a record 
     // serves the app writes it): the applet's screen, stopped, as any link from outside arrives
     await page.goto(`${APP}/open-link?url=${encodeURIComponent(`parachute://open?url=${encodeURIComponent(`${hub.origin}/v/${VAULT}/a/${applet.id}?note=${item.id}`)}`)}`);
     await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/${applet.id}\\?note=${item.id}`));
-    await expect(page.getByRole("status")).toContainText("Link box is stopped. It will open First item.");
+    await expect(page.getByRole("status")).toContainText("Link box will open First item.");
   } finally {
     for (const id of made.reverse()) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }

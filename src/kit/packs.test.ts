@@ -92,6 +92,12 @@ describe("applyPack", () => {
     expect((await h.target.receipt("core-types"))!.receipt.made.records.map((r) => r.path)).toEqual(core.records.map((r: { path: string }) => r.path));
     expect((await h.target.receipt("core-types"))!.receipt.version).toBe(1);
   });
+  test("a field that starts with a vowel is \"an\" in what is said (T-476 walk: \"a invoice\")", async () => {
+    const h = hub();
+    h.types.set("contact", { email: { type: "number" } });
+    const r = await applyPack(checkPack(core), h.target);
+    expect(r.notes.join(" | ")).toContain("person's email wasn't added: your type contact has an email field of its own, set up differently.");
+  });
   test("a field another type declares otherwise (here: indexed) is left out and said; the rest lands", async () => {
     const h = hub();
     h.types.set("journal", { date: { type: "date", indexed: true } });

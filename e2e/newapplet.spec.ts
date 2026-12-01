@@ -112,3 +112,43 @@ test("in a bundle with the list, it is first there too, under New, with Not now"
     for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
   }
 });
+
+// T-476 walk (tomas 27, iris 51): the AI's new applet was listed twice in Applets, under New and again under Yours. New
+// is where it is until Pin or Not now; Yours is the rest of the person's own. Here by the rule alone (a key that is not
+// this device's Parachute), so it runs on a hub that doesn't list its writers too.
+test("an applet under New is listed once: not again under Yours", async ({ page }) => {
+  test.setTimeout(90_000);
+  const hub = hubState();
+  const lists = (await fetch(`${hub.origin}/vault/${VAULT}/api/writers`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
+  const stamp = Date.now().toString(36);
+  for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  // a key of its own that the hub calls an agent where it lists its writers, else any named key (the rule alone)
+  let token: string | null = null;
+  try { token = lists ? await aiKey(`claude-${stamp}`) : cli(hub, ["keys", "new", `claude-${stamp}`, "--vault", VAULT, "--can", "write", "--json"]).token as string; } catch { /* a hub with no named keys (core 0.8) */ }
+  test.skip(!token, "a hub that makes no named keys (core 0.8)");
+  const writer = { origin: hub.origin, token: token! };
+  const made: string[] = [];
+  try {
+    const own = await api(hub, "POST", "notes", applet(`Own tally ${stamp}`, `owntally-${stamp}`)) as Row;
+    made.push(own.id);
+    const kiln = await api(writer, "POST", "notes", applet(`Kiln log ${stamp}`, `kiln-${stamp}`)) as Row;
+    made.push(kiln.id);
+    await page.goto("/applets");
+    const app = page.frameLocator("iframe.app-frame");
+    const fresh = app.getByRole("list", { name: "New" });
+    await expect(fresh.getByRole("link", { name: new RegExp(`Kiln log ${stamp}`) })).toBeVisible({ timeout: 20_000 });
+    const yours = app.getByRole("list", { name: "Applets" });
+    await expect(yours.getByRole("link", { name: new RegExp(`Own tally ${stamp}`) })).toBeVisible();
+    if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/b2-applets.png` });
+    // the person's own, made by them, is under Yours as before; the AI's new one is not there again
+    await expect(yours.getByRole("link", { name: new RegExp(`Kiln log ${stamp}`) })).toHaveCount(0);
+    await expect(app.getByRole("link", { name: new RegExp(`Kiln log ${stamp}`) })).toHaveCount(1);
+    // answered (Not now): it is one of the person's own now, under Yours
+    await fresh.getByRole("button", { name: `Not now: Kiln log ${stamp}` }).click();
+    await expect(fresh).toHaveCount(0);
+    await expect(yours.getByRole("link", { name: new RegExp(`Kiln log ${stamp}`) })).toBeVisible();
+  } finally {
+    for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
+    for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hub, "DELETE", `notes/${n.id}`);
+  }
+});

@@ -19,17 +19,21 @@ const CLOUD_MS = 20_000;
 /** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). */
 async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown): Promise<T> {
   const f = withCurrentToken(rec.key, fetch);
+  const late = () => new Error("Parachute Cloud didn't answer in time. Try again.");
   // its own time: a call the person waited on a sheet for (the kit waits as long as the sheet is up) never hangs after it
   const send = (token: string) => f(`${originOf(rec.issuer)}/account/vaults/${encodeURIComponent(rec.vault)}${path}`, {
     method, cache: "no-store", signal: AbortSignal.timeout(CLOUD_MS),
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }).catch((e: unknown) => { throw (e as { name?: string })?.name === "TimeoutError" ? new Error("Parachute Cloud didn't answer in time. Try again.") : e; });
+  }).catch((e: unknown) => { throw (e as { name?: string })?.name === "TimeoutError" ? late() : e; });
   let res = await send(findVault(rec.key)?.accessToken ?? rec.accessToken);
   // the sign-in past its time (T-476 sims: every Send was "answered 401" half an hour in, until a reload): renewed once,
   // as the vault's own reads renew it (client.ts), and sent again; a renewal Cloud refuses is said in plain words
   if (res.status === 401) {
-    const fresh = await refreshOnce(rec.key);
+    // the renewal on the same limit: a token endpoint that never answers is no answer, not Send busy for the kit's hour
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })])
+      .finally(() => clearTimeout(timer));
     if (fresh) { void res.body?.cancel().catch(() => {}); res = await send(fresh); }
     else if (lastRefreshFailure(rec.key) === "refused") throw Object.assign(new Error(endedSaying(rec)), { code: "signed_out", status: 401 });
   }

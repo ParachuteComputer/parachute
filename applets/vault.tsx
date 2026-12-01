@@ -52,6 +52,9 @@ const kindOf = (s: Spec | undefined, v?: unknown) => {
 };
 const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
 const label = (name: string) => name.replace(/_/g, " ");
+/** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
+ *  the same). */
+const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
 /** A reference names a record by its path: shown by the record's name (its last part), as a person reads it. */
 const isRef = (s: Spec | undefined) => s?.type === "reference";
 const shownAs = (s: Spec | undefined, v: unknown) => (isRef(s) && v !== null && v !== undefined && v !== ""
@@ -70,11 +73,15 @@ const placeOf = (v: Held, list: Held[]) => {
   const site = (h: string) => h.replace(/:\d+$/, "");
   return `on ${twins.some((o) => site(o.host) === site(v.host)) ? v.host : site(v.host)}`;
 };
-const said = (e: any) => String(e?.message ?? e ?? "it failed").slice(0, 200);
+/** The hub turned down this device's sign-in to the vault, and its refresh (shell/vaultsDeps.ts): its sign-in ended, its
+ *  access was taken back, or the account is gone. Said in words, never as the code (T-476 walk: `no_reach` on screen). */
+const refused = (e: any) => /no_reach/.test(String(e?.message ?? e ?? ""));
+const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. See Settings" : String(e?.message ?? e ?? "it failed").slice(0, 200));
 /** A read that failed: a vault whose hub refused this device's sign-in in its own words (someone else's: they may have
- *  ended your access; yours: sign in again); anything else as a problem. Try again either way. */
+ *  ended your access; yours: sign in again); anything else as a problem. Try again either way. The words are the app's
+ *  (src/vault/failure.ts endedSaying), copied here because an applet can't import app code: keep the two the same. */
 function ReadProblem({ error, v, onRetry, children }: { error: unknown; v: { name: string; mine: boolean }; onRetry: () => void; children: string }) {
-  if (/no_reach/.test(said(error))) return <Problem onRetry={onRetry}>{v.mine
+  if (refused(error)) return <Problem onRetry={onRetry}>{v.mine
     ? `Parachute's sign-in to ${v.name} has ended. Sign in again from Settings.`
     : `You no longer reach ${v.name}. Its owner may have ended your access; you can remove it in Settings.`}</Problem>;
   return <Problem error={error} onRetry={onRetry}>{children}</Problem>;
@@ -1023,7 +1030,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
     if (ok) { setEditing(null); setState(""); void load(); }
   };
-  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<Problem error={failed} onRetry={load}>This record couldn't be read</Problem></>;
+  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<ReadProblem error={failed} v={v} onRetry={load}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
@@ -1041,7 +1048,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>
       <div className="chips">
-        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer a ${t}.`)}>×</Button>}</span>)}
+        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`)}>×</Button>}</span>)}
         {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } })}>×</Button>}</span>)}
       </div>
       {editing !== null
