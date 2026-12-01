@@ -301,7 +301,8 @@ if (STAGES.has("kill")) {
   const at = secondsOf(await timer());
   const pid = (await sh(`pidof ${PKG}:recorder`)).trim();
   if (!pid) await fail("the recorder has no process of its own");
-  say(`kill -9 ${pid} (${PKG}:recorder) at ${at} s: ${(await ph.adb("root")).trim()} ${(await sh(`kill -9 ${pid}`)).trim()}`);
+  // (killed as the app's own user: no root, so the walk's link to the phone stays as it is)
+  say(`kill -9 ${pid} (${PKG}:recorder) at ${at} s: ${(await sh(`run-as ${PKG} kill -9 ${pid}`)).trim() || "killed"}`);
   await wait(2000);
   const dead = (await onDisk()).at(-1)!;
   say(`after the kill, on disk: ${JSON.stringify(dead.meta)} ${JSON.stringify(dead.parts)}; recorder process ${(await sh(`pidof ${PKG}:recorder`)).trim() || "gone"}; app process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}`);
