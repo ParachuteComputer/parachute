@@ -15,6 +15,8 @@ export const atFirstEntry = () => (state()?.idx ?? 0) === 0;
 let silent = 0;
 /** Where the steps will be once those are gone. */
 let settling: number | null = null;
+/** The router's key for this entry ("default" for the page's first, which the router never wrote). */
+export const keyNow = () => state()?.key ?? "default";
 /** Which step of its entry this is: 0 is the entry itself. */
 export const stepNow = () => settling ?? state()?.step ?? 0;
 /** Add steps on top of this entry, up to `n` in all (the router's state copied: the same entry to it). */
@@ -23,13 +25,13 @@ export function stepsTo(n: number) {
   if (n > now) for (let i = now + 1; i <= n; i++) history.pushState({ ...state(), step: i }, "", location.href);
   else if (n < now) { silent += 1; settling = n; history.go(n - now); }
 }
-type StepListener = (to: number, key: string | undefined) => void;
+type StepListener = (to: number, key: string) => void;
 const stepListeners = new Set<StepListener>();
 /** Called when Back (or Forward) lands on an entry: its step and its router key. Not for the app's own taking off. */
 export function onSteps(f: StepListener) { stepListeners.add(f); return () => { stepListeners.delete(f); }; }
 if (typeof window !== "undefined") addEventListener("popstate", () => {
   if (silent > 0) { silent -= 1; settling = null; return; }
-  for (const f of stepListeners) f(state()?.step ?? 0, state()?.key);
+  for (const f of stepListeners) f(state()?.step ?? 0, keyNow());
 });
 
 // ── names ──

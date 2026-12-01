@@ -98,7 +98,7 @@ test.describe("Vault", () => {
     await expect.poll(async () => (await api(hub(), "GET", `records/${made[29]}`)).fields.shelf_status).toBe("read");
 
     // an AI writes a record of the type over MCP (create-record, with the access a person grants): it appears, no reload
-    await rec.getByRole("button", { name: /Close/ }).click();
+    await page.getByRole("button", { name: "Back to shelfbook" }).click();
     await record(hub(), "create", { path: "Shelf/Written by the AI", body: "From the AI.", types: ["shelfbook"], fields: { author: "An AI", shelf_status: "to-read", pages: 7 } });
     const [ai] = await api(hub(), "GET", `notes?path=${encodeURIComponent("Shelf/Written by the AI")}`);
     made.push(ai.id);

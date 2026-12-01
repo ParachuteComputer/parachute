@@ -45,7 +45,7 @@ import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
 import { createEditingModule } from "../applet/modules/editing";
 import { useSheetBack } from "../shell/nativeBack";
-import { onSteps, stepNow, stepsTo } from "../ui/history";
+import { atFirstEntry, keyNow, onSteps, stepNow, stepsTo } from "../ui/history";
 import { TOP_EVENT } from "../shell/BottomBar";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
 import { isMine, useWhose, whoseOf } from "../vault/whose";
@@ -698,17 +698,18 @@ export default function AppletScreen() {
     // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
     // gone (sent and cleared), a version that waited is taken
     createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
-    // one Back for a hold that grew during a tap (one, however much it grew), and never more than MAX_BACKS waiting.
-    // Parachute's own are the app's: each screen they hold is a step, tapped or not (a note a link opened in Vault
-    // goes back to its list)
+    // one Back for a hold that grew during a tap (one, however much it grew; for Parachute's own, one for each screen),
+    // and never more than MAX_BACKS waiting. A screen opened without a tap in it (a link from elsewhere in the app) is
+    // no step: Back goes where the person came from
     createBackModule((depth, label) => {
       const b = backHold.current;
       // a screen closed while more Backs wait: the next goes
       // (a screen opened meanwhile, or one that didn't close: nothing more waits)
       if (depth < b.depth && b.closing > 0) { b.closing = Math.max(0, b.closing - (b.depth - depth)); if (b.closing > 0) sessionNow.current?.sendEvent("back", {}); }
       else if (depth > b.depth) b.closing = 0;
-      if (officialRef.current) b.given = Math.max(0, depth - b.closing);
-      else if (depth > b.depth && tappingIn(() => frameEl.current)) b.given += 1;
+      // (one of Parachute's own opened by a link from outside, nothing behind it: its screens go back to its top too)
+      if (depth > b.depth && officialRef.current && atFirstEntry() && stepNow() === b.given) b.given += depth - b.depth;
+      else if (depth > b.depth && tappingIn(() => frameEl.current)) b.given += officialRef.current ? depth - b.depth : 1;
       b.depth = depth;
       b.given = Math.min(b.given, depth, MAX_BACKS);
       setGiven(b.given);
@@ -800,7 +801,7 @@ export default function AppletScreen() {
   // is taken off again (not a Back: ui/history.ts)
   const entryKey = useRef(location.key);
   entryKey.current = location.key;
-  useEffect(() => { if (kept.shown && history.state?.key === location.key && stepNow() !== given) stepsTo(given); }, [given, kept.shown, location.key]);
+  useEffect(() => { if (kept.shown && keyNow() === location.key && stepNow() !== given) stepsTo(given); }, [given, kept.shown, location.key]);
   // Back onto a lower step of this entry (the bar's ‹, the browser's, the phone's): the applet closes that many screens
   useEffect(() => onSteps((to, key) => {
     if (key !== entryKey.current) return;

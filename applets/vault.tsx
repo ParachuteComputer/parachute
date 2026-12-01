@@ -225,15 +225,15 @@ export default function Vault() {
   }, []);
   // one vault and nothing else: it opens straight on its notes, and with it the person's own, no vault words (T-476)
   const one = !!list && list.length === 1 && !list[0].several;
-  // it opens where the person left it: a vault, or the list; the first time, on their main vault (‹ Vaults is one tap)
+  // it opens where the person left it: a vault, or the list; the first time, on their main vault (Your vaults is one tap)
   const main = list?.find((x) => x.home && x.mine) ?? null;
   const v = list?.find((x) => x.key === at.vault) ?? (one ? list![0] : list && !at.vault && !at.list ? main : null);
   const toList = () => go({ vault: null, list: true, type: null, record: null, tables: false, fresh: null });
   // Its screens are steps of the app's history (docs/VAULT.md): the app's ‹, the browser's and the phone's Back close
   // the one on top, and the app's bar names the one under it ("‹ Kitchen"). So no screen draws a back link of its own.
   const notes = one && v?.mine ? "Notes" : v?.name ?? "Vault";
+  // (the list of vaults is Vault's own first screen, not a step under a vault: "Your vaults" over a vault's name opens it)
   const steps: { label: string; close: () => void }[] = [];
-  if (v && !one) steps.push({ label: "Vaults", close: toList });
   if (v && (at.sharing || at.changes || at.applets)) steps.push({ label: notes, close: () => go({}) });
   else if (v && (at.tables || at.type || at.packs)) {
     steps.push({ label: notes, close: () => go({ tables: false, type: null, record: null }) });
@@ -254,7 +254,7 @@ export default function Vault() {
   // one step from the notes: the vault's types and tables (a search hit there opens among the notes)
   if (at.tables && !at.record) return <VaultScreen v={v} openType={(type) => go({ type, record: null })} open={(record) => go({ record, tables: false, fresh: null })}
     packs={() => setAt((a: At) => ({ ...a, packs: true }))} />;
-  return <NotesScreen v={v} alone={one && v.mine} record={at.record} fresh={at.fresh ?? null} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })}
+  return <NotesScreen v={v} alone={one && v.mine} vaults={one ? undefined : toList} record={at.record} fresh={at.fresh ?? null} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })}
     made={(record) => setAt((a: At) => ({ ...a, record }))} tables={() => go({ tables: true, record: null, fresh: null })}
     sharing={() => setAt((a: At) => ({ ...a, sharing: true }))} changes={() => setAt((a: At) => ({ ...a, changes: true }))} applets={() => setAt((a: At) => ({ ...a, applets: true }))} />;
 }
@@ -489,7 +489,7 @@ const freshKey = () => `new-${Date.now().toString(36)}${Math.random().toString(3
 
 /** A vault's first screen: its notes. A calm list, newest first; a search; New note in one tap; the open note beside the
  *  list on a computer, in its place on a phone. Types and tables, Changes and Sharing are one step away. */
-function NotesScreen({ v, alone, record, fresh, open, write, made, tables, sharing, changes, applets }: { v: Held; alone: boolean; record: string | null; fresh: string | null;
+function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, made, tables, sharing, changes, applets }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null;
   open: (id: string | null) => void; write: (fresh: string) => void; made: (id: string) => void; tables: () => void; sharing: () => void; changes: () => void; applets: () => void }) {
   const [rows, setRows] = useState<Rec[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
@@ -713,7 +713,7 @@ function NotesScreen({ v, alone, record, fresh, open, write, made, tables, shari
   return (
     // one vault of their own: its notes are "Notes", with no vault words (T-476); else the vault's name, and under it who
     // sees it. A vault they may only read says so where New note would be
-    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={load}
+    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={load} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       <style>{CSS}</style>
       {!alone && <WhoSees v={v} />}

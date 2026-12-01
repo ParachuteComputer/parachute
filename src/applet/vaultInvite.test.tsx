@@ -26,7 +26,7 @@ const kit = {
   app: { open: vi.fn(), copy: vi.fn() },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({ launch: { vault: "shared", show: "sharing" } })),
-  onLaunch: () => () => {}, onShown: () => () => {}, onFresh: () => () => {},
+  onLaunch: () => () => {}, onShown: () => () => {}, onFresh: () => () => {}, onBack: () => () => {},
   vaults: {
     list: vi.fn(async () => [{ key: "shared", name: "shared", host: "cloud.example", mine: true, home: false, level: "write" as const, cloud: true, view: null }]),
     access: vi.fn(async () => ({ level: "write", mine: true, home: false, hub: "https://cloud.example", connector: "https://cloud.example/mcp", applets: [] })),

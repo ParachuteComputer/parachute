@@ -36,6 +36,7 @@ const kit = {
   onLaunch: () => () => {},
   onShown: () => () => {},
   onFresh: () => () => {},
+  onBack: () => () => {},
   vaults: {
     list: vi.fn(async () => [{ key: "home", name: "home", host: "127.0.0.1", mine: true, home: true, level: "write" as const }]),
     query: vi.fn(async () => ({ records: [INVOICE], more: false, read: 1 })),
