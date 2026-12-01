@@ -700,7 +700,9 @@ function NotesScreen({ v, alone, back, record, fresh, open, write, made, tables,
         </summary>
         {!part || (part.busy && !part.rows.length && !part.subs) ? <Loading>Reading {label}…</Loading>
           : <>{part.subs?.length ? <div className="folders-in">{part.subs.map((x) => folderView(x, g.name))}</div> : null}
-              {(part.rows.length > 0 || part.next !== null) && <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}</>}
+              {(part.rows.length > 0 || part.next !== null) && <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}
+              {/* a folder of the person's own that others should see becomes a vault of its own (T-476, Share this folder) */}
+              {!parent && v.mine && canWrite && typeof (vaults as any).newVault === "function" && <div className="acts"><Button small kind="quiet" aria-label={`Share the folder ${label}`} onClick={() => { (vaults as any).newVault({ vault: v.key, folder: g.name }).catch((e: unknown) => quiet(e, "Share this folder didn't open")); }}>Share this folder</Button></div>}</>}
       </details>
     );
   };
@@ -733,6 +735,36 @@ function NotesScreen({ v, alone, back, record, fresh, open, write, made, tables,
         {wide && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
       </div>
     </Page>
+  );
+}
+
+/** Move a note (T-476): to another folder of its vault (the same note, a new path), or to another vault the person may
+ *  change (a copy there, then this one deleted: its links from here stop working, its history stays here). */
+function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: string; name: string; id: string; path: string }) => void }) {
+  const [on, setOn] = useState(false);
+  const [list, setList] = useState<Held[] | null>(null);
+  const [to, setTo] = useState(v.key);
+  const [folder, setFolder] = useState(() => folderOf(r.path).replace(/\/$/, ""));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (on && !list) vaults.list().then((l: Held[]) => setList(l), () => setList([v])); }, [on]);
+  if (typeof (vaults as any).move !== "function") return null;
+  if (!on) return <Button small kind="quiet" onClick={() => setOn(true)}>Move</Button>;
+  const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && mayChange(x)));
+  const there = targets.find((x) => x.key === to) ?? v;
+  const go = () => {
+    setBusy(true);
+    (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim()).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
+      (e: unknown) => quiet(e, "Not moved")).finally(() => setBusy(false));
+  };
+  return (
+    <section className="move" aria-label="Move this note">
+      <p className="sect">Move to</p>
+      {targets.length > 1 && <div className="acts" role="group" aria-label="Vault">{targets.map((x) => (
+        <Button key={x.key} small kind={x.key === to ? "primary" : "quiet"} aria-pressed={x.key === to} onClick={() => setTo(x.key)}>{x.key === v.key ? `${x.name} (here)` : x.name}</Button>))}</div>}
+      <Field label="Folder" value={folder} onChange={setFolder} placeholder="No folder" />
+      {to !== v.key && <p className="note-meta">In {there.name} it is a new note: links to it from {v.name} stop working, and its history stays in {v.name}.{!there.mine ? ` Everyone in ${there.name} reads it.` : ""}</p>}
+      <div className="acts"><Button small kind="primary" busy={busy} onClick={go}>Move it</Button> <Button small kind="quiet" disabled={busy} onClick={() => setOn(false)}>Cancel</Button></div>
+    </section>
   );
 }
 
@@ -1200,6 +1232,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
               }} /> : <p className="note-meta">No words yet.</p>}
             </div>
             {canWrite && <Button small onClick={write}>Edit words</Button>}
+            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); if (back) back.onPress(); else open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Fields, links, history, sharing</summary>

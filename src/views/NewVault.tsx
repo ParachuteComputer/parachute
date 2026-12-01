@@ -3,8 +3,10 @@
 // audience and a topic is a folder: "Just me, for a topic" offers a folder in the main vault instead. Then a name and,
 // if they like, one line on what it is for (told to their AI, vault/words.ts). Make it makes the vault on their
 // Parachute and opens it in Vault (vault/signInFlow.ts startNewVault).
-import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+import { heldLevel } from "../vault/reach";
+import { doorOf, folderRecords, shellReq } from "../vault/move";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { useVaults } from "../vault/hooks";
 import { isVaultName } from "../vault/address";
@@ -28,6 +30,68 @@ export const nameFrom = (typed: string) => typed.trim().toLowerCase().replace(/\
 export const folderFrom = (typed: string) => cleanFolder(typed) ?? "";
 
 export default function NewVault() {
+  const [params] = useSearchParams();
+  const share = params.get("share"), folder = cleanFolder(params.get("folder") ?? "");
+  if (share && folder) return <ShareFolder from={share} folder={folder} />;
+  return <MakeVault />;
+}
+
+/** Share this folder (T-476, DESIGN "the rule needs a way to grow"): a folder of one of the person's vaults becomes a
+ *  vault of its own in one step. What moves is shown first, and what doesn't carry; Share makes the vault, moves the
+ *  folder's notes into it (vault/move.ts, once it is open) and lands on its Sharing, to invite the people it is for. */
+function ShareFolder({ from, folder }: { from: string; folder: string }) {
+  const vaults = useVaults();
+  const rec = vaults.find((v) => v.key === from) ?? null;
+  const [notes, setNotes] = useState<{ id: string; path: string }[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [typed, setTyped] = useState(() => nameFrom(folder));
+  const [line, setLine] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ok = !!rec && isMine(rec) && heldLevel(rec) === "write";
+  useEffect(() => {
+    if (!ok) return;
+    let on = true;
+    void doorOf(shellReq, from).then((door) => folderRecords(shellReq, door, from, folder)).then((n) => { if (on) setNotes(n); }, (e: unknown) => { if (on) setFailed(e instanceof Error ? e.message : String(e)); });
+    return () => { on = false; };
+  }, [from, folder, ok]);
+  const bar = <Bar title="Share this folder" back={true} onBack={backOrLauncher} />;
+  if (!rec || !ok) return <main className="screen">{bar}<section className="card"><p>Only a folder in a vault of your own that this device may change can be shared from here.</p></section></main>;
+  const name = nameFrom(typed);
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !rec || !notes?.length) return;
+    if (!isVaultName(name) || name.length < 2) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
+    setBusy(true); setError(null);
+    try { window.location.assign(await startNewVault(originOf(rec.issuer), name, line.trim() || null, { from: rec.key, folder })); }
+    catch (err) { setBusy(false); setError(err instanceof HubRefused ? err.message : signInWords(err)); }
+  }
+  const shown = (notes ?? []).slice(0, 6).map((n) => n.path.slice(folder.length + 1));
+  return (
+    <main className="screen new-vault">
+      {bar}
+      <form className="card stack" onSubmit={go} noValidate>
+        <p><strong>{folder}</strong> becomes a vault of its own, for the people you share it with. Its notes move there from {rec.vault}.</p>
+        {failed ? <p className="error" role="alert">Its notes couldn't be read: {failed}</p>
+          : notes === null ? <p className="quiet" role="status">Reading {folder}…</p>
+          : !notes.length ? <p>{folder} has no notes to move.</p>
+          : <section aria-label="What moves">
+              <p className="small">{notes.length === 1 ? "1 note moves" : `${notes.length} notes move`}:</p>
+              <ul className="plain small">{shown.map((s) => <li key={s}>{s}</li>)}{notes.length > shown.length && <li className="quiet">and {notes.length - shown.length} more</li>}</ul>
+              <p className="small quiet">Links to them from other notes in {rec.vault} stop working, and their history stays in {rec.vault}. Everyone you invite reads all of the new vault.</p>
+            </section>}
+        <label className="field"><span>The vault's name</span>
+          <input autoCapitalize="off" autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={!!error} /></label>
+        <label className="field"><span>What it's for <span className="quiet">(optional)</span></span>
+          <input value={line} maxLength={160} placeholder={`${folder}, kept with the people I share it with`} onChange={(e) => setLine(e.target.value)} /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="primary" type="submit" disabled={busy || !name || !notes?.length}>{busy ? "Sharing…" : `Make ${name || "it"} and move ${notes?.length ?? 0} ${notes?.length === 1 ? "note" : "notes"}`}</button>
+      </form>
+    </main>
+  );
+}
+
+function MakeVault() {
   const vaults = useVaults();
   const nav = useNavigate();
   const main = homeVault(vaults);
