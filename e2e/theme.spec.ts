@@ -160,6 +160,8 @@ test("Look says what each choice does, says what a tap changed, and shows it in 
   await expect(said).toHaveText("Density is Roomy now. Larger text and more room around it.");
   await expect(look.getByRole("group", { name: "Density" }).locator(".choice-says")).toHaveText("Larger text and more room around it.");
   await expect.poll(titlePx).toBeGreaterThan(small);
+  // (once the sheet has come to rest: while it rises it is lower than where it ends)
+  await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const box = async (sel: string) => (await preview.locator(sel).first().boundingBox())!;
   const [save, sh, row] = [await box(".look-preview-button"), await box(".look-preview-sheet"), await box(".look-preview-screen li")];
   expect(save.y + save.height, "the sheet is below Save").toBeLessThanOrEqual(sh.y + 1);

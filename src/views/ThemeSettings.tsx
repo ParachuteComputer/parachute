@@ -8,7 +8,7 @@
 // choice in force does; and one line saying what the last tap changed, or why this device shows no difference.
 import { useEffect, useState } from "react";
 import { makeThemeMine, readTheme, screenNow, themeNow, setDensity, setLook, setMotion, setScheme, setScreen, useTheme } from "../theme/store";
-import { COLOR_KEYS, DENSITIES, LOOK_NAMES, MOTIONS, SCHEMES, type Density, type LookName, type Motion, type Scheme } from "../theme/theme";
+import { COLOR_KEYS, DENSITIES, LOOK_NAMES, MOTIONS, SCHEMES, type Density, type LookName, type Motion, type Scheme, type Theme } from "../theme/theme";
 import { homeVault } from "../shell/frameSource";
 
 const DENSITY_NAME: Record<Density, string> = { compact: "Compact", regular: "Regular", roomy: "Roomy" };
@@ -88,9 +88,12 @@ export default function ThemeSettings() {
   const [beat, setBeat] = useState(0);
   const choices = `${t.theme.look} ${t.theme.density} ${t.theme.scheme} ${t.theme.motion} ${t.from} ${screenNow()}`;
   const say = (line: string) => { const now = themeNow(); setSaid({ line, of: `${now.theme.look} ${now.theme.density} ${now.theme.scheme} ${now.theme.motion} ${now.from} ${screenNow()}` }); setBeat((b) => b + 1); };
-  const act = (f: () => Promise<void>, changed: string) => async () => {
+  // `holds`: does the theme now say what the tap asked? (The write can land and the read after it fail: then nothing
+  // on screen has changed, and the line would claim it had.)
+  const act = (f: () => Promise<void>, changed: string, holds: (now: Theme) => boolean = () => true) => async () => {
     setBusy(true); setError(null); setSaid(null);
-    try { await f(); say(changed); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { await f(); if (holds(themeNow().theme)) say(changed); else setError("Saved, but this device couldn't read it back yet. It shows when it has."); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const still = heldStill();
   const daylight = screenNow() === "daylight";
@@ -110,22 +113,22 @@ export default function ThemeSettings() {
         <>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Style</legend>
-            {(t.theme.look === "daylight" ? LOOK_NAMES : STYLES).map((l) => <label key={l}><input type="radio" name="look" checked={t.theme.look === l} onChange={act(() => setLook(l), here(`Style is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`))} /> {LOOK_NAME[l]}</label>)}
+            {(t.theme.look === "daylight" ? LOOK_NAMES : STYLES).map((l) => <label key={l}><input type="radio" name="look" checked={t.theme.look === l} onChange={act(() => setLook(l), here(`Style is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`), (n) => n.look === l)} /> {LOOK_NAME[l]}</label>)}
             {says(here(LOOK_SAYS[t.theme.look]))}
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Density</legend>
-            {DENSITIES.map((d) => <label key={d}><input type="radio" name="density" checked={t.theme.density === d} onChange={act(() => setDensity(d), `Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`)} /> {DENSITY_NAME[d]}</label>)}
+            {DENSITIES.map((d) => <label key={d}><input type="radio" name="density" checked={t.theme.density === d} onChange={act(() => setDensity(d), `Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, (n) => n.density === d)} /> {DENSITY_NAME[d]}</label>)}
             {says(DENSITY_SAYS[t.theme.density])}
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Light or dark</legend>
-            {SCHEMES.map((s) => <label key={s}><input type="radio" name="scheme" checked={t.theme.scheme === s} onChange={act(() => setScheme(s), here(`Light or dark is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`))} /> {SCHEME_NAME[s]}</label>)}
+            {SCHEMES.map((s) => <label key={s}><input type="radio" name="scheme" checked={t.theme.scheme === s} onChange={act(() => setScheme(s), here(`Light or dark is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`), (n) => n.scheme === s)} /> {SCHEME_NAME[s]}</label>)}
             {says(here(SCHEME_SAYS[t.theme.scheme]))}
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Motion</legend>
-            {MOTIONS.map((m) => <label key={m}><input type="radio" name="motion" checked={t.theme.motion === m} onChange={act(() => setMotion(m), `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" && still ? still : MOTION_SAYS[m]}`)} /> {MOTION_NAME[m]}</label>)}
+            {MOTIONS.map((m) => <label key={m}><input type="radio" name="motion" checked={t.theme.motion === m} onChange={act(() => setMotion(m), `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" && still ? still : MOTION_SAYS[m]}`, (n) => n.motion === m)} /> {MOTION_NAME[m]}</label>)}
             {says(t.theme.motion === "flowing" && still ? `${MOTION_SAYS.flowing} ${still}` : MOTION_SAYS[t.theme.motion])}
           </fieldset>
           {t.from === "built-in" && <button type="button" className="quiet-button" disabled={busy} onClick={act(makeThemeMine, `This look is yours now, kept in ${home.vault}.`)}>Make this look mine</button>}
