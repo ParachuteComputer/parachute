@@ -43,19 +43,31 @@ describe("the person's words for their AI", () => {
     await expect(sayLine(rec("family"), "x")).rejects.toThrow("this needs your own sign-in for the vault");
   });
 
-  it("tells the main vault's door once a session, again at a new choice, and tries again after a failure", async () => {
+  it("tells the main vault's door once for this device, again at each choice, and never asks a door that refused twice", async () => {
+    localStorage.clear();
     tellMain(rec("one"));
     tellMain(rec("one"));
-    await Promise.resolve();
-    expect(calls.filter((c) => c.method === "PUT")).toEqual([expect.objectContaining({ url: "https://hub.example/account/vaults/one/brief", body: { main: true } })]);
-    tellMain(rec("one"), true);
-    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(2);
-    // a door that refuses (the vault is shared) or is offline changes nothing on screen, and is asked again next time
-    answer = () => Response.json({ error: "shared_vault", message: "shared" }, { status: 409 });
-    tellMain(rec("two"));
     await new Promise((r) => setTimeout(r, 0));
-    tellMain(rec("two"));
-    expect(calls.filter((c) => c.url.includes("/two/"))).toHaveLength(2);
+    const puts = () => calls.filter((c) => c.method === "PUT");
+    expect(puts()).toEqual([expect.objectContaining({ url: "https://hub.example/account/vaults/one/brief", body: { main: true } })]);
+    // kept on the device: a later session says nothing more for the same vault
+    expect(localStorage.getItem("parachute.main.told.v1")).toBe(rec("one").key);
+    // the person chooses: told again, whatever was kept
+    tellMain(rec("one"), true);
+    expect(puts()).toHaveLength(2);
+    // a door that refuses (the vault is shared) is settled: every later call in Vault sends nothing
+    answer = () => Response.json({ error: "shared_vault", message: "shared" }, { status: 409 });
+    for (let i = 0; i < 5; i++) tellMain(rec("two"));
+    await new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 5; i++) tellMain(rec("two"));
+    expect(calls.filter((c) => c.url.includes("/two/"))).toHaveLength(1);
+    expect(localStorage.getItem("parachute.main.told.v1")).toBe(rec("two").key);
+    // offline: one try this session, nothing kept, so the next session asks again
+    answer = () => { throw new TypeError("offline"); };
+    for (let i = 0; i < 3; i++) tellMain(rec("three"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.filter((c) => c.url.includes("/three/"))).toHaveLength(1);
+    expect(localStorage.getItem("parachute.main.told.v1")).toBe(rec("two").key);
     tellMain(null);
   });
 });

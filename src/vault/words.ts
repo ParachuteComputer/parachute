@@ -3,9 +3,10 @@
 // address (its connect brief and `list-vaults`). Said with this device's own sign-in for that vault; an AI's
 // connection can't change them. A door from before this (no route: 404 or 405) keeps nothing, and nothing is shown.
 //
-// The main vault here is the same choice as the app's own (shell/frameSource.ts homeVault): told to the door whenever
-// it is chosen and once a session, so the door's word follows the person's. A door calls a vault main only while
-// nobody else is in it, whatever it was told.
+// The main vault here is the same choice as the app's own (shell/frameSource.ts homeVault): told to the door when
+// the person chooses it, and once per device when Vault first lists their vaults (tellMain). The choice is still kept
+// per device, so two devices that chose differently each tell the door at their choice and the later one stands. A
+// door calls a vault main only while nobody else is in it, whatever it was told.
 import { withCurrentToken } from "./client";
 import { findVault, originOf, type VaultRecord } from "./store";
 
@@ -31,11 +32,26 @@ export const readWords = (rec: VaultRecord): Promise<Words | null> => ask(rec).c
 /** Say the vault's line (empty: clear it). Throws the door's own words when it refuses. */
 export const sayLine = (rec: VaultRecord, line: string): Promise<Words | null> => ask(rec, { for: line.trim() ? line : null });
 
-const told = new Set<string>();
-/** Tell the main vault's door that it is the person's main vault: once a session for a vault, and at each new choice
- *  (`again`). Quiet: a door that keeps none, is offline, or says the vault is shared changes nothing on screen. */
-export function tellMain(rec: VaultRecord | null | undefined, again = false): void {
-  if (!rec || (!again && told.has(rec.key))) return;
-  told.add(rec.key);
-  void ask(rec, { main: true }).catch(() => { told.delete(rec.key); });
+/** The vault this device last told a door is main (kept on the device, so each device says its choice once). */
+const TOLD_KEY = "parachute.main.told.v1";
+const kept = (): string | null => { try { return localStorage.getItem(TOLD_KEY); } catch { return null; } };
+const keep = (key: string) => { try { localStorage.setItem(TOLD_KEY, key); } catch { /* this session only */ } };
+const tried = new Set<string>();
+
+/**
+ * Tell the main vault's door that it is the person's main vault. At each choice the person makes (`chosen`), and
+ * otherwise once for this device: a device whose main vault was never chosen says its default one time, and never
+ * again, so two devices with different defaults don't take turns. One try a session: a door that refuses (the vault
+ * is shared, a sign-in that only reads) is not asked again, and one that couldn't be reached is asked next session.
+ * Quiet: nothing on screen changes either way.
+ */
+export function tellMain(rec: VaultRecord | null | undefined, chosen = false): void {
+  if (!rec) return;
+  if (!chosen && (tried.has(rec.key) || kept() === rec.key)) return;
+  tried.add(rec.key);
+  void ask(rec, { main: true }).then(() => keep(rec.key), (e: unknown) => {
+    // refused: settled, don't ask again from this device until a new choice
+    const status = (e as { status?: number } | null)?.status;
+    if (typeof status === "number" && status >= 400 && status < 500) keep(rec.key);
+  });
 }

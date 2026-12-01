@@ -132,7 +132,7 @@ no *Vaults it reaches*, no reach lines, no main vault (`vault/several.ts`).
   time; its card offers a choice of one, its own vault chosen. In the grant's key and the asks' hash only when declared.
   An older build doesn't read it and asks as for any pick.
 - **Not yet.** The long-press in the list doesn't offer Change yet (the applet's menu and Settings do). Taking a vault out drops nothing
-  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it.
+  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it. Connect, which keeps its pick for vaults, is given the address of every door the person holds a vault on (an address reads no notes), so an AI can be connected to each. And the main vault is told to its door (`PUT /account/vaults/<v>/brief`, `src/vault/words.ts`) when the person chooses it and once per device, so the door can tell their AI which vault is theirs; the choice itself is still kept per device.
 
 **Older builds.** A build from before this doesn't know picks. There, Parachute's own Vault, Notes, Connect and Home
 still reach every vault that device holds, until the app is updated. For an applet with a card, the two undo each

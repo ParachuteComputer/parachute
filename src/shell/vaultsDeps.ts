@@ -132,11 +132,11 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
     ...(opts.ask ? { ask: opts.ask } : {}),
-    list: () => { if (opts.lists) tellMain(homeVault()); return heldVaults(opts.given, opts.lists ? hiddenNow() : undefined); },
+    list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined),
     hubs: () => heldHubs(opts.given, !!opts.everyHub),
     ...(opts.lists ? ((l) => ({
       // what the person hid, read before the list is given (signed in the main vault, or kept on this device)
-      listed: async () => heldVaults(opts.given, await readHidden().catch(() => hiddenNow())),
+      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, await readHidden().catch(() => hiddenNow())); },
       others: async () => otherVaults(await readHidden().catch(() => hiddenNow())),
       hide: async (ref: string, hidden: boolean) => {
         if (!l.tapped()) throw notTapped();
