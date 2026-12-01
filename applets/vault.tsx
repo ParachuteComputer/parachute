@@ -195,8 +195,9 @@ export default function Vault() {
       // `show: "new"`: a new note there, ready to type in (the host's "Write a note": docs/HOSTING.md)
       fresh: l.show === "new" && !l.record ? freshKey() : null }); };
     ready().then((r: { launch?: { vault?: string; record?: string; show?: string } }) => { take(r.launch ?? null); return load(); }, setFailed);
-    // a new note never written in isn't where a return to Vault opens
-    setAt((a: At) => (a.fresh && !a.record ? { ...a, fresh: null } : a));
+    // a new start opens on the vault's notes (T-476 demo snag 10: it reopened on Types and tables, or Changes, wherever it
+    // was left); a note left open stays open, and the vault too. A new note never written in isn't where it opens either
+    setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, tables: false, type: null, fresh: a.fresh && !a.record ? null : a.fresh }));
     return onLaunch(take);
   }, []);
   if (failed) return <Page title="Vault"><Problem error={failed} onRetry={load}>Your vaults couldn't be read</Problem></Page>;
