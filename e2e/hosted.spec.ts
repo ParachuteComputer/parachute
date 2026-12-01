@@ -135,13 +135,13 @@ test("on Parachute Cloud, Settings › Your account links out to the account pag
   // (SHOTS: a folder for the walkthrough's pictures)
   if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-01-settings-your-account.png` }); }
   // the page that serves the app serves the account page too (my.parachute.computer/console): links out, in a new tab
-  for (const [name, href] of [["Download everything", `${origin}/console#vaults`], ["Connected AIs", `${origin}/console#vaults`], ["Delete my account", `${origin}/console`]]) {
+  for (const [name, href] of [["Download everything", `${origin}/console#download`], ["Connected AIs", `${origin}/console#connected`], ["Delete my account", `${origin}/console#delete`]]) {
     const link = account.getByRole("link", { name });
     await expect(link).toHaveAttribute("href", href);
     await expect(link).toHaveAttribute("target", "_blank");
   }
   const [tab] = await Promise.all([page.context().waitForEvent("page"), account.getByRole("link", { name: "Connected AIs" }).click()]);
-  await expect.poll(() => tab.url()).toBe(`${origin}/console#vaults`);
+  await expect.poll(() => tab.url()).toBe(`${origin}/console#connected`);
   await tab.close();
 
   // Vault › Sharing: no "Show them all" (it asked the hub for admin and still never listed what Cloud connects), one line

@@ -77,7 +77,8 @@ Three layers, from what no record can touch to what is most yours.
    and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
    step in Start here on a new vault, and one line at the top of Vault (*Your AI isn't connected yet · Connect it*, hideable) until an AI has written in the home vault. On Parachute Cloud, what the account
    holds is in Settings → **Your account** (T-476 sims): **Download everything**, **Connected AIs** and **Delete my
-   account**, each a link out to Cloud's account page (a new tab; the system browser in the app). On a hub of your own
+   account**, each a link out to its own part of Cloud's account page (`#download`, `#connected`, `#delete`; a new tab,
+   the system browser in the app). On a hub of your own
    there is no such group.
 3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
    the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.

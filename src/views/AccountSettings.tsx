@@ -34,10 +34,6 @@ function useAccountPage(home: VaultRecord | null): string | null {
   return `${own ?? door ?? issuer}/console`;
 }
 
-/** The anchor the page's vaults are under (Cloud's renderConsole `<section id="vaults">`): each vault's card there has
- *  its Download everything and its Connected apps. Delete my account has no anchor: it is the fold at the page's foot. */
-const VAULTS = "#vaults";
-
 export default function AccountSettings() {
   const home = homeVault(useVaults());
   const page = useAccountPage(home);
@@ -53,10 +49,12 @@ export default function AccountSettings() {
     <section className="card" aria-labelledby="s-account">
       <h3 id="s-account" className="sr-only">Your account on Parachute Cloud</h3>
       <p className="settings-lead small">These open your account page on Parachute Cloud.</p>
+      {/* each row lands on its own part of the page (Cloud's console anchors: #download, #connected, and #delete, which
+          opens the folded delete section on arrival) */}
       <ul className="plain account-rows">
-        {row(`${page}${VAULTS}`, "Download everything", "Each vault has its own download, as Markdown files.")}
-        {row(`${page}${VAULTS}`, "Connected AIs", "Under each vault: the AIs and apps that reach it, to disconnect.")}
-        {row(page, "Delete my account", "At the foot of the page.")}
+        {row(`${page}#download`, "Download everything", "Each vault has its own download, as Markdown files.")}
+        {row(`${page}#connected`, "Connected AIs", "Under each vault: the AIs and apps that reach it, to disconnect.")}
+        {row(`${page}#delete`, "Delete my account", "At the foot of the page.")}
       </ul>
     </section>
   );
