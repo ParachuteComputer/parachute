@@ -41,7 +41,7 @@ export const RULES: readonly Rule[] = [
   // how things move (docs/DESIGN-RULES.md): on the theme's curves and times, which are still under reduce-motion, and
   // only transform and opacity, so nothing moves the page under the reader
   { id: "motion", what: "motion of its own (a time or curve of its own, `all`, or a script moving it)",
-    use: "the parts, which already move; else transform and opacity on var(--ease-out), var(--ease-in-out), var(--ease-drawer) and var(--t-press), var(--t-state), var(--t-sheet), var(--t-step), var(--t-swap)",
+    use: "the parts, which already move; else transform and opacity on var(--ease-out), var(--ease-in-out), var(--ease-drawer) and var(--t-press), var(--t-state), var(--t-sheet), var(--t-step), var(--t-swap), var(--t-page)",
     test: new RegExp([
       String.raw`\b(?:transition|animation)(?:-(?:duration|delay|timing-function)|Duration|Delay|TimingFunction)?\s*:[^;{}\n]*?(?:(?<![\w-])\d*\.?\d+m?s\b|cubic-bezier\(|steps\(|\bease-in\b(?!-)|\ball\b)`,
       String.raw`\.animate\s*\(\s*[\[{]`,
@@ -52,15 +52,20 @@ export const RULES: readonly Rule[] = [
       String.raw`\btransition(?:-property|Property)?\s*:[^;{}\n]*?(?<![\w-])(?:width|height|top|left|right|bottom|inset|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|max-height|max-width|min-height)(?![\w-])`,
       String.raw`<img\b(?![^>]*?(?:=>[^>]*?)*\b(?:width|height)\s*=)`,
     ].join("|")) },
+  // the rhythm (T-476 coherence, call 5): space comes in steps of 4 (var(--s1) to var(--s6), 4 to 32 px), or the density's
+  // --pad and --gap. A hairline (1 or 2 px) and an offset back (a negative margin) are not spacing.
+  { id: "spacing", what: "spacing off the rhythm (a padding, margin or gap in px that isn't a step of 4)",
+    use: "var(--s1) 4px, var(--s2) 8px, var(--s3) 12px, var(--s4) 16px, var(--s5) 24px, var(--s6) 32px, or var(--pad), var(--gap)",
+    test: new RegExp(String.raw`\b(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:[^;{}\n"']*?(?<![\w.-])(?:\d+[13579]|[3579]|\d*[02468][26]|6|\d*[13579][048]|\d*\.\d+)px\b|\b(?:padding|margin|gap|rowGap|columnGap)(?:Top|Bottom|Left|Right|Inline|Block)?\s*:\s*["'][^"']*?(?<![\w.-])(?:\d+[13579]|[3579]|\d*[02468][26]|6|\d*[13579][048]|\d*\.\d+)px\b`) },
   // the screen and its states
   { id: "page", what: "its own <main> or page title", use: "Page (its title, kicker, aside and pull to refresh)", test: /<(?:main|h1)[\s>]/ },
   { id: "lists", what: "a list of its own", use: "List (rows, a long list drawn only where it shows, More)", test: /<(?:ul|ol)[\s>]/ },
   { id: "loading", what: "its own reading line", use: "Loading", test: /(?<!<Loading[^<>]*>[^<]*)\b(?:Reading|Loading)\b[^"'`<>{}\n]{0,40}(?:…|\.\.\.)/ },
   { id: "problems", what: "its own error line", use: "Problem (a screen's failure, with Try again) or toast(text, { error: true }) after an action",
     test: /\brole\s*=\s*\{?\s*["']alert["']|className\s*=\s*\{?[^}>]*["'`](?:[\w-]+\s+)*(?:err|error)\b/ },
-  { id: "status", what: "its own status line", use: "toast (after an action), Loading (while reading)", test: /\brole\s*=\s*\{?\s*["']status["']|\baria-live\b/ },
+  { id: "status", what: "its own status line", use: "Said (what a tap just did, where it stands), toast (after an action that leaves), Loading (while reading)", test: /\brole\s*=\s*\{?\s*["']status["']|\baria-live\b/ },
   // forms, search, buttons
-  { id: "forms", what: "an input of its own", use: "Field (a line), Write (a box to write in, and its action), Search", test: /<(?:input|textarea|select)[\s>/]/ },
+  { id: "forms", what: "an input of its own", use: "Field (a line), Write (a box to write in, and its action), Search, Choice (one of two to four)", test: /<(?:input|textarea|select)[\s>/]/ },
   { id: "search", what: "its own search box", use: "Search", test: /type\s*=\s*["']search["']/ },
   { id: "buttons", what: "a button of its own", use: "Button (primary, plain, quiet; small), a List row's onPress", test: /<button[\s>]|border-radius\s*:\s*999px/ },
   // voice

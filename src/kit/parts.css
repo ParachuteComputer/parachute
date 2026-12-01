@@ -340,3 +340,25 @@ select.pa-finput { appearance: auto; }
 .pa-mail-text details.pa-quote > summary { display: inline-block; cursor: pointer; list-style: none; font: var(--fs-small)/1.6 var(--sans); border: 1px solid var(--line); border-radius: 999px; padding: 0 10px; white-space: normal; }
 .pa-mail-text details.pa-quote > summary::-webkit-details-marker { display: none; }
 }
+
+/* T-476 coherence: the parts every screen shares (docs/DESIGN-RULES.md, "One system")
+   a row that opens a page says so at its end */
+@layer parachute.parts {
+.pa-row:has(> .pa-row-go) { position: relative; padding-inline-end: calc(var(--s4, 16px) + 4px); }
+.pa-row-go { position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%); color: var(--muted); opacity: .75; }
+/* Choice: a segment of two to four, and what the chosen one does under it */
+.pa-choice { margin: 0 0 var(--s3, 12px); }
+.pa-choice-label { display: block; margin: 0 0 var(--s1, 4px); font-size: var(--fs-label); font-weight: 600; color: var(--label-ink, var(--muted)); text-transform: var(--label-transform, none); letter-spacing: var(--label-track, 0); }
+.pa-seg { display: flex; gap: 2px; padding: 3px; border-radius: var(--radius-field, var(--radius)); background: var(--tint, color-mix(in srgb, var(--text) 6%, transparent)); }
+.pa-seg > button { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 0 var(--s2, 8px); border: 0; border-radius: calc(var(--radius-field, var(--radius)) - 3px); background: none; color: var(--text); font: inherit; font-size: var(--fs-small); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--t-press) var(--ease-out); }
+.pa-seg > button[aria-checked="true"] { background: var(--surface); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+.pa-seg > button:disabled { cursor: default; opacity: .6; }
+.pa-choice-says { margin: var(--s1, 4px) 0 0; font-size: var(--fs-small); color: var(--muted); }
+/* Said: what a tap just did, in ink; empty, it holds no room */
+.pa-said { display: flex; gap: var(--s2, 8px); align-items: flex-start; margin: var(--s2, 8px) 0 0; font-size: var(--fs-small); }
+.pa-said:empty { margin: 0; }
+.pa-said-tick { flex: none; margin-top: 3px; color: var(--accent); }
+.pa-said-then { font-weight: 400; color: var(--muted); }
+:root[data-look="daylight"] .pa-seg > button[aria-checked="true"] { background: var(--text); color: var(--bg); box-shadow: none; }
+}
+

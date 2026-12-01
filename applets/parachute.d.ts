@@ -312,11 +312,17 @@ declare module "parachute" {
     under?: ReactNode;
     label?: string;
     data?: Record<string, string>;
+    /** it opens a page of its own: a › at its end (level 10; an older app leaves it out) */
+    go?: boolean;
   }
   export function Page(props: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode }): ReactNode;
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
+  /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10). */
+  export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;
+  /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */
+  export function Said(props: { children?: ReactNode; then?: ReactNode }): ReactNode;
   export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean }): ReactNode;
   export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;

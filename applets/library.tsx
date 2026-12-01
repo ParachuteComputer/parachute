@@ -1246,7 +1246,7 @@ const STYLES = `
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .lib-reading-title {
   margin: 0;
@@ -1265,7 +1265,7 @@ const STYLES = `
 }
 .lib-job {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .lib-job-name {
   margin: 0;
@@ -1282,12 +1282,12 @@ const STYLES = `
   margin: 0 0 calc(var(--gap) * 1.4);
 }
 .lib-section-label {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-family: var(--serif);
   font-style: italic;
   font-size: var(--fs-body);
   color: var(--muted);
-  padding-bottom: 6px;
+  padding-bottom: 8px;
   border-bottom: var(--line-head);
 }
 .lib-shelf-grid {
@@ -1301,7 +1301,7 @@ const STYLES = `
   flex-direction: column;
   gap: 8px;
   cursor: pointer;
-  padding: 6px;
+  padding: 8px;
   margin: -6px;
   border-radius: var(--radius-card);
   transition: transform var(--t-press) var(--ease-out), opacity var(--t-state) var(--ease-out);
@@ -1343,7 +1343,7 @@ const STYLES = `
   flex-direction: column;
   justify-content: space-between;
   box-sizing: border-box;
-  padding: 14px 12px;
+  padding: 12px 12px;
   background: var(--card-fill);
   border-left: 3px solid var(--accent);
 }
@@ -1400,7 +1400,7 @@ const STYLES = `
 .lib-book-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
+  gap: 4px 12px;
   font-size: var(--fs-small);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1462,7 +1462,7 @@ const STYLES = `
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   max-width: min(calc(100vw - 24px), 540px);
   padding: 8px 12px 8px 16px;
   background: var(--surface);
@@ -1483,7 +1483,7 @@ const STYLES = `
 }
 .lib-quote-preview {
   margin: 0 0 var(--gap);
-  padding: 8px 14px;
+  padding: 8px 12px;
   border-left: var(--line-quote);
   font-family: var(--serif);
   font-size: var(--fs-lead);
@@ -1503,7 +1503,7 @@ const STYLES = `
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin-top: calc(var(--gap) * 2);
   padding-top: var(--gap);
   border-top: var(--line-head);
@@ -1527,7 +1527,7 @@ const STYLES = `
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .lib-summary-title {
   margin: 0;

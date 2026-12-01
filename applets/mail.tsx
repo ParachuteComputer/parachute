@@ -93,21 +93,21 @@ const CSS = `
 .mail .subj, .mail .pre { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mail .subj { color: var(--text); }
 .mail .pa-strong .subj { font-weight: 700; }
-.flag { margin-left: 6px; }
-.msg h2, .thread-subject { font: var(--title-weight) var(--fs-head)/1.2 var(--serif); margin: 6px 0 12px; overflow-wrap: anywhere; }
-.msg .meta { color: var(--muted); font-size: var(--fs-small); margin-bottom: 10px; overflow-wrap: anywhere; }
+.flag { margin-left: 8px; }
+.msg h2, .thread-subject { font: var(--title-weight) var(--fs-head)/1.2 var(--serif); margin: 8px 0 12px; overflow-wrap: anywhere; }
+.msg .meta { color: var(--muted); font-size: var(--fs-small); margin-bottom: 8px; overflow-wrap: anywhere; }
 .msg .meta .who { color: var(--text); font-weight: 600; }
 .msg .body { overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 12px; }
 .held .body { white-space: pre-wrap; font: var(--fs-body)/1.55 var(--serif); }
-.msg + .msg { margin-top: 18px; }
-.msg.folded + .msg, .msg + .msg.folded { margin-top: 6px; }
+.msg + .msg { margin-top: 16px; }
+.msg.folded + .msg, .msg + .msg.folded { margin-top: 8px; }
 .msg.folded .pre { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.files { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; } .files span { border: 1px solid var(--line); border-radius: var(--radius-field); padding: 2px 8px; font-size: var(--fs-small); }
+.files { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; } .files span { border: 1px solid var(--line); border-radius: var(--radius-field); padding: 2px 8px; font-size: var(--fs-small); }
 .compose .pa-write-box { min-height: 14em; }
-.review { border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); padding: 12px 14px; margin: 12px 0; background: var(--card-fill); box-shadow: var(--shadow-card); }
+.review { border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); padding: 12px 12px; margin: 12px 0; background: var(--card-fill); box-shadow: var(--shadow-card); }
 .review pre { white-space: pre-wrap; font: var(--fs-body)/1.5 var(--serif); margin: 8px 0 0; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; }
-.held .why { border-left: 3px solid var(--text); padding: 2px 10px; margin: 8px 0 12px; }
-.held-note { border: 1px dashed var(--line); border-radius: var(--radius-field); padding: 8px 10px; margin: 10px 0; }
+.held .why { border-left: 3px solid var(--text); padding: 2px 8px; margin: 8px 0 12px; }
+.held-note { border: 1px dashed var(--line); border-radius: var(--radius-field); padding: 8px 8px; margin: 8px 0; }
 .outcome { font-weight: 600; margin: 12px 0; }
 .outcome.refused { color: var(--danger); }
 `;

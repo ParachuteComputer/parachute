@@ -15,7 +15,7 @@ import { plain, stripExt } from "../applet/contract";
 import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
-import { DEFAULT_THEME, hourOf, MOTION_CSS, onScreen, recordOf, themeFrom, TOKEN_KEYS, TYPE_SCALE, tokensOf, withLook, withTodays, type Hour, type ScreenChoice, type Theme, type Tokens } from "./theme";
+import { DEFAULT_THEME, hourOf, MOTION_CSS, SPACE, onScreen, recordOf, themeFrom, TOKEN_KEYS, TYPE_SCALE, tokensOf, withLook, withTodays, type Hour, type ScreenChoice, type Theme, type Tokens } from "./theme";
 import { FONTS_CSS } from "./fonts";
 
 export const THEME_TAG = "parachute-theme";
@@ -106,6 +106,8 @@ export function applyToDocument() {
   const s = document.documentElement.style;
   for (const k of TOKEN_KEYS) s.setProperty(`--${k}`, t[k]);
   for (const [k, v] of Object.entries(TYPE_SCALE)) s.setProperty(`--fs-${k}`, `calc(var(--size) * ${v})`);
+  for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
+  s.setProperty("--row", "calc(var(--size) * 3.25)");
   s.setProperty("color-scheme", t.scheme);
   // how things move: the curves and times once, in a sheet (so the device's reduce-motion can still them), and the
   // theme's choice on the root

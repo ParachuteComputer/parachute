@@ -3,7 +3,10 @@
 // here is a promise to applets written against it (docs/WRITE-AN-APPLET.md): add with care, never change a prop's
 // meaning. Each part imports only React, so it could later be shared as a record of its own (step 6).
 //   Days    what changed, a day at a time: a column of ink marks per day (a tally), weeks set apart, today marked
-//   List    rows under a label: a title, a line below, a word at the right, and an optional glyph or box to tick; a row may be tapped
+//   List    rows under a label: a title, a line below, a word at the right, and an optional glyph or box to tick; a row may be tapped,
+//           and one that opens a page of its own says so with › (`go`)
+//   Choice  one of two to four, side by side, and a line under it saying what the one chosen does (T-476 coherence)
+//   Said    the one line that says what a tap just did: in ink, with a tick, under the thing tapped
 //   Card    a raised block with a title
 //   Field   a line to write on, with one action (Enter does it too)
 //   Empty   what shows when there is nothing yet: a sprig and a line
@@ -74,6 +77,8 @@ export type Row = {
   label?: string;
   /** data- attributes, for an applet's own tests: { room: "…" } is data-room */
   data?: Record<string, string>;
+  /** it opens a page of its own (a ›; T-476): a row that does something where it stands has none */
+  go?: boolean;
 };
 /** Rows under a label. A row with `onPress` is a button. A long list costs little: a row off screen isn't drawn until
  *  it scrolls near. `more` puts a button under the last row that asks for the next page (older entries, more mail). */
@@ -111,6 +116,7 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
               {r.meta != null && r.meta !== "" && <span className="pa-row-meta">{r.meta}</span>}
               {r.aside != null && r.aside !== "" && <span className="pa-row-aside">{r.aside}</span>}
               {r.under != null && r.under !== "" && <span className="pa-row-under">{r.under}</span>}
+              {r.go && <svg className="pa-row-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg>}
             </>
           );
           return <li key={r.key ?? i} className={r.key !== undefined && fresh.current.has(r.key) ? "pa-fresh" : undefined}>{r.onPress
@@ -120,6 +126,51 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
       </ul>
       {more && <button type="button" className="pa-more" disabled={more.busy} onClick={more.onPress}>{more.busy ? "Reading…" : more.label}</button>}
     </section>
+  );
+}
+
+/** One of two to four, side by side (a segment), and under it one line saying what the chosen one does, so a choice
+ *  says what it is for before and after the tap (T-476: "changing Flowing to Still, theres no clear feedback").
+ *  More than four, or long words: a List of rows with `check`. Each option is a radio to a screen reader. */
+export function Choice<T extends string>({ label, options, value, onChange, disabled }: {
+  label: string;
+  options: readonly { value: T; label: string; says?: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const chosen = options.find((o) => o.value === value);
+  const move = (by: number) => {
+    const i = options.findIndex((o) => o.value === value);
+    const next = options[(i + by + options.length) % options.length];
+    if (next) onChange(next.value);
+  };
+  return (
+    <div className="pa-choice">
+      <span className="pa-choice-label" id={`${id}-l`}>{label}</span>
+      <div className="pa-seg" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={chosen?.says ? `${id}-s` : undefined}
+        onKeyDown={(e) => { if (disabled) return; if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); move(1); } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); move(-1); } }}>
+        {options.map((o) => (
+          <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} disabled={disabled}
+            onClick={() => { if (o.value !== value) onChange(o.value); }}>{o.label}</button>
+        ))}
+      </div>
+      {chosen?.says != null && chosen.says !== "" && <p className="pa-choice-says" id={`${id}-s`}>{chosen.says}</p>}
+    </div>
+  );
+}
+
+/** The one line that says what a tap just did ("Motion is Still now."; "Saved to Inbox."), under the thing tapped, in
+ *  ink with a tick; `then` adds what follows from it, quieter. Empty, it keeps its place and says nothing, so a screen
+ *  reader hears the line when it comes. After an action that leaves the screen, `toast` instead. */
+export function Said({ children, then }: { children?: ReactNode; then?: ReactNode }) {
+  const has = children != null && children !== "" && children !== false;
+  return (
+    <p className="pa-said" role="status">
+      {has && <><svg className="pa-said-tick" viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" /></svg>
+        <span><strong>{children}</strong>{then != null && then !== "" && <> <span className="pa-said-then">{then}</span></>}</span></>}
+    </p>
   );
 }
 

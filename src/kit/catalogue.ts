@@ -72,7 +72,7 @@ export const CATALOGUE: readonly Entry[] = [
   // ── showing things ──
   { name: "List", group: "Showing things",
     what: "Things of a kind, as rows under a label.",
-    use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.",
+    use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button; one that opens a page of its own says so with `go` (a ›), and its `aside` says what is set there now.",
     instead: "Never a list element of your own, and never one `Card` per row. A status is a word in `aside` or `meta`, not a coloured pill.",
     code: `<List label="Reading · 2" rows={[
   { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", glyph: "❧", onPress: () => {} },
@@ -155,6 +155,25 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<div className="pa-actions">
   <Button onClick={() => toast("Saved")}>Say it worked</Button>
   <Button onClick={() => toast("Not saved: it changed somewhere else", { error: true })}>Say it failed</Button>
+</div>` },
+
+  { name: "Choice", group: "Actions",
+    what: "One of two to four, side by side, with a line under it saying what the chosen one does.",
+    use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), so the choice explains itself before and after the tap.",
+    instead: "More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.",
+    setup: `const [motion, setMotion] = useState<"flowing" | "still">("flowing");`,
+    code: `<Choice label="Motion" value={motion} onChange={setMotion} options={[
+  { value: "flowing", label: "Flowing", says: "Sheets rise and pages ease in, briefly." },
+  { value: "still", label: "Still", says: "Nothing moves." },
+]} />` },
+  { name: "Said", group: "Actions",
+    what: "The one line that says what a tap just did, under the thing tapped.",
+    use: "After a change that stays on the screen: a setting, a form you keep using. In ink with a tick; `then` says what follows, quieter.",
+    instead: "After an action that leaves the screen or finishes a task, `toast`. While reading, `Loading`. Never a status line of your own.",
+    setup: `const [said, setSaid] = useState("");`,
+    code: `<div>
+  <Button onClick={() => setSaid("Saved to Inbox.")}>Keep it</Button>
+  <Said then="It shows in Vault.">{said}</Said>
 </div>` },
 
   // ── states ──
