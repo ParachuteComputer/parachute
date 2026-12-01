@@ -3,7 +3,8 @@
 // from Settings used to be a link to the list, so it left Settings behind and added a step. Now it is one step back in
 // what the person did, to the screen and the scroll they came from (the browser restores the scroll of an entry it goes
 // back to; a link forward never could); the phone's Back does the same; and a screen opened by a link from outside,
-// with nothing behind it, goes to the place it names.
+// with nothing behind it, goes to the place it names. It runs in Chromium at a phone's size (the web app, Android's
+// WebView) and in WebKit at a Mac's (the Mac app's WKWebView): where Back lands in a page is the engine's own restoring.
 import { expect, test, type Locator, type Page } from "./test";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -26,14 +27,15 @@ async function settingsAt(page: Page, link: string) {
   const a = page.getByRole("link", { name: link, exact: true });
   await a.evaluate((el) => el.scrollIntoView({ block: "center" }));
   // (the screen has settled: its sections are read, and the scroll is where it was put)
-  await expect.poll(async () => { const a1 = await y(page); await page.waitForTimeout(150); return (await y(page)) === a1 && a1 > 200; }).toBe(true);
+  await expect.poll(async () => { const a1 = await y(page); await page.waitForTimeout(150); return (await y(page)) === a1; }).toBe(true);
   return a;
 }
 
 test("Settings › Add a Parachute › Back lands on Settings, where it was scrolled to, and adds no step", async ({ page }) => {
   const add = await settingsAt(page, "Add a Parachute");
   const was = await top(add), steps = await entries(page);
-  expect(await y(page), "Settings is scrolled well down").toBeGreaterThan(200);
+  // (at a phone's size Settings is scrolled well down here; on a wide screen it may all fit, and the place still holds)
+  if ((page.viewportSize()?.width ?? 0) < 600) expect(await y(page), "Settings is scrolled well down").toBeGreaterThan(200);
   await add.click();
   await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
   expect(await y(page), "a new screen starts at its top").toBe(0);

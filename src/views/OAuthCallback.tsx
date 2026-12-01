@@ -88,7 +88,8 @@ export default function OAuthCallback() {
           <a className="primary" href={approve}>Approve on your hub</a>
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
-          {back ? <Link to={back}>Go back</Link> : listVaults().length ? <Link to="/applets">Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"}>Try again</Link>}
+          {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
+          {back ? <Link to={back} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}
       </div>}
     </main>

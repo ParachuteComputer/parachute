@@ -1,5 +1,4 @@
-import type React from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { atFirstEntry } from "./history";
 
@@ -20,7 +19,7 @@ export function Bar({ title, back, deadEnd, onBack, onMenu, children }: { title:
   deadEnd?: boolean;
   onBack?: (nav: (to: string | number, o?: { replace?: boolean }) => void) => void; onMenu?: () => void; children?: ReactNode }) {
   // a plain tap goes back; with a modifier (a new tab) the link is the named address, as any link
-  const plain = (e: React.MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+  const plain = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
   const nav = useNavigate();
   const go = nav as (to: string | number, o?: { replace?: boolean }) => void;
   return (

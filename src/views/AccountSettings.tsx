@@ -8,8 +8,7 @@
 // origin when that Parachute serves this page (vault/hosted.ts), else from where the hub's descriptor puts its account
 // (`account_mcp_endpoint`'s origin), else the issuer, whose /console sends on to the front door.
 import { useEffect, useState } from "react";
-import { useLocation, useNavigationType } from "react-router";
-import { atFirstEntry } from "../ui/history";
+import { useLocation } from "react-router";
 import { openLinkOut } from "../shell/device";
 import { homeVault } from "../shell/frameSource";
 import { useVaults } from "../vault/hooks";
@@ -40,10 +39,7 @@ export default function AccountSettings() {
   const page = useAccountPage(home);
   // Sharing's line comes here (each tap a new visit, so it scrolls even when Settings is open)
   const at = useLocation();
-  // (not when they come Back to it: then it is where they left it, as the browser restores it; a link from outside,
-  // the first entry, still goes to its part)
-  const type = useNavigationType();
-  useEffect(() => { if (page && at.hash === "#account" && !(type === "POP" && !atFirstEntry())) document.getElementById("g-account")?.scrollIntoView({ block: "start" }); }, [at.key, at.hash, page]);
+  useEffect(() => { if (page && at.hash === "#account") document.getElementById("g-account")?.scrollIntoView({ block: "start" }); }, [at.key, at.hash, page]);
   if (!page) return null;
   const out = (href: string) => (e: React.MouseEvent) => { e.preventDefault(); void openLinkOut(href).catch(() => undefined); };
   const row = (href: string, name: string, line: string) => (
