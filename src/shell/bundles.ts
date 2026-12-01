@@ -39,7 +39,7 @@ export type Look = "launcher" | "notes";
 export type Place = { hub?: string; vault: string; applet: string };
 /** A place on the bar that is the app's own: `home` (the bundle's home screen: Notes or the list, by its `look`),
  *  `connect` (Connect an AI), or an applet the app ships (`capture`, `journal`, `vault`: the home vault's copy, or the screen that adds it). */
-export type AppPlace = { screen: "home" | "connect" } | { shipped: "capture" | "journal" | "vault" | "notes" | "connect" | "home" };
+export type AppPlace = { screen: "home" | "connect" } | { shipped: "capture" | "journal" | "recorder" | "vault" | "notes" | "connect" | "home" };
 export type BarEntry = Place | AppPlace;
 export const isAppPlace = (e: BarEntry): e is AppPlace => "screen" in e || "shipped" in e;
 /** Where applets come from: one applet, `applet: "*"` for every applet in a vault, `vault: "*"` (with a hub) for every vault there. */
@@ -88,7 +88,7 @@ const only = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).ever
 function appPlaceOf(x: unknown): AppPlace | null {
   if (!plain(x)) return null;
   if (only(x, ["screen"]) && (x.screen === "home" || x.screen === "connect")) return { screen: x.screen };
-  if (only(x, ["shipped"]) && (["capture", "journal", "vault", "notes", "connect", "home"] as unknown[]).includes(x.shipped)) return { shipped: x.shipped as "capture" };
+  if (only(x, ["shipped"]) && (["capture", "journal", "recorder", "vault", "notes", "connect", "home"] as unknown[]).includes(x.shipped)) return { shipped: x.shipped as "capture" };
   return null;
 }
 /** One entry of a bar as a record writes it: one of the app's own places, or an applet's; else null. */

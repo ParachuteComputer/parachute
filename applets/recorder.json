@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "path": "Applets/Recorder",
+  "extension": "tsx",
+  "tags": ["applet"],
+  "fields": {
+    "applet": {
+      "contract": 2,
+      "id": "recorder",
+      "name": "Recorder",
+      "glyph": "◍",
+      "note": "record for as long as you like; send it to your vault with its words",
+      "access": [{ "vault": "here", "allow": [{ "path": "Recordings/", "verbs": ["read", "create", "update"] }] }],
+      "reach": ["voice"]
+    },
+    "app": ["open"]
+  }
+}
