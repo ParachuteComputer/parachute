@@ -8,7 +8,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 
 | Address | What it is |
 |---|---|
-| `/applets` | **Applets**: every applet, one plain list (not by vault): **New** first, then your own, newest first, then **From Parachute**. Always there: the bar's **Applets** opens it. In a bundle whose home is the list, `/` is the same screen. |
+| `/applets` | **Applets**: every applet, one plain list (not by vault): **New** first, then your own (each listed once), newest first, then **From Parachute**. Always there: the bar's **Applets** opens it. In a bundle whose home is the list, `/` is the same screen. |
 | `/v/<vault>` | A vault: in Vault ([VAULT.md](VAULT.md)) when it is there and allowed; else its newest notes, and search. |
 | `/v/<vault>/n/<note>` | A note. It opens in the applet that opens its kind (open-with), else in Vault, else as plain text. |
 | `/v/<vault>/a/<applet>` | An applet. |
@@ -30,8 +30,9 @@ addresses are handed out, and they don't change: a link written into a chat or a
 | A record in a named applet | `<app>/v/<vault>/a/<applet's record id>?note=<id>` (and `&screen=<screen>`) |
 
 A record opens in Vault, or in the applet the person's app opens its kind with. An applet opened from outside the app
-shows its card the first time; once allowed it arrives stopped, with one **Open** button (an applet runs only after a
-tap inside the app). In a named applet the record is handed over only when the applet's `opens` claims it.
+shows its card the first time; once allowed it arrives not started, with one **Open** button (an applet runs only after a
+tap inside the app): *Studio will open Harbor menu.*, or *Studio is ready to open.* "Is stopped" is only for one the
+person stopped (its menu's Stop, or Revoke). In a named applet the record is handed over only when the applet's `opens` claims it.
 `e2e/ailinks.spec.ts` holds them.
 
 Tapped inside the app (a note, a room), a link opens in place when the app can tell whose it is: always in the web
@@ -100,7 +101,7 @@ the bundle shows the same bar. The first pin (or unpin, or reorder) in the start
 took 11 taps). An applet your own AI made is on the bar by itself, after the pins, its name marked **New**, in every
 bundle (the starting layout too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
 and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
-**New**, with **Pin** and **Not now**. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
+**New**, with **Pin** and **Not now**, and only there (not again under the person's own) until answered. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
 answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Applets. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
 that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers
 (`GET <vault>/api/writers`), a key of kind `person` is your Parachute on another device and doesn't count (a vault
