@@ -367,7 +367,7 @@ const PARTS: Part[] = [
     code: "<div className=\"pa-actions\">\n  <Button kind=\"primary\" onClick={() => toast(\"Saved\")}>Save</Button>\n  <Button>Later</Button>\n  <Button kind=\"quiet\">Cancel</Button>\n  <Button small>Small</Button>\n</div>",
     props: [["kind?","\"primary\" | \"plain\" | \"quiet\""],["small?","boolean"],["busy?","boolean"]],
     Example: ButtonExample },
-  { name: "toast", group: "Actions", level: 1, what: "A short word after an action, rising at the foot of the screen and gone by itself.", use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.", instead: "Not for what failed while reading: that is `Problem`, which stays and offers Try again.", detail: "A short word after an action (\"Saved\"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away).", why: "",
+  { name: "toast", group: "Actions", level: 1, what: "A short word after an action, rising at the foot of the screen and gone by itself.", use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.", instead: "Not for what failed while reading: that is `Problem`, which stays and offers Try again.", detail: "A short word after an action (\"Saved\"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away). With `{ error: true }` it says what failed after an action.", why: "",
     code: "<div className=\"pa-actions\">\n  <Button onClick={() => toast(\"Saved\")}>Say it worked</Button>\n  <Button onClick={() => toast(\"Not saved: it changed somewhere else\", { error: true })}>Say it failed</Button>\n</div>",
     props: [["toast(text: string, opts?: { error?: boolean }): void",""]],
     Example: toastCallExample },
@@ -437,7 +437,7 @@ const GROUPS = ["All","The screen","Showing things","Taking words","Actions","St
 
 /** A line of the catalogue's words: `code` between backticks drawn as code, a link's words without its address. */
 function Words({ children }: { children: string }) {
-  return <>{children.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").split("`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))}</>;
+  return <>{children.split("`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")))}</>;
 }
 
 function Shown({ p }: { p: Part }) {

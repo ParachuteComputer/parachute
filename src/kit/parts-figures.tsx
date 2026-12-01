@@ -7,15 +7,16 @@
 //   Tag     a status as a word in a quiet box; `wants` for the one that wants the person (never colour alone)
 //   Meter   how far along, as a bar; said in words to a screen reader; it shows, it is not a control
 //   Row     things on one line, apart, wrapping when there is no room
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import "./parts.css";
 
 /** A figure that matters, with its name (a count, a total), in a block that stands apart. Several side by side go in a
  *  `pa-grid`. `note`: a quiet line under it. */
 export function Figure({ label, value, note }: { label: ReactNode; value: ReactNode; note?: ReactNode }) {
+  const id = useId();
   return (
-    <div className="pa-figure" role="group" aria-label={typeof label === "string" ? label : undefined}>
-      <span className="pa-figure-label">{label}</span>
+    <div className="pa-figure" role="group" aria-labelledby={id}>
+      <span className="pa-figure-label" id={id}>{label}</span>
       <span className="pa-figure-value">{value}</span>
       {note !== undefined && note !== null && note !== "" && <span className="pa-figure-note">{note}</span>}
     </div>
@@ -35,7 +36,8 @@ export function Meter({ value, of, label }: { value: number; of: number; label: 
   const now = Number.isFinite(value) ? Math.max(0, value) : 0;
   const part = max ? Math.min(1, now / max) : 0;
   return (
-    <div className="pa-meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(now, max)}>
+    // with no goal there is no value to say: a screen reader hears the label alone
+    <div className="pa-meter" role="progressbar" aria-label={label} {...(max ? { "aria-valuemin": 0, "aria-valuemax": max, "aria-valuenow": Math.min(now, max) } : {})}>
       <span className="pa-meter-fill" style={{ transform: `scaleX(${part})` }} />
     </div>
   );
@@ -44,5 +46,5 @@ export function Meter({ value, of, label }: { value: number; of: number; label: 
 /** Things on one line, apart (a word at each end), wrapping when there is no room. `quiet`: in the quiet small text,
  *  as a line under a title. */
 export function Row({ quiet, children }: { quiet?: boolean; children?: ReactNode }) {
-  return <div className={quiet ? "pa-line pa-line-quiet" : "pa-line"}>{children}</div>;
+  return <div className={quiet ? "pa-spread pa-spread-quiet" : "pa-spread"}>{children}</div>;
 }

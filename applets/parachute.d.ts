@@ -298,6 +298,7 @@ declare module "parachute" {
   };
 
   // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/modules.ts) ──
+  /** A List's row (the `rows` of `List`). Not the `Row` part, which lays things on one line: one import gives both. */
   export interface Row {
     key?: string;
     title: ReactNode;

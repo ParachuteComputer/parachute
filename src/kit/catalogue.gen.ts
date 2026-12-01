@@ -17,7 +17,9 @@ export const GUIDE_START = "<!-- parts table: made from src/kit/catalogue.ts by 
 export const GUIDE_END = "<!-- /parts table -->";
 
 export type Prop = { name: string; type: string; optional: boolean; doc?: string };
-export type Shape = { kind: "component" | "function" | "object"; signature?: string; props: Prop[]; doc?: string; more?: string };
+export type Shape = { kind: "component" | "function" | "object"; signature?: string; props: Prop[]; doc?: string; more?: string;
+  /** a call's parameters as the guide names them: \`text\`, \`opts?\`, or an object's own keys (\`{ error? }\`) */
+  params?: string[] };
 
 /** Each thing `declare module "parachute"` gives, by name, as its type says it (applets/parachute.d.ts). */
 export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.ts"), "utf8")): Record<string, Shape> {
@@ -50,7 +52,11 @@ export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.
         out[n.name.text] = { kind: "component", props: members(first.type), doc: docOf(n), ...(other ? { more: other } : {}) };
       } else {
         const generics = n.typeParameters ? `<${n.typeParameters.map(text).join(", ")}>` : "";
-        out[n.name.text] = { kind: "function", signature: `${n.name.text}${generics}(${n.parameters.map(text).join(", ")}): ${n.type ? text(n.type) : "void"}`, props: [], doc: docOf(n) };
+        // each parameter by its name, or an object's own keys (opts: { error?: boolean } is { error? })
+        const params = n.parameters.map((p) => p.type && ts.isTypeLiteralNode(p.type)
+          ? `{ ${p.type.members.map((m) => `${m.name?.getText(file) ?? ""}${(m as ts.PropertySignature).questionToken ? "?" : ""}`).join(", ")} }${p.questionToken ? "?" : ""}`
+          : `${p.name.getText(file)}${p.questionToken ? "?" : ""}`);
+        out[n.name.text] = { kind: "function", signature: `${n.name.text}${generics}(${n.parameters.map(text).join(", ")}): ${n.type ? text(n.type) : "void"}`, props: [], doc: docOf(n), params };
       }
     }
     if (ts.isVariableStatement(n)) for (const d of n.declarationList.declarations) if (ts.isIdentifier(d.name)) out[d.name.text] = { kind: "object", props: members(d.type), doc: docOf(n) };
@@ -102,7 +108,7 @@ const GROUPS = ${JSON.stringify(["All", ...GROUPS, "Layout"])};
 
 /** A line of the catalogue's words: \`code\` between backticks drawn as code, a link's words without its address. */
 function Words({ children }: { children: string }) {
-  return <>{children.replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1").split("\`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))}</>;
+  return <>{children.split("\`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s.replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1")))}</>;
 }
 
 function Shown({ p }: { p: Part }) {
@@ -173,18 +179,7 @@ export function signatureOf(name: string, s: Shape | undefined): string {
     const extra = s.more ? " onClick" : "";
     return own.some((p) => p.name === "children") || s.more ? `<${name}${props ? ` ${props}` : ""}${extra}>…</${name}>` : `<${name}${props ? ` ${props}` : ""}${extra} />`;
   }
-  if (s.kind === "function") {
-    const params = /\((.*)\)\s*:/.exec(s.signature ?? "")?.[1] ?? "";
-    const names: string[] = [];
-    let depth = 0, cur = "";
-    for (const ch of params) {
-      if ("<({[".includes(ch)) depth++;
-      if (">)}]".includes(ch)) depth--;
-      if (ch === "," && depth === 0) { names.push(cur); cur = ""; } else cur += ch;
-    }
-    if (cur.trim()) names.push(cur);
-    return `${name}(${names.map((p) => p.trim().replace(/^(\w+)(\??)\s*:.*$/s, "$1$2").replace(/^\{.*$/s, "opts")).join(", ")})`;
-  }
+  if (s.kind === "function") return `${name}(${(s.params ?? []).join(", ")})`;
   return `${name} (${s.props.map((p) => `.${p.name}`).join(", ")})`;
 }
 
@@ -285,8 +280,9 @@ export function buildDocs(shapes = kitShapes()): string {
     "   - both kit entries, which hand it to applets (`src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts`), and",
     "     `src/frame/lib.ts`, which hands it to a frame of the person's;",
     "   - its type in `applets/parachute.d.ts` (its props here come from there);",
-    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example), and its row in the parts table of",
-    "     [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md) with the level it came in.",
+    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example, and its finer points as `detail`, which",
+    "     `npm run catalogue` writes into the parts table of",
+    "     [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md); say the level it came in, there and in the guide's \"Older apps\".",
     "4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in",
     "   the catalogue, its example follows the design rules, and both files are fresh.",
     "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.",

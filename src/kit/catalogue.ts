@@ -206,7 +206,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A short word after an action, rising at the foot of the screen and gone by itself.",
     use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.",
     instead: "Not for what failed while reading: that is `Problem`, which stays and offers Try again.",
-    detail: "A short word after an action (\"Saved\"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away).",
+    detail: "A short word after an action (\"Saved\"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away). With `{ error: true }` it says what failed after an action.",
     code: `<div className="pa-actions">
   <Button onClick={() => toast("Saved")}>Say it worked</Button>
   <Button onClick={() => toast("Not saved: it changed somewhere else", { error: true })}>Say it failed</Button>

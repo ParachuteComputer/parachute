@@ -26,6 +26,7 @@ describe("Meter", () => {
     cleanup();
     render(<Meter value={3} of={0} label="no goal" />);
     expect(fill()).toBe("scaleX(0)");
+    expect(screen.getByRole("progressbar").hasAttribute("aria-valuenow")).toBe(false);
     cleanup();
     render(<Meter value={NaN} of={NaN} label="nothing yet" />);
     expect(fill()).toBe("scaleX(0)");
@@ -36,6 +37,10 @@ describe("Figure, Tag, Row", () => {
   it("a figure is named by its label, and draws a note only when there is one", () => {
     render(<Figure label="Overdue" value={1} />);
     expect(screen.getByRole("group", { name: "Overdue" }).textContent).toBe("Overdue1");
+    cleanup();
+    // a label that isn't a string still names it
+    render(<Figure label={<em>Due this week</em>} value={4} />);
+    expect(screen.getByRole("group", { name: "Due this week" })).toBeTruthy();
     expect(document.querySelector(".pa-figure-note")).toBeNull();
   });
   it("a tag is its word; the one that wants the person is marked, never by colour alone", () => {
@@ -45,6 +50,6 @@ describe("Figure, Tag, Row", () => {
   });
   it("a quiet row is drawn in the quiet line's class", () => {
     render(<Row quiet><span>a</span><span>b</span></Row>);
-    expect(document.querySelector(".pa-line.pa-line-quiet")?.childElementCount).toBe(2);
+    expect(document.querySelector(".pa-spread.pa-spread-quiet")?.childElementCount).toBe(2);
   });
 });
