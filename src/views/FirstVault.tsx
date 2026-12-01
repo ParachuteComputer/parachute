@@ -26,7 +26,8 @@ export default function FirstVault({ first, onError, onCancel }: { first: First;
     try {
       const go = await first.make(clean);
       // the person left while it was being made: the vault is theirs, and the next sign-in finds it; don't pull them back
-      if (here.current) window.location.assign(go);
+      // (in place of the sign-in's return page, so Back never lands on it: OAuthCallback.tsx)
+      if (here.current) window.location.replace(go);
     } catch (err) {
       setBusy(false);
       // a refusal the person can answer (a name taken) stays here; anything else ends this step (the screen says it)

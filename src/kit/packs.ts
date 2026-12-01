@@ -12,6 +12,10 @@
 //      made, or the pack's version is newer than the one recorded.
 // Applying twice changes nothing. Nothing is renamed, retyped, replaced or deleted.
 
+/** "a" or "an" before a word, by how it sounds as most words go: an email, an order, an hour, a user, a url, a one-off.
+ *  (applets/vault.tsx keeps its own copy: a sealed applet imports nothing of the app's.) */
+const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
+
 export const PACK_CONTRACT = 1;
 export const RECEIPTS = "Parachute/Receipts/";
 export const RECEIPT_TAG = "parachute-receipt";
@@ -148,7 +152,7 @@ export async function applyPack(pack: Pack, target: PackTarget): Promise<Applied
       const fields: Record<string, FieldSpec> = {};
       for (const [f, spec] of Object.entries(def.fields)) {
         const other = held.find((t) => t.name !== name && t.fields[f] && !agrees(t.fields[f], spec));
-        if (other) notes.push(`${name}'s ${f} wasn't added: your type ${other.name} has a ${f} field of its own, set up differently.`);
+        if (other) notes.push(`${name}'s ${f} wasn't added: your type ${other.name} has ${aOrAn(f)} field of its own, set up differently.`);
         else fields[f] = spec;
       }
       const has = h?.fields ?? {};

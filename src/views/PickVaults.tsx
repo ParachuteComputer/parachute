@@ -15,7 +15,8 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
   async function go() {
     if (!chosen) return;
     setBusy(true);
-    try { window.location.assign(await pick.go(mine, chosen)); } catch (e) { setBusy(false); onError(e); }
+    // (in place of the sign-in's return page, so Back never lands on it: OAuthCallback.tsx)
+    try { window.location.replace(await pick.go(mine, chosen)); } catch (e) { setBusy(false); onError(e); }
   }
   return (
     <div className="stack">

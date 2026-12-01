@@ -77,7 +77,11 @@ its workspace, as Notion's `index.html` does, so two workspaces' pages never mee
 - a **row** becomes a record of that type at `Notion/<workspace>/<its place>/<title>`: the columns are its fields, its page (less
   its title and property lines) its words. A page is matched to its row by title, else by its property lines (Notion
   heads a date's page "@Today" where the CSV says the date), so a row is never two records.
-- a **page** becomes a record at its place in the tree; links between pages become wikilinks.
+- a **page** becomes a record at its place in the tree; links between pages become wikilinks (the app shows a link by
+  its record's name, not its path).
+- a **journal**: a page or row titled by its day (`2026-09-22`, `2026-09-22 Rode out`, `@October 4, 2026`) right under
+  a page or table named Journal, Diary, Daily journal or Daily notes goes to `Journal/<its title>`, where Journal shows it under that day (T-476,
+  12-01); the summary says how many went there. Everything else stays under `Notion/`.
 - **images and attachments** in the export become vault attachments on the record they belong to, with links in the
   record's body rewritten to `/api/storage/…`. 25 MB a file and 150 MB of files in all (the export may unpack to
   350 MB in all, where it was 200 MB before files came in): a file over either, an empty one, or one no page holds is

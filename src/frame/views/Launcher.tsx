@@ -29,7 +29,7 @@ const updated = (n: Note) => (n as { updatedAt?: string }).updatedAt ?? null;
 
 /**
  * Applets (T-476, 11-30): every applet the person has, one tap from every screen (the bar's Applets, `/applets`). First
- * what their AI just made (New), then theirs, newest first, whatever vault each is in, then Parachute's own under From
+ * what their AI just made (New, listed there only), then theirs, newest first, whatever vault each is in, then Parachute's own under From
  * Parachute, each with Pin and Make it mine. The open bundle decides which are listed (shell/bundles.ts); listing runs
  * nothing. It is also where Back from a first screen lands in a bundle whose home is the list.
  * Vaults are in Settings (and in a Vault applet, when the app lists one); the person's vaults this device doesn't read yet,
@@ -46,7 +46,12 @@ export default function Launcher() {
   const count = useCallback((key: string, n: number) => setCounts((c) => (c[key] === n ? c : { ...c, [key]: n })), []);
   // only the vaults held now count (one signed out of while the list shows leaves with its count)
   const read = vaults.every((v) => counts[v.key] !== undefined);
-  const anyApplets = !!home.official?.some((a) => a.noteId !== CONNECT && a.noteId !== NOTES) || vaults.some((v) => (counts[v.key] ?? 0) > 0);
+  // what the person's AI just made is listed once, under New, until Pin or Not now: not again under Yours (T-476 walk)
+  const newOnes = home.newApplets ?? [];
+  const newIn = (key: string) => new Set(newOnes.filter((p) => p.vault === key).map((p) => p.noteId));
+  const anyApplets = !!home.official?.some((a) => a.noteId !== CONNECT && a.noteId !== NOTES) || newOnes.length > 0 || vaults.some((v) => (counts[v.key] ?? 0) > 0);
+  // nothing of theirs but what is under New: no Yours over an empty list
+  const onlyNew = read && newOnes.length > 0 && vaults.every((v) => (counts[v.key] ?? 0) === 0);
   const many = vaults.length > 1;
   // Start here, above the list: known before the list draws (and kept per vault), so it never pushes the list down
   const homeVault = vaults.find((v) => v.home);
@@ -82,11 +87,11 @@ export default function Launcher() {
       </>}
       {fresh && homeVault && <StartHere v={homeVault} />}
       {pinError && <p className="error" role="alert">{pinError}</p>}
-      {ownOnes.length > 0 && <h2 className="lately-label">Yours</h2>}
+      {ownOnes.length > 0 && !onlyNew && <h2 className="lately-label">Yours</h2>}
       <ol className="entries" aria-label="Applets">
-        {vaults.map((v) => <VaultEntries key={v.key} v={v} many={many} otherHome={vaults.some((x) => !x.home && (x.whose ?? "mine") === "mine")} onCount={count} busy={pinning} onPin={home.barTheirs ? null : (a, on) => pin(v, a, on)} onHold={(a) => setAsked({ v, a })} />)}
+        {vaults.map((v) => <VaultEntries key={v.key} v={v} skip={newIn(v.key)} many={many} otherHome={vaults.some((x) => !x.home && (x.whose ?? "mine") === "mine")} onCount={count} busy={pinning} onPin={home.barTheirs ? null : (a, on) => pin(v, a, on)} onHold={(a) => setAsked({ v, a })} />)}
         {read && !anyApplets && <li className="entry-quiet">No applets here yet.</li>}
-        {read && anyApplets && ownOnes.length > 0 && vaults.every((v) => (counts[v.key] ?? 0) === 0) && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
+        {read && anyApplets && ownOnes.length > 0 && !newOnes.length && vaults.every((v) => (counts[v.key] ?? 0) === 0) && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
       </ol>
       {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, each with Pin and Make it mine */}
       {ownOnes.length > 0 && h0 && <>
@@ -218,13 +223,14 @@ function StartHere({ v }: { v: FrameVault }) {
   );
 }
 
-/** One vault's applets in the list (and, in the home, the ones brought in from other Parachutes). */
-function VaultEntries({ v, many, otherHome, onCount, busy, onPin, onHold }: { v: FrameVault; many: boolean; otherHome: boolean; onCount: (key: string, n: number) => void; busy: boolean; onPin: ((a: FrameApplet, on: boolean) => void) | null; onHold: (a: FrameApplet) => void }) {
+/** One vault's applets in the list (and, in the home, the ones brought in from other Parachutes), but those under New
+ *  (`skip`). */
+function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }: { v: FrameVault; skip: ReadonlySet<string>; many: boolean; otherHome: boolean; onCount: (key: string, n: number) => void; busy: boolean; onPin: ((a: FrameApplet, on: boolean) => void) | null; onHold: (a: FrameApplet) => void }) {
   const applets = useApplets(v.key);
   const home = useHome();
   const pointers = usePointers();
   // newest first (when the hub says when each was made); the rest after, as listed
-  const shown = applets?.ok ? [...applets.entries].sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
+  const shown = applets?.ok ? applets.entries.filter((a) => !skip.has(a.noteId)).sort((a, b) => (b.made ?? "").localeCompare(a.made ?? "")) : [];
   const brought = v.home ? pointers.filter((p) => p.kind === "applet") : [];
   useEffect(() => { if (applets) onCount(v.key, shown.length + brought.length + (applets.ok ? 0 : 1)); }, [applets, shown.length, brought.length, v.key, onCount]);
   const where = many || (v.whose && v.whose !== "mine") ? [v.vault, whoseLine(v, false)].filter(Boolean).join(" · ") : "";

@@ -110,8 +110,9 @@ it. The slice changes no stamp; the app names `by` through `names`.
     (people and writers) behind it, drawing again once they are read.
 - **Ended**: when a vault answers 401 and the hub refuses to refresh the sign-in, Vault (and the note editor) says "You no longer reach
   recipes. Its owner may have ended your access; you can remove it in Settings." in place of "Vault rejected the token
-  (401)"; for your own vault, "Parachute's sign-in to recipes has ended. Sign in again from Settings." A hub that
-  doesn't answer keeps the ordinary problem. Try again stays in each.
+  (401)"; for your own vault, "Parachute's sign-in to recipes has ended. Sign in again from Settings." (one helper,
+  src/vault/failure.ts `endedSaying`; Vault keeps a copy, as an applet can't import app code). The same for a record and for a read again; the code never shows. A hub that doesn't
+  answer keeps the ordinary problem. Try again stays in each.
 
 ### The invite link
 

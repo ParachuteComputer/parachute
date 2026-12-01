@@ -62,9 +62,25 @@ test("an applet's address on a device that never signed in: the first screen, no
   }
 });
 
-test("a new vault: Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
-  test.setTimeout(150_000);
+test("a new vault: Back skips the sign-in's return page; Start here leads to Vault and Connect; Clients and sessions starts a practice; then Start here goes", async ({ page }) => {
+  test.setTimeout(200_000);
   await signInFresh(page);
+  // Back from the app never lands on the sign-in's return page (T-476 walk, dev 08b, iris 06: on a phone it showed "This
+  // sign-in has expired or was already used. Start again.", as if signed out). The app leaves that page by replacing
+  // it (on to the hub's next ask, or into the app), so Back goes past it. (Here, not in a test of its own: the hub takes
+  // five password sign-ins in 15 minutes, and the projects after this one sign in too.)
+  await expect(page).toHaveURL(/\/v\//, { timeout: 30_000 });
+  const appAt = new URL(page.url()).origin;
+  // every step back this tab has (Playwright's goBack answers null for a step inside the app, so history is walked)
+  const steps = Math.min(8, (await page.evaluate(() => history.length)) - 1);
+  for (let i = 0; i < steps; i++) {
+    const before = page.url();
+    await page.evaluate(() => history.back()).catch(() => null);
+    await page.waitForURL((u) => u.href !== before, { timeout: 10_000 }).catch(() => null);
+    await page.waitForLoadState("domcontentloaded").catch(() => null);
+    const u = new URL(page.url());
+    expect(u.origin === appAt && u.pathname === "/oauth/callback", `Back landed on ${u.pathname}`).toBe(false);
+  }
   // Vault first, with one line to connect an AI (nothing but the person has written here yet: T-476, 11-30)
   await page.goto("/");
   await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
@@ -124,3 +140,4 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   await shot(page, "03-new-session");
 
 });
+

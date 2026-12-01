@@ -51,6 +51,14 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await shot(page, "04-make-it-mine");
     await sheet.getByRole("button", { name: "Make it mine" }).click();
     await expect(page).not.toHaveURL(/parachute%3Avault/);
+    // it says it worked, in a line at the top (T-476 walk: the screen looked the same after the tap)
+    await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("button", { name: "New note" })).toBeVisible();
+    await shot(page, "b1-make-it-mine");
+    const made = page.getByRole("status").filter({ hasText: "Vault is yours now" });
+    await expect(made).toBeVisible();
+    await expect(made).toHaveText(/Vault is yours now. Go back from its menu./);
+    await made.getByRole("button", { name: "Hide this line" }).click();
+    await expect(made).toHaveCount(0);
     // the copy runs, with no card
     await expect(vault.getByRole("button", { name: "New note" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);

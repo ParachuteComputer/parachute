@@ -105,7 +105,8 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
   applet…*. On yes, the app writes `Applets/<Name>` (or the next free path, `Applets/Vault 2`) in the home vault: the
   record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`.
 - **On the bar.** On the open bundle's bar the copy takes the original's place, and becomes the home applet when the
-  original was the home screen. Copies are never marked New.
+  original was the home screen. Copies are never marked New. The copy opens at once, with one line at its top:
+  *Vault is yours now. Go back from its menu.* (×  hides it).
 - **Runs as Parachute's own while untouched.** While the copy's code, extension, tags and fields (all but `copied_from`)
   are byte for byte what the app ships (or the signed update it took), it runs with no card, as Parachute's own
   (`shippedCopy`; only in the person's own home vault). Its first change, by anyone, makes it an ordinary applet: its card

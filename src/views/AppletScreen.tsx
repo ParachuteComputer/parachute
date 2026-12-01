@@ -150,6 +150,13 @@ const startedByTap = new Map<string, boolean>();
 const startedAtStart = new Map<string, { chosen: boolean; vault: string; noteId: string }>();
 /** The entries a start ran by itself (the home chosen here), with no tap: they stop if the settings stop naming it. */
 const startedAsHome = new Set<string>();
+/** The applets the person stopped (its menu's Stop, or Revoke) this session, by vault and note: only those say "is
+ *  stopped". One not started yet (a link from outside, which waits for a tap) is offered, not called stopped (T-476
+ *  walk: "Studio is stopped." read as broken). */
+const stoppedHere = new Set<string>();
+/** The history entries whose "is yours now" line (Make it mine) was shown and then hidden or left: Back to one doesn't
+ *  show it again. */
+const madeDone = new Set<string>();
 /** A read's `id`, as the app asks for a note by it. */
 const idOf = (read: string) => { try { return new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { return null; } };
 
@@ -231,6 +238,9 @@ export default function AppletScreen() {
   // the hub couldn't be asked for what an Allow needs
   const [hubError, setHubError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  // Make it mine, just done (MineSheet's onDone, below): one line on the copy says so, until hidden
+  const [madeHidden, setMadeHidden] = useState(() => madeDone.has(location.key));
+  useEffect(() => () => { if ((location.state as { mine?: unknown } | null)?.mine === "made") madeDone.add(location.key); }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const connectAsk = useConnectLine(rec ?? null);
   // Make it mine, or Go back from a copy (views/MineSheet.tsx): from the ⋯ menu, or the list's link (`?mine=1`, `?mine=back`)
   const [mineAsk, setMineAsk] = useState<"make" | "back" | null>(() => (params.get("mine") === "1" ? "make" : params.get("mine") === "back" ? "back" : null));
@@ -956,7 +966,7 @@ export default function AppletScreen() {
   const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
   const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true }); } };
   const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={closeMine}
-      onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true }); }} />
+      onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } }); }} />
     : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}
       onDone={() => { setMineAsk(null); navigate(officialPath(rec.key, copyFrom.applet), { replace: true }); }} /> : null;
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
@@ -1026,6 +1036,7 @@ export default function AppletScreen() {
       // (applet/approvalStore.ts `takeBack`, as Revoke in Settings does).
       const seen = signedNow && (signedNow.run ? signedNow.content : signedNow.newest);
       const said = await takeBack(rec, entry.noteId, name, entry.manifest.id, seen?.n ?? null);
+      stoppedHere.add(`${rec.key} ${entry.noteId}`);
       grants.revoke(subject); forgetSaved(subject); if (approvalAt) setDevicePick(dOf(approvalAt), null); setSigned(null); setStarted(false); setHubError(said); bump(); setRecheck((n) => n + 1);
       void giveBack(rec.key, `${location.pathname}${location.search}`);
     })();
@@ -1037,8 +1048,8 @@ export default function AppletScreen() {
     <button type="button" className="primary" onClick={tap(() => { marks.clear(pageId); setHangCleared(true); startByTap(); })}>Open {name}</button> {plainNote}
   </div>);
   if (!started) return shell(<div className="card" role="status">
-    <p>{name} is stopped.{note && claim ? ` It will open ${titleOf(note)}.` : ""}</p>
-    <button type="button" className="primary" onClick={tap(() => { chooseHere(); startByTap(); })}>Open {name}</button> {plainNote}
+    <p>{stoppedHere.has(`${rec.key} ${entry.noteId}`) ? `${name} is stopped.${note && claim ? ` It will open ${titleOf(note)}.` : ""}` : note && claim ? `${name} will open ${titleOf(note)}.` : `${name} is ready to open.`}</p>
+    <button type="button" className="primary" onClick={tap(() => { stoppedHere.delete(`${rec.key} ${entry.noteId}`); chooseHere(); startByTap(); })}>Open {name}</button> {plainNote}
   </div>);
   // allowed on another device, or changed just now by the person's own AI (applet/useCarried.ts): one quiet line
   const carriedLine = () => {
@@ -1074,10 +1085,11 @@ export default function AppletScreen() {
     {menu && kept.shown && <AppletMenu glyph={entry.manifest.glyph} name={name} runs={copyFrom && official ? `Yours, copied from Parachute's${copyFrom.at ? ` ${copiedDay(copyFrom.at)}` : ""}` : official ? "Parachute's own" : mode === "approved-code" ? "Approved code only" : "Sealed"} onClose={closeMenu}
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
-      onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
+      onStop={tap(() => { closeMenu(); stoppedHere.add(`${rec.key} ${entry.noteId}`); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
     {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
+    {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
