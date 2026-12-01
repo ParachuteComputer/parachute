@@ -54,10 +54,14 @@ const set = (home: string, refs: VaultRef[], sure = true) => { now = { home, ref
 const READ_MS = 3000;
 let reading: Promise<Set<string>> | null = null;
 /** Read the list, one read at a time. `wait`: however long it takes (before a change to it); else Vault's list waits at
- *  most READ_MS, then shows with what this device read last. */
+ *  most READ_MS the first time in a session, then shows with what this device read last. */
 export function readHidden(wait = false): Promise<Set<string>> {
   const r = reading ??= readHiddenNow().finally(() => { reading = null; });
   if (wait) return r;
+  // read once already this session: Vault's list shows with that at once, and this read lands for its next showing
+  // (every reload of Vault's list asks; a vault's own screens must not wait a round trip to the main vault each time)
+  const h = homeVault();
+  if (h && now?.home === h.key) { void r.catch(() => {}); return Promise.resolve(hiddenNow()); }
   return Promise.race([r, new Promise<Set<string>>((done) => setTimeout(() => done(hiddenNow()), READ_MS))]);
 }
 async function readHiddenNow(): Promise<Set<string>> {
