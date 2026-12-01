@@ -70,7 +70,9 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
 
     // the loader: a record and its recordings; a second run writes nothing
     expect(load("food-prayer.json", key, h).done).toBe("created");
-    expect(load("food-prayer.json", key, h).done).toBe("unchanged");
+    const again = load("food-prayer.json", key, h);
+    expect(again.done).toBe("unchanged");
+    expect(again.attached).toBeUndefined(); // its recordings were attached the first time
     expect(load("shema.json", key, h).done).toBe("created");
     // a line starting at 0 (a whole number, which the hub gives back as 0, not 0.0): still unchanged
     expect(load("shema.json", key, h).done).toBe("unchanged");

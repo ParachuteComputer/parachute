@@ -129,7 +129,9 @@ def plan(d, base):
             links.append({"label": name.replace("_", " ").title(), "url": r["source"]})
     if links: fields["links"] = links
     rec = recording("text", d.get("recording"))
-    if rec: fields["recording_sha"], fields["recording_by"] = rec["sha"], rec["by"] or ""
+    if rec:
+        fields["recording_sha"] = rec["sha"]
+        if rec["by"]: fields["recording_by"] = rec["by"]
     if problems: raise SystemExit("Nothing was written:\n  " + "\n  ".join(problems))
     return {"path": TEXTS + title, "title": title, "fields": fields, "body": body_of(title, lang, verses), "files": files}
 

@@ -1931,6 +1931,7 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
   const audio = useRef<HTMLAudioElement>(null);
   const plan = useMemo(() => chantPlan(text), [text]);
   const part = useRef(0);
+  const playSeq = useRef(0);
   const stopAt = useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState<string | null>(null);
@@ -1939,8 +1940,10 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
     const a = audio.current, p = plan[i];
     if (!a || !p) { setPlaying(false); setNow(null); return; }
     setLoadingSound(true);
+    const asked = ++playSeq.current;
     const url = await wantRecording(p.recording.path);
     setLoadingSound(false);
+    if (asked !== playSeq.current) return; // another way in, or another play, since
     if (!url) { toast("This recording can't be played here."); setPlaying(false); return; }
     part.current = i;
     stopAt.current = until;
@@ -1980,6 +1983,7 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
   // a way in of its own: what was playing stops, and plays from the start next time
   useEffect(() => {
     const a = audio.current;
+    playSeq.current++;
     if (a) { a.pause(); a.removeAttribute("src"); }
     stopAt.current = null; setPlaying(false); setNow(null);
   }, [way]);
