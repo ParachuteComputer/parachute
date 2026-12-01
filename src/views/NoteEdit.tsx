@@ -10,6 +10,7 @@ import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
 import { clientFor } from "../vault/client";
+import { endedWords } from "../vault/failure";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
@@ -94,7 +95,7 @@ export default function NoteEdit() {
         declaredRef.current = declared;
         setFields(fieldInputs(n.metadata, declared));
       });
-    }, (e: unknown) => { if (live) { setState("error"); setError(e instanceof Error ? e.message : "The note couldn't be read."); } });
+    }, (e: unknown) => { if (live) { setState("error"); setError(endedWords(rec, e) ?? (e instanceof Error ? e.message : "The note couldn't be read.")); } });
     return () => { live = false; };
   }, [rec?.key, id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state === "ready") box.current?.focus(); }, [state]);
@@ -133,7 +134,7 @@ export default function NoteEdit() {
         setState("ready"); setError("This note changed since you opened it (an AI or another device wrote to it).");
         return;
       }
-      setState("ready"); setError(e instanceof Error ? e.message : "That couldn't be saved.");
+      setState("ready"); setError(endedWords(target, e) ?? (e instanceof Error ? e.message : "That couldn't be saved."));
     }
   }
 
