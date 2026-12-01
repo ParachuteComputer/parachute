@@ -113,6 +113,18 @@ A relay service may also name (all optional, each a line on the card; [design/KE
     notify: { mentions: true, from: [<hex>], gateway: https://push.example/ }  # pushed through that gateway while Parachute is closed
 ```
 
+**Sharing a picture.** The app sends a file's bytes as the applet gives them, and never cleans on its own: most of
+what a Parachute applet keeps is the person's own (a photo in their vault keeps where and when it was taken), and only
+the applet knows where a file goes. When it goes to other people (a room, a public page), clean it first:
+
+```ts
+const clean = await services.cleanImage(bytes);         // the picture without its metadata; anything else as it is
+const d = await services.upload("rooms", clean, type);  // { url, sha256, size, type, … } of the cleaned bytes
+```
+
+Rooms does this for every file it sends (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
+vault (`vault.attach`, `vault.upload`) keeps every byte.
+
 `approvals` counts only for keys the person trusts on this device (Settings → Approvals). The applet hands a card's
 signed message to the app (`services.card`), draws it, and on a tap answers (`services.answer`); the app checks the
 card, asks for the device unlock for powerful ones, seals the answer and sends it. A secret is typed on the app's own
@@ -282,7 +294,8 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `services.fetch(id, path, { method, headers, body, as })` | With `services`: a request to that server, under its url. `as`: `text`, `json` or `bytes`. Resolves `{ status, headers, body }`. |
 | `services.relay(id)` | With `services`: the relay. `.subscribe(filters, onEvents, onEose?)` (returns a function that stops it; one room per subscription on a Buzz relay), `.query(filters)`, `.publish({ kind, content, tags })` (resolves `{ ok, id, message, event }`; given an event signed before, it sends that event as it is: a retry is never a second copy), `.sign({ kind, content, tags })` (the signed event, not sent: keep it, then publish it), `.loadPrivate(prefix)`, `.savePrivate(d, text)`, `.onStatus(cb)`. |
 | `techne.me()`, `techne.call(method, { params, input })` | With `fields.techne` (above): who it acts as on Techne (`{ did, handle }`), and one call there, answered with the method's output. A write it hasn't been given asks the person first. Level 8. |
-| `services.upload(id, bytes, type)`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). |
+| `services.upload(id, bytes, type, { fitToServer? })`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). It goes up byte for byte, as given: to take a picture's metadata off first, call `services.cleanImage` (below, "Sharing a picture"). `fitToServer: true` asks the server first and, if it says too large, sends a still picture smaller, only as far as it needs; without it a refusal comes back in the server's own words. |
+| `services.cleanImage(bytes)` | With `services`: a picture without its hidden metadata (where and when it was taken, the phone or camera, the editing software, the colour profile), turned upright, at its own size; a GIF or an animation keeps its frames. Anything that isn't a PNG, JPEG, GIF or WebP comes back as it is; a damaged picture fails in words. An app from before 12-01 doesn't have it (`typeof services.cleanImage`). |
 | `services.me()` | Who the app signs as: `{ pubkey }`. |
 | `services.card(id, event)` | With `approvals`: Uni's card in that signed message, as the app checked it: `{ kind, refused, rows: [{ rid, credential, action, class, scope, ttl_s, uses, expires, always_unlock, answer, … }] }`. Never a key. |
 | `services.answer(id, event, "approve" \| "deny", rids)` | On a tap: the app asks for the unlock when it must, seals the answer with the approval key and sends it. Resolves `{ view, sent, failed? }`. A tap answers once. |
