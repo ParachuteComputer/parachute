@@ -219,7 +219,7 @@ describe("Vault notes view: folders come from the vault, each read when it opens
   it("keeps search flat across folders", async () => {
     render(<Vault />);
     await section();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search home" }), { target: { value: "warranty" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search notes" }), { target: { value: "warranty" } });
     await waitFor(() => expect(screen.getByRole("region", { name: "Found" }).textContent).toContain("Warranty"));
   });
 

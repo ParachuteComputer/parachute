@@ -170,6 +170,13 @@ declare module "parachute" {
     /** During a tap: the shell's own sheet, which vaults this applet may reach (docs/ACCESS.md proposal 5). It never
      *  sees the list picked from; after a change the applet starts again on the new pick. */
     ask(): Promise<{ changed: boolean }>;
+    /** Parachute's own Vault only (T-476): the vaults the person reaches that this device doesn't hold. Refused to any
+     *  other applet; absent in an older app. */
+    others?(): Promise<{ ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null }[]>;
+    /** Parachute's own Vault only, during a tap: hide a vault (by its `ref`) from its list, or show it again. */
+    hide?(ref: string, hidden: boolean): Promise<{ ok: true }>;
+    /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
+    openOther?(ref: string): Promise<{ ok: true }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error. */

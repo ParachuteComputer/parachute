@@ -626,6 +626,11 @@ export const FRAME_KIT = String.raw`(function () {
       hubs: function () { return call("vaults", "hubs", {}); },
       // the shell's own sheet, during a tap: which vaults it may reach (docs/ACCESS.md proposal 5); {changed}
       ask: function () { return call("vaults", "ask", {}); },
+      // T-476, Parachute's own Vault only: the vaults the person reaches that this device doesn't hold; hide one from its
+      // list or show it again; open one for reading (the page leaves for the hub). An older app has none: a caller checks
+      others: function () { return call("vaults", "others", {}); },
+      hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
+      openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
       types: function (vault) { return call("vaults", "types", { vault: vault }); },
       // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check)
       folders: function (vault) { return call("vaults", "folders", { vault: vault }); },

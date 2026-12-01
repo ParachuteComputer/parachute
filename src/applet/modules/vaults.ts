@@ -9,6 +9,10 @@
 //                                              applet never sees the list picked from, and can't set the pick itself
 //     hubs()                                   each hub those vaults are on: {host, address, vaults}, `address` the one
 //                                              address an AI gets there for every vault (null: a vault's own only)
+//     others() / hide({ref, hidden}) / openOther({ref})
+//                                              Parachute's own Vault only (T-476): the vaults the person reaches that this
+//                                              device doesn't hold; hide one from its list or show it again, and open one
+//                                              for reading (both during a tap); refused to any other applet
 //     types({vault})                           its types and tags, with counts and declared fields
 //     query({vault, type?, tag?, search?, path?, where?, sort?, limit?, offset?})
 //                                              a page of records (no body): {records, more}
@@ -86,7 +90,22 @@ export type HeldVault = { key: string; name: string; host: string; mine: boolean
   /** who can open the vault's address: only this device, devices on the person's network, or anyone */
   reach: "this-device" | "network" | "anyone";
   /** it is on Parachute Cloud (vault/onCloud.ts): who reaches it is on Cloud's account page, Settings › Your account */
-  cloud?: boolean };
+  cloud?: boolean;
+  /** its hub's origin and its name, `<hub> <vault>`: how a hidden vault is named (T-476) */
+  ref?: string;
+  /** someone else's vault: what the person may do there themselves, as its door said at sign-in (Parachute Cloud's
+   *  `shared` rows, T-476); absent where no door said (a box): the write ask is then the door's to refuse */
+  may?: "read" | "write";
+  /** Parachute's own Vault: hidden from its list by the person (T-476) */
+  hidden?: boolean;
+  /** Parachute's own Vault: its door's page where the person says what their AI may do in this vault someone shared
+   *  with them (Parachute Cloud, T-476) */
+  aiPage?: string };
+/** A vault the person reaches that this device doesn't hold (T-476, Parachute's own Vault only): one of theirs the hub
+ *  listed and they haven't opened here, one someone shared with them, or one on another Parachute their AI reaches
+ *  through Cloud's account door (`elsewhere`, never opened in the app yet). `page`: where the person says what their AI
+ *  may do there. */
+export type OtherVault = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null };
 /** A hub the device holds vaults on, and the one address an AI gets there (T-476: `<hub>/mcp`, every vault the person
  *  lets it reach), or null where each vault keeps its own address. `vaults`: the keys of the vaults held on it. */
 export type HubRow = { host: string; address: string | null; vaults: string[] };
@@ -144,6 +163,15 @@ export type VaultsDeps = {
   ask?(): Promise<boolean>;
   /** The hubs of `list()`, each with its one address (what its description says; null when it can't be read). */
   hubs?(): Promise<HubRow[]>;
+  /** Parachute's own Vault (T-476): `list()` once what the person hid is read (the hidden marks are kept with them). */
+  listed?(): Promise<HeldVault[]>;
+  /** Parachute's own Vault (T-476): the vaults the person reaches that this device doesn't hold. */
+  others?(): Promise<OtherVault[]>;
+  /** Parachute's own Vault: hide a vault from its list, or show it again (kept signed where the key is); during a tap. */
+  hide?(ref: string, hidden: boolean): Promise<void>;
+  /** Parachute's own Vault: open a vault this device doesn't hold, for reading (the hub's consent); during a tap. The
+   *  page leaves for the hub. */
+  openOther?(ref: string): Promise<void>;
   /** GET/POST/PATCH/DELETE/PUT under the vault's API (`/records…`, `/types…`; PUT only for a pack's types, packs.ts), its JSON; a 404 rejects with `not_found`. */
   request(vault: string, method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT", path: string, body?: unknown): Promise<unknown>;
   /** Upload a file to the vault's storage (multipart, for Notion import attachments); absent: attachments are skipped. */
@@ -514,9 +542,15 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     stop() { for (const s of watches.values()) s(); watches.clear(); kept.release(); },
     namespace: "vaults",
     methods: {
-      list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => deps.list() },
+      list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.listed ? deps.listed() : deps.list()) },
       hubs: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.hubs ? deps.hubs() : []) },
       ask: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => { if (!deps.ask) throw new ContractError(ERROR_CODES.notGranted); return { changed: await deps.ask() }; } },
+      // T-476: Parachute's own Vault lists every vault the person reaches; any other applet is refused these
+      others: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => { if (!deps.others) throw new ContractError(ERROR_CODES.notGranted); return deps.others(); } },
+      hide: { cap: null, validate: one((p) => (hasOnly(p, ["ref", "hidden"]) && str(p.ref, 500) && typeof p.hidden === "boolean" ? p as { ref: string; hidden: boolean } : null)),
+        run: async (p) => { if (!deps.hide) throw new ContractError(ERROR_CODES.notGranted); await deps.hide(p.ref, p.hidden); return { ok: true }; } },
+      openOther: { cap: null, validate: one((p) => (hasOnly(p, ["ref"]) && str(p.ref, 500) ? p as { ref: string } : null)),
+        run: async (p) => { if (!deps.openOther) throw new ContractError(ERROR_CODES.notGranted); await deps.openOther(p.ref); return { ok: true }; } },
       types: {
         cap: null, validate: one(vaultOnly()),
         run: async ({ vault }: { vault: string }, _s, ctx) => { held(vault); ctx.charge(1); return types(vault).catch((e) => { throw failed(e); }); },

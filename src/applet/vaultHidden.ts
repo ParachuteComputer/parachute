@@ -1,0 +1,82 @@
+// The vaults hidden from Vault's list (T-476, several vaults). Vault lists every vault the person holds (no pick: Aaron's
+// call 2, 11-30); a row can be hidden there, and shown again from its "Hidden" line. The list is kept the way a pick is
+// (docs/ACCESS.md proposal 5): signed, in an approval of its own in the main vault, where this device holds the person's
+// key (approvalStore.ts signPick), so their devices agree; on a device without the key (a browser tab), on this device
+// alone (pickStore.ts). A vault is named by its hub's origin and its name, as in a pick. Someone who ticked Vault's pick
+// before this keeps what they left out hidden: read once from that pick (vaultPick.ts hiddenFromPick), and kept here.
+import { homeVault } from "../shell/frameSource";
+import { listVaults, originOf, type VaultRecord } from "../vault/store";
+import { approvalsHere, signedPick, signPick, signsHere, subjectOf } from "./approvalStore";
+import { dOf, type PickRead, type Subject } from "./approvals";
+import { BUNDLED, officialId } from "./parachuteSource";
+import { devicePick, setDevicePick } from "./pickStore";
+import { hiddenFromPick, refKey, sortPick, type VaultRef } from "./vaultPick";
+
+/** The approval that keeps the list: in the main vault, named for Vault, apart from Vault's own (old) pick. */
+export function hiddenSubject(home: Pick<VaultRecord, "issuer" | "vault">): Subject {
+  return subjectOf(home, `${officialId("vault")}-hidden`, (BUNDLED.vault.record.fields.applet as { id: string }).id);
+}
+/** Vault's own pick, from before it listed every vault: read once, for what it left out. */
+const oldPickSubject = (home: Pick<VaultRecord, "issuer" | "vault">): Subject =>
+  subjectOf(home, officialId("vault"), (BUNDLED.vault.record.fields.applet as { id: string }).id);
+
+/** What an old pick left out, kept on this device once read (so a vault added later shows), by the list's subject. */
+const FROM_PICK_KEY = "parachute.vault-hidden.from-pick.v1";
+const store = () => (typeof localStorage === "undefined" ? null : localStorage);
+const fromPick = (d: string): VaultRef[] | null => {
+  try { const v = (JSON.parse(store()?.getItem(FROM_PICK_KEY) ?? "{}") as Record<string, unknown>)[d]; return Array.isArray(v) ? sortPick(v as VaultRef[]) : null; } catch { return null; }
+};
+const keepFromPick = (d: string, refs: VaultRef[]) => {
+  try { const all = JSON.parse(store()?.getItem(FROM_PICK_KEY) ?? "{}") as Record<string, unknown>; store()?.setItem(FROM_PICK_KEY, JSON.stringify({ ...all, [d]: refs })); } catch { /* read again next time */ }
+};
+
+const readOf = async (s: Subject): Promise<PickRead> => { const p = await signedPick(s).catch((): PickRead => ({ unconfirmed: true })); return p === undefined ? { pick: devicePick(dOf(s)) } : p; };
+
+let now: { home: string; refs: VaultRef[] } | null = null;
+const listeners = new Set<() => void>();
+/** The list as last read (empty until read), by `hub vault`. */
+export function hiddenNow(): Set<string> {
+  const h = homeVault();
+  return new Set(h && now?.home === h.key ? now.refs.map(refKey) : []);
+}
+export const onHidden = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+const set = (home: string, refs: VaultRef[]) => { now = { home, refs: sortPick(refs) }; listeners.forEach((f) => f()); };
+
+/** Read the list: the one kept (signed, or on this device), else what an old pick of Vault's left out, else none. A list
+ *  that can't be confirmed (an approval seen here, none counting now) hides nothing: hiding is only for looks. */
+export async function readHidden(): Promise<Set<string>> {
+  const home = homeVault();
+  if (!home) return new Set();
+  const s = hiddenSubject(home), d = dOf(s);
+  const r = await readOf(s);
+  let refs: VaultRef[];
+  if ("unconfirmed" in r) refs = [];
+  else if (r.pick) refs = r.pick;
+  else {
+    let was = fromPick(d);
+    if (!was) {
+      const old = await readOf(oldPickSubject(home));
+      was = hiddenFromPick("unconfirmed" in old ? null : old.pick, listVaults().map((v) => ({ hub: originOf(v.issuer), vault: v.vault })));
+      keepFromPick(d, was);
+    }
+    refs = was;
+  }
+  set(home.key, refs);
+  return hiddenNow();
+}
+
+/** Hide a vault from Vault's list, or show it again: the whole list kept anew, signed where the key is (after the
+ *  device's unlock), else on this device; never on a device that reads signed lists but can't sign one. */
+export async function setHidden(ref: VaultRef, hidden: boolean): Promise<Set<string>> {
+  const home = homeVault();
+  if (!home) throw new Error("There's no main vault yet.");
+  const was = now?.home === home.key ? now.refs : [...(await readHidden())].map((k) => { const i = k.indexOf(" "); return { hub: k.slice(0, i), vault: k.slice(i + 1) }; });
+  const next = sortPick([...was.filter((r) => refKey(r) !== refKey(ref)), ...(hidden ? [ref] : [])]);
+  const s = hiddenSubject(home);
+  // (an empty list is kept as one: it says the person chose, so an old pick is never read again)
+  if (await signsHere()) await signPick(s, "Vault: hidden vaults", next);
+  else if (await approvalsHere()) throw new Error("Change it on a device that holds your key: this one reads what you hid there");
+  else setDevicePick(dOf(s), next);
+  set(home.key, next);
+  return hiddenNow();
+}

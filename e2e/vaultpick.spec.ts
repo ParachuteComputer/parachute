@@ -42,82 +42,77 @@ async function pick(page: Page, set: Record<string, boolean>) {
   await expect(sheet(page)).toHaveCount(0);
 }
 
-/** The vault list Vault shows (one vault: it opens straight into it, so there is no list). */
-const vaultList = (page: Page) => frame(page).getByRole("region", { name: "Vaults" });
+/** Vault's list of every vault the person holds (T-476): their own, then those shared with them. */
+const yours = (page: Page) => frame(page).getByRole("region", { name: "Yours" });
+const hiddenLine = (page: Page, n: number) => frame(page).getByRole("button", { name: `Hidden · ${n}` });
+/** Hide a vault from Vault's list, as a person does: Hide a vault, its Hide, Done. */
+async function hide(page: Page, vault: string) {
+  await frame(page).getByRole("button", { name: "Hide a vault" }).click();
+  await frame(page).getByRole("button", { name: `Hide ${vault}` }).click();
+  await expect(yours(page).locator(`[data-vault="${vault}"]`)).toHaveCount(0);
+  await frame(page).getByRole("button", { name: "Done" }).click();
+}
 
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as { id: string; path: string }[]; };
 test.afterEach(async () => {
   for (const n of await tagged("parachute-approval")) if (/\/parachute:|\/Reach|Approvals\/[^/]+\/kitchen\/[0-9A-Z]{26}$/.test(n.path)) await api(hubState(), "DELETE", `notes/${n.id}`);
 });
 
-test("Vault, on a device without the key, reaches the home only, says so on one line, and reaches letters once it is ticked there, never pantry", async ({ browser }) => {
+test("Vault lists every vault the device holds, with no line and no ticking; on a device without the key, a vault hidden stays hidden there", async ({ browser }) => {
   test.setTimeout(120_000);
   const page = await device(browser);
   await page.goto(vaultApplet);
-  // the line, over Vault: what it reaches, and Change; it doesn't block Vault, which opens on the home
-  await expect(line(page)).toContainText(`Vault reaches ${VAULT}`);
-  await expect(frame(page).getByRole("heading", { name: VAULT }).first()).toBeVisible();
-  await expect(vaultList(page)).toHaveCount(0);
-  await line(page).getByRole("button", { name: "Change" }).click();
-  // every vault on the hub is offered; the home is ticked
-  await expect(sheet(page).getByRole("checkbox", { name: new RegExp(`^${VAULT}\\b`) })).toBeChecked();
-  await expect(sheet(page).getByRole("checkbox", { name: /^pantry\b/ })).not.toBeChecked();
-  await pick(page, { letters: true });
-  // Vault starts again on its pick: kitchen and letters, not pantry
-  await expect(vaultList(page).getByRole("listitem")).toHaveCount(2);
-  await expect(vaultList(page)).toContainText("letters");
-  await expect(vaultList(page)).not.toContainText("pantry");
+  // no pick: no line over it, no sheet, and every vault the device holds is on its list
+  await expect(frame(page).getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
   await expect(line(page)).toHaveCount(0);
-  // kept on this device: a reload keeps it
+  for (const v of [VAULT, "letters", "pantry"]) await expect(yours(page).locator(`[data-vault="${v}"]`)).toBeVisible();
+  await expect(yours(page).locator(`[data-vault="${VAULT}"]`)).toContainText("main");
+  await hide(page, "pantry");
+  // kept on this device: a reload keeps it, and the Hidden line shows it again
   await page.reload();
-  await expect(vaultList(page).getByRole("listitem")).toHaveCount(2);
-  // a way in to a vault it wasn't given (Home's count of changes leads there) says so, and offers to add it
+  await expect(yours(page).locator('[data-vault="letters"]')).toBeVisible();
+  await expect(yours(page).locator('[data-vault="pantry"]')).toHaveCount(0);
+  await hiddenLine(page, 1).click();
+  await frame(page).getByRole("button", { name: "Show pantry" }).click();
+  await expect(yours(page).locator('[data-vault="pantry"]')).toBeVisible();
+  // a way in to any vault it holds opens it (Home's count of changes leads there): no "isn't one of Vault's vaults"
   await page.goto(`${vaultApplet}?vault=pantry&show=changes`);
-  await expect(line(page)).toContainText("pantry isn't one of Vault's vaults");
-  await expect(line(page).getByRole("button", { name: "Add" })).toBeVisible();
+  await expect(frame(page).getByRole("heading", { name: "Changes" })).toBeVisible();
+  await expect(line(page)).toHaveCount(0);
   await page.context().close();
 });
 
-test("with the person's key: a pick is signed into the home vault, a second device follows it, and taking a vault out holds at once", async ({ browser }) => {
+test("with the person's key: a vault hidden is signed into the main vault, a second device follows it, and showing it again holds there too", async ({ browser }) => {
   test.setTimeout(150_000);
   const key = newKey();
   const a = await device(browser, key);
   await a.goto(vaultApplet);
-  // a device with the key reads only signed picks: none yet, so the home only (whatever this device kept before)
-  await expect(line(a)).toContainText(`Vault reaches ${VAULT}`);
-  await line(a).getByRole("button", { name: "Change" }).click();
-  await pick(a, { letters: true });
-  await expect(vaultList(a).getByRole("listitem")).toHaveCount(2);
-  // signed after the device unlock, and kept in the home vault beside the applets' approvals
-  expect(await a.evaluate(() => (window as unknown as { __parachuteE2EApprovals?: string[] }).__parachuteE2EApprovals)).toContain("Vault");
-  await expect.poll(async () => (await tagged("parachute-approval")).some((n) => n.path.endsWith("/parachute:vault"))).toBe(true);
+  await expect(yours(a).locator('[data-vault="letters"]')).toBeVisible();
+  await hide(a, "letters");
+  // signed after the device unlock, and kept in the main vault beside the applets' approvals
+  expect(await a.evaluate(() => (window as unknown as { __parachuteE2EApprovals?: string[] }).__parachuteE2EApprovals)).toContain("Vault: hidden vaults");
+  await expect.poll(async () => (await tagged("parachute-approval")).some((n) => n.path.endsWith("/parachute:vault-hidden"))).toBe(true);
 
-  // a second device with the same key: Vault on kitchen and letters, with no line
+  // a second device with the same key: letters is hidden there too
   const b = await device(browser, key);
   await b.goto(vaultApplet);
-  await expect(vaultList(b).getByRole("listitem")).toHaveCount(2);
-  await expect(vaultList(b)).toContainText("letters");
-  await expect(line(b)).toHaveCount(0);
+  await expect(yours(b).locator(`[data-vault="${VAULT}"]`)).toBeVisible();
+  await expect(yours(b).locator('[data-vault="letters"]')).toHaveCount(0);
+  await expect(hiddenLine(b, 1)).toBeVisible();
 
-  // someone without the key (an AI with a write key to the home) deletes the approval: the second device, which saw it,
-  // doesn't fall back to the home; it reaches nothing until a pick is signed again. The first keeps its own signed copy
-  for (const n of await tagged("parachute-approval")) if (n.path.endsWith("/parachute:vault")) await api(hubState(), "DELETE", `notes/${n.id}`);
+  // the first shows it again: the second, opened again, follows the newest
+  await hiddenLine(a, 1).click();
+  await frame(a).getByRole("button", { name: "Show letters" }).click();
+  await expect(yours(a).locator('[data-vault="letters"]')).toBeVisible();
   await b.reload();
-  await expect(line(b)).toContainText("Vault reaches no vault here until you pick its vaults again");
-  await expect(frame(b).getByRole("heading", { name: VAULT })).toHaveCount(0);
-  await a.reload();
-  await expect(vaultList(a).getByRole("listitem")).toHaveCount(2);
+  await expect(yours(b).locator('[data-vault="letters"]')).toBeVisible();
+  await expect(frame(b).getByRole("button", { name: /^Hidden/ })).toHaveCount(0);
 
-  // the first takes letters out: it leaves the open Vault at once
-  await a.locator("header.bar").getByRole("button", { name: "Menu" }).click();
-  await a.getByRole("button", { name: "Vaults it reaches" }).click();
-  await pick(a, { letters: false });
-  await expect(vaultList(a)).toHaveCount(0);
-  await expect(frame(a).getByRole("heading", { name: VAULT }).first()).toBeVisible();
-  // and the second, opened again, follows the newest approval
+  // someone without the key (an AI with a write key to the main vault) deletes the approval: a device that saw it can't
+  // confirm any list, and hides nothing (hiding is for looks; nothing is reached that wasn't)
+  for (const n of await tagged("parachute-approval")) if (n.path.endsWith("/parachute:vault-hidden")) await api(hubState(), "DELETE", `notes/${n.id}`);
   await b.reload();
-  await expect(frame(b).getByRole("heading", { name: VAULT }).first()).toBeVisible();
-  await expect(vaultList(b)).toHaveCount(0);
+  for (const v of [VAULT, "letters", "pantry"]) await expect(yours(b).locator(`[data-vault="${v}"]`)).toBeVisible();
   await a.context().close(); await b.context().close();
 });
 
