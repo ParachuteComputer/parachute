@@ -5,7 +5,7 @@
 // text (the Shema) reads right to left. TEXTS_SHOTS=<dir> keeps phone (412x915) and desktop (1440x900) screenshots;
 // with BEFORE=1 the applets are next's as they were before texts (git show origin/next), for the "before" shots.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
@@ -164,6 +164,19 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
       return Promise.all(rows.map(async (r) => ((await api(h, "GET", `notes/${r.id}`)) as { content?: string }).content));
     }).toEqual(["Even the eating is an offering."]);
     await shot(page, "05-sit");
+
+    // the loader again, after Library has written the verse he sits with: nothing to write; then a changed text is
+    // updated and keeps what Library wrote
+    expect(load("food-prayer.json", key, h).done).toBe("unchanged");
+    const changed = join(dir, "changed");
+    mkdirSync(changed);
+    for (const f of ["tone-1.mp3", "tone-2.mp3"]) copyFileSync(join(FIX, f), join(changed, f));
+    const src = JSON.parse(readFileSync(join(FIX, "food-prayer.json"), "utf8"));
+    writeFileSync(join(changed, "food-prayer.json"), JSON.stringify({ ...src, tradition: "Said before meals." }));
+    expect(JSON.parse(execFileSync("python3", ["-I", LOADER, join(changed, "food-prayer.json"), "--vault", VAULT, "--hub", h.origin, "--token-file", key], { encoding: "utf8" })).done).toBe("updated");
+    const [after] = (await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Texts/Food prayer")}&include_metadata=true`) as Rec[]).filter((r) => r.path === "Texts/Food prayer");
+    expect(after.metadata).toMatchObject({ tradition: "Said before meals.", sit_days: 7 });
+    expect(after.metadata!.sit_verse).toBeTruthy();
 
     // a Hebrew text reads right to left
     await f.getByRole("button", { name: "← Library" }).click();

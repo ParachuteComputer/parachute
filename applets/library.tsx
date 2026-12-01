@@ -903,9 +903,10 @@ const recordingOf = (v: unknown): TextRecording | null => {
 };
 
 function isPracticeText(r: LibraryRecord): boolean {
-  if (hasRecordKind(r, "practice-text")) return true;
+  // a text sits right in Texts/; a reflection beneath it carries the practice-text tag too (the folder's opens tag)
   const p = stripMd(r.path);
-  return p.startsWith(TEXTS_FOLDER) && p.slice(TEXTS_FOLDER.length).split("/").length === 1 && Array.isArray(r.fields?.verses);
+  const top = p.startsWith(TEXTS_FOLDER) && p.slice(TEXTS_FOLDER.length).split("/").length === 1;
+  return top && !hasRecordKind(r, "reflection") && (hasRecordKind(r, "practice-text") || Array.isArray(r.fields?.verses));
 }
 
 /** A practice text from its record, as much of it as is well formed (a line with no words still reads). */
@@ -1147,10 +1148,12 @@ function verseBlock(body: string, verse: string): number | null {
     const lines = para.split("\n");
     const items = lines.some((l) => /^\s*(?:[-*+]|\d+[.)])\s+/.test(l) || /^#{1,6}\s/.test(l)) ? lines : [para];
     for (const item of items) {
-      const words = item.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+(?=\S)/, "").trim();
+      const bare = item.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+      const words = bare.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?=\S)/, "").trim();
       if (!/[\p{L}\p{N}]/u.test(words)) continue;
       block++;
-      if (starts.test(words + " ")) return block;
+      // "24. …" is a list item to markdown, its number the marker: test the item as written as well as without it
+      if (starts.test(words + " ") || starts.test(bare.trim() + " ")) return block;
     }
   }
   return null;
@@ -2940,7 +2943,7 @@ export default function Library() {
     return (
       <>
         <style>{STYLES}</style>
-        <TextView text={openText} texts={texts} known={wordKeys} today={when.stamp(Date.now()).slice(0, 10)}
+        <TextView key={openText.id} text={openText} texts={texts} known={wordKeys} today={when.stamp(Date.now()).slice(0, 10)}
           onBack={() => setRoute({ view: "home" })} onLearn={learnWords} onOpenBook={(p, v) => void openBookVerse(p, v)}
           onSaved={(f) => saveText(openText.id, f)} />
       </>

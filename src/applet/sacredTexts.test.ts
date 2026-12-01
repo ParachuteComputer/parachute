@@ -60,6 +60,8 @@ describe("the text model", () => {
     expect(T.occurrences([bare], "")).toEqual([]);
     // a reflection in a text's folder isn't a text
     expect(T.isPracticeText({ id: "z", path: "Texts/Food prayer/Reflections/4.24", updatedAt: null, fields: { verses: [] } })).toBe(false);
+    // a reflection Library writes carries its folder's tags, practice-text among them
+    expect(T.isPracticeText({ id: "y", path: "Texts/Food prayer/Reflections/4.24", updatedAt: null, tags: ["practice-text", "reflection"], types: ["reflection"], fields: { of: "Texts/Food prayer" } })).toBe(false);
   });
 });
 
@@ -138,6 +140,8 @@ describe("a verse in his own book", () => {
     expect(T.verseBlock(body, "24")).toBe(5);
     expect(T.verseBlock(body, "4.24")).toBe(5);
     expect(T.verseBlock("1. one\n\n24 twenty-four\n\n240. not it", "24")).toBe(2);
+    expect(T.verseBlock("Intro words.\n\n23. The one before.\n\n24. The offering.", "24")).toBe(3);
+    expect(T.verseBlock("Intro words.\n\n23. The one before.\n24. The offering.", "24")).toBe(3);
     expect(T.verseBlock(body, "99")).toBeNull();
     expect(T.verseBlock(body, "")).toBeNull();
   });
