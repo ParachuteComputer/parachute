@@ -1,0 +1,292 @@
+// The long recorder on the phone (T-476, docs/design/RECORDER.md; Aaron, 12-01: "a really good voice recorder … record
+// in the background … doesnt lead to things being dropped"). A person signs in, opens Recorder and records with the
+// screen off; a call takes the microphone; the app is killed mid-recording and the recording is there on the next open;
+// the storage fills; then it goes to their vault part by part. Each claim is checked against the files the service
+// wrote (pulled off the phone into the folder, for ffprobe) and the hub, not against what the screen says.
+//   scripts/android-drive.sh <debug.apk> recorder <folder>
+// RECORDER_MINUTES: how long the screen-off recording runs (default 2; the proof run uses 90).
+// RECORDER_STAGES: which of screenoff,call,kill,storage,send to walk (default: all).
+// RECORDER_VOICE: a 16-bit mono 48 kHz PCM file mixed into the microphone's sound by the debug build
+// (RecorderService.kt TEST_VOICE): the test phone's microphone hears nothing, and a transcript needs words.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { FrameLocator, Page } from "@playwright/test";
+import { api, hubState } from "../hub";
+import { phone, wait } from "./phone";
+
+const PKG = "computer.parachute.app";
+const MINUTES = Number(process.env.RECORDER_MINUTES ?? 2);
+const STAGES = new Set((process.env.RECORDER_STAGES ?? "screenoff,call,kill,storage,send").split(",").filter(Boolean));
+const out = process.env.DRIVE_OUT ?? "android-drive";
+const ph = await phone(process.argv[2]);
+const { hub, nsec } = ph.world;
+const log: string[] = [];
+const say = (line: string) => { const l = `${new Date().toISOString().slice(11, 19)} ${line}`; console.log(l); log.push(l); writeFileSync(join(out, "walk.log"), `${log.join("\n")}\n`); };
+const fail = async (why: string): Promise<never> => { await ph.shot("stopped").catch(() => {}); say(`FAILED: ${why}`); process.exit(1); };
+const visible = (l: ReturnType<Page["locator"]>) => l.first().isVisible().catch(() => false);
+async function until(why: string, test: () => Promise<boolean>, s = 60) {
+  for (let i = 0; i < s; i++) { if (await test().catch(() => false)) return; await wait(1000); }
+  await fail(why);
+}
+const p = () => ph.page();
+const applet = (): FrameLocator => p().frameLocator("iframe.applet-frame:visible");
+const onHub = () => p().url().startsWith(hub);
+const sh = (cmd: string) => ph.adb(`shell ${JSON.stringify(cmd)}`);
+const inApp = (cmd: string) => sh(`run-as ${PKG} sh -c '${cmd}'`);
+
+/** Android's own screens (a permission question): a tap on the button that says `text`, found in the screen's layout. */
+async function tapSystem(text: RegExp, tries = 10): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    const xml = await sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml");
+    for (const m of xml.matchAll(/<node [^>]*>/g)) {
+      const t = /\btext="([^"]*)"/.exec(m[0])?.[1] ?? "";
+      const b = /\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0]);
+      if (b && text.test(t)) { await sh(`input tap ${(Number(b[1]) + Number(b[3])) >> 1} ${(Number(b[2]) + Number(b[4])) >> 1}`); return true; }
+    }
+    await wait(700);
+  }
+  return false;
+}
+/** The recordings folder as the service left it: each recording's parts and sizes, and its meta.json. */
+async function onDisk(): Promise<{ id: string; meta: Record<string, unknown> | null; parts: { name: string; bytes: number }[] }[]> {
+  const ls = await inApp("cd files/recordings 2>/dev/null && for d in */; do echo \"== $d\"; ls -l $d | tail -n +2; done");
+  const recs: { id: string; meta: Record<string, unknown> | null; parts: { name: string; bytes: number }[] }[] = [];
+  for (const block of ls.split("== ").slice(1)) {
+    const id = block.split("\n")[0].replace("/", "").trim();
+    const parts = [...block.matchAll(/\s(\d+)\s+\d{4}-\d\d-\d\d \d\d:\d\d (\d{3}\.ogg)/g)].map((m) => ({ name: m[2], bytes: Number(m[1]) }));
+    let meta: Record<string, unknown> | null = null;
+    try { meta = JSON.parse(await inApp(`cat files/recordings/${id}/meta.json`)); } catch { /* none yet */ }
+    recs.push({ id, meta, parts });
+  }
+  return recs;
+}
+/** One recording's files off the phone, into <folder>/files/<label>/, for ffprobe. */
+async function pull(id: string, label: string) {
+  const { mkdirSync } = await import("node:fs");
+  const dir = join(out, "files", label);
+  mkdirSync(dir, { recursive: true });
+  const rec = (await onDisk()).find((r) => r.id === id);
+  for (const part of rec?.parts ?? []) {
+    const b64 = await inApp(`base64 files/recordings/${id}/${part.name}`);
+    writeFileSync(join(dir, part.name), Buffer.from(b64.replace(/\s+/g, ""), "base64"));
+  }
+  if (rec?.meta) writeFileSync(join(dir, "meta.json"), JSON.stringify(rec.meta, null, 1));
+  say(`pulled ${rec?.parts.length ?? 0} part(s) of ${id} to ${dir}`);
+}
+const service = async () => { const s = await sh("dumpsys activity services computer.parachute.app/.RecorderService"); return { running: /ServiceRecord/.test(s), foreground: /isForeground=true/.test(s), microphone: /types=0x0*80\b|foregroundServiceType=0x0*80|microphone/i.test(s), raw: s }; };
+const timer = async () => (await applet().getByRole("timer").first().innerText().catch(() => "")).trim();
+const secondsOf = (clock: string) => clock.split(":").map(Number).reduce((a, n) => a * 60 + n, 0);
+const unlock = async () => { await sh("input keyevent KEYCODE_WAKEUP"); await wait(800); await sh("wm dismiss-keyguard"); await wait(800); await sh("input text 1357"); await sh("input keyevent KEYCODE_ENTER"); await wait(1500); };
+/** The list of every applet: where a first sign-in lands, else the bar's Applets. */
+const toApplets = async () => {
+  const list = p().frameLocator("iframe.app-frame").getByRole("list", { name: "Applets" });
+  if (!(await visible(list as never))) await p().locator("nav[aria-label=Bar]").getByRole("link", { name: "Applets" }).click();
+  await until("the list of applets didn't show", () => visible(list as never), 30);
+};
+const openRecorder = async () => {
+  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recorder/ }).click();
+  await until("Recorder didn't open", () => visible(applet().getByRole("heading", { level: 1, name: "Recorder" }) as never), 60);
+};
+const record = async () => {
+  await applet().getByRole("button", { name: "Record", exact: true }).click();
+  // the first time, Android asks for the microphone, then for notifications
+  for (let i = 0; i < 20 && !(await visible(applet().getByRole("timer") as never)); i++) {
+    await tapSystem(/^(While using the app|Allow)$/i, 1);
+    await wait(700);
+  }
+  await until("it didn't start recording", () => visible(applet().getByRole("timer") as never), 30);
+};
+const stop = async () => {
+  await applet().getByRole("button", { name: "Stop", exact: true }).click();
+  await until("Stop didn't open the recording", () => visible(applet().getByRole("dialog") as never), 30);
+};
+const closeDrawer = async () => { await p().keyboard.press("Escape"); await wait(800); };
+
+say(`app at ${p().url()}; ${MINUTES} min with the screen off; stages ${[...STAGES].join(", ")}`);
+for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
+setTimeout(() => { console.error("FAILED: the walk ran past its time"); process.exit(1); }, (MINUTES + 45) * 60_000).unref();
+
+// the debug build's test voice, where the service looks for it
+if (process.env.RECORDER_VOICE && existsSync(process.env.RECORDER_VOICE)) {
+  const { copyFileSync } = await import("node:fs");
+  copyFileSync(process.env.RECORDER_VOICE, join(process.env.DRIVE_WORK!, "voice.pcm"));
+  say(`voice: ${(await ph.adb("push /work/voice.pcm /data/local/tmp/voice.pcm")).trim().split("\n").pop()}`);
+  await sh(`run-as ${PKG} sh -c 'mkdir -p files && cp /data/local/tmp/voice.pcm files/test-voice.pcm' ; run-as ${PKG} ls -l files/test-voice.pcm`).then((s) => say(`voice in place: ${s.trim()}`));
+}
+
+// 1. the key, pasted, and the sign-in to their own Parachute (as every walk)
+console.log(await ph.adb("shell locksettings set-pin 1357"));
+await until("the first screen didn't come", () => visible(p().getByRole("button", { name: "Make a new key" })), 180);
+await p().getByText("Advanced: paste a secret key").click();
+await p().getByPlaceholder("nsec1…").fill(nsec);
+await p().getByRole("button", { name: "Keep this key" }).click();
+await until("the key wasn't kept", () => visible(p().getByRole("button", { name: "Sign in with your key" })), 60);
+await p().getByLabel("Your Parachute's address").fill(hub);
+await p().getByRole("radio", { name: "Mine" }).check();
+await p().getByRole("button", { name: "Sign in with your key" }).click();
+for (let i = 0; i < 90; i++) {
+  await wait(1000);
+  if (onHub()) { const ok = p().getByRole("button", { name: "Approve" }); if (await visible(ok)) await ok.click(); continue; }
+  const cont = p().getByRole("button", { name: "Continue" });
+  if (await visible(cont)) { await cont.click(); continue; }
+  if (await visible(p().locator("nav[aria-label=Bar]")) && !p().url().includes("/oauth/")) break;
+}
+await until("not signed in", () => visible(p().locator("nav[aria-label=Bar]")), 60);
+say("signed in");
+
+// 2. Recorder: one tap records
+await toApplets();
+await openRecorder();
+await wait(600);
+await ph.shot("recorder");
+await record();
+await until("the time didn't run", async () => secondsOf(await timer()) >= 3, 30);
+const svc = await service();
+if (!svc.running || !svc.foreground) await fail(`no foreground service while recording: ${svc.raw.slice(0, 400)}`);
+say(`recording; the service is in the foreground${svc.microphone ? ", microphone type" : ""}`);
+const note = await sh("dumpsys notification --noredact | grep -A3 'pkg=computer.parachute.app' | grep -iE 'recording|tickerText|android.title' | head -5");
+say(`notification: ${note.replace(/\s+/g, " ").trim().slice(0, 200)}`);
+if (!(await visible(p().locator(".recording-line")))) await fail("the app's own line doesn't say it is recording");
+await ph.shot("recording");
+// the phone's own notification, pulled down
+await sh("cmd statusbar expand-notifications"); await wait(1500); await ph.shot("notification"); await sh("cmd statusbar collapse"); await wait(800);
+
+// 3. the screen off, the phone idle (Doze forced), for MINUTES: it goes on, and the file grows on disk meanwhile
+if (STAGES.has("screenoff")) {
+  const before = secondsOf(await timer());
+  const t0 = Date.now();
+  await sh("dumpsys battery unplug");
+  await sh("input keyevent KEYCODE_SLEEP");
+  await wait(3000);
+  say(`screen off: ${(await sh("dumpsys power | grep -E 'mWakefulness=|Display Power: state'")).replace(/\s+/g, " ").trim()}`);
+  say(`doze: ${(await sh("dumpsys deviceidle force-idle")).trim()}`);
+  const every = Math.max(30, Math.min(300, MINUTES * 6));
+  for (let s = 0; s < MINUTES * 60; s += every) {
+    await wait(Math.min(every, MINUTES * 60 - s) * 1000);
+    const d = (await onDisk()).at(-1);
+    say(`+${Math.round((Date.now() - t0) / 1000)} s off: ${d?.parts.length ?? 0} part(s), ${d?.parts.reduce((n, x) => n + x.bytes, 0) ?? 0} bytes; idle ${(await sh("dumpsys deviceidle get deep")).trim()}; awake ${(await sh("dumpsys power | grep -c 'parachute:recorder'")).trim()}`);
+  }
+  await sh("dumpsys deviceidle unforce"); await sh("dumpsys battery reset");
+  await unlock();
+  const elapsed = (Date.now() - t0) / 1000;
+  await until("the app didn't come back", async () => secondsOf(await timer()) > 0, 30);
+  const after = secondsOf(await timer());
+  say(`screen on after ${Math.round(elapsed)} s: the recording says ${await timer()} (it said ${before} s before)`);
+  // it recorded the whole time: what it gained is the time that passed, within a few seconds
+  if (Math.abs(after - before - elapsed) > 8) await fail(`with the screen off for ${Math.round(elapsed)} s it gained ${after - before} s`);
+  await ph.shot("after-screen-off");
+}
+
+// 4. a call: Android gives the call the microphone; the recording waits and goes on by itself, the gap noted
+if (STAGES.has("call")) {
+  const before = secondsOf(await timer());
+  say(`call: ${(await sh("am start -a android.intent.action.CALL -d tel:6505550101")).replace(/\s+/g, " ").trim().slice(0, 120)}`);
+  await wait(9000);
+  const mode = (await sh("dumpsys audio | grep -m1 -iE 'mode ?[:=]|MODE_'")).trim();
+  const held = await visible(applet().getByText("A call has the microphone") as never) || /Waiting for the microphone/.test(await p().locator(".recording-line").innerText().catch(() => ""));
+  say(`in the call: audio ${mode}; the recorder ${held ? "is waiting" : "was not silenced"}; time ${await timer()}`);
+  await ph.shot("during-call");
+  await sh("input keyevent KEYCODE_ENDCALL");
+  await wait(6000);
+  await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
+  await wait(3000);
+  const t1 = secondsOf(await timer()); await wait(5000); const t2 = secondsOf(await timer());
+  say(`after the call: ${t1} s then ${t2} s (before it: ${before} s)`);
+  if (t2 <= t1) await fail("the recording didn't go on after the call");
+  if (!held) say("NOTE: this phone's call did not silence the microphone, so the pause for a call was not exercised here");
+  await ph.shot("after-call");
+}
+
+// 5. Stop: the recording is kept, named, and its files are whole
+await stop();
+await wait(800);
+await ph.shot("stopped-open");
+const first = (await onDisk()).at(-1)!;
+say(`kept ${first.id}: ${JSON.stringify(first.meta)}; files ${JSON.stringify(first.parts)}`);
+if (first.meta?.state !== "done" || !first.parts.length) await fail("Stop left no finished recording on disk");
+await pull(first.id, "first");
+
+// 6. sent to the vault, part by part; the hub is asked to transcribe each
+let sentNote: string | null = null;
+if (STAGES.has("send")) {
+  const dialog = applet().getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Bee course");
+  await dialog.getByRole("textbox", { name: "Tags" }).fill("talk, bees");
+  await dialog.getByRole("button", { name: "Send to your vault" }).click();
+  await until("it wasn't sent", () => visible(dialog.getByRole("button", { name: "Open its note" }) as never), 120 + Number(first.meta?.parts ?? 1) * 60);
+  await ph.shot("sent");
+  const h = hubState();
+  const notes = (await api(h, "GET", "notes?path_prefix=Recordings%2F&include_content=true&include_metadata=true")) as { id: string; path: string; content?: string; tags?: string[] }[];
+  if (notes.length !== 1) await fail(`the vault holds ${notes.length} notes under Recordings/`);
+  sentNote = notes[0].id;
+  const atts = (await api(h, "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
+  say(`in the vault: ${notes[0].path} tags ${JSON.stringify(notes[0].tags)}; ${atts.length} attachment(s): ${JSON.stringify(atts.map((a) => ({ path: a.path, type: a.mimeType, part: a.metadata?.segment_index, transcribe: a.metadata?.transcribe_status })))}`);
+  if (atts.length !== Number(first.meta?.parts)) await fail(`${atts.length} attachments for ${first.meta?.parts} parts`);
+  if (atts.some((a, i) => !atts.find((x) => x.metadata?.segment_index === i))) await fail("the parts aren't numbered 0…n-1");
+  writeFileSync(join(out, "vault-note.json"), JSON.stringify({ note: notes[0], attachments: atts }, null, 1));
+}
+await closeDrawer();
+
+// 7. killed mid-recording: the next open finds it, whole up to its last second
+if (STAGES.has("kill")) {
+  await record();
+  await until("the second recording didn't run", async () => secondsOf(await timer()) >= 20, 60);
+  const at = secondsOf(await timer());
+  const pid = (await sh(`pidof ${PKG}`)).trim();
+  say(`kill -9 ${pid} at ${at} s: ${(await ph.adb("root")).trim()} ${(await sh(`kill -9 ${pid}`)).trim()}`);
+  await wait(3000);
+  const dead = (await onDisk()).at(-1)!;
+  say(`after the kill, on disk: ${JSON.stringify(dead.meta)} ${JSON.stringify(dead.parts)}; process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}`);
+  if (dead.meta?.state === "done") await fail("the kill wasn't mid-recording");
+  await pull(dead.id, "killed-raw");
+  await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
+  // a new process and a new webview: the walk's devtools connection was the old one's
+  await ph.reconnect();
+  for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
+  await until("the app didn't come back signed in", () => visible(p().locator("nav[aria-label=Bar]")), 90);
+  await ph.shot("after-restart");
+  await toApplets();
+  await openRecorder();
+  await until("the recording isn't listed as recovered", () => visible(applet().getByText("Recovered: the app closed while it recorded") as never), 60);
+  const rec = (await onDisk()).find((r) => r.id === dead.id)!;
+  say(`recovered: ${JSON.stringify(rec.meta)} ${JSON.stringify(rec.parts)}`);
+  if (rec.meta?.stopped !== "recovered") await fail("it isn't marked recovered");
+  if (Math.abs(Number(rec.meta?.seconds) - at) > 6) await fail(`killed at ${at} s, recovered ${rec.meta?.seconds} s`);
+  await pull(rec.id, "recovered");
+  await wait(1000);
+  await ph.shot("recovered");
+}
+
+// 8. the storage fills while it records: it stops by itself and keeps what it has; with no room it doesn't start
+if (STAGES.has("storage")) {
+  await record();
+  await until("the third recording didn't run", async () => secondsOf(await timer()) >= 10, 60);
+  const free = Number((await sh("df -k /data | tail -1 | awk '{print $4}'")).trim());
+  // all but about 8 MB of what is free, in one file
+  say(`free ${Math.round(free / 1024)} MB; filling: ${(await sh(`fallocate -l ${Math.max(1, free - 8 * 1024)}K /data/local/tmp/fill.bin 2>&1; df -k /data | tail -1`)).replace(/\s+/g, " ").trim()}`);
+  await until("it didn't stop when the storage filled", async () => !(await service()).running, 40);
+  const full = (await onDisk()).at(-1)!;
+  say(`stopped by itself: ${JSON.stringify(full.meta)} ${JSON.stringify(full.parts)}`);
+  if (full.meta?.stopped !== "storage" || full.meta?.state !== "done") await fail("it isn't kept as stopped for storage");
+  await pull(full.id, "storage");
+  await wait(1500);
+  await ph.shot("storage-stopped");
+  await sh("cmd statusbar expand-notifications"); await wait(1500); await ph.shot("storage-notification"); await sh("cmd statusbar collapse"); await wait(800);
+  // and with no room, Record says so and starts nothing
+  const n = (await onDisk()).length;
+  await applet().getByRole("button", { name: "Record", exact: true }).click().catch(() => {});
+  await wait(4000);
+  await ph.shot("storage-refused");
+  if ((await service()).running || (await onDisk()).length !== n) await fail("it started with no room");
+  say(`with no room: ${(await p().locator(".pa-toast, [role=status], [role=alert]").allInnerTexts().catch(() => [])).join(" | ").slice(0, 200)}`);
+  await sh("rm -f /data/local/tmp/fill.bin");
+}
+
+if (sentNote) {
+  // what the hub wrote into the note meanwhile (a hub with a transcriber: the words; without: its own marker)
+  const n = (await api(hubState(), "GET", `notes/${sentNote}?include_content=true`)) as { content?: string };
+  writeFileSync(join(out, "vault-note-after.md"), n.content ?? "");
+  say(`the note now: ${JSON.stringify((n.content ?? "").slice(0, 300))}`);
+}
+say("WALK OK");
+process.exit(0);

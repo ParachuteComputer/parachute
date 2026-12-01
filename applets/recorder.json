@@ -13,6 +13,7 @@
       "access": [{ "vault": "here", "allow": [{ "path": "Recordings/", "verbs": ["read", "create", "update"] }] }],
       "reach": ["voice"]
     },
-    "app": ["open"]
+    "app": ["open"],
+    "needs": 10
   }
 }

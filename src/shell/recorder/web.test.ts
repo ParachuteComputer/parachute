@@ -1,0 +1,158 @@
+// @vitest-environment node
+// The page's long recorder (web.ts): what it promises is that sound is on the device as soon as it is heard, so the
+// tests kill it mid-recording and look at what a new one finds. The microphone and MediaRecorder are stood in for
+// (they are the browser's); the recorder, its spool's use and its counting are the real ones. The real browser pieces
+// (getUserMedia, MediaRecorder, IndexedDB) run in e2e/recorder.spec.ts.
+import { describe, expect, it } from "vitest";
+import { memorySpool, webRecorder, type Media } from "./web";
+import { PART_S } from "./types";
+
+type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number };
+/** A MediaRecorder the test hands pieces through. */
+function media() {
+  const made: Fake[] = [];
+  let now = 0, tracks = 0, ended: (() => void) | null = null;
+  const m: Media = {
+    can: () => true,
+    open: async () => ({ getTracks: () => [{ stop: () => { tracks++; } }], getAudioTracks: () => [{ addEventListener: (_: string, f: () => void) => { ended = f; } }] }) as unknown as MediaStream,
+    recorder: () => {
+      const listeners: (() => void)[] = [];
+      const r = {
+        state: "inactive" as Fake["state"], mimeType: "audio/webm", ondataavailable: null as ((e: { data: Blob }) => void) | null, onerror: null,
+        start() { r.state = "recording"; }, pause() { r.state = "paused"; }, resume() { r.state = "recording"; },
+        // its last piece, then `stop`
+        stop() { if (r.state === "inactive") return; r.state = "inactive"; fake.stops++; r.ondataavailable?.({ data: new Blob([new Uint8Array(40)]) }); listeners.splice(0).forEach((f) => f()); },
+        addEventListener(_: string, f: () => void) { listeners.push(f); },
+      };
+      const fake: Fake = { get state() { return r.state; }, give: (bytes = 100) => r.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) }), stops: 0 };
+      made.push(fake);
+      return r as unknown as MediaRecorder;
+    },
+    mime: () => "audio/webm;codecs=opus",
+    meter: () => null,
+    awake: async () => () => {},
+    now: () => now,
+  };
+  /** A second passes and the recorder hands over a piece. */
+  const second = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000; made[made.length - 1].give(); } };
+  return { m, made, second, pass: (ms: number) => { now += ms; }, tracks: () => tracks, unplug: () => ended?.() };
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe("the page's long recorder", () => {
+  it("keeps each second on the device as it is heard: killed mid-recording, a new one finds it and calls it recovered", async () => {
+    const spool = memorySpool(), a = media();
+    const first = webRecorder(spool, a.m);
+    const live = await first.start("applet-a", "Bee course");
+    a.second(3);
+    await settle();
+    // no stop: the page is gone. Only what is in the spool is left
+    expect(spool.pieces.size).toBe(3);
+    const again = webRecorder(spool, media().m);
+    const found = await again.list("applet-a");
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ id: live.id, name: "Bee course", state: "done", stopped: "recovered", parts: 1, bytes: 300 });
+    expect(found[0].seconds).toBeCloseTo(3, 1);
+    expect((await again.part("applet-a", live.id, 0)).bytes.byteLength).toBe(300);
+  });
+
+  it("stops into a recording with its time and size, and lets the microphone go", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    await r.start("applet-a", "");
+    a.second(5);
+    a.pass(400);
+    const rec = await r.stop();
+    expect(rec).toMatchObject({ state: "done", parts: 1, bytes: 540, type: "audio/webm" });
+    expect(rec!.seconds).toBeCloseTo(5.4, 1);
+    expect(rec!.stopped).toBeUndefined();
+    expect(a.tracks()).toBe(1);
+    expect(await r.status(0)).toBeNull();
+  });
+
+  it("starts a new part every ten minutes, each from a recorder of its own", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    const live = await r.start("applet-a", "");
+    a.second(PART_S);
+    expect(a.made).toHaveLength(2);
+    expect(a.made[0].stops).toBe(1);
+    a.second(3);
+    const rec = await r.stop();
+    expect(rec!.parts).toBe(2);
+    // the first part: its 600 pieces and its last, short one; the second: 3 and its last
+    expect((await r.part("applet-a", live.id, 0)).bytes.byteLength).toBe(PART_S * 100 + 40);
+    expect((await r.part("applet-a", live.id, 1)).bytes.byteLength).toBe(340);
+    expect(rec!.seconds).toBeCloseTo(PART_S + 3, 0);
+  });
+
+  it("counts no time while paused, or while the browser had the page frozen", async () => {
+    const a = media();
+    const r = webRecorder(memorySpool(), a.m);
+    await r.start("applet-a", "");
+    a.second(2);
+    await r.pause();
+    a.pass(60_000);
+    expect((await r.status(0))!.seconds).toBeCloseTo(2, 1);
+    await r.resume();
+    a.second(1);
+    // an hour with no piece handed over (the tab frozen in the background), then one
+    a.pass(3_600_000);
+    a.second(1);
+    expect((await r.status(0))!.seconds).toBeLessThan(6);
+    expect((await r.stop())!.seconds).toBeLessThan(6);
+  });
+
+  it("an applet sees, reads, renames and removes only its own", async () => {
+    const a = media();
+    const r = webRecorder(memorySpool(), a.m);
+    const live = await r.start("applet-a", "mine");
+    a.second(2);
+    await r.stop();
+    expect(await r.list("applet-b")).toEqual([]);
+    await expect(r.part("applet-b", live.id, 0)).rejects.toThrow("no such recording");
+    await expect(r.rename("applet-b", live.id, "theirs")).rejects.toThrow("no such recording");
+    await r.remove("applet-b", live.id);
+    expect((await r.list("applet-a"))[0].name).toBe("mine");
+    await r.remove("applet-a", live.id);
+    expect(await r.list("applet-a")).toEqual([]);
+  });
+
+  it("one recording at a time; nothing heard keeps nothing", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    await r.start("applet-a", "");
+    await expect(r.start("applet-b", "")).rejects.toThrow("A recording is going already.");
+    // stopped before anything was heard: this recorder hands over no last piece
+    const silent: Media = { ...a.m, recorder: (...args) => { const x = a.m.recorder(...args); const stop = x.stop.bind(x); x.stop = () => { x.ondataavailable = null; stop(); }; return x; } };
+    const r2 = webRecorder(memorySpool(), silent);
+    await r2.start("applet-a", "");
+    expect(await r2.stop()).toBeNull();
+    expect(await r2.list("applet-a")).toEqual([]);
+  });
+
+  it("the storage refusing a piece ends it and keeps what was written; the microphone going does too", async () => {
+    const spool = memorySpool(), a = media();
+    let full = false;
+    const add = spool.add;
+    spool.add = async (...args) => { if (full) throw new DOMException("full", "QuotaExceededError"); return add(...args); };
+    const r = webRecorder(spool, a.m);
+    await r.start("applet-a", "");
+    a.second(2);
+    await settle();
+    full = true;
+    a.second(1);
+    await settle(); await settle();
+    const [rec] = await r.list("applet-a");
+    expect(rec).toMatchObject({ state: "done", stopped: "storage", bytes: 200 });
+    expect(await r.status(0)).toBeNull();
+
+    const b = media();
+    const r2 = webRecorder(memorySpool(), b.m);
+    await r2.start("applet-a", "");
+    b.second(2);
+    b.unplug();
+    await settle(); await settle();
+    expect((await r2.list("applet-a"))[0]).toMatchObject({ state: "done", stopped: "mic" });
+  });
+});

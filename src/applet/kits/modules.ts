@@ -18,6 +18,8 @@ export const PART_LEVEL = {
   still: 7, Pages: 7,
   // reading mail (T-476): a message's body, its HTML drawn safely in a shadow root of its own
   MailBody: 9,
+  // (level 10, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
+  // beside it, vault.attachRecording. An applet that needs them says `needs: 10`.)
 } as const;
 export type PartName = keyof typeof PART_LEVEL;
 export const PART_NAMES = Object.keys(PART_LEVEL) as PartName[];
