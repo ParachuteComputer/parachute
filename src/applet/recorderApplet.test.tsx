@@ -86,9 +86,9 @@ describe("Recorder", () => {
   it("a recording still being made in another window says so, and offers neither Send nor Remove", async () => {
     recordings = [rec({ state: "recording", parts: 1, bytes: 0 })];
     render(<Recorder />);
-    expect(await screen.findByText("Recording in another window")).toBeTruthy();
+    expect(await screen.findByText("Recording now")).toBeTruthy();
     fireEvent.click(screen.getByText("Bee course"));
-    await screen.findAllByText(/Recording in another window/);
+    await screen.findAllByText(/Recording now/);
     expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(remove).not.toHaveBeenCalled();

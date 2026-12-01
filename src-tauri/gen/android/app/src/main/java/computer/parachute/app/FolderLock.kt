@@ -7,22 +7,29 @@ package computer.parachute.app
 
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.locks.ReentrantLock
 
 class FolderLock(private val file: File) {
-  private val monitor = Any()
-  /** How deep the holding thread is (a FileLock belongs to the process, and taking it twice in one throws). */
-  private var depth = 0
+  /** This process's threads; reentrant (a FileLock belongs to the process, and taking it twice in one throws, so only
+   *  the outermost hold takes it). */
+  private val inProcess = ReentrantLock()
 
-  fun <T> locked(block: () -> T): T = synchronized(monitor) {
-    if (depth > 0) {
-      depth++
-      try { block() } finally { depth-- }
-    } else RandomAccessFile(file, "rw").use { raf ->
-      raf.channel.lock().use {
-        depth = 1
-        try { block() } finally { depth = 0 }
-      }
-    }
+  fun <T> locked(block: () -> T): T {
+    inProcess.lock()
+    try {
+      if (inProcess.holdCount > 1) return block()
+      RandomAccessFile(file, "rw").use { raf -> raf.channel.lock().use { return block() } }
+    } finally { inProcess.unlock() }
+  }
+
+  /** As `locked`, but only if it is free now: null (and `block` not run) when this process or the other holds it. For
+   *  the capture thread, which mustn't wait on the app's process. */
+  fun <T> tryLocked(block: () -> T): T? {
+    if (!inProcess.tryLock()) return null
+    try {
+      if (inProcess.holdCount > 1) return block()
+      RandomAccessFile(file, "rw").use { raf -> (raf.channel.tryLock() ?: return null).use { return block() } }
+    } finally { inProcess.unlock() }
   }
 
   companion object {

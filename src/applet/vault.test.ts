@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createRouter } from "./router";
 import { createSession } from "./session";
+import { VaultNotFoundError } from "@openparachute/surface-client";
 import { createVaultModule, isAppletCode, RECORD_GONE, type VaultDeps, type VaultNote } from "./modules/vault";
 import { createThemeModule } from "./modules/theme";
 import { parseManifest } from "./manifest";
@@ -955,12 +956,20 @@ describe("vault.attachRecording: one of its long recordings, carried onto a reco
     // the hub out of reach: "failed", so "Send the rest" waits for it rather than making a second note
     const away = make({ getNote: async () => { throw new Error("fetch failed"); }, sentTo: "r1" });
     await expect(away.send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "failed", message: "the vault couldn't be read just now" });
-    // the note its send began on is gone: said so, and only then is a new note made
-    const gone = make({ getNote: async () => { throw new Error("not found"); }, sentTo: "r1" });
+    // the note its send began on is gone (the hub's 404, as the real client throws it): said so, and only then is a
+    // new note made
+    const notFound = () => { throw new VaultNotFoundError("GET /api/notes?id=r1 → 404"); };
+    const gone = make({ getNote: async () => notFound(), sentTo: "r1" });
     await expect(gone.send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "failed", message: RECORD_GONE });
-    // any other note that isn't there is out of its scope, as before: an applet can't learn which notes there are
-    await expect(gone.send({ noteId: "Elsewhere/x", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
-    expect([...away.calls, ...gone.calls]).toEqual([]);
+    // any other note: one that isn't there and one outside its folders give the same answer, so an applet can't learn
+    // which notes there are
+    const any = make({ getNote: async (ref) => (ref === "j1" ? vault.getNote(ref) : notFound()) });
+    await expect(any.send({ noteId: "Journal/nowhere", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(any.send({ noteId: "j1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
+    // the note it began on, moved out of its folders: gone for this send too (a new note takes the rest)
+    const moved = make({ sentTo: "j1" });
+    await expect(moved.send({ noteId: "j1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "failed", message: RECORD_GONE });
+    expect([...away.calls, ...gone.calls, ...any.calls, ...moved.calls]).toEqual([]);
   });
 });
 

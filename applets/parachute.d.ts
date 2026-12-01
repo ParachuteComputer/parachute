@@ -251,7 +251,8 @@ declare module "parachute" {
   };
   /** A long recording kept on this device (`voice.recordings`). `parts`: ten minutes each. `stopped`: why it ended when
    *  not by Stop (`recovered`: it was cut off while recording; what was heard is kept). `sent`: the record it was sent
-   *  to and how many parts are there. */
+   *  to and how many parts are there. `state` other than "done": still being made in another tab of this browser (it
+   *  can be played, not sent or removed from here). */
   export type KeptRecording = {
     id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
     state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];

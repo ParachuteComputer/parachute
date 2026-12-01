@@ -32,7 +32,7 @@ export const pathFor = (r: { name: string; started: number }) => {
 };
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null) => {
-  if (r.state !== "done") return "Recording in another window";
+  if (r.state !== "done") return "Recording now";
   if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
   if (r.sent?.done) return "In your vault";
   if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;

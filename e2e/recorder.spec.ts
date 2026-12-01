@@ -132,11 +132,11 @@ test("a second tab of the same browser leaves a recording going in the first alo
   const other = await context.newPage();
   const two = await recorder(other);
   const row = two.getByRole("button", { name: /Recording \d{4}/ });
-  await expect(row).toContainText("Recording in another window", { timeout: 15_000 });
+  await expect(row).toContainText("Recording now", { timeout: 15_000 });
   await expect(row).not.toContainText("Recovered");
   await row.click();
   const open = two.getByRole("dialog");
-  await expect(open).toContainText("Recording in another window");
+  await expect(open).toContainText("Recording now");
   await expect(open.getByRole("button", { name: /Send|Remove/ })).toHaveCount(0);
   await other.close();
   // the first tab goes on, and its Stop keeps the whole time (nothing of it was taken or cut by the second)

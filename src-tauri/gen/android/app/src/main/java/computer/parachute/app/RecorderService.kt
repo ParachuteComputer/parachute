@@ -64,11 +64,16 @@ object Recordings {
   private val PART = Regex("^[0-9]{3}\\.ogg$")
   /** The folder's one lock, held across both processes (FolderLock.kt): a list (which recovers and may remove), a new
    *  recording's folder and first meta.json, and every write of a meta.json. The capture thread takes it only for its
-   *  own short meta writes. `root`: the recordings folder (a recording's folder's parent). */
+   *  own short meta writes, and mid-recording only when it is free (`tryLocked`). `root`: the recordings folder (a
+   *  recording's folder's parent). */
   fun <T> locked(root: File, block: () -> T): T = FolderLock.of(root).locked(block)
-  /** The state meta.json is given: a recording once kept as done stays done (a late write of the one going, a rename
-   *  that crossed its Stop, mustn't turn it back into one the next list takes as cut off). */
-  fun stateAfter(stored: String?, asked: String): String = if (stored == "done") "done" else asked
+  fun <T> tryLocked(root: File, block: () -> T): T? = FolderLock.of(root).tryLocked(block)
+  /** The state meta.json is given: a recording kept as done stays done (a late write of the one going, a rename that
+   *  crossed its Stop, mustn't turn it back into one the next list takes as cut off), unless done was only a list's
+   *  guess (`recovered`) about one that is in fact still going. */
+  fun stateAfter(stored: String?, storedStopped: String?, asked: String): String = if (stored == "done" && storedStopped != "recovered") "done" else asked
+  /** A part written to within this long is taken as still being recorded, whatever the recorder's process said. */
+  const val FRESH_MS = 15_000L
   /** Whose a call is, as `read` says it: null (none said) is the shell's own line, for whichever recording is going.
    *  Arguments that can't be read are nobody's: a subject no recording can be of (never null, which would be all). */
   fun whose(read: () -> String?): String? = try { read() } catch (e: Exception) { NOBODY }
@@ -103,10 +108,10 @@ object Recordings {
   fun parts(dir: File): List<File> = (dir.listFiles { f -> PART.matches(f.name) } ?: emptyArray()).sortedBy { it.name }
 
   /**
-   * A recording nobody ended (the app was killed, the phone died): its parts are measured, a torn last page cut off,
+   * A recording nobody ended (the recorder's process was killed, the phone died): its parts are measured, a torn last page cut off,
    * and it is kept as `recovered`. Nothing that might hold sound is removed: only a part with nothing but its
    * headers, and the folder of a recording with no sound at all. What can't be read now is left as it is, for the next
-   * look. Not for the one being recorded now. Under `lock`.
+   * look. Not for the one being recorded now. Under the folder lock.
    */
   private fun recover(dir: File, meta: JSONObject): JSONObject? {
     var samples = 0L
@@ -117,7 +122,7 @@ object Recordings {
         Log.w(TAG, "a part couldn't be read; the recording is left as it is: ${e.javaClass.simpleName}")
         return meta
       }
-      // only its two header pages (a part begun in the moment the app died): not a part
+      // only its two header pages (a part begun in the moment the recorder died): not a part
       if (scan.samples <= 0 && f.length() < 4096) { f.delete(); continue }
       // a torn last page (at most one: more than that isn't a torn page, and stays)
       val torn = f.length() - scan.end
@@ -148,6 +153,8 @@ object Recordings {
         continue
       }
       if (live != null && d.name == live.first) meta.put("state", live.second).put("seconds", live.third)
+      // being written now (the recorder's process didn't answer in time, or is just opening again): left as it is
+      else if (meta.optString("state") != "done" && parts(d).any { System.currentTimeMillis() - it.lastModified() < FRESH_MS }) Unit
       else if (meta.optString("state") != "done") {
         meta = recover(d, meta) ?: continue
         // (left as it was because it couldn't be read just now: listed as kept all the same)
@@ -321,7 +328,7 @@ class RecorderService : Service() {
         if (l != null) { l.name = name; note(l, l.state); notifyOngoing(l) }
         // it ended between the app's look and this (its meta.json is done and no longer this service's): kept there
         else intent.getStringExtra(EXTRA_ID)?.let { Recordings.dir(this, it) }?.takeIf { Recordings.read(it)?.optString("subject") == intent.getStringExtra(EXTRA_SUBJECT) }
-          ?.let { d -> try { Recordings.update(d) { m -> m.put("name", name) } } catch (e: Exception) { Log.w(TAG, "a rename wasn't kept: ${e.javaClass.simpleName}") } }
+          ?.let { d -> Thread { try { Recordings.update(d) { m -> m.put("name", name) } } catch (e: Exception) { Log.w(TAG, "a rename wasn't kept: ${e.javaClass.simpleName}") } }.start() }
       }
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
@@ -421,17 +428,24 @@ class RecorderService : Service() {
    *  files say what was heard, whatever meta.json says (Recordings.recover). */
   private fun note(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null, must: Boolean = false) {
     try {
-      Recordings.locked(l.dir.parentFile!!) {
+      // mid-recording the capture thread never waits on the app's process (a list recovering another recording holds
+      // the lock while it reads every part): busy, this note is left out, and the next one says it all
+      val write = {
         val m = Recordings.read(l.dir) ?: JSONObject()
         // (while it goes, a rename comes through this service: the name it holds is the name. One that crossed the
         // end can't make it a recording going again)
-        m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", Recordings.stateAfter(m.optString("state"), state))
+        val now = Recordings.stateAfter(m.optString("state"), m.optString("stopped"), state)
+        if (now != "done" && m.optString("stopped") == "recovered") m.remove("stopped")
+        m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", now)
           .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
         if (!m.has("started")) m.put("started", System.currentTimeMillis())
         if (stopped.isNotEmpty()) m.put("stopped", stopped)
         if (gaps != null && gaps.length() > 0) m.put("gaps", gaps)
         Recordings.write(l.dir, m)
       }
+      val root = l.dir.parentFile!!
+      if (state == "done" || must) Recordings.locked(root, write)
+      else if (Recordings.tryLocked(root, write) == null) Log.w(TAG, "meta.json busy: this note is left to the next")
     } catch (e: Exception) {
       if (must) throw e
       Log.w(TAG, "meta.json wasn't written: ${e.javaClass.simpleName}")

@@ -62,7 +62,9 @@ One recorder for the whole app, one recording at a time, behind one interface (`
   name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` (the app's process) asks it by
   intent and reads its state over a bound Messenger; `src-tauri/src/recorder.rs` is the shell's way to the plugin, and
   reads a part's bytes from disk. Both processes write `meta.json` files, one at a time: `FolderLock.kt` holds a lock on
-  a file in the recordings folder across both, and a recording once kept as done stays done.
+  a file in the recordings folder across both (mid-recording the recorder writes only when it is free, so it never
+  waits on the app's process), and a recording once kept as done stays done. A list leaves alone a recording whose
+  part was written in the last 15 seconds, whatever the recorder's process answered.
 - **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
   minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
