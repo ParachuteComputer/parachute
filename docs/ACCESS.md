@@ -3,7 +3,7 @@
 Aaron, 11-22: *"it's still talking about how we have access to all of these vaults and I'm not sure if that's actually
 quite right … I'm not sure if the app bundle should be getting access to a thousand different vaults."*
 
-**Recommendation: the home vault, plus what each applet asks for on its card, plus a vault you open yourself. Never
+**Recommendation: the main vault, plus what each applet asks for on its card, plus a vault you open yourself. Never
 every vault, and a bundle never holds anything.** This has been the app's rule since 11-18 ([design/SCOPES.md](design/SCOPES.md)).
 What was wrong was older sign-ins and a Settings screen that didn't say it. Both are dealt with below, the second one
 in this change. **Since 11-23 an applet that reaches across vaults reaches only the vaults you tick for it** (proposal 5,
@@ -57,7 +57,7 @@ them all".
 
 - Settings says it in one line per vault: *reads and changes notes · your home*, *reads notes · for Post*, *reads and
   changes notes · no applet uses it*. A tap on the line gives the reason in a sentence, then Whose, Read only, Sign in
-  again and Sign out. Over them: *Parachute reaches your home vault, and another vault only when you open it or allow an
+  again and Sign out. Over them: *Parachute reaches your main vault, and another vault only when you open it or allow an
   applet there.*
 - The vaults it doesn't read are counted on one line (*12 more vaults there, not open here*), with the
   list behind a tap.
@@ -92,7 +92,7 @@ Connect and Home, and any applet asking `vaults`, `sharing`, `recent` or `change
   this device · Open*. A link from Home's count into a vault Vault wasn't given: *letters isn't one of Vault's vaults ·
   Add*.
 - **Changing it.** The applet's menu (⋯): **Vaults it reaches**; Settings → Applets: *Vault reaches kitchen and letters ·
-  Change*, for Parachute's own and each allowed applet that asks; and the applet itself, during a tap,
+  Change*, for each allowed applet that asks (Parachute's own have their own rows, below); and the applet itself, during a tap,
   `vaults.ask()` (Vault: **Choose which vaults Vault reaches**). Each change signs a new approval (after the unlock,
   and the passcode where the levels ask it), so every device follows it; the applet starts again on the new pick.
 - **Card words.** *every vault on this device* is gone from the cards: *in the vaults you give it*.
@@ -114,12 +114,11 @@ no *Vaults it reaches*, no reach lines, no main vault (`vault/several.ts`).
   modules: vaults, sharing, recent, changes and links reach only it, follow still opens); `e2e/vaultpick.spec.ts` (Vault
   on a device without the key; two devices with one key, and the approval deleted under the second; an applet with a card). Each goes red with its cut removed.
 - **Journal and Capture: a pick of one** (second step, same day). They keep their notes in one vault of the person's
-  own: the line *Journal keeps its notes in kitchen · Change* opens a choice of one (radios, the person's own vaults only),
+  own: the row *Journal · Parachute's applet / Works in: kitchen · Change* opens a sheet, *Where does Journal work?*, with a choice of one (radios, the person's own vaults only),
   signed into the approval `parachute:journal` (`parachute:capture`) as above. They run at that vault's address
   (`/v/<vault>/a/parachute:journal`; the home's address goes there), so their `here` is it; notes written before stay
   where they are, and a note asked for opens where it is (only a note that is there: an address with any `note` doesn't
-  move them). A vault picked that this device doesn't hold: *Journal keeps
-  its notes in journal, which isn't on this device yet* with **Open** (its hub is asked for write, one page) and
+  move them). A vault picked that this device doesn't hold: *Works in: journal, which isn't on this device yet* with **Open** (its hub is asked for write, one page) and
   **Change**; it doesn't write in the home meanwhile. Where the pick can't be confirmed, it asks to pick again. Home's
   line into `Inbox/` is Capture's inbox, so it adds in Capture's vault, and nowhere while that vault isn't on the device
   or can't be confirmed. No `keepsIn` in the settings note: proposal 4 is folded in here. As for every approval, a
@@ -131,8 +130,8 @@ no *Vaults it reaches*, no reach lines, no main vault (`vault/several.ts`).
 - **`pick: "one"` on a record** (beside `app`, not in the manifest): an applet that reaches across vaults one vault at a
   time; its card offers a choice of one, its own vault chosen. In the grant's key and the asks' hash only when declared.
   An older build doesn't read it and asks as for any pick.
-- **Not yet.** The long-press in the list doesn't offer Change yet (the applet's menu and Settings do). Taking a vault out drops nothing
-  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it. Connect, which keeps its pick for vaults, is given the address of every door the person holds a vault on (an address reads no notes), so an AI can be connected to each. And the main vault is told to its door (`PUT /account/vaults/<v>/brief`, `src/vault/words.ts`) when the person chooses it and once per device, so the door can tell their AI which vault is theirs; the choice itself is still kept per device.
+- **Not yet (as of 11-30).** The long-press in the list doesn't offer Change yet (the applet's menu and Settings do). Taking a vault out drops nothing
+  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it. Connect, which keeps its pick for vaults, is given the address of every door the person holds a vault on (an address reads no notes), so an AI can be connected to each. And the main vault is told to its door (`PUT /account/vaults/<v>/brief`, `src/vault/words.ts`) when the person chooses it and once per device, so the door can tell their AI which vault is theirs; the choice itself is no longer per device: see *Main vault, signed* below.
 
 **Older builds.** A build from before this doesn't know picks. There, Parachute's own Vault, Notes, Connect and Home
 still reach every vault that device holds, until the app is updated. For an applet with a card, the two undo each
@@ -170,7 +169,7 @@ Parachute's own applets keep their notes, and 5 changes what an approval holds. 
    opposite for Notes, Vault and Connect: they should hold only the vaults you pick. It keeps 4's line and default, and
    moves the choice from the settings note into the signed approval.)*
    - **The ask.** The first time Journal or Capture opens, if the person has more than one vault of their own on this
-     device, the shell (not the applet) draws one line over it: *Journal keeps its notes in **kitchen** · Change*. That
+     device, the shell (not the applet) draws one line over it: *Journal works in **kitchen** · Change*. That
      is a good default they can override, not a question they must answer first. With one vault, nothing is asked.
    - **Written onto the person's record.** The choice goes in their settings note (`Parachute/Settings`, beside
      `hubs` and `bundle`), as `"keepsIn": [{"applet": "parachute:journal", "hub": "https://…", "vault": "journal"}]`:
@@ -178,7 +177,7 @@ Parachute's own applets keep their notes, and 5 changes what an approval holds. 
      agent see it, and the agent can write it. A build that doesn't know `keepsIn` reads none, which means the home as
      today, and keeps the entry when it writes the note (`homeSettings.ts` `changeSettings` writes back what it
      doesn't read).
-   - **Changed later.** Settings → Applets gets a line for each, *Journal keeps its notes in journal · Change*, and the
+   - **Changed later.** Settings → Applets gets a line for each, *Journal · Works in: journal · Change*, and the
      long-press in the list offers the same. A change moves nothing already written: notes made before stay where they
      are, and the applet opens on the new vault. An applet of the person's that reads `Journal/` in its own vault (Aaron's
      Home, `applets/today.json`) doesn't see a journal that moved; it would say so, or name the vault it reads.
@@ -229,7 +228,7 @@ Parachute's own applets keep their notes, and 5 changes what an approval holds. 
      - A device without your key (a browser tab) can't sign a pick. It keeps one on the device: beside its Allow for an
        applet with a card, on its own for Parachute's. A pick made on another device reaches it only if it holds your
        anchor (then it reads the signed ones, as it reads approvals now).
-     - What this gives up from 4: an agent can no longer set where Journal keeps its notes. It can tell you, and you
+     - What this gives up from 4: an agent can no longer set where Journal works. It can tell you, and you
        change it.
    - **The approval's hash.** The signature is what holds the pick: a device that checks approvals reads the pick from
      the approval it checks, never from a copy of its own. The pick also goes into the asks' hash, only when there is
@@ -329,3 +328,20 @@ vaults) are gone with this change (2026-11-22). Proposal 1 would replace signing
 Proposal 5, built 11-23, replaced the *every vault on this device* lines on the cards (`applet/app.ts`, `face.ts`) and
 every cross-vault applet reaching every vault held (`shell/vaultsDeps.ts` `heldVaults`, `appDeps.ts` `recent`/`changes`);
 proposal 4's `keepsIn` is not to be built. Older builds keep the old reach until updated (release notes).
+
+## Since 12-01: several vaults, the app slice (T-476)
+
+Parachute's own applets and where they work, the main vault and Capture's "to" line, as shipped (app PRs #287, #289, #291).
+
+- **Works in.** Journal and Capture each have a row in Settings → Applets under *Parachute's applets*: *Journal ·
+  Parachute's applet / Works in: kitchen · Change*. The sheet asks *Where does Journal work?*; the applet's menu says
+  **Where it works**. The wording *keeps its notes in* and *reaches home* is gone, and so is *Vaults it reaches* for
+  Parachute's own applets.
+- **Main vault, signed.** Choosing the main vault in Settings signs the choice with the person's key and keeps it in
+  every vault of theirs. Their other devices follow the newest signed choice when the app opens or comes back into
+  view. A record no trusted key signed is ignored. A device without the key keeps its own choice. The door is told the
+  main vault, as before.
+- **Capture's "to" line.** Capture's sheet may tick several of the person's own vaults (*Where does Capture work?*).
+  With two or more ticked, one line over Capture says *to kitchen ▾*; a tap sends this note to another ticked vault,
+  this once. Capture starts on the main vault every time it opens.
+- **New vaults and moves** are in [VAULT.md](VAULT.md): *New vault*, vaults made elsewhere, *Share this folder* and *Move*.
