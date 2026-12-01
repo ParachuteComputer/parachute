@@ -354,7 +354,7 @@ declare module "parachute" {
   export function useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void];
   export function useTheme(): Record<string, string> | null;
   export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>;
-  export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { say(body: string): string; strip(body: string): string; again(): void };
+  export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void };
   export const when: {
     time(t: unknown): string;
     day(t: unknown, now?: Date): string;
