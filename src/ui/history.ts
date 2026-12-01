@@ -38,7 +38,12 @@ const stepListeners = new Set<StepListener>();
 /** Called when Back (or Forward) lands on an entry: its step and its router key. Not for the app's own taking off. */
 export function onSteps(f: StepListener) { stepListeners.add(f); return () => { stepListeners.delete(f); }; }
 if (typeof window !== "undefined") addEventListener("popstate", () => {
-  if (silent > 0) { silent -= 1; settling = null; const then = afterSettle; afterSettle = []; then.forEach((f) => f()); return; }
+  if (silent > 0) {
+    silent -= 1;
+    // (all of them gone: where the steps are now is the history's own again, and what waited for that goes)
+    if (silent === 0) { settling = null; const then = afterSettle; afterSettle = []; then.forEach((f) => f()); }
+    return;
+  }
   for (const f of stepListeners) f(state()?.step ?? 0, keyNow());
 });
 
@@ -58,7 +63,8 @@ const keep = () => { try { sessionStorage.setItem(NAMES, JSON.stringify({ names,
 export function noteEntry(key: string, pathname: string) {
   const idx = state()?.idx ?? 0;
   byIdx[idx] = key;
-  names[key] = { ...names[key], p: pathname };
+  // (a page's first entry has no key of its own, "default": a name kept for another address there is not this one's)
+  names[key] = names[key]?.p === pathname ? names[key] : { p: pathname };
   const keys = new Set(byIdx);
   for (const k of Object.keys(names)) if (!keys.has(k)) delete names[k];
   keep();

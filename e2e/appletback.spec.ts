@@ -48,6 +48,8 @@ test("Back closes an applet's own screen first, then leaves it", async ({ page }
     // a screen of its own: the bar's Back closes it, the person stays
     await f.getByRole("button", { name: "Plum" }).click();
     await expect(f.getByRole("heading", { name: "Plum" })).toBeVisible();
+    // the app's bar names where its Back goes: the applet, by its name
+    await expect(page.locator("header.bar .bar-back:visible")).toHaveAccessibleName("Back to Layers");
     await barBack();
     await expect(f.getByRole("heading", { name: "Layers" })).toBeVisible();
     expect(page.url()).toBe(at);

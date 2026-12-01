@@ -91,6 +91,9 @@ test.describe("Vault's own screens", () => {
 });
 
 test("an applet sits under the one bar: ‹ Applets · its name · ⋯, the Applets tab lit; Escape closes its menu only", async ({ page }) => {
+  // (a page loaded before, at another address: its first entry's name is not the list's)
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await page.goto("/applets");
   await ui(page).getByRole("link", { name: /Journal/ }).first().click();
   await expect(page).toHaveURL(/\/a\/parachute%3Ajournal$/);

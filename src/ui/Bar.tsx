@@ -29,9 +29,10 @@ export function Bar({ title, named, label, back, deadEnd, onBack, onMenu, childr
   useEffect(() => { nameEntry(key, named ?? title, pathname); }, [key, named, title, pathname]);
   // where Back goes: the screen under this one, by name; with nothing behind (or a dead end), the place it names
   const homeName = homeNow();
-  const named_ = label ?? (deadEnd || atFirstEntry() ? (typeof back === "string" ? placeName(back, homeName ?? "") : homeName) : nameBehind(homeName ?? "")) ?? null;
-  // (never the screen it is on: the home at a start, whose Back goes nowhere else)
-  const where = named_ && named_ !== (named ?? title) ? named_ : null;
+  const found = (deadEnd || atFirstEntry() ? (typeof back === "string" ? placeName(back, homeName ?? "") : homeName) : nameBehind(homeName ?? "")) ?? null;
+  // what the screen says wins; else what the history says, but never the screen it is on (the home at a start, whose
+  // Back goes nowhere else)
+  const where = label ?? (found && found !== (named ?? title) ? found : null);
   const arrow = <><span className="bar-arrow" aria-hidden="true">‹</span>{where && <span className="bar-where">{where}</span>}</>;
   const aria = where ? `Back to ${where}` : "Back";
   return (
