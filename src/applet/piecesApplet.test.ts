@@ -73,6 +73,7 @@ describe("record shapes", () => {
     expect(api.nameOf("Pieces/Tide-pool survey")).toBe("Tide-pool survey");
     expect(api.cleanName("  Counts / photos\tand  more ")).toBe("Counts - photos and more");
     expect(api.cleanName("..hidden")).toBe("hidden");
+    expect(api.cleanName("Rent | budget")).toBe("Rent - budget"); // `|` parts an opened artifact's id from its piece's path
     expect(api.cleanName("x".repeat(300)).length).toBe(120);
     expect(api.cleanName("   ")).toBe("");
   });
@@ -203,6 +204,10 @@ describe("rounds", () => {
     const p = piece({ fields: { kind: "work", round: 2, sent: [...api.addReceipt({}, r(1, "2026-12-01T09:14:00Z")), ...api.addReceipt({}, r(2, "2026-12-02T10:00:00Z"))] } });
     const ch = api.chapters(p, [art(1, "strand", 1), art(2, "question", 1)]);
     expect(ch.map((c) => [c.n, c.folded, c.state])).toEqual([[1, true, "answered"], [2, false, "answered"], [3, false, "writing"]]);
+    // a round with a question still open stays open, so it can be answered
+    const asked = api.chapters(p, [art(1, "question", 1), art(2, "strand", 1)]);
+    expect(asked.map((c) => [c.n, c.folded])).toEqual([[1, false], [2, false], [3, false]]);
+    expect(api.chapters(p, [art(1, "question", 1), art(1, "response", 2, { by: "person", fields: { to: "A-1-question-1" } })])[0].folded).toBe(true);
     // the reader's own responses belong to the round they answer, never answer it themselves
     const own = api.chapters(piece({ fields: { kind: "work", round: 1, sent: api.addReceipt({}, r(1, "2026-12-01T09:14:00Z")) } }), [art(1, "response", 1, { by: "person" })]);
     expect(own[0].state).toBe("with-uni");

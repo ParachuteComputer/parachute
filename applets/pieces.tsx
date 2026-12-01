@@ -23,7 +23,7 @@ const IN_KINDS = ["room", "area", "project"] as const;
 
 const nameOf = (path: string): string => (path.startsWith(FOLDER) ? path.slice(FOLDER.length) : path).split("/")[0];
 /** A name a path can hold: one line, no folder in it, not hidden, 120 characters at most. */
-const cleanName = (text: string): string => text.replace(/\//g, "-").replace(/\s+/g, " ").trim().replace(/^\.+/, "").trim().slice(0, 120);
+const cleanName = (text: string): string => text.replace(/[/|]/g, "-").replace(/\s+/g, " ").trim().replace(/^\.+/, "").trim().slice(0, 120);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : 0);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /** A piece is the record one level under Pieces/; anything deeper is an artifact on it (the app may give either both
@@ -101,7 +101,7 @@ const chapters = (piece: Rec, artifacts: readonly Rec[]): Chapter[] => {
     const arts = artifacts.filter((a) => num(a.fields?.round) === n).sort(byWhen);
     const first = arts.find(isUnis);
     out.push({ n, sent: receipts.find((r) => r.round === n) ?? null, answeredAt: first ? String(first.createdAt ?? first.updatedAt ?? "") : null, artifacts: arts,
-      folded: n < sentRounds, state: first ? "answered" : "with-uni" });
+      folded: n < sentRounds && !openQuestions(arts).length, state: first ? "answered" : "with-uni" });
   }
   out.push({ n: sentRounds + 1, sent: null, answeredAt: null, artifacts: [], folded: false, state: "writing" });
   return out;
@@ -176,13 +176,15 @@ async function readRooms(): Promise<Room[]> {
 
 /** Every record under Pieces/ (pieces and their artifacts), with fields, a page at a time. */
 async function readAll(): Promise<Rec[]> {
-  const out: Rec[] = [];
-  for (let offset = 0; offset <= 2000; offset += 50) {
+  const out = new Map<string, Rec>();
+  // the vault reads at most 5,000 in: past that the list says so
+  for (let offset = 0; offset <= 5000; offset += 50) {
     const page = (await vault.queryRecords({ pathPrefix: FOLDER, includeFields: true, limit: 50, offset })) as Rec[];
-    out.push(...page);
-    if (page.length < 50) break;
+    for (const r of page) out.set(r.id, r);
+    if (page.length < 50) return [...out.values()];
   }
-  return out;
+  toast("Only the 5,000 newest records in Pieces/ are shown.");
+  return [...out.values()];
 }
 
 /** The app gives a record it adds under Pieces/ every type opened there; keep only the one it is (docs/design/pieces/CORE-ASKS.md). */
@@ -228,7 +230,7 @@ export default function Pieces() {
         stop = vault.watch(FOLDER, (e) => {
           if ("remove" in e) setAll((prev) => (prev ?? []).filter((r) => r.id !== e.remove));
           else merge([e.upsert as Rec]);
-        });
+        }, () => toast("Not following new answers here: pull down to read again.", { error: true }));
       }
     })();
     const off = onOpen((o) => {
@@ -242,14 +244,16 @@ export default function Pieces() {
   const pieces = useMemo(() => (all ?? []).filter(isPiece), [all]);
   const artifactsOf = useCallback((p: Rec) => (all ?? []).filter((a) => isArtifact(a) && a.path.startsWith(`${p.path}/`)), [all]);
   // an id, or an id and the piece's path when it was opened from one of its artifacts
-  const [wantId, wantPath] = openId.split("|");
+  const cut = openId.indexOf("|");
+  const [wantId, wantPath] = cut < 0 ? [openId, ""] : [openId.slice(0, cut), openId.slice(cut + 1)];
   const open = pieces.find((p) => p.id === wantId || (wantPath && p.path === wantPath)) ?? null;
   useEffect(() => (open ? onBack(() => setOpenId("")) : undefined), [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async (name: string) => {
     const title = cleanName(name);
-    if (!title) { toast("Give it a name first.", { error: true }); return; }
-    if (pieces.some((p) => nameOf(p.path).toLowerCase() === title.toLowerCase())) { toast(`There is a piece called ${title} already.`, { error: true }); return; }
+    const refuse = (why: string) => { toast(why, { error: true }); throw new Error(why); };
+    if (!title) refuse("Give it a name first.");
+    if (pieces.some((p) => nameOf(p.path).toLowerCase() === title.toLowerCase())) refuse(`There is a piece called ${title} already.`);
     setStarting(true);
     try {
       const made = await onlyType((await vault.createRecord({ path: `${FOLDER}${title}`, body: "", fields: newPieceFields() })) as Rec, "piece");
@@ -258,6 +262,7 @@ export default function Pieces() {
       setOpenId(made.id);
     } catch (e) {
       toast(`Not started: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      throw e;
     } finally { setStarting(false); }
   };
 
@@ -284,8 +289,10 @@ function Home({ pieces, artifactsOf, seen, problem, loading, onRefresh, onOpen: 
   }).sort((a, b) => String(b.p.updatedAt ?? "").localeCompare(String(a.p.updatedAt ?? "")));
   const wanting = rows.filter((r) => r.wants);
   const groups = new Map<string, typeof rows>();
-  for (const r of rows) { const g = inLabel(r.p.fields); groups.set(g, [...(groups.get(g) ?? []), r]); }
-  const order = [...groups.keys()].sort((a, b) => (a === "Loose" ? -1 : b === "Loose" ? 1 : a.localeCompare(b)));
+  // by where each sits (its `in`), headed by its label: an area and a project of one name stay apart
+  for (const r of rows) { const g = parseIn(r.p.fields?.in) ? str(r.p.fields?.in) : ""; groups.set(g, [...(groups.get(g) ?? []), r]); }
+  const heading = (g: string) => { const r = groups.get(g)![0]; const at = parseIn(g); return !at ? "Loose" : at.kind === "room" ? inLabel(r.p.fields) : `${at.kind === "area" ? "Area" : "Project"} · ${at.id}`; };
+  const order = [...groups.keys()].sort((a, b) => (!a ? -1 : !b ? 1 : heading(a).localeCompare(heading(b))));
   const row = (r: (typeof rows)[number], why: boolean) => ({
     key: r.p.id, title: nameOf(r.p.path), glyph: r.glyph, strong: !!r.wants,
     meta: why ? `${inLabel(r.p.fields)} · ${r.wants!.why}` : r.state, aside: when.short(r.p.updatedAt), onPress: () => openPiece(r.p),
@@ -300,7 +307,7 @@ function Home({ pieces, artifactsOf, seen, problem, loading, onRefresh, onOpen: 
         : !rows.length ? <Empty>Nothing here yet. Start a piece with what you are thinking about; send it to a room when it feels complete.</Empty>
         : <>
           {wanting.length > 0 && <List label="Wants you" rows={wanting.map((r) => row(r, true))} />}
-          {order.map((g) => <List key={g} label={g} rows={groups.get(g)!.map((r) => row(r, false))} />)}
+          {order.map((g) => <List key={g || "loose"} label={heading(g)} rows={groups.get(g)!.map((r) => row(r, false))} />)}
         </>}
       <Drawer open={naming} onClose={() => setNaming(false)} title="New piece">
         <Field label="What it is about" placeholder="A few words: its name" action="Start" onAction={async (t) => { await onStart(t); setNaming(false); }} />
@@ -366,7 +373,9 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
       .then((got) => setFull((m) => { const n = new Map(m); for (const g of got) if (g) n.set(g[0], g[1]); return n; }));
   }, [artifacts]); // eslint-disable-line react-hooks/exhaustive-deps
   // looking at the page is reading what came back
-  useEffect(() => { onSeen(new Date().toISOString()); }, [artifacts.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (by the hub's time on the newest artifact shown, never this device's clock)
+  const newest = artifacts.reduce((m, a) => { const t = String(a.createdAt ?? a.updatedAt ?? ""); return t > m ? t : m; }, "");
+  useEffect(() => { if (newest) onSeen(newest); }, [newest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = useCallback(async (): Promise<void> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
@@ -442,7 +451,10 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
         merge([{ ...made, body: text }]);
       }
       setFull((m) => new Map(m).set("own:" + q.id, text));
-    } catch (e) { toast(`Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true }); } finally { answering.current.delete(q.id); }
+    } catch (e) {
+      toast(`Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      throw e; // written words stay in their box, to try again
+    } finally { answering.current.delete(q.id); }
   };
   const bodyOf = (a: Rec) => full.get(a.id + a.updatedAt) ?? a.body ?? "";
 
@@ -537,7 +549,7 @@ function Artifact({ a, body, response, responseBody, onAnswer }: {
       {q.options.length > 0 && (
         <List label={q.text || "Options"} hideLabel rows={q.options.map((o) => ({
           key: o.v, title: o.label, meta: o.small || undefined, check: chosen === o.v, badge: o.suggested ? "◇ suggested" : undefined,
-          label: `${o.label}${o.suggested ? ", suggested" : ""}${chosen === o.v ? ", chosen" : ""}`, onPress: () => { void onAnswer({ choice: o }); },
+          label: `${o.label}${o.suggested ? ", suggested" : ""}${chosen === o.v ? ", chosen" : ""}`, onPress: () => { onAnswer({ choice: o }).catch(() => {}); },
         }))} />
       )}
       {response && !chosen && <p className="pc-answer"><span className="pc-quiet">You: </span>{responseBody(response)}</p>}
@@ -598,13 +610,18 @@ function SendSheet({ open, onClose, piece, round, uni, merge }: { open: boolean;
     try {
       // the receipt and the round, only once the relay has it; a write that loses to another is tried on the newer version
       const receipt: Receipt = { round, room: room.id, name: room.name, at: new Date(p.event.created_at * 1000).toISOString(), event: p.event.id };
-      const write = async (rec: Rec) => (await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", fields: { round, sent: addReceipt(rec.fields, receipt) } })) as Rec;
+      // on the record as read: its receipt added once (a retry finds it there), its round never moved back
+      const fieldsFor = (rec: Rec) => ({ round: Math.max(num(rec.fields?.round), round),
+        sent: receiptsOf(rec.fields).some((r) => r.event === receipt.event) ? (rec.fields!.sent as string[]) : addReceipt(rec.fields, receipt) });
+      let wrote = fieldsFor(piece);
       let saved: Rec;
-      try { saved = await write(piece); } catch (e) {
+      try { saved = (await vault.updateRecord(piece.id, { if_updated_at: piece.updatedAt ?? "", fields: wrote })) as Rec; } catch (e) {
         if ((e as { status?: number })?.status !== 409) throw e;
-        saved = await write((await vault.getRecord(piece.id)) as Rec);
+        const now = (await vault.getRecord(piece.id)) as Rec;
+        wrote = fieldsFor(now);
+        saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", fields: wrote })) as Rec;
       }
-      merge([{ ...piece, ...saved, fields: { ...piece.fields, ...saved.fields, round, sent: addReceipt(piece.fields, receipt) } }]);
+      merge([{ ...piece, ...saved, fields: { ...piece.fields, ...saved.fields, ...wrote } }]);
       setPending(null);
       toast(`Sent to #${room.name}`);
       onClose();
