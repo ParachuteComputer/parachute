@@ -732,7 +732,7 @@ function NotesScreen({ v, alone, back, record, fresh, open, write, made, tables,
 /** The applets kept in a vault (the person's own, an AI's), one step from its notes: each a tap away, where its card
  *  asks before it runs. (Parachute Simplified's home was Notes, which listed them; its home is Vault now.) */
 function AppletsScreen({ v, back }: { v: Held; back: { label: string; onPress: () => void } }) {
-  type Kept = { id: string; name: string; glyph: string; href: string; allowed: boolean; copyOf?: string };
+  type Kept = { id: string; name: string; glyph: string; href: string; allowed: boolean; copyOf?: string; files?: string[] };
   const [list, setList] = useState<Kept[] | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const load = () => vaults.applets(v.key).then((a: Kept[]) => { setList(a); setFailed(null); }, setFailed);
@@ -745,7 +745,7 @@ function AppletsScreen({ v, back }: { v: Held; back: { label: string; onPress: (
       {failed ? <Problem error={failed} onRetry={load}>{`${v.name}'s applets couldn't be read`}</Problem>
         : !list ? <Loading />
         : list.length ? <List label={`Applets in ${v.name}`} hideLabel rows={list.map((a) => ({ key: a.id, glyph: a.glyph, title: a.name,
-            meta: [a.copyOf ? `your copy of Parachute's ${a.copyOf}` : "", a.allowed ? "" : "asks before it runs"].filter(Boolean).join(" · "), onPress: () => void app.open(a.href) }))} />
+            meta: [a.copyOf ? `your copy of Parachute's ${a.copyOf}` : "", a.files?.length ? `${a.files.length + 1} files: its own and ${a.files.join(", ")}` : "", a.allowed ? "" : "asks before it runs"].filter(Boolean).join(" · "), onPress: () => void app.open(a.href) }))} />
         : <Empty>No applets in {v.name} yet. Ask your AI for one: it writes it here, and it asks you before it runs.</Empty>}
     </Page>
   );

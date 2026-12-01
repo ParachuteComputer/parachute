@@ -28,7 +28,7 @@ nothing new: then the new version runs with a quiet line naming you, and the per
 | `fields.pick` | Optional: `"one"` for an applet that reaches across vaults one vault at a time (a whole-vault applet held to one vault): the card asks which one, its own vault chosen. Absent: as many as the person ticks. |
 | `fields.services` | Optional: the servers it talks to, through the app (below). |
 | `fields.settings` | Optional: a section of Settings it draws, under a heading: `{ name, screen }` (below). |
-| `body` | The code: one self-contained file. |
+| `body` | The code: one module. A big applet may also have files of its own beside it (below). |
 
 ### The manifest (`fields.applet`)
 
@@ -143,7 +143,7 @@ the app renders it. It may `await` at its top level. It may import only these:
 | `react-dom`, `react-dom/client` | ReactDOM, if you need it (the app already renders your default export) |
 | `parachute` | The app's kit, below |
 
-Nothing else: no npm packages, no other files, no network, no storage. Put CSS in a `<style>` element inside your
+Nothing else: no npm packages, no files but its own (below), no network, no storage. Put CSS in a `<style>` element inside your
 component, or in `style={…}`. Write plain, working code: types are stripped, not checked.
 
 For `html`: a page, run as written, with the same kit on `window.parachute`.
@@ -519,6 +519,40 @@ With this repo checked out, the shortest way in is to copy the starter and check
   each field it may leave out), compiles the code with the app's compiler, refuses what the frame won't load (an npm
   package, a relative file), and says which parts need a higher `needs` and what the kit would draw instead.
   `--strict` fails on a warning too.
+
+## An applet of several files
+
+A small applet is one record. A big one (a few hundred lines and up) can be a folder: its main record, and files of
+its own beside it, each a record in the folder named after it. The main record imports them by path:
+
+```
+Applets/Reading                 the applet: tagged applet, its manifest in fields, its main module in body
+Applets/Reading/books           extension tsx: what a book is, the one read the screens share
+Applets/Reading/shelf           extension tsx: a part of its own
+Applets/Reading/styles          extension css: its own CSS, on the theme's variables
+```
+
+```tsx
+import { Shelf } from "./shelf";
+import { useBooks } from "./books";
+import "./styles.css";
+```
+
+- A file is `./name` (a TSX or JSX module) or `./name.css` (CSS); `name` is lower-case letters, digits and dashes. Only
+  its own folder, one level: no `../`, no `./a/b`. 24 files at most.
+- A file may import what the main record may (`react`, `parachute`) and the applet's other files; only the main record
+  imports a component (`component:<id>`).
+- The files are the applet's code. Its hash covers every file, so a change to any one is a change to the applet: the
+  card asks again before the new version runs, and lists the files ("Has 4 files of its own in its folder"). Vault's
+  list of applets says the same. They are the app's own records, as the applet's is: no applet writes one, and they
+  don't show among a vault's notes.
+- Give the record `"needs": 10`: an older app can't load the files, and says "Update Parachute" instead.
+- Write each file with `create-record` (`path: "Applets/Reading/shelf"`, `extension: "tsx"`, no tags), and change one
+  with `update-record`, as for the main record. Check the whole folder first: `npx vite-node scripts/check-applet.ts
+  <stem> --strict` reads the files from a folder named `<stem>` beside `<stem>.json`.
+
+Parachute's own applets are one record each, and bring in nothing from a vault: a copy made with Make it mine is one
+record too, until Parachute's own are folders.
 
 ## A project of many files
 

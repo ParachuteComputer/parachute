@@ -5,7 +5,7 @@
 import type { Note } from "@openparachute/surface-client";
 import { codeHash } from "./code";
 import { COMPONENT_TAG, componentNewer, parseComponent } from "./component";
-import { importsOf, MAX_IMPORTS, plainImportId } from "./imports";
+import { fileModule, fileName, filesFolder, filesOf, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId } from "./imports";
 import { readPointers } from "./pointers";
 import { fullComponent, refreshComponents } from "./useComponents";
 import { keptClientFor } from "../vault/client";
@@ -18,7 +18,49 @@ export type Imported = { id: string; name: string; vault: string; host: string; 
 export type ImportsRead = { ok: true; imports: Imported[] } | { ok: false; error: string; newer?: true };
 const hostOf = (issuer: string) => { try { return new URL(issuer).host; } catch { return issuer; } };
 
-export async function readImports(rec: VaultRecord, source: string): Promise<ImportsRead> {
+/** An applet's own files (imports.ts), read from its folder in its own vault: each `./name` it, or one of its files,
+ *  imports. A TSX or JSX file runs as written; a CSS file runs as a module that adds its sheet. Each goes in the import
+ *  table under the name it is imported by, so the loader, the applet's hash and its card take them as they take a
+ *  component: a change to any file is a change to the applet, and asks again. */
+export async function readFiles(rec: VaultRecord, source: string, path: string, list: (folder: string) => Promise<{ path?: string | null; extension?: string | null; content?: string | null }[]> = (folder) => keptClientFor(rec).queryNotes({ pathPrefix: folder, limit: 200, includeContent: true })): Promise<ImportsRead> {
+  const first = filesOf(source);
+  if (!first.length) return { ok: true, imports: [] };
+  const folder = filesFolder(path);
+  const rows = await list(folder);
+  // a file by its name: the record directly in the folder (not deeper), its extension written either way
+  const byName = new Map(rows.filter((r) => !String(r.path ?? "").slice(folder.length).includes("/")).map((r) => [String(r.path ?? "").slice(folder.length).replace(/\.(tsx|jsx|css)$/i, ""), r]));
+  const out: Imported[] = [], seen = new Set<string>(), queue = [...first];
+  while (queue.length) {
+    const spec = queue.shift()!;
+    if (seen.has(spec)) continue;
+    seen.add(spec);
+    if (!plainFile(spec)) return { ok: false, error: `it imports «${spec.slice(0, 40)}»: a file of its own is ./name or ./name.css, in its own folder` };
+    if (seen.size > MAX_FILES) return { ok: false, error: `it has more than ${MAX_FILES} files` };
+    const css = spec.endsWith(".css"), name = fileName(spec);
+    const n = byName.get(name);
+    if (!n) return { ok: false, error: `it imports «${spec}», and there is no ${folder}${name} in ${rec.vault}` };
+    const body = n.content ?? "";
+    if (whoseOf(rec) !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${spec}» is bigger than a file from someone else's vault may be` };
+    const ext = String(n.extension ?? "md").replace(/^\./, "").toLowerCase();
+    if (css ? ext !== "css" : ext !== "tsx" && ext !== "jsx") return { ok: false, error: `${folder}${name} isn't ${css ? "CSS (extension css)" : "TSX or JSX"}` };
+    if (!css) {
+      if (importsOf(body).length) return { ok: false, error: `«${spec}» imports a component: only the applet's main record may` };
+      queue.push(...filesOf(body));
+    }
+    const code = fileModule(css, body);
+    out.push({ id: spec, name, vault: rec.vault, host: hostOf(rec.issuer), own: true, whose: whoseOf(rec), kind: css ? "tsx" : (ext as "tsx" | "jsx"), source: code, hash: await codeHash(css ? "tsx" : (ext as "tsx" | "jsx"), code) });
+  }
+  return { ok: true, imports: out };
+}
+
+export async function readImports(rec: VaultRecord, source: string, path?: string): Promise<ImportsRead> {
+  const [parts, files] = await Promise.all([readComponentImports(rec, source), path ? readFiles(rec, source, path) : Promise.resolve({ ok: true as const, imports: [] })]);
+  if (!parts.ok) return parts;
+  if (!files.ok) return files;
+  return { ok: true, imports: [...parts.imports, ...files.imports] };
+}
+
+async function readComponentImports(rec: VaultRecord, source: string): Promise<ImportsRead> {
   const ids = importsOf(source);
   if (!ids.length) return { ok: true, imports: [] };
   if (ids.length > MAX_IMPORTS) return { ok: false, error: `it imports more than ${MAX_IMPORTS} components` };
@@ -66,6 +108,11 @@ export async function readImports(rec: VaultRecord, source: string): Promise<Imp
 }
 
 /** The card's lines for what an applet imports: each one, and stressed when it comes from another vault. */
-export const importLines = (imports: readonly Imported[]) => imports.map((i) => i.own
+export const importLines = (imports: readonly Imported[]) => [
+  // its own files are one quiet line, by name: they are its code, as its main record is
+  ...(imports.some((i) => i.id.startsWith("./")) ? [{ text: `Has ${imports.filter((i) => i.id.startsWith("./")).length} files of its own in its folder: ${imports.filter((i) => i.id.startsWith("./")).map((i) => i.id.slice(2)).join(", ")}`, stress: false }] : []),
+  ...componentLines(imports.filter((i) => !i.id.startsWith("./"))),
+];
+const componentLines = (imports: readonly Imported[]) => imports.map((i) => i.own
   ? { text: `Includes «${i.name}», a component from this vault: its code runs inside this applet`, stress: false }
   : { text: `Includes «${i.name}» from ${i.vault}${i.whose === "trusted" ? " (trusted)" : ""}: its code runs inside this applet and sees what it sees`, stress: true });

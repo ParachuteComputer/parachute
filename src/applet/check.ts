@@ -4,9 +4,9 @@
 // network. scripts/check-applet.ts runs it from the command line (through vite-node, which reads the app's modules).
 import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.ts";
 import { readApplet, type AppletEntry } from "./discovery.ts";
-import { IMPORT_PREFIX, importsOf, MAX_IMPORTS, plainImportId, stringsAfter } from "./imports.ts";
+import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, stringsAfter } from "./imports.ts";
 import { PART_LEVEL, PART_NAMES } from "./kits/modules.ts";
-import { APP_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { APP_LEVEL, FILES_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { MAX_CODE_CHARS } from "../vault/limited.ts";
 
@@ -16,6 +16,8 @@ export type AppletRecordInput = {
   tags: string[];
   fields: Record<string, unknown>;
   body: string;
+  /** Its own files, as the records beside it in its folder hold them (\`Applets/Reading/shelf\`): name, extension, body. */
+  files?: readonly { name: string; extension: string; body: string }[];
 };
 
 export type AppletCheckResult = {
@@ -141,6 +143,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       const frameIds = importsOf(record.body);
       for (const spec of imports) {
         if ((PROVIDED_IMPORTS as readonly string[]).includes(spec)) continue;
+        if (spec.startsWith(".")) continue; // its own files: checked below, each as the frame reads it
         if (spec.startsWith(IMPORT_PREFIX)) {
           if (!frameIds.includes(spec.slice(IMPORT_PREFIX.length))) errors.push(`"${spec}" is required but not imported: the frame loads a component only for \`import … from "${spec}"\``);
           continue;
@@ -170,6 +173,40 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
 
     // 8. Kit conformance
     conformance = checkConformance(record.body);
+
+    // 9. Its own files: each one it (or a file of its) imports is there, of its kind, compiles, imports only what the
+    // frame gives (no component: only the main record may), and is held to the same rules; one in the folder that
+    // nothing imports is never loaded.
+    const first = filesOf(record.body);
+    if (first.length) {
+      const files = new Map((record.files ?? []).map((f) => [f.name, f]));
+      const used = new Set<string>(), queue = [...first];
+      while (queue.length) {
+        const spec = queue.shift()!;
+        const name = fileName(spec);
+        if (used.has(spec)) continue;
+        used.add(spec);
+        if (!plainFile(spec)) { errors.push(`unsupported import "${spec}": a file of its own is ./name or ./name.css, in its own folder`); continue; }
+        if (used.size > MAX_FILES) { errors.push(`it has more than ${MAX_FILES} files`); break; }
+        const f = files.get(name);
+        const css = spec.endsWith(".css");
+        if (!f) { errors.push(`it imports "${spec}", and there is no file "${name}" in its folder`); continue; }
+        if (css ? f.extension !== "css" : f.extension !== "tsx" && f.extension !== "jsx") { errors.push(`file "${name}" is ${f.extension}: "${spec}" needs ${css ? "css" : "tsx or jsx"}`); continue; }
+        if (f.body.length > MAX_CODE_CHARS) warnings.push(`file "${name}" is ${(f.body.length / 1000).toFixed(1)} KB, past the ${MAX_CODE_CHARS / 1000} KB limit for a file from someone else's vault`);
+        for (const c of checkConformance(f.body)) conformance.push({ ...c, text: `${name}: ${c.text}` });
+        if (css) continue;
+        const out = await transpile(f.body, f.extension as "tsx" | "jsx");
+        if (!out.ok) { errors.push(`file "${name}" does not compile: ${out.error}`); continue; }
+        if (importsOf(f.body).length) errors.push(`file "${name}" imports a component: only the applet's main record may`);
+        for (const r of requiresOf(out.js)) {
+          if ((PROVIDED_IMPORTS as readonly string[]).includes(r) || r.startsWith(".")) continue;
+          errors.push(`file "${name}" imports "${r}": a file may import only ${PROVIDED_IMPORTS.join(", ")} and the applet's other files`);
+        }
+        queue.push(...filesOf(f.body));
+      }
+      for (const f of record.files ?? []) if (![...used].some((s) => fileName(s) === f.name)) warnings.push(`file "${f.name}" is in its folder, and nothing imports it`);
+      if (levelNeeded(meta.needs) < FILES_LEVEL) warnings.push(`an applet of several files needs app level ${FILES_LEVEL}: add "needs": ${FILES_LEVEL} in fields, so an older app says to update rather than failing`);
+    }
   }
 
   return { ok: errors.length === 0, errors, warnings, conformance, imports, entry, bytes };
