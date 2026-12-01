@@ -60,7 +60,7 @@ test("Settings → Your bar: choose between Parachute's own and a bundle record;
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/kitchen-table", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "kitchen-table", name: "Kitchen table", note: "just the recipes", sources: [{ vault: VAULT, applet: "Applets/Recipes" }] } } });
   await start(page);
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   const choice = page.getByRole("group", { name: "Which bundle opens" });
   // Parachute's own and the record: the old ones are offered to nobody new
   await expect(choice.getByRole("radio")).toHaveCount(2);
@@ -71,7 +71,7 @@ test("Settings → Your bar: choose between Parachute's own and a bundle record;
   const entries = ui(page).getByRole("list", { name: "Applets" });
   await expect(entries.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(entries.getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await choice.getByRole("radio", { name: /Parachute's own/ }).check();
   await expect.poll(async () => (await tagged("parachute-settings"))[0]?.metadata.parachute.bundle).toBe("start");
   // its home is Vault (at your notes), alone on the bar but for Applets and Settings
@@ -93,7 +93,7 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   // the record alone starts no code: the app opens at Recipe box, which asks (its card) before it runs
   await expect(page).toHaveURL(/\/a\/[^/?]+$/);
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Recipe box");
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   const opens = page.getByRole("group", { name: "Opens on" });
   await expect(opens.getByRole("radio")).toHaveCount(3);
   await expect(opens.getByRole("radio", { name: /Recipe box/ })).toBeChecked();
@@ -105,7 +105,7 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   await expect(page).toHaveURL(/\/$/);
   expect(await page.evaluate(() => localStorage.getItem("parachute.start.v1"))).toBeNull();
   // another applet on the bar: a tap here is this device's choice, so it is the screen the app opens on
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await opens.getByRole("radio", { name: /Cook mode/ }).check();
   await expect.poll(async () => (await record()).start).toEqual({ vault: VAULT, applet: "Applets/Cook mode" });
   await expect(opens.getByRole("radio", { name: /Cook mode/ })).toBeChecked();
@@ -117,7 +117,7 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   await start(page);
   await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Cook mode");
   // and back to the list: the record says none, and this device's choice is let go
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await opens.getByRole("radio", { name: /Applets/ }).check();
   await expect.poll(async () => (await record()).start).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("parachute.start.v1"))).toBeNull();
@@ -171,7 +171,7 @@ test("an older record (Parachute/Apps, parachute-app, fields.app) still opens, a
   await expect(entries.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(entries.getByRole("link", { name: /Cook mode/ })).toHaveCount(0);
   // the choice is written under both names: `bundle`, and `app` for builds from before 11-20
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await page.locator("section", { has: page.getByRole("heading", { name: "Your bar" }) }).getByRole("radio", { name: /Parachute's own/ }).check();
   await expect.poll(async () => (await tagged("parachute-settings"))[0]?.metadata.parachute.bundle).toBe("start");
   // and under its older name, for the builds before 11-20

@@ -132,7 +132,7 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL((u) => u.origin === hub.origin);
   await approveUntilBack(page, hub.origin, origin, async (p) => { const home = p.getByRole("radio", { name: VAULT, exact: true }); if (await home.count()) await home.check(); });
-  await page.goto(`${origin}/settings`);
+  await page.goto(`${origin}/settings/account`);
   const account = page.getByRole("group", { name: "Your account" });
   await expect(account).toBeVisible();
   // (SHOTS: a folder for the walkthrough's pictures)
@@ -161,7 +161,7 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
     await expect(account.getByRole("alert")).toContainText("couldn't be made");
   }
   expect(page.context().pages().length, "no other page opened").toBe(pages);
-  expect(page.url()).toBe(`${origin}/settings`);
+  expect(page.url()).toBe(`${origin}/settings/account`);
   if (process.env.SHOTS) { await account.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/a-02-downloaded.png` }); }
 
   // what only Cloud's page does is under a heading that says where the tap goes and how to come back
@@ -187,6 +187,6 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
   await expect(ui.getByRole("button", { name: "Show them all" })).toHaveCount(0);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/a-03-sharing-on-cloud.png` });
   await ui.getByRole("button", { name: "Settings › Your account" }).click();
-  await expect(page).toHaveURL(`${origin}/settings#account`);
+  await expect(page).toHaveURL(`${origin}/settings/account`);
   await expect(page.getByRole("group", { name: "Your account" })).toBeInViewport();
 });

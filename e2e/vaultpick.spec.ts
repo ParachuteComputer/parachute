@@ -29,7 +29,7 @@ async function device(browser: Browser, key?: string): Promise<Page> {
   if (key) await ctx.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, key);
   const page = await ctx.newPage();
   // applets run once this device's self-test has passed (a new device runs it first)
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
   return page;
 }
@@ -166,7 +166,7 @@ test("an applet allowed with a pick and a section of Settings stays allowed when
     await pick(page, { pantry: true });
     await expect(frame(page).locator("#g")).toHaveText("glancing");
     // Settings checks the signed approval, with the pick in its hash: its section shows, and the grant stays
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(page.getByRole("region", { name: "A glance across" }).frameLocator("iframe").locator("#g")).toHaveText("glancing", { timeout: 20_000 });
     await page.waitForTimeout(2000);
     await page.goto(`/v/${VAULT}/a/${made.id}`);

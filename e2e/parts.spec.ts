@@ -8,8 +8,8 @@ import { CATALOGUE, LAYOUT } from "../src/kit/catalogue";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 test("Settings leads to the parts, drawn live by the kit in the applet frame; Back returns to Settings", async ({ page }) => {
-  await page.goto("/settings");
-  await page.getByRole("link", { name: "Parts for building applets" }).click();
+  await page.goto("/settings/ai");
+  await page.getByRole("button", { name: /^Parts for building applets/ }).click();
   await expect(page).toHaveURL(/\/parts$/);
   const frame = page.frameLocator("iframe.applet-frame");
   await expect(frame.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
@@ -42,7 +42,7 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   // the kit sends what it saved within 250 ms: wait for the device to hold it, not for a time
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("parts")).map((k) => localStorage.getItem(k)).join(" "))).toContain('"catalogue-count":1');
   await page.getByRole("link", { name: "Back" }).click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await page.getByRole("link", { name: "Parts for building applets" }).click();
+  await expect(page).toHaveURL(/\/settings\/ai$/);
+  await page.getByRole("button", { name: /^Parts for building applets/ }).click();
   await expect(page.frameLocator("iframe.applet-frame").locator("section#useSaved")).toContainText("1 so far");
 });
