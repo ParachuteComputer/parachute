@@ -925,11 +925,11 @@ A part is a promise to every applet written against it, so the kit grows slowly 
    - both kit entries, which hand it to applets (`src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts`), and
      `src/frame/lib.ts`, which hands it to a frame of the person's;
    - its type in `applets/parachute.d.ts` (its props here come from there);
-   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example, and its finer points as `detail`, which
+   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example), with its finer points as `detail`, which
      `npm run catalogue` writes into the parts table of
      [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md); say the level it came in, there and in the guide's "Older apps".
 4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in
-   the catalogue, its example follows the design rules, and both files are fresh.
+   the catalogue, its example follows the design rules, and the three files it makes are fresh.
 5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.
 
 A newer prop is only ever added, never changed.

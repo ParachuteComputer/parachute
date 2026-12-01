@@ -363,5 +363,5 @@ select.pa-finput { appearance: auto; }
 :root[data-look="daylight"] .pa-meter { box-shadow: inset 0 0 0 2px var(--text); }
 :root[data-look="daylight"] .pa-meter-fill { background: var(--text); }
 :root[data-look="daylight"] .pa-tag-wants { background: var(--text); color: var(--bg); border-color: var(--text); }
-@media (forced-colors: active) { .pa-meter { border: 1px solid CanvasText; } .pa-meter-fill { background: Highlight; } }
+@media (forced-colors: active) { .pa-meter { border: 1px solid CanvasText; } .pa-meter-fill { forced-color-adjust: none; background: Highlight; } }
 }

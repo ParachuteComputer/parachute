@@ -182,6 +182,9 @@ export const FRAME_KIT = String.raw`(function () {
     if (t && (t.scheme === "light" || t.scheme === "dark")) r.setProperty("color-scheme", t.scheme);
     // still: nothing in the kit moves (theme.ts MOTION_CSS reads this mark)
     if (t && (t.motion === "flowing" || t.motion === "still")) document.documentElement.setAttribute("data-motion", t.motion);
+    // the built-in look (paper, almanac, book, daylight): the kit's sheet draws a few things its own way per look
+    // (parts.css :root[data-look="daylight"]), as the shell's own document does (theme/store.ts)
+    if (t && typeof t.look === "string" && /^[a-z]{1,20}$/.test(t.look)) document.documentElement.setAttribute("data-look", t.look);
     themeCbs.forEach(function (f) { try { f(t); } catch (e) {} });
   }
   function applyOpen(o) {
