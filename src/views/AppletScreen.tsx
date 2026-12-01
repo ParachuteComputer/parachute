@@ -12,6 +12,8 @@
 // At its own address it is a kept screen (shell/kept.tsx): while it runs, the person's own code, it stays running hidden
 // when they go elsewhere, and shows again at once; hidden, it gets no tap and is told so (`shown`); shown again, its
 // note is read again, and changed code or a changed grant puts the card in its place.
+// Open, its note is watched (the vault's live query): code changed elsewhere (by the person's AI, say) is read at once, as
+// when it is shown again; while the person has words typed in it, the change waits behind a line until they take it.
 import { approvalCoversSection } from "../applet/settingsSection";
 import { Glyph } from "../ui/Glyph";
 import { endManageFor } from "../vault/manage";
@@ -41,6 +43,7 @@ import reactNoteKitSource from "virtual:react-note-kit";
 import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from "../applet/pointers";
 import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
+import { createEditingModule } from "../applet/modules/editing";
 import { holdNativeBack } from "../shell/nativeBack";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
 import { isMine, useWhose, whoseOf } from "../vault/whose";
@@ -371,6 +374,57 @@ export default function AppletScreen() {
     return () => { off(); if (t) clearTimeout(t); };
   }, [rec?.key, appletId, askedNote, loaded.state === "ok" ? loaded.imports.map((i) => `${i.host} ${i.vault}`).join() : ""]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // its code changed while it is open (sims FINDINGS row 12): the rechecks above see only reads this screen makes again,
+  // so a write made elsewhere while it runs (its AI changing it) went unseen until the person left and came back. Its
+  // note is watched with the vault's live query (its exact path: one socket of its own while it is open); changed code
+  // is read from the hub at once and the screen rechecks, as being shown again does: the card shows over the old
+  // version, or (a quiet change, applet/useCarried.ts) the new one runs. While the person has words typed in it (the
+  // kit says so: modules/editing.ts), the new version waits behind a line until the words are gone or they tap. Its
+  // fields changing reads nothing again here (the rechecks above, as before). The other rechecks (shown again, Try
+  // again) don't wait for typed words, as before
+  const runningCode = useRef<string | null>(null);
+  runningCode.current = loaded.state === "ok" && !loaded.official ? loaded.source.text : null;
+  // the path watched: kept through a reload's "loading", so the watch isn't ended and made again for each read
+  const watched = useRef<string | null>(null);
+  if (loaded.state === "ok") watched.current = loaded.official ? null : loaded.entry.path;
+  else if (loaded.state !== "loading") watched.current = null;
+  const watchPath = watched.current;
+  // whether the frame running now says the person has words typed in it (a new frame says nothing until they type)
+  const editing = useRef(false);
+  const [newerWaits, setNewerWaits] = useState(false);
+  const newerWaitsRef = useRef(false);
+  newerWaitsRef.current = newerWaits;
+  // the code it runs changed by any way (taken here, or by another recheck): a line about a waiting version is done
+  useEffect(() => { setNewerWaits(false); }, [runningCode.current]); // eslint-disable-line react-hooks/exhaustive-deps
+  const takeNewer = () => {
+    setNewerWaits(false);
+    if (!rec || !appletId) return;
+    // the hub's answer now, kept as the copy the recheck reads (a revalidation already on its way may be from before
+    // the change); the copy differing tells the rechecks above too
+    const read = `/api/notes?${new URLSearchParams({ id: appletId, include_content: "true" })}`;
+    void (keptClientFor(rec) as unknown as { request(path: string, init?: RequestInit): Promise<unknown> }).request(read, { cache: "reload" })
+      .catch(() => null).then(() => setRecheck((n) => n + 1));
+  };
+  const takeNewerRef = useRef(takeNewer);
+  takeNewerRef.current = takeNewer;
+  useEffect(() => { setNewerWaits(false); editing.current = false; }, [rec?.key, appletId]);
+  useEffect(() => {
+    if (!rec || !appletId || !watchPath) return;
+    const seen = (n: Note | undefined) => {
+      const code = (n as { content?: unknown } | undefined)?.content;
+      if (!n || n.id !== appletId || typeof code !== "string" || runningCode.current === null || code === runningCode.current) return;
+      if (editing.current) setNewerWaits(true); else takeNewerRef.current();
+    };
+    let off = () => {};
+    try {
+      // a snapshot comes again after the socket reconnects: a change made while it was down is seen there. Moved or
+      // removed, it leaves this path: read again, and the screen says what it is now
+      off = clientFor(rec).subscribe({ path: watchPath, includeContent: true }, { onSnapshot: (ns) => seen(ns.find((n) => n.id === appletId)), onUpsert: seen,
+        onRemove: (id) => { if (id === appletId) takeNewerRef.current(); } });
+    } catch { /* no live query on this vault: being shown again still reads it */ }
+    return () => off();
+  }, [rec?.key, appletId, watchPath]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const entry = loaded.state === "ok" ? loaded.entry : null;
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
   const official = loaded.state === "ok" && loaded.official;
@@ -546,7 +600,7 @@ export default function AppletScreen() {
   const [backHeld, setBackHeld] = useState(false);
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
-    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); }
+    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); editing.current = false; }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
     if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
@@ -625,6 +679,9 @@ export default function AppletScreen() {
     ...(entry.services.length ? [createServicesModule(async () => (brokerRef.current ? brokerRef.current.broker : null), () => servicesWhy.current)] : []),
     // a page with embeds grows to its content, and they follow it (docs/design/EMBED.md)
     ...(entry.embeds.length ? [createPageModule((l) => setHostHeight((h) => grow(h, l.height)))] : []),
+    // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
+    // gone (sent and cleared), a version that waited is taken
+    createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
     // one Back for a hold that grew during a tap (one, however much it grew), and never more than MAX_BACKS waiting
     createBackModule((depth) => {
       const b = backHold.current;
@@ -1018,6 +1075,8 @@ export default function AppletScreen() {
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
+    {/* its code changed while the person had words typed in it (above): it waits for them */}
+    {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
