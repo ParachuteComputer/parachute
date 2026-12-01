@@ -1135,6 +1135,12 @@ export default function Languages() {
     try {
       const have = new Set(cs.map((c) => c.rec.path.normalize("NFC")));
       for (const w of ws) {
+        // a word Library wrote from a text (it may not give the type): typed a word here, once
+        const kinds = [...(w.rec.types ?? []), ...(w.rec.tags ?? [])];
+        if (typeof w.rec.fields?.at === "string" && !kinds.includes("word") && w.rec.updatedAt) {
+          try { await vault.updateRecord(w.rec.id, { if_updated_at: w.rec.updatedAt, types: { add: ["word"] } }); made++; }
+          catch { /* left untyped: its cards are made all the same */ }
+        }
         for (const c of missingCards(w.data, w.rec.path.normalize("NFC"), today(), have)) {
           try {
             await vault.createRecord({ path: c.path, types: ["card"], fields: c.fields, body: c.body });

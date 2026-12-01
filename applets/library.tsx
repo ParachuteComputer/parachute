@@ -2728,7 +2728,8 @@ export default function Library() {
       const rec = textWordRecord(place);
       if (wordKeys.has(rec.key) || added.has(rec.key)) continue;
       try {
-        await vault.createRecord({ path: rec.path, types: ["word"], fields: rec.fields, body: rec.body });
+        // untyped: Library doesn't claim words (Languages opens them, and gives the type when it makes their cards)
+        await vault.createRecord({ path: rec.path, fields: rec.fields, body: rec.body });
         made++;
       } catch (e) {
         // already there (made meanwhile, or by another name for the same path): it is known

@@ -9,7 +9,7 @@
       "id": "library",
       "name": "Library",
       "glyph": "❧",
-      "note": "your shelf of books, chapters in a reading serif, summaries and marked quotes; add a book from an epub or a PDF; texts you practise, chanted along and taken word by word",
+      "note": "your books in a reading serif, summaries and marked quotes; add an epub or a PDF; texts you practise, word by word",
       "access": [
         {
           "vault": "here",

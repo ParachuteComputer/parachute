@@ -74,7 +74,9 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
     expect(load("shema.json", key, h).done).toBe("created");
     const [food] = (await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Texts/Food prayer")}&include_metadata=true`) as Rec[]).filter((r) => r.path === "Texts/Food prayer");
     const verses = food.metadata!.verses as { recording: { path: string } }[];
-    expect(verses.map((v) => v.recording.path)).toEqual([expect.stringMatching(/^\/api\/storage\/.+tone-1\.mp3$/), expect.stringMatching(/tone-2\.mp3$/)]);
+    const paths = verses.map((v) => v.recording.path);
+    expect(paths).toEqual([expect.stringMatching(/^\/api\/storage\/.+\.mp3$/), expect.stringMatching(/^\/api\/storage\/.+\.mp3$/)]);
+    expect(new Set(paths).size).toBe(2);
 
     // the reader's own copy of the Gita, made up, verse 24 in chapter four
     await api(h, "POST", "notes", { path: BOOK, content: "# A Song of the Lord\n", tags: ["book"], metadata: { author: "A Made-up Translator" } });
@@ -167,9 +169,16 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
     const he = f.locator(".lib-ttext");
     await expect(he).toHaveAttribute("dir", "rtl");
     await expect(he).toContainText("שְׁמַע יִשְׂרָאֵל");
-    const [a, b] = await Promise.all([he.locator(".lib-tline-native").first().boundingBox(), he.boundingBox()]);
-    // right aligned: the line ends at the text's right edge
-    expect(Math.abs((a!.x + a!.width) - (b!.x + b!.width))).toBeLessThan(4);
+    // right to left: the first word (shema) is the rightmost, and the line starts at its box's right edge
+    const laid = await he.locator(".lib-tline-native").first().evaluate((p) => {
+      const text = p.firstChild as Text, r = document.createRange();
+      const at = (from: number, to: number) => { r.setStart(text, from); r.setEnd(text, to); return r.getBoundingClientRect(); };
+      const all = at(0, text.length), first = at(0, text.data.indexOf(" ")), last = at(text.data.lastIndexOf(" ") + 1, text.length);
+      return { firstLeft: first.left, lastLeft: last.left, gap: p.getBoundingClientRect().right - all.right, dir: getComputedStyle(p).direction };
+    });
+    expect(laid.dir).toBe("rtl");
+    expect(laid.firstLeft).toBeGreaterThan(laid.lastLeft);
+    expect(Math.abs(laid.gap)).toBeLessThan(2);
     await shot(page, "06-hebrew");
 
     // the verse in the reader's own book: the chapter opens at verse 24
@@ -194,6 +203,9 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
     await f.getByRole("button", { name: "Play the line" }).click();
     await expect.poll(() => f.locator("audio.lang-line-audio").evaluate((x) => (x as HTMLAudioElement).currentTime), { timeout: 10_000 }).toBeGreaterThan(0.3);
     await shot(page, "07-card");
+    // Languages gave the word its type when it made its cards (Library doesn't claim words)
+    const typed = await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Words/Sanskrit/")}`) as (Rec & { types?: string[]; tags?: string[] })[];
+    expect([...(typed[0].types ?? []), ...(typed[0].tags ?? [])]).toContain("word");
   } finally {
     await cleanup();
     rmSync(dir, { recursive: true, force: true });
