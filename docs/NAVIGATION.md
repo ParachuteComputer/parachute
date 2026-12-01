@@ -84,8 +84,13 @@ Three layers, from what no record can touch to what is most yours.
    **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
    and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of your own
    there is no such group.
-3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
-   the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.
+3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did,
+   to the screen and the scroll you left: Settings › Add a Parachute › Back is Settings, where you were on it. Back
+   never adds a step: no screen's Back is a link to a fixed place (until 12-01 Add a Parachute's was, to the list). On
+   the first screen of a start, or a screen a link from outside opened, there is no step back: the app's Back goes to
+   the place that screen names (the list, or Settings for a screen of Settings'), in its place, and the phone's Back
+   leaves the app. A dead end ("Not here", a link that can't be opened) always goes to the list, in its place.
+   `e2e/back.spec.ts` holds it.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 

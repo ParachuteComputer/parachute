@@ -81,14 +81,15 @@ export default function OAuthCallback() {
   }, [params, nav]);
   return (
     <main className="screen">
-      <Bar title={first ? "Your first vault" : "Signing in"} back="/" />
+      <Bar title={first ? "Your first vault" : "Signing in"} back="/" deadEnd />
       {first ? <section className="card stack"><FirstVault first={first} onCancel={() => nav("/", { replace: true })} onError={(e) => { setFirst(null); setError(signInWords(e)); }} /></section> : pick ? <section className="card stack"><PickVaults pick={pick} onCancel={() => nav(`/add?hub=${encodeURIComponent(pick.hub)}`, { replace: true })} onError={(e) => { setPick(null); setError(signInWords(e)); }} /></section> : <div className="card" role="status">
         {approve ? <>
           <p>Your hub hasn't approved Parachute yet. Approve it there, then sign in again.</p>
           <a className="primary" href={approve}>Approve on your hub</a>
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
-          {back ? <Link to={back}>Go back</Link> : listVaults().length ? <Link to="/applets">Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"}>Try again</Link>}
+          {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
+          {back ? <Link to={back} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}
       </div>}
     </main>
