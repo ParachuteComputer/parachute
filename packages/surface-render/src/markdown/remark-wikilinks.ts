@@ -137,8 +137,10 @@ function splitTextNode(text: string, resolve: WikilinkResolver): RootContent[] {
     }
     const target = match[1]?.trim() ?? "";
     // parachute (T-476): a link with no alias reads as the note's name, not its folders ("[[Notion/Wren's notes/People/
-    // Dee Alvarado]]" reads "Dee Alvarado"), as Vault's lists already say it; an alias is said as written
-    const display = (match[2]?.trim() || target.split("/").filter(Boolean).pop() || target).trim();
+    // Dee Alvarado]]" reads "Dee Alvarado"), as Vault's lists already say it; a heading's words stay ("[[Notes/X#A/B]]"
+    // reads "X#A/B"); an alias is said as written
+    const hash = target.indexOf("#"), file = hash < 0 ? target : target.slice(0, hash);
+    const display = (match[2]?.trim() || `${file.split("/").filter(Boolean).pop() ?? ""}${hash < 0 ? "" : target.slice(hash)}` || target).trim();
     const resolved = resolve(target);
 
     if (resolved === null) {

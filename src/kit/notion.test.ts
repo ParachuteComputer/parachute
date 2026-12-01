@@ -136,6 +136,17 @@ describe("notionImport", () => {
     expect(r.pack.records.find((x) => x.path === "Notion/Wren's notes/Journal")!.body).toContain("[[Journal/2026-09-22]]");
     expect(r.pack.records.find((x) => x.path === "Journal/2026-11-12")).toMatchObject({ types: ["diary"], fields: { mood: "good" } });
     expect(r.notes).toContain("3 journal pages went to Journal, where your journal is.");
+    // only a day page right under the journal, and a real day in a form Journal reads: the rest stays where it was
+    const odd = notionImport(new Map([
+      [`E/${J}.md`, enc("# Journal\n")],
+      [`E/${J}/Projects ${id(7)}.md`, enc("# Projects\n")],
+      [`E/${J}/Projects ${id(7)}/2026-01-01 Kickoff ${id(8)}.md`, enc("# 2026-01-01 Kickoff\n\nplan\n")],
+      [`E/${J}/2026-02-31 ${id(9)}.md`, enc("# 2026-02-31\n\nno such day\n")],
+      [`E/${J}/2026-09-24T10:00 ${id(1)}.md`, enc("# 2026-09-24T10:00\n\nx\n")],
+      [`E/${J}/2026 plans ${id(2)}.md`, enc("# 2026 plans\n\nx\n")],
+      [`E/${J}/Sept 3, 2026 ${id(3)}.md`, enc("# Sept 3, 2026\n\nx\n")],
+    ]));
+    expect(odd.pack.records.map((x) => x.path).filter((p) => p.startsWith("Journal/"))).toEqual(["Journal/Sept 3, 2026"]);
   });
 
   test("a row whose page says another title is matched by its properties, relations included", () => {

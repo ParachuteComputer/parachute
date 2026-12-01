@@ -72,4 +72,8 @@ describe("a link to a record in a folder reads as the record's name (T-476 demo 
     expect(container.textContent).toContain("Met Dee Alvarado and Tom about Creek Sensors.");
     expect(container.textContent).not.toContain("Notion/");
   });
+  it("a heading's words stay: [[Notes/X#A/B]] reads X#A/B", () => {
+    const { container } = render(<Note body="See [[Notes/X#A/B]]." path="Notes/See" onLink={() => {}} />);
+    expect(container.textContent).toContain("See X#A/B.");
+  });
 });

@@ -40,16 +40,22 @@ function whenOf(e: Entry): Date {
   if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
   return dayOf(e.path) ?? when.parse(e.createdAt ?? e.updatedAt) ?? new Date();
 }
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 /** An entry named by its day alone, as one brought from Notion is ("Journal/2026-09-22", "Journal/@October 4, 2026"):
  *  that day, at noon (no time is said for it); else null. */
 function dayOf(path: string): Date | null {
   const name = /^Journal\/([^/]+)$/.exec(path)?.[1].replace(/^@/, "") ?? "";
+  // (the forms the Notion import files here: src/kit/notion.ts `isDayTitle`)
   const iso = /^(\d{4})-(\d{2})-(\d{2})(?:\s|$)/.exec(name);
-  if (iso) return new Date(+iso[1], +iso[2] - 1, +iso[3], 12);
-  const said = /^([A-Za-z]{3,9})\.? (\d{1,2}), (\d{4})/.exec(name);
-  const mo = said ? MONTHS.indexOf(said[1].slice(0, 3).toLowerCase()) : -1;
-  return said && mo >= 0 ? new Date(+said[3], mo, +said[2], 12) : null;
+  const said = iso ? null : /^([A-Za-z]{3,9})\.? (\d{1,2}), (\d{4})(?:\s|$)/.exec(name);
+  const y = iso ? +iso[1] : said ? +said[3] : NaN, d = iso ? +iso[3] : said ? +said[2] : NaN;
+  // a month by its name or the start of it ("Oct", "Sept", "October")
+  const mo = iso ? +iso[2] - 1 : said ? MONTHS.findIndex((m) => m.startsWith(said[1].toLowerCase())) : -1;
+  if (mo < 0) return null;
+  const at = new Date(y, mo, d, 12);
+  // a day that isn't one (2026-02-31) is no day: not rolled over into the next month
+  const two = (n: number) => String(n).padStart(2, "0");
+  return when.path(at).startsWith(`${y}/${two(mo + 1)}-${two(d)}/`) ? at : null;
 }
 
 const CSS = `
@@ -246,7 +252,7 @@ export default function Journal() {
       <Record onRecorded={recorded} disabled={busy} label="Record a voice entry" />
     </Write>
     {opened && <section className="opened" aria-label="The entry you opened" ref={shown}>
-      <div className="when">{when.day(whenOf(opened))}, {when.time(whenOf(opened))}<Button kind="quiet" small onClick={() => setOpenId(null)}>Close</Button></div>
+      <div className="when">{when.day(whenOf(opened))}{!dayOf(opened.path) && `, ${when.time(whenOf(opened))}`}<Button kind="quiet" small onClick={() => setOpenId(null)}>Close</Button></div>
       <Note id={opened.id} body={words.strip(opened.body)} path={opened.path} tags={opened.tags} />
     </section>}
     {outbox.length > 0 && <List label="Waiting to be saved" rows={outbox.map((x) => ({ key: x.at, title: entryWords(x.body), meta: `${when.day(x.at)}, ${when.time(x.at)}` }))}
@@ -265,7 +271,7 @@ export default function Journal() {
       // an entry named by its day alone says no time
       const timed = !dayOf(e.path);
       return [head, <article className="entry" key={e.id} aria-label={timed ? `Entry at ${when.time(at)}` : `Entry on ${day}`}>
-        <div className="when">{timed && when.time(at)}{spoken && <span className="voice">voice</span>}</div>
+        {(timed || spoken) && <div className="when">{timed && when.time(at)}{spoken && <span className="voice">voice</span>}</div>}
         {body && <Note id={e.id} body={body} path={e.path} tags={e.tags} />}
         {waiting && <p className="wait">{waiting}</p>}
       </article>];

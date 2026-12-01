@@ -247,8 +247,15 @@ export function notionDate(raw: string): string | null {
  *  named Journal or Diary (T-476 demo snag 1: a journal moved from Notion showed nowhere in Journal). */
 export const JOURNAL_ROOT = "Journal/";
 const JOURNAL_NAME = /^(journal|diary|daily journal|daily notes)$/i;
-/** A page's title that is a day ("2026-09-22", "@October 4, 2026", "2026-09-22 Rode out"): it is a journal entry. */
-const isDayTitle = (title: string) => notionDate(title) !== null || /^\d{4}-\d{2}-\d{2}(?:\s|$)/.test(title);
+/** A page's title that starts with a real day, in a form Journal reads a date from (applets/journal.tsx `dayOf`):
+ *  "2026-09-22", "2026-09-22 Rode out", "@October 4, 2026". Not "2026-02-31", not "2026/09/22" or a time. */
+const isDayTitle = (title: string) => {
+  const m = /^@?(\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2}, \d{4})(?:\s|$)/.exec(title);
+  const iso = m ? notionDate(m[1]) : null;
+  if (!iso) return false;
+  const [y, mo, d] = iso.split("-").map(Number), at = new Date(y, mo - 1, d);
+  return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d;
+};
 
 /** A link to a page on notion.so: "https://www.notion.so/Harbor-Books-cover-<32 hex>?pvs=21". Since about 2023 Notion's
  *  CSVs write a relation this way; older exports, and links inside pages, use the export's own relative paths. */
@@ -399,12 +406,13 @@ export function notionImport(files: Map<string, Uint8Array>, name = "Notion expo
   /** Where an export path lands: Notion/<titles, less ids>, short enough for a vault. */
   const root = workspace ? `${ROOT}${seg(workspace)}/` : ROOT;
   const placeOf = (p: string) => fit(root + rel(noExt(p)).split("/").map((s) => seg(bare(dec(s)))).join("/"));
-  /** A dated page under a page named Journal (at any depth) goes to Journal/, by its own title, as the person's own
-   *  journal does; everything else stays under the import's folder. */
+  /** A dated page right under a page named Journal goes to Journal/, by its own title, as the person's own journal does
+   *  (not one deeper down: "Journal/Projects/2026-01-01 Kickoff" is a project's); everything else stays under the
+   *  import's folder. */
   const journalPath = (title: string) => fit(`${JOURNAL_ROOT}${seg(title)}`);
   const journalOf = (p: string): string | null => {
     const titles = rel(noExt(p)).split("/").map((s) => bare(dec(s)));
-    return titles.slice(0, -1).some((t) => JOURNAL_NAME.test(t)) && isDayTitle(titles[titles.length - 1]) ? journalPath(titles[titles.length - 1]) : null;
+    return titles.length >= 2 && JOURNAL_NAME.test(titles[titles.length - 2]) && isDayTitle(titles[titles.length - 1]) ? journalPath(titles[titles.length - 1]) : null;
   };
   const used = new Set<string>();
   const unique = (path: string) => { let n = path, i = 2; while (used.has(n.toLowerCase())) n = `${path} (${i++})`; used.add(n.toLowerCase()); return n; };

@@ -31,7 +31,7 @@ test("journal: a line becomes a dated journal note; the days show, voice entries
     // under its own day, with no time made up for it
     const rode = app.getByRole("article", { name: /^Entry on / }).filter({ hasText: `Rode to the creek ${stamp}.` });
     await expect(rode).toBeVisible();
-    await expect(rode.locator(".when")).toHaveText("");
+    await expect(rode.locator(".when")).toHaveCount(0);
     expect(await rode.evaluate((el) => { let h = el.previousElementSibling; while (h && h.tagName !== "H2") h = h.previousElementSibling; return h?.textContent ?? ""; })).toMatch(/22 September|September 22/);
 
     await app.getByLabel("Write in your journal").fill(`Planted garlic ${stamp}. The north bed is full.`);

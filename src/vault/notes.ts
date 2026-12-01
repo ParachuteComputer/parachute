@@ -34,7 +34,8 @@ export const titleOnly = (n: Titled): string => titleOf({ id: n.id, path: n.path
 export function firstWords(text: string | null | undefined, max = 60): string {
   const body = (text ?? "").replace(/^---\n[\s\S]*?\n---\n/, "");
   for (const raw of body.split("\n")) {
-    const line = raw.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // (a link by its note's name, not its folders: T-476)
+    const line = raw.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "").replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim();
     if (!/\p{L}/u.test(line) || /^[\[{]/.test(line)) continue;
     if (line.length <= max) return line.replace(/(?<!\.)\.$/, "");
