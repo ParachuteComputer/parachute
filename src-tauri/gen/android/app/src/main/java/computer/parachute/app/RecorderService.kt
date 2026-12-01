@@ -216,6 +216,8 @@ class RecorderService : Service() {
   @Volatile private var mic: AudioRecord? = null
   @Volatile private var lastSound = 0L
   @Volatile private var reopen = false
+  /** The newest start Android delivered: stopping names it, so a start that came after isn't stopped with it. */
+  private var lastStart = 0
   /** No sound for this long while it should be recording: the microphone is opened again. */
   private val stalledAfterMs = 4000L
   private val watch = object : Runnable {
@@ -245,6 +247,7 @@ class RecorderService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStart = startId
     when (intent?.action) {
       ACTION_START -> begin()
       ACTION_PAUSE -> setPaused(true)
@@ -252,14 +255,19 @@ class RecorderService : Service() {
       ACTION_STOP -> end("")
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
-      else -> if (!running) stopSelf()
+      else -> {}
     }
+    // nothing to record (a tap on a notification that outlived its recording, or Android's own restart)
+    if (live == null && !running) stopSelf(startId)
     return START_NOT_STICKY
   }
 
   private fun begin() {
     val l = live
-    if (l == null || running) { if (l == null) stopSelf(); return }
+    if (l == null || running) return
+    // the service may be the one the last recording used (Android hadn't let it go yet): it begins clean
+    synchronized(lock) { why = ""; paused = false }
+    reopen = false
     try {
       ServiceCompat.startForeground(this, ONGOING_ID, ongoing(l), if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
     } catch (e: Exception) {
@@ -286,8 +294,12 @@ class RecorderService : Service() {
   }
 
   private fun end(reason: String) {
-    if (!running) { live?.let { finished(it) }; return }
+    // never began (Android refused the service): let who waits go. Ending already: its thread says when it is done
+    if (thread == null) { live?.let { finished(it) }; return }
+    if (!running) return
     synchronized(lock) { if (why.isEmpty()) why = reason; running = false; lock.notifyAll() }
+    // a read waiting on a microphone that gives nothing would keep Stop waiting with it
+    try { mic?.stop() } catch (e: Exception) { /* gone already */ }
   }
 
   // Swiped away from the recent apps: the recording goes on (the notification says so and can stop it).
@@ -305,12 +317,15 @@ class RecorderService : Service() {
   /** The recording is over (ended, or never began): tell who waits, drop the notification, stop. */
   private fun finished(l: Live) {
     l.began.countDown()
-    release(l)
-    l.ended.countDown()
     main.post {
       wake?.let { if (it.isHeld) it.release() }
+      thread = null
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-      stopSelf()
+      // only now is there room for the next recording: its start can't arrive before this one let go of the
+      // foreground, and stopSelf below leaves the service be if that start is already on its way
+      release(l)
+      l.ended.countDown()
+      stopSelf(lastStart)
     }
   }
 
@@ -404,7 +419,11 @@ class RecorderService : Service() {
         }
       }
       fun drain(untilEnd: Boolean) {
+        // at the end, the encoder gets three seconds to hand over what it holds: an encoder that never says it is
+        // done doesn't keep the recording from being closed
+        val deadline = SystemClock.elapsedRealtime() + 3000
         while (true) {
+          if (untilEnd && SystemClock.elapsedRealtime() > deadline) return
           val i = codec.dequeueOutputBuffer(info, if (untilEnd) 100_000 else 0)
           if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
             // the encoder's own header says what it skips at the start
