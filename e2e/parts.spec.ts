@@ -30,7 +30,7 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   await expect(count).toContainText("1 so far");
   // the kit sends what it saved within 250 ms: wait for the device to hold it, not for a time
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("parts")).map((k) => localStorage.getItem(k)).join(" "))).toContain('"catalogue-count":1');
-  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("link", { name: "Back" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole("link", { name: "Parts for building applets" }).click();
   await expect(page.frameLocator("iframe.applet-frame").locator("section#useSaved")).toContainText("1 so far");

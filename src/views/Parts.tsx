@@ -14,7 +14,7 @@ import { createThemeModule } from "../applet/modules/theme";
 import { createRouter } from "../applet/router";
 import { deviceSaved } from "../shell/saved";
 import { tokensNow } from "../theme/store";
-import { Bar, backOrLauncher } from "../ui/Bar";
+import { Bar } from "../ui/Bar";
 
 /** Where this page's own saved state is kept on the device (the tab it was on, the counter its useSaved example keeps). */
 // (an applet's subject starts with its vault's key, which is never empty: this one can be no applet's)
@@ -43,7 +43,7 @@ export default function Parts() {
   const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], get saved() { return deviceSaved().now(SUBJECT); } }), []);
   return (
     <main className="screen applet-screen">
-      <Bar title="Parts" back={true} onBack={backOrLauncher} />
+      <Bar title="Parts" back="/settings" />
       {error && <p className="error" role="alert">The parts couldn't be drawn: {error}.</p>}
       {page && saved && <AppletFrame html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
     </main>
