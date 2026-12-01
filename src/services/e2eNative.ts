@@ -119,6 +119,9 @@ export function e2eNative(secretHex: string): Native {
       for (const k of RESPONSE_HEADERS) { const v = res.headers.get(k); if (v) keep[k] = v; }
       return { status: res.status, headers: keep, body: toB64(new Uint8Array(await res.arrayBuffer())) };
     },
+    // the picture as it is: the cleaning itself is Rust's (media.rs), with its own tests (src-tauri/tests/media_relay.rs)
+    async cleanImage(b64) { return b64; },
+    // `fit` isn't followed here: the relays these tests use answer no preflight (BUD-06), so the file goes as it is
     async upload(session, service, b64, type) {
       const s = svc(session, service); const bytes = fromB64(b64); const x = await sha256(bytes);
       const ev = sign(24242, "Upload", [["t", "upload"], ["x", x], ["server", new URL(relayOrigin(s)).host], ["expiration", String(now() + 300)]]);

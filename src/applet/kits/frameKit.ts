@@ -636,10 +636,19 @@ export const FRAME_KIT = String.raw`(function () {
           onStatus: function (cb) { var f = function (s) { if (s && s.service === service) cb(s); }; svcStatus.push(f); return function () { var i = svcStatus.indexOf(f); if (i >= 0) svcStatus.splice(i, 1); }; }
         });
       },
-      upload: function (service, bytes, type) {
+      // the bytes as given; { fitToServer: true } asks the server first and shrinks a picture only as far as it says
+      upload: function (service, bytes, type, opts) {
         var b = buf(bytes);
         if (!b) return Promise.reject(new TypeError("upload takes bytes (an ArrayBuffer)"));
-        return call("services", "upload", { service: service, bytes: b, type: type });
+        var p = { service: service, bytes: b, type: type };
+        if (opts && opts.fitToServer) p.fit = true;
+        return call("services", "upload", p);
+      },
+      // a picture without its hidden metadata (where, when, which phone), before it goes to other people: the applet's call
+      cleanImage: function (bytes) {
+        var b = buf(bytes);
+        if (!b) return Promise.reject(new TypeError("cleanImage takes bytes (an ArrayBuffer)"));
+        return call("services", "cleanImage", { bytes: b });
       },
       media: function (service, sha256, ext) { return call("services", "media", { service: service, sha256: sha256, ext: ext }); },
       // Uni's cards and secret requests (docs/design/KEYRING.md): hand the signed message over; the shell checks it,

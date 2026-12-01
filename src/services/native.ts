@@ -45,7 +45,11 @@ export interface Native {
   /** `passcode`: typed on the shell's own sheet, when this device's level for the op asks it (a join op, or an approve
    *  op at the passcode level); refused with code `passcode` until it is given. */
   http(session: string, service: string, req: HttpReq, passcode?: string | null): Promise<HttpRes>;
-  upload(session: string, service: string, body: string, type: string): Promise<unknown>;
+  /** The bytes as given (base64). `fit`: the applet asked to fit the server (ask it first, BUD-06; shrink a picture only
+   *  when it says too large). */
+  upload(session: string, service: string, body: string, type: string, fit?: boolean): Promise<unknown>;
+  /** A picture (base64) without its hidden metadata, upright (media.rs `clean`); anything else as it is. No key used. */
+  cleanImage(body: string): Promise<string>;
   media(session: string, service: string, sha256: string, ext: string): Promise<{ type: string; body: string }>;
   privateOpen(session: string, service: string, event: SignedEvent): Promise<string>;
   privateSave(session: string, service: string, d: string, text: string): Promise<SignedEvent>;
