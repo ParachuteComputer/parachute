@@ -339,6 +339,19 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
     </Page>
   );
 }
+/** Who else is in one of the person's own vaults, asked once per vault while Vault is open, by the list of vaults only
+ *  (a quiet screen); what it learns is kept for the line under a vault's name too. */
+const peopleAsked = new Map<string, Promise<string[] | null>>();
+function peopleOf(v: Held): Promise<string[] | null> {
+  let p = peopleAsked.get(v.key);
+  if (!p) {
+    const ask = (vaults as { people?: (key: string) => Promise<{ people: { name: string | null }[] | null }> }).people;
+    p = (v.mine && typeof ask === "function" ? ask(v.key).then((r) => (r.people ? r.people.map((x) => x.name ?? "someone") : null), () => null) : Promise.resolve(null))
+      .then((n) => { if (v.mine) peopleKnown.set(v.key, n); return n; });
+    peopleAsked.set(v.key, p);
+  }
+  return p;
+}
 /** Which of the person's own vaults others are in, for the list's "shared" (asked once per vault). */
 function useOwnShared(list: Held[]): Record<string, boolean> {
   const [m, setM] = useState<Record<string, boolean>>({});
