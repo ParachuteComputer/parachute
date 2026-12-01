@@ -77,7 +77,8 @@ object Recordings {
   const val FRESH_MS = 15_000L
   /** Whether the recorder's own process is running now (it shares the app's user, so the app sees it). */
   fun recorderAlive(ctx: Context): Boolean = try {
-    ctx.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses?.any { it.processName == "${ctx.packageName}:recorder" } == true
+    // (unsure is taken as running: then only the 15 s of a fresh part are waited out)
+    ctx.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses?.any { it.processName == "${ctx.packageName}:recorder" } ?: true
   } catch (e: Exception) { true }
   /** Whose a call is, as `read` says it: null (none said) is the shell's own line, for whichever recording is going.
    *  Arguments that can't be read are nobody's: a subject no recording can be of (never null, which would be all). */
@@ -149,7 +150,7 @@ object Recordings {
   /** Every recording kept here for `subject` (all of them for null), newest first. `live`: the one being recorded
    *  now (its id, state and seconds, as the recorder's process says them), which is left as it is. Asked by the app's
    *  process only. */
-  fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?): List<JSONObject> = locked(root(ctx)) {
+  fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?, liveName: String? = null): List<JSONObject> = locked(root(ctx)) {
     val out = ArrayList<JSONObject>()
     val alive = recorderAlive(ctx)
     for (d in root(ctx).listFiles { f -> f.isDirectory } ?: emptyArray()) {
@@ -158,8 +159,9 @@ object Recordings {
         if (d.name != live?.first && parts(d).isEmpty()) d.deleteRecursively() else Log.w(TAG, "a recording's meta.json can't be read: ${d.name} is kept and not listed")
         continue
       }
-      if (live != null && d.name == live.first) meta.put("state", live.second).put("seconds", live.third)
-      // being written now (the recorder's process didn't answer in time, or is just opening again): left as it is
+      // (its name as the recorder holds it: a rename's write to meta.json may not have landed yet)
+      if (live != null && d.name == live.first) { meta.put("state", live.second).put("seconds", live.third); liveName?.let { meta.put("name", it) } }
+      // being written now while the recorder's process is running (it didn't answer in time): left as it is
       else if (meta.optString("state") != "done" && alive && parts(d).any { Math.abs(System.currentTimeMillis() - it.lastModified()) < FRESH_MS }) Unit
       else if (meta.optString("state") != "done") {
         meta = recover(d, meta) ?: continue
@@ -406,7 +408,9 @@ class RecorderService : Service() {
     thread?.let { try { it.join(3000) } catch (e: InterruptedException) { /* going anyway */ } }
     recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
     wake?.let { if (it.isHeld) it.release() }
+    // (a rename queued just before the end is written before the process may go)
     renames.shutdown()
+    try { renames.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS) } catch (e: InterruptedException) { /* going anyway */ }
     super.onDestroy()
   }
 

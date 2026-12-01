@@ -238,7 +238,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       val live = going?.let { Triple(it.getString("id") ?: "", it.getString("state") ?: "recording", it.getDouble("seconds")) } ?: starting?.let { Triple(it, "recording", 0.0) }
       Thread {
         val arr = JSArray()
-        for (m in Recordings.list(activity, args.subject, live)) arr.put(js(m))
+        for (m in Recordings.list(activity, args.subject, live, going?.getString("name"))) arr.put(js(m))
         invoke.resolve(JSObject().put("recordings", arr))
       }.start()
     }
