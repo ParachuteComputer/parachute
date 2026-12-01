@@ -222,6 +222,8 @@ export async function startNewVault(hub: string, name: string, line: string | nu
       if (r?.code === "invalid_name" || r?.code === "refused") throw new HubRefused(r.message || "Your Parachute didn't make the vault.");
       // no answer: it may have been made (it shows in Vault if so)
       if (r?.code === "unreachable") throw new Error(`Your Parachute didn't answer. Try again in a moment: if ${name} was made, it shows in Vault.`);
+      // the key wasn't unlocked (the device's unlock or the passcode was cancelled): nothing was asked of the hub
+      if (r?.code === "locked" || r?.code === "unlock" || r?.code === "passcode") throw new HubRefused("Unlock Parachute, then make it again.");
       // a key the hub doesn't take for this (not its admin, an older hub): as without a key, below
       made = null;
     }

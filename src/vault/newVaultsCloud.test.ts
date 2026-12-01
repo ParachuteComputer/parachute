@@ -65,3 +65,19 @@ describe("telling the screens", () => {
     off();
   });
 });
+
+describe("asking Cloud again", () => {
+  it("a second listing that says the same tells nobody and writes nothing", async () => {
+    hold(CLOUD, "ari");
+    setWhose({ issuer: CLOUD, vault: "ari" }, "mine");
+    const told = vi.fn();
+    const off = subscribeNewVaults(told);
+    await relistVaults(0);
+    const n = told.mock.calls.length;
+    const kept = localStorage.getItem("parachute.newvaults.v1");
+    await relistVaults(10 * 60_000);
+    expect(told.mock.calls.length).toBe(n);
+    expect(localStorage.getItem("parachute.newvaults.v1")).toBe(kept);
+    off();
+  });
+});

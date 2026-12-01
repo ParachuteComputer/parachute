@@ -41,7 +41,7 @@ test("a vault made in the console shows in Vault's list with no tick and no relo
   // made elsewhere while the app is open; the person comes back to the app (another tab, the console): no reload
   await makeElsewhere("studio");
   const url = page.url();
-  await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new Event("focus")); });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(row(page, "studio")).toBeVisible({ timeout: 15_000 });
   await expect(row(page, "studio")).toContainText("not opened here");
   expect(page.url()).toBe(url);

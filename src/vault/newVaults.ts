@@ -70,8 +70,11 @@ export function noteListed(hub: string, vaults: readonly string[], more?: { shar
   const k = read();
   let next = JSON.stringify(k.listed[h] ?? []) !== JSON.stringify(vaults) ? { ...k, listed: { ...k.listed, [h]: [...vaults] } } : k;
   // what was shared is said by a sign-in's listing only (a hub's public list, or the key's, names no shared vault)
-  if (more) next = { ...next, shared: { ...next.shared, [h]: [...(more.shared ?? [])] }, elsewhere: { ...next.elsewhere, [h]: [...(more.elsewhere ?? [])] },
-    front: more.front ? { ...next.front, [h]: more.front } : next.front };
+  // (each only when what it says changed: a listing that says the same writes nothing and tells nobody)
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+  if (more && !same(next.shared[h], more.shared)) next = { ...next, shared: { ...next.shared, [h]: [...(more.shared ?? [])] } };
+  if (more && !same(next.elsewhere[h], more.elsewhere)) next = { ...next, elsewhere: { ...next.elsewhere, [h]: [...(more.elsewhere ?? [])] } };
+  if (more?.front && next.front[h] !== more.front) next = { ...next, front: { ...next.front, [h]: more.front } };
   if (next !== k) write(next);
   // told only when what was found changed: a listing that says the same again redraws nothing
   if (next !== k || changed) told();
@@ -181,7 +184,7 @@ async function listedOnCloud(hub: string): Promise<string[] | null> {
 /** How soon a hub is asked again when the person comes back to the app, or opens Vault's list of vaults: a vault made
  *  elsewhere a moment ago shows then, with no reload (T-476). Otherwise at most once a minute (RELIST_MS). */
 export const SOON_MS = 5_000;
-/** Back in the app: asked again unless it was asked this very moment (the focus and the visibility change both come). */
+/** Back in view: asked again unless it was asked this very moment. */
 export const BACK_MS = 1_000;
 
 /** Ask each hub this device is signed in to which vaults the person reaches there (at most once a minute per hub;

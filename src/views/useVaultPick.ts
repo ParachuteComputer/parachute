@@ -22,7 +22,7 @@ export const refOf = (v: Pick<VaultRecord, "issuer" | "vault">): VaultRef => ({ 
 export type VaultPickNow = {
   /** It reaches across vaults, so it has a pick. */
   asks: boolean;
-  /** A pick of one: Journal and Capture (where they keep their notes), or a record's `pick: "one"`. */
+  /** A pick of one: Journal and Capture (where they work), or a record's `pick: "one"`. */
   one: boolean;
   /** The pick is read (or there is none to read). Until then it reaches nothing. */
   read: boolean;
