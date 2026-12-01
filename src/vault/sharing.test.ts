@@ -40,12 +40,12 @@ describe("an invite by email, as Cloud answers it", () => {
     accessToken: "old", refreshToken: "r1", scope: "vault:shared:read vault:shared:write", addedAt: "", door: "cloud" as const };
   const made = { id: "abcdefghijklmnop", name: "Priya", email: "priya@example.com", can: "write", expires_at: "2026-12-07T00:00:00.000Z", sent: true };
   /** Cloud: its token endpoint gives `new` for r1 (or refuses, `refuses`); the invites door takes only `new`, or answers `invites`. */
-  function cloud(opts: { refuses?: boolean; invites?: (auth: string) => Response } = {}) {
+  function cloud(opts: { refuses?: boolean; stalls?: Promise<Response>; invites?: (auth: string) => Response } = {}) {
     const seen: string[] = [];
     vi.stubGlobal("fetch", (async (u: unknown, init?: RequestInit) => {
       const url = String(u), auth = new Headers(init?.headers).get("Authorization") ?? "";
       seen.push(`${init?.method ?? "GET"} ${new URL(url).pathname} ${auth}`);
-      if (url.endsWith("/oauth/token")) return opts.refuses ? new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }) : new Response(JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 3600 }));
+      if (url.endsWith("/oauth/token")) return opts.stalls ?? (opts.refuses ? new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }) : new Response(JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 3600 })));
       if (opts.invites) return opts.invites(auth);
       return auth === "Bearer new" ? new Response(JSON.stringify(made), { status: 201 }) : new Response(null, { status: 401 });
     }) as typeof fetch);
@@ -69,6 +69,20 @@ describe("an invite by email, as Cloud answers it", () => {
     setWhose(rec, "theirs");
     cloud({ refuses: true });
     await expect(leaveVault(findVault("shared")!)).rejects.toThrow("You no longer reach shared. Its owner may have ended your access; you can remove it in Settings.");
+  });
+  it("a renewal Cloud never answers: Send stops at the call's own limit, in the words for no answer", async () => {
+    let answer: (r: Response) => void = () => {};
+    cloud({ stalls: new Promise<Response>((r) => { answer = r; }) });
+    vi.useFakeTimers();
+    try {
+      const sent = inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
+      const said = expect(sent).rejects.toThrow("Parachute Cloud didn't answer in time. Try again.");
+      await vi.advanceTimersByTimeAsync(20_000);
+      await said;
+    } finally {
+      vi.useRealTimers();
+      answer(new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })); // the renewal ends, for the next test
+    }
   });
   it("someone already in the vault: by the name you gave them", async () => {
     cloud({ invites: () => new Response(JSON.stringify({ error: "already_member", message: "priya@example.com is on shared already." }), { status: 409 }) });
