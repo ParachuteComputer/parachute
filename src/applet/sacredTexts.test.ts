@@ -12,7 +12,7 @@ const src = readFileSync(`${process.cwd()}/applets/library.tsx`, "utf8");
 const block = src.slice(src.indexOf("// ── pure helpers (tested in src/applet/libraryApplet.test.ts) ──"), src.indexOf("// ── end pure helpers ──"));
 const code = transform(block, { transforms: ["typescript"] }).code;
 const NAMES = ["readPracticeText", "isPracticeText", "occurrences", "alignTokens", "lineTokens", "fadeLine", "firstLetter", "lineSlice", "lineAt", "chantPlan",
-  "placeAt", "textWordRecord", "wordKeyOfRecord", "textLemmaPlaces", "scriptNames", "sitDay", "reflectionPath"] as const;
+  "placeAt", "verseBlock", "textWordRecord", "wordKeyOfRecord", "textLemmaPlaces", "scriptNames", "sitDay", "reflectionPath"] as const;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const T = new Function(`${code}; return { ${NAMES.join(", ")} };`)() as Record<(typeof NAMES)[number], (...a: any[]) => any>;
 
@@ -128,6 +128,17 @@ describe("where a line sounds", () => {
   });
 });
 
+describe("a verse in his own book", () => {
+  it("finds the paragraph a numbered verse starts, as the reader counts paragraphs", () => {
+    const body = "# Chapter Four\n\n![ornament](/api/storage/x.png)\n\nIntroduction words.\n\n**23.** The one before.\n\nIts commentary.\n\n**24.** The offering.\n\n- a list\n- of two";
+    expect(T.verseBlock(body, "24")).toBe(5);
+    expect(T.verseBlock(body, "4.24")).toBe(5);
+    expect(T.verseBlock("1. one\n\n24 twenty-four\n\n240. not it", "24")).toBe(2);
+    expect(T.verseBlock(body, "99")).toBeNull();
+    expect(T.verseBlock(body, "")).toBeNull();
+  });
+});
+
 describe("sitting with a verse", () => {
   it("counts the days of its span, and ends", () => {
     const sit = { verse: "Bhagavad Gita 4.24", since: "2026-12-01", days: 7 };
@@ -162,7 +173,7 @@ describe("a text word becomes a Languages word, and its cards show the line", ()
     expect(cards.map((c) => c.path)).toEqual(["Cards/Sanskrit/havis picture-to-word", "Cards/Sanskrit/havis word-to-meaning", "Cards/Sanskrit/havis script"]);
     const back = L.textBack(FOOD, rec.fields.at);
     expect(back).toMatchObject({ title: "Food prayer", ref: "Bhagavad Gita 4.24", text: food.verses[0].lines[0].text, word: "हविः", slice: { path: "/api/storage/tone-1.mp3", start: 0.3, end: 2.7 } });
-    expect(back.tokens.filter((t: { mark: boolean }) => t.mark).map((t: { t: string }) => t.t)).toEqual(["havir"]);
+    expect(back!.tokens.filter((t: { mark: boolean }) => t.mark).map((t: { t: string }) => t.t)).toEqual(["havir"]);
   });
 
   it("a word with no place in a text has no line on its back", () => {

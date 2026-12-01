@@ -4,12 +4,13 @@
 // The records (WEB.md §1, the Languages pack, src/kit/packs/languages.json):
 //   word  Words/<Language>/<word>       language, translit, gloss, grammar, memory, from (the verse, a link), cue,
 //                                       picture, sound (and sound_by, sound_text: whoever made it), attempt (the
-//                                       learner's own recording, kept on Keep); the body carries the picture
+//                                       learner's own recording, kept on Keep), at and form (its place in a text
+//                                       he practises, verse.line.word, and how it stands there); the body carries the picture
 //   card  Cards/<Language>/<word> <ask> word (a link), ask, language, state, due, interval, stability, difficulty,
 //                                       reps, lapses, last_reviewed; the body is one line per review, its history
 //   list  Lists/<Language>              a word list, one a line, commonest first: where new words come from
-// A word gets its cards whenever this applet sees it without them: one added here, by Library ("study this word") or
-// by Uni. A review writes the schedule (FSRS-6) to the card and a line to its body. A card SM-2 scheduled before is
+// A word gets its cards whenever this applet sees it without them: one added here, by Library ("Learn this word", in a
+// text he practises: Texts/, read here for the line on a card's back and to order new words) or by Uni. A review writes the schedule (FSRS-6) to the card and a line to its body. A card SM-2 scheduled before is
 // replayed from its lines on read, and written as FSRS's at its next review.
 // The block between the "pure" markers is tested as written (src/languages/*.test.ts): keep it free of the kit.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -888,6 +889,9 @@ const CSS = `
 .lang-band-known { color: var(--accent); }
 .lang-band-new { color: var(--muted); }
 .lang-week { margin: 0; font: var(--fs-lead)/1.4 var(--serif); color: var(--text); font-variant-numeric: tabular-nums; }
+.lang-line-text { margin: 0; font: var(--fs-lead)/1.6 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lang-line-translit { margin: 2px 0 4px; font: italic var(--fs-body)/1.5 var(--serif); color: var(--muted); overflow-wrap: anywhere; }
+.lang-line-word { background: var(--tint); color: var(--text); font-style: normal; font-weight: 600; padding: 0 2px; border-radius: 3px; }
 .lang-step { display: inline-flex; align-items: center; gap: 6px; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 `;
 
@@ -897,6 +901,7 @@ type Media = { name: string; type: string; bytes: ArrayBuffer; url: string };
 /** What he changed in today's plan: words swapped out, lines dropped (`<language>:<line>`). */
 type PlanEdits = { day: string; skip: string[]; dropped: string[] };
 const LISTS = "Lists/";
+const TEXTS = "Texts/";
 
 /** A picture or sound attached to a word, as a blob: URL (vault.file); `local` is one just added on this device. */
 function useMedia(id: string | undefined, path: string | null | undefined, local?: string): { url: string | null; missing: boolean } {
@@ -959,6 +964,60 @@ function From({ w, path }: { w: WordData; path: string }) {
   if (!w.from) return null;
   const p = fromPath(w.from);
   return <p className="lang-text">{p ? <Link to={`[[${p}]]`} from={path}>{fromLabel(p)}</Link> : w.from}</p>;
+}
+
+/** Texts read once a session, by path: a card's back shows the line its word was met in. */
+const textCache = new Map<string, Promise<AppletRecord | null>>();
+const readText = (path: string) => {
+  let got = textCache.get(path);
+  if (!got) { got = vault.getRecord(path).catch(() => null); textCache.set(path, got); }
+  return got;
+};
+
+/** Where a word was met: in a text he practises, that line with the word marked, and ▶ the line as it is chanted
+ *  (its slice of the recording); otherwise the place as written. */
+function WhereMet({ w, rec }: { w: WordData; rec: AppletRecord }) {
+  const at = typeof rec.fields?.at === "string" ? rec.fields.at : null;
+  const src = at ? fromPath(w.from) : null;
+  const [text, setText] = useState<{ src: string; rec: AppletRecord | null } | null>(null);
+  useEffect(() => {
+    if (!src) return;
+    let on = true;
+    void readText(src).then((r) => { if (on) setText({ src, rec: r }); });
+    return () => { on = false; };
+  }, [src]);
+  const back = text && text.src === src && text.rec ? textBack(text.rec, at) : null;
+  const sound = useMedia(back?.slice ? text?.rec?.id : undefined, back?.slice?.path);
+  const audio = useRef<HTMLAudioElement>(null);
+  const stopAt = useRef<number | null>(null);
+  if (!back) return <div className="lang-block"><p className="lang-kicker">Where I met it</p><From w={w} path={rec.path} /></div>;
+  const playLine = () => {
+    const a = audio.current;
+    if (!a || !back.slice) return;
+    a.pause();
+    a.currentTime = back.slice.start;
+    stopAt.current = back.slice.end;
+    void a.play().catch(() => {});
+  };
+  return (
+    <div className="lang-block lang-line" dir={back.rtl ? "rtl" : undefined}>
+      <p className="lang-kicker">Where I met it: <Link to={`[[${src}]]`} from={rec.path}>{back.title}</Link>, {back.ref}</p>
+      {back.translit && back.text && <p className="lang-line-text" lang={langKey(w.language) === "sanskrit" ? "sa-Deva" : undefined}>{back.text}</p>}
+      <p className="lang-line-translit" aria-label="The line, the word marked">
+        {back.tokens.map((t, i) => <span key={i}>{i > 0 && " "}{t.mark ? <mark className="lang-line-word">{t.t}</mark> : t.t}</span>)}
+      </p>
+      <p className="lang-muted">{back.word}{back.gloss ? `: ${back.gloss}` : ""}</p>
+      {back.slice && sound.url && (
+        <>
+          <audio ref={audio} className="lang-line-audio" src={sound.url} preload="auto" onTimeUpdate={(e) => {
+            const a = e.currentTarget;
+            if (stopAt.current !== null && a.currentTime >= stopAt.current) { a.pause(); stopAt.current = null; }
+          }} />
+          <div className="pa-actions"><Button small aria-label="Play the line" onClick={playLine}>▶ The line</Button></div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Play an audio element from its start, at `rate` (slow keeps the pitch). */
@@ -1036,6 +1095,8 @@ export default function Languages() {
   const [words, setWords] = useState<WordRec[] | null>(null);
   const [cards, setCards] = useState<CardRec[] | null>(null);
   const [lists, setLists] = useState<AppletRecord[]>([]);
+  // the texts he practises (Texts/, read only): how many hold a word orders new words where no list does
+  const [texts, setTexts] = useState<AppletRecord[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [tab, setTab] = useSaved<"today" | "words">("tab", "today");
   const [langFilter, setLangFilter] = useSaved<string>("lang", "all");
@@ -1094,7 +1155,8 @@ export default function Languages() {
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      const [wr, cr, lr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true), readAll(LISTS, true).catch(() => ({ rows: [] as AppletRecord[], whole: true }))]);
+      const none = () => ({ rows: [] as AppletRecord[], whole: true });
+      const [wr, cr, lr, tr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true), readAll(LISTS, true).catch(none), readAll(TEXTS, false).catch(none)]);
       const ws = wr.rows.map((rec) => ({ rec, data: wordFromRecord(rec) }));
       const t = today();
       const cs = cr.rows.map((rec): CardRec => {
@@ -1106,6 +1168,7 @@ export default function Languages() {
       setWords(ws);
       setCards(cs);
       setLists(lr.rows);
+      setTexts(tr.rows.filter((r) => Array.isArray(r.fields?.verses)));
       setLoadError(null);
       // with more than the kit reads, a word's cards may be there unread: none are made then
       if (wr.whole && cr.whole && await makeCards(ws, cs)) return load();
@@ -1144,7 +1207,14 @@ export default function Languages() {
   const listRec = lists.find((r) => r.path.normalize("NFC") === `${LISTS}${langName(todayLang)}`) ?? null;
   const list = useMemo(() => (listRec ? parseWordList(listRec.body ?? "") : todayLang === "spanish" ? [...SPANISH_TOP] : []), [listRec, todayLang]);
   const todayEdits: PlanEdits = useMemo(() => (edits && edits.day === day ? edits : { day, skip: [], dropped: [] }), [edits, day]);
-  const plan = useMemo(() => planToday(planCards, planWords, { language: todayLang, today: day, newWords, list, skip: todayEdits.skip }), [planCards, planWords, todayLang, day, newWords, list, todayEdits.skip]);
+  /** Where no list orders new words (Sanskrit), how many of his texts in that language hold each word. */
+  const inTexts = useMemo(() => {
+    const mine = texts.filter((t) => textLanguage(typeof t.fields?.language === "string" ? t.fields.language : "sa") === todayLang);
+    if (list.length || !mine.length) return undefined;
+    const n = textCounts(mine);
+    return Object.fromEntries((words ?? []).filter((w) => w.data.language === todayLang).map((w) => [w.rec.path.normalize("NFC"), n[wordKey(w.data)] ?? 0]));
+  }, [texts, list, todayLang, words]);
+  const plan = useMemo(() => planToday(planCards, planWords, { language: todayLang, today: day, newWords, list, skip: todayEdits.skip, texts: inTexts }), [planCards, planWords, todayLang, day, newWords, list, todayEdits.skip, inTexts]);
   const lines = useMemo(() => planLines(plan), [plan]);
   const dropped = new Set(todayEdits.dropped.filter((k) => k.startsWith(`${todayLang}:`)).map((k) => k.slice(todayLang.length + 1)));
   const shownLines = lines.filter((l) => !dropped.has(l.key));
@@ -1381,7 +1451,7 @@ export default function Languages() {
               {w.gloss && !face.meaning && <div className="lang-block"><p className="lang-kicker">Meaning</p><p className="lang-text">{w.gloss}</p></div>}
               {w.grammar && <div className="lang-block"><p className="lang-kicker">Grammar</p><p className="lang-text">{w.grammar}</p></div>}
               {w.memory && <div className="lang-block"><p className="lang-kicker">My memory</p><p className="lang-memory">{w.memory}</p></div>}
-              {w.from && <div className="lang-block"><p className="lang-kicker">Where I met it</p><From w={w} path={currentWord.rec.path} /></div>}
+              {w.from && <WhereMet w={w} rec={currentWord.rec} />}
               <div className={peeked ? "lang-rate lang-one" : "lang-rate"} role="group" aria-label="How well did you know it?">
                 {(peeked ? (["again"] as const) : (["again", "hard", "good", "easy"] as const)).map((r) => (
                   <Button key={r} kind={r === "good" || peeked ? "primary" : "plain"} disabled={busy} onClick={() => void rate(r)} aria-label={`${RATING_LABEL[r]}, next in ${formatInterval(ivl[r])}`}>
@@ -1435,7 +1505,7 @@ export default function Languages() {
             catch (e) { toast(`The sound wasn't saved: ${errText(e)}`, { error: true }); }
           }}>{w.sound ? "Replace its sound" : "Record its sound"}</VoiceRecord>
         </div>
-        {w.from && <div className="lang-block lang-gap"><p className="lang-kicker">Where I met it</p><From w={w} path={openWord.rec.path} /></div>}
+        {w.from && <div className="lang-gap"><WhereMet w={w} rec={openWord.rec} /></div>}
         <Fields
           label="The word"
           fields={[
