@@ -29,13 +29,16 @@ export function titleOf(n: Titled): string {
  *  whose card says "the titles of the newest notes"). A record named by its id is "A note from Nov 21, 2026". */
 export const titleOnly = (n: Titled): string => titleOf({ id: n.id, path: n.path, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null });
 
+/** A link's target as a person reads it: its note's name, not its folders; a heading's words stay ("Notes/X#A/B" → "X#A/B"). */
+export const linkName = (target: string) => { const h = target.indexOf("#"), file = h < 0 ? target : target.slice(0, h); return `${file.split("/").filter(Boolean).pop() ?? ""}${h < 0 ? "" : target.slice(h)}` || target; };
+
 /** The first line of a record's words that says something, without its markdown, cut on a word: "" when none does
  *  (an empty record, or data such as JSON). */
 export function firstWords(text: string | null | undefined, max = 60): string {
   const body = (text ?? "").replace(/^---\n[\s\S]*?\n---\n/, "");
   for (const raw of body.split("\n")) {
     // (a link by its note's name, not its folders: T-476)
-    const line = raw.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    const line = raw.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? linkName(a)).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "").replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim();
     if (!/\p{L}/u.test(line) || /^[\[{]/.test(line)) continue;
     if (line.length <= max) return line.replace(/(?<!\.)\.$/, "");
