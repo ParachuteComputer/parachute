@@ -64,7 +64,8 @@ One recorder for the whole app, one recording at a time, behind one interface (`
   reads a part's bytes from disk. Both processes write `meta.json` files, one at a time: `FolderLock.kt` holds a lock on
   a file in the recordings folder across both (mid-recording the recorder writes only when it is free, so it never
   waits on the app's process), and a recording once kept as done stays done. A list leaves alone a recording whose
-  part was written in the last 15 seconds, whatever the recorder's process answered.
+  part was written in the last 15 seconds while the recorder's process is running (it may only have been slow to
+  answer); with that process gone, it is recovered at once.
 - **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
   minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
@@ -132,8 +133,9 @@ others; the folder, the note's shape and what Stop does are all in that one file
 ## Tests
 
 - `OggOpusTest.kt` (JVM): a file cut mid-page reads whole to its last page; a damaged page ends the read; the checksum.
-- `FolderLockTest.kt` (JVM): a meta.json write in one process waits for the other (a second JVM holds the lock); a
-  kept recording stays done; a call whose arguments can't be read is nobody's.
+- `FolderLockTest.kt` (JVM): a meta.json write in one process waits for the other (a second JVM holds the lock), and
+  the capture thread's `tryLocked` doesn't wait; a kept recording stays done; a call whose arguments can't be read is
+  nobody's. (These test the helpers; `note()` and `list()` themselves run on the phone walk.)
 - `src/shell/recorder/index.test.ts`: one status ask at a time, five failures and it is gone, the clock asked through a
   failed ask. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
 - `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be

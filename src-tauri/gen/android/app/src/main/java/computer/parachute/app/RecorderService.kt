@@ -72,8 +72,13 @@ object Recordings {
    *  crossed its Stop, mustn't turn it back into one the next list takes as cut off), unless done was only a list's
    *  guess (`recovered`) about one that is in fact still going. */
   fun stateAfter(stored: String?, storedStopped: String?, asked: String): String = if (stored == "done" && storedStopped != "recovered") "done" else asked
-  /** A part written to within this long is taken as still being recorded, whatever the recorder's process said. */
+  /** A part written to within this long, while the recorder's process is there, is taken as still being recorded
+   *  (that process didn't answer the app's ask in time). */
   const val FRESH_MS = 15_000L
+  /** Whether the recorder's own process is running now (it shares the app's user, so the app sees it). */
+  fun recorderAlive(ctx: Context): Boolean = try {
+    ctx.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses?.any { it.processName == "${ctx.packageName}:recorder" } == true
+  } catch (e: Exception) { true }
   /** Whose a call is, as `read` says it: null (none said) is the shell's own line, for whichever recording is going.
    *  Arguments that can't be read are nobody's: a subject no recording can be of (never null, which would be all). */
   fun whose(read: () -> String?): String? = try { read() } catch (e: Exception) { NOBODY }
@@ -146,6 +151,7 @@ object Recordings {
    *  process only. */
   fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?): List<JSONObject> = locked(root(ctx)) {
     val out = ArrayList<JSONObject>()
+    val alive = recorderAlive(ctx)
     for (d in root(ctx).listFiles { f -> f.isDirectory } ?: emptyArray()) {
       var meta = read(d)
       if (meta == null) {
@@ -154,7 +160,7 @@ object Recordings {
       }
       if (live != null && d.name == live.first) meta.put("state", live.second).put("seconds", live.third)
       // being written now (the recorder's process didn't answer in time, or is just opening again): left as it is
-      else if (meta.optString("state") != "done" && parts(d).any { System.currentTimeMillis() - it.lastModified() < FRESH_MS }) Unit
+      else if (meta.optString("state") != "done" && alive && parts(d).any { Math.abs(System.currentTimeMillis() - it.lastModified()) < FRESH_MS }) Unit
       else if (meta.optString("state") != "done") {
         meta = recover(d, meta) ?: continue
         // (left as it was because it couldn't be read just now: listed as kept all the same)
@@ -248,6 +254,8 @@ class RecorderService : Service() {
   @Volatile private var why = ""
   @Volatile private var thread: Thread? = null
   private val lock = Object()
+  /** Renames, one at a time and in order, off the main thread (each waits for the folder lock). */
+  private val renames = java.util.concurrent.Executors.newSingleThreadExecutor()
   private val main = Handler(Looper.getMainLooper())
   private var recordingCallback: AudioManager.AudioRecordingCallback? = null
   // the microphone as open now, and when it last gave sound: the watch below opens it again when it goes quiet
@@ -325,10 +333,11 @@ class RecorderService : Service() {
       ACTION_RENAME -> {
         val name = (intent.getStringExtra(EXTRA_NAME) ?: "").trim().take(100)
         val l = mine(intent)?.takeIf { it.id == intent.getStringExtra(EXTRA_ID) }
-        if (l != null) { l.name = name; note(l, l.state); notifyOngoing(l) }
+        // (the note waits for the folder lock, off this thread: a rename isn't left out as a mid-recording note may be)
+        if (l != null) { l.name = name; notifyOngoing(l); renames.execute { note(l, l.state, wait = true) } }
         // it ended between the app's look and this (its meta.json is done and no longer this service's): kept there
         else intent.getStringExtra(EXTRA_ID)?.let { Recordings.dir(this, it) }?.takeIf { Recordings.read(it)?.optString("subject") == intent.getStringExtra(EXTRA_SUBJECT) }
-          ?.let { d -> Thread { try { Recordings.update(d) { m -> m.put("name", name) } } catch (e: Exception) { Log.w(TAG, "a rename wasn't kept: ${e.javaClass.simpleName}") } }.start() }
+          ?.let { d -> renames.execute { try { Recordings.update(d) { m -> m.put("name", name) } } catch (e: Exception) { Log.w(TAG, "a rename wasn't kept: ${e.javaClass.simpleName}") } } }
       }
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
@@ -397,6 +406,7 @@ class RecorderService : Service() {
     thread?.let { try { it.join(3000) } catch (e: InterruptedException) { /* going anyway */ } }
     recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
     wake?.let { if (it.isHeld) it.release() }
+    renames.shutdown()
     super.onDestroy()
   }
 
@@ -426,7 +436,7 @@ class RecorderService : Service() {
 
   /** What meta.json says of `l` now. Mid-recording a write that fails is logged and the recording goes on: the
    *  files say what was heard, whatever meta.json says (Recordings.recover). */
-  private fun note(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null, must: Boolean = false) {
+  private fun note(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null, must: Boolean = false, wait: Boolean = false) {
     try {
       // mid-recording the capture thread never waits on the app's process (a list recovering another recording holds
       // the lock while it reads every part): busy, this note is left out, and the next one says it all
@@ -435,7 +445,8 @@ class RecorderService : Service() {
         // (while it goes, a rename comes through this service: the name it holds is the name. One that crossed the
         // end can't make it a recording going again)
         val now = Recordings.stateAfter(m.optString("state"), m.optString("stopped"), state)
-        if (now != "done" && m.optString("stopped") == "recovered") m.remove("stopped")
+        // (any note from this service means it wasn't cut off: a list's guess of "recovered" goes)
+        if (m.optString("stopped") == "recovered") m.remove("stopped")
         m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", now)
           .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
         if (!m.has("started")) m.put("started", System.currentTimeMillis())
@@ -444,7 +455,7 @@ class RecorderService : Service() {
         Recordings.write(l.dir, m)
       }
       val root = l.dir.parentFile!!
-      if (state == "done" || must) Recordings.locked(root, write)
+      if (state == "done" || must || wait) Recordings.locked(root, write)
       else if (Recordings.tryLocked(root, write) == null) Log.w(TAG, "meta.json busy: this note is left to the next")
     } catch (e: Exception) {
       if (must) throw e
