@@ -58,7 +58,7 @@ export const reachOf = (pick: readonly VaultRef[] | null, home: VaultRef | null,
  *  a vault reads nothing; a tap opens one on this device for reading, and the first change asks for write. */
 export const LISTS_ALL = "vault" as const;
 
-/** Parachute's own that keep their notes in one vault (`here`), and come from no vault: they ask which, as a pick of one. */
+/** Parachute's own that work in one vault (`here`), and come from no vault: they ask which, as a pick of one. */
 export const KEEPS_NOTES = ["journal", "capture"] as const;
 
 /** Of the vaults this device holds, the ones a reach names (by hub and name). */

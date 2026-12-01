@@ -293,6 +293,8 @@ const SHARING_TOOLS: &[(&str, &[&str])] = &[
     ("invite-to-vault", &["vault", "name", "from"]),
     ("take-back-invite", &["vault", "id"]),
     ("revoke-access", &["vault", "pubkey"]),
+    // New vault (T-476): the hub's own create-vault, for the hub's admin; `name` is the new vault's name
+    ("create-vault", &["name"]),
 ];
 pub const ACCEPT_PATH: &str = "/account/invites/accept";
 
@@ -321,6 +323,7 @@ pub fn sharing_tool_body(tool: &str, args: &serde_json::Map<String, Value>) -> R
         let ok = match k.as_str() {
             "vault" => vault_name_ok(v),
             // as the hub takes a name (core share-invites.ts parseName): 1 to 40 characters, no control, not "You"
+            "name" if tool == "create-vault" => vault_name_ok(v),
             "name" | "from" => !v.trim().is_empty() && v.trim().chars().count() <= 40 && !v.chars().any(unseen) && !v.trim().eq_ignore_ascii_case("you"),
             "id" | "pubkey" => hex64(v),
             _ => false,
@@ -330,7 +333,7 @@ pub fn sharing_tool_body(tool: &str, args: &serde_json::Map<String, Value>) -> R
         }
         out.insert(k.clone(), Value::String(v.to_string()));
     }
-    if !out.contains_key("vault") {
+    if !out.contains_key(if tool == "create-vault" { "name" } else { "vault" }) {
         return Err(bad("Parachute doesn't sign that request."));
     }
     Ok(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": out } }).to_string())
@@ -805,6 +808,11 @@ mod tests {
         // another tool, a field the tool doesn't take, a bad value, or no vault: refused
         assert!(sharing_tool_body("grant-access", &args(&[("vault", "recipes"), ("pubkey", &key), ("role", "write")])).is_err());
         assert!(sharing_tool_body("create-vault", &args(&[("vault", "x")])).is_err());
+        // New vault: create-vault takes a vault's name only, as a vault name (never a person's name's shape)
+        assert!(sharing_tool_body("create-vault", &args(&[("name", "podcast")])).is_ok());
+        assert!(sharing_tool_body("create-vault", &args(&[("name", "Pod cast")])).is_err());
+        assert!(sharing_tool_body("create-vault", &args(&[])).is_err());
+        assert!(sharing_tool_body("create-vault", &args(&[("name", "podcast"), ("vault", "x")])).is_err());
         assert!(sharing_tool_body("invite-to-vault", &args(&[("vault", "recipes"), ("name", "Bo"), ("role", "write")])).is_err());
         assert!(sharing_tool_body("revoke-access", &args(&[("vault", "recipes"), ("pubkey", "npub1zzz")])).is_err());
         assert!(sharing_tool_body("invite-to-vault", &args(&[("vault", "Recipes!"), ("name", "Bo")])).is_err());
