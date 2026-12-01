@@ -473,6 +473,20 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
 .swatch { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--text); }
 .choice { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 12px; }
 .choice legend { width: 100%; }
+/* what the choice in force does, one line under its group (views/ThemeSettings.tsx) */
+.choice-says { flex-basis: 100%; margin: 0; }
+/* what the last tap changed: the one line that answers a tap, so it is in ink, not muted */
+.look-said { min-height: 1.4em; margin: 6px 0 0; font-weight: 600; }
+/* Look's preview: a small screen in the theme's own variables, so every choice shows in it; its sheet arrives on the
+   theme's own times, so it rises when things flow and is simply there when they are still */
+.look-preview { display: flex; align-items: flex-end; gap: 10px; margin: 8px 0 0; }
+.look-preview-screen { position: relative; flex: 0 1 240px; min-width: 0; height: 200px; overflow: hidden; padding: var(--pad) var(--pad) 0; background: var(--bg); color: var(--text); border: var(--line-card, 1px solid var(--line)); border-radius: var(--radius); font-size: var(--fs-small); line-height: var(--leading); }
+.look-preview-title { margin: 0 0 calc(var(--gap) / 2); font: 600 var(--fs-lead)/1.2 var(--display, var(--serif)); }
+.look-preview-screen li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: calc(var(--gap) / 3) 0; border-top: 1px solid var(--line); }
+.look-preview-screen .row-title { font-size: var(--fs-body); }
+.look-preview-button { display: inline-block; margin-top: calc(var(--gap) / 2); padding: 3px 12px; border-radius: var(--radius-button); background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.look-preview-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; align-items: baseline; padding: 8px var(--pad); background: var(--surface); border-top: var(--line-card, 1px solid var(--line)); border-radius: var(--radius) var(--radius) 0 0; animation: look-preview-rise var(--t-sheet, 0ms) var(--ease-drawer, ease) backwards; }
+@keyframes look-preview-rise { from { transform: translateY(100%); } }
 
 /* the bar in Settings (views/BarSettings.tsx): a pin a line, its moves at the end */
 .bar-pins .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

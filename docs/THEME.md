@@ -50,7 +50,7 @@ Nothing else is read, so a theme can't load anything from the network.
 
 ## Changing it
 
-- **In the app:** Settings → Look. Choosing a style (paper, almanac or book), a density, light or dark, or motion writes the note; a new style keeps any colour you set yourself. This screen (as the theme, or Daylight) is kept on the device and writes nothing. The first change copies the
+- **In the app:** Settings → Look. Every choice says what it does in one line, a small preview is drawn in the look as it is (its sheet comes up again at each change: it rises when Flowing, and is simply there when Still), and one line says what the last tap changed, or why this device stays still (`e2e/theme.spec.ts`). Choosing a style (paper, almanac or book), a density, light or dark, or motion writes the note; a new style keeps any colour you set yourself. This screen (as the theme, or Daylight) is kept on the device and writes nothing. The first change copies the
   built-in theme into your vault in full, and from then on that note is your theme. "Make this look mine" copies it without
   changing anything.
 - **By your agent:** with the Parachute MCP, `create-record` or `update-record` on that record (`create-note`, `update-note` on older hubs). For example, "make the
