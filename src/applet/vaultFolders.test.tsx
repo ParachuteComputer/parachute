@@ -210,6 +210,8 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(later.every(([, q]) => (q.outside ?? []).includes("Garden/Beds/"))).toBe(true);
     // the folder's own notes never hold the inner folder's
     expect(names(folder(region, "Garden")).filter((n) => n.includes("North bed"))).toHaveLength(0);
+  });
+
   it("a new start opens on the vault's notes, not the sub-screen it was left on (T-476 demo snag 10)", async () => {
     for (const left of [{ changes: true }, { tables: true }, { sharing: true }, { type: "book", tables: true }]) {
       savedStore.set("at", { vault: "home", type: null, record: null, ...left });
