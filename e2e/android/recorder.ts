@@ -307,5 +307,20 @@ if (sentNote) {
   }
   say(`the note now: ${body.split(/\s+/).length} words; parts still waiting ${(body.match(/_Transcript pending/g) ?? []).length}, unavailable ${(body.match(/_Transcription unavailable/g) ?? []).length}; ${JSON.stringify(body.slice(0, 240))}`);
 }
+// two more screens for the walkthrough, never a reason to fail: the note with its words, and Recorder among the applets
+try {
+  if (sentNote) {
+    await applet().getByRole("button", { name: /Bee course/ }).first().click();
+    await applet().getByRole("dialog").getByRole("button", { name: "Open its note" }).click();
+    await wait(6000);
+    await ph.shot("note-with-words");
+    await p().goBack().catch(() => {});
+    await wait(1500);
+  }
+  await toApplets();
+  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().scrollIntoViewIfNeeded();
+  await wait(800);
+  await ph.shot("among-the-applets");
+} catch (e) { say(`(no extra screens: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)})`); }
 say("WALK OK");
 process.exit(0);
