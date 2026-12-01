@@ -122,7 +122,8 @@ const clean = await services.cleanImage(bytes);         // the picture without i
 const d = await services.upload("rooms", clean, type);  // { url, sha256, size, type, … } of the cleaned bytes
 ```
 
-Rooms does this for every file it sends (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
+Rooms does this for every file it sends, with `fitToServer` so a picture the server says is too large goes smaller
+rather than not at all (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
 vault (`vault.attach`, `vault.upload`) keeps every byte.
 
 `approvals` counts only for keys the person trusts on this device (Settings → Approvals). The applet hands a card's

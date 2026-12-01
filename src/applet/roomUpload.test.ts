@@ -10,7 +10,7 @@ import { transform } from "sucrase";
 const src = readFileSync(join(__dirname, "../../applets/room.tsx"), "utf8");
 const from = src.indexOf("export async function forTheRoom"), to = src.indexOf("\n}\n", from) + 2;
 const js = transform(src.slice(from, to).replace("export async function", "async function"), { transforms: ["typescript"] }).code;
-type Svcs = { upload(id: string, bytes: ArrayBuffer, type: string): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> };
+type Svcs = { upload(id: string, bytes: ArrayBuffer, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> };
 const forTheRoom = new Function(`${js}; return forTheRoom;`)() as (s: Svcs, svc: string, bytes: ArrayBuffer, type: string) => Promise<unknown>;
 
 const photo = readFileSync(join(__dirname, "../../e2e/fixtures/exif-photo.jpg"));
@@ -32,15 +32,17 @@ function noExif(b: ArrayBuffer): ArrayBuffer {
 }
 const hasExif = (b: ArrayBuffer) => Buffer.from(b).includes("Exif\0\0") || Buffer.from(b).includes("Made-up Phone");
 
-test("Rooms sends a photo without its EXIF, and a voice note as it is", async () => {
+test("Rooms sends a photo without its EXIF, and a voice note as it is, each fitted to the server", async () => {
   expect(hasExif(buf(photo))).toBe(true);
-  const sent: { bytes: ArrayBuffer; type: string }[] = [];
-  const svcs: Svcs = { upload: async (_id, bytes, type) => { sent.push({ bytes, type }); return { url: "x" }; }, cleanImage: async (b) => noExif(b) };
+  const sent: { bytes: ArrayBuffer; type: string; fit?: boolean }[] = [];
+  const svcs: Svcs = { upload: async (_id, bytes, type, o) => { sent.push({ bytes, type, fit: o?.fitToServer }); return { url: "x" }; }, cleanImage: async (b) => noExif(b) };
   await forTheRoom(svcs, "rooms", buf(photo), "image/jpeg");
   await forTheRoom(svcs, "rooms", buf(voice), "audio/webm");
   // a picture under another type is cleaned too: the shell's cleaning knows a picture by its bytes
   await forTheRoom(svcs, "rooms", buf(photo), "application/octet-stream");
   expect(sent.map((s) => s.type)).toEqual(["image/jpeg", "audio/webm", "application/octet-stream"]);
+  // a picture the server says is too large goes smaller rather than staying unsent (as before 12-01's split)
+  expect(sent.every((s) => s.fit === true)).toBe(true);
   expect(hasExif(sent[0].bytes)).toBe(false);
   expect(Buffer.from(sent[0].bytes).equals(Buffer.from(noExif(buf(photo))))).toBe(true);
   expect(Buffer.from(sent[1].bytes).equals(voice)).toBe(true);

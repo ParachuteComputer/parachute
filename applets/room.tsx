@@ -1271,13 +1271,13 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-
 /** A file going up for a message. A room is other people, so a picture loses its hidden metadata first (where and when
  *  it was taken, the phone, its colour profile): Rooms' choice, since the shell sends the bytes it is given. Every file
  *  is handed over (one that isn't a picture comes back as it is), so a picture under another type is cleaned too. An
- *  app without cleanImage sends what it is given (12-01's own builds cleaned every upload in the shell). */
-export async function forTheRoom(svcs: { upload(id: string, bytes: ArrayBuffer, type: string): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> }, svc: string, bytes: ArrayBuffer, type: string): Promise<unknown> {
-  return svcs.upload(svc, svcs.cleanImage ? await svcs.cleanImage(bytes) : bytes, type);
+ *  app without cleanImage sends what it is given (12-01's own builds cleaned every upload in the shell). A picture the
+ *  server says is too large is sent smaller, only as far as it needs (fitToServer), so it isn't left unsent. */
+export async function forTheRoom(svcs: { upload(id: string, bytes: ArrayBuffer, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> }, svc: string, bytes: ArrayBuffer, type: string): Promise<unknown> {
+  return svcs.upload(svc, svcs.cleanImage ? await svcs.cleanImage(bytes) : bytes, type, { fitToServer: true });
 }
 
 /** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). Every picture has its

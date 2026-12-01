@@ -828,7 +828,11 @@ async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Se
 /// A picture (base64) without its hidden metadata, upright, at its own size (media.rs [`crate::media::clean`]); anything
 /// that isn't a PNG, JPEG, GIF or WebP comes back as it is. The applet's choice, before it shares a picture.
 pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
+    // one picture at a time: a JPEG of a few hundred KB can decode to hundreds of MB, so an applet that loops can't make
+    // many at once
+    static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let bytes = decode_body(body_b64)?;
+    let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this image on this device. Attach it again."))?;
     Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
 }
 
