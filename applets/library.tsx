@@ -862,6 +862,225 @@ async function readFolder(
   return { rows: [...byId.values()], capped };
 }
 
+// ── Practice texts (T-557, docs/design/SACRED-TEXTS.md) ──
+// A text he practises, `Texts/<title>` (type practice-text): verses → lines → words, each word with its gloss and
+// lemmas; line times in seconds into the verse's recording (or the text's). A place in it is `v.l.w`, 1-based.
+
+const TEXTS_FOLDER = "Texts/";
+const WORDS_FOLDER = "Words/";
+
+type TextWord = {
+  form: string; text: string; gloss: string; lemma: string; lemmas: string[]; lemmaTranslit: string; lemmaGloss: string;
+  root: string; grammar: string; parts: string[]; also: string[]; note: string;
+};
+type TextLine = { text: string; translit: string; start: number | null; end: number | null; words: TextWord[] };
+type TextRecording = { path: string; by: string };
+type TextVerse = { ref: string; plain: string; book: { path: string; verse: string } | null; recording: TextRecording | null; lines: TextLine[] };
+type PracticeText = {
+  id: string; path: string; title: string; language: string; script: string; dir: "ltr" | "rtl";
+  tradition: string; passages: string[]; links: { label: string; url: string }[]; recording: TextRecording | null;
+  verses: TextVerse[]; sit: { verse: string; since: string; days: number } | null; updatedAt: string | null;
+};
+type TextPlace = { text: PracticeText; v: number; l: number; w: number };
+
+const LANGUAGE_NAMES: Record<string, string> = { sa: "Sanskrit", hi: "Hindi", awa: "Awadhi", he: "Hebrew", en: "English" };
+const languageName = (code: string) => LANGUAGE_NAMES[code.toLowerCase()] ?? (code ? code.charAt(0).toUpperCase() + code.slice(1) : "Other");
+/** What the two ways of writing a line are called: its own script, and its transliteration. */
+function scriptNames(t: Pick<PracticeText, "script" | "language">): { native: string; translit: string } {
+  const native = t.script === "deva" ? "Devanagari" : t.script === "hebr" ? "Hebrew" : t.script === "arab" ? "Arabic" : "Script";
+  return { native, translit: t.language === "sa" ? "IAST" : "Transliteration" };
+}
+
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : []);
+const numOr = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const recordingOf = (v: unknown): TextRecording | null => {
+  const o = objOf(v), path = str(o.path);
+  return path ? { path, by: str(o.by) } : null;
+};
+
+function isPracticeText(r: LibraryRecord): boolean {
+  if (hasRecordKind(r, "practice-text")) return true;
+  const p = stripMd(r.path);
+  return p.startsWith(TEXTS_FOLDER) && p.slice(TEXTS_FOLDER.length).split("/").length === 1 && Array.isArray(r.fields?.verses);
+}
+
+/** A practice text from its record, as much of it as is well formed (a line with no words still reads). */
+function readPracticeText(r: LibraryRecord): PracticeText | null {
+  const f = r.fields ?? {};
+  if (!Array.isArray(f.verses)) return null;
+  const verses: TextVerse[] = [];
+  for (const [i, rv] of (f.verses as unknown[]).entries()) {
+    const v = objOf(rv);
+    const lines: TextLine[] = [];
+    for (const rl of Array.isArray(v.lines) ? v.lines : []) {
+      const l = objOf(rl);
+      const words: TextWord[] = [];
+      for (const rw of Array.isArray(l.words) ? l.words : []) {
+        const w = objOf(rw);
+        const form = str(w.form), lemma = str(w.lemma);
+        if (!form && !str(w.text)) continue;
+        const lemmas = strList(w.lemmas);
+        words.push({
+          form: form || str(w.text), text: str(w.text) || str(w.deva), gloss: str(w.gloss), lemma: lemma || form,
+          lemmas: lemmas.length ? lemmas : [lemma || form], lemmaTranslit: str(w.lemma_translit), lemmaGloss: str(w.lemma_gloss),
+          root: str(w.root), grammar: str(w.case), parts: strList(w.parts), also: strList(w.also), note: str(w.note),
+        });
+      }
+      const text = str(l.text) || str(l.deva), translit = str(l.translit) || str(l.iast);
+      if (!text && !translit) continue;
+      const start = numOr(l.start), end = numOr(l.end);
+      const timed = start !== null && end !== null && end > start;
+      lines.push({ text, translit, start: timed ? start : null, end: timed ? end : null, words });
+    }
+    const b = objOf(v.book);
+    verses.push({
+      ref: str(v.ref) || String(i + 1), plain: str(v.plain), recording: recordingOf(v.recording), lines,
+      book: str(b.path) ? { path: stripMd(str(b.path)), verse: b.verse === undefined || b.verse === null ? "" : String(b.verse) } : null,
+    });
+  }
+  if (!verses.some((v) => v.lines.length)) return null;
+  const language = str(f.language).toLowerCase() || "sa";
+  const script = str(f.script).toLowerCase() || (language === "he" ? "hebr" : "deva");
+  const sitVerse = str(f.sit_verse), since = str(f.sit_since).slice(0, 10);
+  const days = typeof f.sit_days === "number" && f.sit_days > 0 ? Math.round(f.sit_days) : 1;
+  const textRec = str(f.recording);
+  return {
+    id: r.id, path: stripMd(r.path), title: basenameOf(stripMd(r.path)), language, script,
+    dir: str(f.dir) === "rtl" || script === "hebr" || script === "arab" ? "rtl" : "ltr",
+    tradition: str(f.tradition), passages: strList(f.passages),
+    links: (Array.isArray(f.links) ? f.links : []).map(objOf).filter((x) => /^https:\/\//.test(str(x.url))).map((x) => ({ label: str(x.label) || str(x.url), url: str(x.url) })),
+    recording: textRec ? { path: textRec, by: str(f.recording_by) } : null,
+    verses, sit: sitVerse ? { verse: sitVerse, since: /^\d{4}-\d{2}-\d{2}$/.test(since) ? since : "", days } : null,
+    updatedAt: r.updatedAt ?? null,
+  };
+}
+
+const lemmaKey = (s: string) => s.normalize("NFC").trim().toLowerCase();
+const atOf = (v: number, l: number, w?: number) => `${v + 1}.${l + 1}${w === undefined ? "" : `.${w + 1}`}`;
+/** A place written `v.l.w` (or `v.l`), 1-based: in this text, or null. */
+function placeAt(text: PracticeText, at: string): TextPlace | null {
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(at.trim());
+  if (!m) return null;
+  const v = +m[1] - 1, l = +m[2] - 1, w = m[3] ? +m[3] - 1 : 0;
+  const line = text.verses[v]?.lines[l];
+  if (!line || (m[3] && !line.words[w])) return null;
+  return { text, v, l, w };
+}
+
+/** Every line, in all his texts, holding a word with this lemma: one entry a line, in text order. */
+function occurrences(texts: readonly PracticeText[], lemma: string): TextPlace[] {
+  const k = lemmaKey(lemma), out: TextPlace[] = [];
+  for (const text of texts) text.verses.forEach((verse, v) => verse.lines.forEach((line, l) => {
+    const w = line.words.findIndex((x) => x.lemmas.some((y) => lemmaKey(y) === k));
+    if (w >= 0) out.push({ text, v, l, w });
+  }));
+  return out;
+}
+
+/** A line's tokens as written (punctuation such as । ॥ ׃ left out). */
+const lineTokens = (s: string) => s.split(/\s+/).filter((t) => /[\p{L}\p{N}]/u.test(t));
+/** A word as sandhi leaves it, made comparable: no hyphens, its last sound loosened (haviḥ / havir, devaḥ / devo). */
+function looseKey(s: string): string {
+  const k = s.normalize("NFC").toLowerCase().replace(/[-'’‘ʼ.,;:!?।॥]/g, "");
+  return k.replace(/y$/, "i").replace(/o$/, "a").replace(/[ḥṁṃmr]$/, "");
+}
+/** Which word each token of the line is (null: none). A line whose tokens are its words one for one maps straight; one
+ *  where sandhi or repeats differ (gurur brahmā gurur viṣṇuḥ: one guru, said three times) matches by sound, in order,
+ *  and a repeat takes the word it repeats. */
+function alignTokens(tokens: readonly string[], words: readonly string[]): (number | null)[] {
+  if (tokens.length === words.length) return tokens.map((_, i) => i);
+  const tk = tokens.map(looseKey), wk = words.map(looseKey);
+  const out: (number | null)[] = tokens.map(() => null);
+  let t = 0;
+  for (let w = 0; w < wk.length; w++) {
+    for (let j = t; j < tk.length; j++) if (tk[j] && tk[j] === wk[w]) { out[j] = w; t = j + 1; break; }
+  }
+  tk.forEach((k, j) => { if (out[j] === null) { const w = wk.indexOf(k); if (w >= 0 && k) out[j] = w; } });
+  return out;
+}
+
+const DEVA_CONS = "[\\u0915-\\u0939\\u0958-\\u095F\\u0978-\\u097F]";
+const FIRST_LETTER = new RegExp(`^(?:${DEVA_CONS}\\u093C?\\u094D(?=${DEVA_CONS}))*\\P{M}\\p{M}*`, "u");
+/** A word's first letter as it is read: a whole Devanagari syllable's consonants (ब्र), a Hebrew letter with its points. */
+const firstLetter = (word: string) => FIRST_LETTER.exec(word.normalize("NFC"))?.[0] ?? word.slice(0, 1);
+/** A line faded for chanting from memory: 0 as written, 1 each word's first letter, 2 nothing. */
+function fadeLine(line: string, level: number): string {
+  if (level <= 0) return line;
+  if (level >= 2) return "";
+  return lineTokens(line).map((t) => `${firstLetter(t)}…`).join(" ");
+}
+
+/** The recording a verse's line times count in: the verse's own, else the whole text's. */
+const recordingFor = (text: PracticeText, v: number): TextRecording | null => text.verses[v]?.recording ?? text.recording;
+/** Where a line sounds in its recording, or null when it has no times. */
+function lineSlice(text: PracticeText, v: number, l: number): { recording: TextRecording; start: number; end: number } | null {
+  const line = text.verses[v]?.lines[l], rec = recordingFor(text, v);
+  return line && rec && line.start !== null && line.end !== null ? { recording: rec, start: line.start, end: line.end } : null;
+}
+/** The line sounding at `t` seconds into one recording (whose lines are `lines`): its index, or null between lines. */
+function lineAt(lines: readonly { start: number | null; end: number | null }[], t: number): number | null {
+  const i = lines.findIndex((x) => x.start !== null && x.end !== null && t >= x.start && t < x.end);
+  return i < 0 ? null : i;
+}
+/** The recordings to play in order, each with the lines whose times count in it (`v.l`). */
+function chantPlan(text: PracticeText): { recording: TextRecording; lines: { at: string; start: number | null; end: number | null }[] }[] {
+  const out: { recording: TextRecording; lines: { at: string; start: number | null; end: number | null }[] }[] = [];
+  text.verses.forEach((verse, v) => {
+    const rec = recordingFor(text, v);
+    if (!rec) return;
+    const last = out[out.length - 1];
+    const lines = verse.lines.map((x, l) => ({ at: atOf(v, l), start: x.start, end: x.end }));
+    if (last && last.recording.path === rec.path) last.lines.push(...lines);
+    else out.push({ recording: rec, lines });
+  });
+  return out;
+}
+
+/** Days into sitting with a verse (1 on the first day), or null once its span is over. */
+function sitDay(sit: PracticeText["sit"], today: string): number | null {
+  if (!sit || !sit.since) return null;
+  const d = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${sit.since}T00:00:00Z`)) / 86400000) + 1;
+  return d >= 1 && d <= sit.days ? d : null;
+}
+const reflectionPath = (text: PracticeText, verseRef: string) => `${text.path}/Reflections/${cleanPathSegment(verseRef) || "verse"}`;
+
+/** The Languages word a text word makes ("Learn this word"): its lemma, glossed, with where he met it. Sanskrit is
+ *  written in IAST, as the text gives it; Languages shows it in Devanagari. */
+function textWordRecord(place: TextPlace): { path: string; fields: Record<string, string>; body: string; key: string } {
+  const { text, v, l, w } = place;
+  const word = text.verses[v].lines[l].words[w];
+  const lang = languageName(text.language);
+  const name = (text.language === "sa" ? word.lemma : word.lemma || word.text).normalize("NFC").replace(/[/\\[\]#|%^]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  const grammar = [word.grammar, word.root ? `root ${word.root}` : "", word.form !== word.lemma ? `met as ${word.form}: ${word.gloss}` : ""].filter(Boolean).join("; ");
+  const fields: Record<string, string> = {
+    language: lang.toLowerCase(), gloss: word.lemmaGloss || word.gloss, from: text.path, at: atOf(v, l, w), form: word.form,
+  };
+  const translit = text.language === "sa" ? word.lemma : word.lemmaTranslit;
+  if (translit) fields.translit = translit;
+  if (grammar) fields.grammar = grammar;
+  return { path: `${WORDS_FOLDER}${lang}/${name}`, fields, body: "", key: knownWordKey(lang, name, translit) };
+}
+/** What makes a Languages word the same word for Library: its language, and its transliteration (else its name). */
+const knownWordKey = (language: string, name: string, translit: string | null | undefined) =>
+  `${language.toLowerCase()}\n${lemmaKey(translit || name)}`;
+function wordKeyOfRecord(r: LibraryRecord): string | null {
+  const p = stripMd(r.path);
+  if (!p.startsWith(WORDS_FOLDER)) return null;
+  const parts = p.slice(WORDS_FOLDER.length).split("/");
+  if (parts.length < 2) return null;
+  return knownWordKey(str(r.fields?.language) || parts[0], parts[parts.length - 1], str(r.fields?.translit));
+}
+/** Every word of a text, once a lemma, at its first place: what "Learn every word" adds. */
+function textLemmaPlaces(text: PracticeText): TextPlace[] {
+  const seen = new Set<string>(), out: TextPlace[] = [];
+  text.verses.forEach((verse, v) => verse.lines.forEach((line, l) => line.words.forEach((word, w) => {
+    const k = lemmaKey(word.lemma);
+    if (!seen.has(k)) { seen.add(k); out.push({ text, v, l, w }); }
+  })));
+  return out;
+}
+
 // ── end pure helpers ──
 
 // ── DOM block collection, selection capture, and mark rendering ──

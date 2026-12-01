@@ -584,7 +584,7 @@ export interface Plan {
   /** Due now: those being learned, then the lowest chance of recall first. */
   reviews: PlanCard[];
   /** New words today, commonest first: each with its first card. */
-  fresh: { path: string; word: string; rank: number | null; card: PlanCard }[];
+  fresh: { path: string; word: string; rank: number | null; card: PlanCard; texts?: number }[];
   /** The next new card of a word begun before, one a word, none of a word already in today's plan. */
   siblings: PlanCard[];
   /** The next words on his list that aren't among his words yet. */
@@ -595,10 +595,12 @@ export interface Plan {
   today: string;
   /** Whether there is a list to take new words from (none ships for Sanskrit). */
   listed: boolean;
+  /** New words come by how many of his texts hold them (Sanskrit, when he has texts), not from a list. */
+  byTexts: boolean;
 }
 
 /** Today's plan for one language. `list`: his frequency list, commonest first; `skip`: words he swapped out today. */
-export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[], o: { language: string; today: string; newWords?: number; list?: readonly string[]; skip?: readonly string[] }): Plan {
+export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[], o: { language: string; today: string; newWords?: number; list?: readonly string[]; skip?: readonly string[]; texts?: Readonly<Record<string, number>> }): Plan {
   const lang = langKey(o.language), today = o.today, newWords = o.newWords ?? NEW_WORDS_PER_DAY, list = o.list ?? [];
   const here = words.filter((w) => langKey(w.language) === lang);
   const names: Record<string, string> = Object.fromEntries(here.map((w) => [w.path, w.word]));
@@ -622,11 +624,13 @@ export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[]
   const first = (cs: PlanCard[]) => [...cs].filter((c) => c.sched.state === "new" && c.sched.due <= today).sort((a, b) => ASKS.indexOf(a.ask) - ASKS.indexOf(b.ask))[0];
   const rank = (w: string) => rankOf.get(lemmaOf(names[w], lang)) ?? null;
   const skip = new Set(o.skip ?? []);
-  const fresh = unstarted.map(([w, cs], i) => ({ w, cs, i, r: rank(w) }))
-    .sort((a, b) => (a.r ?? Infinity) - (b.r ?? Infinity) || a.i - b.i)
+  // with texts (T-557): the words most of his texts share first, in place of a list's rank
+  const texts = o.texts, inTexts = (w: string) => texts?.[w] ?? 0;
+  const fresh = unstarted.map(([w, cs], i) => ({ w, cs, i, r: texts ? null : rank(w) }))
+    .sort((a, b) => (texts ? inTexts(b.w) - inTexts(a.w) : 0) || (a.r ?? Infinity) - (b.r ?? Infinity) || a.i - b.i)
     .filter((x) => !skip.has(x.w) && first(x.cs))
     .slice(0, Math.max(0, newWords - startedToday))
-    .map((x) => ({ path: x.w, word: names[x.w], rank: x.r, card: first(x.cs)! }));
+    .map((x) => ({ path: x.w, word: names[x.w], rank: x.r, card: first(x.cs)!, ...(texts ? { texts: inTexts(x.w) } : {}) }));
   const siblings: PlanCard[] = [];
   for (const [w, cs] of byWord) {
     if (busy.has(w) || cs.every((c) => c.sched.state === "new")) continue;
@@ -635,7 +639,7 @@ export function planToday(cards: readonly PlanCard[], words: readonly PlanWord[]
   }
   const have = new Set(here.map((w) => lemmaOf(w.word, lang)));
   const next = list.map((l, i) => ({ lemma: l, rank: i + 1 })).filter((x) => !have.has(lemmaOf(x.lemma, lang))).slice(0, 3);
-  return { language: lang, newWords, reviews, fresh, siblings, next, unstarted: unstarted.length, startedToday, names, today, listed: list.length > 0 };
+  return { language: lang, newWords, reviews, fresh, siblings, next, unstarted: unstarted.length, startedToday, names, today, listed: list.length > 0, byTexts: !!texts };
 }
 
 export type PlanLine = { key: string; title: string; reason: string; ids: string[]; coming?: boolean; word?: string };
@@ -654,8 +658,8 @@ export function planLines(plan: Plan): PlanLine[] {
     : { key: "reviews", title: "No reviews due", ids: [], reason: "Each card comes back when its chance of recall nears 90%." });
   const room = plan.newWords - plan.startedToday;
   if (plan.fresh.length) {
-    out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: plan.listed ? "Commonest first, from your list" : "In the order you added them" });
-    for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: f.rank ? `${ordinalRank(f.rank)} on your list` : plan.listed ? "Not on your list: after the words that are" : "Next of your words" });
+    out.push({ key: "new", title: plural(plan.fresh.length, "new word"), ids: plan.fresh.map((f) => f.card.id), reason: plan.byTexts ? "The words most of your texts share first" : plan.listed ? "Commonest first, from your list" : "In the order you added them" });
+    for (const f of plan.fresh) out.push({ key: `new:${f.path}`, title: f.word, word: f.path, ids: [f.card.id], reason: plan.byTexts ? (f.texts ? `In ${f.texts} of your texts` : "Not in your texts yet") : f.rank ? `${ordinalRank(f.rank)} on your list` : plan.listed ? "Not on your list: after the words that are" : "Next of your words" });
   } else if (plan.newWords <= 0) {
     out.push({ key: "new", title: "New words paused", ids: [], reason: "Set to none a day: reviews only" });
   } else if (room <= 0) {
@@ -777,6 +781,75 @@ televisión prisa autoridad nervioso caliente lucha entero culo modelo mentira d
 honor científico falso luna pareja dispuesto directo cerebro especialmente limpio pared carajo europeo iniciar
 diario inteligente pista descansar grave retirar arruinar banda héroe reina bar memoria artículo acá
 `.trim().split(/\s+/);
+
+// Words met in a text he practises (T-557, docs/design/SACRED-TEXTS.md): Library writes the word with `from` (the
+// text, Texts/<title>) and `at` (verse.line.word, 1-based); its cards show that line, the word marked, and play the
+// line's slice of the verse's recording (or the text's).
+type TextRec = { path: string; fields?: Record<string, unknown> | null };
+const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const arrOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const strOf = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const TEXT_LANGS: Record<string, string> = { sa: "sanskrit", hi: "hindi", awa: "awadhi", he: "hebrew" };
+/** A text's language as Languages names it (sa → sanskrit). */
+export const textLanguage = (code: string) => TEXT_LANGS[code.trim().toLowerCase()] ?? langKey(code);
+/** A line's tokens as written, punctuation (। ॥) left out. */
+const lineTokens = (s: string) => s.split(/\s+/).filter((t) => /[\p{L}\p{N}]/u.test(t));
+/** A word as sandhi leaves it, made comparable (haviḥ / havir, devaḥ / devo): the same rule as Library's. */
+const looseKey = (s: string) => s.normalize("NFC").toLowerCase().replace(/[-'’‘ʼ.,;:!?।॥]/g, "").replace(/y$/, "i").replace(/o$/, "a").replace(/[ḥṁṃmr]$/, "");
+/** Which tokens of a line are word `w`: one for one when they match in number, else by sound. */
+function tokensOf(tokens: readonly string[], forms: readonly string[], w: number): boolean[] {
+  if (tokens.length === forms.length) return tokens.map((_, i) => i === w);
+  const k = looseKey(forms[w] ?? "");
+  return tokens.map((t) => !!k && looseKey(t) === k);
+}
+
+export interface TextBack {
+  title: string; ref: string; text: string; translit: string;
+  /** The line's transliteration, token by token, the word marked (the native line when there is none). */
+  tokens: { t: string; mark: boolean }[];
+  /** The word as written in the line's script, and its gloss there. */
+  word: string; gloss: string;
+  rtl: boolean;
+  slice: { path: string; start: number; end: number } | null;
+}
+/** The line a word was met in, for the back of its cards: null when `at` isn't a place in the text. */
+export function textBack(rec: TextRec, at: string | null | undefined): TextBack | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec((at ?? "").trim());
+  if (!m) return null;
+  const f = rec.fields ?? {};
+  const verse = objOf(arrOf(f.verses)[+m[1] - 1]), line = objOf(arrOf(verse.lines)[+m[2] - 1]);
+  const words = arrOf(line.words).map(objOf), w = +m[3] - 1, word = words[w];
+  if (!word) return null;
+  const text = strOf(line.text) || strOf(line.deva), translit = strOf(line.translit) || strOf(line.iast);
+  const shown = translit || text, forms = words.map((x) => strOf(translit ? x.form : x.text) || strOf(x.form));
+  const toks = lineTokens(shown), marks = tokensOf(toks, forms, w);
+  const rec2 = objOf(verse.recording), path = strOf(rec2.path) || strOf(f.recording);
+  const start = line.start, end = line.end;
+  const timed = path && typeof start === "number" && typeof end === "number" && end > start;
+  const script = strOf(f.script);
+  return {
+    title: rec.path.split("/").pop() ?? rec.path, ref: strOf(verse.ref) || m[1], text, translit,
+    tokens: toks.map((t, i) => ({ t, mark: marks[i] })), word: strOf(word.text) || strOf(word.form), gloss: strOf(word.gloss),
+    rtl: strOf(f.dir) === "rtl" || script === "hebr" || script === "arab",
+    slice: timed ? { path, start: start as number, end: end as number } : null,
+  };
+}
+
+/** How many of his texts hold each word, by wordKey: each text counted once a lemma, compounds' parts too. */
+export function textCounts(texts: readonly TextRec[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of texts) {
+    const f = t.fields ?? {}, language = textLanguage(strOf(f.language) || "sa"), seen = new Set<string>();
+    for (const v of arrOf(f.verses)) for (const l of arrOf(objOf(v).lines)) for (const rw of arrOf(objOf(l).words)) {
+      const w = objOf(rw), lemmas = arrOf(w.lemmas).map(strOf).filter(Boolean);
+      for (const lemma of lemmas.length ? lemmas : [strOf(w.lemma)].filter(Boolean)) {
+        const k = wordKey({ language, word: lemma, translit: language === "sanskrit" ? null : strOf(w.lemma_translit) || null });
+        if (!seen.has(k)) { seen.add(k); out[k] = (out[k] ?? 0) + 1; }
+      }
+    }
+  }
+  return out;
+}
 
 // ── end pure ──
 
