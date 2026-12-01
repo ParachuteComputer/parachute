@@ -1,0 +1,233 @@
+// What is made from the catalogue (catalogue.ts): the Parts applet (applets/parts.tsx) and the reference page
+// (docs/COMPONENTS.md). Node only (it reads the kit's types with TypeScript): scripts/catalogue.ts writes the files,
+// catalogue.test.tsx holds them to what this gives. Nothing here is written by hand twice: a part's props are read from
+// applets/parachute.d.ts, its level from PART_LEVEL, its words and example from the catalogue.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { PART_LEVEL } from "../applet/kits/modules.ts";
+import { CATALOGUE, GROUPS, LAYOUT, type Entry } from "./catalogue.ts";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+export const APPLET_PATH = "applets/parts.tsx";
+export const DOCS_PATH = "docs/COMPONENTS.md";
+
+export type Prop = { name: string; type: string; optional: boolean; doc?: string };
+export type Shape = { kind: "component" | "function" | "object"; signature?: string; props: Prop[]; doc?: string; more?: string };
+
+/** Each thing `declare module "parachute"` gives, by name, as its type says it (applets/parachute.d.ts). */
+export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.ts"), "utf8")): Record<string, Shape> {
+  const file = ts.createSourceFile("parachute.d.ts", dts, ts.ScriptTarget.ES2022, true);
+  const text = (n: ts.Node) => n.getText(file).replace(/\s+/g, " ");
+  const docOf = (n: ts.Node) => {
+    const d = (ts.getJSDocCommentsAndTags(n).find(ts.isJSDoc)?.comment);
+    return typeof d === "string" ? d.replace(/\s+/g, " ").trim() : undefined;
+  };
+  const members = (t: ts.TypeNode | undefined): Prop[] => {
+    if (!t) return [];
+    if (ts.isIntersectionTypeNode(t)) return t.types.flatMap(members);
+    if (!ts.isTypeLiteralNode(t)) return [];
+    return t.members.flatMap((m): Prop[] => {
+      if (ts.isPropertySignature(m) && m.type) return [{ name: text(m.name), type: text(m.type), optional: !!m.questionToken, doc: docOf(m) }];
+      if (ts.isMethodSignature(m)) return [{ name: text(m.name), type: `(${m.parameters.map(text).join(", ")}) => ${m.type ? text(m.type) : "void"}`, optional: !!m.questionToken, doc: docOf(m) }];
+      return [];
+    });
+  };
+  const out: Record<string, Shape> = {};
+  const interfaces: Record<string, Prop[]> = {};
+  const visit = (n: ts.Node) => {
+    if (ts.isInterfaceDeclaration(n)) interfaces[n.name.text] = n.members.flatMap((m) => (ts.isPropertySignature(m) && m.type ? [{ name: text(m.name), type: text(m.type), optional: !!m.questionToken, doc: docOf(m) }] : []));
+    if (ts.isFunctionDeclaration(n) && n.name) {
+      const first = n.parameters[0];
+      const isPart = /^[A-Z]/.test(n.name.text) && n.parameters.length === 1 && first.name.getText(file) === "props";
+      if (isPart) {
+        // what a part takes beside its own props (Button: a button's own, onClick and the rest)
+        const other = first.type && ts.isIntersectionTypeNode(first.type) ? first.type.types.filter((t) => !ts.isTypeLiteralNode(t)).map(text).join(" & ") : "";
+        out[n.name.text] = { kind: "component", props: members(first.type), doc: docOf(n), ...(other ? { more: other } : {}) };
+      } else {
+        const generics = n.typeParameters ? `<${n.typeParameters.map(text).join(", ")}>` : "";
+        out[n.name.text] = { kind: "function", signature: `${n.name.text}${generics}(${n.parameters.map(text).join(", ")}): ${n.type ? text(n.type) : "void"}`, props: [], doc: docOf(n) };
+      }
+    }
+    if (ts.isVariableStatement(n)) for (const d of n.declarationList.declarations) if (ts.isIdentifier(d.name)) out[d.name.text] = { kind: "object", props: members(d.type), doc: docOf(n) };
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  // a list's rows are a type of their own: its fields go with List
+  if (out.List && interfaces.Row) out.List = { ...out.List, more: undefined, props: [...out.List.props, ...interfaces.Row.map((p) => ({ ...p, name: `rows[].${p.name}` }))] };
+  return out;
+}
+
+const exampleName = (name: string) => `${name[0].toUpperCase()}${name.slice(1)}Example`;
+const indent = (s: string, by: string) => s.split("\n").map((l) => (l ? by + l : l)).join("\n");
+/** The example as an applet would write it: its state, then what it draws. */
+export const shownCode = (e: Entry) => (e.setup ? `${e.setup}\n\n${e.code}` : e.code);
+/** The parts and calls an example names, from the kit's own names. */
+const namesIn = (code: string, names: readonly string[]) => names.filter((n) => new RegExp(`(?<![\\w.])${n}\\b`).test(code));
+
+/** applets/parts.tsx: every part with a live example, drawn by the app in its own frame like any applet. */
+export function buildApplet(shapes = kitShapes()): string {
+  const live = CATALOGUE.filter((e) => e.live !== false);
+  const drawn = live.map((e) => e.code + (e.setup ?? "")).join("\n") + LAYOUT.map((l) => l.code).join("\n");
+  const kitNames = [...new Set([...namesIn(drawn, Object.keys(PART_LEVEL)), "Page", "Tabs", "List", "useSaved"])].sort((a, b) => a.localeCompare(b));
+  const examples = live.map((e) => `function ${exampleName(e.name)}() {\n${e.setup ? `${indent(e.setup, "  ")}\n` : ""}  return (\n    <>\n${indent(e.code, "      ")}\n    </>\n  );\n}`).join("\n\n");
+  const layout = LAYOUT.map((l) => `function ${exampleName(l.name.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()))}() {\n  return (\n    <>\n${indent(l.code, "      ")}\n    </>\n  );\n}`).join("\n\n");
+  const propsOf = (e: Entry) => { const s = shapes[e.name]; return s ? (s.kind === "function" ? [{ name: s.signature ?? e.name, type: "", optional: false }] : s.props) : []; };
+  const rows = CATALOGUE.map((e) => `  { name: ${JSON.stringify(e.name)}, group: ${JSON.stringify(e.group)}, level: ${PART_LEVEL[e.name]}, what: ${JSON.stringify(e.what)}, use: ${JSON.stringify(e.use)}, instead: ${JSON.stringify(e.instead ?? "")}, why: ${JSON.stringify(e.why ?? "")},\n    code: ${JSON.stringify(shownCode(e))},\n    props: ${JSON.stringify(propsOf(e).map((p) => [p.name + (p.optional ? "?" : ""), p.type]))},\n    Example: ${e.live === false ? "null" : exampleName(e.name)} },`).join("\n");
+  const layoutRows = LAYOUT.map((l) => `  { name: ${JSON.stringify(l.name)}, what: ${JSON.stringify(l.what)}, code: ${JSON.stringify(l.code)}, Example: ${exampleName(l.name.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()))} },`).join("\n");
+  return `// Parts: every part of the kit, drawn live with made-up content, with when to use it, its props and the code.
+// MADE FROM src/kit/catalogue.ts by \`npm run catalogue\` (src/kit/catalogue.gen.ts). Don't edit this file: change the
+// catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
+// this file is stale. The app shows it at Settings › Parts for building applets; it asks for nothing of the vault.
+import { type ReactNode, useState } from "react";
+import { ${kitNames.join(", ")} } from "parachute";
+
+${examples}
+
+${layout}
+
+type Part = { name: string; group: string; level: number; what: string; use: string; instead: string; why: string; code: string; props: string[][]; Example: (() => ReactNode) | null };
+const PARTS: Part[] = [
+${rows}
+];
+const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNode }[] = [
+${layoutRows}
+];
+const GROUPS = ${JSON.stringify(["All", ...GROUPS, "Layout"])};
+
+/** A line of the catalogue's words: \`code\` between backticks drawn as code. */
+function Words({ children }: { children: string }) {
+  return <>{children.split("\`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))}</>;
+}
+
+function Shown({ p }: { p: Part }) {
+  return (
+    <section className="parts-part" id={p.name} aria-label={p.name}>
+      <h2>{p.name}</h2>
+      <p><Words>{p.what}</Words></p>
+      {p.Example ? <div className="parts-example"><p.Example /></div> : <p className="parts-quiet">Not drawn here: {p.why}.</p>}
+      <p><strong>Use it for.</strong> <Words>{p.use}</Words></p>
+      {p.instead && <p><strong>Instead.</strong> <Words>{p.instead}</Words></p>}
+      <details>
+        <summary>The code{p.props.length ? " and its props" : ""}</summary>
+        <pre>{p.code}</pre>
+        {p.props.length > 0 && <List label="Props" rows={p.props.map(([name, type]) => ({ key: name, title: <code>{name}</code>, meta: type ? <code>{type}</code> : undefined }))} />}
+      </details>
+    </section>
+  );
+}
+
+export default function Parts() {
+  const [group, setGroup] = useSaved("group", "All");
+  const parts = PARTS.filter((p) => group === "All" || p.group === group);
+  return (
+    <Page title="Parts" kicker="For building applets">
+      <style>{\`
+        .parts-part { border-top: var(--line-head); padding: var(--gap) 0; }
+        .parts-part h2 { margin-top: 0; }
+        .parts-example { border-inline-start: var(--line-quote); padding-inline-start: var(--pad); margin: var(--gap) 0; }
+        .parts-quiet { color: var(--muted); }
+        .parts-part pre { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
+      \`}</style>
+      <p>Every part an applet imports from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
+      <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
+      {parts.map((p) => <Shown key={p.name} p={p} />)}
+      {(group === "All" || group === "Layout") && LAYOUT.map((l) => (
+        <section className="parts-part" id={l.name} key={l.name} aria-label={l.name}>
+          <h2>{l.name}</h2>
+          <p><Words>{l.what}</Words></p>
+          <div className="parts-example"><l.Example /></div>
+          <details><summary>The code</summary><pre>{l.code}</pre></details>
+        </section>
+      ))}
+    </Page>
+  );
+}
+`;
+}
+
+const mdCell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
+/** A heading's anchor as GitHub and the docs site make it: lower case, and -1 for the second of a name (link after Link). */
+function anchors(names: readonly string[]): Record<string, string> {
+  const seen: Record<string, number> = {}, out: Record<string, string> = {};
+  for (const n of names) { const a = n.toLowerCase(), k = seen[a] ?? 0; seen[a] = k + 1; out[n] = k ? `${a}-${k}` : a; }
+  return out;
+}
+/** The pictures in docs/components/ that show a part under another name. */
+const SHOT: Record<string, string> = { Problem: "loading-and-problem" };
+
+/** docs/COMPONENTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
+export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boolean = () => false): string {
+  // in the order the headings come: by group
+  const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
+  const out: string[] = [
+    "# The parts",
+    "",
+    "<!-- MADE FROM src/kit/catalogue.ts by `npm run catalogue`. Don't edit this page: change the catalogue (the words and examples) or applets/parachute.d.ts (the props) and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
+    "",
+    "Every part an applet imports from `\"parachute\"`: what it is, when to use it, what to use instead, its props and an",
+    "example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on a",
+    "phone and a computer, with no CSS of its own.",
+    "",
+    "- **Live:** the app draws every example on this page in your own look: Settings › Parts for building applets.",
+    "- **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).",
+    "- **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
+    "",
+    "## Find a part",
+    "",
+    "| To | Use |",
+    "|---|---|",
+    ...CATALOGUE.map((e) => `| ${mdCell(e.what.replace(/\.$/, ""))} | [\`${e.name}\`](#${at[e.name]}) |`),
+    ...LAYOUT.map((l) => `| ${mdCell(l.what.replace(/\.$/, ""))} | [\`${l.name}\`](#${l.name}) |`),
+    "",
+  ];
+  for (const g of GROUPS) {
+    out.push(`## ${g}`, "");
+    for (const e of CATALOGUE.filter((x) => x.group === g)) {
+      const s = shapes[e.name];
+      out.push(`### ${e.name}`, "", e.what, "");
+      const shot = SHOT[e.name] ?? e.name.toLowerCase();
+      if (hasShot(shot)) out.push(`![${e.name}](components/${shot}.png)`, "");
+      out.push(`**Use it for.** ${e.use}`, "");
+      if (e.instead) out.push(`**Instead.** ${e.instead}`, "");
+      out.push("```tsx", shownCode(e), "```", "");
+      if (e.live === false) out.push(`Not drawn in the app's Parts page: ${e.why}.`, "");
+      if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
+      else if (s?.props.length) {
+        out.push(s.kind === "component" ? "| Prop | Type |" : "| Call | Type |", "|---|---|", ...s.props.map((p) => `| \`${p.name}${p.optional ? "?" : ""}\` | \`${mdCell(p.type)}\` |`), "");
+        if (s.more) out.push(/ButtonHTMLAttributes/.test(s.more) ? "It also takes a button's own attributes (`onClick`, `disabled`, `aria-label`…)." : `It also takes \`${s.more}\`.`, "");
+      }
+      const level = PART_LEVEL[e.name];
+      if (level > 1) out.push(`Level ${level}: an older app doesn't have it. Fall back for it, or give the record \`"needs": ${level}\` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").`, "");
+    }
+  }
+  out.push("## Layout", "", "Class names that lay parts out, with no CSS of yours.", "");
+  for (const l of LAYOUT) out.push(`### ${l.name}`, "", l.what, "", "```tsx", l.code, "```", "");
+  out.push(
+    "## Plain HTML",
+    "",
+    ...(hasShot("plain-html") ? ["![Plain HTML](components/plain-html.png)", ""] : []),
+    "Bare elements are drawn in the theme too, in TSX and in an HTML applet: a heading, a paragraph, a link, a",
+    "`<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. In an HTML applet the parts' classes work:",
+    "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`, `<ul>` inside `<div class=\"pa-list\">`.",
+    "",
+    "## Adding a part",
+    "",
+    "A part is a promise to every applet written against it, so the kit grows slowly and by one path:",
+    "",
+    "1. **Start in the applet.** Draw it there first, as a small component of the applet's own, on the theme's tokens",
+    "   ([THEME.md](THEME.md)). Most things stay here.",
+    "2. **Wait for the second use.** When another applet needs the same thing, or an AI keeps redrawing it, it is a",
+    "   candidate ([INVENTORY.md](INVENTORY.md) is where the first parts came from).",
+    "3. **Move it into the kit** in one change: the component in `src/kit/` on the tokens only, its `pa-` rules in",
+    "   `src/kit/parts.css`, its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`, the next level), its type",
+    "   in `applets/parachute.d.ts`, and its entry in `src/kit/catalogue.ts` (what, when, instead, an example).",
+    "4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in",
+    "   the catalogue, its example follows the design rules, and both files are fresh.",
+    "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.",
+    "",
+    "A newer prop is only ever added, never changed.",
+    "",
+  );
+  return out.join("\n");
+}

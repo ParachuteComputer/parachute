@@ -211,7 +211,10 @@ Example: `applets/accounts.tsx` and `applets/accounts.json`.
 ### Write it on the kit
 
 The kit is the standard library: for each thing an applet needs, there is one part, and every applet uses it, so they
-all look and behave as one app and follow the person's theme. Reach for the part before writing your own:
+all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
+[COMPONENTS.md](COMPONENTS.md): every part with when to use it, what to use instead, its props and an example. It is
+made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
+at Settings › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
@@ -316,7 +319,9 @@ Its own frame, its own card, its own vault; or, from a vault you trust, imported
 ### The parts (`import { … } from "parachute"`, TSX and JSX only)
 
 The pieces to build a screen from, drawn in the app's look: they follow the person's theme, as the rest of the app
-does. Each takes plain props; a newer prop is only ever added, never changed.
+does. Each takes plain props; a newer prop is only ever added, never changed. Each part's props by type, with an
+example, are in the catalogue ([COMPONENTS.md](COMPONENTS.md), made from the kit's own types); this table says the
+finer points of each.
 
 | Part | What it draws |
 |---|---|

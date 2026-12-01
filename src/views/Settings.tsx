@@ -252,6 +252,7 @@ export default function Settings({ children }: { children?: ReactNode }) {
         <section className="card" aria-labelledby="s-ai">
           <h3 id="s-ai">Your AI</h3>
           <p className="small">Claude, ChatGPT and other AIs reach your vaults through one address. <Link to="/connect">Connect an AI</Link></p>
+          <p className="small">Applets are built from the kit's parts, so they look like the rest of Parachute. <Link to="/parts">Parts for building applets</Link></p>
         </section>
         <AppletSettings vaults={vaults} />
         <ServicesSettings />
