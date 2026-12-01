@@ -199,10 +199,11 @@ async function writeApproval(home: VaultRecord, s: Subject, name: string, ev: Si
 /** The pick signed for an applet (one of Parachute's own names `parachute:<id>`), read from the newest approval that
  *  counts (approvals.ts `pickRead`: unconfirmed where one was seen and none counts now). `undefined`: this device
  *  doesn't check approvals (no key, no anchor), and keeps its own. */
-export async function signedPick(s: Subject, now = Date.now()): Promise<PickRead | undefined> {
+export async function signedPick(s: Subject, now = Date.now(), kept = true): Promise<PickRead | undefined> {
   const home = homeVault();
   if (!home || !(await approvalsHere())) return undefined;
-  const events = await eventsFor(home, s, true);
+  // `kept: false`: from the main vault itself, not the copy kept of its last read (a list read once per screen)
+  const events = kept ? await eventsFor(home, s, true) : [...(await rowsFor(home, s, false)).map((r) => r.metadata?.approval), ...((m) => (m ? [m] : []))(readMap(MINE_KEY)[dOf(s)])];
   const trusted = await trustedNow(true);
   const floor = floorOf(s);
   const { newest } = newestOf(events, s, trusted, now);

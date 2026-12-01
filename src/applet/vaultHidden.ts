@@ -30,7 +30,12 @@ const keepFromPick = (d: string, refs: VaultRef[]) => {
   try { const all = JSON.parse(store()?.getItem(FROM_PICK_KEY) ?? "{}") as Record<string, unknown>; store()?.setItem(FROM_PICK_KEY, JSON.stringify({ ...all, [d]: refs })); } catch { /* read again next time */ }
 };
 
-const readOf = async (s: Subject): Promise<PickRead> => { const p = await signedPick(s).catch((): PickRead => ({ unconfirmed: true })); return p === undefined ? { pick: devicePick(dOf(s)) } : p; };
+// read from the main vault as it is now (a change made on another device shows on the next open), else from the copy
+// kept of its last read (offline)
+const readOf = async (s: Subject, fresh = false): Promise<PickRead> => {
+  const p = await (fresh ? signedPick(s, Date.now(), false).catch(() => signedPick(s)) : signedPick(s)).catch((): PickRead => ({ unconfirmed: true }));
+  return p === undefined ? { pick: devicePick(dOf(s)) } : p;
+};
 
 let now: { home: string; refs: VaultRef[] } | null = null;
 const listeners = new Set<() => void>();
@@ -48,7 +53,7 @@ export async function readHidden(): Promise<Set<string>> {
   const home = homeVault();
   if (!home) return new Set();
   const s = hiddenSubject(home), d = dOf(s);
-  const r = await readOf(s);
+  const r = await readOf(s, true);
   let refs: VaultRef[];
   if ("unconfirmed" in r) refs = [];
   else if (r.pick) refs = r.pick;

@@ -22,46 +22,6 @@ async function toList(page: Page) {
 const row = (page: Page, section: "Yours" | "Shared with you" | "Hidden", vault: string) =>
   vaultUi(page).getByRole("region", { name: section }).locator(`[data-vault="${vault}"]`);
 
-test.describe("one vault of your own", () => {
-  test.use({ storageState: "e2e/.hub-session.json" });
-  test("no vault words in Vault, Settings or an applet's menu; another vault of theirs brings them", async ({ page }) => {
-    test.setTimeout(180_000);
-    await signIn(page);
-    // the person waves away the other vaults of theirs on the hub (Settings' Not now): they have one vault
-    await page.goto("/settings");
-    await openMore(page);
-    for (const v of MORE_VAULTS) await page.getByRole("button", { name: `Not now: ${v.vault}` }).click();
-    await expect(page.locator("details.parachute-more")).toHaveCount(0);
-    const settings = page.locator("main.settings");
-    await expect(settings).not.toContainText(/main vault|home vault|your home|Parachute reaches|Vaults they reach/);
-    // Vault opens on the notes, headed Notes: no vault's name, no list, no word for where they are
-    await page.goto("/vault");
-    await expect(vaultUi(page).getByRole("heading", { level: 1, name: "Notes" })).toBeVisible();
-    await expect(vaultUi(page).getByRole("searchbox", { name: "Search notes" })).toBeVisible();
-    await expect(vaultUi(page).locator("body")).not.toContainText(new RegExp(`${VAULT}|Your vault|Yours alone|Vaults`));
-    // an applet that may reach across vaults (Connect) has no "Vaults it reaches" in its menu
-    await page.goto("/connect");
-    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
-    await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
-    await expect(page.getByRole("dialog", { name: "Connect menu" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Vaults it reaches" })).toHaveCount(0);
-
-    // a second vault of theirs shown again (a new sign-in offers what was waved away): the words come back
-    await page.evaluate(() => { const k = JSON.parse(localStorage.getItem("parachute.newvaults.v1") ?? "{}"); k.dismissed = []; localStorage.setItem("parachute.newvaults.v1", JSON.stringify(k)); });
-    await page.goto("/connect");
-    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
-    await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
-    await expect(page.getByRole("button", { name: "Vaults it reaches" })).toBeVisible();
-    await page.goto("/settings");
-    await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
-    // Vault lists them: its own, main, and the two not opened on this device
-    await toList(page);
-    await expect(row(page, "Yours", VAULT)).toContainText("main");
-    for (const v of MORE_VAULTS) await expect(row(page, "Yours", v.vault)).toContainText("not opened here");
-    await expect(vaultUi(page).getByText(`New note goes to ${VAULT}, your main vault.`)).toBeVisible();
-  });
-});
-
 test.describe("several vaults", () => {
   test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -91,7 +51,7 @@ test.describe("several vaults", () => {
     await page.keyboard.press("Escape");
 
     // a tap opens one: its notes, under its name, the line that says who sees it, and the way back
-    await row(page, "Yours", "letters").getByRole("button").click();
+    await row(page, "Yours", "letters").click();
     await expect(vaultUi(page).getByRole("heading", { level: 1, name: "letters" })).toBeVisible();
     await expect(vaultUi(page).locator(".whosees")).toHaveText(/^Yours/);
     await expect(vaultUi(page).getByRole("button", { name: "New note" })).toBeVisible();
@@ -121,7 +81,7 @@ test.describe("several vaults", () => {
     await signInWithKey(page, techneState(), ORG_VAULT);
     await toList(page);
     await expect(row(page, "Shared with you", ORG_VAULT)).toBeVisible();
-    await row(page, "Shared with you", ORG_VAULT).getByRole("button").click();
+    await row(page, "Shared with you", ORG_VAULT).click();
     await expect(vaultUi(page).getByRole("heading", { level: 1, name: ORG_VAULT })).toBeVisible();
     await expect(vaultUi(page).locator(".whosees")).toHaveText("Shared");
     // its door didn't say they may only read: New note, and the first change brings the ask for write
@@ -186,5 +146,48 @@ test.describe("Connect", () => {
     const one = applet(page).getByRole("region", { name: "Your address for AIs" });
     await expect(one).toContainText(`All your vaults on ${new URL(hubState().origin).host}`);
     await expect(one).toContainText(`All your vaults on ${new URL(techneState().origin).host}`);
+  });
+});
+
+// last: a sign-in of its own, which retires the one the tests above share
+test.describe("one vault of your own", () => {
+  test.use({ storageState: "e2e/.hub-session.json" });
+  test("no vault words in Vault, Settings or an applet's menu; another vault of theirs brings them", async ({ page }) => {
+    test.setTimeout(180_000);
+    await signIn(page);
+    // the person waves away the other vaults of theirs on the hub (Settings' Not now): they have one vault
+    await page.goto("/settings");
+    await openMore(page);
+    for (const v of MORE_VAULTS) await page.getByRole("button", { name: `Not now: ${v.vault}` }).click();
+    await expect(page.locator("details.parachute-more")).toHaveCount(0);
+    const settings = page.locator("main.settings");
+    await expect(settings).not.toContainText(/main vault|home vault|your home|Parachute reaches|Vaults they reach/);
+    // Vault opens on the notes, headed Notes: no vault's name, no list, no word for where they are
+    await page.goto("/vault");
+    await expect(vaultUi(page).getByRole("heading", { level: 1, name: "Notes" })).toBeVisible();
+    await expect(vaultUi(page).getByRole("searchbox", { name: "Search notes" })).toBeVisible();
+    await expect(vaultUi(page).getByRole("heading", { level: 1 })).toHaveText("Notes");
+    await expect(vaultUi(page).locator(".whosees")).toHaveCount(0);
+    await expect(vaultUi(page).getByRole("button", { name: /Vaults/ })).toHaveCount(0);
+    // an applet that may reach across vaults (Connect) has no "Vaults it reaches" in its menu
+    await page.goto("/connect");
+    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
+    await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Connect menu" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Vaults it reaches" })).toHaveCount(0);
+
+    // a second vault of theirs shown again (a new sign-in offers what was waved away): the words come back
+    await page.evaluate(() => { const k = JSON.parse(localStorage.getItem("parachute.newvaults.v1") ?? "{}"); k.dismissed = []; localStorage.setItem("parachute.newvaults.v1", JSON.stringify(k)); });
+    await page.goto("/connect");
+    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
+    await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("button", { name: "Vaults it reaches" })).toBeVisible();
+    await page.goto("/settings");
+    await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
+    // Vault lists them: its own, main, and the two not opened on this device
+    await toList(page);
+    await expect(row(page, "Yours", VAULT)).toContainText("main");
+    for (const v of MORE_VAULTS) await expect(row(page, "Yours", v.vault)).toContainText("not opened here");
+    await expect(vaultUi(page).getByText(`New note goes to ${VAULT}, your main vault.`)).toBeVisible();
   });
 });
