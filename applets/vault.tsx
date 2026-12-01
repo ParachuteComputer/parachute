@@ -424,15 +424,17 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const countOf = (name: string) => [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])].find((f) => f.name === name)?.count;
   /** a folder's page of its own notes (outside the folders in it); its first page reads those folders too, unless they
    *  were read when it held as many notes as now (a refresh on every change would read them again for nothing) */
-  const readPart = async (name: string, offset: number): Promise<{ rows: Rec[]; next: number | null; subs: Folder[]; subsAt?: number }> => {
+  const readPart = async (name: string, offset: number, force = false): Promise<{ rows: Rec[]; next: number | null; subs: Folder[]; subsAt?: number }> => {
     const had = partsRef.current[name], count = countOf(name);
-    const fresh = offset === 0 && !(had?.subs && count !== undefined && had.subsAt === count);
-    const subs: Folder[] = fresh
+    const reread = offset === 0 && (force || !(had?.subs && count !== undefined && had.subsAt === count));
+    const subs: Folder[] = reread
       ? (typeof (vaults as { folders?: unknown }).folders !== "function" ? [] : (await vaults.folders(v.key, `${name}/`).catch(() => had?.subs ?? []) as Folder[])
           .filter((f) => f.name.length > name.length + 1 && f.name.toLowerCase().startsWith(`${name.toLowerCase()}/`)))
       : had?.subs ?? [];
     const page = await notesFrom(v.key, offset, { path: `${name}/`, outside: outsideOf(subs) });
-    return { ...page, subs, subsAt: fresh ? count : had?.subsAt };
+    // a note in a folder inside that wasn't read (moved there, the count unchanged): its folders are read again
+    if (!reread && offset === 0 && page.rows.some((r) => r.path.slice(name.length + 1).includes("/"))) return readPart(name, 0, true);
+    return { ...page, subs, subsAt: reread ? count : had?.subsAt };
   };
   /** Is a folder on screen: open (or shown open), inside folders that all are. */
   const visible = (name: string): boolean => {
