@@ -72,7 +72,7 @@ export type AppDeps = {
 export const notTapped = () => new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
 
 export const RECENT_MAX = 40;
-/** Settings › Your account (views/its page of Settings (Settings.tsx)): never an address an applet names itself. */
+/** Settings › Your account, its own page (views/Settings.tsx): never an address an applet names itself. */
 export const YOUR_ACCOUNT = "/settings/account";
 /** The most note links one `links` call asks about. */
 export const LINKS_MAX = LINKS_PER_CALL;
