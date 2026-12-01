@@ -1,0 +1,44 @@
+{
+  "path": "Applets/Pieces",
+  "extension": "tsx",
+  "tags": ["applet"],
+  "fields": {
+    "applet": {
+      "contract": 2,
+      "id": "pieces",
+      "name": "Pieces",
+      "glyph": "◆",
+      "note": "one page per idea: write it, send it to a room, and see what Uni adds beside your words",
+      "access": [
+        {
+          "vault": "here",
+          "allow": [
+            { "path": "Pieces/", "verbs": ["read", "create", "update"] }
+          ]
+        }
+      ],
+      "search": [
+        { "what": "pieces", "vault": "here", "type": "piece", "path": "Pieces/" }
+      ],
+      "screens": [
+        { "id": "home", "name": "Pieces" }
+      ],
+      "reach": ["voice"]
+    },
+    "opens": [
+      { "type": "piece", "path": "Pieces/" },
+      { "type": "artifact", "path": "Pieces/" }
+    ],
+    "needs": 4,
+    "app": ["open", "links"],
+    "services": [
+      {
+        "id": "rooms",
+        "kind": "nostr-relay",
+        "url": "{{relay}}",
+        "publish": [9],
+        "notify": { "from": ["{{uni}}"], "gateway": "{{push?}}" }
+      }
+    ]
+  }
+}
