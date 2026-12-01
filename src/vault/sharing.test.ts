@@ -75,6 +75,21 @@ describe("an invite by email, as Cloud answers it", () => {
     cloud({ refuses: true });
     await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended. Sign in again from Settings.");
   });
+  it("an export larger than the caller can save is refused before it is read; a renewal that couldn't be asked for is \"try again\", not an ended sign-in; a fetch that throws is said plainly", async () => {
+    // (its body is let go, not read to the end)
+    let letGo = false;
+    const big = new Response(new ReadableStream({ cancel() { letGo = true; } }), { headers: { "content-length": String(30 * 1024 * 1024) } });
+    cloud({ invites: () => big });
+    await expect(copyOf(findVault("shared")!, "download", 25 * 1024 * 1024)).rejects.toMatchObject({ code: "too_big", message: "shared is 30 MB, more than the app can save in one file yet (25 MB)." });
+    await Promise.resolve();
+    expect(letGo).toBe(true);
+    // the token endpoint is down (not a no): nothing has ended
+    setWhose(rec, "mine");
+    vi.stubGlobal("fetch", (async (u: unknown) => (String(u).endsWith("/oauth/token") ? new Response(null, { status: 503 }) : new Response(null, { status: 401 }))) as typeof fetch);
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute couldn't renew its sign-in to shared just now. Try again.");
+    vi.stubGlobal("fetch", (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch);
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Couldn't reach shared. Check your connection and try again.");
+  });
   it("a sign-in Cloud won't renew says so in plain words, not a bare 401", async () => {
     setWhose(rec, "mine");
     cloud({ refuses: true });

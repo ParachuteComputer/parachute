@@ -138,19 +138,41 @@ export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: 
  *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them ("copy"), and
  *  for Settings › Your account › Download ("download": the words a refusal is said in). A sign-in past its time is
  *  renewed once and the export asked again, as Sharing's calls are (cloudCall): Settings left open half an hour
- *  answered 401 at every tap. */
-export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy"): Promise<Blob> {
+ *  answered 401 at every tap. The vault has CLOUD_MS to begin answering (the file itself may take as long as it takes).
+ *  `most`: the largest file the caller can save; a larger one is refused before it is read (`code: "too_big"`). */
+export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy", most = Infinity): Promise<Blob> {
   const f = withCurrentToken(rec.key, fetch);
-  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  const noun = what === "copy" ? "copy" : "download";
+  const late = () => new Error(`${rec.vault} didn't answer in time. Try again.`);
+  const ask = async (token: string | undefined) => {
+    // a limit on reaching the vault only: cleared once it has begun to answer
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), CLOUD_MS);
+    try { return await f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: stop.signal }); }
+    // (a fetch that throws is the network's or the engine's own words: said plainly here)
+    catch { throw stop.signal.aborted ? late() : new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); }
+    finally { clearTimeout(timer); }
+  };
   let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
   if (res.status === 401) {
-    const fresh = await refreshOnce(rec.key);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })]).finally(() => clearTimeout(timer));
     if (fresh) { void res.body?.cancel().catch(() => {}); res = await ask(fresh); }
+    // only a renewal the hub refused is an ended sign-in; one it couldn't be asked for is "try again"
+    else if (lastRefreshFailure(rec.key) === "refused") throw new Error(endedSaying(rec));
+    else throw new Error(`Parachute couldn't renew its sign-in to ${rec.vault} just now. Try again.`);
   }
-  if (res.ok) return res.blob();
+  if (res.ok) {
+    const size = Number(res.headers.get("content-length") ?? NaN);
+    const tooBig = (n: number) => Object.assign(new Error(`${rec.vault} is ${Math.ceil(n / (1024 * 1024))} MB, more than the app can save in one file yet (${Math.floor(most / (1024 * 1024))} MB).`), { code: "too_big" });
+    if (size > most) { void res.body?.cancel().catch(() => {}); throw tooBig(size); }
+    const blob = await res.blob();
+    if (blob.size > most) throw tooBig(blob.size);
+    return blob;
+  }
   if (res.status === 401) throw new Error(endedSaying(rec));
-  if (what === "copy") throw new Error(res.status === 403 ? "This vault doesn't let you take a copy." : `The copy couldn't be made (${res.status}).`);
-  throw new Error(res.status === 403 ? `This sign-in isn't allowed to download ${rec.vault}.` : `The download couldn't be made (${res.status}).`);
+  if (res.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
+  throw new Error(`The ${noun} couldn't be made (${res.status}).`);
 }
 
 /** Names already read, per vault and stamp, for this session (a name changes rarely; a new stamp is asked). */

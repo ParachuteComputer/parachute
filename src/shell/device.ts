@@ -71,17 +71,17 @@ export async function saveFileOut(name: string, bytes: ArrayBuffer, type: string
   return name;
 }
 
-/** The most the installed app saves in one go: the file crosses to the app's own side as text (base64), several
- *  copies of it in memory at once, and a phone gives out long before a vault's 1 GB. */
-export const SAVE_MOST = 150 * 1024 * 1024;
+/** The most the installed app saves as one file: its own side takes a file as text (base64) and refuses a larger one
+ *  (src-tauri/src/files.rs FILE_MAX, the same number). A browser saves a file of any size itself. */
+export const SAVE_MOST = inShell() ? 25 * 1024 * 1024 : Infinity;
 
 /** A file the app was handed whole (a vault's export) into the person's Downloads. In a browser the browser saves the
- *  Blob itself, with no second copy made here; in the installed app, as `saveFileOut`, up to SAVE_MOST (past it: an
- *  error with `code: "too_big"`, so the screen can say where else to get it). */
+ *  Blob itself, with no second copy made here; in the installed app, as `saveFileOut` (up to SAVE_MOST: the caller
+ *  asks for no more). What the app's own side refuses is said in its words. */
 export async function saveBlobOut(name: string, blob: Blob): Promise<string> {
   if (inShell()) {
-    if (blob.size > SAVE_MOST) throw Object.assign(new Error(`${name} is ${Math.round(blob.size / (1024 * 1024))} MB, more than the app can save in one go yet.`), { code: "too_big" });
-    return saveFileOut(name, await blob.arrayBuffer(), "application/x-tar");
+    try { return await saveFileOut(name, await blob.arrayBuffer(), "application/x-tar"); }
+    catch (e) { throw e instanceof Error ? e : new Error(typeof e === "string" && e ? e : `${name} couldn't be saved.`); }
   }
   // (plain bytes, as saveFileOut: never a type a browser would open in this page's origin)
   const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));

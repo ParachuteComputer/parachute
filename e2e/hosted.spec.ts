@@ -153,6 +153,8 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
     expect(bytes.includes(Buffer.from("Welcome.md"))).toBe(true);
     await expect(account.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
   } else {
+    // E2E_CORE_NEXT=1: this hub is a core that has the route (CI's 0.9 leg), so the download must run there: never this branch
+    expect(process.env.E2E_CORE_NEXT, "this hub must have the export route").not.toBe("1");
     test.info().annotations.push({ type: "not exercised", description: "this hub has no export route (before 0.9): the download itself did not run" });
     await button.click();
     await expect(account.getByRole("alert")).toContainText("couldn't be made");

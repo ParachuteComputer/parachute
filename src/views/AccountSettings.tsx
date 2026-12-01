@@ -5,7 +5,8 @@
 // What the app can do, it does here (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
 // console that is disconnected in style and flow from the rest of the app"): **Download** is each vault's own export
 // (`GET <vault>/api/export`, the same file Cloud's page gives), read with this device's sign-in and saved to Downloads.
-// (A vault too large for the installed app to save in one go is sent to that page, in words.) What only Cloud's account page does (the AIs and apps connected, deleting the account) is under its own heading,
+// (The installed app saves a file up to 25 MB; a larger vault is sent to Cloud's page, in words, before it is read.)
+// What only Cloud's account page does (the AIs and apps connected, deleting the account) is under its own heading,
 // which says where the tap goes and how to come back.
 //
 // Where the page is: `<front door>/console`, the origin that serves the person's account (cloud/workers/identity:
@@ -13,7 +14,7 @@
 // origin when that Parachute serves this page (vault/hosted.ts), else from where the hub's descriptor puts its account
 // (`account_mcp_endpoint`'s origin), else the issuer, whose /console sends on to the front door.
 import { useEffect, useState } from "react";
-import { openLinkOut, saveBlobOut } from "../shell/device";
+import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
 import { copyOf } from "../vault/sharing";
 import { useLocation } from "react-router";
 import { homeVault } from "../shell/frameSource";
@@ -51,7 +52,7 @@ function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
   const [said, setSaid] = useState<{ ok: boolean; line: string; big?: boolean } | null>(null);
   const download = (v: VaultRecord) => {
     setBusy(v.key); setSaid(null);
-    copyOf(v, "download")
+    copyOf(v, "download", SAVE_MOST)
       .then((b) => saveBlobOut(exportName(v.vault), b))
       // (a browser saves it itself, after this; the installed app has saved it by now)
       .then((name) => setSaid({ ok: true, line: inShell() ? `Saved as ${name}.` : `Your browser is saving ${name}.` }))
@@ -61,7 +62,7 @@ function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
   return (
     <div className="account-download">
       <h4 className="settings-sub">Download everything</h4>
-      <p className="small quiet">{vaults.length > 1 ? "Each vault here" : "Your vault"} downloads as one file of Markdown notes and their attachments (.tar), to keep or take elsewhere.</p>
+      <p className="small quiet">{vaults.length > 1 ? "Each vault this device reads here, yours or shared with you," : "Your vault"} downloads as one file of Markdown notes and their attachments (.tar), to keep or take elsewhere.</p>
       <p className="vault-acts">
         {vaults.map((v) => (
           <button key={v.key} type="button" className="quiet-button" disabled={busy !== null} onClick={() => download(v)}>
