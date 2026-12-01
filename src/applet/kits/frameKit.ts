@@ -278,6 +278,35 @@ export const FRAME_KIT = String.raw`(function () {
   // nothing waits on a way out, but where there is a moment, what changed goes now
   addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") savedFlush(); });
   addEventListener("pagehide", function () { savedFlush(true); });
+  // words the person typed that are still in a field: the shell is told when that changes (modules/editing.ts), so a
+  // newer version of this applet waits for their tap instead of taking the words away. Only on an applet's own screen
+  // (savedOn); judged again after anything that could change it, once a tick
+  var typedIn = [], editingSaid = false, editingSoon = false;
+  function holdsWords(el) {
+    if (!el.isConnected) return false;
+    if (el.isContentEditable) return (el.textContent || "").trim().length > 0;
+    return typeof el.value === "string" && el.value.trim().length > 0;
+  }
+  function tellEditing() {
+    if (editingSoon) return;
+    editingSoon = true;
+    setTimeout(function () {
+      editingSoon = false;
+      typedIn = typedIn.filter(function (el) { return el.isConnected; });
+      var now = savedOn && typedIn.some(holdsWords);
+      if (now === editingSaid) return;
+      editingSaid = now;
+      call("editing", "now", { editing: now }).catch(function () {});
+    }, 0);
+  }
+  addEventListener("input", function (e) {
+    var el = e.target;
+    if (el && typedIn.indexOf(el) < 0 && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|range|color|file|button|submit|reset|image|hidden)$/i.test(el.type || "")))) typedIn.push(el);
+    tellEditing();
+  }, true);
+  ["change", "focusout", "click", "submit", "keyup"].forEach(function (k) { addEventListener(k, tellEditing, true); });
+  addEventListener("blur", tellEditing);
+  addEventListener("visibilitychange", tellEditing);
   addEventListener("message", function (e) {
     if (e.source !== parent) return;
     var m = e.data; if (!m || typeof m !== "object") return;
