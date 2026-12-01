@@ -10,6 +10,8 @@ import { evaluateProbe, navProbeHtml, navVerdict, NAV_STAGES, PROBE_HTML, type P
 import ProbeFrame, { type ProbeOutcome } from "./ProbeFrame";
 import { runtimeFacts } from "./runtime";
 import { deviceAgent } from "../../shell/agent";
+import { setProbing } from "../violations";
+import { listVaults, subscribeVaults } from "../../vault/store";
 
 const TIMEOUT_MS = 40000;
 const STUB_ROUTER = createRouter([createThemeModule({ theme: () => ({ accent: "selftest" }) })]);
@@ -19,7 +21,7 @@ export const PLATFORM = platformName(deviceAgent());
 type RunState = { running: boolean; last: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
 let state: RunState = { running: false, last: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
 const listeners = new Set<() => void>();
-const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; listeners.forEach((f) => f()); };
+const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; setProbing(state.running); listeners.forEach((f) => f()); };
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 
 /** Ask for a run (Settings' "Run again"). */
@@ -54,6 +56,7 @@ export function SelfTestRunner() {
   const [stage, setStage] = useState<number | null>(null);
   const report = useRef<Record<string, unknown>>({});
   const token = useRef(0);
+  const offRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let on = true;
@@ -61,10 +64,14 @@ export function SelfTestRunner() {
       if (!on) return;
       set({ version, runtime, known: true });
       const stored = parseSelfTest(readSelfTestRaw());
-      // nothing stored fits this build and webview: run now, by itself
-      if (version && runtime && gateMode(PLATFORM, version, stored, currentUserAgent(), undefined, runtime) === "closed") runSelfTest();
+      // nothing stored fits this build and webview: run by itself, once there is a vault an applet could open in (T-476
+      // demo snag 9: not on the sign-in pages, where its refused probes were all the console said)
+      if (!(version && runtime && gateMode(PLATFORM, version, stored, currentUserAgent(), undefined, runtime) === "closed")) return;
+      if (listVaults().length) { runSelfTest(); return; }
+      const off = subscribeVaults(() => { if (on && listVaults().length) { off(); offRef.current = null; runSelfTest(); } });
+      offRef.current = off;
     });
-    return () => { on = false; };
+    return () => { on = false; offRef.current?.(); };
   }, []);
 
   useEffect(() => {
