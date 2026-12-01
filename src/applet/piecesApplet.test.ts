@@ -78,7 +78,7 @@ describe("record shapes", () => {
 
   it("tells a piece from an artifact by its place (one level under Pieces/), whatever tags the app gave it", () => {
     expect(api.isPiece(piece())).toBe(true);
-    // the app gives a record added under Pieces/ every type it opens there (CORE-ASKS.md): an artifact may carry `piece` too
+    // the app gives a record added under Pieces/ every type it opens there (docs/design/pieces/CORE-ASKS.md): an artifact may carry `piece` too
     const resp = art(1, "response", 1, { by: "person", tags: ["piece", "artifact"] });
     expect(api.isPiece(resp)).toBe(false);
     expect(api.isArtifact(resp)).toBe(true);

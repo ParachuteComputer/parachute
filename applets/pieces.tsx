@@ -27,7 +27,7 @@ const cleanName = (text: string): string => text.replace(/\//g, "-").replace(/\s
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : 0);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /** A piece is the record one level under Pieces/; anything deeper is an artifact on it (the app may give either both
- *  types it opens there: CORE-ASKS.md), so the place decides, not the tag. */
+ *  types it opens there: docs/design/pieces/CORE-ASKS.md), so the place decides, not the tag. */
 const isPiece = (r: Rec): boolean => r.path.startsWith(FOLDER) && !r.path.slice(FOLDER.length).includes("/") && r.path.length > FOLDER.length;
 const isArtifact = (r: Rec): boolean => r.path.startsWith(FOLDER) && r.path.slice(FOLDER.length).split("/").length === 2;
 const artifactPath = (piece: string, round: number, kind: string, n: number): string => `${FOLDER}${piece}/${round}-${kind}-${n}`;
@@ -175,7 +175,7 @@ async function readAll(): Promise<Rec[]> {
   return out;
 }
 
-/** The app gives a record it adds under Pieces/ every type opened there; keep only the one it is (CORE-ASKS.md). */
+/** The app gives a record it adds under Pieces/ every type opened there; keep only the one it is (docs/design/pieces/CORE-ASKS.md). */
 async function onlyType(made: Rec, keep: "piece" | "artifact"): Promise<Rec> {
   const other = keep === "piece" ? "artifact" : "piece";
   if (![...(made.tags ?? []), ...(made.types ?? [])].includes(other)) return made;
