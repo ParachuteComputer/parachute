@@ -356,7 +356,7 @@ function markdownPreview(body?: string, maxLen = 140): string {
       .replace(/^[-*+]\s+/, "")
       .replace(/^>\s*/, "")
       .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-      .replace(/\[\[([^\]]+)\]\]/g, "$1")
+      .replace(/\[\[([^\]]+)\]\]/g, (_m, a: string) => { const h = a.indexOf("#"), f = h < 0 ? a : a.slice(0, h); return `${f.split("/").filter(Boolean).pop() ?? ""}${h < 0 ? "" : a.slice(h)}` || a; })
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[*_`~]/g, "")
       .replace(/\s+/g, " ")

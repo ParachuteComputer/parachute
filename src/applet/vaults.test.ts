@@ -572,8 +572,16 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     expect(got.map((f) => f.name)).not.toContain("F09");
     expect(got.map((f) => f.name)).toEqual([...got.map((f) => f.name)].sort());
   });
-  it("takes only a vault", async () => {
+  it("takes only a vault, and a folder to look under", async () => {
     await expect(lookup().call("folders", { vault: "home", path: "House/" })).rejects.toThrow();
+    await expect(lookup().call("folders", { vault: "home", under: "House" })).rejects.toThrow();
+    await expect(lookup().call("folders", { vault: "home", under: "../x/" })).rejects.toThrow();
+  });
+  it("under a folder: the folders in it, by their full names; a vault that groups only by top folder gives none (T-476 demo snag 6)", async () => {
+    const t = lookup("records", [{ group: null, value: 2 }, { group: "Notion/Wren's notes/Meetings", value: 20 }, { group: "notion/wren's notes/Ideas", value: 1 }]);
+    expect(await t.call("folders", { vault: "home", under: "Notion/Wren's notes/" })).toEqual([{ name: "notion/wren's notes/Ideas", count: 1 }, { name: "Notion/Wren's notes/Meetings", count: 20 }]);
+    expect(new URL(t.calls.find((c) => c.includes("aggregate"))!, "https://x").searchParams.get("path_prefix")).toBe("Notion/Wren's notes/");
+    expect(await lookup("records", [{ group: "Notion", value: 44 }]).call("folders", { vault: "home", under: "Notion/" })).toEqual([]);
   });
   it("outside leaves each folder out of a read, and refuses what is no folder", async () => {
     const t = lookup();

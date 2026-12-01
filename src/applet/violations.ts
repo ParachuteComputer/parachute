@@ -5,6 +5,10 @@
 // second load), every frame stops, which is safe at the cost of the page.
 
 export const NAME_WAIT_MS = 400;
+// is the self-test probing now (selftest/run.tsx says so): its navigation probe's refusal is then its own, not a frame's
+let probingNow = false;
+export const setProbing = (on: boolean) => { probingNow = on; };
+export const probing = () => probingNow;
 const loads: { id: string; at: number }[] = [];
 const now = () => (typeof performance === "undefined" ? Date.now() : performance.now());
 

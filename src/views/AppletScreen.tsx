@@ -889,10 +889,11 @@ export default function AppletScreen() {
   </Bar>{pinError && <p className="error" role="alert">{pinError}</p>}{atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}{body}</main>;
 
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the
-  // app's own (docs/design/PARACHUTE-SOURCE.md). Not while it runs, though: its probes' escapes would stop any frame
-  // beside them (applet/violations.ts), so a first start waits those few seconds
+  // app's own (docs/design/PARACHUTE-SOURCE.md). Nor do they wait while it runs (T-476 demo snag 12: a new vault's
+  // first screen said Opening… for its ten seconds): a frame beside it knows its navigation probe's refusal for the
+  // self-test's own (frame.tsx, violations.ts `probing`)
   const asOfficial = !!officialOf(appletId) || (loaded.state === "ok" && loaded.official);
-  if (asOfficial && (!selfTest.known || selfTest.running)) return shell(<p className="quiet" role="status">Opening…</p>);
+  if (asOfficial && !selfTest.known) return shell(<p className="quiet" role="status">Opening…</p>);
   if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status"><p>Applets are off on this device until its self-test passes. See Settings.</p>{plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);

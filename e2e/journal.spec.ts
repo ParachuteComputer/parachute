@@ -15,6 +15,9 @@ test("journal: a line becomes a dated journal note; the days show, voice entries
   made.push(note.id);
   const older = await api(hubState(), "POST", "notes", { path: `Journal/2026/11-02/07-15 Walked by the river ${stamp}`, tags: ["journal"], content: `Walked by the river ${stamp}. The herons were out.`, metadata: { source: "voice", client: "uni-app" } });
   made.push(older.id);
+  // a journal brought from Notion: named by its day alone (src/kit/notion.ts, T-476 demo snag 1)
+  const brought = await api(hubState(), "POST", "notes", { path: `Journal/2026-09-22 ${stamp}`, content: `Rode to the creek ${stamp}.` });
+  made.push(brought.id);
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Journal/ }).click();
@@ -25,6 +28,11 @@ test("journal: a line becomes a dated journal note; the days show, voice entries
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible();
     await expect(app.getByText(`Walked by the river ${stamp}. The herons were out.`)).toBeVisible();
     await expect(app.getByRole("article", { name: /Entry at/ }).filter({ hasText: "herons" })).toContainText("voice");
+    // under its own day, with no time made up for it
+    const rode = app.getByRole("article", { name: /^Entry on / }).filter({ hasText: `Rode to the creek ${stamp}.` });
+    await expect(rode).toBeVisible();
+    await expect(rode.locator(".when")).toHaveCount(0);
+    expect(await rode.evaluate((el) => { let h = el.previousElementSibling; while (h && h.tagName !== "H2") h = h.previousElementSibling; return h?.textContent ?? ""; })).toMatch(/22 September|September 22/);
 
     await app.getByLabel("Write in your journal").fill(`Planted garlic ${stamp}. The north bed is full.`);
     await app.getByRole("button", { name: "Save" }).click();

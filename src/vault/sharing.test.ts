@@ -1,7 +1,9 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
-import { describe, expect, it } from "vitest";
-import { parseInviteLink, signInHubFor } from "./sharing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inviteTo, leaveVault, parseInviteLink, signInHubFor } from "./sharing";
+import { setWhose } from "./whose";
+import { findVault, saveVault } from "./store";
 
 const code = "A".repeat(43);
 describe("an invite link", () => {
@@ -29,5 +31,47 @@ describe("where an invite's person signs in", () => {
     // a pasted link to another Parachute, or no host here: the invite's own hub
     expect(signInHubFor("https://box.example", "https://cloud.parachute.computer", "https://my.parachute.computer")).toBe("https://box.example");
     expect(signInHubFor("https://my.parachute.computer", null, "tauri://localhost")).toBe("https://my.parachute.computer");
+  });
+});
+
+// Inviting on Parachute Cloud (T-476 sims): the door's answer, in plain words, whatever happened to the sign-in.
+describe("an invite by email, as Cloud answers it", () => {
+  const rec = { key: "shared", issuer: "https://cloud.example", vault: "shared", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "c",
+    accessToken: "old", refreshToken: "r1", scope: "vault:shared:read vault:shared:write", addedAt: "", door: "cloud" as const };
+  const made = { id: "abcdefghijklmnop", name: "Priya", email: "priya@example.com", can: "write", expires_at: "2026-12-07T00:00:00.000Z", sent: true };
+  /** Cloud: its token endpoint gives `new` for r1 (or refuses, `refuses`); the invites door takes only `new`, or answers `invites`. */
+  function cloud(opts: { refuses?: boolean; invites?: (auth: string) => Response } = {}) {
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", (async (u: unknown, init?: RequestInit) => {
+      const url = String(u), auth = new Headers(init?.headers).get("Authorization") ?? "";
+      seen.push(`${init?.method ?? "GET"} ${new URL(url).pathname} ${auth}`);
+      if (url.endsWith("/oauth/token")) return opts.refuses ? new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }) : new Response(JSON.stringify({ access_token: "new", refresh_token: "r2", expires_in: 3600 }));
+      if (opts.invites) return opts.invites(auth);
+      return auth === "Bearer new" ? new Response(JSON.stringify(made), { status: 201 }) : new Response(null, { status: 401 });
+    }) as typeof fetch);
+    return seen;
+  }
+  beforeEach(() => { localStorage.clear(); saveVault(rec); });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("half an hour signed in (the token past its time): the sign-in is renewed and the invite goes, once", async () => {
+    const seen = cloud();
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).resolves.toMatchObject({ id: made.id, email: made.email });
+    expect(seen.filter((s) => s.startsWith("POST /account/vaults/shared/invites"))).toEqual(["POST /account/vaults/shared/invites Bearer old", "POST /account/vaults/shared/invites Bearer new"]);
+    expect(findVault("shared")?.accessToken).toBe("new");
+  });
+  it("a sign-in Cloud won't renew says so in plain words, not a bare 401", async () => {
+    setWhose(rec, "mine");
+    cloud({ refuses: true });
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Parachute's sign-in to shared has ended. Sign in again from Settings.");
+  });
+  it("a guest whose access was ended (Leave after End): no longer reached, not \"sign in again\"", async () => {
+    setWhose(rec, "theirs");
+    cloud({ refuses: true });
+    await expect(leaveVault(findVault("shared")!)).rejects.toThrow("You no longer reach shared. Its owner may have ended your access; you can remove it in Settings.");
+  });
+  it("someone already in the vault: by the name you gave them", async () => {
+    cloud({ invites: () => new Response(JSON.stringify({ error: "already_member", message: "priya@example.com is on shared already." }), { status: 409 }) });
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Priya is in shared already.");
   });
 });
