@@ -3,8 +3,7 @@
 // from Settings used to be a link to the list, so it left Settings behind and added a step. Now it is one step back in
 // what the person did, to the screen and the scroll they came from (the browser restores the scroll of an entry it goes
 // back to; a link forward never could); the phone's Back does the same; and a screen opened by a link from outside,
-// with nothing behind it, goes to the place it names. It runs in Chromium at a phone's size (the web app, Android's
-// WebView) and in WebKit at a Mac's (the Mac app's WKWebView): where Back lands in a page is the engine's own restoring.
+// with nothing behind it, goes to the place it names. It runs in Chromium at a phone's size (the web app) and in WebKit at a Mac's (the Mac app's WKWebView): where Back lands in a page is the engine's own restoring.
 import { expect, test, type Locator, type Page } from "./test";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -16,8 +15,8 @@ const y = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
 /** How far down the screen a thing is. Where the person was is what they were looking at, at the same height: a
  *  section above it that is read a moment later moves the page's scroll (the browser holds what is in view), not this. */
 const top = async (l: Locator) => Math.round((await l.boundingBox())?.y ?? -1e6);
-/** Where Back lands *in* the page is the engine's own restoring. Chromium (the web app in Chrome, Android's WebView)
- *  does it right. WebKit (the Mac app, Safari, iOS) restores before Settings has drawn again and lands short about one
+/** Where Back lands *in* the page is the engine's own restoring. Chromium (the web app in Chrome) does it right;
+ *  Android's WebView came back about 390 px lower in the 12-01 walk on a virtual phone. WebKit (the Mac app, Safari, iOS) restores before Settings has drawn again and lands short about one
  *  time in two (CI, 12-01: 440 px off, then right on the retry). (A reload is another matter in every engine: what
  *  the page draws late moves what was in view, and no walk here holds it.) The app
  *  doesn't keep the place itself there yet (T-476 coherence, PROPOSAL.md slice 1): so in WebKit these walks check the
