@@ -2,7 +2,7 @@
   "parachute_pack": 1,
   "id": "languages",
   "name": "Languages",
-  "version": 2,
+  "version": 3,
   "source": "https://parachute.computer/docs/build/packs/languages",
   "summary": "Words you study, each with a picture, a sound and your own memory; their flashcards, scheduled by FSRS; and word lists, commonest first, for the Languages applet.",
   "types": {
@@ -21,7 +21,9 @@
         "state": { "type": "string" },
         "sound_by": { "type": "string", "description": "who or what made the sound" },
         "sound_text": { "type": "string", "description": "the words the sound says" },
-        "attempt": { "type": "string", "description": "your own recording of the word, kept when you tap Keep" }
+        "attempt": { "type": "string", "description": "your own recording of the word, kept when you tap Keep" },
+        "at": { "type": "string", "description": "where in the text you met it: verse.line.word, counted from 1" },
+        "form": { "type": "string", "description": "the word as it stands there (havir, where the word is havis)" }
       }
     },
     "card": {
