@@ -81,7 +81,7 @@ export default function OAuthCallback() {
   }, [params, nav]);
   return (
     <main className="screen">
-      <Bar title={first ? "Your first vault" : "Signing in"} back="/" />
+      <Bar title={first ? "Your first vault" : "Signing in"} back="/" deadEnd />
       {first ? <section className="card stack"><FirstVault first={first} onCancel={() => nav("/", { replace: true })} onError={(e) => { setFirst(null); setError(signInWords(e)); }} /></section> : pick ? <section className="card stack"><PickVaults pick={pick} onCancel={() => nav(`/add?hub=${encodeURIComponent(pick.hub)}`, { replace: true })} onError={(e) => { setPick(null); setError(signInWords(e)); }} /></section> : <div className="card" role="status">
         {approve ? <>
           <p>Your hub hasn't approved Parachute yet. Approve it there, then sign in again.</p>
