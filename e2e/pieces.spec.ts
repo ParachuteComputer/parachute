@@ -88,6 +88,15 @@ for (const size of SIZES) {
       await expect(sheet.getByRole("button", { name: /#volunteering, chosen/ })).toBeVisible({ timeout: 15_000 });
       await expect(sheet.getByText(`◆ New on «${title}» · round 1`)).toBeVisible();
       await shot("03-send-sheet");
+      // a relay that turns the message away: "Not sent", and the piece keeps round 0 and no receipt
+      relay.refuse = (e) => (e.kind === 9 ? "blocked: not today" : null);
+      await sheet.getByRole("button", { name: "Send as you to #volunteering" }).click();
+      await expect(app.getByText(/Not sent: .*not today/)).toBeVisible({ timeout: 15_000 });
+      const refused = (await api(hubState(), "GET", `notes/${piece.id}?include_metadata=true`)) as Note;
+      expect(refused.metadata?.round).toBe(0);
+      expect(refused.metadata?.sent).toBeUndefined();
+      // sent again: the same signed event (a retry, not a copy), once
+      relay.refuse = null;
       await sheet.getByRole("button", { name: "Send as you to #volunteering" }).click();
       await expect(app.getByText(/Sent as you/)).toBeVisible({ timeout: 15_000 });
       await expect(app.getByText("Uni is reading")).toBeVisible();

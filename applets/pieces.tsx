@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button, Card, Drawer, Empty, Field, link, List, Loading, onBack, onOpen, Page, Problem, ready, Record, services, toast, useSaved,
-  useTranscripts, vault, voiceNote, when, Write,
+  useTranscripts, vault, voiceNote, when, Write, type SignedEvent,
 } from "parachute";
 
 // ── pure helpers (tested in src/applet/piecesApplet.test.ts) ──
@@ -139,6 +139,16 @@ const uniKeyOf = (svcs: readonly Record<string, unknown>[]): string => {
 const responseFields = ({ piece, question, choice }: { piece: Rec; question: Rec; choice?: string }): Record<string, unknown> => {
   const on = str(question.fields?.on);
   return { piece: piece.id, round: num(question.fields?.round), by: PERSON, kind: "response", ...(on ? { on } : {}), to: question.id, ...(choice ? { choice } : {}) };
+};
+
+/** A dictation's words, written by the hub in place of `marker` (in `base`, the body as last saved), put into the
+ *  reader's own text where the marker still is. Null when that isn't what changed. */
+const withTranscript = (mine: string, base: string, now: string, marker: string): string | null => {
+  const i = marker ? base.indexOf(marker) : -1;
+  if (i < 0 || !mine.includes(marker) || now.includes(marker)) return null;
+  const pre = base.slice(0, i), post = base.slice(i + marker.length);
+  if (now.length < pre.length + post.length || !now.startsWith(pre) || !now.endsWith(post)) return null;
+  return mine.replace(marker, now.slice(pre.length, now.length - post.length));
 };
 
 // ── end pure helpers ──
@@ -316,12 +326,16 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saving = useRef<Promise<unknown> | null>(null);
   const latest = useRef(body ?? "");
+  // the body as the vault last had it (read or saved), and the hub's marker while a dictation's words are on the way
+  const base = useRef(body ?? "");
+  const marker = useRef("");
+  const answering = useRef(new Set<string>());
 
   const readBody = useCallback(async () => {
     try {
       const r = (await vault.getRecord(piece.id)) as Rec | null;
       if (!r) return;
-      at.current = r.updatedAt;
+      at.current = r.updatedAt; base.current = r.body ?? "";
       if (!dirty.current) { setBody(r.body ?? ""); latest.current = r.body ?? ""; bodies.set(piece.id, r.body ?? ""); onBody(); }
       merge([{ ...r }]);
     } catch (e) { setProblem(e); }
@@ -343,20 +357,29 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     if (saving.current) await saving.current;
     if (!dirty.current) return;
-    const text = latest.current;
+    let text = latest.current;
     const run = (async () => {
+      let saved: Rec;
       try {
-        const saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: text })) as Rec;
-        at.current = saved.updatedAt;
+        saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: text })) as Rec;
       } catch (e) {
-        // changed elsewhere meanwhile (a dictation's words): the reader's words are theirs, written over the newer version
         if ((e as { status?: number })?.status !== 409) throw e;
+        // changed meanwhile: the hub wrote a dictation's words in place of its marker while the reader typed. Those words
+        // go into the reader's text where the marker is, never lost; any other change elsewhere is written over, said
         const now = (await vault.getRecord(piece.id)) as Rec;
-        const saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", body: text })) as Rec;
-        at.current = saved.updatedAt;
+        const merged = withTranscript(text, base.current, now.body ?? "", marker.current);
+        if (merged !== null) {
+          const was = text;
+          text = merged; marker.current = "";
+          if (latest.current === was) { latest.current = merged; setBody(merged); }
+        } else toast("This piece changed elsewhere; your words here are kept.");
+        saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", body: text })) as Rec;
       }
+      at.current = saved.updatedAt; base.current = text;
       if (latest.current === text) dirty.current = false;
       bodies.set(piece.id, text);
+      // the list's copy of the piece moves on too, so a change made from the list (where it belongs) isn't refused as stale
+      merge([{ id: piece.id, path: piece.path, updatedAt: saved.updatedAt }]);
     })();
     saving.current = run;
     try { await run; } finally { saving.current = null; }
@@ -371,10 +394,11 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
   const tx = useTranscripts([body], readBody);
   const dictate = async (rec: { bytes: ArrayBuffer; type: string; duration: number }) => {
     await save();
-    await voiceNote(rec, async (marker) => {
-      const next = [latest.current.trim(), marker].filter(Boolean).join("\n\n");
+    await voiceNote(rec, async (mark) => {
+      const next = [latest.current.trim(), mark].filter(Boolean).join("\n\n");
       const saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: next })) as Rec;
-      at.current = saved.updatedAt; latest.current = next; setBody(next); bodies.set(piece.id, next);
+      marker.current = mark;
+      at.current = saved.updatedAt; base.current = next; latest.current = next; setBody(next); bodies.set(piece.id, next);
       return saved;
     });
     tx.again();
@@ -390,7 +414,8 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
 
   const answer = async (q: Rec, o: { choice?: Option; words?: string }) => {
     const text = o.choice ? o.choice.label : (o.words ?? "").trim();
-    if (!text) return;
+    if (!text || answering.current.has(q.id)) return;
+    answering.current.add(q.id);
     const had = responseFor(q, artifacts);
     try {
       if (had) {
@@ -402,7 +427,7 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
         merge([{ ...made, body: text }]);
       }
       setFull((m) => new Map(m).set("own:" + q.id, text));
-    } catch (e) { toast(`Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true }); }
+    } catch (e) { toast(`Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true }); } finally { answering.current.delete(q.id); }
   };
   const bodyOf = (a: Rec) => full.get(a.id + a.updatedAt) ?? a.body ?? "";
 
@@ -522,19 +547,41 @@ function SendSheet({ open, onClose, piece, round, uni, merge }: { open: boolean;
   const [to, setTo] = useState<string | null>(null);
   const [linkProblem, setLinkProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // a message signed for this round: sent again as it is (a retry, never a copy) until the piece holds its receipt
+  const [pending, setPending] = useSaved<{ round: number; room: Room; event: SignedEvent; published: boolean } | null>(`pending:${piece.id}`, null);
+  const held = pending && pending.round === round ? pending : null;
   useEffect(() => { if (open) link.to(piece).then(setTo, setLinkProblem); }, [open, piece.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the piece's own room first, chosen
-  useEffect(() => { if (rooms && !room && at?.kind === "room") setRoom(rooms.find((r) => r.id === at.id) ?? null); }, [rooms]); // eslint-disable-line react-hooks/exhaustive-deps
+  // each time it opens: the room a sent message went to, else the piece's own room, chosen
+  useEffect(() => {
+    if (!open) return;
+    setRoom(held?.published ? held.room : rooms && at?.kind === "room" ? rooms.find((r) => r.id === at.id) ?? null : null);
+  }, [open, rooms, piece.fields?.in]); // eslint-disable-line react-hooks/exhaustive-deps
   const title = nameOf(piece.path);
   const text = to ? message({ title, round, link: to }) : null;
   const send = async () => {
     if (!room || !text) return;
     setBusy(true);
+    let p = held && held.room.id === room.id ? held : null;
     try {
-      const res = await relay().publish({ kind: 9, content: text, tags: messageTags({ room: room.id, uni, piece: { id: piece.id, path: piece.path }, round }) });
-      if (!res.ok) throw new Error(res.message || "the relay didn't take it");
+      if (!p) {
+        const ev = await relay().sign({ kind: 9, content: text, tags: messageTags({ room: room.id, uni, piece: { id: piece.id, path: piece.path }, round }) });
+        p = { round, room, event: ev, published: false };
+        setPending(p);
+      }
+      if (!p.published) {
+        const res = await relay().publish(p.event);
+        if (!res.ok) throw new Error(res.message || "the relay didn't take it");
+        p = { ...p, published: true };
+        setPending(p);
+      }
+    } catch (e) {
+      toast(`Not sent: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      setBusy(false);
+      return;
+    }
+    try {
       // the receipt and the round, only once the relay has it; a write that loses to another is tried on the newer version
-      const receipt: Receipt = { round, room: room.id, name: room.name, at: new Date().toISOString(), event: res.id };
+      const receipt: Receipt = { round, room: room.id, name: room.name, at: new Date(p.event.created_at * 1000).toISOString(), event: p.event.id };
       const write = async (rec: Rec) => (await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", fields: { round, sent: addReceipt(rec.fields, receipt) } })) as Rec;
       let saved: Rec;
       try { saved = await write(piece); } catch (e) {
@@ -542,10 +589,11 @@ function SendSheet({ open, onClose, piece, round, uni, merge }: { open: boolean;
         saved = await write((await vault.getRecord(piece.id)) as Rec);
       }
       merge([{ ...piece, ...saved, fields: { ...piece.fields, ...saved.fields, round, sent: addReceipt(piece.fields, receipt) } }]);
+      setPending(null);
       toast(`Sent to #${room.name}`);
       onClose();
     } catch (e) {
-      toast(`Not sent: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      toast(`Sent to #${room.name}, but not saved on the piece: ${e instanceof Error ? e.message : String(e)}. Tap again to save it.`, { error: true });
     } finally { setBusy(false); }
   };
   const list = rooms ? [...rooms].sort((a, b) => (a.id === at?.id ? -1 : b.id === at?.id ? 1 : 0)) : null;
@@ -555,12 +603,13 @@ function SendSheet({ open, onClose, piece, round, uni, merge }: { open: boolean;
       {problem ? <Problem error={problem} onRetry={read}>Couldn't read your rooms</Problem>
         : !list ? <Loading>Reading your rooms…</Loading>
         : !list.length ? <Empty>You are in no rooms on this relay yet.</Empty>
+        : held?.published ? <p className="pc-receipt">{`Sent to #${held.room.name} at ${when.time(held.event.created_at)}; not yet saved on the piece.`}</p>
         : <List label="To" rows={list.map((r) => ({ key: r.id, title: `#${r.name}`, check: room?.id === r.id, onPress: () => setRoom(r), label: `#${r.name}${room?.id === r.id ? ", chosen" : ""}` }))} />}
       <Card title="The message the room sees">
         {linkProblem ? <Problem error={linkProblem}>Couldn't make the link to this piece</Problem> : text ? <p className="pc-message">{text}</p> : <Loading />}
       </Card>
       <div className="pa-actions">
-        <Button kind="primary" busy={busy} disabled={!room || !text || !uni} onClick={() => { void send(); }}>{room ? `Send as you to #${room.name}` : "Choose a room"}</Button>
+        <Button kind="primary" busy={busy} disabled={!room || !text || !uni} onClick={() => { void send(); }}>{held?.published ? "Save it on the piece" : room ? `Send as you to #${room.name}` : "Choose a room"}</Button>
       </div>
     </Drawer>
   );
@@ -572,7 +621,12 @@ function PlaceSheet({ open, onClose, piece, merge }: { open: boolean; onClose: (
   const put = async (value: string, label: string) => {
     try {
       const fields = { in: value || null, in_name: label || null };
-      const saved = (await vault.updateRecord(piece.id, { if_updated_at: piece.updatedAt ?? "", fields })) as Rec;
+      const write = async (v: string | null) => (await vault.updateRecord(piece.id, { if_updated_at: v ?? "", fields })) as Rec;
+      let saved: Rec;
+      try { saved = await write(piece.updatedAt); } catch (e) {
+        if ((e as { status?: number })?.status !== 409) throw e;
+        saved = await write(((await vault.getRecord(piece.id)) as Rec).updatedAt);
+      }
       merge([{ ...piece, ...saved, fields: { ...piece.fields, ...saved.fields, in: value || undefined, in_name: label || undefined } }]);
       toast(value ? `In ${inLabel({ in: value, in_name: label })}` : "Loose");
       onClose();

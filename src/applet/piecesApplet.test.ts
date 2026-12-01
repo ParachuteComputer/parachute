@@ -26,7 +26,7 @@ type Chapter = { n: number; sent: Receipt | null; answeredAt: string | null; art
 const api = new Function(`${code}; return {
   FOLDER, nameOf, cleanName, isPiece, isArtifact, artifactPath, nextArtifactPath, newPieceFields, paragraphs, placeArtifacts,
   parseQuestion, receiptsOf, addReceipt, message, messageTags, chapters, responseFor, openQuestions, wantsYou, parseIn, inLabel,
-  uniKeyOf, responseFields,
+  uniKeyOf, responseFields, withTranscript,
 };`)() as {
   FOLDER: string;
   nameOf: (path: string) => string;
@@ -51,6 +51,7 @@ const api = new Function(`${code}; return {
   inLabel: (fields: Record<string, unknown> | undefined) => string;
   uniKeyOf: (services: readonly Record<string, unknown>[]) => string;
   responseFields: (o: { piece: Rec; question: Rec; choice?: string }) => Record<string, unknown>;
+  withTranscript: (mine: string, base: string, now: string, marker: string) => string | null;
 };
 
 const piece = (over: Partial<Rec> = {}): Rec => ({ id: "01PIECE", path: "Pieces/Tide-pool survey", updatedAt: "2026-12-01T09:00:00Z", tags: ["piece"], fields: { kind: "work", round: 0 }, body: "", ...over });
@@ -165,6 +166,19 @@ describe("paragraphs and placement", () => {
     ]);
     // a question with no options is still a question: written answers only
     expect(api.parseQuestion("What season is the report for?")).toEqual({ text: "What season is the report for?", options: [] });
+  });
+});
+
+describe("dictation while typing", () => {
+  const M = "(words on their way)";
+  it("the hub's words go where the marker is in the reader's newer text; nothing of either is lost", () => {
+    const base = `One.\n\n${M}`;
+    expect(api.withTranscript(`One, more.\n\n${M}\n\nThree.`, base, "One.\n\nSaid aloud.", M)).toBe("One, more.\n\nSaid aloud.\n\nThree.");
+  });
+  it("any other change elsewhere isn't taken for a transcript", () => {
+    expect(api.withTranscript(`One.\n\n${M}`, `One.\n\n${M}`, "Changed on a laptop.", M)).toBeNull();
+    expect(api.withTranscript("No marker here.", "No marker here.", "Something else.", M)).toBeNull();
+    expect(api.withTranscript(`One.\n\n${M}`, `One.\n\n${M}`, `One.\n\n${M}`, M)).toBeNull();
   });
 });
 

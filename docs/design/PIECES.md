@@ -10,7 +10,7 @@ tests in `src/applet/piecesApplet.test.ts` and `e2e/pieces.spec.ts`; screenshots
   since they last looked), then the pieces by where they sit (Loose first, then each room, area or project). **New
   piece** asks for a name and opens it.
 - **The page.** The reader's words, written in place (saved as they type) or dictated (the app's own recorder; the hub
-  writes the words into the piece where the recording was). The piece can stay loose or be attached to a room, an area
+  writes the words into the piece where the recording was, and words typed meanwhile are kept around them). The piece can stay loose or be attached to a room, an area
   or a project. Rounds are dated chapters under the words: each says where it was sent and when, then "Uni is
   reading" or "Uni answered". A round folds to one line once a later round is sent; a tap opens it again.
 - **Uni's artifacts** sit beside the paragraph they are `on` (in a margin on a wide screen, under the paragraph on a
@@ -19,6 +19,9 @@ tests in `src/applet/piecesApplet.test.ts` and `e2e/pieces.spec.ts`; screenshots
 - **Send.** "Send round n" opens a sheet: the reader's rooms on the relay (read as Rooms reads them), the piece's own
   room chosen, and the exact message the room will see. "Send as you to #room" signs and publishes one kind-9 event
   through the card's relay service. Only once the relay has it are the round and its receipt written on the piece.
+  The event is signed once and kept on the device until the piece holds its receipt: a refused send is sent again as
+  that same event (a retry, never a second message), and a receipt that didn't save is saved on the next tap without
+  sending again.
 - **Arriving answers** come through the vault's live query (`vault.watch("Pieces/")`): no polling, no reload. An app
   before 11-29 has none; there, pull down to read again.
 
@@ -63,7 +66,8 @@ The body carries the words:
 - **strand**: one or two sentences: what Uni heard in that paragraph.
 - **question**: decision lines, as in a plan (DESIGN.md Appendix B): `? the question`, then one line per option,
   `* value: label | what it costs` for the suggested one (exactly one) and `- value: label | what it costs` for the
-  others. A question with no option lines is answered in words.
+  others. A question with no option lines is answered in words. An option's value can't hold `:` and its label
+  can't hold `|`; the applet doesn't check that exactly one is suggested, so the writer must.
 - **response**: the answer as the reader gave it (the option's label, or their words).
 
 ```
