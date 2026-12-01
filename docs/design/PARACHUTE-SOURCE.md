@@ -32,8 +32,10 @@ name. Elsewhere than the home, the address goes to the home's; Journal and Captu
 notes instead (`/v/<that vault>/a/parachute:journal`, [ACCESS.md](../ACCESS.md) proposal 5), and their picks, like
 every pick of Parachute's own, are kept in the home as approvals named `parachute:<id>`. Their saved state, counts and drafts are kept as any
 applet's, under that address. They start without a tap (the person's own code waits for one), and whatever the
-sandbox self-test found (it guards against code the person hasn't trusted), but not while it runs: its probes' escapes
-would stop any frame beside them, so a device's first start waits those few seconds. Applets shows them
+sandbox self-test found (it guards against code the person hasn't trusted), also while it runs: a frame beside it
+knows the refusal of its navigation probe (a made-up loopback address) for the self-test's own and isn't stopped for
+it, so a device's first start doesn't wait its seconds (T-476, 12-01). It runs once there is a vault, not on the
+sign-in pages. Applets shows them
 first, in the home (all but Connect, a setting: Settings → Your AI); a vault's own list doesn't (they aren't in it).
 
 ## Updates

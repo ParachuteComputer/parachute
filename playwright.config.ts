@@ -33,7 +33,7 @@ export default defineConfig({
     // Last, on a sign-in of its own, so nothing before it waits on it. PW_WEBKIT_WS: a Playwright server to run WebKit in
     // (on a machine whose own libraries Playwright's WebKit can't use)
     { name: "webkit-setup", dependencies: ["plain"], testMatch: /auth\.setup\.ts/, use: { ...devices["Pixel 7"], browserName: "chromium" } },
-    { name: "webkit", dependencies: ["webkit-setup"], testMatch: [/webkit\.spec\.ts/], use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 }, storageState: "e2e/.hub-session.json",
+    { name: "webkit", dependencies: ["webkit-setup"], testMatch: [/webkit\.spec\.ts/, /firstopen\.spec\.ts/], use: { ...devices["Desktop Safari"], viewport: { width: 1440, height: 900 }, storageState: "e2e/.hub-session.json",
       ...(process.env.PW_WEBKIT_WS ? { connectOptions: { wsEndpoint: process.env.PW_WEBKIT_WS } } : {}) } },
     // the vaults an applet reaches (docs/ACCESS.md proposal 5), last, on a sign-in of its own through the key door
     // (e2e/pick.setup.ts): its walks open several devices from one start, the phone project's start was retired by the

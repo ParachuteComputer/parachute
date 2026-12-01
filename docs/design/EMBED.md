@@ -202,6 +202,9 @@ frame on the page stops, with that sentence: safe, at the cost of the page; the 
 embeds from someone else's vaults held at Review, each named, so the person can see which ones and Revoke.
 (Checked in Chromium, the engine of Android's WebView: a blocked self-navigation fires the violation and a second
 `load` on that frame's element only; a sandboxed frame that sets a sibling's `location` gets a `SecurityError`.)
+One refusal stops no frame: the sandbox self-test's own navigation probe, to its made-up loopback address
+(`selftest/probe.ts` `NAV_PROBE_URL`), from its first navigation stage until a moment after it ends. So Parachute's
+own applets open beside a first start's self-test (T-476, 12-01); the probe frame still hears it as its pass.
 
 ### When it can't run
 
