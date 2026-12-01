@@ -2,12 +2,13 @@
 // time, the shape of what it hears, Pause and Stop. The app keeps the recording on this device as it is heard (voice.start), in parts
 // of ten minutes, so its length is only the storage, and one the app died on is still here (Recovered). On an Android
 // phone it goes on with the screen off; in a browser the page has to stay in front, and it says so.
-// Stop opens the recording: name it, tag it, send it to this vault. Sending makes a note in Recordings/ and the app
-// carries the sound onto it part by part (vault.attachRecording); the hub writes each part's words into the note. A
-// send cut off goes on from where it stopped. Each recording stays on this device until you remove it.
+// Stop opens the recording: name it and send it to this vault. Sending makes a note in Recordings/ (typed `recording`:
+// the type this applet's record names in `opens`, so Vault lists them as a table) and the app carries the sound onto it
+// part by part (vault.attachRecording); the hub writes each part's words into the note. A send cut off goes on from
+// where it stopped. Each recording stays on this device until you remove it.
 // Make it yours: the folder, the note's shape and what happens on Stop are all in this file.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Empty, Field, link, List, Loading, Page, Problem, ready, toast, useSaved, vault, voice, when } from "parachute";
+import { Button, Drawer, Empty, Field, link, List, Loading, Page, Problem, ready, toast, vault, voice, when } from "parachute";
 
 type Kept = { id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string; state: "recording" | "paused" | "done";
   stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean } };
@@ -24,8 +25,6 @@ export const clock = (s: number) => {
 export const long = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 export const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 export const titleOf = (r: { name: string; started: number }) => r.name || `Recording ${when.stamp(new Date(r.started))}`;
-/** The words a tag box holds, as tags: "talk, Bee course" → ["talk", "bee-course"] */
-export const tagsOf = (text: string) => [...new Set(text.split(",").map((t) => t.trim().toLowerCase().replace(/^#/, "").replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_/-]/gu, "")).filter(Boolean))].slice(0, 12);
 /** Where a recording's note goes: Recordings/2026/12-01/14-05 <its name> */
 export const pathFor = (r: { name: string; started: number }) => {
   const words = r.name.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").split(/\s+/).filter(Boolean).join(" ").slice(0, 80).trim();
@@ -85,8 +84,6 @@ export default function Recorder() {
   const [busy, setBusy] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  // the tags last used, kept: a course's recordings get the same ones
-  const [tags, setTags] = useSaved("tags", "");
   const [sending, setSending] = useState<Record<string, { sent: number; parts: number }>>({});
   const [sure, setSure] = useState(false);
   const has = typeof voice?.start === "function" && typeof vault.attachRecording === "function";
@@ -134,7 +131,7 @@ export default function Recorder() {
   const noteFor = async (r: Kept, named: string): Promise<{ id: string }> => {
     if (r.sent) { const was = await vault.getRecord(r.sent.note).catch(() => null); if (was) return was; }
     const rec = { ...r, name: named };
-    const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, tags: tagsOf(tags), fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
+    const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
     for (const path of [pathFor(rec), `${pathFor(rec)} ${when.stamp(new Date())}`]) {
       try { return await vault.createRecord({ path, ...made }); } catch (e) { if (!clash(e)) throw e; }
     }
@@ -173,7 +170,7 @@ export default function Recorder() {
             <Button kind="primary" onClick={() => void stop()} busy={busy}>Stop</Button>
           </div>
           <p className="rec-line">{paused ? "Paused. Resume goes on in the same recording."
-            : waiting ? "A call has the microphone. It goes on by itself when the call ends."
+            : waiting ? (live.held === "call" ? "A call has the microphone. It goes on by itself when the call ends." : "Waiting for the microphone. It goes on by itself when it is back.")
             : live.background ? "It keeps recording with the screen off or in another app. It is kept on this phone as it goes."
             : "Keep Parachute in front while it records: here it stops hearing in the background. It is kept on this device as it goes."}</p>
         </> : <>
@@ -190,10 +187,9 @@ export default function Recorder() {
       )}
       <Drawer open={!!opened} onClose={() => setOpenId(null)} title={opened ? titleOf(opened) : ""}>
         {opened && <div className="rec-open">
-          <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id])}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "a call was left out" : `${opened.gaps.length} calls were left out`}` : ""}</p>
+          <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id])}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "one stretch without the microphone was left out" : `${opened.gaps.length} stretches without the microphone were left out`}` : ""}</p>
           <Player rec={opened} />
           <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t) => void rename(opened, t)} clearOnAction={false} />
-          {!opened.sent?.done && <Field label="Tags" placeholder="talk, bee-course" value={tags} onChange={setTags} />}
           <div className="rec-actions">
             {opened.sent?.done
               ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>

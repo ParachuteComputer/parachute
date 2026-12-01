@@ -32,7 +32,6 @@ const p = () => ph.page();
 const applet = (): FrameLocator => p().frameLocator("iframe.applet-frame:visible");
 const onHub = () => p().url().startsWith(hub);
 const sh = (cmd: string) => ph.adb(`shell ${JSON.stringify(cmd)}`);
-const inApp = (cmd: string) => sh(`run-as ${PKG} sh -c '${cmd}'`);
 
 /** Android's own screens (a permission question): a tap on the button that says `text`, found in the screen's layout. */
 async function tapSystem(text: RegExp, tries = 10): Promise<boolean> {
@@ -47,18 +46,19 @@ async function tapSystem(text: RegExp, tries = 10): Promise<boolean> {
   }
   return false;
 }
-/** The recordings folder as the service left it: each recording's parts and sizes, and its meta.json. */
+/** The recordings folder as the service left it: each recording's parts and sizes, and its meta.json; oldest first. */
 async function onDisk(): Promise<{ id: string; meta: Record<string, unknown> | null; parts: { name: string; bytes: number }[] }[]> {
-  const ls = await inApp("cd files/recordings 2>/dev/null && for d in */; do echo \"== $d\"; ls -l $d | tail -n +2; done");
+  const ls = await sh(`run-as ${PKG} ls -lR files/recordings`);
   const recs: { id: string; meta: Record<string, unknown> | null; parts: { name: string; bytes: number }[] }[] = [];
-  for (const block of ls.split("== ").slice(1)) {
-    const id = block.split("\n")[0].replace("/", "").trim();
-    const parts = [...block.matchAll(/\s(\d+)\s+\d{4}-\d\d-\d\d \d\d:\d\d (\d{3}\.ogg)/g)].map((m) => ({ name: m[2], bytes: Number(m[1]) }));
+  for (const block of ls.split(/\n(?=files\/recordings\/)/)) {
+    const id = /^files\/recordings\/(r[a-z0-9]+):/m.exec(block)?.[1];
+    if (!id) continue;
+    const parts = [...block.matchAll(/\s(\d+)\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+(\d{3}\.ogg)/g)].map((m) => ({ name: m[2], bytes: Number(m[1]) })).sort((a, b) => a.name.localeCompare(b.name));
     let meta: Record<string, unknown> | null = null;
-    try { meta = JSON.parse(await inApp(`cat files/recordings/${id}/meta.json`)); } catch { /* none yet */ }
+    try { meta = JSON.parse(await sh(`run-as ${PKG} cat files/recordings/${id}/meta.json`)); } catch { /* none yet */ }
     recs.push({ id, meta, parts });
   }
-  return recs;
+  return recs.sort((a, b) => a.id.localeCompare(b.id));
 }
 /** One recording's files off the phone, into <folder>/files/<label>/, for ffprobe. */
 async function pull(id: string, label: string) {
@@ -67,7 +67,7 @@ async function pull(id: string, label: string) {
   mkdirSync(dir, { recursive: true });
   const rec = (await onDisk()).find((r) => r.id === id);
   for (const part of rec?.parts ?? []) {
-    const b64 = await inApp(`base64 files/recordings/${id}/${part.name}`);
+    const b64 = await sh(`run-as ${PKG} base64 files/recordings/${id}/${part.name}`);
     writeFileSync(join(dir, part.name), Buffer.from(b64.replace(/\s+/g, ""), "base64"));
   }
   if (rec?.meta) writeFileSync(join(dir, "meta.json"), JSON.stringify(rec.meta, null, 1));
@@ -111,7 +111,8 @@ if (process.env.RECORDER_VOICE && existsSync(process.env.RECORDER_VOICE)) {
   const { copyFileSync } = await import("node:fs");
   copyFileSync(process.env.RECORDER_VOICE, join(process.env.DRIVE_WORK!, "voice.pcm"));
   say(`voice: ${(await ph.adb("push /work/voice.pcm /data/local/tmp/voice.pcm")).trim().split("\n").pop()}`);
-  await sh(`run-as ${PKG} sh -c 'mkdir -p files && cp /data/local/tmp/voice.pcm files/test-voice.pcm' ; run-as ${PKG} ls -l files/test-voice.pcm`).then((s) => say(`voice in place: ${s.trim()}`));
+  await sh(`run-as ${PKG} mkdir -p files`); await sh(`run-as ${PKG} cp /data/local/tmp/voice.pcm files/test-voice.pcm`);
+  say(`voice in place: ${(await sh(`run-as ${PKG} ls -l files/test-voice.pcm`)).trim()}`);
 }
 
 // 1. the key, pasted, and the sign-in to their own Parachute (as every walk)
@@ -159,7 +160,7 @@ if (STAGES.has("screenoff")) {
   await sh("input keyevent KEYCODE_SLEEP");
   await wait(3000);
   say(`screen off: ${(await sh("dumpsys power | grep -E 'mWakefulness=|Display Power: state'")).replace(/\s+/g, " ").trim()}`);
-  say(`doze: ${(await sh("dumpsys deviceidle force-idle")).trim()}`);
+  say(`doze: ${(await sh("dumpsys deviceidle enable")).trim().split("\n").join("; ")}; ${(await sh("dumpsys deviceidle force-idle")).trim()}`);
   const every = Math.max(30, Math.min(300, MINUTES * 6));
   for (let s = 0; s < MINUTES * 60; s += every) {
     await wait(Math.min(every, MINUTES * 60 - s) * 1000);
@@ -188,11 +189,15 @@ if (STAGES.has("call")) {
   await ph.shot("during-call");
   await sh("input keyevent KEYCODE_ENDCALL");
   await wait(6000);
+  say(`the call ended: audio ${(await sh("dumpsys audio | grep -m1 mAudioModeOwner")).trim() || "mode normal"}`);
   await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
   await wait(3000);
-  const t1 = secondsOf(await timer()); await wait(5000); const t2 = secondsOf(await timer());
-  say(`after the call: ${t1} s then ${t2} s (before it: ${before} s)`);
-  if (t2 <= t1) await fail("the recording didn't go on after the call");
+  // it goes on by itself: at once where the phone gives the microphone back, after a few seconds where the phone's
+  // audio went away under it and the service opens the microphone again
+  const t1 = secondsOf(await timer());
+  await until("the recording didn't go on after the call", async () => secondsOf(await timer()) >= t1 + 5, 60);
+  const mid = (await onDisk()).at(-1);
+  say(`after the call: it went on from ${t1} s (before the call: ${before} s); gaps ${JSON.stringify(mid?.meta?.gaps ?? [])}`);
   if (!held) say("NOTE: this phone's call did not silence the microphone, so the pause for a call was not exercised here");
   await ph.shot("after-call");
 }
@@ -211,7 +216,6 @@ let sentNote: string | null = null;
 if (STAGES.has("send")) {
   const dialog = applet().getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Name" }).fill("Bee course");
-  await dialog.getByRole("textbox", { name: "Tags" }).fill("talk, bees");
   await dialog.getByRole("button", { name: "Send to your vault" }).click();
   await until("it wasn't sent", () => visible(dialog.getByRole("button", { name: "Open its note" }) as never), 120 + Number(first.meta?.parts ?? 1) * 60);
   await ph.shot("sent");

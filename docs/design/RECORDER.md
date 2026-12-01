@@ -93,9 +93,11 @@ await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sen
 
 ### 3. Recorder, Parachute's own applet (`applets/recorder.tsx`)
 
-One big Record button; then the time, the shape, Pause and Stop. Stop opens the recording: play it, name it, tag it,
-Send to your vault. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>` and the hub writes each
-part's words into it. The list says where each recording is: on this device, sent, recovered. It stays on the device
+One big Record button; then the time, the shape, Pause and Stop. Stop opens the recording: play it, name it, Send to
+your vault. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>`, typed `recording` (its record's
+`opens`), and the hub writes each part's words into it. There is no box for tags of the person's own: an applet may
+give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a line in
+`opens` for someone who makes it their own, and any tag is one tap away in Vault. The list says where each recording is: on this device, sent, recovered. It stays on the device
 until removed. In a browser it says "Keep Parachute in front while it records". Make it mine copies it like the
 others; the folder, the note's shape and what Stop does are all in that one file.
 

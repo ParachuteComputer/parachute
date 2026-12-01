@@ -132,8 +132,11 @@ class RecorderService : Service() {
   /** The recording going now, read by RecorderPlugin.kt from any thread. */
   class Live(val id: String, val subject: String, val name: String, val dir: File) {
     @Volatile var state = "recording"
-    /** Why it is waiting, when the microphone was taken ("" otherwise). */
-    @Volatile var held = ""
+    /** Android is handing this app silence (a call has the microphone); the microphone gave out and is being opened again. */
+    @Volatile var silenced = false
+    @Volatile var stalled = false
+    /** Why it is waiting ("" when it isn't): "call", or "mic". */
+    val held: String get() = if (silenced) "call" else if (stalled) "mic" else ""
     @Volatile var samples = 0L
     @Volatile var bytes = 0L
     @Volatile var parts = 0
@@ -209,6 +212,24 @@ class RecorderService : Service() {
   private val lock = Object()
   private val main = Handler(Looper.getMainLooper())
   private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+  // the microphone as open now, and when it last gave sound: the watch below opens it again when it goes quiet
+  @Volatile private var mic: AudioRecord? = null
+  @Volatile private var lastSound = 0L
+  @Volatile private var reopen = false
+  /** No sound for this long while it should be recording: the microphone is opened again. */
+  private val stalledAfterMs = 4000L
+  private val watch = object : Runnable {
+    override fun run() {
+      if (!running) return
+      if (!paused && !reopen && SystemClock.elapsedRealtime() - lastSound > stalledAfterMs) {
+        // a read that never returns (the phone's audio went away under it: after a call, a headset pulled) is ended
+        // from here; the recording thread then opens the microphone again
+        reopen = true
+        try { mic?.stop() } catch (e: Exception) { /* gone already */ }
+      }
+      main.postDelayed(this, 2000)
+    }
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -303,9 +324,10 @@ class RecorderService : Service() {
     return m
   }
 
-  private fun openRecord(): AudioRecord? {
+  /** The microphone, at 48 kHz or else 16 kHz; `only`: at that rate (opened again mid-recording, the encoder's). */
+  private fun openRecord(only: Int = 0): AudioRecord? {
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null
-    for (rate in intArrayOf(48000, 16000)) {
+    for (rate in if (only > 0) intArrayOf(only) else intArrayOf(48000, 16000)) {
       val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
       if (min <= 0) continue
       try {
@@ -332,12 +354,14 @@ class RecorderService : Service() {
   private fun capture(l: Live) {
     var record: AudioRecord? = null
     var codec: MediaCodec? = null
+    var reopens = 0
     var writer: OggOpus.Writer? = null
     var stream: FileOutputStream? = null
     val gaps = JSONArray()
     var stopped = ""
     try {
       record = openRecord() ?: throw Refused("The microphone couldn't be opened.")
+      mic = record
       val rate = record.sampleRate
       codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
       codec.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, 1).apply {
@@ -347,9 +371,11 @@ class RecorderService : Service() {
       codec.start()
       record.startRecording()
       if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw Refused("The microphone is in use by something else.")
-      watchSilenced(record, l)
+      watchSilenced(l)
       Recordings.write(l.dir, meta(l, "recording"))
       l.began.countDown()
+      lastSound = SystemClock.elapsedRealtime()
+      main.postDelayed(watch, 2000)
 
       val voice = testVoice()
       var voiceAt = 0
@@ -412,26 +438,59 @@ class RecorderService : Service() {
       while (running) {
         if (paused) {
           // the microphone is let go while paused (its indicator goes out), and opened again on Resume
-          record.stop()
+          try { record?.stop() } catch (e: Exception) { /* opened again below */ }
           Recordings.write(l.dir, meta(l, "paused", gaps = gaps))
           wake?.let { if (it.isHeld) it.release() }
           synchronized(lock) { while (paused && running) lock.wait() }
           if (!running) break
           wake?.acquire()
-          record.startRecording()
-          if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) { stopped = "mic"; break }
+          lastSound = SystemClock.elapsedRealtime()
+          try { record?.startRecording() } catch (e: Exception) { /* opened again below */ }
+          if (record?.recordingState != AudioRecord.RECORDSTATE_RECORDING) reopen = true
           Recordings.write(l.dir, meta(l, "recording", gaps = gaps))
           continue
         }
-        val n = record.read(pcm, 0, frame, AudioRecord.READ_BLOCKING)
-        if (n < 0) { stopped = "mic"; break }
-        if (n == 0) continue
+        if (reopen) {
+          // the microphone went away under the recording (an error, or no sound for some seconds): it is opened
+          // again, every few seconds for about a minute, and for as long as a call lasts. What was heard stays, the
+          // stretch without sound is noted, and the recording goes on
+          try { record?.release() } catch (e: Exception) { /* gone */ }
+          record = null
+          mic = null
+          l.stalled = true
+          val again = openRecord(rate)
+          val ok = again != null && try { again.startRecording(); again.recordingState == AudioRecord.RECORDSTATE_RECORDING } catch (e: Exception) { false }
+          if (!ok) {
+            again?.release()
+            val inCall = getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+            if (!inCall && ++reopens > 20) { stopped = "mic"; break }
+            if (reopens == 1 || inCall) main.post { live?.let { notifyOngoing(it) } }
+            synchronized(lock) { if (running && !paused) lock.wait(3000) }
+            continue
+          }
+          Log.i(TAG, "the microphone was opened again")
+          record = again
+          mic = again
+          reopens = 0
+          reopen = false
+          l.stalled = false
+          lastSound = SystemClock.elapsedRealtime()
+          gaps.put(JSONObject().put("at", l.seconds()).put("why", "mic"))
+          Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
+          main.post { live?.let { notifyOngoing(it) } }
+          continue
+        }
+        val n = record!!.read(pcm, 0, frame, AudioRecord.READ_BLOCKING)
+        // an error (the object is dead and must be made again), or the watch ended a read that gave nothing
+        if (n < 0) { reopen = true; continue }
+        if (n == 0) { if (!reopen) Thread.sleep(5); continue }
+        lastSound = SystemClock.elapsedRealtime()
         // a call, or another app that outranks this one: Android hands over silence. That stretch is left out, and
         // noted, and the recording goes on when the microphone is back
-        val held = l.held.isNotEmpty()
+        val held = l.silenced
         if (held != wasHeld) {
           wasHeld = held
-          if (held) gaps.put(JSONObject().put("at", l.seconds()).put("why", l.held))
+          if (held) gaps.put(JSONObject().put("at", l.seconds()).put("why", "call"))
           Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
           main.post { live?.let { notifyOngoing(it) } }
         }
@@ -475,6 +534,8 @@ class RecorderService : Service() {
       try { writer?.close() } catch (e: Exception) { try { stream?.close() } catch (e2: Exception) { /* closed */ } }
       try { record?.stop() } catch (e: Exception) { /* not started */ }
       record?.release()
+      mic = null
+      main.removeCallbacks(watch)
       try { codec?.stop() } catch (e: Exception) { /* not started */ }
       codec?.release()
       recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
@@ -497,13 +558,13 @@ class RecorderService : Service() {
   }
 
   /** Android says when it silences this app's microphone (a call) and when it gives it back. */
-  private fun watchSilenced(record: AudioRecord, l: Live) {
+  private fun watchSilenced(l: Live) {
     if (Build.VERSION.SDK_INT < 29) return
-    val session = record.audioSessionId
     val cb = object : AudioManager.AudioRecordingCallback() {
       override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+        val session = mic?.audioSessionId ?: return
         val mine = configs.firstOrNull { it.clientAudioSessionId == session } ?: return
-        l.held = if (mine.isClientSilenced) "call" else ""
+        l.silenced = mine.isClientSilenced
       }
     }
     recordingCallback = cb
@@ -525,7 +586,7 @@ class RecorderService : Service() {
     val b = NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_notify)
       .setContentTitle(if (isPaused) "Recording paused" else if (held) "Recording is waiting" else "Recording")
-      .setContentText(if (held && !isPaused) "A call has the microphone. It goes on when the call ends." else l.name)
+      .setContentText(if (!held || isPaused) l.name else if (l.held == "call") "A call has the microphone. It goes on when the call ends." else "Waiting for the microphone. It goes on when it is back.")
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)

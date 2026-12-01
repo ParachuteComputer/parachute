@@ -14,6 +14,7 @@
       "reach": ["voice"]
     },
     "app": ["open"],
+    "opens": [{ "type": "recording", "path": "Recordings/" }],
     "needs": 10
   }
 }

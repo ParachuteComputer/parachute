@@ -4,10 +4,14 @@
 // and Send carries it to the vault in numbered parts; a page that dies mid-recording loses nothing.
 import { expect, test } from "./test";
 import type { Page } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { api, hubState, VAULT } from "./hub";
 import { ui } from "./helpers";
 
-test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
+// RECORDER_VOICE_WAV: a WAV the fake microphone plays (in a loop) instead of its beep, for the long run's transcript
+test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+  ...(process.env.RECORDER_VOICE_WAV ? [`--use-file-for-fake-audio-capture=${process.env.RECORDER_VOICE_WAV}`] : [])] } });
 
 type Note = { id: string; path: string; content?: string; tags?: string[]; metadata?: Record<string, unknown> };
 const kept = async () => (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Recordings/")}&include_content=true&include_metadata=true&limit=50`)) as Note[];
@@ -45,14 +49,14 @@ test("one tap records with its time and shape, and the app says so on its own li
   await expect(open.locator("audio")).toHaveAttribute("src", /^blob:/);
 
   await open.getByRole("textbox", { name: "Name" }).fill("Bee course");
-  await open.getByRole("textbox", { name: "Tags" }).fill("talk, Bee Course");
   await open.getByRole("button", { name: "Send to your vault" }).click();
   await expect(open.getByRole("button", { name: "Open its note" })).toBeVisible({ timeout: 30_000 });
 
   const notes = await kept();
   expect(notes).toHaveLength(1);
   expect(notes[0].path).toMatch(/^Recordings\/\d{4}\/\d\d-\d\d\/\d\d-\d\d Bee course$/);
-  expect(notes[0].tags).toEqual(expect.arrayContaining(["talk", "bee-course"]));
+  // typed as the applet's record says its notes are (`opens`), so Vault lists recordings as a table
+  expect(notes[0].tags).toContain("recording");
   expect(notes[0].content).toContain("# Bee course");
   expect(notes[0].metadata).toMatchObject({ source: "voice", transcribe_stub: true });
   const atts = (await api(hubState(), "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
@@ -118,4 +122,59 @@ test("it goes on while another screen is open, and Pause holds the time; Stop on
   await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().click();
   const back = page.frameLocator("iframe.applet-frame:visible");
   await expect(back.getByRole("button", { name: /Recording \d{4}/ })).toContainText("On this device");
+});
+
+// The proof run, not part of the suite: RECORDER_LONG_MINUTES=20 RECORDER_LONG_OUT=<folder> (and RECORDER_VOICE_WAV for
+// words). It records that long in the browser, sends it, and writes what the vault holds into the folder: each part's
+// file (for ffprobe) and the note.
+test("a long recording in the browser: a new part every ten minutes, and all of it reaches the vault", async ({ page }) => {
+  const minutes = Number(process.env.RECORDER_LONG_MINUTES ?? 0);
+  test.skip(!minutes, "set RECORDER_LONG_MINUTES (20 for the proof)");
+  test.setTimeout((minutes + 20) * 60_000);
+  const out = process.env.RECORDER_LONG_OUT ?? "test-results/recorder-long";
+  mkdirSync(out, { recursive: true });
+  const log: string[] = [];
+  const say = (l: string) => { log.push(`${new Date().toISOString().slice(11, 19)} ${l}`); writeFileSync(join(out, "run.log"), `${log.join("\n")}\n`); };
+  const app = await recorder(page);
+  await app.getByRole("button", { name: "Record", exact: true }).click();
+  const timer = app.getByRole("timer");
+  await expect(timer).toHaveText("0:01", { timeout: 20_000 });
+  const t0 = Date.now();
+  for (let m = 1; m <= minutes; m++) {
+    await page.waitForTimeout(60_000 - ((Date.now() - t0) % 60_000));
+    say(`after ${Math.round((Date.now() - t0) / 1000)} s the recorder says ${await timer.innerText()}`);
+  }
+  const elapsed = (Date.now() - t0) / 1000 + 1;
+  const said = seconds(await timer.innerText());
+  await page.screenshot({ path: join(out, "recording.png") });
+  await app.getByRole("button", { name: "Stop", exact: true }).click();
+  const open = app.getByRole("dialog");
+  await expect(open).toBeVisible({ timeout: 30_000 });
+  say(`stopped at ${said} s after ${Math.round(elapsed)} s: ${(await open.locator(".rec-facts").first().innerText()).replace(/\s+/g, " ")}`);
+  // it counted the time that passed, within a few seconds
+  expect(Math.abs(said - elapsed)).toBeLessThan(6);
+  await open.getByRole("textbox", { name: "Name" }).fill("Bee course in the browser");
+  await open.getByRole("button", { name: "Send to your vault" }).click();
+  await expect(open.getByRole("button", { name: "Open its note" })).toBeVisible({ timeout: 300_000 });
+  await page.screenshot({ path: join(out, "sent.png") });
+  const [note] = await kept();
+  const atts = (await api(hubState(), "GET", `notes/${note.id}/attachments`)) as { id: string; path: string; mimeType: string; metadata?: Record<string, unknown> }[];
+  expect(atts).toHaveLength(Math.ceil(said / 600));
+  for (const a of [...atts].sort((x, y) => Number(x.metadata?.segment_index) - Number(y.metadata?.segment_index))) {
+    const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${a.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
+    const file = `part-${String(a.metadata?.segment_index).padStart(2, "0")}.${a.mimeType.split("/")[1]}`;
+    writeFileSync(join(out, file), new Uint8Array(await r.arrayBuffer()));
+    say(`in the vault: ${file} from ${a.path}`);
+  }
+  // the hub's transcriber, where this hub has one: wait for each part's words
+  const wait = Number(process.env.RECORDER_LONG_WORDS_MINUTES ?? 0);
+  let body = note.content ?? "";
+  for (let i = 0; i < wait * 6; i++) {
+    body = ((await kept())[0]?.content) ?? "";
+    if (!/_Transcript pending/.test(body)) break;
+    await page.waitForTimeout(10_000);
+  }
+  writeFileSync(join(out, "note.md"), body);
+  writeFileSync(join(out, "attachments.json"), JSON.stringify((await api(hubState(), "GET", `notes/${note.id}/attachments`)), null, 1));
+  say(`the note holds ${body.split(/\s+/).length} words; still waiting for ${(body.match(/_Transcript pending/g) ?? []).length} part(s)`);
 });
