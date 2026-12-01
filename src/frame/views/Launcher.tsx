@@ -94,7 +94,7 @@ export default function Launcher() {
         {read && anyApplets && ownOnes.length > 0 && !newOnes.length && vaults.every((v) => (counts[v.key] ?? 0) === 0) && <li className="entry-quiet">None of your own yet: ask your AI to make one.</li>}
       </ol>
       {/* what an applet is built from, beside asking for one (T-476 appletkit, Aaron's yes to call b) */}
-      {read && <p className="entry-quiet launcher-parts-line">Ask your AI for an applet; it builds with these, in your look: <Link to="/parts">Parts for building applets</Link></p>}
+      {read && <p className="entry-quiet">Your AI builds applets from these, in your look: <Link to="/parts">Parts for building applets</Link></p>}
       {/* Parachute's own (docs/design/PARACHUTE-SOURCE.md), in the home: from the app, each with Pin and Make it mine */}
       {ownOnes.length > 0 && h0 && <>
         <h2 className="lately-label">From Parachute</h2>

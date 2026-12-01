@@ -378,9 +378,9 @@ const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNo
 const GROUPS = ["All","The screen","Showing things","Taking words","Actions","States","Notes and links","Time and state","Layout"];
 
 /** A component of the person's own (a record tagged `component` in a vault of theirs), as the app hands it in `ready`. */
-type Own = { id: string; name: string; glyph?: string; note?: string; vault: string; props: string[] };
-/** The name an applet imports it by: the id in capitals (`seed-order` is SeedOrder). */
-const importName = (id: string) => id.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
+type Own = { id: string; name: string; glyph?: string; note?: string; vault: string; key?: string; props: string[] };
+/** A name to import it by: the id in capitals (`seed-order` is SeedOrder), a letter first when it starts with a figure. */
+const importName = (id: string) => { const n = id.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(""); return /^[0-9]/.test(n) ? `Part${n}` : n; };
 
 /** Your own parts: the components in your vaults, each with the line that imports it into an applet (the shelf). */
 function Yours({ own }: { own: Own[] }) {
@@ -388,8 +388,8 @@ function Yours({ own }: { own: Own[] }) {
     <section className="parts-part" id="yours" aria-label="Your own">
       <h2>Your own</h2>
       {own.length ? <>
-        <p>Components in your vaults. Any applet of yours imports one by its id, as it imports a part:</p>
-        <List label="Your components" hideLabel rows={own.map((c) => ({ key: `${c.vault} ${c.id}`, title: c.name, glyph: c.glyph || undefined,
+        <p>Components in your vaults. An applet in the same vault imports one by its id, as it imports a part; to use one in another vault, bring it in first (its menu on Applets).</p>
+        <List label="Your components" hideLabel rows={own.map((c) => ({ key: `${c.key ?? c.vault} ${c.id}`, title: c.name, glyph: c.glyph || undefined,
           meta: <>{c.note && <>{c.note}<br /></>}<code>{`import ${importName(c.id)} from "component:${c.id}";`}</code></>,
           aside: c.vault }))} />
       </> : <p className="parts-quiet">None yet. A part you draw in one applet and want in another becomes a component: a record tagged <code>component</code>, imported by <code>component:</code> and its id. Ask your AI to make one from an applet's own part.</p>}

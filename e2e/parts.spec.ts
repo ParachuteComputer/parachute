@@ -15,33 +15,33 @@ test("Applets leads to the parts, drawn live by the kit in the applet frame, and
   const own = await api(hubState(), "POST", "notes", { path: `Components/Seed order ${stamp}`, extension: "tsx", tags: ["component"],
     content: "export default function SeedOrder() { return null; }", metadata: { component: { contract: 1, id: `seed-order-${stamp}`, name: `Seed order ${stamp}` } } });
   try {
-  await page.goto("/applets");
-  await ui(page).getByRole("link", { name: "Parts for building applets" }).click();
-  await expect(page).toHaveURL(/\/parts$/);
-  const frame = page.frameLocator("iframe.applet-frame");
-  await expect(frame.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
-  // every part has its section; a part that needs a vault says why it isn't drawn
-  await expect(frame.locator("section.parts-part")).toHaveCount(CATALOGUE.length + LAYOUT.length + 1);
-  // the person's own, with how to import it
-  await expect(frame.locator("section#yours")).toContainText(`import SeedOrder${stamp.charAt(0).toUpperCase()}${stamp.slice(1)} from "component:seed-order-${stamp}";`);
-  await expect(frame.locator("section#Record")).toContainText("Not drawn here, because");
-  // a live example is the kit's own part: the button says what it did with the kit's toast
-  await frame.locator("section#toast").getByRole("button", { name: "Say it worked" }).click();
-  await expect(frame.locator(".pa-toast")).toContainText("Saved");
-  // and the drawer rises over the page
-  await frame.getByRole("button", { name: "Open the drawer" }).click();
-  await expect(frame.getByRole("dialog")).toContainText("Richard Powers");
-  await frame.getByRole("dialog").getByRole("button", { name: "Finished" }).click();
-  await expect(frame.getByRole("dialog")).toHaveCount(0);
-  // what useSaved keeps is there on coming back
-  const count = frame.locator("section#useSaved");
-  await count.getByRole("button", { name: "Count one more" }).click();
-  await expect(count).toContainText("1 so far");
-  // the kit sends what it saved within 250 ms: wait for the device to hold it, not for a time
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("parts")).map((k) => localStorage.getItem(k)).join(" "))).toContain('"catalogue-count":1');
-  await page.getByRole("link", { name: "Back" }).click();
-  await expect(page).toHaveURL(/\/applets$/);
-  await ui(page).getByRole("link", { name: "Parts for building applets" }).click();
-  await expect(page.frameLocator("iframe.applet-frame").locator("section#useSaved")).toContainText("1 so far");
-  } finally { await api(hubState(), "DELETE", `notes/${own.id}`); }
+    await page.goto("/applets");
+    await ui(page).getByRole("link", { name: "Parts for building applets" }).click();
+    await expect(page).toHaveURL(/\/parts$/);
+    const frame = page.frameLocator("iframe.applet-frame");
+    await expect(frame.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
+    // every part has its section; a part that needs a vault says why it isn't drawn
+    await expect(frame.locator("section.parts-part")).toHaveCount(CATALOGUE.length + LAYOUT.length + 1);
+    // the person's own, with how to import it
+    await expect(frame.locator("section#yours")).toContainText(`import SeedOrder${stamp.charAt(0).toUpperCase()}${stamp.slice(1)} from "component:seed-order-${stamp}";`);
+    await expect(frame.locator("section#Record")).toContainText("Not drawn here, because");
+    // a live example is the kit's own part: the button says what it did with the kit's toast
+    await frame.locator("section#toast").getByRole("button", { name: "Say it worked" }).click();
+    await expect(frame.locator(".pa-toast")).toContainText("Saved");
+    // and the drawer rises over the page
+    await frame.getByRole("button", { name: "Open the drawer" }).click();
+    await expect(frame.getByRole("dialog")).toContainText("Richard Powers");
+    await frame.getByRole("dialog").getByRole("button", { name: "Finished" }).click();
+    await expect(frame.getByRole("dialog")).toHaveCount(0);
+    // what useSaved keeps is there on coming back
+    const count = frame.locator("section#useSaved");
+    await count.getByRole("button", { name: "Count one more" }).click();
+    await expect(count).toContainText("1 so far");
+    // the kit sends what it saved within 250 ms: wait for the device to hold it, not for a time
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("parts")).map((k) => localStorage.getItem(k)).join(" "))).toContain('"catalogue-count":1');
+    await page.getByRole("link", { name: "Back" }).click();
+    await expect(page).toHaveURL(/\/applets$/);
+    await ui(page).getByRole("link", { name: "Parts for building applets" }).click();
+    await expect(page.frameLocator("iframe.applet-frame").locator("section#useSaved")).toContainText("1 so far");
+  } finally { await api(hubState(), "DELETE", `notes/${own.id}`).catch(() => {}); }
 });

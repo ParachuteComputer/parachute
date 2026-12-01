@@ -188,8 +188,8 @@ function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   }
 }
 
-/** The app addresses the frame may send the person to: the vault list, a vault, a note, an applet, Settings, Add; and the
- *  shell's own editor (a new note, a note's words), Connect, Capture and Journal (docs/SIMPLE.md). */
+/** The app addresses the frame may send the person to: the vault list, a vault, a note, an applet, Settings, Add, Parts
+ *  (from Applets); and the shell's own editor (a new note, a note's words), Connect, Capture and Journal (docs/SIMPLE.md). */
 export function allowedDestination(to: string): boolean {
   let u: URL;
   try { u = new URL(to, "http://app.invalid"); } catch { return false; }

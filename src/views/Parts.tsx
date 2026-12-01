@@ -28,13 +28,18 @@ const ROUTER = createRouter([
 ]);
 const GRANT = {};
 
-/** The person's own components: in each vault of theirs on this device, its name, id, glyph, note and props. Names
- *  only, never code: the page shows how to import one, it runs none. */
+/** How long the page waits for the person's vaults before it draws without their components: a hub that doesn't answer
+ *  (a box asleep) must not hold the parts, which need no vault, behind it. */
+const OWN_WAIT_MS = 2000;
+/** The person's own components: in each vault of theirs on this device, its name, id, glyph, note and props. It hands
+ *  the page names only (the read itself is the shared one, code included, that Applets also uses). One made for a newer
+ *  Parachute is left out: it can't be imported here. */
 async function ownComponents() {
   const mine = listVaults().filter((v) => whoseOf(v) === "mine");
   const read = await Promise.all(mine.map((v) => refreshComponents(v).catch(() => null)));
-  return read.flatMap((r, i) => (r?.state === "ok" ? r.entries.map((c) => ({ id: c.component.id, name: c.component.name, glyph: c.component.glyph, ...(c.component.note ? { note: c.component.note } : {}), vault: mine[i].vault, props: Object.keys(c.component.props) })) : []));
+  return read.flatMap((r, i) => (r?.state === "ok" ? r.entries.filter((c) => !c.newer).map((c) => ({ id: c.component.id, name: c.component.name, glyph: c.component.glyph, ...(c.component.note ? { note: c.component.note } : {}), vault: mine[i].vault, key: mine[i].key, props: Object.keys(c.component.props) })) : []));
 }
+const inTime = <T,>(p: Promise<T>, ms: number, otherwise: T) => Promise.race([p, new Promise<T>((done) => setTimeout(() => done(otherwise), ms))]);
 
 export default function Parts() {
   const [page, setPage] = useState<string | null>(null);
@@ -45,7 +50,7 @@ export default function Parts() {
     let on = true;
     // what it saved is in hand before its first paint, as for any applet
     void deviceSaved().load(SUBJECT).then(() => { if (on) setSaved(true); });
-    void ownComponents().then((o) => { if (on) setOwn(o); }, () => { if (on) setOwn([]); });
+    void inTime(ownComponents(), OWN_WAIT_MS, []).then((o) => { if (on) setOwn(o); }, () => { if (on) setOwn([]); });
     prepare(body, "tsx").then(({ compiled }) => {
       if (!on) return;
       if (compiled?.ok) setPage(appletPage("tsx", body, compiled.js, "Parts")); else setError(compiled?.error ?? "it couldn't be read");
