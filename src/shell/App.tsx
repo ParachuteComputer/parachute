@@ -84,12 +84,12 @@ function Taps() {
     opened.current = true;
     void relistVaults();
   }, [location.pathname]);
-  // back in the app (another tab, the console, another app): asked again soon, so a vault made there shows (T-476)
+  // back in the app (another tab, the console, another app): asked again soon, so a vault made there shows (T-476).
+  // Only when the app comes back into view (focus also moves between the shell and an applet's frame)
   useEffect(() => {
     const back = () => { if (document.visibilityState === "visible") void relistVaults(Date.now(), BACK_MS); };
     document.addEventListener("visibilitychange", back);
-    window.addEventListener("focus", back);
-    return () => { document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", back); };
+    return () => document.removeEventListener("visibilitychange", back);
   }, []);
   return null;
 }

@@ -38,7 +38,7 @@ export function namesOf(refs: readonly VaultRef[], choices: readonly Choice[] = 
  *  list, or it went missing or was put back): it reaches none until they are picked again. Said plainly, no blame. */
 export const unconfirmedLine = (applet: string) => `${applet} reaches no vault here until you pick its vaults again`;
 export const reachLine = (applet: string, refs: readonly VaultRef[], choices?: readonly Choice[], one = false) =>
-  (one ? `${applet} works in ${namesOf(refs.slice(0, 1), choices)[0] ?? "your main vault"}` : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
+  (one ? worksIn(refs, choices) : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
 /** Where one of Parachute's own works (Journal, Capture: T-476), as its row in Settings says it. */
 export const worksIn = (refs: readonly VaultRef[], choices?: readonly Choice[]) => `Works in: ${namesOf(refs.slice(0, 1), choices)[0] ?? "your main vault"}`;
 
@@ -66,7 +66,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
 export function PickSheet({ name, initial, onSave, onCancel, error, passcode, one = false, mineOnly = false }: {
   name: string; initial: readonly VaultRef[]; onSave: (picked: VaultRef[]) => void; onCancel: () => void; error?: string | null;
   /** the passcode's box, when approving here asks it (levels) */ passcode?: { value: string; set: (v: string) => void } | null; one?: boolean;
-  /** only the person's own vaults (where Journal or Capture keeps its notes) */ mineOnly?: boolean }) {
+  /** only the person's own vaults (where Journal or Capture works) */ mineOnly?: boolean }) {
   const [choices] = useState(() => pickChoices().filter((c) => !mineOnly || !c.theirs));
   const title = one ? `Where does ${name} work?` : `Which vaults may ${name} reach?`;
   const [ticked, setTicked] = useState<VaultRef[]>(() => sortPick(initial));

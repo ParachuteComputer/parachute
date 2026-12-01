@@ -104,3 +104,37 @@ describe("a new person's first vault, made in the app", () => {
     }
   });
 });
+
+// New vault (T-476): the listing step carries the name; its token makes that vault, is ended, and the vault opens as the
+// person's at write. Only the name asked for opens; a page with Create new vaults unticked makes nothing.
+function makeStep(name: string) {
+  localStorage.setItem(PENDING, JSON.stringify({ parachute: P, step: "list", why: "open", how: "page", whose: "mine", make: { name, line: "The podcast I make with Yun" }, back: "/vaults/new", issuer: HUB, tokenEndpoint: `${HUB}/oauth/token`,
+    revocationEndpoint: `${HUB}/oauth/revoke`, clientId: "c1", codeVerifier: "v", state: "s2", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
+}
+describe("New vault on Parachute Cloud", () => {
+  it("makes the vault named, ends the token, then asks for it at write as the person's, carrying their line", async () => {
+    const seen: Seen = { revoked: 0, made: [], tools: [] };
+    vi.stubGlobal("fetch", hub(VAULTS_AND_CREATE, made, seen));
+    makeStep("podcast");
+    const next = await finishStep("code", "s2");
+    expect(seen.made).toEqual(["podcast"]);
+    expect(seen.revoked).toBe(1);
+    expect("go" in next && next.go).toContain("scope=vault%3Apodcast%3Aread+vault%3Apodcast%3Awrite");
+    const p = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; whose: string; say?: string };
+    expect([p.step, p.vault, p.whose, p.say]).toEqual(["open", "podcast", "mine", "The podcast I make with Yun"]);
+  });
+  it("a token that may not make vaults makes nothing and says why; it is ended", async () => {
+    const seen: Seen = { revoked: 0, made: [], tools: [] };
+    vi.stubGlobal("fetch", hub("account:u1:vaults:*:write", made, seen));
+    makeStep("podcast");
+    await expect(finishStep("code", "s2")).rejects.toThrow(/Create new vaults was unticked/);
+    expect(seen.made).toEqual([]);
+    expect(seen.revoked).toBe(1);
+  });
+  it("an answer naming another vault opens nothing", async () => {
+    const seen: Seen = { revoked: 0, made: [], tools: [] };
+    vi.stubGlobal("fetch", hub(VAULTS_AND_CREATE, () => made("family"), seen));
+    makeStep("podcast");
+    await expect(finishStep("code", "s2")).rejects.toThrow(/named another vault/);
+  });
+});

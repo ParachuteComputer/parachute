@@ -8,6 +8,7 @@ import { useNavigate } from "react-router";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { useVaults } from "../vault/hooks";
 import { isVaultName } from "../vault/address";
+import { cleanFolder } from "../vault/folder";
 import { HubRefused } from "../vault/parachute";
 import { homeVault } from "../shell/frameSource";
 import { originOf, hostOf } from "../vault/store";
@@ -18,13 +19,13 @@ export type Audience = "people" | "apart" | "topic";
 const AUDIENCES: { id: Audience; label: string; hint: string }[] = [
   { id: "people", label: "People I'll share it with", hint: "Everyone you invite reads all of it." },
   { id: "apart", label: "An AI or app I keep apart", hint: "It sees this vault and none of your other notes." },
-  { id: "topic", label: "Just me, for a topic", hint: "A folder does this better." },
+  { id: "topic", label: "Just me, for a topic", hint: "a folder" },
 ];
 
 /** A vault's name from what was typed: lowercase, spaces to hyphens, nothing a vault name can't hold. */
 export const nameFrom = (typed: string) => typed.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").replace(/^[-_]+/, "").slice(0, 64);
-/** A folder's name from what was typed: plain words, no path parts. */
-export const folderFrom = (typed: string) => typed.replace(/[\u0000-\u001f\\/:*?"<>|#[\]^]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+/** A folder's name from what was typed (vault/folder.ts), or "" when it is none. */
+export const folderFrom = (typed: string) => cleanFolder(typed) ?? "";
 
 export default function NewVault() {
   const vaults = useVaults();

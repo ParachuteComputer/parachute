@@ -3,6 +3,7 @@
 // (which a person's vault can replace) never writes: it only sends the person here. Only the person's own words: never
 // an app's own note (settings, frame, theme, pointers) or code, which the note view offers no Edit for either.
 import { heldLevel } from "../vault/reach";
+import { cleanFolder } from "../vault/folder";
 import { DRAFT_LATEST, DRAFT_RETURN } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
@@ -48,7 +49,7 @@ export default function NoteEdit() {
   const isNew = id === undefined;
   // a new note in a folder (New vault's "Just me, for a topic" starts a folder: T-476): the folder's plain name
   const [params] = useSearchParams();
-  const folder = isNew ? (params.get("folder") ?? "").replace(/[\u0000-\u001f\\/:*?"<>|#[\]^]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const folder = isNew ? cleanFolder(params.get("folder") ?? "") ?? "" : "";
   const [note, setNote] = useState<Note | null>(null);
   // what the person typed, kept for this tab while the hub is asked for write (shell/WriteAsk.tsx leaves the page):
   // back here, it is as they left it

@@ -9,7 +9,7 @@
 // Kept on this device, never in a record: what the hub last listed, which hubs the person reaches every vault of, and the
 // vaults they waved away (Not now, or signed out of on purpose), so those don't come back.
 import { beginSignIn, dropPending } from "./oauth";
-import { describe, everyVault, listedFrom } from "./parachute";
+import { CLOUD, describe, everyVault, listedFrom } from "./parachute";
 import { readHosted } from "./hosted";
 import { isVaultName, MAX_VAULTS } from "./address";
 import type { ElsewhereRow, SharedRow } from "./parachute";
@@ -65,6 +65,7 @@ const listedOn = (hub: string) => found.get(hub) ?? read().listed[hub] ?? [];
  *  device doesn't read. */
 export function noteListed(hub: string, vaults: readonly string[], more?: { shared?: readonly SharedRow[]; elsewhere?: readonly ElsewhereRow[]; front?: string }) {
   const h = originOf(hub);
+  const changed = JSON.stringify(found.get(h) ?? null) !== JSON.stringify(vaults);
   found.set(h, [...vaults]);
   const k = read();
   let next = JSON.stringify(k.listed[h] ?? []) !== JSON.stringify(vaults) ? { ...k, listed: { ...k.listed, [h]: [...vaults] } } : k;
@@ -72,7 +73,8 @@ export function noteListed(hub: string, vaults: readonly string[], more?: { shar
   if (more) next = { ...next, shared: { ...next.shared, [h]: [...(more.shared ?? [])] }, elsewhere: { ...next.elsewhere, [h]: [...(more.elsewhere ?? [])] },
     front: more.front ? { ...next.front, [h]: more.front } : next.front };
   if (next !== k) write(next);
-  told();
+  // told only when what was found changed: a listing that says the same again redraws nothing
+  if (next !== k || changed) told();
 }
 
 /** The vaults someone shared with the person on `hub`, as its last sign-in listed them (Parachute Cloud, T-476). */
@@ -203,8 +205,10 @@ export function runsHub(hub: string): boolean {
   return read().admin.includes(h) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v));
 }
 
-/** Is `hub` a Parachute Cloud door where this device holds a vault the person said is theirs? */
-const ownsOnCloud = (hub: string) => { const h = originOf(hub); return listVaults().some((v) => originOf(v.issuer) === h && v.door === "cloud" && isMine(v)); };
+/** Is `hub` Parachute Cloud itself (never a door that only calls itself "cloud": any hub can say that of itself), where
+ *  this device holds a vault the person said is theirs? Cloud's account is one person's, and its listing names their
+ *  own vaults apart from the ones shared with them. */
+const ownsOnCloud = (hub: string) => { const h = originOf(hub); return h === originOf(CLOUD) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v)); };
 
 export type OpenLine = "yours" | "someone else's" | "someone else's, trusted";
 

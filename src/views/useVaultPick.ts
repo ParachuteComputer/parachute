@@ -131,7 +131,7 @@ export async function keepOwnPick(name: OfficialName, label: string, pick: Vault
   return null;
 }
 
-/** Where Journal or Capture keeps its notes on this device: its pick (signed, or kept here), else the home. `held:
+/** Where Journal or Capture works on this device: its pick (signed, or kept here), else the home. `held:
  *  false`: picked, but this device doesn't hold that vault (it doesn't run elsewhere in the meantime). Only one of the
  *  person's own vaults counts. `unconfirmed`: on a device that checks approvals, one was seen and none counts now (or
  *  the read failed): it runs nowhere until a pick is signed again, never in the home by default. */

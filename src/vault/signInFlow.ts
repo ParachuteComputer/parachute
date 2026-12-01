@@ -220,14 +220,18 @@ export async function startNewVault(hub: string, name: string, line: string | nu
       const r = e as { code?: string; message?: string } | null;
       // the hub's own no (a name taken, a name it doesn't take): the person answers it here
       if (r?.code === "invalid_name" || r?.code === "refused") throw new HubRefused(r.message || "Your Parachute didn't make the vault.");
-      // a key the hub doesn't take for this (not its admin, an older hub): its own page instead
+      // no answer: it may have been made (it shows in Vault if so)
+      if (r?.code === "unreachable") throw new Error(`Your Parachute didn't answer. Try again in a moment: if ${name} was made, it shows in Vault.`);
+      // a key the hub doesn't take for this (not its admin, an older hub): as without a key, below
       made = null;
     }
+    // only the vault asked for opens as theirs (never another name the hub answers with)
     const n = (made as { name?: unknown } | null)?.name;
-    if (isVaultName(n)) return openMade(parachute, n, line, f);
+    if (n === name) return openMade(parachute, n, line, f);
+    if (made !== null) throw new Error(`Your Parachute's answer named another vault. Nothing was opened: if ${name} was made, it shows in Vault.`);
   }
   // a box's sign-in can list vaults, never make one: its own page does (and the vault shows here when the person is back)
-  if (parachute.door !== "cloud") throw new HubRefused("Your Parachute makes a vault on your key's word, and this device doesn't hold your key. Make it on your Parachute's own page: it shows in Vault when you come back.");
+  if (parachute.door !== "cloud") throw new HubRefused("Make it on your Parachute's own page. It shows here when you're back.");
   return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: "/vaults/new", make: { name, ...(line ? { line } : {}) } }, f);
 }
 
@@ -280,11 +284,16 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // New vault: this token's one job is to make it; ended whatever comes of that
     const end = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
     let made: string;
-    try { made = await createWithToken(p.accountMcp, token.access_token, pending.make.name, f); }
-    catch (e) {
+    try {
+      // the page let this sign-in see the vaults only (Create new vaults unticked): nothing to try
+      if (!canCreate(token.scope)) throw new HubRefused("Parachute Cloud's page didn't let Parachute make vaults (Create new vaults was unticked). Nothing was made.");
+      made = await createWithToken(p.accountMcp, token.access_token, pending.make.name, f);
+    } catch (e) {
       if (e instanceof HubRefused) throw e;
       throw new Error(`Parachute couldn't tell whether ${pending.make.name} was made. If it was, it shows in Vault in a moment.`);
     } finally { await end(); }
+    // only the vault asked for opens as theirs (never another name the hub answers with)
+    if (made !== pending.make.name) throw new Error(`Parachute Cloud's answer named another vault. Nothing was opened: if ${pending.make.name} was made, it shows in Vault.`);
     return { go: await openMade(p, made, pending.make.line ?? null, f) };
   }
   if (pending.step === "list") {
