@@ -66,7 +66,7 @@ test("a link inside a note's text goes through the note's route like any other",
   await allowApplet(page, "Recipe box");
   // the plain note view, where the note's text is links
   await page.goto(`/v/${VAULT}/n/${await noteId("Welcome")}?with=vault`);
-  await ui(page).getByRole("link", { name: "Recipes/Tomato toast" }).click();
+  await ui(page).getByRole("link", { name: "Tomato toast", exact: true }).click(); // a link reads as its note's name (T-476)
   await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");
 });
 

@@ -46,7 +46,7 @@ export default function LinkTest() {
     await expect(said.getByRole("link")).toHaveCount(3);
     await expect(said.getByRole("link", { name: /nosuch|letters/ })).toHaveCount(0);
     // a wikilink to nothing in the vault is drawn as missing, the other as a link
-    await expect(frame(page).locator("#note a", { hasText: "Recipes/Rice and beans" })).toBeVisible();
+    await expect(frame(page).locator("#note a", { hasText: "Rice and beans" }) /* a link reads as its note's name (T-476) */).toBeVisible();
 
     // vault:ULID → the Welcome note, in Vault (no applet opens it)
     await said.getByRole("link", { name: `${VAULT}:${welcome}` }).click();
@@ -59,7 +59,7 @@ export default function LinkTest() {
 
     // [[wikilink]] inside a note → the note it names, in the same vault
     await chip(page, /Link test/);
-    await frame(page).locator("#note a", { hasText: "Recipes/Rice and beans" }).click();
+    await frame(page).locator("#note a", { hasText: "Rice and beans" }) /* a link reads as its note's name (T-476) */.click();
     await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Rice and beans");
 
     // a long-press (a right-click here) asks with Open with…
