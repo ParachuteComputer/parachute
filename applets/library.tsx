@@ -1470,10 +1470,9 @@ const ChapterProse = memo(function ChapterProse({
 
 const STYLES = `
 .lib-texts { display: grid; gap: 8px; }
-.lib-texts .lib-text-row { display: grid; justify-items: start; width: 100%; height: auto; gap: 4px; text-align: start; padding: var(--pad); border: var(--line-head); border-radius: var(--radius-field); background: var(--surface, transparent); color: var(--text); cursor: pointer; font: inherit; }
-.lib-texts .lib-text-row:hover { background: var(--tint); }
-.lib-text-title { font: var(--title-weight) var(--fs-head)/1.25 var(--serif); }
-.lib-text-first { font: var(--fs-lead)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lib-seg .lib-seg-b, .lib-interlinear .lib-iword, .lib-uline-head .pa-button, .lib-tbook .lib-linkish, .lib-tword .lib-tword-place { text-decoration: none; }
+.lib-text-first { display: block; font: var(--fs-lead)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lib-text-meta { display: block; }
 .lib-tbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 var(--gap); }
 .lib-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: var(--line-head); border-radius: var(--radius-field); }
 .lib-seg .lib-seg-b { min-height: 36px; color: var(--muted); }
@@ -1490,9 +1489,10 @@ const STYLES = `
 .lib-uline { margin: 0 0 var(--gap); }
 .lib-uline-head { display: flex; align-items: flex-start; gap: 6px; }
 .lib-uline-head > :first-child { flex: 1; min-width: 0; }
-.lib-interlinear { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding-inline-start: 15px; }
-.lib-interlinear .lib-iword { display: grid; height: auto; gap: 1px; justify-items: start; text-align: start; padding: 6px 8px; min-height: 44px; border: 1px solid transparent; border-radius: var(--radius-field); background: transparent; color: var(--text); cursor: pointer; font: inherit; max-width: 100%; }
-.lib-interlinear .lib-iword:hover, .lib-interlinear .lib-iword-open { border-color: var(--line-color, currentColor); background: var(--tint); }
+.lib-interlinear { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 6px 0 0; padding-inline-start: 15px; }
+.lib-interlinear .lib-iword { white-space: normal; display: grid; height: auto; gap: 1px; justify-items: start; text-align: start; padding: 6px 8px; min-height: 44px; border: 1px solid transparent; border-radius: var(--radius-field); background: transparent; color: var(--text); cursor: pointer; font: inherit; max-width: 100%; }
+.lib-interlinear .lib-iword:hover, .lib-interlinear .lib-iword-open { background: var(--tint); }
+.lib-interlinear .lib-iword-open { box-shadow: inset 0 -2px 0 var(--accent); }
 .lib-iword-native { font: var(--fs-body)/1.4 var(--serif); }
 .lib-iword-translit { font: italic var(--fs-small)/1.3 var(--serif); color: var(--text); }
 .lib-iword-gloss { font: var(--fs-label)/1.3 var(--sans); color: var(--muted); max-width: 16ch; overflow-wrap: anywhere; }
@@ -1512,7 +1512,8 @@ const STYLES = `
 .lib-tword-where { font: 600 var(--fs-label) var(--sans); color: var(--muted); }
 .lib-tword-line { font: italic var(--fs-small)/1.4 var(--serif); }
 .lib-sit { display: grid; gap: var(--gap); max-width: 40rem; }
-.lib-sit-verse { padding: calc(var(--pad) * 1.5) 0; }
+.lib-sit-verse { padding: 4px 0 0; }
+.lib-sit .lib-tplain { padding-inline-start: 0; }
 .lib-sit-verse .lib-tline-native { font: var(--fs-title)/1.6 var(--serif); }
 .lib-sit-line { margin: 0 0 12px; }
 .lib-sit-pick { margin: 0 0 4px; font: var(--fs-body)/1.5 var(--serif); }
@@ -3541,13 +3542,15 @@ export default function Library() {
         ) : homeTab === "texts" && texts.length ? (
           <section className="lib-texts" aria-label="Texts">
             <p className="lib-muted">Prayers and verses you practise: chant along, take them word by word, or sit with one verse.</p>
-            {texts.map((t) => (
-              <Button key={t.id} kind="quiet" className="lib-text-row" onClick={() => setRoute({ view: "text", textId: t.id })}>
-                <span className="lib-text-title">{t.title}</span>
+            <List label="Texts" hideLabel rows={texts.map((t) => ({
+              key: t.id,
+              title: t.title,
+              meta: <>
                 <span className="lib-text-first" lang={t.script === "deva" ? "sa-Deva" : t.script === "hebr" ? "he" : undefined} dir={t.dir}>{t.verses[0]?.lines[0]?.text || t.verses[0]?.lines[0]?.translit}</span>
-                <span className="lib-muted">{[languageName(t.language), `${t.verses.length} ${t.verses.length === 1 ? "verse" : "verses"}`, sitDay(t.sit, when.stamp(Date.now()).slice(0, 10)) ? "sitting with a verse" : ""].filter(Boolean).join(" · ")}</span>
-              </Button>
-            ))}
+                <span className="lib-text-meta">{[languageName(t.language), `${t.verses.length} ${t.verses.length === 1 ? "verse" : "verses"}`, sitDay(t.sit, when.stamp(Date.now()).slice(0, 10)) ? "sitting with a verse" : ""].filter(Boolean).join(" · ")}</span>
+              </>,
+              onPress: () => setRoute({ view: "text", textId: t.id }),
+            }))} />
           </section>
         ) : (
           <>

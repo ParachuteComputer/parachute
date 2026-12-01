@@ -50,6 +50,12 @@ Spanish with English sounds today. The rest is four more pull requests.
 - **Listen and repeat**: ▶, ▶ slow (playback rate 0.7, pitch kept), Record; the learner's attempt plays beside the
   word and is kept on the word (`attempt`) only on Keep. It never replaces `sound`.
 
+### Words from texts a learner practises (T-557)
+
+Sanskrit is learned from prayers, not conversation: Library's **Learn this word** makes a word from a text, its cards
+show the line it came from and play it, and new Sanskrit words come by how many of the learner's texts hold them.
+[SACRED-TEXTS.md](SACRED-TEXTS.md).
+
 ## More
 
 ### What we keep from Fluent Forever, and what we change
