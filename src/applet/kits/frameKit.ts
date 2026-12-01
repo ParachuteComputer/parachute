@@ -390,6 +390,9 @@ export const FRAME_KIT = String.raw`(function () {
     if (!answered(p, !!m.error && (m.error.code === "too_many_pending" || (m.error.code === "rate_limited" && (m.error.message || "rate_limited") === "rate_limited")))) {
       if (m.error) { var er = new Error(m.error.message || m.error.code); er.code = m.error.code; p.rej(er); } else p.res(m.result);
     }
+    // a field cleared by the applet once a call it waited on came back (a note sent, then its draft emptied) is seen
+    // a moment after, with no tap of the person's needed
+    if (editingSaid) setTimeout(tellEditing, 100);
     pump();
   });
   function frameFetch(input, init) {

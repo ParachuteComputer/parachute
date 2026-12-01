@@ -375,10 +375,12 @@ export default function AppletScreen() {
 
   // its code changed while it is open (sims FINDINGS row 12): the rechecks above see only reads this screen makes again,
   // so a write made elsewhere while it runs (its AI changing it) went unseen until the person left and came back. Its
-  // note is watched with the vault's live query; changed code reads it again from the hub, as being shown again does:
-  // the card shows over the old version, or (a quiet change, applet/useCarried.ts) the new one runs. While the person
-  // has words typed in it (the kit says so: modules/editing.ts), the new version waits behind a line until they take
-  // it, so nothing they typed goes. Its fields changing reads nothing again here (the rechecks above, as before)
+  // note is watched with the vault's live query (its exact path: one socket of its own while it is open); changed code
+  // is read from the hub at once and the screen rechecks, as being shown again does: the card shows over the old
+  // version, or (a quiet change, applet/useCarried.ts) the new one runs. While the person has words typed in it (the
+  // kit says so: modules/editing.ts), the new version waits behind a line until the words are gone or they tap. Its
+  // fields changing reads nothing again here (the rechecks above, as before). The other rechecks (shown again, Try
+  // again) don't wait for typed words, as before
   const runningCode = useRef<string | null>(null);
   runningCode.current = loaded.state === "ok" && !loaded.official ? loaded.source.text : null;
   // the path watched: kept through a reload's "loading", so the watch isn't ended and made again for each read
@@ -386,15 +388,21 @@ export default function AppletScreen() {
   if (loaded.state === "ok") watched.current = loaded.official ? null : loaded.entry.path;
   else if (loaded.state !== "loading") watched.current = null;
   const watchPath = watched.current;
+  // whether the frame running now says the person has words typed in it (a new frame says nothing until they type)
   const editing = useRef(false);
   const [newerWaits, setNewerWaits] = useState(false);
   const newerWaitsRef = useRef(false);
   newerWaitsRef.current = newerWaits;
+  // the code it runs changed by any way (taken here, or by another recheck): a line about a waiting version is done
+  useEffect(() => { setNewerWaits(false); }, [runningCode.current]); // eslint-disable-line react-hooks/exhaustive-deps
   const takeNewer = () => {
     setNewerWaits(false);
     if (!rec || !appletId) return;
-    askAgain(rec.key, (read) => idOf(read) === appletId);
-    setRecheck((n) => n + 1);
+    // the hub's answer now, kept as the copy the recheck reads (a revalidation already on its way may be from before
+    // the change); the copy differing tells the rechecks above too
+    const read = `/api/notes?${new URLSearchParams({ id: appletId, include_content: "true" })}`;
+    void (keptClientFor(rec) as unknown as { request(path: string, init?: RequestInit): Promise<unknown> }).request(read, { cache: "reload" })
+      .catch(() => null).then(() => setRecheck((n) => n + 1));
   };
   const takeNewerRef = useRef(takeNewer);
   takeNewerRef.current = takeNewer;
@@ -408,8 +416,10 @@ export default function AppletScreen() {
     };
     let off = () => {};
     try {
-      // a snapshot comes again after the socket reconnects: a change made while it was down is seen there
-      off = clientFor(rec).subscribe({ pathPrefix: watchPath, includeContent: true }, { onSnapshot: (ns) => seen(ns.find((n) => n.id === appletId)), onUpsert: seen, onRemove: () => {} });
+      // a snapshot comes again after the socket reconnects: a change made while it was down is seen there. Moved or
+      // removed, it leaves this path: read again, and the screen says what it is now
+      off = clientFor(rec).subscribe({ path: watchPath, includeContent: true }, { onSnapshot: (ns) => seen(ns.find((n) => n.id === appletId)), onUpsert: seen,
+        onRemove: (id) => { if (id === appletId) takeNewerRef.current(); } });
     } catch { /* no live query on this vault: being shown again still reads it */ }
     return () => off();
   }, [rec?.key, appletId, watchPath]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -587,7 +597,7 @@ export default function AppletScreen() {
   const [backHeld, setBackHeld] = useState(false);
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
-    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); }
+    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); editing.current = false; }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
     if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
@@ -661,10 +671,10 @@ export default function AppletScreen() {
     ...(entry.services.length ? [createServicesModule(async () => (brokerRef.current ? brokerRef.current.broker : null), () => servicesWhy.current)] : []),
     // a page with embeds grows to its content, and they follow it (docs/design/EMBED.md)
     ...(entry.embeds.length ? [createPageModule((l) => setHostHeight((h) => grow(h, l.height)))] : []),
-    // one Back for a hold that grew during a tap (one, however much it grew), and never more than MAX_BACKS waiting
-    // whether the person has words typed in it: a newer version of it waits while they do (above)
-    // (their words gone, saved or cleared: a version that waited is taken then)
+    // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
+    // gone (sent and cleared), a version that waited is taken
     createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
+    // one Back for a hold that grew during a tap (one, however much it grew), and never more than MAX_BACKS waiting
     createBackModule((depth) => {
       const b = backHold.current;
       if (depth > b.depth && tappingIn(() => frameEl.current)) b.given += 1;

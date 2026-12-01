@@ -165,7 +165,9 @@ vault's live query, and changed code reads it again from the hub, as being shown
 old version, or on Cloud the new one runs with the quiet line. Only its code changing does this; its fields changing
 reads nothing again (the screen's other rechecks see those, as before). While the person has words typed in it (the
 kit tells the app, `editing.now`), the new version waits behind a line, "A new version of … is ready. It shows when
-you're done typing · Show it now", and is taken once the words are gone (saved or cleared) or on the tap.
+you're done typing · Show it now", and is taken once the fields are empty (the applet cleared them after sending, or
+the person did) or on the tap. Only this watch waits: leaving and coming back, or another recheck, takes the new
+version as before (a draft kept with `useSaved` comes back in it).
 
 - **What the removed tap protected against:** new code running before the person sees that it changed: a change they
   didn't ask for, or a change that does something they wouldn't want with what the applet reads.

@@ -66,6 +66,11 @@ test("the open applet follows a change to its code at once; with words typed in 
     await expect(page.getByText("code changed since you allowed it")).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Allow this version" }).click();
     await expect(frame(page).getByRole("heading", { name: "Fourth version" })).toBeVisible();
+
+    // the new version's frame starts with nothing typed: the next change is taken at once, with no line
+    await change(id, "Fourth version", "Fifth version");
+    await expect(page.getByText("code changed since you allowed it")).toBeVisible({ timeout: 15_000 });
+    await expect(line).toHaveCount(0);
   } finally {
     if (id) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }
