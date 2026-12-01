@@ -10,7 +10,8 @@
 //! Errors are `{ code, message }`. Codes: `no_key`, `no_session`, `not_granted` (no such service in the session),
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
-//! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `storage`,
+//! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
+//! (an image that can't be cleaned of metadata or brought within the relay's limits: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -770,6 +771,19 @@ fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
+/// What the media server's refusal means, in words (buzz-media `error.rs` maps its refusals to these statuses).
+fn upload_refused(status: u16, bytes: &[u8]) -> String {
+    let image = bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"GIF8") || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
+    match status {
+        422 if image => "This image carries hidden details the chat server won't accept.".into(),
+        422 => "The chat server won't accept this file as it is.".into(),
+        413 => "This file is larger than the chat server takes.".into(),
+        415 => "The chat server doesn't take this kind of file.".into(),
+        429 => "The chat server is busy. Try again in a minute.".into(),
+        _ => format!("The chat server didn't take the file (it answered {status})."),
+    }
+}
+
 /// A media type as a header can carry it.
 fn media_type_ok(t: &str) -> bool {
     !t.is_empty() && t.len() <= 200 && t.contains('/') && t.bytes().all(|b| (0x20..=0x7e).contains(&b))
@@ -1254,7 +1268,8 @@ impl Broker {
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        let bytes = bytes::Bytes::from(decode_body(body_b64)?);
+        // cleaned first, so the hash signed and sent is of the bytes that go
+        let bytes = bytes::Bytes::from(crate::media::sanitize_image_for_upload(decode_body(body_b64)?).map_err(|line| no("unsendable", line))?);
         let hash = sha256_hex(&bytes);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
@@ -1284,7 +1299,7 @@ impl Broker {
         let res = res.ok_or_else(|| no("unreachable", "The media server didn't answer."))?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(no("failed", format!("The media server refused the file ({status}).")));
+            return Err(no("failed", upload_refused(status, &bytes)));
         }
         let body = read_capped(res, 1024 * 1024).await?;
         serde_json::from_slice(&body).map_err(|_| no("failed", "The media server's answer wasn't a descriptor."))

@@ -44,6 +44,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 # The update's file, checked against the feed's sum as it downloads (updates.rs); the version already in the lockfile.
 sha2 = "0.10"
+# Images are cleaned of metadata before upload, as the relay requires (media.rs, from the Uni app, which pins the same).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Desktop keeps the key in the OS keyring; Android in the Keystore (gen/android/.../KeyPlugin.kt).
@@ -89,3 +91,5 @@ strip = true
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 # The Buzz pairing relay itself, run in-process for the pairing test (tests/pairing.rs).
 buzz-pair-relay = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }
+# The relay's own upload checks, so the media tests hold the cleaner to them and not to a copy (tests/media_relay.rs).
+buzz-media = { git = "https://github.com/unforcedagi/buzz.git", rev = "5669fdcbc13aa85b0edede555478ae11b6771e0a" }
