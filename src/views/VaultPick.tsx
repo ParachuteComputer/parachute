@@ -40,11 +40,11 @@ export const unconfirmedLine = (applet: string) => `${applet} reaches no vault h
 export const reachLine = (applet: string, refs: readonly VaultRef[], choices?: readonly Choice[], one = false) =>
   (one ? worksIn(refs, choices) : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
 /** Where one of Parachute's own works (Journal, Capture: T-476), as its row in Settings says it. */
-export const worksIn = (refs: readonly VaultRef[], choices?: readonly Choice[]) => `Works in: ${namesOf(refs.slice(0, 1), choices)[0] ?? "your main vault"}`;
+export const worksIn = (refs: readonly VaultRef[], choices?: readonly Choice[]) => `Works in: ${refs.length ? namesLine(namesOf(refs, choices)) : "your main vault"}`;
 
 /** The ticks: one per vault on offer; `one`: a choice of one. */
-export function PickTicks({ choices, ticked, onChange, legend = "Which vaults may it reach?", one = false, legendHidden = false }: {
-  choices: readonly Choice[]; ticked: readonly VaultRef[]; onChange: (next: VaultRef[]) => void; legend?: string; one?: boolean;
+export function PickTicks({ choices, ticked, onChange, legend = "Which vaults may it reach?", one = false, legendHidden = false, mineOnly = false }: {
+  choices: readonly Choice[]; ticked: readonly VaultRef[]; onChange: (next: VaultRef[]) => void; legend?: string; one?: boolean; mineOnly?: boolean;
   /** the sheet says it in its heading already */ legendHidden?: boolean }) {
   const on = (r: VaultRef) => ticked.some((t) => sameRef(t, r));
   const flip = (r: VaultRef) => onChange(one ? [r] : on(r) ? ticked.filter((t) => !sameRef(t, r)) : [...ticked, r]);
@@ -57,7 +57,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
           {(c.home || c.theirs || !c.held) && <span className="quiet"> · {[c.home ? "main" : null, c.theirs ? "someone else's" : null, c.held ? null : "not on this device yet"].filter(Boolean).join(" · ")}</span>}
         </span></label>
       ))}
-      <p className="small quiet">{one ? "Only your own vaults. Whoever else is in the one you pick reads what goes there." : "Only the vaults you tick. A vault you add later isn't in it until you tick it here."}</p>
+      <p className="small quiet">{one ? "Only your own vaults. Whoever else is in the one you pick reads what goes there." : mineOnly ? "Only your own vaults. With two ticked, a line over it says where a note goes: it starts on your main vault each time." : "Only the vaults you tick. A vault you add later isn't in it until you tick it here."}</p>
     </fieldset>
   );
 }
@@ -68,7 +68,7 @@ export function PickSheet({ name, initial, onSave, onCancel, error, passcode, on
   /** the passcode's box, when approving here asks it (levels) */ passcode?: { value: string; set: (v: string) => void } | null; one?: boolean;
   /** only the person's own vaults (where Journal or Capture works) */ mineOnly?: boolean }) {
   const [choices] = useState(() => pickChoices().filter((c) => !mineOnly || !c.theirs));
-  const title = one ? `Where does ${name} work?` : `Which vaults may ${name} reach?`;
+  const title = one || mineOnly ? `Where does ${name} work?` : `Which vaults may ${name} reach?`;
   const [ticked, setTicked] = useState<VaultRef[]>(() => sortPick(initial));
   const cancel = useRef<HTMLButtonElement>(null);
   const press = useSettledPress(700);
@@ -77,7 +77,7 @@ export function PickSheet({ name, initial, onSave, onCancel, error, passcode, on
     <div className="sheet-scrim sheet-over-frames" role="presentation">
       <section className="sheet" role="dialog" aria-modal="true" aria-label={title}>
         <h2>{title}</h2>
-        <PickTicks choices={choices} ticked={ticked} onChange={setTicked} one={one} legend={title} legendHidden />
+        <PickTicks choices={choices} ticked={ticked} onChange={setTicked} one={one} mineOnly={mineOnly} legend={title} legendHidden />
         {passcode && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode.value} onChange={(e) => passcode.set(e.target.value)} /></label>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions">
@@ -95,6 +95,18 @@ export function PickLine({ text, onChange, onDismiss, act = "Change" }: { text: 
     <p className="pick-line" role="note">
       <span>{text}</span> · <button type="button" className="link-button" onClick={(e) => { if (e.isTrusted) onChange(); }}>{act}</button>
       {onDismiss && <button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={onDismiss}>×</button>}
+    </p>
+  );
+}
+
+/** Capture working in more than one of the person's vaults (T-476, DESIGN §3): "to ari ▾" over where it writes; a tap
+ *  lists the others, and one runs Capture there this once. It starts on the main vault each time it opens. */
+export function ToLine({ here, vaults, onPick }: { here: string; vaults: readonly { key: string; name: string }[]; onPick: (key: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <p className="pick-line to-line" role="note">
+      <span>to</span> <button type="button" className="link-button" aria-haspopup="true" aria-expanded={open} aria-label={`Capturing to ${here}: change`} onClick={(e) => { if (e.isTrusted) setOpen((x) => !x); }}>{here} ▾</button>
+      {open && vaults.filter((v) => v.name !== here).map((v) => <span key={v.key}> · <button type="button" className="link-button" onClick={(e) => { if (e.isTrusted) onPick(v.key); }}>{v.name}</button></span>)}
     </p>
   );
 }

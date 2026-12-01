@@ -6,7 +6,8 @@
 import { useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
-import { homeVault, setHome } from "../shell/frameSource";
+import { homeVault } from "../shell/frameSource";
+import { chooseMain } from "../vault/mainChoice";
 import { readSettings, useSettings } from "../shell/homeSettings";
 import { useVaults } from "../vault/hooks";
 import { useWhose } from "../vault/whose";
@@ -38,7 +39,7 @@ export function OtherHomes({ onChosen }: { onChosen?: (v: VaultRecord) => void }
   if (!others.length) return <p className="small">No other vault of yours is on this device. <Link to="/add">Add a Parachute</Link>, or sign in again to yours in Settings.</p>;
   const oneHub = new Set(others.map((v) => v.issuer)).size <= 1;
   return <p className="home-choices">{others.map((v) => (
-    <button key={v.key} type="button" className="quiet-button" onClick={() => { setHome(v.key); void readSettings(); onChosen?.(v); }}>
+    <button key={v.key} type="button" className="quiet-button" onClick={() => { void chooseMain(v); void readSettings(); onChosen?.(v); }}>
       Make {v.vault} your main vault{oneHub ? "" : ` on ${siteOf(v.issuer)}`}
     </button>))}</p>;
 }
