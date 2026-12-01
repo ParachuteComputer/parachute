@@ -62,6 +62,7 @@ import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
+import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
 import { vaultsDeps } from "../shell/vaultsDeps";
@@ -672,14 +673,18 @@ export default function AppletScreen() {
   const router = useMemo(() => (rec && entry && reader ? createRouter([
     // its `here`: this vault, or for Home's Inbox/ line Capture's (none to add to while that isn't here: no create)
     ((h, add) => (vaultModRef.current = createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
-      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data) })))(
+      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
+        // its own long recordings (voice.recordings), for attachRecording
+        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key) } : {}) })))(
       loaded.state === "ok" && loaded.here ? findVault(loaded.here) ?? rec : rec, !(loaded.state === "ok" && loaded.here === null)),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
-    createVoiceModule(!!entry.manifest.reach?.includes("voice"), { record: (max) => (tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())) }),
+    createVoiceModule(!!entry.manifest.reach?.includes("voice"), { record: (max) => (tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())),
+      // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
+      long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind
@@ -706,6 +711,9 @@ export default function AppletScreen() {
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
+  // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
+  const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;
+  useEffect(() => (voiceSubject ? tellLive(voiceSubject, (going) => sessionNow.current?.sendEvent("voice.live", going)) : undefined), [voiceSubject]);
 
   // the note it is handed: one it claims, never its own note, and only to the code that was allowed
   const note = loaded.state === "ok" ? loaded.note : null;

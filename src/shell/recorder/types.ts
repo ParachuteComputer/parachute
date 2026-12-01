@@ -1,0 +1,96 @@
+// The long recorder (docs/design/RECORDER.md): what the shell asks of whatever records on this device. Two do:
+// native.ts (Android 10+: a foreground service, files in the app's own folder) and web.ts (everywhere else: the page's
+// MediaRecorder, every second written to IndexedDB). Both keep a recording in parts of ten minutes, each a whole file
+// that plays alone, and both keep what was heard when the app dies mid-recording.
+
+/** Ten minutes a part: what one transcription call takes (core's `segment_index`). */
+export const PART_S = 600;
+export const NAME_MAX = 100;
+
+/** Where a recording was sent: the record it is on, and which parts are there (their stored paths, in order). */
+export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; done: boolean };
+
+/** A recording kept on this device. */
+export type Rec = {
+  id: string;
+  name: string;
+  /** When it began, epoch ms. */
+  started: number;
+  seconds: number;
+  parts: number;
+  bytes: number;
+  /** Each part's type: "audio/ogg" (Android), "audio/webm" or "audio/mp4" (a browser's own). */
+  type: string;
+  state: "recording" | "paused" | "done";
+  /** Why it ended, when not by Stop: the storage ran out, the microphone went, or the app died and it was recovered. */
+  stopped?: "storage" | "mic" | "recovered";
+  /** Stretches left out because something else had the microphone (a call): where in the recording, in seconds. */
+  gaps?: { at: number; why: string }[];
+  sent?: Sent;
+};
+
+/** The one being recorded now. */
+export type Live = {
+  id: string;
+  /** The applet it is for. */
+  subject: string;
+  name: string;
+  state: "recording" | "paused";
+  /** Why it is waiting ("call": something else has the microphone), else "". */
+  held: string;
+  seconds: number;
+  bytes: number;
+  /** How loud each tenth of a second since `since` was, 0 to 1, and the count to ask from next time. */
+  levels: number[];
+  seq: number;
+};
+
+export type RecorderBackend = {
+  /** Whether it goes on with the screen off and the app in the background. */
+  background: boolean;
+  start(subject: string, name: string): Promise<Live>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  /** Ends it; the recording as kept, or null when nothing was heard. */
+  stop(): Promise<Rec | null>;
+  status(since: number): Promise<Live | null>;
+  /** This applet's recordings, newest first. One the app died on comes back here as `recovered`. */
+  list(subject: string): Promise<Rec[]>;
+  part(subject: string, id: string, n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
+  rename(subject: string, id: string, name: string): Promise<void>;
+  /** Where it was sent, kept beside it. */
+  note(subject: string, id: string, sent: Sent): Promise<void>;
+  remove(subject: string, id: string): Promise<void>;
+};
+
+const isSent = (x: unknown): x is Sent => !!x && typeof x === "object" && typeof (x as Sent).vault === "string" && typeof (x as Sent).note === "string"
+  && Array.isArray((x as Sent).parts) && (x as Sent).parts.every((p) => typeof p === "string");
+
+/** A recording as a backend said it, read strictly (the native side's answer is another program's). */
+export function asRec(x: unknown): Rec | null {
+  if (!x || typeof x !== "object") return null;
+  const r = x as Record<string, unknown>;
+  if (typeof r.id !== "string" || !/^r[a-z0-9]{6,24}$/.test(r.id) || typeof r.started !== "number") return null;
+  const state = r.state === "recording" || r.state === "paused" ? r.state : "done";
+  const stopped = r.stopped === "storage" || r.stopped === "mic" || r.stopped === "recovered" ? r.stopped : undefined;
+  const gaps = Array.isArray(r.gaps) ? r.gaps.flatMap((g) => (g && typeof g === "object" && typeof (g as { at?: unknown }).at === "number" ? [{ at: (g as { at: number }).at, why: String((g as { why?: unknown }).why ?? "") }] : [])) : [];
+  return {
+    id: r.id, name: typeof r.name === "string" ? r.name.slice(0, NAME_MAX) : "", started: r.started,
+    seconds: typeof r.seconds === "number" && r.seconds >= 0 ? r.seconds : 0,
+    parts: typeof r.parts === "number" && Number.isInteger(r.parts) && r.parts >= 0 ? r.parts : 0,
+    bytes: typeof r.bytes === "number" && r.bytes >= 0 ? r.bytes : 0,
+    type: typeof r.type === "string" ? r.type : "audio/ogg", state,
+    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { ...r.sent, transcribe: r.sent.transcribe === true, done: r.sent.done === true } } : {}),
+  };
+}
+
+export function asLive(x: unknown): Live | null {
+  if (!x || typeof x !== "object") return null;
+  const l = x as Record<string, unknown>;
+  if (l.live === false || typeof l.id !== "string" || typeof l.subject !== "string") return null;
+  return {
+    id: l.id, subject: l.subject, name: typeof l.name === "string" ? l.name : "", state: l.state === "paused" ? "paused" : "recording",
+    held: typeof l.held === "string" ? l.held : "", seconds: typeof l.seconds === "number" ? l.seconds : 0, bytes: typeof l.bytes === "number" ? l.bytes : 0,
+    levels: Array.isArray(l.levels) ? l.levels.filter((v): v is number => typeof v === "number") : [], seq: typeof l.seq === "number" ? l.seq : 0,
+  };
+}

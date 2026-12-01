@@ -312,6 +312,11 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 :root.keyboard-up .update-line { display: none; }
+/* a recording going on this device (shell/RecordingLine.tsx): the same line, shown also over the keyboard (the microphone is on) */
+:root.keyboard-up .update-line.recording-line { display: flex; height: 44px; }
+.recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
+.rec-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--danger, #b3261e); }
+.rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--muted, currentColor); }
 .update-progress { display: block; width: 100%; height: 6px; margin: 8px 0 2px; accent-color: var(--primary); }
 /* an applet's signals (services/signals.ts): its count, beside its glyph */
 .home-bar-place { position: relative; }

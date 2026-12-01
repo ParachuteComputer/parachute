@@ -8,6 +8,7 @@ pub mod approve;
 mod cards;
 pub mod door;
 mod files;
+mod recorder;
 pub mod pictures;
 mod updates;
 pub mod key;
@@ -117,6 +118,7 @@ pub fn run() {
         .plugin(notify::plugin())
         .plugin(notify::push_plugin())
         .plugin(files::plugin())
+        .plugin(recorder::plugin())
         .plugin(updates::plugin());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
@@ -141,6 +143,17 @@ pub fn run() {
             files::open_link,
             pictures::web_picture,
             files::save_file,
+            recorder::rec_available,
+            recorder::rec_start,
+            recorder::rec_status,
+            recorder::rec_pause,
+            recorder::rec_resume,
+            recorder::rec_stop,
+            recorder::rec_list,
+            recorder::rec_part,
+            recorder::rec_rename,
+            recorder::rec_note,
+            recorder::rec_remove,
             saved::saved_get,
             saved::saved_put,
             saved::saved_file_put,

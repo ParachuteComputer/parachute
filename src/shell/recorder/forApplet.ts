@@ -1,0 +1,55 @@
+// The long recorder as one applet has it (applet/modules/voice.ts `long`, vault.ts `attachRecording`): its own
+// recordings only, named by its grant's subject; start only on the person's tap; pause, resume and stop only for a
+// recording it began.
+import type { Going, Kept, LongDeps } from "../../applet/modules/voice";
+import type { RecordingSource } from "../../applet/modules/vault";
+import { deviceRecorder, liveNow, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
+import type { Live, Rec } from "./types";
+
+export const toKept = (r: Rec): Kept => {
+  const { sent, ...rest } = r;
+  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done, transcribe: sent.transcribe } } : {}) };
+};
+const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
+
+/** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't. */
+export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error): LongDeps {
+  const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return l && l.subject === subject ? toGoing(l, await recordsInBackground()) : null; };
+  const own = () => liveNow()?.subject === subject;
+  return {
+    async start(name) {
+      if (!tapped()) throw notTapped();
+      return toGoing(await startRecording(subject, name), await recordsInBackground());
+    },
+    async pause() { if (own()) await pauseRecording(); return mine(); },
+    async resume() { if (own()) await resumeRecording(); return mine(); },
+    async stop() { if (!(await mine())) return null; const r = await stopRecording(); return r ? toKept(r) : null; },
+    now: mine,
+    recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),
+    part: async (id, n) => (await deviceRecorder()).part(subject, id, n),
+    rename: async (id, name) => (await deviceRecorder()).rename(subject, id, name),
+    remove: async (id) => (await deviceRecorder()).remove(subject, id),
+  };
+}
+
+/** One of this applet's recordings, for a send to `vault` (null: not one of its own). */
+export async function recordingSource(subject: string, id: string, vault: string): Promise<RecordingSource | null> {
+  const r = await deviceRecorder();
+  const rec = (await r.list(subject)).find((x) => x.id === id);
+  return rec ? { vault, rec, part: (n) => r.part(subject, id, n), keep: (sent) => r.note(subject, id, sent) } : null;
+}
+
+/** Tells an applet of its own recording as it goes (`voice.live`): each change with the levels since the last one
+ *  told, and null once when it ends. The way to stop telling. */
+export function tellLive(subject: string, emit: (going: Going | null) => void): () => void {
+  let told: { id: string; seq: number } | null = null;
+  let background = false;
+  void recordsInBackground().then((b) => { background = b; }, () => {});
+  return watchLive(() => {
+    const l = liveNow();
+    if (!l || l.subject !== subject) { if (told) { told = null; emit(null); } return; }
+    const fresh = told && told.id === l.id ? Math.min(l.levels.length, Math.max(0, l.seq - told.seq)) : l.levels.length;
+    told = { id: l.id, seq: l.seq };
+    emit(toGoing(l, background, fresh ? l.levels.slice(-fresh) : []));
+  });
+}

@@ -1,11 +1,23 @@
 // A newer build, said once above the bar (shell/updates.ts): Download, or Later (until a later build). On Android it
 // then says how the download goes and when Android is asking, and that an update didn't install (Why: Settings → Updates,
 // which says the same at length, and what this build is).
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";
+import RecordingLine, { useRecordingWatch } from "./RecordingLine";
+import { useLive } from "./recorder";
 
-export default function UpdateLine() {
+/** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
+ *  build. */
+export default function FootLine() {
+  useRecordingWatch();
+  const recording = useLive();
+  const [kept, setKept] = useState(false);
+  useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
+  return recording || kept ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <UpdateLine />;
+}
+
+function UpdateLine() {
   useUpdateChecks();
   const s = useUpdate();
   const { install, after } = useInstall();
