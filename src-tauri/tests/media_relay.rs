@@ -2,7 +2,8 @@
 //! its metadata, and held to the strictest media server we know, one that refuses any metadata at all (buzz-media
 //! `validation::validate_content`, at the rev the app's other relay crates pin; upstream's rules are the same):
 //! refused as made, taken once cleaned. The broker tests send pictures through `Broker::upload` to a fake Blossom server
-//! on loopback: it is asked first (BUD-06), and a picture shrinks only when the server says it is too large.
+//! on loopback: the bytes go as given (cleaning is the applet's call, `clean_image`); only when the applet asks to fit
+//! the server is it asked first (BUD-06), and then a picture shrinks only when the server says it is too large.
 #[path = "support/http_server.rs"]
 mod http_server;
 #[path = "support/images.rs"]
@@ -17,7 +18,7 @@ use nostr::base64::engine::general_purpose::STANDARD as B64;
 use nostr::base64::Engine;
 use nostr::Keys;
 use parachute_lib::media::clean;
-use parachute_lib::services::{sha256_hex, Applet, Broker};
+use parachute_lib::services::{clean_image, sha256_hex, Applet, Broker};
 use serde_json::json;
 
 /// The relay's check, with its default limits.
@@ -42,10 +43,9 @@ fn a_macos_screenshot_png_is_taken_once_cleaned() {
     assert_eq!(image::load_from_memory(&clean).unwrap().to_rgba8(), gradient(64, 40, 0));
 }
 
-#[test]
-fn an_exif_jpeg_is_taken_and_stands_upright() {
-    // 32x16, red on the left and blue on the right; EXIF says turn it a quarter clockwise (6), so it stands 16x32 with
-    // red on top
+/// A 32x16 JPEG, red on the left and blue on the right, with EXIF that says turn it a quarter clockwise (6), as a phone
+/// saves a photo taken sideways.
+fn exif_jpeg() -> Vec<u8> {
     let img = RgbImage::from_fn(32, 16, |x, _| if x < 16 { Rgb([230, 20, 20]) } else { Rgb([20, 20, 230]) });
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode_image(&img).unwrap();
@@ -57,6 +57,13 @@ fn an_exif_jpeg_is_taken_and_stands_upright() {
     let mut raw = jpeg[..2].to_vec();
     raw.extend(app1);
     raw.extend_from_slice(&jpeg[2..]);
+    raw
+}
+
+#[test]
+fn an_exif_jpeg_is_taken_and_stands_upright() {
+    // EXIF turns it a quarter clockwise, so it stands 16x32 with red on top
+    let raw = exif_jpeg();
     assert!(relay_takes(&raw).is_err(), "the relay refuses EXIF");
 
     let clean = clean(raw).unwrap();
@@ -153,10 +160,61 @@ fn broker(name: &str, keys: &Keys, relay: &str) -> Broker {
     b
 }
 
-/// The upload path itself: what reaches the media server is the cleaned image, and the hash it is signed and named by
-/// is the hash of those bytes.
+/// Upload as an applet does by default: the bytes as given, no fitting to the server.
+async fn upload(b: &Broker, k: &Keys, bytes: &[u8], kind: &str) -> Result<serde_json::Value, parachute_lib::services::Refusal> {
+    b.upload(k, "s", "r", &B64.encode(bytes), kind, false).await
+}
+
+/// Upload asking to fit the server (`fitToServer`): asked first, and shrunk only as far as it says.
+async fn fit(b: &Broker, k: &Keys, bytes: &[u8], kind: &str) -> Result<serde_json::Value, parachute_lib::services::Refusal> {
+    b.upload(k, "s", "r", &B64.encode(bytes), kind, true).await
+}
+
+/// `services.cleanImage`, as the shell runs it.
+async fn cleaned(bytes: &[u8]) -> Result<Vec<u8>, parachute_lib::services::Refusal> {
+    clean_image(&B64.encode(bytes)).await.map(|b| B64.decode(b).unwrap())
+}
+
+/// A media server that takes anything and says what it got.
+async fn takes_anything() -> (String, http_server::Log) {
+    serve(|s: &http_server::Seen| {
+        if s.path.starts_with("/.well-known/") {
+            return reply(404, &[], b"");
+        }
+        let sha = sha256_hex(&s.body);
+        reply(200, &[("content-type", "application/json")], json!({ "url": format!("http://x/{sha}"), "sha256": sha, "size": s.body.len() }).to_string().as_bytes())
+    })
+    .await
+}
+
+/// The upload sends the bytes it is given, byte for byte, named and signed by their own hash: a Mac screenshot keeps its
+/// iCCP, eXIf, iTXt, iDOT and tIME, and a phone's JPEG its EXIF. Whether a picture is cleaned is the applet's call
+/// (`services.cleanImage`), since only it knows where the file goes.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_upload_sends_the_cleaned_bytes_under_their_own_hash() {
+async fn the_upload_sends_the_bytes_it_is_given() {
+    let (origin, seen) = takes_anything().await;
+    let k = Keys::generate();
+    let b = broker("as-given", &k, &origin.replace("http://", "ws://"));
+    let png = macos_png();
+    let kinds: Vec<[u8; 4]> = png_chunks(&png).into_iter().map(|c| c.0).collect();
+    for kind in [b"iCCP", b"eXIf", b"iTXt", b"iDOT", b"tIME"] {
+        assert!(kinds.contains(kind), "the fixture has {}", String::from_utf8_lossy(kind));
+    }
+    for (raw, kind) in [(png, "image/png"), (exif_jpeg(), "image/jpeg")] {
+        let d = upload(&b, &k, &raw, kind).await.unwrap();
+        assert_eq!(d["sha256"], sha256_hex(&raw), "{kind}");
+        let sent = of(&seen, "PUT");
+        let last = sent.last().unwrap();
+        assert!(last.body == raw, "{kind}: sent byte for byte ({} bytes given, {} sent)", raw.len(), last.body.len());
+        assert_eq!(last.header("x-sha-256"), Some(sha256_hex(&raw).as_str()), "{kind}");
+    }
+    assert!(of(&seen, "HEAD").is_empty(), "no preflight unless the applet asks to fit the server");
+}
+
+/// What an applet that shares does (Rooms): `cleanImage`, then upload. What reaches the strictest media server is the
+/// cleaned image, and the hash it is signed and named by is the hash of those bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn cleaned_then_uploaded_goes_under_its_own_hash() {
     let (origin, seen) = serve(|s: &http_server::Seen| {
         if s.path.starts_with("/.well-known/") {
             return reply(404, &[], b"");
@@ -172,13 +230,15 @@ async fn the_upload_sends_the_cleaned_bytes_under_their_own_hash() {
     let k = Keys::generate();
     let b = broker("upload", &k, &origin.replace("http://", "ws://"));
     let raw = macos_png();
-    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
-    let clean = clean(raw).unwrap();
+    assert_eq!(upload(&b, &k, &raw, "image/png").await.unwrap_err().code, "failed", "as made, the relay refuses it");
+    let clean = cleaned(&raw).await.unwrap();
+    assert_eq!(clean, parachute_lib::media::clean(raw).unwrap());
+    let d = upload(&b, &k, &clean, "image/png").await.unwrap();
     assert_eq!(d["sha256"], sha256_hex(&clean));
     let sent = seen.lock().unwrap().iter().filter(|s| s.method == "PUT").cloned().collect::<Vec<_>>();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].body, clean);
-    let auth: nostr::Event = serde_json::from_slice(&B64.decode(sent[0].header("authorization").unwrap().trim_start_matches("Nostr ")).unwrap()).unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].body, clean);
+    let auth: nostr::Event = serde_json::from_slice(&B64.decode(sent[1].header("authorization").unwrap().trim_start_matches("Nostr ")).unwrap()).unwrap();
     let x = auth.tags.iter().find(|t| t.as_slice()[0] == "x").map(|t| t.as_slice()[1].clone());
     assert_eq!(x, Some(sha256_hex(&clean)), "signed for the bytes that went");
 }
@@ -189,16 +249,18 @@ async fn a_refused_image_says_why_in_words() {
     let (origin, _) = serve(|s: &http_server::Seen| if s.path.starts_with("/.well-known/") { reply(404, &[], b"") } else { reply(422, &[], b"metadata") }).await;
     let k = Keys::generate();
     let b = broker("refused", &k, &origin.replace("http://", "ws://"));
-    let e = b.upload(&k, "s", "r", &B64.encode(macos_png()), "image/png").await.unwrap_err();
+    let e = upload(&b, &k, &macos_png(), "image/png").await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), ("failed", "The media server won't take this file as it is. It said: \u{201c}metadata\u{201d}"));
-    // a PNG whose first chunk isn't its IHDR is refused here
+    // cleanImage refuses, in words, a PNG whose first chunk isn't its IHDR, and one cut short
     let mut no_ihdr = b"\x89PNG\r\n\x1a\n".to_vec();
     no_ihdr.extend(png_chunk(b"IDAT", &[0; 13]));
     no_ihdr.extend(png_chunk(b"IEND", &[]));
-    assert_eq!(b.upload(&k, "s", "r", &B64.encode(&no_ihdr), "image/png").await.unwrap_err().message, "This file is damaged or incomplete, so it can't be sent.");
-    // and what can't be cleaned is refused here, in words, before anything is sent
-    let e = b.upload(&k, "s", "r", &B64.encode(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"), "image/png").await.unwrap_err();
-    assert_eq!((e.code, e.message.as_str()), ("unsendable", "This file is damaged or incomplete, so it can't be sent."));
+    for bad in [no_ihdr, b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec()] {
+        let e = cleaned(&bad).await.unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("unsendable", "This file is damaged or incomplete, so it can't be sent."));
+    }
+    // and what isn't a picture comes back as it was
+    assert_eq!(cleaned(b"hello").await.unwrap(), b"hello");
 }
 
 /// A screenshot with a lot of detail, so its size is mostly pixels, with a Mac's metadata on it.
@@ -242,12 +304,12 @@ fn of(seen: &http_server::Log, method: &str) -> Vec<http_server::Seen> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_says_too_large_gets_the_picture_scaled_only_as_far_as_it_needs() {
     let raw = busy_screenshot(199, 149);
-    let whole = clean(raw.clone()).unwrap();
+    let whole = raw.clone();
     let limit = whole.len() / 2;
     let (origin, seen) = blossom(limit).await;
     let k = Keys::generate();
     let b = broker("too-large", &k, &origin.replace("http://", "ws://"));
-    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    let d = fit(&b, &k, &raw, "image/png").await.unwrap();
 
     let asked = of(&seen, "HEAD");
     let sent = of(&seen, "PUT");
@@ -262,25 +324,25 @@ async fn a_server_that_says_too_large_gets_the_picture_scaled_only_as_far_as_it_
     assert!(sizes[..sizes.len() - 1].iter().all(|&n| n > limit), "it shrank only while the server said too large: {sizes:?}");
     assert_eq!(*sizes.last().unwrap(), got.len());
     assert_eq!(asked.last().unwrap().header("x-sha-256"), Some(sha256_hex(got).as_str()));
-    // one step per refusal, each from the cleaned original: 0.8 of each side per step
+    // one step per refusal, each from the bytes given: 0.8 of each side per step
     let steps = (asked.len() - 1) as i32;
     let side = 0.8f64.powi(steps);
     assert_eq!(got, &parachute_lib::media::scaled(&whole, side).unwrap().unwrap(), "made from the original at 0.8^{steps}");
     let img = image::load_from_memory(got).unwrap();
     assert_eq!((img.width(), img.height()), ((199.0 * side).floor() as u32, (149.0 * side).floor() as u32));
     let kinds: Vec<[u8; 4]> = png_chunks(got).into_iter().map(|c| c.0).collect();
-    assert!(kinds.iter().all(|k| matches!(k, b"IHDR" | b"IDAT" | b"IEND")), "still clean: {kinds:?}");
+    assert!(kinds.iter().all(|k| matches!(k, b"IHDR" | b"IDAT" | b"IEND")), "a remade picture keeps no metadata: {kinds:?}");
 }
 
-/// The server says it takes the picture: it goes at its own size, only cleaned.
+/// Asked to fit, and the server says it takes the picture: it goes as given.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_that_takes_it_gets_it_unchanged_but_cleaned() {
+async fn a_server_that_takes_it_gets_it_as_given() {
     let raw = busy_screenshot(200, 150);
-    let whole = clean(raw.clone()).unwrap();
+    let whole = raw.clone();
     let (origin, seen) = blossom(usize::MAX).await;
     let k = Keys::generate();
     let b = broker("takes", &k, &origin.replace("http://", "ws://"));
-    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    let d = fit(&b, &k, &raw, "image/png").await.unwrap();
     assert_eq!(d["sha256"], sha256_hex(&whole));
     let asked = of(&seen, "HEAD");
     assert_eq!(asked.len(), 1);
@@ -294,11 +356,12 @@ async fn a_server_that_takes_it_gets_it_unchanged_but_cleaned() {
 }
 
 /// A server with no preflight (as upstream's relay today: no `HEAD /upload`, so 405) gets the picture as it is, and
-/// its own refusal reads in plain words.
+/// its own refusal reads in plain words: so does every server when the applet didn't ask to fit it (then nothing is
+/// asked first).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_with_no_preflight_gets_it_as_it_is_and_its_refusal_reads_plainly() {
     let raw = busy_screenshot(200, 150);
-    let whole = clean(raw.clone()).unwrap();
+    let whole = raw.clone();
     let limit = whole.len() / 2;
     let (origin, seen) = serve(move |s: &http_server::Seen| match s.method.as_str() {
         _ if s.path.starts_with("/.well-known/") => reply(404, &[], b""),
@@ -312,17 +375,20 @@ async fn a_server_with_no_preflight_gets_it_as_it_is_and_its_refusal_reads_plain
     .await;
     let k = Keys::generate();
     let b = broker("no-preflight", &k, &origin.replace("http://", "ws://"));
-    let e = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap_err();
-    assert_eq!(e.code, "failed");
-    assert_eq!(e.message, format!("This file is too large for the media server. It said: \u{201c}file too large: {} bytes (max {limit})\u{201d}", whole.len()));
+    let said = format!("This file is too large for the media server. It said: \u{201c}file too large: {} bytes (max {limit})\u{201d}", whole.len());
+    for (asked, heads) in [(true, 1), (false, 1)] {
+        let e = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png", asked).await.unwrap_err();
+        assert_eq!((e.code, &e.message), ("failed", &said), "fit: {asked}");
+        assert_eq!(of(&seen, "HEAD").len(), heads, "asked first only when fitting (fit: {asked})");
+    }
     let sent = of(&seen, "PUT");
-    assert_eq!(sent.len(), 1, "no shrinking without the server saying so");
-    assert_eq!(sent[0].body, whole);
+    assert_eq!(sent.len(), 2, "no shrinking without the server saying so");
+    assert!(sent.iter().all(|s| s.body == whole));
 
     // and a small one goes through as it is
     let small = busy_screenshot(20, 10);
-    let d = b.upload(&k, "s", "r", &B64.encode(&small), "image/png").await.unwrap();
-    assert_eq!(d["sha256"], sha256_hex(&clean(small).unwrap()));
+    let d = upload(&b, &k, &small, "image/png").await.unwrap();
+    assert_eq!(d["sha256"], sha256_hex(&small));
 }
 
 /// Too large and not something this device can shrink (a GIF, an animation, a WebP): the server's reason, and nothing
@@ -335,7 +401,7 @@ async fn too_large_and_unshrinkable_says_so_and_sends_nothing() {
     let mut webp = Vec::new();
     image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&gradient(48, 30, 9), 48, 30, image::ExtendedColorType::Rgba8).unwrap();
     for (bytes, kind) in [(gif(), "image/gif"), (apng().0, "image/png"), (webp, "image/webp")] {
-        let e = b.upload(&k, "s", "r", &B64.encode(bytes), kind).await.unwrap_err();
+        let e = fit(&b, &k, &bytes, kind).await.unwrap_err();
         assert_eq!((e.code, e.message.as_str()), ("failed", "This file is too large for the media server. It said: \u{201c}File too large\u{201d}"), "{kind}");
     }
     assert!(of(&seen, "PUT").is_empty());
@@ -375,11 +441,10 @@ fn palette_png() -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_that_grows_is_skipped_not_asked() {
     let raw = palette_png();
-    let whole = clean(raw.clone()).unwrap();
-    let (origin, seen) = blossom(whole.len() - 1).await;
+    let (origin, seen) = blossom(raw.len() - 1).await;
     let k = Keys::generate();
     let b = broker("grows", &k, &origin.replace("http://", "ws://"));
-    b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    fit(&b, &k, &raw, "image/png").await.unwrap();
     let sizes: Vec<usize> = of(&seen, "HEAD").iter().map(|s| s.header("x-content-length").unwrap().parse().unwrap()).collect();
     assert!(sizes.len() >= 2 && sizes.windows(2).all(|w| w[1] < w[0]), "{sizes:?}");
 }
@@ -395,7 +460,7 @@ async fn a_reason_loses_characters_that_hide_or_turn_text() {
     .await;
     let k = Keys::generate();
     let b = broker("bidi", &k, &origin.replace("http://", "ws://"));
-    let e = b.upload(&k, "s", "r", &B64.encode(b"hello"), "text/plain").await.unwrap_err();
+    let e = upload(&b, &k, b"hello", "text/plain").await.unwrap_err();
     assert_eq!(e.message, "The media server doesn't take this kind of file. It said: \u{201c}notthis type\u{201d}");
 }
 

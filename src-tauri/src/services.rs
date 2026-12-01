@@ -11,7 +11,7 @@
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
 //! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
-//! (an image that can't be cleaned of its metadata, or made smaller when the server asks: media.rs), `storage`,
+//! (an image `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -825,6 +825,13 @@ async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Se
     }
 }
 
+/// A picture (base64) without its hidden metadata, upright, at its own size (media.rs [`crate::media::clean`]); anything
+/// that isn't a PNG, JPEG, GIF or WebP comes back as it is. The applet's choice, before it shares a picture.
+pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
+    let bytes = decode_body(body_b64)?;
+    Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
+}
+
 /// How much smaller each side gets at each step when the server says a picture is too large, and how many steps at most.
 const SCALE_STEP: f64 = 0.8;
 const SCALE_STEPS: u32 = 10;
@@ -1323,24 +1330,25 @@ impl Broker {
         }
     }
 
-    /// Upload a file to the relay's media server (Blossom). An image is cleaned of its metadata first (media.rs), so the
-    /// hash signed and sent is of the bytes that go. Then the server is asked whether it would take it (BUD-06); only
-    /// when it says the file is too large is a picture made smaller, a step at a time, asking again after each, so it
-    /// shrinks only as far as the server needs. A server that doesn't answer the question gets the file as it is. Then
-    /// PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
-    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str) -> Result<Value, Refusal> {
+    /// Upload a file to the relay's media server (Blossom): the bytes it is given, unchanged, signed and named by their own
+    /// hash. Whether a picture loses its metadata first is the applet's call ([`clean_image`]): only it knows where the
+    /// file goes. With `fit` the server is asked first whether it would take it (BUD-06), and only when it says the file
+    /// is too large is a picture remade smaller, a step at a time from the bytes given, asking again after each, so it
+    /// shrinks only as far as the server needs (a remade picture keeps no metadata). A server that doesn't answer the
+    /// question gets the file as it is. Without `fit` the file just goes, and a refusal reads as the server's own words.
+    /// Then PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
+    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str, fit: bool) -> Result<Value, Refusal> {
         let call = self.call(session, service)?;
         Self::media_server(&call)?;
         let media_type = if media_type.is_empty() { "application/octet-stream" } else { media_type };
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        let body = decode_body(body_b64)?;
-        let clean = std::sync::Arc::new(prepare(move || crate::media::clean(body)).await?);
+        let given = std::sync::Arc::new(decode_body(body_b64)?);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
         let server = Self::server_tag(&call.service.origin);
-        let mut bytes = clean.to_vec();
+        let mut bytes = given.to_vec();
         let mut side = 1.0;
         let mut steps = 0u32;
         let (hash, auth) = loop {
@@ -1348,17 +1356,20 @@ impl Broker {
             let ev = blossom_event(keys, Blossom::Upload, &hash, &server)?;
             self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
             let auth = authorization(&ev);
+            if !fit {
+                break (hash, auth);
+            }
             match self.preflight(&first, &auth, &hash, bytes.len(), media_type).await {
                 Preflight::Takes | Preflight::Unsure => break (hash, auth),
                 Preflight::TooLarge(reason) => {
-                    // always from the cleaned original, so each step loses only what its own size does; a step that
-                    // comes out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
+                    // always from the bytes given, so each step loses only what its own size does; a step that comes
+                    // out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
                     let mut smaller = None;
                     while smaller.is_none() && steps < SCALE_STEPS {
                         steps += 1;
                         side *= SCALE_STEP;
-                        let clean = clean.clone();
-                        match prepare(move || crate::media::scaled(&clean, side)).await? {
+                        let given = given.clone();
+                        match prepare(move || crate::media::scaled(&given, side)).await? {
                             Some(b) if b.len() < bytes.len() => smaller = Some(b),
                             Some(_) => {}
                             None => break,
@@ -1609,9 +1620,17 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
 }
 
 #[tauri::command]
-pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String) -> Result<Value, Refusal> {
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String, fit: Option<bool>) -> Result<Value, Refusal> {
     let k = held(&app, &keys).await?;
-    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type).await
+    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type, fit.unwrap_or(false)).await
+}
+
+/// `services.cleanImage`: a picture without its hidden metadata, for an applet about to share it (media.rs). No key and
+/// no server: the bytes come back cleaned, or the reason they can't be.
+#[tauri::command]
+pub async fn svc_clean_image(body: String) -> Result<String, Refusal> {
+    clean_image(&body).await
 }
 
 #[tauri::command]
@@ -1967,8 +1986,8 @@ mod tests {
         assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "matrix", &req("GET", "x")).await), "no_token");
         assert_eq!(code(b.media(&k, "s1", "rooms", "AB", "png").await), "out_of_scope");
         assert_eq!(code(b.media(&k, "s1", "rooms", &"ab".repeat(32), "p/ng").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain").await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y", false).await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain", false).await), "out_of_scope");
         assert!(b.log_lines("vault:home/rooms@abc").is_empty(), "nothing was signed");
     }
 
