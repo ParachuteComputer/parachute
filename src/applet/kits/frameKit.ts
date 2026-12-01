@@ -92,7 +92,11 @@ export const FRAME_KIT = String.raw`(function () {
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
   var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
-    "vault.upload": 8 * 3600000 };
+    "vault.upload": 8 * 3600000,
+    // asked on the app's own sheet first (modules/vaults.ts askFirst): the person reads it as long as they like, and the
+    // answer after their yes must still land (T-476 sims: an invite sent after 20 s on the sheet showed nothing)
+    "vaults.invite": 3600000, "vaults.end": 3600000, "vaults.leave": 3600000, "vaults.copy": 3600000, "vaults.publish": 3600000, "vaults.revoke": 3600000,
+    "vaults.readOnly": 3600000, "vaults.manage": 3600000, "vaults.giveKey": 3600000, "vaults.endReach": 3600000 };
   // bytes as an ArrayBuffer (what the shell takes), from an ArrayBuffer or a view of one
   function buf(b) { return b instanceof ArrayBuffer ? b : b && ArrayBuffer.isView(b) ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : null; }
   function post(m) { parent.postMessage(m, "*"); }
@@ -672,8 +676,9 @@ export const FRAME_KIT = String.raw`(function () {
       words: function (vault) { return call("vaults", "words", { vault: vault }).then(function (r) { return r.words; }); },
       say: function (vault, line) { return call("vaults", "say", { vault: vault, line: line }).then(function (r) { return r.words; }); },
       types: function (vault) { return call("vaults", "types", { vault: vault }); },
-      // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check)
-      folders: function (vault) { return call("vaults", "folders", { vault: vault }); },
+      // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check);
+      // under a folder ("Notion/"): the folders in it, by their full names
+      folders: function (vault, under) { return call("vaults", "folders", under ? { vault: vault, under: under } : { vault: vault }); },
       query: function (vault, q) { var p = { vault: vault }; Object.keys(q || {}).forEach(function (k) { if (q[k] !== undefined) p[k] = q[k]; }); return call("vaults", "query", p); },
       get: function (vault, id) { return call("vaults", "get", { vault: vault, id: id }); },
       history: function (vault, id) { return call("vaults", "history", { vault: vault, id: id }); },

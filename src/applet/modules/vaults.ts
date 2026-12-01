@@ -563,14 +563,17 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         cap: null, validate: one(vaultOnly()),
         run: async ({ vault }: { vault: string }, _s, ctx) => { held(vault); ctx.charge(1); return types(vault).catch((e) => { throw failed(e); }); },
       },
-      // T-476: the folders that hold notes of no type, in one read of the vault (not paged out of its notes): [{ name, count }]
+      // T-476: the folders that hold notes of no type, in one read of the vault (not paged out of its notes): [{ name, count }].
+      // `under` a folder ("Notion/"): the folders in it, named in full ("Notion/Wren's notes"); a vault from before it
+      // (it groups by the top folder whatever the prefix) gives none, so the folder is one list, as it was
       folders: {
-        cap: null, validate: one(vaultOnly()),
-        async run({ vault }: { vault: string }, _s, ctx) {
+        cap: null, validate: one((p) => (vaultOnly(["under"])(p) && (p.under === undefined || outsideOk(p.under)) ? p as { vault: string; under?: string } : null)),
+        async run({ vault, under }: { vault: string; under?: string }, _s, ctx) {
           held(vault); ctx.charge(1);
           try {
             const door = await deps.door(vault);
             const u = new URLSearchParams({ "aggregate[group_by]": "folder", "aggregate[op]": "count" });
+            if (under) u.set("path_prefix", under);
             // a note of a type is browsed by its type: the folders are of what has none (the first 80 types, the most the vault binds)
             const typed = [...await namesFor(vault)].slice(0, OUTSIDE_MAX);
             if (typed.length) u.set("exclude_tag", typed.join(","));
@@ -578,7 +581,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (!Array.isArray(raw)) throw new Error("the vault gave no folder list");
             // (a name that can't be left out of a read (a comma, a hidden character) is not listed: its notes stay in the list.
             // Past 80 folders the biggest 80 are kept: the vault takes no more to leave out of a read)
-            return raw.flatMap((r: unknown) => plain(r) && typeof r.group === "string" && r.group && outsideOk(`${r.group}/`) && typeof r.value === "number" && !appsPath(`${r.group}/`) ? [{ name: r.group, count: r.value }] : [])
+            const inside = (g: string) => !under || (g.length > under.length && g.toLowerCase().startsWith(under.toLowerCase()));
+            return raw.flatMap((r: unknown) => plain(r) && typeof r.group === "string" && r.group && inside(r.group) && outsideOk(`${r.group}/`) && typeof r.value === "number" && !appsPath(`${r.group}/`) ? [{ name: r.group, count: r.value }] : [])
               .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, OUTSIDE_MAX)
               .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
           } catch (e) { throw failed(e); }

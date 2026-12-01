@@ -32,7 +32,7 @@ async function folderOf(page: Page, name: string) {
   if (!(await hasFolders())) return notes(page);
   const d = notes(page).locator(`details.folder[data-folder="${name}"]`);
   await expect(d).toBeVisible();
-  if (!(await d.evaluate((e: HTMLDetailsElement) => e.open))) await d.locator("summary").click();
+  if (!(await d.evaluate((e: HTMLDetailsElement) => e.open))) await d.locator(":scope > summary").click();
   await expect(d).toHaveAttribute("open", "");
   return d;
 }
@@ -95,8 +95,8 @@ test.describe("Vault's notes", () => {
     const folder = (name: string) => region.locator(`details.folder[data-folder="${name}"]`);
     // all the folders are there at once, folded, with how many notes each holds
     for (const name of ["Archive", "Garden", "House"]) { await expect(folder(name)).toBeVisible(); await expect(folder(name)).not.toHaveAttribute("open", ""); }
-    await expect(folder("Archive").locator("summary")).toContainText("2");
-    await expect(folder("House").locator("summary")).toContainText("2");
+    await expect(folder("Archive").locator(":scope > summary")).toContainText("2");
+    await expect(folder("House").locator(":scope > summary")).toContainText("2");
     // a folder of notes of a type only is not a folder here: those are browsed by type
     if (hasRecords) { await expect(folder("Books")).toHaveCount(0); await expect(region.getByRole("button", { name: /The Overstory/ })).toBeVisible(); }
     // the notes outside folders are the list under them, and the folders' notes are not in it
@@ -104,12 +104,16 @@ test.describe("Vault's notes", () => {
     await expect(region.getByRole("button", { name: /Paint colours/ })).toBeHidden();
 
     // the oldest folder opens to its notes (they were never in the first pages)
-    await folder("Archive").locator("summary").click();
+    await folder("Archive").locator(":scope > summary").click();
     await expect(folder("Archive").getByRole("button", { name: /Tax 2019/ })).toBeVisible();
     await expect(folder("Archive").getByRole("button", { name: /Warranty/ })).toBeVisible();
-    // a nested note sits under its top folder
-    await folder("House").locator("summary").click();
-    await expect(folder("House").getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
+    // a nested note sits in its own folder, inside its top folder (T-476 demo snag 6: an import's Meetings, Projects)
+    await folder("House").locator(":scope > summary").click();
+    await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeVisible();
+    await expect(folder("House/Upstairs").locator(".folder-name")).toHaveText("Upstairs");
+    await expect(folder("House").getByRole("button", { name: /Bedroom paint/ })).toBeHidden();
+    await folder("House/Upstairs").locator(":scope > summary").click();
+    await expect(folder("House/Upstairs").getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
 
     // the older notes outside folders come under the list (as its end scrolls near, or Older notes is tapped): the oldest
     // of them is there in the end, and no folder gained or lost a note
@@ -123,7 +127,7 @@ test.describe("Vault's notes", () => {
     await expect(region.getByRole("button", { name: "Older notes" })).toHaveCount(0);
 
     // folding hides a folder's notes; the choice holds across opening a note and coming back
-    await folder("House").locator("summary").click();
+    await folder("House").locator(":scope > summary").click();
     await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeHidden();
     await folder("Archive").getByRole("button", { name: /Warranty/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Warranty" })).toBeVisible();
@@ -213,7 +217,7 @@ test.describe("Vault's notes", () => {
     await expect.poll(async () => (await under("Garden/Compost log"))[0]?.content, { timeout: 10_000 }).toBe("Turned the pile on Sunday. It steams. Added leaves.");
     await note.getByRole("button", { name: "Done" }).click();
     await expect(note).toContainText("It steams. Added leaves.");
-    await more.locator("summary").click();
+    await more.locator(":scope > summary").click();
     await expect(note.getByRole("textbox", { name: "Add a field" })).toBeVisible();
     await expect(note.getByRole("region", { name: "Versions" })).toBeVisible();
   });

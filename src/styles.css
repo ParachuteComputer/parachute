@@ -169,7 +169,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .embed-said p { margin: 0 0 6px; }
 .sheet-over-frames { z-index: 30; }
 .grant-handed { font-family: var(--serif); font-style: italic; } /* the serif's own italic: the sans has none */
-.selftest-frames { position: fixed; left: -10000px; top: 0; width: 360px; height: 640px; overflow: hidden; }
+.selftest-frames { position: fixed; left: -10000px; top: 0; width: 360px; height: 640px; overflow: hidden; visibility: hidden; }
 .selftest-frames iframe { width: 360px; height: 640px; }
 .grant-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .grant-head h2 { margin: 0; font: 600 var(--fs-lead)/1.2 var(--serif); }

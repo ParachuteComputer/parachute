@@ -13,7 +13,8 @@ import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import type { Router } from "./router";
 import type { Resolved } from "./needs";
-import { judge, loadedAgain } from "./violations";
+import { judge, loadedAgain, probing } from "./violations";
+import { isNavProbe } from "./selftest/probe";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
 export const STOPPED_MESSAGE = "This applet tried to leave its sandbox and was stopped.";
@@ -74,6 +75,10 @@ export function useSealedFrame(opts: { srcDoc: string; router: Router; grant: Re
     const onViolation = (e: SecurityPolicyViolationEvent) => {
       if (!(e.effectiveDirective || e.violatedDirective || "").startsWith("frame-src")) return;
       onViolationRef.current?.();
+      // the self-test's own navigation probe, refused as it should be, while the self-test runs: not this frame's doing,
+      // so no frame is stopped for it (T-476 demo snag 12: Parachute's own applets no longer wait out the self-test's
+      // seconds on a first start). The probe's own frame still hears it above: it is the probe's pass
+      if (probing() && isNavProbe(e.blockedURI ?? "")) return;
       // stop this frame if it is the one that navigated, or if no one frame can be named
       if (stopOnViolation) void judge(id.current).then((w) => { if (w !== "other") { s.close(); setStopped(w === "mine" ? "named" : "unnamed"); } });
     };
