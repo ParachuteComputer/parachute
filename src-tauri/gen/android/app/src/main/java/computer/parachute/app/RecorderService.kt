@@ -475,7 +475,9 @@ class RecorderService : Service() {
           reopen = false
           l.stalled = false
           lastSound = SystemClock.elapsedRealtime()
-          gaps.put(JSONObject().put("at", l.seconds()).put("why", "mic"))
+          // one note for one place in the recording, however many tries it took there
+          val last = if (gaps.length() > 0) gaps.getJSONObject(gaps.length() - 1) else null
+          if (last == null || last.optDouble("at", -1.0) != l.seconds()) gaps.put(JSONObject().put("at", l.seconds()).put("why", "mic"))
           Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
           main.post { live?.let { notifyOngoing(it) } }
           continue
@@ -490,7 +492,10 @@ class RecorderService : Service() {
         val held = l.silenced
         if (held != wasHeld) {
           wasHeld = held
-          if (held) gaps.put(JSONObject().put("at", l.seconds()).put("why", "call"))
+          if (held) {
+            val last = if (gaps.length() > 0) gaps.getJSONObject(gaps.length() - 1) else null
+            if (last == null || last.optDouble("at", -1.0) != l.seconds()) gaps.put(JSONObject().put("at", l.seconds()).put("why", "call"))
+          }
           Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
           main.post { live?.let { notifyOngoing(it) } }
         }

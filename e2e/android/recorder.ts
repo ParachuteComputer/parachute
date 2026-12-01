@@ -265,9 +265,10 @@ if (STAGES.has("kill")) {
 if (STAGES.has("storage")) {
   await record();
   await until("the third recording didn't run", async () => secondsOf(await timer()) >= 10, 60);
-  const free = Number((await sh("df -k /data | tail -1 | awk '{print $4}'")).trim());
+  // (kilobytes free on the phone's own storage: the fourth column of df's last line)
+  const free = Number((await sh("df -k /data")).trim().split("\n").pop()!.trim().split(/\s+/)[3]);
   // all but about 8 MB of what is free, in one file
-  say(`free ${Math.round(free / 1024)} MB; filling: ${(await sh(`fallocate -l ${Math.max(1, free - 8 * 1024)}K /data/local/tmp/fill.bin 2>&1; df -k /data | tail -1`)).replace(/\s+/g, " ").trim()}`);
+  say(`free ${Math.round(free / 1024)} MB; filling: ${(await sh(`fallocate -l ${Math.max(1, free - 8 * 1024)}K /data/local/tmp/fill.bin`)).trim()} ${(await sh("df -k /data")).trim().split("\n").pop()!.replace(/\s+/g, " ")}`);
   await until("it didn't stop when the storage filled", async () => !(await service()).running, 40);
   const full = (await onDisk()).at(-1)!;
   say(`stopped by itself: ${JSON.stringify(full.meta)} ${JSON.stringify(full.parts)}`);
