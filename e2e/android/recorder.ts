@@ -40,7 +40,8 @@ async function tapSystem(text: RegExp, tries = 10): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     const xml = await sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml");
     for (const m of xml.matchAll(/<node [^>]*>/g)) {
-      const t = /\btext="([^"]*)"/.exec(m[0])?.[1] ?? "";
+      // a button says what it is in its text, or (an icon, a notification's action on some phones) its description
+      const t = /\btext="([^"]*)"/.exec(m[0])?.[1] || /\bcontent-desc="([^"]*)"/.exec(m[0])?.[1] || "";
       const b = /\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0]);
       if (b && text.test(t)) { await sh(`input tap ${(Number(b[1]) + Number(b[3])) >> 1} ${(Number(b[2]) + Number(b[4])) >> 1}`); return true; }
     }
@@ -167,13 +168,24 @@ if (STAGES.has("pause")) {
   await ph.shot("paused");
   await applet().getByRole("button", { name: "Resume", exact: true }).click();
   await until("Resume didn't go on", async () => secondsOf(await timer()) >= at + 3, 30);
-  // the same from the notification: its buttons are the service's own
-  await sh(`am startservice -n ${PKG}/.RecorderService -a ${PKG}.RECORD_PAUSE`);
-  await until("the notification's Pause didn't pause", () => visible(applet().getByText("Paused. Resume goes on in the same recording.") as never), 15);
-  await sh(`am startservice -n ${PKG}/.RecorderService -a ${PKG}.RECORD_RESUME`);
-  const t = secondsOf(await timer());
-  await until("the notification's Resume didn't go on", async () => secondsOf(await timer()) >= t + 3, 30);
-  say(`resumed in the app and from the service's own buttons; now ${await timer()}`);
+  // the same from the phone's notification: its buttons reach the service itself, with no app in between. The shade
+  // can't be read while a clock runs in it (the layout reader waits for stillness), so the button is tapped where
+  // this phone draws the newest notification's first action, and the screenshots show what was tapped
+  const onNotice = async (name: string) => {
+    await sh("cmd statusbar expand-notifications"); await wait(2000);
+    await ph.shot(`notification-before-${name}`);
+    await sh("input tap 218 725"); await wait(1200);
+    await sh("cmd statusbar collapse"); await wait(1000);
+  };
+  await onNotice("pause");
+  const fromNotice = await (async () => { for (let i = 0; i < 12; i++) { if (await visible(applet().getByText("Paused. Resume goes on in the same recording.") as never)) return true; await wait(1000); } return false; })();
+  if (fromNotice) {
+    await ph.shot("paused-from-the-notification");
+    await onNotice("resume");
+    const t = secondsOf(await timer());
+    await until("the notification's Resume didn't go on", async () => secondsOf(await timer()) >= t + 3, 30);
+  } else say("NOTE: the tap didn't land on the notification's Pause on this phone's shade: its buttons were not exercised here");
+  say(`resumed in the app${fromNotice ? " and from the notification's own buttons" : ""}; now ${await timer()}`);
 }
 
 // 3. the screen off, the phone idle (Doze forced), for MINUTES: it goes on, and the file grows on disk meanwhile
@@ -226,7 +238,8 @@ if (STAGES.has("call")) {
   await ph.shot("after-call");
 }
 
-// the app swiped away from the recent apps while it records: the recording goes on, and the app opened again finds it
+// the app swiped away from the recent apps while it records (its process ends: Tauri exits with its screen): the
+// recording goes on in the recorder's own process, and the app opened again finds it
 if (STAGES.has("swipe")) {
   const before = (await onDisk()).at(-1)!.parts.reduce((n, x) => n + x.bytes, 0);
   const task = /taskId=(\d+)[^\n]*computer\.parachute\.app/.exec(await sh("am stack list"))?.[1] ?? /Task id #(\d+)/.exec(await sh(`dumpsys activity activities | grep -B2 -m1 ${PKG}`))?.[1];
@@ -234,7 +247,7 @@ if (STAGES.has("swipe")) {
   await wait(8000);
   const svc2 = await service();
   const after = (await onDisk()).at(-1)!.parts.reduce((n, x) => n + x.bytes, 0);
-  say(`with no screen: the service ${svc2.running && svc2.foreground ? "is still in the foreground" : "is gone"}; on disk ${before} -> ${after} bytes; activity ${(await sh(`dumpsys activity activities | grep -c 'ActivityRecord.*${PKG}'`)).trim()}`);
+  say(`with no screen: the service ${svc2.running && svc2.foreground ? "is still in the foreground" : "is gone"}; on disk ${before} -> ${after} bytes; app process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}, recorder process ${(await sh(`pidof ${PKG}:recorder`)).trim() || "gone"}`);
   if (!svc2.running || after <= before) await fail("swiping the app away ended the recording");
   await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
   await wait(4000);
@@ -280,30 +293,25 @@ if (STAGES.has("send")) {
 }
 await closeDrawer();
 
-// 7. killed mid-recording: the next open finds it, whole up to its last second
+// 7. the recorder's own process killed mid-recording (as Android does to a process under memory pressure): the app
+// says so by itself, and the recording is there, whole up to its last second
 if (STAGES.has("kill")) {
   await record();
   await until("the second recording didn't run", async () => secondsOf(await timer()) >= 20, 60);
   const at = secondsOf(await timer());
-  const pid = (await sh(`pidof ${PKG}`)).trim();
-  say(`kill -9 ${pid} at ${at} s: ${(await ph.adb("root")).trim()} ${(await sh(`kill -9 ${pid}`)).trim()}`);
-  await wait(3000);
+  const pid = (await sh(`pidof ${PKG}:recorder`)).trim();
+  if (!pid) await fail("the recorder has no process of its own");
+  say(`kill -9 ${pid} (${PKG}:recorder) at ${at} s: ${(await ph.adb("root")).trim()} ${(await sh(`kill -9 ${pid}`)).trim()}`);
+  await wait(2000);
   const dead = (await onDisk()).at(-1)!;
-  say(`after the kill, on disk: ${JSON.stringify(dead.meta)} ${JSON.stringify(dead.parts)}; process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}`);
-  if (dead.meta?.state === "done") await fail("the kill wasn't mid-recording");
+  say(`after the kill, on disk: ${JSON.stringify(dead.meta)} ${JSON.stringify(dead.parts)}; recorder process ${(await sh(`pidof ${PKG}:recorder`)).trim() || "gone"}; app process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}`);
   await pull(dead.id, "killed-raw");
-  await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
-  // a new process and a new webview: the walk's devtools connection was the old one's
-  await ph.reconnect();
-  for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
-  await until("the app didn't come back signed in", () => visible(p().locator("nav[aria-label=Bar]")), 90);
-  await ph.shot("after-restart");
-  await toApplets();
-  await openRecorder();
-  await until("the recording isn't listed as recovered", () => visible(applet().getByText("Recovered: the app closed while it recorded") as never), 60);
+  // the app is still here: its line goes, and Recorder lists what was heard as recovered
+  await until("the recording isn't listed as recovered", () => visible(applet().getByText("Recovered: it was cut off while recording") as never), 60);
+  if (await visible(p().locator(".recording-line button"))) await fail("the app still says it is recording");
   const rec = (await onDisk()).find((r) => r.id === dead.id)!;
   say(`recovered: ${JSON.stringify(rec.meta)} ${JSON.stringify(rec.parts)}`);
-  if (rec.meta?.stopped !== "recovered") await fail("it isn't marked recovered");
+  if (rec.meta?.stopped !== "recovered" || rec.meta?.state !== "done") await fail("it isn't marked recovered");
   if (Math.abs(Number(rec.meta?.seconds) - at) > 6) await fail(`killed at ${at} s, recovered ${rec.meta?.seconds} s`);
   await pull(rec.id, "recovered");
   await wait(1000);

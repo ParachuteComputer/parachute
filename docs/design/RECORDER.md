@@ -31,6 +31,7 @@ for it.
 |---|---|---|
 | **Android: the app leaves the screen** | A WebView's `getUserMedia` stops when its activity pauses. A process with nothing in the foreground is frozen or killed within minutes. | A foreground service of the microphone type records, not the WebView. |
 | **Android: screen off, Doze** | Without a foreground service and a wake lock the CPU sleeps and capture stalls. | The service holds a partial wake lock while it records (not while paused). Proved with Doze forced. |
+| **Android: the app's own process ends** | Tauri exits its process when its screen is destroyed: a swipe from the recent apps, Back out of the app. A crash or a kill of the WebView's process does the same. A service in that process dies with it, and a microphone service can't be started again from the background. | The service runs in a process of its own (`:recorder`), with no WebView in it. The app's process can go; the recording goes on, and the app opened again finds it. Proved by swiping the app away mid-recording. |
 | **Android 14+** | A microphone service can only start while the app is on screen, and can't be restarted from the background. | It starts on the person's tap. It is never sticky: if Android kills it, what was heard is on disk for the next open. |
 | **The process dies** (killed, crash, out of memory, battery) | A recording held in memory is gone. An MP4/M4A is unplayable: its index (`moov`) is written at stop. | Ogg Opus, a page a second, each page whole and checksummed, made durable every five seconds. A file cut anywhere plays to its last page. Recovery cuts a torn page off and lists it. |
 | **Out of memory on long blobs** | An hour as one Blob, then an ArrayBuffer, then across the bridge: three copies. | Nothing is held. Parts of ten minutes (about 2 MB) are the largest thing ever in memory. |
@@ -53,13 +54,14 @@ time and no actions. Those gaps are this design's list.
 
 One recorder for the whole app, one recording at a time, behind one interface (`types.ts` `RecorderBackend`):
 
-- **Android 10+**: `RecorderService.kt`. `AudioRecord` (48 kHz mono) → `MediaCodec` Opus at 24 kbit/s (about 11 MB an
+- **Android 10+**: `RecorderService.kt`, in its own process. `AudioRecord` (48 kHz mono) → `MediaCodec` Opus at 24 kbit/s (about 11 MB an
   hour) → our own Ogg writer (`OggOpus.kt`, 150 lines, so we decide when a page reaches the disk). Files live in the
   app's own folder, `files/recordings/<id>/000.ogg, 001.ogg, …` with `meta.json` beside them, never in a backup.
   A new file starts at a packet's edge every ten minutes, so nothing falls between parts (a player needs a few
   milliseconds to settle at each part's start). The notification shows the
-  name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` and `src-tauri/src/recorder.rs` are
-  the way in; Rust reads a part's bytes from disk.
+  name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` (the app's process) asks it by
+  intent and reads its state over a bound Messenger; `src-tauri/src/recorder.rs` is the shell's way to the plugin, and
+  reads a part's bytes from disk.
 - **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
   minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
@@ -130,8 +132,9 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - `src/shell/recorder/send.test.ts`: places first, parts numbered, a send cut off resumes, a lost answer isn't doubled.
 - `e2e/recorder.spec.ts`: the real browser recorder against a real hub: record, the shell's line, send, a reload
   mid-recording, another screen.
-- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: screen off with Doze forced, a
-  call, `kill -9` mid-recording and the next open, the storage filled, sent to the vault. It checks the files the
+- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: pause and resume (the app, the
+  notification), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
+  storage filled, sent to the vault. It checks the files the
   service wrote, not the screen.
 
 ## Subtract

@@ -83,7 +83,7 @@ test("the page dies mid-recording: on the next open the recording is there, reco
   const again = page.frameLocator("iframe.applet-frame:visible");
   await expect(again.getByRole("heading", { name: "Recorder" })).toBeVisible({ timeout: 30_000 });
   const row = again.getByRole("button", { name: /Recording \d{4}/ });
-  await expect(row).toContainText("Recovered: the app closed while it recorded", { timeout: 15_000 });
+  await expect(row).toContainText("Recovered: it was cut off while recording", { timeout: 15_000 });
   // nothing is recording now, and nothing says it is
   await expect(page.getByRole("complementary", { name: "Recording" })).toBeHidden();
   await expect(again.getByRole("button", { name: "Record", exact: true })).toBeVisible();

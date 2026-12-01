@@ -60,9 +60,12 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
 
+        <!-- In a process of its own: the app's process ends with its screen (a swipe from the recent apps, a crash of
+             the WebView), and a recording must not end with it (RecorderService.kt) -->
         <service
             android:name=".RecorderService"
             android:exported="false"
+            android:process=":recorder"
             android:foregroundServiceType="microphone" />
 
         <!-- Notifications while the app is closed, the main path: what the person's UnifiedPush distributor delivers

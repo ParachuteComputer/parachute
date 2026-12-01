@@ -7,8 +7,12 @@ package computer.parachute.app
 // to the app. What ends it: Stop (the app, or the notification), the storage running out, the microphone failing. A
 // call or another app taking the microphone pauses it, and it goes on by itself when the microphone is back.
 //
-// One recording at a time. RecorderPlugin.kt starts it (the app is on screen then, as Android 14 requires of a
-// microphone service) and reads `live`; Recordings (below) is the folder: list, recover, rename, remove.
+// It runs in a process of its own (`:recorder` in the manifest). The app's own process ends with its screen (Tauri
+// exits when its activity is destroyed: a swipe from the recent apps, a crash of the WebView), and a recording must not
+// end with it. So nothing here is shared in memory with the app: RecorderPlugin.kt (the app's process) asks by intent
+// (start, pause, resume, stop, rename: each names the applet it is for) and reads the state over a Messenger it binds
+// to; answers go back to the Messenger an intent carries. One recording at a time. Recordings (below) is the folder,
+// which both processes read; while a recording goes, only this one writes its meta.json.
 
 import android.Manifest
 import android.app.Notification
@@ -32,6 +36,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -45,8 +52,6 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -71,7 +76,8 @@ object Recordings {
 
   /** Written beside, made durable, then renamed over: never half a file. One writer at a time. */
   fun write(dir: File, meta: JSONObject) = synchronized(lock) {
-    val tmp = File(dir, "meta.json.tmp")
+    // (a name of this process's own: the app and the recorder are two)
+    val tmp = File(dir, "meta.json.tmp.${android.os.Process.myPid()}")
     FileOutputStream(tmp).use { it.write(meta.toString().toByteArray()); it.fd.sync() }
     if (!tmp.renameTo(File(dir, "meta.json"))) throw java.io.IOException("meta.json couldn't be written")
   }
@@ -122,18 +128,18 @@ object Recordings {
     return meta
   }
 
-  /** Every recording kept here for `subject` (all of them for null), newest first. */
-  fun list(ctx: Context, subject: String?): List<JSONObject> = synchronized(lock) {
+  /** Every recording kept here for `subject` (all of them for null), newest first. `live`: the one being recorded
+   *  now (its id, state and seconds, as the recorder's process says them), which is left as it is. Asked by the app's
+   *  process only. */
+  fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?): List<JSONObject> = synchronized(lock) {
     val out = ArrayList<JSONObject>()
     for (d in root(ctx).listFiles { f -> f.isDirectory } ?: emptyArray()) {
       var meta = read(d)
       if (meta == null) {
-        if (parts(d).isEmpty()) d.deleteRecursively() else Log.w(TAG, "a recording's meta.json can't be read: ${d.name} is kept and not listed")
+        if (d.name != live?.first && parts(d).isEmpty()) d.deleteRecursively() else Log.w(TAG, "a recording's meta.json can't be read: ${d.name} is kept and not listed")
         continue
       }
-      // (asked for each folder: the one being recorded now is whichever holds the place at this moment)
-      val live = RecorderService.live?.takeIf { it.id == d.name }
-      if (live != null) meta.put("state", live.state).put("seconds", live.seconds())
+      if (live != null && d.name == live.first) meta.put("state", live.second).put("seconds", live.third)
       else if (meta.optString("state") != "done") {
         meta = recover(d, meta) ?: continue
         // (left as it was because it couldn't be read just now: listed as kept all the same)
@@ -157,8 +163,11 @@ class RecorderService : Service() {
   private class Refused(message: String) : Exception(message)
 
   /** The recording going now, read by RecorderPlugin.kt from any thread. */
-  class Live(val id: String, val subject: String, val name: String, val dir: File) {
+  class Live(val id: String, val subject: String, @Volatile var name: String, val dir: File) {
     @Volatile var state = "recording"
+    /** Who asked for it to start, and who waits for it to end: each is answered once. Used on the main thread. */
+    var startReply: Messenger? = null
+    val stopReplies = ArrayList<Messenger>()
     /** Android is handing this app silence (a call has the microphone); the microphone gave out and is being opened again. */
     @Volatile var silenced = false
     @Volatile var stalled = false
@@ -168,10 +177,7 @@ class RecorderService : Service() {
     @Volatile var bytes = 0L
     @Volatile var parts = 0
     @Volatile var failed = ""
-    /** Stop came before the service began it: it doesn't begin. */
-    @Volatile var cancelled = false
-    val began = CountDownLatch(1)
-    val ended = CountDownLatch(1)
+    @Volatile var began = false
     // how loud each tenth of a second was (0 to 1), the last minute of them; `seq` counts every one ever added
     private val levels = FloatArray(LEVELS)
     private var seq = 0L
@@ -206,47 +212,21 @@ class RecorderService : Service() {
     /** No sound for this long while it should be recording: the microphone is opened again. */
     private const val STALLED_MS = 4000L
 
-    @Volatile var live: Live? = null
-      private set
-    @Volatile private var instance: RecorderService? = null
-
-    /** Takes the one place there is for a recording: false when another is going. From then on `live` is this one,
-     *  so the folder made for it next isn't taken for a recording nobody ended (Recordings.list). */
-    @Synchronized fun claim(next: Live): Boolean {
-      if (live != null) return false
-      live = next
-      return true
-    }
-
-    /** Lets the place go again when the recording is over, or never began. */
-    @Synchronized fun release(l: Live) { if (live === l) live = null }
-
-    /** Starts it for the recording that holds the place, its folder and meta.json made. The app is on screen (the
-     *  person just tapped), so a plain start is allowed; the service puts itself in the foreground as it begins. A
-     *  plain start has no deadline to meet: a recording stopped before it began costs nothing. */
-    fun start(ctx: Context) {
-      ctx.startService(Intent(ctx, RecorderService::class.java).setAction(ACTION_START))
-    }
-
-    /** For the applet whose recording it is (`subject`), or the shell's own line (null: whichever is going). */
-    fun pause(subject: String?) { live?.takeIf { subject == null || it.subject == subject }?.let { instance?.setPaused(it, true) } }
-    fun resume(subject: String?) { live?.takeIf { subject == null || it.subject == subject }?.let { instance?.setPaused(it, false) } }
-
-    /** Ends the recording and waits until its last page is written. False: it isn't this subject's to end. */
-    fun stop(subject: String?, why: String = ""): Boolean {
-      val l = live ?: return true
-      if (subject != null && l.subject != subject) return false
-      // one not begun yet (its start is on its way to the service) doesn't begin: the service lets it go when the
-      // start arrives
-      l.cancelled = true
-      instance?.end(l, why)
-      l.ended.await(10, TimeUnit.SECONDS)
-      return true
-    }
+    // what the app's process says to this one: the intents' extras, and the Messenger's two messages
+    const val ACTION_RENAME = "computer.parachute.app.RECORD_RENAME"
+    const val EXTRA_ID = "id"
+    const val EXTRA_SUBJECT = "subject"
+    const val EXTRA_NAME = "name"
+    const val EXTRA_REPLY = "reply"
+    /** Asked over the bound Messenger: what is going now, with the levels after `since`. Answered with MSG_STATE. */
+    const val MSG_STATUS = 1
+    const val MSG_STATE = 2
+    /** The answer to a start or a stop: `ok`, and why not. */
+    const val MSG_RESULT = 3
   }
 
   private var wake: PowerManager.WakeLock? = null
-  /** The recording this service is making (null between recordings). */
+  /** The recording this service is making (null between recordings). Set and cleared on the main thread. */
   @Volatile private var own: Live? = null
   @Volatile private var running = false
   @Volatile private var paused = false
@@ -274,11 +254,34 @@ class RecorderService : Service() {
     }
   }
 
-  override fun onBind(intent: Intent?): IBinder? = null
+  /** What the app's process asks over the Messenger it binds to: the state now, with the levels after `since`. */
+  private val asked = Messenger(Handler(Looper.getMainLooper()) { m ->
+    if (m.what == MSG_STATUS) {
+      val to = m.replyTo
+      val since = m.data?.getLong("since") ?: 0L
+      try { to?.send(Message.obtain(null, MSG_STATE).apply { data = state(since) }) } catch (e: Exception) { /* the app is gone */ }
+    }
+    true
+  })
+
+  /** The state as the app's process is told it. */
+  private fun state(since: Long): Bundle {
+    val l = own ?: return Bundle().apply { putBoolean("live", false) }
+    val (seq, levels) = l.levelsSince(since)
+    return Bundle().apply {
+      putBoolean("live", true); putString("id", l.id); putString("subject", l.subject); putString("name", l.name); putString("state", l.state)
+      putString("held", l.held); putDouble("seconds", l.seconds()); putLong("bytes", l.bytes); putLong("seq", seq); putFloatArray("levels", levels)
+    }
+  }
+
+  private fun answer(to: Messenger?, ok: Boolean, message: String = "") {
+    try { to?.send(Message.obtain(null, MSG_RESULT).apply { data = Bundle().apply { putBoolean("ok", ok); putString("message", message) } }) } catch (e: Exception) { /* the app is gone */ }
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = asked.binder
 
   override fun onCreate() {
     super.onCreate()
-    instance = this
     val nm = getSystemService(NotificationManager::class.java)
     nm.createNotificationChannel(NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW).apply {
       description = "Shown while Parachute records, with Pause and Stop"
@@ -290,28 +293,43 @@ class RecorderService : Service() {
     })
   }
 
+  /** Whether a call is for the recording going: the applet it is for, or (no subject) the app's own line and the
+   *  notification's buttons, for whichever is going. */
+  private fun mine(intent: Intent): Live? = own?.takeIf { l -> intent.getStringExtra(EXTRA_SUBJECT).let { it == null || it == l.subject } }
+
+  // Every call arrives here, on the main thread, one at a time.
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     lastStart = startId
+    val reply: Messenger? = intent?.let { @Suppress("DEPRECATION") it.getParcelableExtra(EXTRA_REPLY) }
     when (intent?.action) {
-      ACTION_START -> begin()
-      // (the notification's own buttons: whichever recording is going)
-      ACTION_PAUSE -> own?.let { setPaused(it, true) }
-      ACTION_RESUME -> own?.let { setPaused(it, false) }
-      ACTION_STOP -> own?.let { end(it, "") }
+      ACTION_START -> begin(intent, reply)
+      ACTION_PAUSE -> mine(intent)?.let { setPaused(it, true) }
+      ACTION_RESUME -> mine(intent)?.let { setPaused(it, false) }
+      // answered once its last page is written (at once when there is none of this applet's to stop)
+      ACTION_STOP -> mine(intent)?.let { l -> reply?.let { l.stopReplies.add(it) }; end(l, "") } ?: answer(reply, true)
+      ACTION_RENAME -> mine(intent)?.takeIf { it.id == intent.getStringExtra(EXTRA_ID) }?.let { l ->
+        l.name = (intent.getStringExtra(EXTRA_NAME) ?: "").trim().take(100)
+        note(l, l.state)
+        notifyOngoing(l)
+      }
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
       else -> {}
     }
     // nothing to record (a tap on a notification that outlived its recording, or Android's own restart)
-    if (own == null && live == null) stopSelf(startId)
+    if (own == null) stopSelf(startId)
     return START_NOT_STICKY
   }
 
-  private fun begin() {
-    val l = live ?: return
-    if (own != null) return
-    // stopped before it began: nothing was opened, nothing is kept
-    if (l.cancelled) { l.dir.deleteRecursively(); finished(l); return }
+  /** Begins the recording whose folder and meta.json the app's process made, and answers whether it began. */
+  private fun begin(intent: Intent, reply: Messenger?) {
+    if (own != null) { answer(reply, false, "A recording is going already."); return }
+    val id = intent.getStringExtra(EXTRA_ID) ?: ""
+    val dir = Recordings.dir(this, id)?.takeIf { it.isDirectory }
+    val subject = intent.getStringExtra(EXTRA_SUBJECT)
+    if (dir == null || subject == null) { answer(reply, false, "The recording couldn't be started."); return }
+    val l = Live(id, subject, (intent.getStringExtra(EXTRA_NAME) ?: "").trim().take(100), dir)
+    l.startReply = reply
     // the service may be the one the last recording used (Android hadn't let it go yet): it begins clean
     synchronized(lock) { why = ""; paused = false }
     reopen = false
@@ -320,9 +338,7 @@ class RecorderService : Service() {
     } catch (e: Exception) {
       // Android refused (the app wasn't on screen, or the microphone isn't allowed)
       Log.w(TAG, "the recording service couldn't start: ${e.javaClass.simpleName}")
-      l.failed = "Android didn't let the recording start."
-      l.dir.deleteRecursively()
-      finished(l)
+      answer(reply, false, "Android didn't let the recording start.")
       return
     }
     own = l
@@ -332,8 +348,6 @@ class RecorderService : Service() {
       it.acquire()
     }
     thread = Thread({ capture(l) }, "parachute-recorder").also { it.start() }
-    // Stop came while it was beginning (after the look above): it ends at once
-    if (l.cancelled) end(l, "")
   }
 
   private fun setPaused(l: Live, now: Boolean) {
@@ -356,7 +370,8 @@ class RecorderService : Service() {
     try { mic?.stop() } catch (e: Exception) { /* gone already */ }
   }
 
-  // Swiped away from the recent apps: the recording goes on (the notification says so and can stop it).
+  // Swiped away from the recent apps: the app's own process ends; this one, and the recording, go on (the
+  // notification says so and can stop it; the app opened again finds it).
   override fun onTaskRemoved(rootIntent: Intent?) { /* keep recording */ }
 
   override fun onDestroy() {
@@ -364,24 +379,29 @@ class RecorderService : Service() {
     thread?.let { try { it.join(3000) } catch (e: InterruptedException) { /* going anyway */ } }
     recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
     wake?.let { if (it.isHeld) it.release() }
-    if (instance === this) instance = null
     super.onDestroy()
   }
 
-  /** `l` is over (ended, or never began): tell who waits, drop the notification, stop. */
+  /** It records (said from the capture thread): whoever asked for the start is told. */
+  private fun began(l: Live) {
+    l.began = true
+    main.post { answer(l.startReply, true); l.startReply = null }
+  }
+
+  /** `l` is over (ended, or never got going): tell who waits, drop the notification, stop. */
   private fun finished(l: Live) {
-    l.began.countDown()
     main.post {
-      if (own === l || own == null) {
+      if (own === l) {
         wake?.let { if (it.isHeld) it.release() }
         own = null
         thread = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       }
-      // only now is there room for the next recording: its start can't arrive before this one let go of the
-      // foreground, and stopSelf below leaves the service be if that start is already on its way
-      release(l)
-      l.ended.countDown()
+      // a start that never recorded says why; then whoever waits for the end (only now is there room for the next)
+      l.startReply?.let { answer(it, false, l.failed.ifEmpty { "The recording couldn't start." }) }
+      l.startReply = null
+      for (r in l.stopReplies) answer(r, true)
+      l.stopReplies.clear()
       stopSelf(lastStart)
     }
   }
@@ -392,7 +412,8 @@ class RecorderService : Service() {
     try {
       synchronized(Recordings.lock) {
         val m = Recordings.read(l.dir) ?: JSONObject()
-        m.put("id", l.id).put("subject", l.subject).put("name", m.optString("name", l.name)).put("state", state)
+        // (while it goes, a rename comes through this service: the name it holds is the name)
+        m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", state)
           .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
         if (!m.has("started")) m.put("started", System.currentTimeMillis())
         if (stopped.isNotEmpty()) m.put("stopped", stopped)
@@ -461,7 +482,7 @@ class RecorderService : Service() {
       watchSilenced(l)
       if (!startMic(record, l)) throw Refused("The microphone is in use by something else.")
       note(l, "recording", must = true)
-      l.began.countDown()
+      began(l)
       lastSound = SystemClock.elapsedRealtime()
       main.postDelayed(watch, 2000)
 
@@ -643,7 +664,7 @@ class RecorderService : Service() {
       // the disk refusing a write is the storage running out; anything else is the microphone or the encoder
       broke = true
       stopped = if (e is java.io.IOException) "storage" else "mic"
-      if (l.began.count > 0) l.failed = if (e is Refused) e.message!! else "The recording couldn't start."
+      if (!l.began) l.failed = if (e is Refused) e.message!! else "The recording couldn't start."
     } finally {
       running = false
       main.removeCallbacks(watch)

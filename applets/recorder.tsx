@@ -35,7 +35,7 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
   if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
   if (r.sent?.done) return "In your vault";
   if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;
-  if (r.stopped === "recovered") return "Recovered: the app closed while it recorded";
+  if (r.stopped === "recovered") return "Recovered: it was cut off while recording";
   if (r.stopped === "storage") return "Stopped: the storage was full";
   if (r.stopped === "mic") return "Stopped: the microphone went";
   return "On this device";
