@@ -1068,7 +1068,7 @@ export default function AppletScreen() {
       onStop={tap(() => { closeMenu(); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
       onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
-    {newerWaits && <p className="pick-line" role="status"><span>A new version of {name} is ready. It shows when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
+    {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}

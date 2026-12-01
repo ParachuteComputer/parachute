@@ -45,7 +45,7 @@ test("the open applet follows a change to its code at once; with words typed in 
     const note = frame(page).getByRole("textbox", { name: "Note" });
     await note.fill("half a thought");
     await change(id, "Second version", "Third version");
-    const line = page.getByRole("status").filter({ hasText: "A new version of Open change is ready. It shows when you're done typing" });
+    const line = page.getByRole("status").filter({ hasText: "Updates when you're done typing" });
     await expect(line).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1000);
     await expect(frame(page).getByRole("heading", { name: "Second version" })).toBeVisible();
