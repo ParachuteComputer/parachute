@@ -83,7 +83,7 @@ export const appsShape = (r: Row): boolean => (r.tags ?? []).length === 1 && r.t
 export type Trusted = { ok: true; carried: Carried } | { ok: false; why: string };
 export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; subject: CarriedSubject; account: string | null; writers: readonly Writer[] | null }): Trusted {
   if (!o.cloud) return { ok: false, why: "not on Parachute Cloud" };
-  if (!rows) return { ok: false, why: "the home vault couldn't be read" };
+  if (!rows) return { ok: false, why: "the main vault couldn't be read" };
   const path = carriedPath(o.subject);
   const here = rows.filter((r) => stripExt(r.path ?? "") === path);
   if (!here.length) return { ok: false, why: "none" };

@@ -182,7 +182,11 @@ own events of the entry's kind and `t`, keeps those whose `d` starts with the pr
 (`svc_private_open` recomputes the event's id and checks its signature, then checks author, kind, `t` and `d` itself: a hostile relay can't hand it a forged event wrapping someone else's ciphertext); `savePrivate` has Rust seal and sign
 it (`svc_private_save`). An applet can't hand the shell ciphertext to open.
 
-**Media.** Rust uploads: it hashes the bytes it was given, signs kind 24242 (`t=upload`, `x` = that hash, `server` =
+**Media.** Rust uploads: it first cleans an image of metadata, since the Buzz relay refuses any that carry it (PNG,
+WebP and GIF stripped of their metadata chunks; a JPEG turned upright and re-encoded; anything over 25 megapixels
+scaled to fit: `media.rs`, from the Uni app). What can't be cleaned is refused there in words (`unsendable`), and a
+422 from the server reads "This image carries hidden details the chat server won't accept." Then it hashes those
+bytes, signs kind 24242 (`t=upload`, `x` = that hash, `server` =
 the relay's host, `expiration` in five minutes) and PUTs them to `<relay origin>/upload` (falling back to
 `/media/upload`). Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
 kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 25 MB

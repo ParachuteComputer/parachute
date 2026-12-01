@@ -274,11 +274,11 @@ const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x
 async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => SettingsRaw): Promise<void> {
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   const c = clientFor(home);
   const rows = await c.queryNotes({ tag: SETTINGS_TAG, includeMetadata: true, limit: 20 });
   const n = pick(rows) as (typeof rows)[number] | null;
-  if (!n && rows.length > 1) throw new Error(`Your home vault has ${rows.length} settings notes; keep one, at ${SETTINGS_PATH}.`);
+  if (!n && rows.length > 1) throw new Error(`Your main vault has ${rows.length} settings notes; keep one, at ${SETTINGS_PATH}.`);
   const was = plain(n?.metadata) && plain(n!.metadata!.parachute) ? n!.metadata!.parachute as Record<string, unknown> : {};
   const next = change({ hubs: Array.isArray(was.hubs) ? was.hubs : [], ...(Array.isArray(was.notNew) ? { notNew: was.notNew } : {}) }, !n);
   // the choice of bundle is written under its new name and, until 2026-12-20, its older one, which the builds before
@@ -527,7 +527,7 @@ export function deviceBundle(): string | null {
 export async function chooseBundle(id: string): Promise<void> {
   if (newPersonView()) throw new Error(NEW_PERSON_WRITES);
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   try { const v = JSON.parse(localStorage.getItem(DEVICE_BUNDLE_KEY) ?? "{}") as Record<string, unknown>; localStorage.setItem(DEVICE_BUNDLE_KEY, JSON.stringify({ ...v, [home.key]: id })); } catch { /* this session */ }
   bump({});
   await setBundle(id);
@@ -582,7 +582,7 @@ export function effective(s: Settings, apps: readonly Bundle[]): Settings {
  *  record under the newer is there (scripts/migrate-bundles.ts moves them all once no device runs such a build). */
 async function changeBundle(change: (was: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   const app = openBundleNow();
   const c = clientFor(home);
   const rows = await bundleRows(c);

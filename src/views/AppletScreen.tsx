@@ -86,6 +86,7 @@ import { createServicesModule } from "../applet/modules/services";
 import { createBroker, type Broker } from "../services/broker";
 import { useShellSheets } from "./ShellSheets";
 import { keepOwnPick, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
+import { useSeveral } from "../vault/several";
 import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
 import { KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
 import { setDevicePick } from "../applet/pickStore";
@@ -284,7 +285,7 @@ export default function AppletScreen() {
         let here: string | null | undefined;
         if (which) {
           const h = homeVault();
-          if (!h) { if (on) setLoaded({ state: "refused", error: "it runs in your home vault, and this device has none yet" }); return; }
+          if (!h) { if (on) setLoaded({ state: "refused", error: "it runs in your main vault, and this device has none yet" }); return; }
           // Journal and Capture run in the vault picked for their notes (docs/ACCESS.md proposal 5), else the home; one
           // asked to open a note runs where that note is, in a vault of the person's own (notes made before stay where
           // they are). The others run in the home
@@ -484,6 +485,8 @@ export default function AppletScreen() {
   // Parachute's own keep theirs in the home, named for the applet, wherever it runs (Journal in its own vault)
   const ownName = official && entry ? officialOf(entry.noteId) : null;
   const approvalAt = rec && entry ? (ownName && homeVault() ? ownSubject(ownName, homeVault()!) : approvalSubject(rec, entry.noteId, entry.manifest.id)) : null;
+  // one vault of their own and nothing shared: no "Vaults it reaches" (vault/several.ts)
+  const several = useSeveral();
   const pickNow = useVaultPick({ rec, entry, official, subject: approvalAt, signed: official ? null : signedNow, recheck });
   // Parachute's own wait for their pick as an applet with a card waits for its approvals, up to the same time; then they
   // start on the home alone, and the pick, once read, starts them again on it
@@ -634,7 +637,12 @@ export default function AppletScreen() {
       // that, during a tap in it (`vaults.ask`)
       given: pickNow.given,
       // one sheet at a time: an ask while one is open answers "nothing changed" at once
-      ask: () => (tappingIn(() => frameEl.current) ? new Promise<boolean>((done) => setPicking((p) => { if (p) { done(false); return p; } return { add: null, done }; })) : Promise.reject(notTapped())),
+      // (an applet with no pick has nothing to change: Vault lists every vault, T-476)
+      ...(pickNow.asks ? { ask: () => (tappingIn(() => frameEl.current) ? new Promise<boolean>((done) => setPicking((p) => { if (p) { done(false); return p; } return { add: null, done }; })) : Promise.reject(notTapped())) } : {}),
+      // Parachute's own Vault lists every vault the person reaches, and hides one or opens one during a tap (T-476);
+      // Connect gives one address per door the person holds a vault on
+      ...(officialOf(entry.noteId) === "vault" ? { lists: { tapped: () => tappingIn(() => frameEl.current) } } : {}),
+      ...(officialOf(entry.noteId) === "connect" ? { everyHub: true } : {}),
       // the shell's own picker, as `app.pick` opens it: only while the person taps in this applet
       // (a Notion export carries its images: up to the import's own limit, not an attachment's 25 MB)
       pick: (accept, multiple) => (tappingIn(() => frameEl.current) ? device.pick(accept, multiple, IMPORT_MAX, "Parachute reads it and writes it into this vault, under Notion/.") : Promise.reject(notTapped())),
@@ -912,12 +920,12 @@ export default function AppletScreen() {
     const runs = which ? ` ${officialFace(which).name} runs there.` : "";
     return shell(<div className="card" role="alert">
       {loaded.failure === "offline"
-        ? <><p>Parachute can't reach {rec.vault}{isHome ? ", your home vault," : ""} just now.{runs}</p>
-          <p className="small quiet">Its Parachute is {siteOf(rec.issuer)}.{isHome ? <> In <Link to="/settings">Settings</Link> you can make another vault your home.</> : null}</p>
+        ? <><p>Parachute can't reach {rec.vault}{isHome ? ", your main vault," : ""} just now.{runs}</p>
+          <p className="small quiet">Its Parachute is {siteOf(rec.issuer)}.{isHome ? <> In <Link to="/settings">Settings</Link> you can choose another main vault.</> : null}</p>
           {/* the person's other vaults, one tap to make one home: one of Parachute's own then opens there */}
           {isHome && which && <OtherHomes onChosen={() => setRecheck((n) => n + 1)} />}</>
         : <><p>{rec.vault} on {siteOf(rec.issuer)} wants you to sign in again.{runs}</p>
-          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or make another vault your home in <Link to="/settings">Settings</Link></> : null}.</p></>}
+          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings">Settings</Link></> : null}.</p></>}
       <p><button type="button" className="quiet-button" onClick={() => void tryAgain(loaded.failure)}>Try again</button></p>
     </div>);
   }
@@ -1078,7 +1086,7 @@ export default function AppletScreen() {
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); stoppedHere.add(`${rec.key} ${entry.noteId}`); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
-      onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
+      onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
     {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
     {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}

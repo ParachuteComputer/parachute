@@ -84,7 +84,7 @@ export default function BundleChoice() {
           <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
       </fieldset>}
-      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bundle kept in another vault makes that vault your home." : ""}</p>}
+      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bundle kept in another vault makes that vault your main vault." : ""}</p>}
       {/* someone else's bundle: its first screen is theirs, as its bar is */}
       {!bundle.live && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>
@@ -98,7 +98,7 @@ export default function BundleChoice() {
       {/* where each is, only when they are on more than one Parachute */}
       {mine.length > 1 && (
         <fieldset className="plain">
-          <legend className="settings-sub">Home vault</legend>
+          <legend className="settings-sub">Main vault</legend>
           {mine.map((v) => (
             <label key={v.key} className="line"><span><input type="radio" name="home" checked={home.key === v.key} onChange={() => { setHome(v.key); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
           ))}

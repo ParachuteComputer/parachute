@@ -96,7 +96,8 @@ test("the console's links: /?add=<a vault's address> signs in for that vault wit
   // the same link again, signed in: no hub page, the vault opens
   await page.goto(`${origin}/?add=${add}`);
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/parachute%3Avault\\?vault=${VAULT}`));
-  await expect(vaultUi(page).getByRole("heading", { level: 1, name: VAULT })).toBeVisible({ timeout: 20_000 });
+  // (the only vault this browser holds: its notes, headed Notes, with no vault words: T-476)
+  await expect(vaultUi(page).getByRole("heading", { level: 1, name: "Notes" })).toBeVisible({ timeout: 20_000 });
 
   // a person on Parachute Simplified, whose home opens on Vault, taps "Write a note" in a new tab on a slow link: the
   // host says what it is only after the app has decided where to start. The link still acts (going home first dropped it).

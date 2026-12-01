@@ -61,7 +61,7 @@ test("a change to the frame (one MCP update) shows the card again; the version a
 test("a frame an agent writes into the home vault asks first; the built-in one runs until the person allows it", async ({ page }) => {
   await write('export default function Tiny() { return <main><h1>A tiny frame</h1></main>; }');
   await page.goto(`/v/${VAULT}?with=vault`);
-  await expect(page.getByRole("heading", { name: "Your home vault has its own frame" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your main vault has its own frame" })).toBeVisible();
   await expect(frameEl(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Use the built-in frame" }).click();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "built-in");

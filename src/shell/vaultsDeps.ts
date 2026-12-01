@@ -1,6 +1,8 @@
 // What the `vaults` and `sharing` words reach (applet/modules/vaults.ts), answered by the shell: each vault's own API
 // with this device's sign-in (a change to a vault held only for reading is refused before it is sent, and the person
 // is asked: vault/writeAsk.ts), the vault's live changes, and what the app knows of who reaches a vault.
+import { severalVaults } from "../vault/several";
+import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
 import { askManage } from "../vault/signInFlow";
@@ -27,6 +29,11 @@ import { forgetSaved } from "./saved";
 import { officialCopyOf } from "../applet/parachuteSource";
 import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
+import { refKey } from "../applet/vaultPick";
+import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "../applet/vaultHidden";
+import { notTapped } from "../applet/modules/app";
+import { frontOf, mayIn, toWriteIn } from "../vault/newVaults";
+import { aiPageFor, openOtherVault, otherVaults } from "./vaultList";
 
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
 const doors = new Map<string, Promise<"records" | "notes">>();
@@ -37,10 +44,20 @@ const held = (key: string): VaultRecord => {
   return r;
 };
 
-/** The vaults this device holds, as the `vaults` words show them; `given`: only those (an applet's pick). */
-export function heldVaults(given?: (key: string) => boolean): HeldVault[] {
+/** The vaults this device holds, as the `vaults` words show them; `given`: only those (an applet's pick). `hidden`:
+ *  Parachute's own Vault, which lists every vault and marks the ones the person hid (T-476). */
+export function heldVaults(given?: (key: string) => boolean, hidden?: ReadonlySet<string>): HeldVault[] {
   const home = homeVault();
-  return listVaults().filter((v) => !given || given(v.key)).map((v) => ({ key: v.key, name: v.vault, host: hostOf(v.issuer), mine: isMine(v), home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud: onCloud(v) }));
+  // (Vault's own list only: whether the person reaches more than one vault, so its screens needn't ask for the others)
+  const several = hidden ? severalVaults() : false;
+  return listVaults().filter((v) => !given || given(v.key)).map((v) => {
+    const hub = originOf(v.issuer), ref = refKey({ hub, vault: v.vault }), mine = isMine(v);
+    // someone else's: what the person may do there, as its door said (Cloud's `shared` rows), and where they say what
+    // their AI may do there
+    const may = mine ? null : mayIn(hub, v.vault), front = !mine && hidden ? frontOf(hub) : null;
+    return { key: v.key, name: v.vault, host: hostOf(v.issuer), mine, home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud: onCloud(v),
+      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && toWriteIn(hub, v.vault) ? { aiPage: aiPageFor(front, v.vault) } : {}) };
+  });
 }
 
 /** Each hub's one address, asked of its description once a session. A hub that doesn't answer within 4 s, or can't
@@ -57,13 +74,15 @@ const addressOf = (hub: string) => {
   return a;
 };
 
-/** The hubs the device holds vaults on, in the order of `heldVaults`, each with its one address (T-476). */
-export async function heldHubs(given?: (key: string) => boolean): Promise<HubRow[]> {
+/** The hubs the device holds vaults on, in the order of `heldVaults`, each with its one address (T-476). `given`: only
+ *  the vaults an applet was given are named; `everyHub`: every hub the device holds a vault on is listed, its vaults
+ *  named only when given (Connect: one address per door, which reads no notes). */
+export async function heldHubs(given?: (key: string) => boolean, everyHub = false): Promise<HubRow[]> {
   const by = new Map<string, HubRow & { hub: string }>();
-  for (const v of listVaults().filter((x) => !given || given(x.key))) {
+  for (const v of listVaults().filter((x) => everyHub || !given || given(x.key))) {
     const hub = originOf(v.issuer);
     const row = by.get(hub) ?? { hub, host: hostOf(v.issuer), address: null, vaults: [] };
-    row.vaults.push(v.key);
+    if (!given || given(v.key)) row.vaults.push(v.key);
     by.set(hub, row);
   }
   return Promise.all([...by.values()].map(async ({ hub, ...row }) => ({ ...row, address: await addressOf(hub) })));
@@ -100,7 +119,12 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   /** The vaults the applet was given (docs/ACCESS.md proposal 5), by this device's key: every call that names another
    *  is refused, and `list` and `hubs` name none of the others. Asked at each call, so a change of pick holds at once. */
   given: (key: string) => boolean;
-  /** The shell's sheet to change which vaults it reaches, during a tap (`vaults.ask`). */ ask?: VaultsDeps["ask"] }): VaultsDeps {
+  /** The shell's sheet to change which vaults it reaches, during a tap (`vaults.ask`). */ ask?: VaultsDeps["ask"];
+  /** Parachute's own Vault (T-476): every vault the person reaches, with the ones they hid marked, and during a tap of
+   *  theirs (`tapped`) a vault hidden or shown, or one not held opened for reading. */
+  lists?: { tapped: () => boolean };
+  /** Parachute's own Connect (T-476): every hub the device holds a vault on, for its one address. */
+  everyHub?: boolean }): VaultsDeps {
   // a vault it wasn't given is refused as one this device doesn't hold: here too, under the module's own check
   const rec = (key: string): VaultRecord => {
     if (!opts.given(key)) throw new Error(NOT_GIVEN);
@@ -111,8 +135,31 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
     ...(opts.ask ? { ask: opts.ask } : {}),
-    list: () => heldVaults(opts.given),
-    hubs: () => heldHubs(opts.given),
+    list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined),
+    hubs: () => heldHubs(opts.given, !!opts.everyHub),
+    ...(opts.lists ? ((l) => ({
+      // what the person hid, read before the list is given (signed in the main vault, or kept on this device)
+      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, shownHidden(await readHidden().catch(() => hiddenNow()))); },
+      // the list was shown at once with what this device kept: true when the read under way then changed what is hidden
+      settled: () => hiddenSettled(),
+      others: async () => otherVaults(await readHidden().catch(() => hiddenNow())),
+      hide: async (ref: string, hidden: boolean) => {
+        if (!l.tapped()) throw notTapped();
+        const i = ref.indexOf(" ");
+        if (i < 1) throw new Error("That isn't a vault.");
+        await setHidden({ hub: ref.slice(0, i), vault: ref.slice(i + 1) }, hidden);
+      },
+      // what the person says of a vault for their AI: its line, kept by the vault's door (vault/words.ts)
+      words: async (key: string) => readWords(rec(key)),
+      say: async (key: string, line: string) => {
+        if (!l.tapped()) throw notTapped();
+        return sayLine(rec(key), line);
+      },
+      openOther: async (ref: string) => {
+        if (!l.tapped()) throw notTapped();
+        window.location.assign(await openOtherVault(ref, opts.back()));
+      },
+    }))(opts.lists) : {}),
     // this device's Parachute signed in as an app: its writes are its key's, named for this client id (core keys.ts)
     self: (key) => (opts.given(key) ? findVault(key)?.clientId ?? null : null),
     // the person's own account on that hub: the sign-in's subject (a write for it, by no named key, is theirs)

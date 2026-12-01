@@ -54,6 +54,10 @@ export function defaultReach(home: VaultRef | null, own: VaultRef | null): Vault
 export const reachOf = (pick: readonly VaultRef[] | null, home: VaultRef | null, own: VaultRef | null, one = false): VaultRef[] =>
   (one ? (pick?.length ? [sortPick(pick)[0]] : own ? [own] : home ? [home] : []) : pick ? sortPick(pick) : defaultReach(home, own));
 
+/** Parachute's own that lists every vault the person holds, with no pick (T-476, Aaron's call 2 on 11-30): Vault. Listing
+ *  a vault reads nothing; a tap opens one on this device for reading, and the first change asks for write. */
+export const LISTS_ALL = "vault" as const;
+
 /** Parachute's own that keep their notes in one vault (`here`), and come from no vault: they ask which, as a pick of one. */
 export const KEEPS_NOTES = ["journal", "capture"] as const;
 
@@ -71,4 +75,14 @@ export function namesLine(names: readonly string[]): string {
   if (!names.length) return "no vault";
   if (names.length <= 3) return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+/** The vaults hidden from Vault's list, read once from a pick made before Vault listed every vault (T-476, DESIGN "People
+ *  who already ticked"): the vaults held then that the pick left out. No pick (the person never ticked, or ticked back to
+ *  the default) hides nothing. A vault added after this is read shows: the result is kept, not read again. */
+export function hiddenFromPick(pick: readonly VaultRef[] | null, held: readonly VaultRef[]): VaultRef[] {
+  if (!pick) return [];
+  const out: VaultRef[] = [];
+  for (const r of held) if (!pick.some((p) => sameRef(p, r)) && !out.some((x) => sameRef(x, r))) out.push(r);
+  return sortPick(out).slice(0, MAX_PICK);
 }
