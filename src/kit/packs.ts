@@ -12,6 +12,9 @@
 //      made, or the pack's version is newer than the one recorded.
 // Applying twice changes nothing. Nothing is renamed, retyped, replaced or deleted.
 
+/** "a" or "an" before a word, by how it starts as most words go: an email, an order, a user, a unit. */
+const aOrAn = (w: string) => `${/^(?:[aeio]|u(?!ni|s[aeiu]|ti|r[aeo]))/i.test(w) ? "an" : "a"} ${w}`;
+
 export const PACK_CONTRACT = 1;
 export const RECEIPTS = "Parachute/Receipts/";
 export const RECEIPT_TAG = "parachute-receipt";
@@ -148,7 +151,7 @@ export async function applyPack(pack: Pack, target: PackTarget): Promise<Applied
       const fields: Record<string, FieldSpec> = {};
       for (const [f, spec] of Object.entries(def.fields)) {
         const other = held.find((t) => t.name !== name && t.fields[f] && !agrees(t.fields[f], spec));
-        if (other) notes.push(`${name}'s ${f} wasn't added: your type ${other.name} has a ${f} field of its own, set up differently.`);
+        if (other) notes.push(`${name}'s ${f} wasn't added: your type ${other.name} has ${aOrAn(f)} field of its own, set up differently.`);
         else fields[f] = spec;
       }
       const has = h?.fields ?? {};
