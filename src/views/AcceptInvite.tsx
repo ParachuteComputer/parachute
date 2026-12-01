@@ -64,10 +64,10 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
-      // accepted where its Parachute signs people in (its issuer: cloud. while this page is on my.), so the sign-in that
-      // opens the notebook finds them signed in
+      // accepted on the invite's own origin, where Cloud keeps a person's sign-in (my., or staging's one origin); the
+      // notebook is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
+      const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
       const hub = signInHubFor(invite.hub, (await readHosted())?.hub ?? null, window.location.origin);
-      const r = accepted ? null : await acceptWithCode(hub, invite.code, signin.replace(/\s+/g, ""));
       if (r) setAccepted(true);
       // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)

@@ -166,9 +166,8 @@ before anything opens; can change or can only read, the whole vault, free, owns 
    read** → **Send**, after the app's own sheet. Cloud mails the invite (`POST <cloud>/account/vaults/<v>/invites`).
 2. **Bo opens the mail.** The link is the app's own page, `<app>/invite#<code>`: it shows who (the name Aaron gave
    himself and his address), which notebook and what Bo may do, and opens nothing. **Join as bo@…** mails him a 6-digit
-   code (Cloud's sign-in code: 10 minutes, five tries). He types it: the app sends it to Cloud's sign-in origin (the
-   issuer, `cloud.` while the app is on `my.`: one site, and Cloud answers only its own origins with credentials), so
-   he is in and signed in to Cloud as that address (an account with no vault of its own, free), and the notebook opens
+   code (Cloud's sign-in code: 10 minutes, five tries). He types it: the app sends it on the invite's own origin (`my.`, where
+   Cloud keeps a person's sign-in: its authorize page is served there), so he is in and signed in as that address (an account with no vault of its own, free), and the notebook opens
    as someone else's. No password, no app, no key. A forwarded mail lets nobody in.
 3. **Bo works.** Parachute's own web app is the only app Cloud lets into a shared vault in this slice, at his level,
    never admin. His writes are stamped with his account, and Changes names them "Bo" (`/account/vaults/<v>/names`).

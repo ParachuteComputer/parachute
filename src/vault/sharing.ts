@@ -6,7 +6,6 @@ import type { PeopleNames } from "../applet/changes";
 import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
 import { withCurrentToken } from "./client";
-import { hostedNow } from "./hosted";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
@@ -180,9 +179,9 @@ export async function lookInvite(hub: string, code: string): Promise<InviteView 
   return (await res.json()) as InviteView;
 }
 
-/** Where an invite's person signs in: the Parachute that serves this page when the invite is on this page's own
- *  origin (Cloud's invite page is on my.parachute.computer, its sign-in on cloud.parachute.computer: the page's host
- *  names its hub, hosted.ts), else the invite's own hub. Pure. */
+/** The Parachute an invite's notebook is opened through: the one that serves this page when the invite is on this
+ *  page's own origin (Cloud's invite page is on my.parachute.computer, its descriptor and issuer are
+ *  cloud.parachute.computer: the page's host names its hub, hosted.ts), else the invite's own hub. Pure. */
 export function signInHubFor(inviteHub: string, hostedHub: string | null, pageOrigin: string): string {
   return hostedHub && originOf(inviteHub) === pageOrigin ? originOf(hostedHub) : originOf(inviteHub);
 }
@@ -196,13 +195,14 @@ export async function joinInvite(hub: string, code: string): Promise<{ email: st
   return { email: j.email };
 }
 
-/** Accept a Cloud invite with the code mailed to its address, at the Parachute's sign-in origin (`issuer`: Cloud's is
- *  cloud.parachute.computer while its app is on my.). On a page Cloud serves itself the browser is signed in there as
- *  them too (with credentials: the two are one site, and Cloud lets only its own origins read the answer). */
-export async function acceptWithCode(issuer: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
-  const own = hostedNow()?.hub === originOf(issuer);
-  const res = await fetch(`${originOf(issuer)}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
-    credentials: own ? "include" : "omit" });
+/** Accept a Cloud invite with the code mailed to its address, on the invite's own origin: where Cloud serves its app,
+ *  which is where a person's sign-in session lives (production: my.parachute.computer, where Cloud sends every browser
+ *  sign-in, its `authorizeHomeRedirect`; staging: its one origin). From a page on that origin the browser is signed in
+ *  there too; from anywhere else (the installed app) nothing is set and Cloud's sign-in asks again. */
+export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
+  const at = originOf(inviteHub);
+  const res = await fetch(`${at}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),
+    credentials: at === window.location.origin ? "include" : "omit" });
   const j = (await res.json().catch(() => null)) as { vault?: string; can?: string; signed_in?: boolean; error?: string; message?: string } | null;
   if (!res.ok || typeof j?.vault !== "string") throw Object.assign(new Error(j?.message ?? `Parachute Cloud didn't answer (${res.status}).`), { code: j?.error ?? String(res.status) });
   return { vault: j.vault, can: j.can === "read" ? "read" : "write", signed_in: j.signed_in === true };
