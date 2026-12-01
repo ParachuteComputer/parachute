@@ -65,7 +65,7 @@ describe("what asks again, and what the card says", () => {
   });
   it("reads only records in the folder as written (the hub matches a folder whatever its case), and no applet or component", async () => {
     // the hub's own answer may hold the folder in another case, and an applet of its own beside the files
-    const hubLike = async () => [row("shelf", "tsx", "export const wrong = 1;", "applets/reading/"), row("shelf", "tsx", SHELF), row("books", "tsx", BOOKS), row("styles", "css", CSS),
+    const hubLike = async () => [row("shelf", "tsx", SHELF), row("shelf", "tsx", "export const wrong = 1;", "applets/reading/"), row("books", "tsx", BOOKS), row("styles", "css", CSS),
       { ...row("books", "tsx", "export const applet = 1;"), path: "Applets/Reading/books", tags: ["applet"] }];
     const got = await readFiles(REC, MAIN, "Applets/Reading", hubLike);
     if (!got.ok) throw new Error(got.error);
@@ -82,6 +82,8 @@ describe("what asks again, and what the card says", () => {
     expect(newestFile([imp("./shelf", "2026-12-01T10:00:00Z"), imp("./books", "2026-11-01T00:00:00Z"), imp("events", "2026-12-02T00:00:00Z")], "2026-11-20T00:00:00Z"))
       .toEqual({ names: ["shelf"], at: "2026-12-01T10:00:00Z" });
     expect(newestFile([imp("./shelf", "2026-11-01T00:00:00Z")], "2026-11-20T00:00:00Z")).toBeNull();
+    // a folder written files-after-main: against the Allow's time, only what changed since counts
+    expect(newestFile([imp("./shelf", "2026-12-01T10:00:00Z"), imp("./books", "2026-11-20T00:00:01Z")], "2026-11-25T00:00:00Z")).toEqual({ names: ["shelf"], at: "2026-12-01T10:00:00Z" });
   });
   it("the screen's re-check key is what the vault client asks the folder with", () => {
     const folder = "Applets/Reading mx5 ü/";

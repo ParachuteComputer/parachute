@@ -569,8 +569,10 @@ export default function AppletScreen() {
   const keptNow = kept_ && keys && kept_.for === keys.html && loaded.state === "ok" ? kept_ : null;
   // a file of its own written after its main record (an applet of several files): the main record's writer isn't who
   // changed it, so the card names the file, not a writer
-  const fileChanged = loaded.state === "ok" ? newestFile(loaded.imports, loaded.now.updatedAt) : null;
-  const changeNow = fileChanged ? `Its file ${fileChanged.names.join(", ")} changed ${ago(fileChanged.at, Date.now()) ?? "just now"}.` : keptNow && loaded.state === "ok" ? (() => {
+  // (written since the later of its record and this device's Allow: a file written once with the applet isn't a change)
+  const allowedAt = subject ? grants.record(subject)?.grantedAt ?? null : null;
+  const fileChanged = loaded.state === "ok" ? newestFile(loaded.imports, [loaded.now.updatedAt, allowedAt].filter((x): x is string => !!x).map((x) => new Date(x).toISOString()).sort().at(-1) ?? null) : null;
+  const changeNow = fileChanged ? `${fileChanged.names.length > 1 ? `Its files ${fileChanged.names.slice(0, -1).join(", ")} and ${fileChanged.names.at(-1)}` : `Its file ${fileChanged.names[0]}`} changed ${ago(fileChanged.at, Date.now()) ?? "just now"}.` : keptNow && loaded.state === "ok" ? (() => {
     const t = Date.now(), c = lastCodeChange(loaded.now, keptNow.versions, t);
     return changedLine(c.changed, { now: t, version: c.version, own: { key: keptNow.key, account: rec ? userOf(rec.accessToken) : null }, named: lineOptions(keyring).approverName });
   })() : null;
