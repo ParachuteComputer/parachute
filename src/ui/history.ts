@@ -1,4 +1,71 @@
-// The tab's history, as react-router keeps it (its `idx` in history.state).
+// The tab's history, as react-router keeps it (its `idx` and `key` in history.state), and what the app adds to it:
+// - steps: an applet's own screens (the kit's onBack) are entries of their own on top of the applet's, the same address
+//   and the same router key, `step` 1, 2, …; so every Back (the bar's ‹, the browser's, the phone's) closes them, and
+//   react-router sees the applet's one entry throughout (docs/NAVIGATION.md, rule 3);
+// - names: what each entry was called, so the bar's ‹ says where it goes ("‹ Settings").
+
+type State = { idx?: number; key?: string; step?: number } | null;
+const state = () => history.state as State;
 
 /** Is this the first entry of the tab's history (a start, a link from outside)? Back there goes to the launcher. */
-export const atFirstEntry = () => ((history.state as { idx?: number } | null)?.idx ?? 0) === 0;
+export const atFirstEntry = () => (state()?.idx ?? 0) === 0;
+
+// ── steps ──
+/** Entries being taken off by the app itself (not a Back): their popstate is no one's. */
+let silent = 0;
+/** Where the steps will be once those are gone. */
+let settling: number | null = null;
+/** Which step of its entry this is: 0 is the entry itself. */
+export const stepNow = () => settling ?? state()?.step ?? 0;
+/** Add steps on top of this entry, up to `n` in all (the router's state copied: the same entry to it). */
+export function stepsTo(n: number) {
+  const now = stepNow();
+  if (n > now) for (let i = now + 1; i <= n; i++) history.pushState({ ...state(), step: i }, "", location.href);
+  else if (n < now) { silent += 1; settling = n; history.go(n - now); }
+}
+type StepListener = (to: number, key: string | undefined) => void;
+const stepListeners = new Set<StepListener>();
+/** Called when Back (or Forward) lands on an entry: its step and its router key. Not for the app's own taking off. */
+export function onSteps(f: StepListener) { stepListeners.add(f); return () => { stepListeners.delete(f); }; }
+if (typeof window !== "undefined") addEventListener("popstate", () => {
+  if (silent > 0) { silent -= 1; settling = null; return; }
+  for (const f of stepListeners) f(state()?.step ?? 0, state()?.key);
+});
+
+// ── names ──
+const NAMES = "parachute-back-names";
+type Named = { t?: string; p: string };
+let names: Record<string, Named> = {};
+let byIdx: string[] = [];
+try { const s = JSON.parse(sessionStorage.getItem(NAMES) ?? "null") as { names: Record<string, Named>; byIdx: string[] } | null; if (s) { names = s.names; byIdx = s.byIdx; } } catch { /* none kept */ }
+const keep = () => { try { sessionStorage.setItem(NAMES, JSON.stringify({ names, byIdx })); } catch { /* a full store keeps none */ } };
+/** This entry is at this address (every route, as it arrives). */
+export function noteEntry(key: string, pathname: string) {
+  const idx = state()?.idx ?? 0;
+  byIdx[idx] = key;
+  names[key] = { ...names[key], p: pathname };
+  const keys = new Set(byIdx);
+  for (const k of Object.keys(names)) if (!keys.has(k)) delete names[k];
+  keep();
+}
+/** What the screen on this entry is called (its bar's title). */
+export function nameEntry(key: string, title: string, pathname: string) {
+  if (names[key]?.t === title) return;
+  names[key] = { ...names[key], p: pathname, t: title };
+  keep();
+}
+/** The name of the place an address is in, for an entry whose screen said none. */
+export function placeName(pathname: string, home: string): string | null {
+  if (pathname === "/applets") return "Applets";
+  if (pathname === "/") return home;
+  if (/^\/(settings|add|accept|key|pair|parts)(\/|$)/.test(pathname)) return "Settings";
+  return null;
+}
+/** What the entry behind this one was called: its screen's title, else its place's name; null at the first entry, or
+ *  when neither is known (the ‹ then names nothing). */
+export function nameBehind(home: string): string | null {
+  const idx = state()?.idx ?? 0;
+  if (idx === 0) return null;
+  const n = names[byIdx[idx - 1] ?? ""];
+  return n?.t ?? (n ? placeName(n.p, home) : null);
+}

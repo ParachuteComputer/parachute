@@ -44,7 +44,7 @@ test("Back closes an applet's own screen first, then leaves it", async ({ page }
     await page.getByRole("button", { name: "Allow" }).click();
     const f = frame(page);
     const at = page.url();
-    const barBack = () => page.getByRole("button", { name: "Back", exact: true }).click();
+    const barBack = () => page.getByRole("button", { name: /^Back( to |$)/ }).click();
     // a screen of its own: the bar's Back closes it, the person stays
     await f.getByRole("button", { name: "Plum" }).click();
     await expect(f.getByRole("heading", { name: "Plum" })).toBeVisible();
@@ -88,7 +88,7 @@ test("an applet that holds Back without a tap keeps no one in", async ({ page })
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "Trap" })).toBeVisible();
     const at = page.url();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     await expect(page).not.toHaveURL(at);
   } finally {
     await api(hubState(), "DELETE", `notes/${note.id}`);

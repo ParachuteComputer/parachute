@@ -29,7 +29,7 @@ import { hostedNow, readHosted, type Hosted } from "../vault/hosted";
 import { inShell } from "../vault/oauth";
 import BottomBar from "./BottomBar";
 import { keptId, KeptApplets } from "./kept";
-import { atFirstEntry } from "../ui/history";
+import { atFirstEntry, noteEntry } from "../ui/history";
 import { startNow, startPlace } from "./start";
 import { offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
@@ -64,6 +64,8 @@ function Taps() {
     return () => { gone = true; off(); };
   }, []);
   useEffect(() => { arrived(location.pathname); lookAtTheHour(); arrivePlace(); }, [location.pathname]);
+  // which entry of the tab's history is where, so a ‹ can name the screen behind it (ui/history.ts)
+  useEffect(() => { noteEntry(location.key, location.pathname); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it

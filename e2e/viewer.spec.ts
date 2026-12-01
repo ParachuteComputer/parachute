@@ -263,8 +263,8 @@ test.describe("Vault", () => {
     await expect(rec.getByText(/^Made as /)).toBeVisible();
     await expect(rec.getByText("A made-up book.")).toBeVisible();
     // a new type, made with its first record
-    await rec.getByRole("button", { name: "← Close" }).click();
-    await v.getByRole("button", { name: "← Types and tables" }).click();
+    await page.getByRole("button", { name: "Back to shelfbook" }).click();
+    await page.getByRole("button", { name: "Back to Types and tables" }).click();
     await v.getByLabel("New type").fill("seedling");
     await v.getByRole("button", { name: "Make" }).click();
     await expect(v.getByRole("article", { name: "First seedling" })).toBeVisible();

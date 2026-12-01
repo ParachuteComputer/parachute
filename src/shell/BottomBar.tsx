@@ -6,6 +6,7 @@
 // address, so an allowed applet starts. A long-press (or a right-click) on a place offers moving it, unpinning it, and
 // open on start. After the pins, an applet the person's AI just made, marked New (shell/newApplets.ts), until they pin it
 // or say Not now: a long-press on it offers both.
+import { useSheetBack } from "./nativeBack";
 import { useEffect, useRef, useState } from "react";
 import { useHold } from "../ui/hold";
 import { Link, useLocation } from "react-router";
@@ -20,6 +21,19 @@ import { useBadge } from "../services/signals";
 import { fromTab } from "./placeMotion";
 import { Glyph } from "../ui/Glyph";
 import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
+import { setHomeName } from "../ui/Bar";
+import { stepNow } from "../ui/history";
+
+/** A tap on the place you are in: its top, with no step added (docs/NAVIGATION.md, rule 1). An applet's own screens
+ *  close (they are steps of its entry: Back goes through them, so the person's way back is the same), and the screen
+ *  scrolls to its top: the shell's own, here; an applet's, told (views/AppletScreen.tsx). */
+export const TOP_EVENT = "parachute:top";
+function toTop() {
+  const s = stepNow();
+  if (s > 0) history.go(-s);
+  dispatchEvent(new Event(TOP_EVENT));
+  scrollTo({ top: 0 });
+}
 
 type Item = Found & { place: Place; home: boolean };
 /** Applets, the app's own list of every applet (the frame draws it, src/frame/views/Launcher.tsx). */
@@ -65,9 +79,22 @@ export default function BottomBar() {
   }, [pathname, places, homeKey]);
   // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
   const listHome = bundle.look !== "notes";
+  // what "/" is called, for a ‹ that goes there (ui/Bar.tsx)
+  setHomeName(listHome ? "Applets" : notes.name);
+  // an applet no place on the bar is for (opened from the list): its place is Applets, lit while it is in front
+  const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? officialPath(homeKey, "connect") : officialPath(homeKey, SIMPLE_HOME));
+  const onBar = bar.entries.some((e) => ("href" in e ? here(e.href) : own(e) === pathname)) || fresh.some((p) => here(p.href));
+  const inApplet = /^\/v\/[^/]+\/a\/[^/]+$/.test(pathname) && !onBar;
   return (
     <>
-      <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => { const tab = (e.target as Element).closest(".home-bar-place"); if (tab && e.detail > 0) fromTab(tab); }}>
+      <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => {
+        const tab = (e.target as Element).closest(".home-bar-place");
+        if (!tab || e.detail <= 0) return;
+        // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
+        const m = e as React.MouseEvent;
+        if (tab.getAttribute("aria-current") === "page" && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
+        fromTab(tab);
+      }}>
         {bar.entries.map((e) => ("href" in e
           ? <Place key={e.href} item={item(e)} current={here(e.href)} onHold={() => setAsked(item(e))} />
           : listHome && "screen" in e && e.screen === "home" ? null : <AppPlaceLink key={JSON.stringify(e)} place={e} notes={notes} pathname={pathname} />))}
@@ -75,7 +102,7 @@ export default function BottomBar() {
         {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
             person's own says; held together at the edge, so a full bar scrolls under them */}
         <span className="home-bar-held">
-          <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") ? "page" : undefined}>
+          <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
@@ -145,7 +172,7 @@ function NewSheet({ place, canPin, onClose }: { place: NewPlace; canPin: boolean
     setBusy(true); setError("");
     f().then(onClose, (err: unknown) => { setError(err instanceof Error ? err.message : "That couldn't be saved."); setBusy(false); });
   };
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  useSheetBack(onClose);
   return (
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={place.name}>
@@ -171,7 +198,7 @@ function PlaceSheet({ item, first, last, onClose }: { item: Item; first: boolean
     setBusy(true); setError("");
     f().then(onClose, (err: unknown) => { setError(err instanceof Error ? err.message : "That couldn't be saved."); setBusy(false); });
   };
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  useSheetBack(onClose);
   return (
     <div className="sheet-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={item.name}>

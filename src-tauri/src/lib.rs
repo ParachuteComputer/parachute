@@ -47,8 +47,24 @@ fn is_signin_return(url: &Url) -> bool {
 }
 
 /// Catches the hub's redirect to `SIGNIN_RETURN` in the main webview and loads the app's own callback instead.
+/// On Android, once the app's callback has loaded, the sign-in's pages (the hub's, and the app's page that went there)
+/// leave the webview's history: the phone's Back at the app's first screen then leaves the app, as Back at a phone
+/// app's first screen does, rather than stepping back into the hub's "Approve Parachute?" page (T-476 Android walk,
+/// rows 30 to 32). Nothing the app needs is behind it: the callback replaces itself with the screen it goes to.
 fn signin_return<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::<R>::new("signin-return")
+        .on_page_load(|_webview, _payload| {
+            #[cfg(target_os = "android")]
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished && _payload.url().path() == "/oauth/callback" {
+                let _ = _webview.with_webview(|w| {
+                    w.jni_handle().exec(|env, _activity, view| {
+                        if let Err(err) = env.call_method(view, "clearHistory", "()V", &[]) {
+                            log::warn!("sign-in return: could not clear the webview's history: {err}");
+                        }
+                    });
+                });
+            }
+        })
         .on_navigation(|webview, url| {
             if !is_signin_return(url) {
                 return true;

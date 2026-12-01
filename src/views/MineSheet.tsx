@@ -1,7 +1,8 @@
 // Make it mine and Go back (shell/makeMine.ts): the shell's own sheet, one tap each. Opened from an applet's ⋯ menu, or
 // by an address (`?mine=1` on one of Parachute's own, `?mine=back` on a copy) that the list's rows link to: the sheet
 // asks, and only a real tap on it writes.
-import { useEffect, useState } from "react";
+import { useSheetBack } from "../shell/nativeBack";
+import { useState } from "react";
 import { Glyph } from "../ui/Glyph";
 import { officialFace, type OfficialName } from "../applet/parachuteSource";
 import { goBack, makeMine } from "../shell/makeMine";
@@ -11,7 +12,7 @@ export default function MineSheet({ which, back, vaultName, onDone, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const face = officialFace(which);
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  useSheetBack(onClose);
   const act = (e: React.MouseEvent) => {
     if (!e.isTrusted || busy) return;
     setBusy(true); setError("");

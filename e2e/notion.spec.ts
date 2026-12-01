@@ -88,7 +88,7 @@ test.describe.serial("Import from Notion", () => {
     await shot(page, "03-table");
 
     // a relation reads as the names of the rows it links in the table; on the record it is its paths, as a list
-    await app.getByRole("button", { name: "← Types and tables" }).click();
+    await page.getByRole("button", { name: "Back to Types and tables" }).click();
     await app.getByText("projects", { exact: true }).first().click({ timeout: 30_000 });
     const harbor = app.getByRole("row", { name: /Harbor Books cover/ });
     await expect(harbor).toContainText("Send Harbor Books three sketches");
