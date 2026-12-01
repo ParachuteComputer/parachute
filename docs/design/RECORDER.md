@@ -1,0 +1,133 @@
+# The recorder: long recordings that are never lost (T-476)
+
+Aaron, 12-01: "I want the Parachute app to have a good voice recorder; probably again as one of the default applets …
+making sure we can record in the background and we're creating something really solid that doesnt lead to things
+being dropped … people can make it their own."
+
+**What is judged here:** whether a recording survives everything a phone does to an app, and whether the three layers
+(the device's recorder, what applets may ask of it, Parachute's own Recorder) are the right cut.
+
+## Where the 10 minutes came from
+
+One constant: `RECORD_MAX_S = 600` (`src/applet/files.ts:15`), which `voice.record` refuses to go past
+(`src/applet/modules/voice.ts:26-27`) and the sheet stops at (`src/views/DeviceSheets.tsx:206`, lines as of next
+b7b96744). Nothing else forces it. The sheet records at 32 kbit/s (`DeviceSheets.tsx:131`), so ten minutes is 2.4 MB,
+a tenth of the 25 MB the bridge and `vault.attach` take (`files.ts:6`), of Cloud's 25 MiB transcription cap
+(`parachute-cloud workers/vault/src/transcription/workers-ai.ts:98`) and a fortieth of the hub's 100 MiB a file
+(`parachute-core packages/vault/src/routes.ts:5427`). The number came with the sheet on 11-17 (b6e1b2b7) from the Uni
+app, where stock Buzz refuses a sound over 600 s. It was also covering for three real limits, which a bigger number
+would not fix: the sheet keeps the whole recording in the page's memory (`DeviceSheets.tsx:135`) and hands it over as
+one buffer (`:99`); it stops the moment the app leaves the screen (`:182`), because a WebView's microphone does not
+survive the background; and one transcription call times out at 120 s on a remote transcriber and 600 s on a local
+one (`parachute-core packages/vault/src/transcription-worker.ts:135`, `transcription/providers/*.ts`), which is why
+core already takes a long recording as parts of about ten minutes (`segment_index`, `routes.ts:3060`).
+
+So the quick sheet keeps its 10 minutes (a voice message, a journal line), and a long recording gets a recorder built
+for it.
+
+## What loses audio
+
+| | What happens | What we do |
+|---|---|---|
+| **Android: the app leaves the screen** | A WebView's `getUserMedia` stops when its activity pauses. A process with nothing in the foreground is frozen or killed within minutes. | A foreground service of the microphone type records, not the WebView. |
+| **Android: screen off, Doze** | Without a foreground service and a wake lock the CPU sleeps and capture stalls. | The service holds a partial wake lock while it records (not while paused). Proved with Doze forced. |
+| **Android 14+** | A microphone service can only start while the app is on screen, and can't be restarted from the background. | It starts on the person's tap. It is never sticky: if Android kills it, what was heard is on disk for the next open. |
+| **The process dies** (killed, crash, out of memory, battery) | A recording held in memory is gone. An MP4/M4A is unplayable: its index (`moov`) is written at stop. | Ogg Opus, a page a second, each page whole and checksummed, made durable every five seconds. A file cut anywhere plays to its last page. Recovery cuts a torn page off and lists it. |
+| **Out of memory on long blobs** | An hour as one Blob, then an ArrayBuffer, then across the bridge: three copies. | Nothing is held. Parts of ten minutes (about 2 MB) are the largest thing ever in memory. |
+| **A phone call** | Android hands other apps silence while a call has the microphone. | The service is told (`AudioRecordingCallback`, `isClientSilenced`): that stretch is left out and noted, and it goes on by itself after. |
+| **Storage full** | A write fails; a platform recorder leaves a broken file. | Checked before start (32 MB) and every ten seconds (16 MB): it stops, closes the file whole and says so in a notification. |
+| **The upload** | One request: a drop starts over, or the recording is thrown away with the screen. | The recording stays on the device until the person removes it. It goes up a part at a time; what landed is noted after each; sending again goes on from there. |
+| **iOS** | A WKWebView's capture is cut when the app goes to the background. A native recorder needs the `audio` background mode and an `AVAudioSession`, loses the session to a call or Siri (it must take it back on the interruption's end), and an M4A is unplayable after a kill. | Not built. Today iOS uses the page's recorder with the spool: it survives a crash, not the background. The native path is an `AVAudioEngine` plugin writing the same parts. |
+| **Mac** | No background limit. The losses are a crash with the recording in memory, and sleep (lid closed). | The page's recorder with the spool: survives a crash. Not built: a power assertion against idle sleep. |
+
+Fossify Voice Recorder (read at 1.7.5) is the phone recorder Aaron uses, and its screen is the model: one big button,
+the time, the shape of the sound, pause, a list with rename. Its service is thinner than it looks: `START_NOT_STICKY`
+and it survives a swipe-away (we do the same), but no wake lock is taken, nothing handles a call, nothing checks
+storage (their open issue #56: hours-long recordings ruined, "I believe this happens due to low storage"), nothing
+recovers a recording after a kill, and M4A (their default) is unplayable if the process dies. Its notification has no
+time and no actions. Those gaps are this design's list.
+
+## Three layers
+
+### 1. The device's recorder (`src/shell/recorder`)
+
+One recorder for the whole app, one recording at a time, behind one interface (`types.ts` `RecorderBackend`):
+
+- **Android 10+**: `RecorderService.kt`. `AudioRecord` (48 kHz mono) → `MediaCodec` Opus at 24 kbit/s (about 11 MB an
+  hour) → our own Ogg writer (`OggOpus.kt`, 150 lines, so we decide when a page reaches the disk). Files live in the
+  app's own folder, `files/recordings/<id>/000.ogg, 001.ogg, …` with `meta.json` beside them, never in a backup.
+  A new file starts at a packet's edge every ten minutes, so nothing falls between parts. The notification shows the
+  name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` and `src-tauri/src/recorder.rs` are
+  the way in; Rust reads a part's bytes from disk.
+- **Everywhere else** (a browser, the Mac and Linux apps, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
+  with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
+  minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
+- **Recovery** is the same on both: a recording nobody ended is measured from what is on disk and listed as
+  `stopped: "recovered"`.
+- **No cap but storage.** Time is counted from the sound written, not the clock: a pause, a call or a frozen tab adds
+  nothing.
+
+### 2. What an applet may ask (`reach: [voice]`, the same card as before)
+
+```ts
+const live = await voice.start({ name });        // on the person's tap
+voice.onLive((l) => …);                           // { state, held, seconds, levels, background } about 4 times a second
+await voice.pause(); await voice.resume();
+const rec = await voice.stop();                   // { id, name, started, seconds, parts, bytes, type, … } or null
+const all = await voice.recordings();             // this applet's own, newest first; a recovered one is among them
+const { bytes, type } = await voice.part(rec.id, 0);   // ten minutes, to play it
+await voice.rename(rec.id, "Bee course"); await voice.remove(rec.id);
+await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sent, parts }) => … });
+```
+
+- The applet never holds the microphone or the stream. It gets finished parts, or has the shell send them.
+- **The person always knows.** `voice.start` works only during a tap in the applet. While anything records, the shell
+  shows its own line above the bar on every screen (the time, Pause, Stop), outside every applet's frame; on Android
+  the notification says the same. An applet can't record unseen, and can't stop the person from stopping it.
+- An applet sees and touches only the recordings it made (named by its grant's subject, on the native side too).
+- `vault.attachRecording` is judged as `vault.attach` is (a note it may change). The shell writes a place for each
+  part's transcript into the note (`_Transcript pending (part N)._`, core's own marker), then uploads each part and
+  attaches it with `segment_index`, core's and Cloud's existing contract. No hub change.
+- `live.background` says whether this device keeps recording with the screen off, so an applet can say so honestly.
+- An applet that needs these says `needs: 10` (the app's level rose to 10 with them).
+
+### 3. Recorder, Parachute's own applet (`applets/recorder.tsx`)
+
+One big Record button; then the time, the shape, Pause and Stop. Stop opens the recording: play it, name it, tag it,
+Send to your vault. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>` and the hub writes each
+part's words into it. The list says where each recording is: on this device, sent, recovered. It stays on the device
+until removed. In a browser it says "Keep Parachute in front while it records". Make it mine copies it like the
+others; the folder, the note's shape and what Stop does are all in that one file.
+
+## Limits, said plainly
+
+- **A browser on a phone stops hearing in the background.** Nothing in a page can change that. It keeps what it heard.
+- **iOS and the Mac have no native recorder yet** (see the table). The Mac's page recorder is expected to go on in
+  the background; that was not proved on a Mac in this work.
+- **Android 8 and 9** use the page's recorder (the Opus encoder came with Android 10).
+- **One recording at a time**, and the quick sheet can't open while a long one goes (the microphone is taken).
+- **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
+- **Power lost** (not a kill): up to the last five seconds may be missing.
+- **A microphone blocked for all apps** (GrapheneOS's switch) gives silence, not an error: the shape stays flat.
+- Parts are transcribed one by one, so a word cut at a ten-minute edge may be split across two parts.
+
+## Tests
+
+- `OggOpusTest.kt` (JVM): a file cut mid-page reads whole to its last page; a damaged page ends the read; the checksum.
+- `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add
+  no time; an applet touches only its own; storage refusing a write.
+- `src/shell/recorder/send.test.ts`: places first, parts numbered, a send cut off resumes, a lost answer isn't doubled.
+- `e2e/recorder.spec.ts`: the real browser recorder against a real hub: record, the shell's line, send, a reload
+  mid-recording, another screen.
+- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: screen off with Doze forced, a
+  call, `kill -9` mid-recording and the next open, the storage filled, sent to the vault. It checks the files the
+  service wrote, not the screen.
+
+## Subtract
+
+- Nothing is removed yet. `voice.record` (the quick sheet) stays for a voice message or a journal line, because it
+  hands the bytes to the applet in one step and the long recorder doesn't.
+- The sheet's own in-memory recorder is a second way to capture. It should move onto this recorder (so a voice
+  message also survives a crash and the screen locking), keeping its Send/Cancel sheet. Owner: Uni to schedule;
+  proposed by 2026-12-20.
+- Capture's and Journal's 10 minutes: once the sheet is on this recorder their limit can go.

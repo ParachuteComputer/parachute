@@ -234,6 +234,8 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
 
 ## Voice, files, links, storage
 
+- **Voice, long** (`reach: voice`): `voice.start()` and the calls beside it record for any length, kept on the device
+  as it is heard, with the shell's own line saying so on every screen: [RECORDER.md](RECORDER.md).
 - **Voice** (`reach: voice`): `voice.record()`, during the person's tap in the applet, opens the shell's recorder at
   the foot of its screen, already recording, as the Uni app's microphone button does: a running time, Send and Cancel on
   one row, the shape of what it hears; nothing pulses. It rests beside the applet, never over it: the frame above gets

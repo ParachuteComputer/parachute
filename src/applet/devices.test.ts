@@ -44,7 +44,7 @@ describe("reach: [voice]", () => {
     expect(room.ok === false && room.error).toMatch(/rooms are named on the relay service/);
   });
   it("is a line on the card, and in the key only when named", async () => {
-    expect(grantLines(grantOf(voiced, "v", []), "Applets/").map((l) => l.text)).toContain("Record from your microphone when you press record (the app shows its own recorder)");
+    expect(grantLines(grantOf(voiced, "v", []), "Applets/").map((l) => l.text)).toContain("Record from your microphone when you press record, until you stop it (the app shows that it is recording)");
     expect(grantLines(grantOf(m, "v", []), "Applets/").map((l) => l.text).join()).not.toMatch(/microphone/);
     expect(await grantKey(grantOf(voiced, "v", []), "Applets/Recipes")).not.toBe(await grantKey(grantOf(m, "v", []), "Applets/Recipes"));
   });

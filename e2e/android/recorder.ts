@@ -8,7 +8,7 @@
 // RECORDER_STAGES: which of screenoff,call,kill,storage,send to walk (default: all).
 // RECORDER_VOICE: a 16-bit mono 48 kHz PCM file mixed into the microphone's sound by the debug build
 // (RecorderService.kt TEST_VOICE): the test phone's microphone hears nothing, and a transcript needs words.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FrameLocator, Page } from "@playwright/test";
 import { api, hubState } from "../hub";
@@ -79,12 +79,12 @@ const secondsOf = (clock: string) => clock.split(":").map(Number).reduce((a, n) 
 const unlock = async () => { await sh("input keyevent KEYCODE_WAKEUP"); await wait(800); await sh("wm dismiss-keyguard"); await wait(800); await sh("input text 1357"); await sh("input keyevent KEYCODE_ENTER"); await wait(1500); };
 /** The list of every applet: where a first sign-in lands, else the bar's Applets. */
 const toApplets = async () => {
-  const list = p().frameLocator("iframe.app-frame").getByRole("list", { name: "Applets" });
+  const list = p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" });
   if (!(await visible(list as never))) await p().locator("nav[aria-label=Bar]").getByRole("link", { name: "Applets" }).click();
   await until("the list of applets didn't show", () => visible(list as never), 30);
 };
 const openRecorder = async () => {
-  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recorder/ }).click();
+  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().click();
   await until("Recorder didn't open", () => visible(applet().getByRole("heading", { level: 1, name: "Recorder" }) as never), 60);
 };
 const record = async () => {
@@ -222,7 +222,7 @@ if (STAGES.has("send")) {
   const atts = (await api(h, "GET", `notes/${notes[0].id}/attachments`)) as { path: string; mimeType: string; metadata?: Record<string, unknown> }[];
   say(`in the vault: ${notes[0].path} tags ${JSON.stringify(notes[0].tags)}; ${atts.length} attachment(s): ${JSON.stringify(atts.map((a) => ({ path: a.path, type: a.mimeType, part: a.metadata?.segment_index, transcribe: a.metadata?.transcribe_status })))}`);
   if (atts.length !== Number(first.meta?.parts)) await fail(`${atts.length} attachments for ${first.meta?.parts} parts`);
-  if (atts.some((a, i) => !atts.find((x) => x.metadata?.segment_index === i))) await fail("the parts aren't numbered 0…n-1");
+  if (atts.some((_a, i) => !atts.find((x) => x.metadata?.segment_index === i))) await fail("the parts aren't numbered 0…n-1");
   writeFileSync(join(out, "vault-note.json"), JSON.stringify({ note: notes[0], attachments: atts }, null, 1));
 }
 await closeDrawer();

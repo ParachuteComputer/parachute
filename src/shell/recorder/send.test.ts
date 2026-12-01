@@ -13,7 +13,7 @@ function hub(start = "# Bee course") {
   h.io = {
     read: async () => ({ content: h.content, updatedAt: String(h.version) }),
     write: async (content, at) => { if (at !== String(h.version)) throw Object.assign(new Error("conflict"), { status: 409 }); h.content = content; h.version++; h.log.push("write"); },
-    put: async (bytes, name) => { if (h.failPut > 0) { h.failPut--; throw Object.assign(new Error("offline"), { status: 0 }); } h.puts.push(name); h.log.push(`put ${name}`); return { path: `2026/${name}` }; },
+    put: async (_bytes, name) => { if (h.failPut > 0) { h.failPut--; throw Object.assign(new Error("offline"), { status: 0 }); } h.puts.push(name); h.log.push(`put ${name}`); return { path: `2026/${name}` }; },
     attach: async (path, _type, transcribe, index) => { h.attached.push({ path, index, transcribe }); h.log.push(`attach ${index}`); if (h.failAttachAfter) { h.failAttachAfter = false; throw Object.assign(new Error("lost"), { status: 0 }); } },
     attached: async (path) => h.attached.some((a) => a.path === path),
     online: () => true, whenOnline: async () => {}, sleep: async () => {}, closed: () => false,
