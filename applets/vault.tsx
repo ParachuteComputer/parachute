@@ -1488,13 +1488,13 @@ function ForAi({ v }: { v: Held }) {
   }, [v.key]);
   if (!now || typeof w.say !== "function") return null;
   // the door's own words when it refuses (a sign-in that only reads this vault, a door that keeps none any more)
-  const keep = (line: string, done: string) => w.say!(v.key, line).then((r) => { if (r) { setNow(r); toast(done); } else toast("This Parachute doesn't keep that yet."); }, (e: unknown) => quiet(e, "Not kept"));
+  const keep = (line: string, done: string) => w.say!(v.key, line).then((r) => { if (r) { setNow(r); toast(done); } else toast("This Parachute doesn't keep that yet."); }, (e: unknown) => { quiet(e, "Not kept"); throw e; /* the typed line stays in its field */ });
   return (
     <section aria-label="What your AI is told">
       <h2 className="sect">What your AI is told</h2>
       <p className="note-meta">{now.main ? `${v.name} is your main vault: what you ask it to keep goes here unless you say where. ` : now.shared ? `Other people read ${v.name}: it writes here only when you say so. ` : ""}{now.for ? `You said: “${now.for}”` : "Say in a line what this vault is for."}</p>
       <Field label={`What ${v.name} is for`} placeholder="Like: the household's shopping, chores and trips" action="Keep" onAction={(x) => keep(x, "Your AI is told that from its next chat.")} />
-      {now.for && <div className="acts"><Button small kind="quiet" onClick={() => void keep("", "Cleared.")}>Clear the line</Button></div>}
+      {now.for && <div className="acts"><Button small kind="quiet" onClick={() => void keep("", "Cleared.").catch(() => {})}>Clear the line</Button></div>}
     </section>
   );
 }

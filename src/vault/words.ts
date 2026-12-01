@@ -50,8 +50,9 @@ export function tellMain(rec: VaultRecord | null | undefined, chosen = false): v
   if (!chosen && (tried.has(rec.key) || kept() === rec.key)) return;
   tried.add(rec.key);
   void ask(rec, { main: true }).then(() => keep(rec.key), (e: unknown) => {
-    // refused: settled, don't ask again from this device until a new choice
+    // refused (a sign-in that only reads, a vault that is shared): settled, not asked again from this device until a
+    // new choice. A sign-in that ran out (401) is not a refusal: asked again next session.
     const status = (e as { status?: number } | null)?.status;
-    if (typeof status === "number" && status >= 400 && status < 500) keep(rec.key);
+    if (status === 403 || status === 409) keep(rec.key);
   });
 }

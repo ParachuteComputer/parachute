@@ -68,6 +68,11 @@ describe("the person's words for their AI", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(calls.filter((c) => c.url.includes("/three/"))).toHaveLength(1);
     expect(localStorage.getItem("parachute.main.told.v1")).toBe(rec("two").key);
+    // a sign-in that ran out is not a refusal: nothing is kept, so the next session asks again
+    answer = () => Response.json({ error: "invalid_token" }, { status: 401 });
+    tellMain(rec("four"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(localStorage.getItem("parachute.main.told.v1")).toBe(rec("two").key);
     tellMain(null);
   });
 });
