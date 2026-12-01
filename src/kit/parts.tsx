@@ -150,7 +150,7 @@ export function Choice<T extends string>({ label, options, value, onChange, disa
       <span className="pa-choice-label" id={`${id}-l`}>{label}</span>
       <div className="pa-seg" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={chosen?.says ? `${id}-s` : undefined}
         onKeyDown={(e) => {
-          if (disabled) return;
+          if (disabled || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
           const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[e.key];
           if (to !== undefined) { e.preventDefault(); go(at < 0 && e.key.startsWith("Arrow") ? 0 : to); }
         }}>
