@@ -11,7 +11,8 @@
 import { beginSignIn, dropPending } from "./oauth";
 import { describe, everyVault } from "./parachute";
 import { readHosted } from "./hosted";
-import { MAX_VAULTS } from "./address";
+import { isVaultName, MAX_VAULTS } from "./address";
+import type { ElsewhereRow, SharedRow } from "./parachute";
 import { listVaults, originOf } from "./store";
 import { isMine, whoseSaid } from "./whose";
 import { keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
@@ -22,7 +23,10 @@ export const RELIST_MS = 60_000;
 /** `every`: hubs where the person reaches every vault (the public list is theirs to read); `admin`: hubs where the key's
  *  own listing found them the hub's admin (core's `covered: "all"` for a key is an admin's only), what "yours" is
  *  inferred from (`opensAs`). */
-type Kept = { every: string[]; admin: string[]; dismissed: string[]; listed: Record<string, string[]> };
+type Kept = { every: string[]; admin: string[]; dismissed: string[]; listed: Record<string, string[]>;
+  /** What the last sign-in's listing said was shared with the person (Parachute Cloud's `shared` rows, T-476), by hub:
+   *  the vaults on that hub, and those on another Parachute; and the hub's front door (where its account pages are). */
+  shared: Record<string, SharedRow[]>; elsewhere: Record<string, ElsewhereRow[]>; front: Record<string, string> };
 
 const read = (): Kept => {
   try {
@@ -30,8 +34,20 @@ const read = (): Kept => {
     const strs = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string").slice(-500) : []);
     const listed: Record<string, string[]> = {};
     if (v?.listed && typeof v.listed === "object" && !Array.isArray(v.listed)) for (const [h, names] of Object.entries(v.listed).slice(0, 50)) listed[h] = strs(names);
-    return { every: strs(v?.every), admin: strs(v?.admin), dismissed: strs(v?.dismissed), listed };
-  } catch { return { every: [], admin: [], dismissed: [], listed: {} }; }
+    const level = (x: unknown): "read" | "write" => (x === "write" ? "write" : "read");
+    const byHub = <T>(raw: unknown, row: (x: Record<string, unknown>) => T | null): Record<string, T[]> => {
+      const out: Record<string, T[]> = {};
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) for (const [h, rows] of Object.entries(raw).slice(0, 50)) {
+        out[h] = (Array.isArray(rows) ? rows : []).slice(0, MAX_VAULTS).flatMap((x) => { const r = x && typeof x === "object" ? row(x as Record<string, unknown>) : null; return r ? [r] : []; });
+      }
+      return out;
+    };
+    const shared = byHub<SharedRow>(v?.shared, (x) => (isVaultName(x.name) ? { name: x.name, level: level(x.level), may: level(x.may) } : null));
+    const elsewhere = byHub<ElsewhereRow>(v?.elsewhere, (x) => (isVaultName(x.name) && typeof x.ref === "string" && typeof x.door === "string" ? { name: x.name, ref: x.ref, door: x.door, may: level(x.may) } : null));
+    const front: Record<string, string> = {};
+    if (v?.front && typeof v.front === "object" && !Array.isArray(v.front)) for (const [h, o] of Object.entries(v.front).slice(0, 50)) if (typeof o === "string") front[h] = o;
+    return { every: strs(v?.every), admin: strs(v?.admin), dismissed: strs(v?.dismissed), listed, shared, elsewhere, front };
+  } catch { return { every: [], admin: [], dismissed: [], listed: {}, shared: {}, elsewhere: {}, front: {} }; }
 };
 const write = (k: Kept) => { try { localStorage.setItem(NEW_VAULTS_KEY, JSON.stringify(k)); } catch { /* lasts this session */ } };
 const keyOf = (hub: string, vault: string) => `${originOf(hub)} ${vault}`;
@@ -46,12 +62,27 @@ const listedOn = (hub: string) => found.get(hub) ?? read().listed[hub] ?? [];
 
 /** What a sign-in (or a later listing) found the person reaches on `hub`: kept, so the launcher offers the ones this
  *  device doesn't read. */
-export function noteListed(hub: string, vaults: readonly string[]) {
+export function noteListed(hub: string, vaults: readonly string[], more?: { shared?: readonly SharedRow[]; elsewhere?: readonly ElsewhereRow[]; front?: string }) {
   const h = originOf(hub);
   found.set(h, [...vaults]);
   const k = read();
-  if (JSON.stringify(k.listed[h] ?? []) !== JSON.stringify(vaults)) write({ ...k, listed: { ...k.listed, [h]: [...vaults] } });
+  let next = JSON.stringify(k.listed[h] ?? []) !== JSON.stringify(vaults) ? { ...k, listed: { ...k.listed, [h]: [...vaults] } } : k;
+  // what was shared is said by a sign-in's listing only (a hub's public list, or the key's, names no shared vault)
+  if (more) next = { ...next, shared: { ...next.shared, [h]: [...(more.shared ?? [])] }, elsewhere: { ...next.elsewhere, [h]: [...(more.elsewhere ?? [])] },
+    front: more.front ? { ...next.front, [h]: more.front } : next.front };
+  if (next !== k) write(next);
   told();
+}
+
+/** The vaults someone shared with the person on `hub`, as its last sign-in listed them (Parachute Cloud, T-476). */
+export const sharedOn = (hub: string): SharedRow[] => read().shared[originOf(hub)] ?? [];
+/** The vaults shared with the person on another Parachute that `hub`'s account door reaches (Cloud, T-476 cross-door). */
+export const elsewhereOn = (hub: string): ElsewhereRow[] => read().elsewhere[originOf(hub)] ?? [];
+/** Where `hub` keeps its account pages (Parachute Cloud's front door: the origin of its account MCP), when a sign-in said. */
+export const frontOf = (hub: string): string | null => read().front[originOf(hub)] ?? null;
+/** What the person may do in a vault someone shared with them, as its door said at the last sign-in; null: not said. */
+export function mayIn(hub: string, vault: string): "read" | "write" | null {
+  return sharedOn(hub).find((r) => r.name === vault)?.may ?? null;
 }
 const askedAt = new Map<string, number>();
 
