@@ -282,10 +282,15 @@ export const FRAME_KIT = String.raw`(function () {
   // newer version of this applet waits for their tap instead of taking the words away. Only on an applet's own screen
   // (savedOn); judged again after anything that could change it, once a tick
   var typedIn = [], editingSaid = false, editingSoon = false;
+  // looked at on every key, so it stops at the first word: a long journal costs what a short one does
   function holdsWords(el) {
     if (!el.isConnected) return false;
-    if (el.isContentEditable) return (el.textContent || "").trim().length > 0;
-    return typeof el.value === "string" && el.value.trim().length > 0;
+    if (el.isContentEditable) {
+      var w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), t;
+      while ((t = w.nextNode())) if (/\S/.test(t.data)) return true;
+      return false;
+    }
+    return typeof el.value === "string" && /\S/.test(el.value);
   }
   function tellEditing() {
     if (editingSoon) return;
