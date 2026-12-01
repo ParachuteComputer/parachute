@@ -339,8 +339,10 @@ Parachute's own applets and where they work, the main vault and Capture's "to" l
   Parachute's own applets.
 - **Main vault, signed.** Choosing the main vault in Settings signs the choice with the person's key and keeps it in
   every vault of theirs. Their other devices follow the newest signed choice when the app opens or comes back into
-  view. A record no trusted key signed is ignored. A device without the key keeps its own choice. The door is told the
-  main vault, as before.
+  view. A record no trusted key signed is ignored. A device without the key (or with an anchor only) keeps its own choice, and a choice
+  made on a device that couldn't sign it isn't undone by an older signed one. The record names only the main vault
+  (no device): the people in a shared vault of the person's can read which vault is main. The door is told the main
+  vault, as before.
 - **Capture's "to" line.** Capture's sheet may tick several of the person's own vaults (*Where does Capture work?*).
   With two or more ticked, one line over Capture says *to kitchen ▾*; a tap sends this note to another ticked vault,
   this once. Capture starts on the main vault every time it opens.
