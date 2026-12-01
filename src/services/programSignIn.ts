@@ -89,7 +89,7 @@ export async function programSignIn(o: SignIn & { nonce?: string | null }): Prom
   // the token is asked for where we asked for the challenge, never somewhere the answer names
   let there: URL;
   try { there = new URL(c.htu); } catch { throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names no address"); }
-  if (there.origin !== new URL(o.pds).origin || c.host !== new URL(o.pds).host) throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names another server");
+  if (there.origin !== new URL(o.pds).origin || c.host !== new URL(o.pds).host || there.search || there.hash) throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names another server");
   const htu = c.htu;
   const proof = await o.sign(proofTemplate({ challenge: c.challenge, htu, host: c.host }, o.clientId, o.dpop.jkt));
   const body = JSON.stringify({ challenge: c.challenge, proof });

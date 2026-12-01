@@ -260,6 +260,8 @@ impl From<Refusal> for Doors {
 
 struct Token {
     access: Zeroizing<String>,
+    /// Monotonic: it stops while a device sleeps, so a token can look live after its hour; the server's 401 then signs
+    /// in again (one more round trip).
     until: Instant,
     /// Which sign-in it came from, so a call whose token stopped clears only that one.
     n: u64,

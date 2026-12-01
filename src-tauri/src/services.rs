@@ -1318,7 +1318,8 @@ impl Broker {
         if platform {
             headers.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| bad("proxy"))?);
         }
-        let pds = base.join("../").map_err(|_| bad("the service's address"))?;
+        // the PDS is the service's origin, as Techne's doc and programSignIn.ts have it
+        let pds = Url::parse(&format!("{}/", origin_key(&base))).map_err(|_| bad("the service's address"))?;
         let pubkey = keys.public_key().to_hex();
         let slot = crate::program::slot_key(&call.subject, &pubkey, &call.service.id, &call.service.url, p);
         let sign = |c: &crate::program::Challenge, jkt: &str| -> Result<Event, Refusal> {
