@@ -78,8 +78,8 @@ describe("Vault's words on a record", () => {
     getFn.mockReset().mockRejectedValue(NO_REACH);
     render(<Vault />);
     await waitFor(() => expect(document.querySelector(".pa-problem")).not.toBeNull());
-    expect(document.body.textContent).toMatch(/no longer lets/);
-    expect(document.body.textContent).toMatch(/Sign in again from Settings/);
+    // the app's words for it (src/vault/failure.ts endedSaying), one sentence per cause
+    expect(document.body.textContent).toMatch(/Parachute's sign-in to \S+ has ended\. Sign in again from Settings\./);
     expect(document.body.textContent).not.toMatch(/no_reach/);
   });
 
@@ -90,7 +90,7 @@ describe("Vault's words on a record", () => {
     watchers.forEach((w) => w({ upsert: { id: "r-inv" } }));
     await waitFor(() => expect(toasts.some((t) => t.opts?.error)).toBe(true));
     const said = toasts.filter((t) => t.opts?.error).map((t) => t.text).join(" ");
-    expect(said).toMatch(/no longer lets/);
+    expect(said).toMatch(/Parachute's sign-in to this vault has ended, or its owner ended your access/);
     expect(said).not.toMatch(/no_reach/);
   });
 });
