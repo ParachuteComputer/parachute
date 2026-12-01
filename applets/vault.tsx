@@ -156,13 +156,13 @@ const CSS = `
 /* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
    which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
 /* (the list's column only: the lists inside the open note beside it keep the kit's own, and its paper never scrolls sideways) */
-.vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
+.vlt .np > :not(.paper) .pa-list ul { margin-inline: -8px; }
 .vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 8px; }
 .vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 8px; border-radius: var(--radius); }
 /* folders (what the vault holds of notes of no type, by their top folder): collapsible sections on the theme's own rules and type */
 .vlt .folder { margin: 0 0 calc(var(--gap) * 1.25); }
 .vlt .folder:not([open]) { margin-bottom: 0; }
-.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -10px; padding: 8px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
+.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -8px; padding: 8px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
 .vlt .folder > summary::-webkit-details-marker { display: none; }
 .vlt .folder:not([open]) > summary { border-bottom: var(--line-head); border-radius: 0; }
 .vlt .folder > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

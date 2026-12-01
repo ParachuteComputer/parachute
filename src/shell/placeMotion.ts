@@ -1,5 +1,6 @@
 // How a page arrives (docs/LOOK.md, "Motion"; T-476 coherence, call 5): one motion language. A page a tap on a row
-// opened slides in a short way from the side you are going (`--shift`, 18 px, on `--t-page`, 220 ms, `--ease-out`),
+// opened slides in a short way from the side you are going (`--shift`, 18 px, from 0.85 opacity as every arrival does, on `--t-page`, 220 ms,
+// `--ease-out`),
 // and Back brings the page before in from the other side, so forward and back look different. Switching place on the
 // bar doesn't move: it is done many times a minute, and the place is where you left it. Still (the theme, the
 // device's reduce-motion, the Daylight) is zero: --shift and --t-page are 0 there.
@@ -25,7 +26,7 @@ export function arrivePlace(how: "PUSH" | "POP" | "REPLACE") {
     const shift = parseFloat(root.getPropertyValue("--shift")) || 0;
     if (!ms || !shift) return;
     const from = how === "POP" ? -shift : shift;
-    el.animate([{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }],
+    el.animate([{ opacity: 0.85, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }],
       { duration: ms, easing: root.getPropertyValue("--ease-out").trim() || "ease-out" });
   });
 }

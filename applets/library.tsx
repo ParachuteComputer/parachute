@@ -1302,7 +1302,7 @@ const STYLES = `
   gap: 8px;
   cursor: pointer;
   padding: 8px;
-  margin: -6px;
+  margin: -8px;
   border-radius: var(--radius-card);
   transition: transform var(--t-press) var(--ease-out), opacity var(--t-state) var(--ease-out);
 }

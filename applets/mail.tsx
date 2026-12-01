@@ -436,7 +436,7 @@ function Compose({ account, can, draft, reply, done }: { account: string; can: (
       <Field label="Cc" value={cc} onChange={edited(setCc)} />
       <Field label="Subject" value={subject} onChange={edited(setSubject)} />
       <Write label="Message" labelled value={text} onChange={edited(setText)} />
-      <div className="bar" style={{ marginTop: 10 }}>
+      <div className="bar" style={{ marginTop: 12 }}>
         <Button kind="primary" onClick={() => void saveAndReview()} disabled={!valid} busy={busy}>{busy && !review ? "Saving…" : "Save and review"}</Button>
         <Button onClick={discard}>{saved ? "Discard the draft" : "Cancel"}</Button>
       </div>
@@ -447,7 +447,7 @@ function Compose({ account, can, draft, reply, done }: { account: string; can: (
       <div className="quiet">To {addrLine(review.fields.to ?? [])}{review.fields.cc?.length ? ` · cc ${addrLine(review.fields.cc)}` : ""}</div>
       <div><b>{review.fields.subject || "(no subject)"}</b></div>
       <pre>{review.fields.text}</pre>
-      <div className="bar" style={{ marginTop: 10 }}>
+      <div className="bar" style={{ marginTop: 12 }}>
         {can("send") ? <Button kind="primary" busy={busy} disabled={!!state} onClick={sendIt}>{busy ? "Sending…" : "Send it"}</Button> : <span className="quiet">This mailbox can't send from here; the draft is saved.</span>}
         {state && <span className="quiet">{state}</span>}
       </div>

@@ -160,8 +160,8 @@ describe("the check", () => {
 
 const spacing = RULES.find((x) => x.id === "spacing")!.test;
 describe("the spacing rule", () => {
-  for (const ok of ["padding: 8px 12px;", "gap: 2px 16px;", "margin: 0 0 24px;", "margin-left: -11px;", "padding: 1px;", "margin-top: 56px;", "gap: var(--s2);", "padding: calc(var(--pad) * .6) 0;", 'style={{ padding: "8px" }}'])
+  for (const ok of ["padding: 8px 12px;", "gap: 2px 16px;", "margin: 0 0 24px;", "margin-left: -11px;", "padding: 1px;", "margin-top: 56px;", "gap: var(--s2);", "padding: calc(var(--pad) * .6) 0;", 'style={{ padding: "8px" }}', "--gap: 10px;", "--my-margin: 6px;", "style={{ marginTop: 12 }}", "style={{ marginTop: 0 }}"])
     it(`lets ${ok}`, () => expect(spacing.test(ok)).toBe(false));
-  for (const bad of ["padding: 10px 14px;", "gap: 6px;", "margin: 0 0 18px;", "padding: 3px;", "margin-top: 110px;", "gap: 2.5px;", 'style={{ padding: "10px" }}', "row-gap: 14px;"])
+  for (const bad of ["padding: 10px 14px;", "gap: 6px;", "margin: 0 0 18px;", "padding: 3px;", "margin-top: 110px;", "gap: 2.5px;", 'style={{ padding: "10px" }}', "row-gap: 14px;", "style={{ marginTop: 10 }}", "style={{ paddingInlineStart: \"6px\" }}"])
     it(`catches ${bad}`, () => expect(spacing.test(bad)).toBe(true));
 });

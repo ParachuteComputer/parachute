@@ -141,18 +141,22 @@ export function Choice<T extends string>({ label, options, value, onChange, disa
 }) {
   const id = useId();
   const chosen = options.find((o) => o.value === value);
-  const move = (by: number) => {
-    const i = options.findIndex((o) => o.value === value);
-    const next = options[(i + by + options.length) % options.length];
-    if (next) onChange(next.value);
-  };
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  // the arrow keys move the choice and the focus with it, as a radio group does; Home and End go to the ends
+  const go = (i: number) => { const n = (i + options.length) % options.length; const o = options[n]; if (!o) return; buttons.current[n]?.focus(); if (o.value !== value) onChange(o.value); };
+  const at = options.findIndex((o) => o.value === value);
   return (
     <div className="pa-choice">
       <span className="pa-choice-label" id={`${id}-l`}>{label}</span>
       <div className="pa-seg" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={chosen?.says ? `${id}-s` : undefined}
-        onKeyDown={(e) => { if (disabled) return; if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); move(1); } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); move(-1); } }}>
-        {options.map((o) => (
-          <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} disabled={disabled}
+        onKeyDown={(e) => {
+          if (disabled) return;
+          const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: options.length - 1 }[e.key];
+          if (to !== undefined) { e.preventDefault(); go(at < 0 && e.key.startsWith("Arrow") ? 0 : to); }
+        }}>
+        {options.map((o, i) => (
+          // (a value among none of the options: the first is where Tab lands)
+          <button key={o.value} ref={(el) => { buttons.current[i] = el; }} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value || (at < 0 && i === 0) ? 0 : -1} disabled={disabled}
             onClick={() => { if (o.value !== value) onChange(o.value); }}>{o.label}</button>
         ))}
       </div>
@@ -162,8 +166,9 @@ export function Choice<T extends string>({ label, options, value, onChange, disa
 }
 
 /** The one line that says what a tap just did ("Motion is Still now."; "Saved to Inbox."), under the thing tapped, in
- *  ink with a tick; `then` adds what follows from it, quieter. Empty, it keeps its place and says nothing, so a screen
- *  reader hears the line when it comes. After an action that leaves the screen, `toast` instead. */
+ *  ink with a tick; `then` adds what follows from it, quieter. Empty, it takes no room and says nothing; it stays on
+ *  the page, so a screen reader hears the line when it comes. Put it under the thing tapped, where what it pushes down
+ *  is below the finger. After an action that leaves the screen, `toast` instead. */
 export function Said({ children, then }: { children?: ReactNode; then?: ReactNode }) {
   const has = children != null && children !== "" && children !== false;
   return (
