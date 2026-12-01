@@ -260,7 +260,8 @@ async function notesFrom(vault: string, offset: number, where: { path?: string; 
  *  said again; its types first when it is a record of a type. */
 function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
-  const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
+  // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
+  const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
     .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
     // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
     .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();

@@ -23,6 +23,10 @@ const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWi
 
 describe("wordsOf: a note's first words in the list", () => {
   const w = (title: string, preview: string, types: string[] = []) => api.wordsOf({ title, preview, types });
+  it("a link the hub's preview cut off mid-way reads as an ellipsis, never as [[ and a folder (T-476 demo snag 2)", () => {
+    expect(w("2026-10-21 Bench test", "Met [[Notion/Wren's notes/People/Dee Alvarado]] and [[Notion/Wren's notes/People/Tom Be")).toBe("Met Dee Alvarado and …");
+    expect(w("x", "With [[Notion/Wre")).toBe("With …");
+  });
   it("leaves out its own title said first, as a heading or as its first line", () => {
     expect(w("Tomato trellis ideas", "# Tomato trellis ideas Cattle panel arch over the path.")).toBe("Cattle panel arch over the path.");
     expect(w("Bee course notes", "Bee course notes Smoke first, then lift the lid.")).toBe("Smoke first, then lift the lid.");

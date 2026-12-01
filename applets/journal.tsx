@@ -38,7 +38,18 @@ export function pathFor(text: string, at = new Date()) {
 function whenOf(e: Entry): Date {
   const m = /^(?:Journal|Notes)\/(\d{4})\/(\d{2})-(\d{2})\/(\d{2})-(\d{2})/.exec(e.path);
   if (m) return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
-  return when.parse(e.createdAt ?? e.updatedAt) ?? new Date();
+  return dayOf(e.path) ?? when.parse(e.createdAt ?? e.updatedAt) ?? new Date();
+}
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** An entry named by its day alone, as one brought from Notion is ("Journal/2026-09-22", "Journal/@October 4, 2026"):
+ *  that day, at noon (no time is said for it); else null. */
+function dayOf(path: string): Date | null {
+  const name = /^Journal\/([^/]+)$/.exec(path)?.[1].replace(/^@/, "") ?? "";
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:\s|$)/.exec(name);
+  if (iso) return new Date(+iso[1], +iso[2] - 1, +iso[3], 12);
+  const said = /^([A-Za-z]{3,9})\.? (\d{1,2}), (\d{4})/.exec(name);
+  const mo = said ? MONTHS.indexOf(said[1].slice(0, 3).toLowerCase()) : -1;
+  return said && mo >= 0 ? new Date(+said[3], mo, +said[2], 12) : null;
 }
 
 const CSS = `
@@ -251,8 +262,10 @@ export default function Journal() {
       const spoken = (e.fields as any)?.source === "voice" || (e.fields as any)?.transcribe_stub === true;
       const body = words.strip(e.body);
       const waiting = words.say(e.body);
-      return [head, <article className="entry" key={e.id} aria-label={`Entry at ${when.time(at)}`}>
-        <div className="when">{when.time(at)}{spoken && <span className="voice">voice</span>}</div>
+      // an entry named by its day alone says no time
+      const timed = !dayOf(e.path);
+      return [head, <article className="entry" key={e.id} aria-label={timed ? `Entry at ${when.time(at)}` : `Entry on ${day}`}>
+        <div className="when">{timed && when.time(at)}{spoken && <span className="voice">voice</span>}</div>
         {body && <Note id={e.id} body={body} path={e.path} tags={e.tags} />}
         {waiting && <p className="wait">{waiting}</p>}
       </article>];
