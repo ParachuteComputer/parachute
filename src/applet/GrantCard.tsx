@@ -5,7 +5,9 @@
 // When it asks again, the card says why first: its code changed (and whether it asks for anything new), its year ran
 // out, or it asks for something else, with what is new marked. Every sentence is the app's. The only text from a note is
 // the applet's name, shown quoted and marked unverified. Nothing runs until Allow, and only a real tap counts
-// (`isTrusted`). From the Uni app's GrantCard, reworded for this app.
+// (`isTrusted`), begun once the card has settled on screen (`settle`). Allow is a tap, never a hold: where a grant matters,
+// what confirms it is drawn outside every frame (the device unlock, docs/design/PERMISSIONS.md "Allow is a tap"). From
+// the Uni app's GrantCard, reworded for this app.
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import { Glyph } from "../ui/Glyph";
 import { siteOfHost } from "../vault/site";
@@ -110,7 +112,8 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   onAllow: (asked: Asked) => void; onNotNow: () => void;
   /** A component, embedded in a page (docs/design/EMBED.md), with the props its page hands it. */
   what?: "applet" | "component"; handed?: Record<string, unknown>;
-  /** On a sheet over a page where frames run: Allow counts only for a press that began this long after it showed. */
+  /** Allow counts only for a press that began this long after the card showed (a page's card and a sheet's alike): the
+   *  second tap of a double tap, or a tap something slid under the finger, can't answer it. 0: any real tap. */
   settle?: number;
   /** What the hub is asked for after Allow, when this device doesn't hold it yet (vault/reach.ts): the vault's host and
    *  the level. Said on the card, so the hub's page that follows is no surprise. */
