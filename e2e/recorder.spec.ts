@@ -5,11 +5,14 @@
 import { expect, test } from "./test";
 import type { Page } from "@playwright/test";
 import { api, hubState, VAULT } from "./hub";
+import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
 type Note = { id: string; path: string; content?: string; tags?: string[]; metadata?: Record<string, unknown> };
 const kept = async () => (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Recordings/")}&include_content=true&include_metadata=true&limit=50`)) as Note[];
+// a recording takes its seconds, and a send its upload
+test.beforeEach(() => { test.setTimeout(120_000); });
 test.afterEach(async () => { for (const n of await kept()) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {}); });
 
 async function recorder(page: Page) {
@@ -96,7 +99,9 @@ test("it goes on while another screen is open, and Pause holds the time; Stop on
   const app = await recorder(page);
   await app.getByRole("button", { name: "Record", exact: true }).click();
   await expect(app.getByRole("timer")).toHaveText("0:01", { timeout: 15_000 });
-  await page.goto("/settings");
+  // another screen, by the bar (a page loaded afresh would be a new page: the test above)
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings/);
   const line = page.getByRole("complementary", { name: "Recording" });
   await expect(line).toContainText("Recording");
   await expect.poll(async () => seconds((await line.getByRole("timer").innerText()).replace(/[^\d:]/g, ""))).toBeGreaterThanOrEqual(3);
@@ -109,6 +114,8 @@ test("it goes on while another screen is open, and Pause holds the time; Stop on
   await expect(line).toContainText("Recording");
   await line.getByRole("button", { name: "Stop" }).click();
   await expect(line).toContainText("The recording is kept");
-  const back = await recorder(page);
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
+  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().click();
+  const back = page.frameLocator("iframe.applet-frame:visible");
   await expect(back.getByRole("button", { name: /Recording \d{4}/ })).toContainText("On this device");
 });

@@ -5,6 +5,10 @@ import type { Going, Kept, LongDeps } from "../../applet/modules/voice";
 import type { RecordingSource } from "../../applet/modules/vault";
 import { deviceRecorder, liveNow, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
 import type { Live, Rec } from "./types";
+import { plainSubject } from "../../services/shellNative";
+
+/** Whether a recording going is this applet's: the native recorder says its subject in plain text (native.ts). */
+const isOf = (l: Live | null, subject: string): l is Live => !!l && plainSubject(l.subject) === plainSubject(subject);
 
 export const toKept = (r: Rec): Kept => {
   const { sent, ...rest } = r;
@@ -14,8 +18,8 @@ const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ i
 
 /** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't. */
 export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error): LongDeps {
-  const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return l && l.subject === subject ? toGoing(l, await recordsInBackground()) : null; };
-  const own = () => liveNow()?.subject === subject;
+  const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return isOf(l, subject) ? toGoing(l, await recordsInBackground()) : null; };
+  const own = () => isOf(liveNow(), subject);
   return {
     async start(name) {
       if (!tapped()) throw notTapped();
@@ -47,7 +51,7 @@ export function tellLive(subject: string, emit: (going: Going | null) => void): 
   void recordsInBackground().then((b) => { background = b; }, () => {});
   return watchLive(() => {
     const l = liveNow();
-    if (!l || l.subject !== subject) { if (told) { told = null; emit(null); } return; }
+    if (!isOf(l, subject)) { if (told) { told = null; emit(null); } return; }
     const fresh = told && told.id === l.id ? Math.min(l.levels.length, Math.max(0, l.seq - told.seq)) : l.levels.length;
     told = { id: l.id, seq: l.seq };
     emit(toGoing(l, background, fresh ? l.levels.slice(-fresh) : []));
