@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 import { check, RULES } from "./conformance";
 
 const dir = join(process.cwd(), "applets");
-const shipped = readdirSync(dir).filter((f) => /\.(tsx|jsx)$/.test(f));
+// and each applet's own files (applets/<name>/: an applet of several files), held to the same rules
+const shipped = [...readdirSync(dir).filter((f) => /\.(tsx|jsx)$/.test(f)),
+  ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).flatMap((d) => readdirSync(join(dir, d.name)).filter((f) => /\.(tsx|jsx|css)$/.test(f)).map((f) => `${d.name}/${f}`))];
 
 /** Where an applet keeps something of its own on purpose, and why. Each must still be needed (the last test). */
 const EXCEPTIONS: Record<string, Partial<Record<string, string>>> = {

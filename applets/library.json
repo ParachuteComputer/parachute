@@ -28,7 +28,7 @@
         { "id": "home", "name": "Library" }
       ]
     },
-    "needs": 4,
+    "needs": 10,
     "app": ["copy", "attach"],
     "opens": [
       { "type": "book", "path": "Books/" },

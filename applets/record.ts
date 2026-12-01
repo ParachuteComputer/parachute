@@ -3,7 +3,7 @@
 // filled from `vars` (a server's address, a key); one left unfilled is an error, so no applet goes in with a placeholder. A component an applet imports
 // (`import Room from "component:room"`) is here as <id>.json and <id>.tsx, tagged `component`: `withImports` gives it
 // along with the applet, so both go into the vault together. Runs under Node (type stripping) and the tests.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { importsOf } from "../src/applet/imports.ts";
 
 export type AppletRecord = { path: string; extension: string; tags: string[]; fields: Record<string, unknown>; body: string };
@@ -32,9 +32,21 @@ export function appletRecord(name: string, vars: Record<string, string> = {}): A
 }
 
 /** The components an applet imports, each from this folder (its id is its file's name), then the applet itself. */
+/** An applet's own files (src/applet/imports.ts), here as <name>/<file>.tsx|jsx|css: each the record it is in a vault,
+ *  beside the applet's (`Applets/Library/helpers`), with no tags and no fields. Empty for an applet of one file. */
+export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">): AppletRecord[] {
+  const dir = new URL(`./${name}/`, import.meta.url);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).sort().flatMap((f) => {
+    const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f);
+    return m ? [{ path: `${applet.path}/${m[1]}`, extension: m[2], tags: [], fields: {}, body: readFileSync(new URL(f, dir), "utf8") }] : [];
+  });
+}
+
 export function withImports(name: string, vars: Record<string, string> = {}): AppletRecord[] {
   const applet = appletRecord(name, vars);
-  return [...importsOf(applet.body).map((id) => {
+  // its components, then its own files, then the applet: what it imports is there before it is read
+  return [...filesOfApplet(name, applet), ...importsOf(applet.body).map((id) => {
     const c = appletRecord(id, vars);
     if (!c.tags.includes("component") || (c.fields.component as { id?: unknown } | undefined)?.id !== id) throw new Error(`${name} imports ${id}, and applets/${id}.json isn't the component ${id}`);
     return c;
