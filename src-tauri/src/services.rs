@@ -11,7 +11,7 @@
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
 //! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
-//! (an image that can't be cleaned of metadata or brought within the relay's limits: media.rs), `storage`,
+//! (an image that can't be cleaned of its metadata, or made smaller when the server asks: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -771,18 +771,63 @@ fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// What the media server's refusal means, in words (buzz-media `error.rs` maps its refusals to these statuses).
-fn upload_refused(status: u16, bytes: &[u8]) -> String {
-    let image = bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"GIF8") || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
-    match status {
-        422 if image => "This image carries hidden details the chat server won't accept.".into(),
-        422 => "The chat server won't accept this file as it is.".into(),
-        413 => "This file is larger than the chat server takes.".into(),
-        415 => "The chat server doesn't take this kind of file.".into(),
-        429 => "The chat server is busy. Try again in a minute.".into(),
-        _ => format!("The chat server didn't take the file (it answered {status})."),
+/// What a media server's refusal means, in words, with the server's own reason when it gave one (BUD-06's `X-Reason`,
+/// or an `error` or `message` in a JSON body, or a short plain-text body).
+fn upload_refused(status: u16, reason: Option<String>) -> String {
+    let lead = match status {
+        413 => "This file is too large for the media server.".to_string(),
+        415 => "The media server doesn't take this kind of file.".into(),
+        422 => "The media server won't take this file as it is.".into(),
+        429 => "The media server is busy. Try again in a minute.".into(),
+        401 | 403 => "The media server didn't let you upload there.".into(),
+        _ => format!("The media server didn't take the file (it answered {status})."),
+    };
+    match reason {
+        Some(r) => format!("{lead} It said: \u{201c}{r}\u{201d}"),
+        None => lead,
     }
 }
+
+/// A server's reason as one short printable line, or None.
+fn plain_reason(text: &str) -> Option<String> {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line: String = line.chars().filter(|&c| !hidden(c)).take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+/// The reason a media server gave with a refusal.
+fn reason_of(headers: &reqwest::header::HeaderMap, body: &[u8]) -> Option<String> {
+    if let Some(r) = headers.get("x-reason").and_then(|v| v.to_str().ok()).and_then(plain_reason) {
+        return Some(r);
+    }
+    if let Ok(v) = serde_json::from_slice::<Value>(body) {
+        return ["error", "message", "reason"].iter().find_map(|k| v.get(k).and_then(Value::as_str)).and_then(plain_reason);
+    }
+    let text = std::str::from_utf8(body).ok()?;
+    (text.len() <= 300 && !text.trim_start().starts_with('<')).then(|| plain_reason(text)).flatten()
+}
+
+/// What a media server said to a BUD-06 preflight (`HEAD /upload`).
+enum Preflight {
+    /// It would take the file (2xx).
+    Takes,
+    /// It says the file is too large (413), with its reason if it gave one.
+    TooLarge(Option<String>),
+    /// No answer that says either: no preflight there, another refusal, or no reply. The upload itself will say.
+    Unsure,
+}
+
+/// Picture work (media.rs) off the async workers, as a large picture's decode and encode can take seconds.
+async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, Refusal> {
+    match tauri::async_runtime::spawn_blocking(job).await {
+        Ok(r) => r.map_err(|line| no("unsendable", line)),
+        Err(_) => Err(no("unsendable", "Couldn't prepare this image on this device. Attach it again.")),
+    }
+}
+
+/// How much smaller each side gets at each step when the server says a picture is too large, and how many steps at most.
+const SCALE_STEP: f64 = 0.8;
+const SCALE_STEPS: u32 = 10;
 
 /// A media type as a header can carry it.
 fn media_type_ok(t: &str) -> bool {
@@ -1259,8 +1304,30 @@ impl Broker {
         origin_key(origin).split_once("://").map(|x| x.1.to_string()).unwrap_or_default()
     }
 
-    /// Upload a file to the relay's media server (Blossom): PUT /upload, or /media/upload when that isn't there. The
-    /// server's descriptor comes back as it said it.
+    /// Ask the media server whether it would take a file of this hash, size and type (Blossom BUD-06: `HEAD /upload`).
+    async fn preflight(&self, url: &Url, auth: &str, hash: &str, size: usize, media_type: &str) -> Preflight {
+        let res = self
+            .http
+            .head(url.clone())
+            .header("authorization", auth)
+            .header("x-sha-256", hash)
+            .header("x-content-length", size.to_string())
+            .header("x-content-type", media_type)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+        match res {
+            Ok(r) if r.status().is_success() => Preflight::Takes,
+            Ok(r) if r.status().as_u16() == 413 => Preflight::TooLarge(reason_of(r.headers(), b"")),
+            _ => Preflight::Unsure,
+        }
+    }
+
+    /// Upload a file to the relay's media server (Blossom). An image is cleaned of its metadata first (media.rs), so the
+    /// hash signed and sent is of the bytes that go. Then the server is asked whether it would take it (BUD-06); only
+    /// when it says the file is too large is a picture made smaller, a step at a time, asking again after each, so it
+    /// shrinks only as far as the server needs. A server that doesn't answer the question gets the file as it is. Then
+    /// PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
     pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str) -> Result<Value, Refusal> {
         let call = self.call(session, service)?;
         Self::media_server(&call)?;
@@ -1268,14 +1335,43 @@ impl Broker {
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        // cleaned first, so the hash signed and sent is of the bytes that go
-        let bytes = bytes::Bytes::from(crate::media::sanitize_image_for_upload(decode_body(body_b64)?).map_err(|line| no("unsendable", line))?);
-        let hash = sha256_hex(&bytes);
+        let body = decode_body(body_b64)?;
+        let clean = std::sync::Arc::new(prepare(move || crate::media::clean(body)).await?);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
-        let ev = blossom_event(keys, Blossom::Upload, &hash, &Self::server_tag(&call.service.origin))?;
-        self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
-        let auth = authorization(&ev);
+        let server = Self::server_tag(&call.service.origin);
+        let mut bytes = clean.to_vec();
+        let mut side = 1.0;
+        let mut steps = 0u32;
+        let (hash, auth) = loop {
+            let hash = sha256_hex(&bytes);
+            let ev = blossom_event(keys, Blossom::Upload, &hash, &server)?;
+            self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
+            let auth = authorization(&ev);
+            match self.preflight(&first, &auth, &hash, bytes.len(), media_type).await {
+                Preflight::Takes | Preflight::Unsure => break (hash, auth),
+                Preflight::TooLarge(reason) => {
+                    // always from the cleaned original, so each step loses only what its own size does; a step that
+                    // comes out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
+                    let mut smaller = None;
+                    while smaller.is_none() && steps < SCALE_STEPS {
+                        steps += 1;
+                        side *= SCALE_STEP;
+                        let clean = clean.clone();
+                        match prepare(move || crate::media::scaled(&clean, side)).await? {
+                            Some(b) if b.len() < bytes.len() => smaller = Some(b),
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
+                    match smaller {
+                        Some(b) => bytes = b,
+                        None => return Err(no("failed", upload_refused(413, reason))),
+                    }
+                }
+            }
+        };
+        let bytes = bytes::Bytes::from(bytes);
         let mut res = None;
         for path in ["/upload", "/media/upload"] {
             let url = call.service.origin.join(path).map_err(|_| scope("upload"))?;
@@ -1299,7 +1395,9 @@ impl Broker {
         let res = res.ok_or_else(|| no("unreachable", "The media server didn't answer."))?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(no("failed", upload_refused(status, &bytes)));
+            let headers = res.headers().clone();
+            let body = read_capped(res, 4096).await.unwrap_or_default();
+            return Err(no("failed", upload_refused(status, reason_of(&headers, &body))));
         }
         let body = read_capped(res, 1024 * 1024).await?;
         serde_json::from_slice(&body).map_err(|_| no("failed", "The media server's answer wasn't a descriptor."))

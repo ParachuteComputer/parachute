@@ -267,7 +267,10 @@ async fn files_go_up_and_come_down_signed_for_their_hash() {
 
     let seen = seen.lock().unwrap().clone();
     let sent: Vec<&Seen> = seen.iter().filter(not_probe).collect();
-    assert_eq!(sent.iter().map(|s| format!("{} {}", s.method, s.path)).collect::<Vec<_>>(), vec!["PUT /upload", "PUT /media/upload", format!("GET /media/{h}.png").as_str()]);
+    // asked first (BUD-06; this server has no preflight, so 400), then the upload
+    assert_eq!(sent.iter().map(|s| format!("{} {}", s.method, s.path)).collect::<Vec<_>>(), vec!["HEAD /upload", "PUT /upload", "PUT /media/upload", format!("GET /media/{h}.png").as_str()]);
+    assert_eq!(sent[0].header("x-content-length"), Some("5"));
+    let sent = &sent[1..];
     let host = origin.trim_start_matches("http://");
     let up = nostr_auth(sent[0]);
     assert_eq!(sent[0].header("authorization"), sent[1].header("authorization"), "one signature for the upload");

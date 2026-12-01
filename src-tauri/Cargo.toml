@@ -44,7 +44,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 # The update's file, checked against the feed's sum as it downloads (updates.rs); the version already in the lockfile.
 sha2 = "0.10"
-# Images are cleaned of metadata before upload, as the relay requires (media.rs, from the Uni app, which pins the same).
+# Images you share lose their hidden metadata before upload (media.rs, from the Uni app, which pins the same).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

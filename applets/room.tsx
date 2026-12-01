@@ -1271,11 +1271,21 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell cleans what goes to
- *  the relay of metadata itself (src-tauri/src/media.rs): a canvas's own PNG can carry chunks the relay refuses. A GIF
- *  stays as it is. */
+/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell takes every
+ *  picture's hidden metadata off itself (src-tauri/src/media.rs). A GIF or an animated WebP stays as it is, so it
+ *  keeps its frames. */
 async function plainImage(f: File): Promise<{ bytes: ArrayBuffer; type: string; w?: number; h?: number }> {
   if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
+  if (f.type === "image/webp") {
+    // an animated WebP opens with VP8X and sets its animation flag
+    const head = new Uint8Array(await f.slice(0, 21).arrayBuffer());
+    if (String.fromCharCode(...head.slice(12, 16)) === "VP8X" && (head[20] & 0x02)) {
+      const b = await createImageBitmap(f);
+      const out = { bytes: await f.arrayBuffer(), type: f.type, w: b.width, h: b.height };
+      b.close();
+      return out;
+    }
+  }
   const bmp = await createImageBitmap(f);
   const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
@@ -1356,7 +1366,7 @@ function Composer({ st, relay, room, thread, members, queue, typing, setErr, sen
     } catch (e: any) { setErr(`Not sent: ${e?.message ?? e}`); }
     setBusy(false);
   };
-  // files from the shell's own picker (pictures are drawn again on the way out, plainImage, and cleaned in the shell)
+  // files from the shell's own picker (still pictures are drawn again on the way out, plainImage; all are cleaned in the shell)
   const attach = async () => {
     try {
       const picked: { name: string; type: string; bytes: ArrayBuffer }[] = await app.pick({ multiple: true });
