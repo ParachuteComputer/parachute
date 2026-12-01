@@ -54,6 +54,10 @@ describe("the text model", () => {
     expect(t.verses[0].ref).toBe("1");
     expect(t.verses[0].lines).toEqual([{ text: "one two", translit: "", start: null, end: null, words: [expect.objectContaining({ form: "one", lemmas: ["one"] })] }]);
     expect(T.readPracticeText({ id: "y", path: "Texts/None", updatedAt: null, fields: {} })).toBeNull();
+    // a word written with only its text is known by it, never by an empty lemma
+    const bare = T.readPracticeText({ id: "b", path: "Texts/Bare", updatedAt: null, fields: { verses: [{ lines: [{ text: "अथ", words: [{ text: "अथ" }] }] }] } });
+    expect(bare.verses[0].lines[0].words[0]).toMatchObject({ form: "अथ", lemma: "अथ", lemmas: ["अथ"] });
+    expect(T.occurrences([bare], "")).toEqual([]);
     // a reflection in a text's folder isn't a text
     expect(T.isPracticeText({ id: "z", path: "Texts/Food prayer/Reflections/4.24", updatedAt: null, fields: { verses: [] } })).toBe(false);
   });

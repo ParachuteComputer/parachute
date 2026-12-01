@@ -921,12 +921,13 @@ function readPracticeText(r: LibraryRecord): PracticeText | null {
       const words: TextWord[] = [];
       for (const rw of Array.isArray(l.words) ? l.words : []) {
         const w = objOf(rw);
-        const form = str(w.form), lemma = str(w.lemma);
-        if (!form && !str(w.text)) continue;
+        // a word with only its text (written by hand) is known by it
+        const form = str(w.form) || str(w.text) || str(w.deva), lemma = str(w.lemma) || form;
+        if (!form) continue;
         const lemmas = strList(w.lemmas);
         words.push({
-          form: form || str(w.text), text: str(w.text) || str(w.deva), gloss: str(w.gloss), lemma: lemma || form,
-          lemmas: lemmas.length ? lemmas : [lemma || form], lemmaTranslit: str(w.lemma_translit), lemmaGloss: str(w.lemma_gloss),
+          form, text: str(w.text) || str(w.deva), gloss: str(w.gloss), lemma,
+          lemmas: lemmas.length ? lemmas : [lemma], lemmaTranslit: str(w.lemma_translit), lemmaGloss: str(w.lemma_gloss),
           root: str(w.root), grammar: str(w.case), parts: strList(w.parts), also: strList(w.also), note: str(w.note),
         });
       }
