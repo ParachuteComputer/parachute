@@ -42,7 +42,8 @@ type Rec = { id: string; path: string; title: string; createdAt: string | null; 
   /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 type Where = { field: string; op: string; value: unknown };
 type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
-type At = { vault: string | null; type: string | null; record: string | null; sharing?: boolean; changes?: boolean; packs?: boolean;
+type At = { vault: string | null; type: string | null; record: string | null; sharing?: boolean;
+  /** the person went back to the list of vaults (T-476): it opens there next time; until then, on the main vault */ list?: boolean; changes?: boolean; packs?: boolean;
   /** the vault's types and tables, one step from its notes */ tables?: boolean;
   /** the applets kept in this vault (the person's own, an AI's): one step from its notes */ applets?: boolean;
   /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null };
@@ -217,10 +218,12 @@ export default function Vault() {
   if (!list) return <Page title="Vault"><Loading /></Page>;
   // one vault and nothing else: it opens straight on its notes, and with it the person's own, no vault words (T-476)
   const one = list.length === 1 && !others.length;
-  const v = list.find((x) => x.key === at.vault) ?? (one ? list[0] : null);
-  const toList = () => go({ vault: null, type: null, record: null, tables: false, fresh: null });
-  if (!v) return <Vaults list={list} others={others} onOpen={(key) => go({ vault: key, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}
-    write={(key) => go({ vault: key, type: null, record: null, tables: false, fresh: freshKey() })} again={load} />;
+  // it opens where the person left it: a vault, or the list; the first time, on their main vault (‹ Vaults is one tap)
+  const main = list.find((x) => x.home && x.mine) ?? null;
+  const v = list.find((x) => x.key === at.vault) ?? (one ? list[0] : !at.vault && !at.list ? main : null);
+  const toList = () => go({ vault: null, list: true, type: null, record: null, tables: false, fresh: null });
+  if (!v) return <Vaults list={list} others={others} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}
+    write={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: freshKey() })} again={load} />;
   const back = one ? undefined : { label: "Vaults", onPress: toList };
   if (at.sharing) return <Sharing v={v} back={{ label: v.name, onPress: () => go({}) }} />;
   if (at.changes) return <ChangesScreen v={v} back={{ label: v.name, onPress: () => go({}) }} open={(record) => go({ record, type: null, tables: false, fresh: null })} />;
