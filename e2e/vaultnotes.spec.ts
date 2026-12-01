@@ -107,9 +107,13 @@ test.describe("Vault's notes", () => {
     await folder("Archive").locator("summary").click();
     await expect(folder("Archive").getByRole("button", { name: /Tax 2019/ })).toBeVisible();
     await expect(folder("Archive").getByRole("button", { name: /Warranty/ })).toBeVisible();
-    // a nested note sits under its top folder
+    // a nested note sits in its own folder, inside its top folder (T-476 demo snag 6: an import's Meetings, Projects)
     await folder("House").locator("summary").click();
-    await expect(folder("House").getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
+    await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeVisible();
+    await expect(folder("House/Upstairs").locator(".folder-name")).toHaveText("Upstairs");
+    await expect(folder("House").getByRole("button", { name: /Bedroom paint/ })).toBeHidden();
+    await folder("House/Upstairs").locator("summary").click();
+    await expect(folder("House/Upstairs").getByRole("button", { name: /Bedroom paint/ })).toBeVisible();
 
     // the older notes outside folders come under the list (as its end scrolls near, or Older notes is tapped): the oldest
     // of them is there in the end, and no folder gained or lost a note

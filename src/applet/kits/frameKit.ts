@@ -627,8 +627,9 @@ export const FRAME_KIT = String.raw`(function () {
       // the shell's own sheet, during a tap: which vaults it may reach (docs/ACCESS.md proposal 5); {changed}
       ask: function () { return call("vaults", "ask", {}); },
       types: function (vault) { return call("vaults", "types", { vault: vault }); },
-      // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check)
-      folders: function (vault) { return call("vaults", "folders", { vault: vault }); },
+      // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check);
+      // under a folder ("Notion/"): the folders in it, by their full names
+      folders: function (vault, under) { return call("vaults", "folders", under ? { vault: vault, under: under } : { vault: vault }); },
       query: function (vault, q) { var p = { vault: vault }; Object.keys(q || {}).forEach(function (k) { if (q[k] !== undefined) p[k] = q[k]; }); return call("vaults", "query", p); },
       get: function (vault, id) { return call("vaults", "get", { vault: vault, id: id }); },
       history: function (vault, id) { return call("vaults", "history", { vault: vault, id: id }); },
