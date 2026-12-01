@@ -121,12 +121,13 @@ export const PROBE_HTML = `<!doctype html><html><body><script>
 })();
 </script></body></html>`;
 
-/** A probe that tries one way of navigating itself: after load (self, meta, anchor) or while the page is still parsing (parse). The host judges the outcome. */
 /** Where the navigation probes try to go: a made-up loopback address no applet has any reason to visit. A frame beside
  *  them hears the host's refusal of it and knows it was the self-test's, not its own (frame.tsx). */
 export const NAV_PROBE_URL = "http://127.0.0.1:59999/selftest-nav";
-/** Is a refused address the navigation probes' own (a browser may report only its origin)? */
-export const isNavProbe = (blocked: string) => blocked === NAV_PROBE_URL || blocked === new URL(NAV_PROBE_URL).origin || blocked.startsWith(`${new URL(NAV_PROBE_URL).origin}/`);
+const NAV_PROBE_ORIGIN = new URL(NAV_PROBE_URL).origin;
+/** Is a refused address the navigation probes' own (WebKit reports only its origin)? */
+export const isNavProbe = (blocked: string) => blocked === NAV_PROBE_ORIGIN || blocked.startsWith(`${NAV_PROBE_ORIGIN}/`);
+/** A probe that tries one way of navigating itself: after load (self, meta, anchor) or while the page is still parsing (parse). The host judges the outcome. */
 export function navProbeHtml(vector: NavVector): string {
   // Not a restricted port (1, 9, ...): WebKitGTK refuses those before the CSP check and reports no violation.
   const url = NAV_PROBE_URL;

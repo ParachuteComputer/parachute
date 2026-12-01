@@ -1,5 +1,5 @@
-// The self-test runs by itself: at launch, when no stored result fits this platform, app version, webview and runtime
-// (a first launch, an update, a webview upgrade). It takes a few seconds in hidden frames. Settings shows the result and
+// The self-test runs by itself once there is a vault, when no stored result fits this platform, app version, webview
+// and runtime (a first launch, an update, a webview upgrade); not on the sign-in pages before one. It takes a few seconds in hidden frames. Settings shows the result and
 // "Run again". A pass (or a failure of only the WebRTC checks) is stored with its mode; any other result clears it, so
 // applets are off and every note opens in the vault view.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -21,7 +21,10 @@ export const PLATFORM = platformName(deviceAgent());
 type RunState = { running: boolean; last: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
 let state: RunState = { running: false, last: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
 const listeners = new Set<() => void>();
-const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; setProbing(state.running); listeners.forEach((f) => f()); };
+const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; listeners.forEach((f) => f()); };
+/** How long after the last navigation probe a refusal of its address may still arrive (the run has moved on). */
+const PROBE_TAIL_MS = 2000;
+let probeTail: ReturnType<typeof setTimeout> | null = null;
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 
 /** Ask for a run (Settings' "Run again"). */
@@ -85,6 +88,9 @@ export function SelfTestRunner() {
     token.current++;
     const res = evaluateProbe(r);
     setStage(null);
+    // a navigation probe's refusal may still be on its way: its address is the self-test's for a moment more
+    if (probeTail) clearTimeout(probeTail);
+    probeTail = setTimeout(() => { probeTail = null; if (!state.running) setProbing(false); }, PROBE_TAIL_MS);
     if (res.mode !== "failed" && state.version && state.runtime) storeSelfTest({ platform: PLATFORM, passedAt: new Date().toISOString(), appVersion: state.version, userAgent: currentUserAgent(), mode: res.mode, runtime: state.runtime });
     else clearSelfTest();
     set({ running: false, last: res, timedOut });
@@ -95,6 +101,8 @@ export function SelfTestRunner() {
     else if (o.report && typeof o.report === "object") Object.assign(report.current, o.report as Record<string, unknown>);
     if (i + 1 < STAGES.length) setStage(i + 1); else finish(report.current);
   };
+  // from the first navigation probe on, its refused address is the self-test's own (frame.tsx); the main stage navigates nowhere
+  useEffect(() => { if (stage !== null && STAGES[stage].nav) { if (probeTail) { clearTimeout(probeTail); probeTail = null; } setProbing(true); } }, [stage]);
   useEffect(() => {
     if (stage === null) return;
     const id = token.current;

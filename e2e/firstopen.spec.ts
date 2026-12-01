@@ -15,6 +15,7 @@ test("a first start opens Vault at once beside the running self-test, and the se
   await page.addInitScript((k) => { if (!sessionStorage.getItem("firstopen")) { localStorage.removeItem(k); sessionStorage.setItem("firstopen", "1"); } }, KEPT);
   await page.goto(`/v/${VAULT}/a/parachute%3Avault`);
   await expect(vaultUi(page).getByRole("heading", { level: 1 })).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('iframe[title="Sandbox self-test"]')).toHaveCount(1);
   // the self-test was still running then, and finishes: it keeps its result, and Vault was never stopped
   expect(await page.evaluate((k) => localStorage.getItem(k), KEPT)).toBeNull();
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), KEPT), { timeout: 45_000 }).not.toBeNull();
