@@ -1,6 +1,7 @@
 // What the `vaults` and `sharing` words reach (applet/modules/vaults.ts), answered by the shell: each vault's own API
 // with this device's sign-in (a change to a vault held only for reading is refused before it is sent, and the person
 // is asked: vault/writeAsk.ts), the vault's live changes, and what the app knows of who reaches a vault.
+import { severalVaults } from "../vault/several";
 import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
@@ -47,13 +48,15 @@ const held = (key: string): VaultRecord => {
  *  Parachute's own Vault, which lists every vault and marks the ones the person hid (T-476). */
 export function heldVaults(given?: (key: string) => boolean, hidden?: ReadonlySet<string>): HeldVault[] {
   const home = homeVault();
+  // (Vault's own list only: whether the person reaches more than one vault, so its screens needn't ask for the others)
+  const several = hidden ? severalVaults() : false;
   return listVaults().filter((v) => !given || given(v.key)).map((v) => {
     const hub = originOf(v.issuer), ref = refKey({ hub, vault: v.vault }), mine = isMine(v);
     // someone else's: what the person may do there, as its door said (Cloud's `shared` rows), and where they say what
     // their AI may do there
     const may = mine ? null : mayIn(hub, v.vault), front = !mine && hidden ? frontOf(hub) : null;
     return { key: v.key, name: v.vault, host: hostOf(v.issuer), mine, home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud: onCloud(v),
-      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref) } : {}), ...(front && toWriteIn(hub, v.vault) ? { aiPage: aiPageFor(front, v.vault) } : {}) };
+      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && toWriteIn(hub, v.vault) ? { aiPage: aiPageFor(front, v.vault) } : {}) };
   });
 }
 

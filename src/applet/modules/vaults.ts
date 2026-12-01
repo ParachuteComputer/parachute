@@ -82,6 +82,9 @@ import { keptWriters } from "../../vault/writersKept.ts";
 import { isAppOwn, titleOf } from "../../vault/notes.ts";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
+  /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
+   *  shared with them), so Vault's screens know without asking for the others on every load */
+  several?: boolean;
   /** where an AI connects to this vault only (`<vault>/mcp`): the vault's own address, nothing secret */
   connector: string;
   /** where anyone with the link reads a published record: this plus its id (`<vault>/view/`); null where the hub has no

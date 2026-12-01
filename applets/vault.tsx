@@ -17,6 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { app, Button, Empty, Field, Fields, link as links_, List, Loading, Note, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
 
 type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
+  /** the person reaches more than this one vault (T-476); absent from an older app */
+  several?: boolean;
   /** where a published record is read (this plus its id): null where the hub has none; absent from an older app */
   view?: string | null; reach?: "this-device" | "network" | "anyone";
   /** on Parachute Cloud: who reaches it is on Cloud's account page (Settings › Your account); absent from an older app */
@@ -203,18 +205,12 @@ const CSS = `
 
 export default function Vault() {
   const [list, setList] = useState<Held[] | null>(null);
-  // the vaults the person reaches that this device doesn't hold (T-476; an older app lists none)
-  const [others, setOthers] = useState<Other[]>([]);
   const [failed, setFailed] = useState<unknown>(null);
   const [at, setAt] = useSaved<At>("at", { vault: null, type: null, record: null });
   const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, ...next }));
-  const load = () => Promise.all([vaults.list(), typeof (vaults as { others?: unknown }).others === "function" ? (vaults as any).others().catch(() => []) : []])
-    .then(([l, o]: [Held[], Other[]]) => {
-      setList(l); setOthers(o); setFailed(null);
-      // the list came at once, with what this device last read of what is hidden: when the read under way changes it, once more
-      const settled = (vaults as { settled?: () => Promise<boolean> }).settled;
-      if (typeof settled === "function") void settled().then((changed) => { if (changed) void load(); }, () => {});
-    }, setFailed);
+  // one call a load (an applet has 60 calls in 10 s, contract.ts LIMITS: a screen busy with its own reads must not wait
+  // behind Vault asking for its list's extras); the vaults not held and what is hidden are the list's own to ask
+  const load = () => vaults.list().then((l: Held[]) => { setList(l); setFailed(null); }, setFailed);
   useEffect(() => {
     // the app sends a vault, and a record in it, when it opens one here (a tap on a record no other applet opens)
     // (Home's line sends `show: "changes"`: the vault's Changes)
@@ -232,12 +228,12 @@ export default function Vault() {
   if (failed) return <Page title="Vault"><Problem error={failed} onRetry={load}>Your vaults couldn't be read</Problem></Page>;
   if (!list) return <Page title="Vault"><Loading /></Page>;
   // one vault and nothing else: it opens straight on its notes, and with it the person's own, no vault words (T-476)
-  const one = list.length === 1 && !others.length;
+  const one = list.length === 1 && !list[0].several;
   // it opens where the person left it: a vault, or the list; the first time, on their main vault (‹ Vaults is one tap)
   const main = list.find((x) => x.home && x.mine) ?? null;
   const v = list.find((x) => x.key === at.vault) ?? (one ? list[0] : !at.vault && !at.list ? main : null);
   const toList = () => go({ vault: null, list: true, type: null, record: null, tables: false, fresh: null });
-  if (!v) return <Vaults list={list} others={others} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}
+  if (!v) return <Vaults list={list} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}
     write={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: freshKey() })} again={load} />;
   const back = one ? undefined : { label: "Vaults", onPress: toList };
   if (at.sharing) return <Sharing v={v} back={{ label: v.name, onPress: () => go({}) }} />;
@@ -285,7 +281,18 @@ function WhoSees({ v }: { v: Held }) {
 
 /** Every vault the person reaches (T-476, Aaron's call 2): theirs, then the ones shared with them, each opened with a
  *  tap; one search across the ones open here; a vault hidden from the list, and shown again from its Hidden line. */
-function Vaults({ list, others, onOpen, onRecord, write, again }: { list: Held[]; others: Other[]; onOpen: (key: string) => void; onRecord: (vault: string, id: string) => void; write: (key: string) => void; again: () => void }) {
+function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen: (key: string) => void; onRecord: (vault: string, id: string) => void; write: (key: string) => void; again: () => void }) {
+  // the vaults the person reaches that this device doesn't hold (T-476; an older app lists none), asked while the list
+  // is on screen; and the list came at once with what this device last read of what is hidden: when the read under
+  // way changes that, the list is read once more
+  const [others, setOthers] = useState<Other[]>([]);
+  useEffect(() => {
+    let on = true;
+    const x = vaults as { others?: () => Promise<Other[]>; settled?: () => Promise<boolean> };
+    if (typeof x.others === "function") x.others().then((o) => { if (on) setOthers(o); }, () => {});
+    if (typeof x.settled === "function") x.settled().then((changed) => { if (on && changed) again(); }, () => {});
+    return () => { on = false; };
+  }, [list]);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<{ v: Held; r: Rec }[] | null>(null);
   const [showHidden, setShowHidden] = useState(false);
