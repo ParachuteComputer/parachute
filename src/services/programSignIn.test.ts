@@ -44,8 +44,23 @@ describe("program sign-in", () => {
     expect((await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, proxy())).status).toBe(200);
     // by the new nonce, not by signing in again
     expect(ap.proofs.length).toBe(before);
+    // two calls at once that both meet a new nonce: each goes again with it, neither signs in
+    ap.rotate();
+    const url = `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`;
+    expect((await Promise.all([s.request("GET", url, proxy()), s.request("GET", url, proxy())])).map((r) => r.status)).toEqual([200, 200]);
+    expect(ap.proofs.length).toBe(before);
     ap.rotate();
     expect((await programSignIn({ ...base(), scope: read(), dpop: await makeDpopKey(), nonce: "an old one" })).sub).toBe(maya.did);
+  });
+
+  it("says the door's own refusal when it comes with a nonce header (each answer is read once)", async () => {
+    // the door, faked for one answer the stand-in never gives: a 400 that isn't about the nonce, with a nonce header
+    let n = 0;
+    const odd: Fetch = async (u, init) => (u.endsWith("/oauth/program/token") && ++n === 1
+      ? new Response(JSON.stringify({ error: "invalid_request", error_description: "challenge is missing" }), { status: 400, headers: { "dpop-nonce": "n1" } })
+      : f(u, init));
+    expect(await refused(programSignIn({ ...base(), fetch: odd, dpop: await makeDpopKey() }))).toBe("token 400 invalid_request");
+    expect(n).toBe(1);
   });
 
   it("two calls that find the token ended sign in once between them", async () => {

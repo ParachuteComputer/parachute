@@ -123,21 +123,27 @@ export function programSession(o: Omit<SignIn, "dpop"> & { dpop?: DpopKey }) {
     /** Who it signed in as (the account's DID), and with what scope. */
     async who() { const t = await live(); return { did: t.sub, scope: t.scope }; },
     async request(method: string, url: string, headers: Record<string, string>, body?: Uint8Array) {
-      const go = async (t: ProgramToken) => o.fetch(url, { method, headers: { ...headers, authorization: `DPoP ${t.access_token}`, DPoP: await dpop!.proof(method, url, { nonce: nonce ?? undefined, token: t.access_token }) }, body });
-      let t = await live();
-      let r = await go(t);
-      for (let i = 0; i < 2 && r.status === 401; i++) {
+      // one send; `moved`: the server answered with another nonce than the one this send carried
+      const go = async (t: ProgramToken) => {
+        const sent = nonce;
+        const r = await o.fetch(url, { method, headers: { ...headers, authorization: `DPoP ${t.access_token}`, DPoP: await dpop!.proof(method, url, { nonce: sent ?? undefined, token: t.access_token }) }, body });
         const fresh = r.headers.get("dpop-nonce");
-        // the server moved to a new nonce: the same request again with it
-        if (fresh && fresh !== nonce) { nonce = fresh; r = await go(t); continue; }
+        if (fresh) nonce = fresh;
+        return { r, moved: !!fresh && fresh !== sent };
+      };
+      let t = await live();
+      let x = await go(t);
+      // the server moved to a new nonce: the same request again with it
+      if (x.r.status === 401 && x.moved) x = await go(t);
+      if (x.r.status === 401) {
         // the token no longer holds (an hour passed there, or the person turned the switch off): sign in once more,
         // unless a request beside this one already did; a refusal there (the switch is off) is thrown as it is
         if (token === t) token = null;
-        t = await live(); r = await go(t);
-        break;
+        t = await live();
+        x = await go(t);
+        if (x.r.status === 401 && x.moved) x = await go(t);
       }
-      const fresh = r.headers.get("dpop-nonce"); if (fresh) nonce = fresh;
-      return r;
+      return x.r;
     },
   };
 }
