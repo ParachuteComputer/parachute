@@ -1084,7 +1084,7 @@ export default function AppletScreen() {
     // Capture working in more than one vault: one small line, "to ari ▾", where it writes (T-476)
     if (official && officialOf(entry.noteId) === "capture" && rec && appletId) {
       const into = heldIn(listVaults(), pickNow.reach, originOf).filter((v) => isMine(v));
-      if (into.length > 1) return <ToLine here={rec.vault} vaults={into.map((v) => ({ key: v.key, name: v.vault }))}
+      if (into.length > 1) return <ToLine here={rec.vault} hereKey={rec.key} vaults={into.map((v) => ({ key: v.key, name: v.vault }))}
         onPick={(k) => navigate(`/v/${encodeURIComponent(k)}/a/${encodeURIComponent(appletId)}?to=1`)} />;
     }
     if (pickNow.missing.length) return <MissingLine refs={pickNow.missing} onOpen={openPicked} />;

@@ -243,7 +243,8 @@ const ownWritable = () => listVaults().filter((v) => isMine(v) && (` ${v.scope} 
 export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, passcode?: string | null): Promise<number> {
   const native = await nativeNow();
   if (!native || !(await ownKey())) throw new Error("Your other devices follow this choice once it is signed with your key, which this device doesn't hold.");
-  const content = approvalContent({ subject: MAIN_SUBJECT, approved: true, code: PICK_CODE, scope: PICK_CODE, now: Date.now(), seen: floorOf(MAIN_SUBJECT), device: deviceName(), vaults: [{ hub: originOf(main.issuer), vault: main.vault }] });
+  // (no device name: the record sits in every vault of theirs, shared ones too, and says only which vault is main)
+  const content = approvalContent({ subject: MAIN_SUBJECT, approved: true, code: PICK_CODE, scope: PICK_CODE, now: Date.now(), seen: floorOf(MAIN_SUBJECT), vaults: [{ hub: originOf(main.issuer), vault: main.vault }] });
   const ev = await native.approvalSign(JSON.stringify(content), dOf(MAIN_SUBJECT), MAIN_NAME, passcode ?? null) as SignedEvent;
   raiseFloor(MAIN_SUBJECT, content.n);
   writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(MAIN_SUBJECT)]: ev });
@@ -252,9 +253,10 @@ export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, pass
 }
 
 /** The newest signed choice of main vault found in any vault of the person's this device holds (and the one it signed
- *  last), by the keys trusted here. Null on a device that doesn't check approvals, or when none counts. */
-export async function signedMain(now = Date.now()): Promise<VaultRef | null> {
-  if (!(await ownKey()) && !anchorNow()) return null;
+ *  last), by the keys trusted here, with its number. Null on a device without the person's key (one with an anchor only
+ *  keeps its own choice: its trust is read from its main vault, which following would move), or when none counts. */
+export async function signedMain(now = Date.now()): Promise<{ ref: VaultRef; n: number } | null> {
+  if (!(await ownKey())) return null;
   const own = listVaults().filter((v) => isMine(v));
   const rows = (await Promise.all(own.map((v) => rowsFor(v, MAIN_SUBJECT).catch((): ApprovalRow[] => [])))).flat();
   const mine = readMap(MINE_KEY)[dOf(MAIN_SUBJECT)];
@@ -263,5 +265,6 @@ export async function signedMain(now = Date.now()): Promise<VaultRef | null> {
   if (!newest?.approved) return null;
   if (floorOf(MAIN_SUBJECT) === null || newest.n >= (floorOf(MAIN_SUBJECT) ?? 0)) raiseFloor(MAIN_SUBJECT, newest.n);
   else return null;
-  return newest.vaults?.[0] ?? null;
+  const ref = newest.vaults?.[0];
+  return ref ? { ref, n: newest.n } : null;
 }

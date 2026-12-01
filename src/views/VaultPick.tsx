@@ -57,7 +57,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
           {(c.home || c.theirs || !c.held) && <span className="quiet"> · {[c.home ? "main" : null, c.theirs ? "someone else's" : null, c.held ? null : "not on this device yet"].filter(Boolean).join(" · ")}</span>}
         </span></label>
       ))}
-      <p className="small quiet">{one ? "Only your own vaults. Whoever else is in the one you pick reads what goes there." : mineOnly ? "Only your own vaults. With two ticked, a line over it says where a note goes: it starts on your main vault each time." : "Only the vaults you tick. A vault you add later isn't in it until you tick it here."}</p>
+      <p className="small quiet">{one ? "Only your own vaults. Whoever else is in the one you pick reads what goes there." : mineOnly ? "Only your own vaults. Each note starts in your main vault; the line above sends it elsewhere. Whoever else is in a vault reads what goes there." : "Only the vaults you tick. A vault you add later isn't in it until you tick it here."}</p>
     </fieldset>
   );
 }
@@ -101,12 +101,12 @@ export function PickLine({ text, onChange, onDismiss, act = "Change" }: { text: 
 
 /** Capture working in more than one of the person's vaults (T-476, DESIGN §3): "to ari ▾" over where it writes; a tap
  *  lists the others, and one runs Capture there this once. It starts on the main vault each time it opens. */
-export function ToLine({ here, vaults, onPick }: { here: string; vaults: readonly { key: string; name: string }[]; onPick: (key: string) => void }) {
+export function ToLine({ here, hereKey, vaults, onPick }: { here: string; hereKey: string; vaults: readonly { key: string; name: string }[]; onPick: (key: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <p className="pick-line to-line" role="note">
       <span>to</span> <button type="button" className="link-button" aria-haspopup="true" aria-expanded={open} aria-label={`Capturing to ${here}: change`} onClick={(e) => { if (e.isTrusted) setOpen((x) => !x); }}>{here} ▾</button>
-      {open && vaults.filter((v) => v.name !== here).map((v) => <span key={v.key}> · <button type="button" className="link-button" onClick={(e) => { if (e.isTrusted) onPick(v.key); }}>{v.name}</button></span>)}
+      {open && vaults.filter((v) => v.key !== hereKey).map((v) => <span key={v.key}> · <button type="button" className="link-button" onClick={(e) => { if (e.isTrusted) onPick(v.key); }}>{v.name}</button></span>)}
     </p>
   );
 }
