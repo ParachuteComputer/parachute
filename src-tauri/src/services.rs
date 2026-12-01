@@ -157,6 +157,8 @@ pub enum Auth {
     None,
     Nip98,
     Token,
+    /// Techne's program sign-in (program.rs): the shell's own Techne services only, with their `program`.
+    Program,
 }
 
 /// `approve` on an http service (docs/design/KEYRING.md): a JSON body whose `field` is one of `ops` is signed with the
@@ -174,7 +176,8 @@ pub enum ServiceKind {
     Relay { publish: Vec<u16>, media: bool, private: Vec<PrivateEntry>, rooms: Vec<String>, approvals: Vec<String> },
     /// `join` (docs/design/KEYRING.md "Joining a network"): a JSON body whose `field` is one of its ops asks to join a
     /// private network, signed with the person's key only after this device's `join` level (levels.rs).
-    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve> },
+    /// `program`: what an `auth: "program"` service signs in for (program.rs), and only then.
+    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
 }
 
 /// One declared service, normalised: `url` as the web side shows and keys it (a relay's without its trailing `/`, an
@@ -412,15 +415,16 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join", "program"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?, program?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
                 None | Some(Some("none")) => Auth::None,
                 Some(Some("nip98")) => Auth::Nip98,
                 Some(Some("token")) => Auth::Token,
-                _ => return Err(bad(format!("{id}: auth is none, nip98 or token"))),
+                Some(Some("program")) => Auth::Program,
+                _ => return Err(bad(format!("{id}: auth is none, nip98, token or program"))),
             };
             let ops_line = |name: &str| -> Result<Option<Approve>, Refusal> {
                 match o.get(name) {
@@ -449,8 +453,15 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                     return Err(bad(format!("{id}: approve and join name their ops in one field, each op in one of them")));
                 }
             }
+            // a program's sign-in is its own: no approve or join ops, and `program` only with it
+            let program = match auth {
+                Auth::Program if approve.is_none() && join.is_none() => Some(crate::program::parse(o.get("program"), &u).map_err(|e| bad(format!("{id}: {e}")))?),
+                Auth::Program => return Err(bad(format!("{id}: a program service has no approve or join"))),
+                _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
+                _ => None,
+            };
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
-            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join } })
+            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join, program } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
     }
@@ -983,6 +994,8 @@ pub struct Broker {
     opened: std::sync::atomic::AtomicU64,
     http: reqwest::Client,
     probe_http: reqwest::Client,
+    /// Techne's program sign-ins: a DPoP key and a token per applet, key and service, in memory (program.rs).
+    programs: crate::program::Programs,
 }
 
 impl Broker {
@@ -997,6 +1010,7 @@ impl Broker {
             opened: std::sync::atomic::AtomicU64::new(0),
             http: client(30)?,
             probe_http: client(10)?,
+            programs: crate::program::Programs::default(),
         })
     }
 
@@ -1214,7 +1228,7 @@ impl Broker {
     pub fn http_role(&self, session: &str, service: &str, req: &HttpReq) -> Result<Role, Refusal> {
         let call = self.call(session, service)?;
         match &call.service.kind {
-            ServiceKind::Http { auth: Auth::Nip98, approve, join } => {
+            ServiceKind::Http { auth: Auth::Nip98, approve, join, .. } => {
                 let body = req.body.as_deref().map(decode_body).transpose()?;
                 roles(approve.as_ref(), join.as_ref(), body.as_deref())
             }
@@ -1227,8 +1241,8 @@ impl Broker {
     /// and must be the one the caller took the keys for.
     pub async fn http(&self, keys: &Keys, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
         let call = self.call(session, service)?;
-        let (auth, approve, join) = match &call.service.kind {
-            ServiceKind::Http { auth, approve, join } => (*auth, approve.clone(), join.clone()),
+        let (auth, approve, join, program) = match &call.service.kind {
+            ServiceKind::Http { auth, approve, join, program } => (*auth, approve.clone(), join.clone(), program.clone()),
             ServiceKind::Relay { .. } => return Err(scope(format!("{service} isn't an http service"))),
         };
         let method = req.method.to_ascii_uppercase();
@@ -1273,6 +1287,10 @@ impl Broker {
                 v.set_sensitive(true);
                 headers.insert(reqwest::header::AUTHORIZATION, v);
             }
+            Auth::Program => {
+                let p = program.ok_or_else(|| bad("a program service without its program"))?;
+                return self.program_http(keys, &call, &p, &method, url, headers, body).await;
+            }
             Auth::None => {}
         }
         let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
@@ -1281,6 +1299,46 @@ impl Broker {
             rb = rb.body(b);
         }
         let res = rb.send().await.map_err(|_| no("unreachable", "The server didn't answer."))?;
+        Self::answer(res).await
+    }
+
+    /// A request to Techne as a program (program.rs): only who am I or a method the token's scope names, a platform
+    /// method through `atproto-proxy`, with the token this applet holds for this service (signing in first when it has
+    /// none). The door's own refusal of a sign-in is the answer (its status, `{error, message}`), as the web side's
+    /// test signer gives it.
+    #[allow(clippy::too_many_arguments)]
+    async fn program_http(&self, keys: &Keys, call: &Call, p: &crate::program::Program, method: &str, url: Url, mut headers: reqwest::header::HeaderMap, body: Option<Vec<u8>>) -> Result<HttpRes, Refusal> {
+        if !matches!(method, "GET" | "POST") {
+            return Err(scope("Techne's methods are GET or POST"));
+        }
+        let base = Url::parse(&call.service.url).map_err(|_| bad("the service's address"))?;
+        let rel = url.path().strip_prefix(base.path()).ok_or_else(|| scope("outside the service"))?;
+        let (_, platform) = crate::program::method_of(p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this token is for")))?;
+        self.guard(&call.hubs, &url).await?;
+        if platform {
+            headers.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| bad("proxy"))?);
+        }
+        let pds = base.join("../").map_err(|_| bad("the service's address"))?;
+        let pubkey = keys.public_key().to_hex();
+        let slot = crate::program::slot_key(&call.subject, &pubkey, &call.service.id, &call.service.url, p);
+        let sign = |c: &crate::program::Challenge, jkt: &str| -> Result<Event, Refusal> {
+            let ev = crate::program::proof_event(keys, c, &p.client, jkt)?;
+            self.log(call, "sign-in to Techne".into(), Some(ev.id.to_hex()), false)?;
+            Ok(ev)
+        };
+        self.log(call, format!("{method} {}", url.path()), None, false)?;
+        match self.programs.request(&self.http, &slot, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
+            Ok(res) => Self::answer(res).await,
+            Err(crate::program::Doors::Door { status, code, detail, .. }) => {
+                let said = serde_json::to_vec(&serde_json::json!({ "error": code, "message": detail })).unwrap_or_default();
+                Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]), body: B64.encode(said), graced: false })
+            }
+            Err(crate::program::Doors::Shell(r)) => Err(r),
+        }
+    }
+
+    /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).
+    async fn answer(res: reqwest::Response) -> Result<HttpRes, Refusal> {
         let status = res.status().as_u16();
         let mut out = BTreeMap::new();
         for h in RESPONSE_HEADERS {
@@ -2118,7 +2176,7 @@ mod tests {
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "https://push.example/" } })).is_ok());
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "http://localhost:8790/" } })).is_ok());
         let h = parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": { "field": "op", "ops": ["send.approve"] } })).unwrap();
-        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None });
+        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
         for bad in [
             json!({ "rooms": [] }), json!({ "rooms": [{ "id": "a b", "name": "x" }] }), json!({ "rooms": [{ "id": "a", "name": "x" }, { "id": "a", "name": "y" }] }),
             json!({ "approvals": { "from": [] } }), json!({ "approvals": { "from": ["npub1x"] } }), json!({ "approvals": { "from": [uni, uni] } }),

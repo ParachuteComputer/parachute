@@ -6,7 +6,8 @@ need to request permission to write with it."* Earlier: *"one key is probably go
 passcode would be nice."* Parachute is for personal, Techne for social. This note says how an applet acts on Techne as
 the person, with the key the app already holds ([KEYRING.md](KEYRING.md), one key), and how each thing it does is a
 permission of its own. A spike is built (below). Since 12-01 it signs in Techne's own way (the program sign-in Techne
-published), in the web build's test signer; the app on a device needs the same in Rust (Next).
+published): in Rust on a device (`src-tauri/src/program.rs`), and the same steps in TypeScript for the web build's test
+signer.
 
 ## What Techne offers today (read 11-23)
 
@@ -44,15 +45,18 @@ call goes through the shell.
 2. **The first call of a capability, by the shell:** it signs in as a program for that capability alone. It asks
    the PDS for a challenge with Parachute's `client_id` and the scope of that capability's methods
    (`atproto rpc:<method>?aud=did:web:techne.computer%23atproto_appview …`, `scopeOf`), signs the proof with the
-   person's key on the native side, and keeps the token for the session, bound to a DPoP key made for it. So there is
-   one token per applet per capability, and **Techne itself holds each token to that capability's methods**: the
+   person's key on the native side, and keeps the token in memory while the app runs (an hour at most, Techne's), bound
+   to a DPoP key made for it that never leaves the native side. So there is one token per applet per capability (and
+   per key: a new key on the device signs in again), and **Techne itself holds each token to that capability's methods**: the
    shell's check (`checkCall`) is the first gate of two. A token for posting is asked for only after the person
    allowed posting; who am I has a token of its own that can do nothing else (`atproto` alone).
 3. **Each call:** to the PDS with the token and a new DPoP proof; a platform method carries `atproto-proxy`, and the
    PDS sends it on to the AppView. The applet sees neither key nor token.
 4. **Who am I:** `techne.me()` answers `{did, handle}` from the PDS's `com.atproto.server.getSession`.
-5. **Parachute is one app on Techne.** Every applet signs in under Parachute's `client_id`, a client metadata file
-   Parachute must host (`PARACHUTE_CLIENT_ID`, not served yet) listing every method in the table below. Techne sees
+5. **Parachute is one app on Techne.** Every applet signs in under Parachute's `client_id`,
+   `https://parachute.computer/techne/client-metadata.json` (`PARACHUTE_CLIENT_ID`; the site's PR
+   ParachuteComputer/parachute.computer#200, Aaron merges), listing every method in the table below. It names the app
+   and grants nothing: each token is still bound to the person's key and their switch. Techne sees
    "Parachute", not each applet; which applet may do what is the shell's to hold, and the token's scope backs it.
 
 ## The declaration (`fields.techne`)
@@ -162,12 +166,15 @@ other applets, a vault writer (an AI with a key to the home), someone holding th
 | The AppView, or something between, lies or listens | https only (http to this device for building); no redirect followed; no cookies; the token is asked for only at the server the challenge was asked of. A forged `getSession` misleads only what the applet shows. |
 | Someone with the unlocked phone grants a capability | The device unlock (or passcode) to sign it, as approving code. For `profile`, the passcode each time (planned). |
 | Every applet on a lost phone keeps acting on Techne | Turn *Programs can sign in with this key* off on Techne, from any device: one switch ends it. |
-| A compromised web side of the shell | Out of scope, as in SERVICES.md: it already holds vault tokens. Next step below moves the method check into Rust too. |
+| A compromised web side of the shell | Out of scope, as in SERVICES.md: it already holds vault tokens. Rust holds what it can: a program service's scope is sign-in and named platform methods of one AppView, and each request goes only to who am I or a method its token's scope names (`program.rs`; test: `techne_program.rs` "a token does only its capability's methods"). Which capabilities an applet has is still the web side's. |
 
 **Left, said plainly.** `read` reads what the person can see on Techne, private circles included, because a program's
 token isn't narrowed by space today (Techne's "tokens with no scope claim" reach the whole store); the card says so. A
-narrower read waits on Techne letting a program ask for scopes. The method check runs in the shell's web side; Rust
-signs in for whatever scope the web side asks (Techne refuses any beyond Parachute's own metadata). Techne's hosts are a fixed list, so a
+narrower read waits on Techne letting a program ask for scopes. The capability check runs in the shell's web side; Rust
+signs in for the scope the web side declares, if it is sign-in and platform methods only, and sends each request only
+for a method in it (Techne refuses any scope beyond Parachute's own metadata). An applet's own `services` can't declare
+`auth: "program"` (the web side's parse refuses it); Rust can't tell the shell's Techne broker from an applet's, as it
+can't tell any service's origin from the web side's word. Techne's hosts are a fixed list, so a
 staging host or an alias of the AppView declared as a plain service isn't caught until Rust can probe an origin for an
 AppView. After Allow a write goes without asking (that is the grant); each signed request is in the applet's signing
 log. A device that never saw a taking back takes an older approval put back in its place, as with every approval
@@ -180,13 +187,13 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
 
 ## Next (not in the spike)
 
-1. **Rust:** the program sign-in on the native side (`services/programSignIn.ts` is the reference: the 27237 proof
-   signed by the key, an ES256 DPoP key kept in memory, the token never crossing to the web side); the capability
-   table registered per session so Rust checks the scope it signs in for; a probe that refuses an AppView origin as a
-   plain service; the approval prompt in words of the capability; the passcode gate for `profile`. Until then the
-   Techne applet works only in the test build: on a device Rust doesn't know `auth: "program"`.
-2. **Host Parachute's client metadata** at `PARACHUTE_CLIENT_ID` (a public file: `client_name` Parachute, the scope
-   of every method in the table). A production deploy: Aaron's go-ahead.
+1. **Rust, what's left:** the program sign-in is native since 12-01 (`program.rs`: the 27237 proof signed by the key,
+   an ES256 DPoP key kept in memory, one token per applet per capability, each request held to its token's scope, the
+   token never crossing to the web side). Left: the capability table itself in Rust (which capability the person
+   allowed is the web side's word); a probe that refuses an AppView origin as a plain service; the approval prompt in
+   words of the capability; the passcode gate for `profile`.
+2. **Parachute's client metadata:** written and in review (parachute.computer#200, `/techne/client-metadata.json`);
+   live once Aaron merges it. Until then a real sign-in's challenge answers 400 `invalid_client`.
 3. **From the Techne team:** an account on staging to run the applet against the real thing (the stand-in answers
    401 once a token has ended or the switch is off, and the shell signs in again on that; what the real PDS answers
    there isn't documented); whether a program can
@@ -210,6 +217,13 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
   `src/services/programSignIn.test.ts` runs the sign-in against it over HTTP. `e2e/techne.spec.ts`: the card, read, the first
   Post's sheet, the post landing, a second capability still asking, a method nobody listed never reaching the AppView,
   and Take back.
+- `src-tauri/src/program.rs` (12-01): the same sign-in on a device. The services broker takes `auth: "program"` with
+  its `program` ({client, scope, proxy}), checks it, and for each request signs in when the applet has no live token
+  for that service, then sends with the token and a DPoP proof (ring, ES256); the door's own refusal comes back as the
+  answer (403 `access_denied`: turn the switch on). Each proof is a line in the applet's signing log.
+  `src-tauri/tests/techne_program.rs` runs it against the same stand-in (`e2e/services/techne-serve.ts`, with bun):
+  one token per applet per capability and per key, kept across sessions, the nonce moving, the token ending, two calls
+  signing in once, the switch going off, and a token never used past its scope.
 
 ## Gemini Neon's outside read (11-23, from the text only)
 
