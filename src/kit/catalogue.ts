@@ -35,7 +35,7 @@ export type Entry = {
 
 export const CATALOGUE: readonly Entry[] = [
   // ── the screen ──
-  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "this page is one: its title, its width and its margins are Page's",
+  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "this page is one (its title, its width and its margins are Page's)",
     what: "The applet's screen: its title, one width and margin, a way back, pull to read again.",
     use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.",
     instead: "Never a main element or a page title of your own.",
@@ -98,8 +98,8 @@ export const CATALOGUE: readonly Entry[] = [
   ]} />` },
   { name: "Fields", group: "Showing things",
     what: "A record's fields, name and value, each changed where it stands.",
-    use: "A record's detail or a short form over its fields: a choice, a number, a date, yes or no. `onSave(name, value)` runs as each is changed.",
-    instead: "Not for free text: that is `Write`.",
+    use: "A record's detail or a short form over its fields: a choice, a number, a date, yes or no, a line of text. `onSave(name, value)` runs on Enter or on leaving a field, and on the pick for a choice. Say what went wrong in it (a `toast`) and throw: a rejection puts the old value back.",
+    instead: "Not for a note's body or a long answer: that is `Write`.",
     code: `<Fields label="This book" onSave={() => {}} fields={[
   { name: "status", kind: "choice", choices: ["want", "reading", "finished"], value: "reading" },
   { name: "pages", kind: "number", value: 502 },

@@ -3,7 +3,7 @@
 // type-check against the kit's own types (a prop, a row's field, a call's name), one that goes around the kit, or one
 // the kit can't draw. What it can't hold: the words beside an example, which a reviewer reads.
 // @vitest-environment jsdom
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
@@ -54,13 +54,17 @@ describe("its props are the kit's own types", () => {
   });
   it("every example type-checks against the kit's types, as an applet's code would: props, rows, calls", () => {
     // the examples, each a function in one module (live or not), and the Parts applet as it is written
-    const dir = mkdtempSync(join(root, ".catalogue-types-"));
+    // beside node_modules' own caches (React's types resolve from there), so nothing is written into the repo itself
+    mkdirSync(join(root, "node_modules", ".cache"), { recursive: true });
+    const dir = mkdtempSync(join(root, "node_modules", ".cache", "catalogue-types-"));
     try {
       const probe = join(dir, "examples.tsx"), applet = join(dir, "parts.tsx");
       writeFileSync(probe, buildTypeProbe());
       writeFileSync(applet, read(APPLET_PATH));
       const program = ts.createProgram([join(root, "applets", "parachute.d.ts"), probe, applet], {
-        strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
+        // skipLibCheck off: the kit's own types are checked too. A name they don't define would otherwise be an error
+        // type that takes anything, and every example using it would pass
+        strict: true, noEmit: true, skipLibCheck: false, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
         module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
         types: [], typeRoots: [join(root, "node_modules", "@types")],
       });
@@ -70,9 +74,26 @@ describe("its props are the kit's own types", () => {
       });
       expect(said).toEqual([]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
-  }, 60_000);
-  it("each part's example draws the part", () => {
-    for (const e of CATALOGUE.filter((x) => shapes[x.name].kind === "component")) expect(shownCode(e), e.name).toMatch(new RegExp(`<${e.name}[\\s>/]`));
+  }, 180_000);
+  it("each example uses what it is the example of: a part is drawn, a call is called", () => {
+    for (const e of CATALOGUE) {
+      const used = shapes[e.name].kind === "component" ? new RegExp(`<${e.name}[\\s>/]`) : new RegExp(`(?<![\\w.])${e.name}\\s*[(.]`);
+      expect(shownCode(e), e.name).toMatch(used);
+    }
+  });
+  it("what an undrawn example is given can't hide a mistake: no kit name declared again, no `any`, and only where nothing is drawn", () => {
+    const kit = new Set<string>([...PART_NAMES, "vault", "useState"]);
+    for (const e of CATALOGUE.filter((x) => x.given !== undefined)) {
+      expect(e.live, `${e.name}: a drawn example is checked as it is written; it takes no \`given\``).toBe(false);
+      const file = ts.createSourceFile("given.ts", e.given!, ts.ScriptTarget.ES2022, true);
+      const visit = (n: ts.Node) => {
+        if (n.kind === ts.SyntaxKind.AnyKeyword) throw new Error(`${e.name}: its \`given\` uses \`any\`, which would let a wrong example pass`);
+        if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n)) && n.name && ts.isIdentifier(n.name))
+          expect(kit.has(n.name.text), `${e.name}: its \`given\` declares «${n.name.text}», a name of the kit's: the example would no longer be checked against the kit`).toBe(false);
+        ts.forEachChild(n, visit);
+      };
+      visit(file);
+    }
   });
 });
 
@@ -121,5 +142,5 @@ describe("the app can draw it", () => {
     // the kit's own drawing, not a picture of it
     expect(container.querySelectorAll(".pa-button").length).toBeGreaterThan(5);
     expect(container.querySelectorAll(".pa-tab").length).toBeGreaterThan(5);
-  });
+  }, 120_000);
 });

@@ -475,10 +475,12 @@ An applet looks like the rest of Parachute without any CSS of its own. Three ste
    switch places, `Table` and `Fields` show records, `Empty`, `Loading` and `Problem` say what state it is in,
    `Drawer` holds a detail or a short form, and `toast` says what an action did. Each part follows the person's
    theme and their look (paper, almanac, book, daylight), light and dark, on a phone and a computer. Every part,
-   drawn live with the code that draws it: [COMPONENTS.md](COMPONENTS.md).
+   with when to use it and the code that draws it: [COMPONENTS.md](COMPONENTS.md); drawn live in the app at
+   Settings › Your AI › Parts for building applets.
 2. **Plain HTML is drawn too.** `<h1>`, `<p>`, `<ul>`, `<table>`, `<blockquote>`, `<button>`, `<input>` and
-   `<select>` come out in the theme. In an HTML applet, the parts' classes give the same look as the parts:
-   `<button class="pa-button pa-primary">`, `<div class="pa-card">`.
+   `<select>` come out in the theme. That is for an applet written as an HTML page, where the parts' classes give
+   the same look as the parts (`<button class="pa-button pa-primary">`, `<div class="pa-card">`), and for text in
+   TSX (a heading, a paragraph). In TSX, what a part draws (a button, an input, a list, a link) is the part.
 3. **Your own CSS only for what is yours** (a board, a chart, a grid of days), written on the tokens, never on fixed
    values: colours `var(--text)`, `var(--muted)`, `var(--line)`, `var(--accent)`, `var(--surface)`; space
    `var(--pad)` and `var(--gap)`; rules `var(--line-row)` and `var(--line-head)`; corners `var(--radius-card)`,

@@ -164,7 +164,6 @@ function anchors(names: readonly string[]): Record<string, string> {
   for (const n of names) { const a = n.toLowerCase(), k = seen[a] ?? 0; seen[a] = k + 1; out[n] = k ? `${a}-${k}` : a; }
   return out;
 }
-/** The pictures in docs/components/ that show a part under another name. */
 
 /** docs/COMPONENTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
 export function buildDocs(shapes = kitShapes()): string {
@@ -215,9 +214,11 @@ export function buildDocs(shapes = kitShapes()): string {
   out.push(
     "## Plain HTML",
     "",
-    "Bare elements are drawn in the theme too, in TSX and in an HTML applet: a heading, a paragraph, a link, a",
-    "`<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. In an HTML applet the parts' classes work:",
+    "An applet written as an HTML page has no parts to import, and is drawn in the theme all the same: a heading, a",
+    "paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. The parts' classes work there:",
     "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`, `<ul>` inside `<div class=\"pa-list\">`.",
+    "In TSX, text elements (a heading, a paragraph, a quotation) are fine as they are; for anything a part draws (a",
+    "button, an input, a list, a link) use the part.",
     "",
     "## Adding a part",
     "",

@@ -17,7 +17,8 @@ import { tokensNow } from "../theme/store";
 import { Bar, backOrLauncher } from "../ui/Bar";
 
 /** Where this page's own saved state is kept on the device (the tab it was on, the counter its useSaved example keeps). */
-const SUBJECT = "parachute\u0000parts";
+// (an applet's subject starts with its vault's key, which is never empty: this one can be no applet's)
+const SUBJECT = "\u0000parts";
 const ROUTER = createRouter([
   createThemeModule({ theme: tokensNow }),
   createSavedModule({ all: () => deviceSaved().load(SUBJECT), put: (entries) => deviceSaved().put(SUBJECT, entries) }),
@@ -31,7 +32,7 @@ export default function Parts() {
   useEffect(() => {
     let on = true;
     // what it saved is in hand before its first paint, as for any applet
-    void deviceSaved().load(SUBJECT).then(() => { if (on) setSaved(true); }, () => { if (on) setSaved(true); });
+    void deviceSaved().load(SUBJECT).then(() => { if (on) setSaved(true); });
     prepare(body, "tsx").then(({ compiled }) => {
       if (!on) return;
       if (compiled?.ok) setPage(appletPage("tsx", body, compiled.js, "Parts")); else setError(compiled?.error ?? "it couldn't be read");

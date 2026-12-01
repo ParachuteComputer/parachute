@@ -64,7 +64,7 @@ The applet's screen: its title, one width and margin, a way back, pull to read a
 </Page>
 ```
 
-Not drawn in the app's Parts page, because this page is one: its title, its width and its margins are Page's.
+Not drawn in the app's Parts page, because this page is one (its title, its width and its margins are Page's).
 
 | Prop | Type |
 |---|---|
@@ -246,9 +246,9 @@ Level 3: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A record's fields, name and value, each changed where it stands.
 
-**When.** A record's detail or a short form over its fields: a choice, a number, a date, yes or no. `onSave(name, value)` runs as each is changed.
+**When.** A record's detail or a short form over its fields: a choice, a number, a date, yes or no, a line of text. `onSave(name, value)` runs on Enter or on leaving a field, and on the pick for a choice. Say what went wrong in it (a `toast`) and throw: a rejection puts the old value back.
 
-**Instead.** Not for free text: that is `Write`.
+**Instead.** Not for a note's body or a long answer: that is `Write`.
 
 ```tsx
 <Fields label="This book" onSave={() => {}} fields={[
@@ -708,7 +708,7 @@ const words = useTranscripts(notes.map((n) => n.body), load);
 Not drawn in the app's Parts page, because it reads records again while the hub writes a voice note's words, so it needs a vault.
 
 ```ts
-useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void }
+useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void }
 ```
 
 ## Layout
@@ -745,9 +745,11 @@ For a box where your own CSS stacks buttons with no gap between them (a picker's
 
 ## Plain HTML
 
-Bare elements are drawn in the theme too, in TSX and in an HTML applet: a heading, a paragraph, a link, a
-`<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. In an HTML applet the parts' classes work:
+An applet written as an HTML page has no parts to import, and is drawn in the theme all the same: a heading, a
+paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. The parts' classes work there:
 `<button class="pa-button pa-primary">`, `<div class="pa-card">`, `<ul>` inside `<div class="pa-list">`.
+In TSX, text elements (a heading, a paragraph, a quotation) are fine as they are; for anything a part draws (a
+button, an input, a list, a link) use the part.
 
 ## Adding a part
 

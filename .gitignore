@@ -22,4 +22,3 @@ dist-web/
 # the iPhone drive (scripts/ios-drive.sh): its generated Xcode project and its screenshots
 scripts/ios-drive/ParachuteDrive.xcodeproj
 ios-drive/
-.catalogue-types-*

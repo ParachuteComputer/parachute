@@ -3,6 +3,7 @@
 // in. The kit's own parts are drawn live there: a button answers with a toast, a drawer opens, and what a useSaved
 // example keeps is there after leaving and coming back. Back returns to Settings.
 import { expect, test } from "./test";
+import { CATALOGUE, LAYOUT } from "../src/kit/catalogue";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -13,7 +14,7 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   const frame = page.frameLocator("iframe.applet-frame");
   await expect(frame.getByRole("heading", { name: "Parts", level: 1 })).toBeVisible();
   // every part has its section; a part that needs a vault says why it isn't drawn
-  await expect(frame.locator("section.parts-part")).toHaveCount(32);
+  await expect(frame.locator("section.parts-part")).toHaveCount(CATALOGUE.length + LAYOUT.length);
   await expect(frame.locator("section#Record")).toContainText("Not drawn here, because");
   // a live example is the kit's own part: the button says what it did with the kit's toast
   await frame.locator("section#toast").getByRole("button", { name: "Say it worked" }).click();
@@ -27,7 +28,8 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   const count = frame.locator("section#useSaved");
   await count.getByRole("button", { name: "Count one more" }).click();
   await expect(count).toContainText("1 so far");
-  await page.waitForTimeout(600); // the kit sends what it saved within 250 ms
+  // the kit sends what it saved within 250 ms: wait for the device to hold it, not for a time
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes("parts")).map((k) => localStorage.getItem(k)).join(" "))).toContain('"catalogue-count":1');
   await page.getByRole("button", { name: "Back" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole("link", { name: "Parts for building applets" }).click();
