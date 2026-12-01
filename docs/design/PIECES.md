@@ -21,7 +21,8 @@ tests in `src/applet/piecesApplet.test.ts` and `e2e/pieces.spec.ts`; screenshots
   through the card's relay service. Only once the relay has it are the round and its receipt written on the piece.
   The event is signed once and kept on the device until the piece holds its receipt: a refused send is sent again as
   that same event (a retry, never a second message), and a receipt that didn't save is saved on the next tap without
-  sending again.
+  sending again. A relay's "duplicate" answer to that retry counts as sent. The kept event carries the time it was
+  signed: a relay that refuses old events would refuse a retry days later, and the reader would see "Not sent".
 - **Arriving answers** come through the vault's live query (`vault.watch("Pieces/")`): no polling, no reload. An app
   before 11-29 has none; there, pull down to read again.
 

@@ -328,15 +328,27 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
   const latest = useRef(body ?? "");
   // the body as the vault last had it (read or saved), and the hub's marker while a dictation's words are on the way
   const base = useRef(body ?? "");
-  const marker = useRef("");
+  // kept on the device, so a dictation whose words land after the page was left and opened again still finds its place
+  const [mark, setMark] = useSaved<string>(`marker:${piece.id}`, "");
+  const marker = useRef(mark);
+  const remember = (m: string) => { marker.current = m; setMark(m); };
   const answering = useRef(new Set<string>());
 
   const readBody = useCallback(async () => {
     try {
       const r = (await vault.getRecord(piece.id)) as Rec | null;
       if (!r) return;
+      if (dirty.current) {
+        // words wait to be saved: a dictation's words that landed meanwhile go into them now; anything else is left for
+        // the save, which meets it as a conflict (moving on to this version here would let the save write over it)
+        const merged = withTranscript(latest.current, base.current, r.body ?? "", marker.current);
+        if (merged === null) return;
+        latest.current = merged; setBody(merged); remember("");
+      } else {
+        setBody(r.body ?? ""); latest.current = r.body ?? ""; bodies.set(piece.id, r.body ?? ""); onBody();
+        if (marker.current && !(r.body ?? "").includes(marker.current)) remember("");
+      }
       at.current = r.updatedAt; base.current = r.body ?? "";
-      if (!dirty.current) { setBody(r.body ?? ""); latest.current = r.body ?? ""; bodies.set(piece.id, r.body ?? ""); onBody(); }
       merge([{ ...r }]);
     } catch (e) { setProblem(e); }
   }, [piece.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -370,7 +382,7 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
         const merged = withTranscript(text, base.current, now.body ?? "", marker.current);
         if (merged !== null) {
           const was = text;
-          text = merged; marker.current = "";
+          text = merged; remember("");
           if (latest.current === was) { latest.current = merged; setBody(merged); }
         } else toast("This piece changed elsewhere; your words here are kept.");
         saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", body: text })) as Rec;
@@ -394,10 +406,10 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
   const tx = useTranscripts([body], readBody);
   const dictate = async (rec: { bytes: ArrayBuffer; type: string; duration: number }) => {
     await save();
-    await voiceNote(rec, async (mark) => {
-      const next = [latest.current.trim(), mark].filter(Boolean).join("\n\n");
+    await voiceNote(rec, async (m) => {
+      const next = [latest.current.trim(), m].filter(Boolean).join("\n\n");
       const saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: next })) as Rec;
-      marker.current = mark;
+      remember(m);
       at.current = saved.updatedAt; base.current = next; latest.current = next; setBody(next); bodies.set(piece.id, next);
       return saved;
     });
@@ -570,7 +582,8 @@ function SendSheet({ open, onClose, piece, round, uni, merge }: { open: boolean;
       }
       if (!p.published) {
         const res = await relay().publish(p.event);
-        if (!res.ok) throw new Error(res.message || "the relay didn't take it");
+        // a relay that already has this very event (an answer lost on the way, then this retry) has taken it
+        if (!res.ok && !/^duplicate:/i.test(res.message ?? "")) throw new Error(res.message || "the relay didn't take it");
         p = { ...p, published: true };
         setPending(p);
       }
