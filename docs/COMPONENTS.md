@@ -5,7 +5,7 @@
 Every part an applet draws with, from `"parachute"`: what it is, when to use it, what to use instead, its props and
 an example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on
 a phone and a computer, with no CSS of its own. (The calls that read and write, `vault`, `app`, `ready` and the rest,
-are in WRITE-AN-APPLET.md, below.)
+are in the applet guide, linked below.)
 
 - **Live:** the app draws most of these examples in your own look: Settings › Your AI › Parts for building applets.
 - **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).
@@ -748,8 +748,8 @@ For a box where your own CSS stacks buttons with no gap between them (a picker's
 An applet written as an HTML page has no parts to import, and is drawn in the theme all the same: a heading, a
 paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. The parts' classes work there:
 `<button class="pa-button pa-primary">`, `<div class="pa-card">`, `<ul>` inside `<div class="pa-list">`.
-In TSX, text elements (a heading, a paragraph, a quotation) are fine as they are; for anything a part draws (a
-button, an input, a list, a link) use the part.
+In TSX, text is fine as it is (a paragraph, a quotation, a heading under the page's title: `<h2>`, `<h3>`); the
+page's title is `Page`'s, and anything a part draws (a button, an input, a list, a link) is the part.
 
 ## Adding a part
 
