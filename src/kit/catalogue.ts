@@ -35,7 +35,7 @@ export type Entry = {
 
 export const CATALOGUE: readonly Entry[] = [
   // ── the screen ──
-  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "this page is one (its title, its width and its margins are Page's)",
+  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "the Parts page is itself a Page (its title, its width and its margins)",
     what: "The applet's screen: its title, one width and margin, a way back, pull to read again.",
     use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.",
     instead: "Never a main element or a page title of your own.",
@@ -64,7 +64,7 @@ export const CATALOGUE: readonly Entry[] = [
 </Drawer>` },
   { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
     what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.",
-    use: "Only for a conversation or a log that opens at its newest (`start=\"last\"`). Every other screen scrolls as a `Page`.",
+    use: "Only for a part of a screen that scrolls on its own, under a head that stays: a conversation. A whole screen that opens at its newest is `<Page start=\"last\">`; every other screen scrolls as a `Page`.",
     code: `<Pages start="last">
   {messages.map((m) => <p key={m.id}>{m.text}</p>)}
 </Pages>` },

@@ -78,8 +78,13 @@ describe("its props are the kit's own types", () => {
   it("each example uses what it is the example of: a part is drawn, a call is called", () => {
     for (const e of CATALOGUE) {
       const used = shapes[e.name].kind === "component" ? new RegExp(`<${e.name}[\\s>/]`) : new RegExp(`(?<![\\w.])${e.name}\\s*[(.]`);
-      expect(shownCode(e), e.name).toMatch(used);
+      // as code, not as words: what is inside a string doesn't count as a call
+      const code = shownCode(e).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""');
+      expect(code, e.name).toMatch(used);
     }
+  });
+  it("no example turns the type check off for a line", () => {
+    for (const e of CATALOGUE) expect(`${e.given ?? ""}\n${e.setup ?? ""}\n${e.code}`, e.name).not.toMatch(/@ts-(?:ignore|expect-error|nocheck)/);
   });
   it("what an undrawn example is given can't hide a mistake: no kit name declared again, no `any`, and only where nothing is drawn", () => {
     const kit = new Set<string>([...PART_NAMES, "vault", "useState"]);
@@ -88,8 +93,9 @@ describe("its props are the kit's own types", () => {
       const file = ts.createSourceFile("given.ts", e.given!, ts.ScriptTarget.ES2022, true);
       const visit = (n: ts.Node) => {
         if (n.kind === ts.SyntaxKind.AnyKeyword) throw new Error(`${e.name}: its \`given\` uses \`any\`, which would let a wrong example pass`);
-        if ((ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n)) && n.name && ts.isIdentifier(n.name))
-          expect(kit.has(n.name.text), `${e.name}: its \`given\` declares «${n.name.text}», a name of the kit's: the example would no longer be checked against the kit`).toBe(false);
+        // any declaration that names something: a const, a function, a class, an enum, a binding, a parameter
+        const named = (ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n)) && n.name && ts.isIdentifier(n.name) ? n.name.text : null;
+        if (named !== null) expect(kit.has(named), `${e.name}: its \`given\` declares «${named}», a name of the kit's: the example would no longer be checked against the kit`).toBe(false);
         ts.forEachChild(n, visit);
       };
       visit(file);

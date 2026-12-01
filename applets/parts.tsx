@@ -252,7 +252,7 @@ function paTightCallExample() {
 
 type Part = { name: string; group: string; level: number; what: string; use: string; instead: string; why: string; code: string; props: string[][]; Example: (() => ReactNode) | null };
 const PARTS: Part[] = [
-  { name: "Page", group: "The screen", level: 1, what: "The applet's screen: its title, one width and margin, a way back, pull to read again.", use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.", instead: "Never a main element or a page title of your own.", why: "this page is one (its title, its width and its margins are Page's)",
+  { name: "Page", group: "The screen", level: 1, what: "The applet's screen: its title, one width and margin, a way back, pull to read again.", use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.", instead: "Never a main element or a page title of your own.", why: "the Parts page is itself a Page (its title, its width and its margins)",
     code: "<Page title=\"Reading\" kicker=\"Shelf\" aside={<Button small>Sort</Button>} onRefresh={load}>\n  <List label=\"Reading\" rows={rows} />\n</Page>",
     props: [["title?","ReactNode"],["kicker?","ReactNode"],["aside?","ReactNode"],["back?","{ label: string; onPress: () => void }"],["onRefresh?","() => unknown"],["wide?","boolean"],["scroll?","boolean"],["start?","\"first\" | \"last\""],["className?","string"],["children?","ReactNode"]],
     Example: null },
@@ -264,7 +264,7 @@ const PARTS: Part[] = [
     code: "const [open, setOpen] = useState(false);\n\n<Button onClick={() => setOpen(true)}>Open the drawer</Button>\n<Drawer open={open} onClose={() => setOpen(false)} title=\"The Overstory\">\n  <p>Richard Powers. Page 212 of 502.</p>\n  <div className=\"pa-actions\">\n    <Button kind=\"primary\" onClick={() => setOpen(false)}>Finished</Button>\n    <Button kind=\"quiet\" onClick={() => setOpen(false)}>Close</Button>\n  </div>\n</Drawer>",
     props: [["open","boolean"],["onClose","() => void"],["title?","ReactNode"],["label?","string"],["children?","ReactNode"]],
     Example: DrawerExample },
-  { name: "Pages", group: "The screen", level: 7, what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.", use: "Only for a conversation or a log that opens at its newest (`start=\"last\"`). Every other screen scrolls as a `Page`.", instead: "", why: "it fills the room its box gives it, so it needs a screen of its own",
+  { name: "Pages", group: "The screen", level: 7, what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.", use: "Only for a part of a screen that scrolls on its own, under a head that stays: a conversation. A whole screen that opens at its newest is `<Page start=\"last\">`; every other screen scrolls as a `Page`.", instead: "", why: "it fills the room its box gives it, so it needs a screen of its own",
     code: "<Pages start=\"last\">\n  {messages.map((m) => <p key={m.id}>{m.text}</p>)}\n</Pages>",
     props: [["start?","\"first\" | \"last\""],["name?","string"],["handle?","Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>"],["className?","string"],["children?","ReactNode"]],
     Example: null },

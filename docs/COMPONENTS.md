@@ -64,7 +64,7 @@ The applet's screen: its title, one width and margin, a way back, pull to read a
 </Page>
 ```
 
-Not drawn in the app's Parts page, because this page is one (its title, its width and its margins are Page's).
+Not drawn in the app's Parts page, because the Parts page is itself a Page (its title, its width and its margins).
 
 | Prop | Type |
 |---|---|
@@ -136,7 +136,7 @@ Level 4: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A part of a screen that scrolls on its own: a talk between a head and the line you write in.
 
-**When.** Only for a conversation or a log that opens at its newest (`start="last"`). Every other screen scrolls as a `Page`.
+**When.** Only for a part of a screen that scrolls on its own, under a head that stays: a conversation. A whole screen that opens at its newest is `<Page start="last">`; every other screen scrolls as a `Page`.
 
 ```tsx
 <Pages start="last">
