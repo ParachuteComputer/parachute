@@ -37,7 +37,7 @@ const readOf = async (s: Subject, fresh = false): Promise<PickRead> => {
   return p === undefined ? { pick: devicePick(dOf(s)) } : p;
 };
 
-let now: { home: string; refs: VaultRef[] } | null = null;
+let now: { home: string; refs: VaultRef[]; sure: boolean } | null = null;
 const listeners = new Set<() => void>();
 /** The list as last read (empty until read), by `hub vault`. */
 export function hiddenNow(): Set<string> {
@@ -45,7 +45,8 @@ export function hiddenNow(): Set<string> {
   return new Set(h && now?.home === h.key ? now.refs.map(refKey) : []);
 }
 export const onHidden = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-const set = (home: string, refs: VaultRef[]) => { now = { home, refs: sortPick(refs) }; listeners.forEach((f) => f()); };
+/** `sure`: read from a list that counts (or the device's own); else hidden nothing for now, and changed nowhere. */
+const set = (home: string, refs: VaultRef[], sure = true) => { now = { home, refs: sortPick(refs), sure }; listeners.forEach((f) => f()); };
 
 /** Read the list: the one kept (signed, or on this device), else what an old pick of Vault's left out, else none. A list
  *  that can't be confirmed (an approval seen here, none counting now) hides nothing: hiding is only for looks. */
@@ -54,19 +55,21 @@ export async function readHidden(): Promise<Set<string>> {
   if (!home) return new Set();
   const s = hiddenSubject(home), d = dOf(s);
   const r = await readOf(s, true);
-  let refs: VaultRef[];
-  if ("unconfirmed" in r) refs = [];
+  let refs: VaultRef[], sure = true;
+  if ("unconfirmed" in r) { refs = []; sure = false; }
   else if (r.pick) refs = r.pick;
   else {
     let was = fromPick(d);
     if (!was) {
-      const old = await readOf(oldPickSubject(home));
-      was = hiddenFromPick("unconfirmed" in old ? null : old.pick, listVaults().map((v) => ({ hub: originOf(v.issuer), vault: v.vault })));
-      keepFromPick(d, was);
+      const old = await readOf(oldPickSubject(home), true);
+      // an old pick that can't be confirmed now (offline, one seen and none counting): hides nothing this time, and is
+      // read again next time rather than kept as "nothing hidden"
+      if ("unconfirmed" in old) { was = []; sure = false; }
+      else { was = hiddenFromPick(old.pick, listVaults().map((v) => ({ hub: originOf(v.issuer), vault: v.vault }))); keepFromPick(d, was); }
     }
     refs = was;
   }
-  set(home.key, refs);
+  set(home.key, refs, sure);
   return hiddenNow();
 }
 
@@ -75,7 +78,10 @@ export async function readHidden(): Promise<Set<string>> {
 export async function setHidden(ref: VaultRef, hidden: boolean): Promise<Set<string>> {
   const home = homeVault();
   if (!home) throw new Error("There's no main vault yet.");
-  const was = now?.home === home.key ? now.refs : [...(await readHidden())].map((k) => { const i = k.indexOf(" "); return { hub: k.slice(0, i), vault: k.slice(i + 1) }; });
+  if (now?.home !== home.key || !now.sure) await readHidden();
+  // a list that can't be confirmed now is never written over: what was hidden on the other devices would show again
+  if (!now?.sure) throw new Error("Parachute can't read which vaults you hid just now. Try again in a moment");
+  const was = now.refs;
   const next = sortPick([...was.filter((r) => refKey(r) !== refKey(ref)), ...(hidden ? [ref] : [])]);
   const s = hiddenSubject(home);
   // (an empty list is kept as one: it says the person chose, so an old pick is never read again)

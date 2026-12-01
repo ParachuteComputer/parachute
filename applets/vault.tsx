@@ -282,7 +282,8 @@ function Vaults({ list, others, onOpen, onRecord, write, again }: { list: Held[]
     return () => { on = false; };
   }, [term, shown.map((v) => v.key).join("|")]);
   const main = list.find((v) => v.home && v.mine) ?? null;
-  const canHide = typeof (vaults as { hide?: unknown }).hide === "function";
+  // Parachute's own Vault marks what the person hid on every row; a copy of it (Make it mine) keeps a pick instead
+  const canHide = list.some((v) => typeof v.hidden === "boolean");
   const hide = (ref: string, hidden: boolean) => { setBusy(ref); (vaults as any).hide(ref, hidden).then(again, (e: unknown) => quiet(e, hidden ? "Not hidden" : "Not shown")).finally(() => setBusy(null)); };
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
   type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null };
@@ -317,6 +318,8 @@ function Vaults({ list, others, onOpen, onRecord, write, again }: { list: Held[]
             <Button small kind="quiet" aria-pressed={hiding} onClick={() => setHiding((x) => !x)}>{hiding ? "Done" : "Hide a vault"}</Button>
             {hidden.length > 0 && <Button small kind="quiet" aria-expanded={showHidden} onClick={() => setShowHidden((x) => !x)}>{`Hidden · ${hidden.length}`}</Button>}
           </div>}
+          {/* a copy of Vault keeps a pick: the shell's own sheet changes it */}
+          {!canHide && typeof vaults.ask === "function" && <div className="acts"><Button small onClick={() => { vaults.ask().catch(() => {}); }}>Choose which vaults Vault reaches</Button></div>}
           {showHidden && hidden.length > 0 && <List label="Hidden" rows={hidden.map((l) => ({ key: l.ref, title: l.name, meta: l.meta,
             aside: <Button small kind="quiet" aria-label={`Show ${l.name}`} busy={busy === l.ref} disabled={busy !== null} onClick={() => hide(l.ref, false)}>Show</Button> }))} />}
         </>}

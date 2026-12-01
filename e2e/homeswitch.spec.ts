@@ -16,7 +16,7 @@ test("a home the app can't reach: Journal, Settings and the list offer the vault
   // the list: the home's line says so, and where to go
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByText(`Can't reach ${VAULT}, your main vault, just now.`)).toBeVisible({ timeout: 20_000 });
-  await expect(list.getByRole("link", { name: "Choose another home" })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Choose another main vault" })).toBeVisible();
 
   // Settings: said at the top, with the vaults it can reach
   await page.goto("/settings");
