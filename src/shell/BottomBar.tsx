@@ -21,7 +21,6 @@ import { useBadge } from "../services/signals";
 import { fromTab } from "./placeMotion";
 import { Glyph } from "../ui/Glyph";
 import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
-import { setHomeName } from "../ui/Bar";
 import { stepNow } from "../ui/history";
 
 /** A tap on the place you are in: its top, with no step added (docs/NAVIGATION.md, rule 1). An applet's own screens
@@ -79,10 +78,8 @@ export default function BottomBar() {
   }, [pathname, places, homeKey]);
   // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
   const listHome = bundle.look !== "notes";
-  // what "/" is called, for a ‹ that goes there (ui/Bar.tsx)
-  setHomeName(listHome ? "Applets" : notes.name);
   // an applet no place on the bar is for (opened from the list): its place is Applets, lit while it is in front
-  const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? officialPath(homeKey, "connect") : officialPath(homeKey, SIMPLE_HOME));
+  const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? officialPath(homeKey, "connect") : listHome ? null : officialPath(homeKey, SIMPLE_HOME));
   const onBar = bar.entries.some((e) => ("href" in e ? here(e.href) : own(e) === pathname)) || fresh.some((p) => here(p.href));
   const inApplet = /^\/v\/[^/]+\/a\/[^/]+$/.test(pathname) && !onBar;
   return (
@@ -92,7 +89,8 @@ export default function BottomBar() {
         if (!tab || e.detail <= 0) return;
         // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
         const m = e as React.MouseEvent;
-        if (tab.getAttribute("aria-current") === "page" && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
+        // (Applets lit for an applet opened from it: a tap there is the list, its top)
+        if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
         fromTab(tab);
       }}>
         {bar.entries.map((e) => ("href" in e
@@ -102,7 +100,7 @@ export default function BottomBar() {
         {/* Applets and Settings, the shell's own: last, on every screen, whatever the bundle's bar or a frame of the
             person's own says; held together at the edge, so a full bar scrolls under them */}
         <span className="home-bar-held">
-          <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined}>
+          <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") || inApplet ? "page" : undefined} data-for-applet={inApplet || undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
           <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>

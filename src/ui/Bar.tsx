@@ -1,11 +1,6 @@
 import { useEffect, type MouseEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { atFirstEntry, nameBehind, nameEntry, placeName } from "./history";
-
-/** The name of the app's first place ("/": Vault in the starting layout, else Applets), as the shell's bar says it.
- *  Unset in the frame, whose Back is the shell's: its ‹ names nothing it can't know. */
-let homeName: string | null = null;
-export const setHomeName = (n: string) => { homeName = n; };
+import { atFirstEntry, homeName as homeNow, nameBehind, nameEntry, placeName } from "./history";
 
 /** In the shell: one step back in this tab's history, or the launcher when this is its first entry (a start, a link
  *  from outside). In a frame, history is the shell's: the frame's navigator asks the shell, which does the same. */
@@ -33,7 +28,10 @@ export function Bar({ title, named, label, back, deadEnd, onBack, onMenu, childr
   const { key, pathname } = useLocation();
   useEffect(() => { nameEntry(key, named ?? title, pathname); }, [key, named, title, pathname]);
   // where Back goes: the screen under this one, by name; with nothing behind (or a dead end), the place it names
-  const where = label ?? (deadEnd || atFirstEntry() ? (typeof back === "string" ? placeName(back, homeName ?? "") : homeName) : nameBehind(homeName ?? "")) ?? null;
+  const homeName = homeNow();
+  const named_ = label ?? (deadEnd || atFirstEntry() ? (typeof back === "string" ? placeName(back, homeName ?? "") : homeName) : nameBehind(homeName ?? "")) ?? null;
+  // (never the screen it is on: the home at a start, whose Back goes nowhere else)
+  const where = named_ && named_ !== (named ?? title) ? named_ : null;
   const arrow = <><span className="bar-arrow" aria-hidden="true">‹</span>{where && <span className="bar-where">{where}</span>}</>;
   const aria = where ? `Back to ${where}` : "Back";
   return (

@@ -78,7 +78,8 @@ test.describe("Vault's own screens", () => {
     const tab = bar(page).getByRole("link", { name: "Vault", exact: true });
     await expect(tab).toHaveAttribute("aria-current", "page");
     await tab.click();
-    // Vault's top: its own screens closed (with several vaults, its list of them), no step of its own left
+    // Vault's top: its own screens closed, back at the vault's notes (the list of vaults is a door from there, not a
+    // step under it), no step of its own left
     await expect(v.getByRole("article", { name: title })).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => (history.state as { step?: number } | null)?.step ?? 0)).toBe(0);
     await expect(back(page)).not.toHaveAccessibleName(`Back to ${VAULT}`);
@@ -104,4 +105,7 @@ test("an applet sits under the one bar: ‹ Applets · its name · ⋯, the Appl
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Journal menu" })).toHaveCount(0);
   await expect(page).toHaveURL(/\/a\/parachute%3Ajournal$/);
+  // its tab, lit for it, is still the way to the list
+  await bar(page).getByRole("link", { name: "Applets", exact: true }).click();
+  await expect(page).toHaveURL(/\/applets$/);
 });

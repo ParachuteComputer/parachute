@@ -55,7 +55,7 @@ test.describe("several vaults", () => {
     await expect(vaultUi(page).getByRole("heading", { level: 1, name: "letters" })).toBeVisible();
     await expect(vaultUi(page).locator(".whosees")).toHaveText(/^Yours/);
     await expect(vaultUi(page).getByRole("button", { name: "New note" })).toBeVisible();
-    await vaultUi(page).getByRole("button", { name: /Vaults$/ }).first().click();
+    await vaultUi(page).getByRole("button", { name: "Your vaults" }).click();
 
     // hide letters: gone from the list and from the search across vaults; kept (this browser has no key: on this device)
     await vaultUi(page).getByRole("button", { name: "Hide a vault" }).click();

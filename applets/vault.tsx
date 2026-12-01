@@ -240,8 +240,11 @@ export default function Vault() {
     if (at.type || at.packs) steps.push({ label: "Types and tables", close: () => go({ type: null, record: null, tables: true }) });
     if (at.type && at.record) steps.push({ label: label(at.type), close: () => go({ record: null }) });
   } else if (v && (at.record || at.fresh)) steps.push({ label: notes, close: () => go({ record: null, fresh: null }) });
+  // (held once for each, by its name; each Back calls the close of the screen on top now)
+  const closes = useRef(steps);
+  closes.current = steps;
   const stepsKey = `${v?.key ?? ""}|${steps.map((x) => x.label).join("|")}`;
-  useEffect(() => { const offs = steps.map((x) => onBack(x.close, x.label)); return () => offs.forEach((off) => off()); }, [stepsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const offs = steps.map((x, i) => onBack(() => closes.current[i]?.close(), x.label)); return () => offs.forEach((off) => off()); }, [stepsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (failed) return <Page title="Vault"><Problem error={failed} onRetry={load}>Your vaults couldn't be read</Problem></Page>;
   if (!list) return <Page title="Vault"><Loading /></Page>;
   if (!v) return <Vaults list={list} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}

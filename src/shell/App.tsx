@@ -29,9 +29,9 @@ import { hostedNow, readHosted, type Hosted } from "../vault/hosted";
 import { inShell } from "../vault/oauth";
 import BottomBar from "./BottomBar";
 import { keptId, KeptApplets } from "./kept";
-import { atFirstEntry, noteEntry } from "../ui/history";
+import { atFirstEntry, noteEntry, setHomeNamer } from "../ui/history";
 import { startNow, startPlace } from "./start";
-import { offersOwn } from "./bundles";
+import { homeFace as homeFaceOf, offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { relistVaults } from "../vault/newVaults";
@@ -41,6 +41,9 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+
+// what "/" is called, for a ‹ that goes there (ui/Bar.tsx): the list, or the starting layout's home (Vault)
+setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "Applets" : homeFaceOf(b).name; });
 
 /** The one listener for real taps on the shell's own links, and the rule that a tap's mark is gone once the person moves on. */
 function Taps() {

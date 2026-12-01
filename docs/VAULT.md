@@ -30,7 +30,7 @@ type, Changes, Sharing, its applets) is a step of the app's history: the app's �
 browser's and the phone's Back close it, back to the screen under it, and the ‹ names that screen (*‹ Kitchen*,
 *‹ Types and tables*). Vault holds them with the kit's `onBack` and draws no "← Notes" of its own (until
 12-01 it did, beside a ‹ that did nothing there). A note a link from elsewhere in the app opened is not: Back goes back
-there; one a link from outside opened (nothing behind it) is, so Back from it is the vault's notes. A tap on **Vault** on the bar while in it closes them all: its list, at the top.
+there; one a link from outside opened (nothing behind it) is, so Back from it is the vault's notes. A tap on **Vault** on the bar while in it closes them all: the vault's notes, at the top.
 
 ## Who reaches a vault
 

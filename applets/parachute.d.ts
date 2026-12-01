@@ -25,8 +25,8 @@ declare module "parachute" {
   export function onShown(cb: (isShown: boolean) => void): () => void;
   export function onFresh(cb: () => void): () => void;
   /** While held, the app's Back (its bar's ‹, the browser's, the phone's) calls `cb` instead of leaving: close a screen
-   *  of your own. Each screen held is a step of the app's history. `label` names the screen Back goes to ("Kitchen"):
-   *  the app's bar says "‹ Kitchen", so draw no back button of your own. Hold it in the tap that opened that screen.
+   *  of your own. Each screen held is a step of the app's history, and the app's bar names where Back goes ("‹ Recipes", your
+   *  applet's name; `label`, the screen under it, is shown for Parachute's own), so draw no back button of your own. Hold it in the tap that opened that screen.
    *  Returns the function that lets go. Not on an app before 11-23 (`label`: 12-01). */
   export function onBack(cb: () => void, label?: string): () => void;
   export function onOpen(cb: (open: { note: { id: string; path: string }; screen: string }) => void): () => void;

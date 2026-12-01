@@ -13,6 +13,8 @@ export const atFirstEntry = () => (state()?.idx ?? 0) === 0;
 // ── steps ──
 /** Entries being taken off by the app itself (not a Back): their popstate is no one's. */
 let silent = 0;
+/** What waits for them to be gone (offSteps). */
+let afterSettle: (() => void)[] = [];
 /** Where the steps will be once those are gone. */
 let settling: number | null = null;
 /** The router's key for this entry ("default" for the page's first, which the router never wrote). */
@@ -25,16 +27,27 @@ export function stepsTo(n: number) {
   if (n > now) for (let i = now + 1; i <= n; i++) history.pushState({ ...state(), step: i }, "", location.href);
   else if (n < now) { silent += 1; settling = n; history.go(n - now); }
 }
+/** Take this entry's steps off (not a Back), then `then`: a replace made on a step would leave the steps under it. */
+export function offSteps(then: () => void) {
+  if (stepNow() === 0 && settling === null) { then(); return; }
+  afterSettle.push(then);
+  if (stepNow() > 0) stepsTo(0);
+}
 type StepListener = (to: number, key: string) => void;
 const stepListeners = new Set<StepListener>();
 /** Called when Back (or Forward) lands on an entry: its step and its router key. Not for the app's own taking off. */
 export function onSteps(f: StepListener) { stepListeners.add(f); return () => { stepListeners.delete(f); }; }
 if (typeof window !== "undefined") addEventListener("popstate", () => {
-  if (silent > 0) { silent -= 1; settling = null; return; }
+  if (silent > 0) { silent -= 1; settling = null; const then = afterSettle; afterSettle = []; then.forEach((f) => f()); return; }
   for (const f of stepListeners) f(state()?.step ?? 0, keyNow());
 });
 
 // ── names ──
+/** What "/" is called (Vault in the starting layout, else Applets): the shell says, at its start (shell/App.tsx). Unset
+ *  in the frame, whose Back is the shell's: its ‹ names nothing it can't know. */
+let homeNamer: () => string | null = () => null;
+export const setHomeNamer = (f: () => string | null) => { homeNamer = f; };
+export const homeName = () => homeNamer();
 const NAMES = "parachute-back-names";
 type Named = { t?: string; p: string };
 let names: Record<string, Named> = {};

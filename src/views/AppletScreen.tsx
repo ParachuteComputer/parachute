@@ -45,7 +45,7 @@ import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
 import { createEditingModule } from "../applet/modules/editing";
 import { useSheetBack } from "../shell/nativeBack";
-import { atFirstEntry, keyNow, onSteps, stepNow, stepsTo } from "../ui/history";
+import { atFirstEntry, keyNow, offSteps, onSteps, stepNow, stepsTo } from "../ui/history";
 import { TOP_EVENT } from "../shell/BottomBar";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
 import { isMine, useWhose, whoseOf } from "../vault/whose";
@@ -703,6 +703,8 @@ export default function AppletScreen() {
     // no step: Back goes where the person came from
     createBackModule((depth, label) => {
       const b = backHold.current;
+      // (a change during the person's tap in it is theirs: no Back waits any more)
+      if (tappingIn(() => frameEl.current)) b.closing = 0;
       // a screen closed while more Backs wait: the next goes
       // (a screen opened meanwhile, or one that didn't close: nothing more waits)
       if (depth < b.depth && b.closing > 0) { b.closing = Math.max(0, b.closing - (b.depth - depth)); if (b.closing > 0) sessionNow.current?.sendEvent("back", {}); }
@@ -713,7 +715,9 @@ export default function AppletScreen() {
       b.depth = depth;
       b.given = Math.min(b.given, depth, MAX_BACKS);
       setGiven(b.given);
-      setHeldLabel(label);
+      // the name of the screen under it, from Parachute's own; another applet's screens go back to it, by its name
+      // (it can't make the app's own bar say "‹ Settings")
+      setHeldLabel(officialRef.current ? label : null);
     }),
     // the vaults it was given (the Vault applet's words: modules/vaults.ts; its pick, docs/ACCESS.md proposal 5), and what reaches each
     ...(vaultsModule ? [vaultsModule] : []),
@@ -870,7 +874,7 @@ export default function AppletScreen() {
     // Journal or Capture: it opens where its notes are kept now (notes made before stay where they were)
     if (ownName && pickNow.one) {
       const to = ticked[0] ? listVaults().find((v) => refOf(v).hub === ticked[0].hub && v.vault === ticked[0].vault) : homeVault();
-      if (to && to.key !== rec?.key) { navigate(`/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(entry!.noteId)}`, { replace: true }); return; }
+      if (to && to.key !== rec?.key) { offSteps(() => navigate(`/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(entry!.noteId)}`, { replace: true })); return; }
     }
     const first = ticked.find((r) => !listVaults().some((v) => refOf(v).hub === r.hub && v.vault === r.vault));
     if (first) openPicked(first);
@@ -989,11 +993,11 @@ export default function AppletScreen() {
   const mineOf = officialOf(entry.noteId);
   const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
   const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
-  const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true }); } };
+  const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); offSteps(() => navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true })); } };
   const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={closeMine}
-      onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } }); }} />
+      onDone={(to) => { setMineAsk(null); if (to) offSteps(() => navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } })); }} />
     : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}
-      onDone={() => { setMineAsk(null); navigate(officialPath(rec.key, copyFrom.applet), { replace: true }); }} /> : null;
+      onDone={() => { setMineAsk(null); offSteps(() => navigate(officialPath(rec.key, copyFrom.applet), { replace: true })); }} /> : null;
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
     if (declined) return shell(<div className="card"><p>{name} isn't allowed to run.</p><button type="button" className="primary" onClick={tap(() => setDeclined(false))}>Ask again</button> {plainNote}</div>);
