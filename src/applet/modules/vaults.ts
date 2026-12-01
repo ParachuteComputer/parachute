@@ -13,6 +13,7 @@
 //                                              Parachute's own Vault only (T-476): the vaults the person reaches that this
 //                                              device doesn't hold; hide one from its list or show it again, and open one
 //                                              for reading (both during a tap); refused to any other applet
+//     newVault()                               Parachute's own Vault only: the shell's New vault screen, during a tap
 //     types({vault})                           its types and tags, with counts and declared fields
 //     query({vault, type?, tag?, search?, path?, where?, sort?, limit?, offset?})
 //                                              a page of records (no body): {records, more}
@@ -177,6 +178,8 @@ export type VaultsDeps = {
   /** Parachute's own Vault: open a vault this device doesn't hold, for reading (the hub's consent); during a tap. The
    *  page leaves for the hub. */
   openOther?(ref: string): Promise<void>;
+  /** Parachute's own Vault: the shell's New vault screen (T-476), during a tap. */
+  newVault?(): Promise<void>;
   /** Parachute's own Vault: what the person says of a vault for their AI (its line, whether it is their main vault),
    *  kept by the vault's door; null when the door keeps none. `say` sets the line, during a tap. */
   words?(key: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
@@ -563,6 +566,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         run: async (p) => { if (!deps.words) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.words(p.vault) }; } },
       say: { cap: null, validate: one((p) => (hasOnly(p, ["vault", "line"]) && str(p.vault, 500) && typeof p.line === "string" && p.line.length <= 640 ? p as { vault: string; line: string } : null)),
         run: async (p) => { if (!deps.say) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.say(p.vault, p.line) }; } },
+      newVault: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => { if (!deps.newVault) throw new ContractError(ERROR_CODES.notGranted); await deps.newVault(); return { ok: true }; } },
       openOther: { cap: null, validate: one((p) => (hasOnly(p, ["ref"]) && str(p.ref, 500) ? p as { ref: string } : null)),
         run: async (p) => { if (!deps.openOther) throw new ContractError(ERROR_CODES.notGranted); await deps.openOther(p.ref); return { ok: true }; } },
       types: {

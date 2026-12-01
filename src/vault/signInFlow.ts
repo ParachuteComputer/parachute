@@ -21,6 +21,8 @@ import { noteOwnWrite } from "./writeAsk";
 import { grantExpiry } from "../applet/grant";
 import { chooseStart } from "../shell/start";
 import type { TokenResponse } from "@openparachute/surface-client";
+import { nativeNow } from "../services/native";
+import { sayLine } from "./words";
 
 /** Before the hub's consent, what only the person can say: on a hub they run (it lists every vault on it), which vaults
  *  are theirs (`askMine`); and when more than one could be read first, which one (`first`: their home, on a Parachute
@@ -187,6 +189,48 @@ export async function askVault(rec: Pick<VaultRecord, "issuer" | "vault">, level
   return beginSignIn({ ...b, how: "page" });
 }
 
+/** Where Vault opens a vault this device holds, or is about to (its key as the store will name it). */
+const vaultAt = (issuer: string, vault: string) => `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), issuer, vault) })}`;
+
+/** Open a vault the person just made: for writing, as theirs, landing in Vault on it; its line is told to its door
+ *  once the hub gives the vault (finishStep). Through the key door when the shell has a key, else the hub's page
+ *  (Parachute Cloud's own web app shows no page here: its grant already reaches every vault of the person's). */
+async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch): Promise<string> {
+  const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back: vaultAt(parachute.issuer, vault), ...(line ? { say: line } : {}) };
+  if (keysHere()) {
+    try { return await keySignIn(parachute.hub, await beginSignIn({ ...b, how: "key" }, f)); } catch { dropPending(); }
+  }
+  return beginSignIn({ ...b, how: "page" }, f);
+}
+
+/** New vault (T-476, DESIGN §1): make a vault named `name` on `hub`, a Parachute this device is signed in to, and open
+ *  it. Resolves to the address to go to. On a Parachute whose account door is its own (a box), with the person's key:
+ *  the hub's `create-vault`, signed by the key, and no page. Anywhere else: one listing sign-in that carries the name,
+ *  whose token makes it (finishStep), and is ended at once; Parachute Cloud's own web app shows no page for it.
+ *  Throws HubRefused in the hub's words when it refuses the name. */
+export async function startNewVault(hub: string, name: string, line: string | null): Promise<string> {
+  const h = originOf(hub);
+  const f = fetchFor("mine");
+  await readHosted();
+  const parachute = await describe(h, f);
+  const native = parachute.accountMcp === `${h}/account/mcp` ? await nativeNow().catch(() => null) : null;
+  if (native?.sharingTool) {
+    let made: unknown;
+    try { made = await native.sharingTool(h, "create-vault", { name }); } catch (e) {
+      const r = e as { code?: string; message?: string } | null;
+      // the hub's own no (a name taken, a name it doesn't take): the person answers it here
+      if (r?.code === "invalid_name" || r?.code === "refused") throw new HubRefused(r.message || "Your Parachute didn't make the vault.");
+      // a key the hub doesn't take for this (not its admin, an older hub): its own page instead
+      made = null;
+    }
+    const n = (made as { name?: unknown } | null)?.name;
+    if (isVaultName(n)) return openMade(parachute, n, line, f);
+  }
+  // a box's sign-in can list vaults, never make one: its own page does (and the vault shows here when the person is back)
+  if (parachute.door !== "cloud") throw new HubRefused("Your Parachute makes a vault on your key's word, and this device doesn't hold your key. Make it on your Parachute's own page: it shows in Vault when you come back.");
+  return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: "/vaults/new", make: { name, ...(line ? { line } : {}) } }, f);
+}
+
 /** Ask a Parachute for one vault's admin, to manage who reaches it (vault/manage.ts): through the key door when this
  *  device has a key the hub takes, else the hub's own page. Resolves to the address to open. */
 export async function askManage(rec: Pick<VaultRecord, "issuer" | "vault">, back: string, applet: string): Promise<string> {
@@ -232,6 +276,17 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   const f = fetchFor(pending.whose ?? "theirs");
   const p = pending.parachute;
 
+  if (pending.step === "list" && pending.make) {
+    // New vault: this token's one job is to make it; ended whatever comes of that
+    const end = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
+    let made: string;
+    try { made = await createWithToken(p.accountMcp, token.access_token, pending.make.name, f); }
+    catch (e) {
+      if (e instanceof HubRefused) throw e;
+      throw new Error(`Parachute couldn't tell whether ${pending.make.name} was made. If it was, it shows in Vault in a moment.`);
+    } finally { await end(); }
+    return { go: await openMade(p, made, pending.make.line ?? null, f) };
+  }
   if (pending.step === "list") {
     let listed: Listed;
     let first: FirstVault | null = null;
@@ -295,6 +350,8 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   const rec = keep(pending, token, vault!);
   // the vault the person chose as home (or the one this device already called home there)
   if (pending.why === "signin" && pending.home && whoseOf(rec) === "mine") setHome(rec.key);
+  // a vault the person just made (New vault): their line for it, told to its door now that it is open; quiet either way
+  if (pending.say && level === "write") void sayLine(rec, pending.say).catch(() => undefined);
   // the person's own change needed write, and the hub gave it: kept as theirs (vault/reach.ts)
   if (pending.why === "write" && level === "write") noteOwnWrite(rec);
   // the hub gave read where the person asked to change notes: they hold read only there, and asking again won't help

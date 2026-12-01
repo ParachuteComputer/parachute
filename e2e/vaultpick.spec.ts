@@ -17,7 +17,7 @@ const { defaultBrowserType: _b, ...phone } = devices["Pixel 7"];
 const vaultApplet = `/v/${VAULT}/a/parachute%3Avault`;
 const frame = (page: Page) => page.frameLocator('iframe.applet-frame');
 const line = (page: Page) => page.locator("p.pick-line");
-const sheet = (page: Page) => page.getByRole("dialog", { name: /^Which vaults may .* reach\?$|^Where does .* keep its notes\?$/ });
+const sheet = (page: Page) => page.getByRole("dialog", { name: /^Which vaults may .* reach\?$|^Where does .* work\?$/ });
 
 /** A device with no picks kept on it (the shared start ticked every vault for Parachute's own): `key`, the person's. */
 async function device(browser: Browser, key?: string): Promise<Page> {
@@ -190,9 +190,9 @@ test("Journal keeps its notes in the vault you pick: the line names the home; pi
   const inLetters = async () => ((await api(letters, "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&limit=100`, undefined, "letters")) as { id: string; content?: string }[]).filter((n) => n.content?.includes(stamp));
   try {
     await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-    await expect(line(page)).toContainText(`Journal keeps its notes in ${VAULT}`);
+    await expect(line(page)).toContainText(`Journal works in ${VAULT}`);
     await line(page).getByRole("button", { name: "Change" }).click();
-    await expect(sheet(page)).toHaveAccessibleName("Where does Journal keep its notes?");
+    await expect(sheet(page)).toHaveAccessibleName("Where does Journal work?");
     await expect(sheet(page).getByRole("radio", { name: new RegExp(`^${VAULT}\\b`) })).toBeChecked();
     await pick(page, { letters: true });
     await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Ajournal/);
@@ -257,7 +257,7 @@ test("Capture picked into letters: Home's line into Inbox/ lands in letters too"
     // line adds nowhere, never in the home meanwhile
     await page.evaluate((hub) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); for (const k of Object.keys(all)) if (k.endsWith("|parachute:capture")) all[k] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, new URL(hubState().origin).origin);
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
-    await expect(page.getByText("Capture keeps its notes in attic, which isn't on this device yet.")).toBeVisible();
+    await expect(page.getByText("Capture works in attic, which isn't on this device yet.")).toBeVisible();
     await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
     await app.getByLabel("Write something down").fill(`Nowhere ${stamp}`);
     await app.getByRole("button", { name: "Save" }).click();

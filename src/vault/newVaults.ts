@@ -9,11 +9,12 @@
 // Kept on this device, never in a record: what the hub last listed, which hubs the person reaches every vault of, and the
 // vaults they waved away (Not now, or signed out of on purpose), so those don't come back.
 import { beginSignIn, dropPending } from "./oauth";
-import { describe, everyVault } from "./parachute";
+import { describe, everyVault, listedFrom } from "./parachute";
 import { readHosted } from "./hosted";
 import { isVaultName, MAX_VAULTS } from "./address";
 import type { ElsewhereRow, SharedRow } from "./parachute";
-import { listVaults, originOf } from "./store";
+import { findVault, listVaults, originOf } from "./store";
+import { withCurrentToken } from "./client";
 import { isMine, whoseSaid } from "./whose";
 import { keySignIn, keysHere, listWithKey, type Refusal } from "../key/key";
 
@@ -137,6 +138,10 @@ export const newVaultsRev = () => rev;
  *  whether they reach every vault there, and are its admin, is noted again (a device signed in before that was kept
  *  learns it here); a key that is gone or refused there takes the admin word back (only the key's listing gives it). */
 async function reachable(hub: string): Promise<string[] | null> {
+  // Parachute Cloud (T-476): the person's vaults there, asked with the sign-in this device holds for one of their own
+  // vaults (a vault made in the console, on another device or by an AI shows with no new sign-in)
+  const cloud = await listedOnCloud(hub).catch(() => null);
+  if (cloud) return cloud;
   if (keysHere()) {
     try {
       const listed = await listWithKey(await readHosted().then(() => describe(hub)));
@@ -153,11 +158,36 @@ async function reachable(hub: string): Promise<string[] | null> {
  *  that for a moment's limit or an answer it couldn't read, and a tap in that moment would keep "someone else's"). */
 const KEY_GONE: readonly Refusal["code"][] = ["no_key", "unknown_key"];
 
-/** Ask each hub this device is signed in to which vaults the person reaches there (at most once a minute per hub). */
-export async function relistVaults(now = Date.now()): Promise<void> {
+/** On Parachute Cloud: which vaults the person has there now, by its listing for Parachute's own sign-in (T-476,
+ *  `/account/vaults/<vault>/listing`), asked with the token this device holds for a vault of theirs there (a vault
+ *  shared with them, when they hold none of their own). Kept as a sign-in's listing is, shared rows too. Null when the
+ *  hub isn't Cloud, no vault there is held, or the door has no such listing (an older one: 404/405). */
+async function listedOnCloud(hub: string): Promise<string[] | null> {
+  const h = originOf(hub);
+  const here = listVaults().filter((v) => originOf(v.issuer) === h && v.door === "cloud");
+  const rec = here.find((v) => isMine(v)) ?? here[0];
+  if (!rec) return null;
+  const f = withCurrentToken(rec.key, fetch);
+  const res = await f(`${h}/account/vaults/${encodeURIComponent(rec.vault)}/listing`, { cache: "no-store", signal: AbortSignal.timeout(10_000),
+    headers: { Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}`, Accept: "application/json" } });
+  if (!res.ok) return null;
+  const listed = listedFrom(await res.json());
+  noteListed(h, listed.vaults, { shared: listed.shared ?? [], elsewhere: listed.elsewhere ?? [], front: read().front[h] });
+  return listed.vaults;
+}
+
+/** How soon a hub is asked again when the person comes back to the app, or opens Vault's list of vaults: a vault made
+ *  elsewhere a moment ago shows then, with no reload (T-476). Otherwise at most once a minute (RELIST_MS). */
+export const SOON_MS = 5_000;
+/** Back in the app: asked again unless it was asked this very moment (the focus and the visibility change both come). */
+export const BACK_MS = 1_000;
+
+/** Ask each hub this device is signed in to which vaults the person reaches there (at most once a minute per hub;
+ *  `gap`: SOON_MS when the person just came back to the app or to Vault's list). */
+export async function relistVaults(now = Date.now(), gap = RELIST_MS): Promise<void> {
   const hubs = [...new Set(listVaults().map((v) => originOf(v.issuer)))];
   await Promise.all(hubs.map(async (hub) => {
-    if (now - (askedAt.get(hub) ?? -Infinity) < RELIST_MS) return;
+    if (now - (askedAt.get(hub) ?? -Infinity) < gap) return;
     askedAt.set(hub, now);
     const names = await reachable(hub).catch(() => null);
     if (!names) return;
@@ -173,6 +203,9 @@ export function runsHub(hub: string): boolean {
   return read().admin.includes(h) && listVaults().some((v) => originOf(v.issuer) === h && isMine(v));
 }
 
+/** Is `hub` a Parachute Cloud door where this device holds a vault the person said is theirs? */
+const ownsOnCloud = (hub: string) => { const h = originOf(hub); return listVaults().some((v) => originOf(v.issuer) === h && v.door === "cloud" && isMine(v)); };
+
 export type OpenLine = "yours" | "someone else's" | "someone else's, trusted";
 
 /** Whose a vault on offer opens as, and what its Open line says of it (`said`: nothing, the person said so already):
@@ -186,6 +219,9 @@ export function opensAs(hub: string, vault: string): { whose: "mine" | "theirs";
   // trusted stays trusted (signInFlow keep() never changes what was said); its line says so
   if (said === "trusted") return { whose: "theirs", line: "someone else's, trusted" };
   if (said === null && runsHub(hub)) return { whose: "mine", line: "yours" };
+  // on Parachute Cloud, an account of the person's own (they hold a vault of theirs there): its listing names their own
+  // vaults apart from the ones shared with them, so a vault it names is theirs, as at their sign-in (T-476)
+  if (said === null && ownsOnCloud(hub)) return { whose: "mine", line: "yours" };
   return { whose: "theirs", line: "someone else's" };
 }
 
