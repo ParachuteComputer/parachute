@@ -123,7 +123,7 @@ export default function AcceptInvite() {
         {error && <p className="error" id="accept-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"}{invite.from_email && invite.from_email !== invite.from ? ` (${invite.from_email})` : ""} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
         <p>{can} Your changes show under the name {invite.name}, and {invite.from ?? "its owner"} can end your access any time.</p>
         {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a notebook shared with you opens there.</p>
           : !mailed ? <>
