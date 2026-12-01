@@ -12,7 +12,7 @@ const src = readFileSync(`${process.cwd()}/applets/library.tsx`, "utf8");
 const block = src.slice(src.indexOf("// ── pure helpers (tested in src/applet/libraryApplet.test.ts) ──"), src.indexOf("// ── end pure helpers ──"));
 const code = transform(block, { transforms: ["typescript"] }).code;
 const NAMES = ["readPracticeText", "isPracticeText", "occurrences", "alignTokens", "lineTokens", "fadeLine", "firstLetter", "lineSlice", "lineAt", "chantPlan",
-  "placeAt", "verseBlock", "textWordRecord", "wordKeyOfRecord", "textLemmaPlaces", "scriptNames", "sitDay", "reflectionPath"] as const;
+  "placeAt", "verseBlock", "devanagariToIast", "textWordRecord", "wordKeyOfRecord", "textLemmaPlaces", "scriptNames", "sitDay", "reflectionPath"] as const;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const T = new Function(`${code}; return { ${NAMES.join(", ")} };`)() as Record<(typeof NAMES)[number], (...a: any[]) => any>;
 
@@ -163,6 +163,13 @@ describe("a text word becomes a Languages word, and its cards show the line", ()
     // Library knows it again by the key Languages' record gives back
     expect(T.wordKeyOfRecord({ id: "w", path: rec.path, updatedAt: null, fields: rec.fields })).toBe(rec.key);
     expect(T.wordKeyOfRecord({ id: "w", path: "Words/Sanskrit/हविस्", updatedAt: null, fields: { translit: "havis" } })).toBe(rec.key);
+    // one Languages has under its Devanagari name alone (Uni may write one so): known too, not made twice
+    expect(T.wordKeyOfRecord({ id: "w", path: "Words/Sanskrit/हविस्", updatedAt: null, fields: {} })).toBe(rec.key);
+    expect(T.wordKeyOfRecord({ id: "w", path: "Words/Sanskrit/ब्रह्मन्", updatedAt: null, fields: {} })).toBe(T.textWordRecord(T.placeAt(food, "1.1.2")).key);
+  });
+
+  it("Library's copy of Devanagari to IAST gives Languages' answers", () => {
+    for (const w of ["हविस्", "ब्रह्मन्", "गुरुः", "प्राणापानसमायुक्तः", "अहं", "श्रीगुरवे", "चतुर्विधम्"]) expect(T.devanagariToIast(w)).toBe(L.devanagariToIast(w));
   });
 
   it("Languages reads it in Devanagari, makes its cards, and finds its line and its slice", () => {

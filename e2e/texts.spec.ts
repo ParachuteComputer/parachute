@@ -72,6 +72,8 @@ test("a prayer you practise: chant along, fade to memory, a word's gloss and roo
     expect(load("food-prayer.json", key, h).done).toBe("created");
     expect(load("food-prayer.json", key, h).done).toBe("unchanged");
     expect(load("shema.json", key, h).done).toBe("created");
+    // a line starting at 0 (a whole number, which the hub gives back as 0, not 0.0): still unchanged
+    expect(load("shema.json", key, h).done).toBe("unchanged");
     const [food] = (await api(h, "GET", `notes?path_prefix=${encodeURIComponent("Texts/Food prayer")}&include_metadata=true`) as Rec[]).filter((r) => r.path === "Texts/Food prayer");
     const verses = food.metadata!.verses as { recording: { path: string } }[];
     const paths = verses.map((v) => v.recording.path);

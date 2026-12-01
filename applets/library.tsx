@@ -1003,8 +1003,8 @@ function alignTokens(tokens: readonly string[], words: readonly string[]): (numb
   return out;
 }
 
-const DEVA_CONS = "[\\u0915-\\u0939\\u0958-\\u095F\\u0978-\\u097F]";
-const FIRST_LETTER = new RegExp(`^(?:${DEVA_CONS}\\u093C?\\u094D(?=${DEVA_CONS}))*\\P{M}\\p{M}*`, "u");
+const DEVA_CONS_RE = "[\\u0915-\\u0939\\u0958-\\u095F\\u0978-\\u097F]";
+const FIRST_LETTER = new RegExp(`^(?:${DEVA_CONS_RE}\\u093C?\\u094D(?=${DEVA_CONS_RE}))*\\P{M}\\p{M}*`, "u");
 /** A word's first letter as it is read: a whole Devanagari syllable's consonants (ब्र), a Hebrew letter with its points. */
 const firstLetter = (word: string) => FIRST_LETTER.exec(word.normalize("NFC"))?.[0] ?? word.slice(0, 1);
 /** A line faded for chanting from memory: 0 as written, 1 each word's first letter, 2 nothing. */
@@ -1064,9 +1064,60 @@ function textWordRecord(place: TextPlace): { path: string; fields: Record<string
   if (grammar) fields.grammar = grammar;
   return { path: `${WORDS_FOLDER}${lang}/${name}`, fields, body: "", key: knownWordKey(lang, name, translit) };
 }
+// Devanagari to IAST, as Languages writes it (applets/languages.tsx, the same tables; src/applet/sacredTexts.test.ts
+// holds the two copies to the same answers): to know a word Languages has under its Devanagari name.
+const VIRAMA = "्";
+const ANUSVARA = "ं";
+const VISARGA = "ः";
+const CANDRABINDU = "ँ";
+const AVAGRAHA = "ऽ";
+const VOWELS: readonly [string, string, string][] = [
+  ["ai", "ऐ", "ै"], ["au", "औ", "ौ"], ["ā", "आ", "ा"], ["ī", "ई", "ी"], ["ū", "ऊ", "ू"],
+  ["ṝ", "ॠ", "ॄ"], ["ḹ", "ॡ", "ॣ"], ["ṛ", "ऋ", "ृ"], ["ḷ", "ऌ", "ॢ"],
+  ["a", "अ", ""], ["i", "इ", "ि"], ["u", "उ", "ु"], ["e", "ए", "े"], ["o", "ओ", "ो"],
+];
+const CONSONANTS: readonly [string, string][] = [
+  ["kh", "ख"], ["gh", "घ"], ["ch", "छ"], ["jh", "झ"], ["ṭh", "ठ"], ["ḍh", "ढ"], ["th", "थ"], ["dh", "ध"], ["ph", "फ"], ["bh", "भ"],
+  ["k", "क"], ["g", "ग"], ["ṅ", "ङ"], ["c", "च"], ["j", "ज"], ["ñ", "ञ"], ["ṭ", "ट"], ["ḍ", "ड"], ["ṇ", "ण"],
+  ["t", "त"], ["d", "द"], ["n", "न"], ["p", "प"], ["b", "ब"], ["m", "म"],
+  ["y", "य"], ["r", "र"], ["l", "ल"], ["v", "व"], ["ś", "श"], ["ṣ", "ष"], ["s", "स"], ["h", "ह"],
+];
+const DEVA_INDEP = new Map<string, string>(VOWELS.map(([iast, indep]) => [indep, iast]));
+const DEVA_MATRA = new Map<string, string>(VOWELS.filter(([, , m]) => m !== "").map(([iast, , m]) => [m, iast]));
+const DEVA_CONS = new Map<string, string>(CONSONANTS.map(([iast, deva]) => [deva, iast]));
+
+function devanagariToIast(input: string): string {
+  const s = input.normalize("NFC");
+  let out = "", i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "॥") { out += "||"; i += 1; continue; }
+    if (ch === "।") { out += "|"; i += 1; continue; }
+    if (ch === ANUSVARA) { out += "ṃ"; i += 1; continue; }
+    if (ch === VISARGA) { out += "ḥ"; i += 1; continue; }
+    if (ch === CANDRABINDU) { out += "m̐"; i += 1; continue; }
+    if (ch === AVAGRAHA) { out += "'"; i += 1; continue; }
+    const cons = DEVA_CONS.get(ch);
+    if (cons !== undefined) {
+      out += cons;
+      const next = s[i + 1];
+      if (next === VIRAMA) i += 2;
+      else if (next !== undefined && DEVA_MATRA.has(next)) { out += DEVA_MATRA.get(next)!; i += 2; }
+      else { out += "a"; i += 1; }
+      continue;
+    }
+    const indep = DEVA_INDEP.get(ch);
+    if (indep !== undefined) { out += indep; i += 1; continue; }
+    out += ch; i += 1;
+  }
+  return out;
+}
+
 /** What makes a Languages word the same word for Library: its language, and its transliteration (else its name). */
-const knownWordKey = (language: string, name: string, translit: string | null | undefined) =>
-  `${language.toLowerCase()}\n${lemmaKey(translit || name)}`;
+const knownWordKey = (language: string, name: string, translit: string | null | undefined) => {
+  const lang = language.toLowerCase(), word = translit || (lang === "sanskrit" && /[ऀ-ॿ]/.test(name) ? devanagariToIast(name) : name);
+  return `${lang}\n${lemmaKey(word).replace(/[ṃṁ]/g, "m")}`;
+};
 function wordKeyOfRecord(r: LibraryRecord): string | null {
   const p = stripMd(r.path);
   if (!p.startsWith(WORDS_FOLDER)) return null;
@@ -1901,7 +1952,7 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
   const onTime = () => {
     const a = audio.current, p = plan[part.current];
     if (!a || !p) return;
-    if (stopAt.current !== null && a.currentTime >= stopAt.current) { a.pause(); stopAt.current = null; setPlaying(false); return; }
+    if (stopAt.current !== null && a.currentTime >= stopAt.current) { a.pause(); stopAt.current = null; setPlaying(false); setNow(null); return; }
     const i = lineAt(p.lines, a.currentTime);
     setNow(i === null ? null : p.lines[i].at);
   };
@@ -1910,7 +1961,10 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
     else { setPlaying(false); setNow(null); }
   };
   const playAll = () => {
-    if (playing) { audio.current?.pause(); setPlaying(false); return; }
+    const a = audio.current;
+    if (playing) { a?.pause(); setPlaying(false); return; }
+    // paused part way through the whole text: go on from there
+    if (a && a.src && a.paused && !a.ended && stopAt.current === null && a.currentTime > 0) { setPlaying(true); void a.play().catch(() => setPlaying(false)); return; }
     void startPart(0);
   };
   const playLine = (v: number, l: number) => {
@@ -1923,6 +1977,12 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
     if (now && way === "chant") lineEls.current.get(now)?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
   }, [now, way]);
   useEffect(() => () => audio.current?.pause(), []);
+  // a way in of its own: what was playing stops, and plays from the start next time
+  useEffect(() => {
+    const a = audio.current;
+    if (a) { a.pause(); a.removeAttribute("src"); }
+    stopAt.current = null; setPlaying(false); setNow(null);
+  }, [way]);
 
   // ── a word, tapped ──
   const [open, setOpen] = useState<TextPlace | null>(null);
@@ -1953,7 +2013,7 @@ function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSa
     void (vault.getRecord(reflectionPath(text, ref)) as Promise<LibraryRecord | null>).catch(() => null)
       .then((rec) => { if (on) setReflection({ ref, rec, body: rec?.body ?? "" }); });
     return () => { on = false; };
-  }, [way, sitV, text]);
+  }, [way, sitV, text.id, text.path]); // eslint-disable-line react-hooks/exhaustive-deps
   const sitWith = async (v: number, days: number) => {
     setSavingSit(true);
     try { await onSaved({ sit_verse: text.verses[v].ref, sit_since: today, sit_days: days }); }

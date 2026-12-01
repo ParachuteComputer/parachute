@@ -13,7 +13,7 @@
         {
           "text": "שְׁמַע יִשְׂרָאֵל יְהוָה אֱלֹהֵינוּ יְהוָה אֶחָד",
           "translit": "shema yisra'el adonai eloheinu adonai echad",
-          "start": 0.3, "end": 2.7,
+          "start": 0, "end": 2.7,
           "words": [
             { "form": "shema", "text": "שְׁמַע", "gloss": "hear", "lemma": "שָׁמַע", "lemma_translit": "shama", "lemma_gloss": "to hear, to listen, to heed", "root": "ש־מ־ע", "case": "imperative" },
             { "form": "yisra'el", "text": "יִשְׂרָאֵל", "gloss": "Israel", "lemma": "יִשְׂרָאֵל", "lemma_translit": "yisra'el", "lemma_gloss": "Israel" },

@@ -36,6 +36,21 @@ class Plan(unittest.TestCase):
         self.assertEqual(L.written(f, "x"), L.written({**f, "sit_verse": "1", "loaded": "old"}, "x"))
         self.assertNotEqual(L.written(f, "x"), L.written({**f, "tradition": "edited"}, "x"))
 
+    def test_whole_number_times_hash_as_the_hub_gives_them_back(self):
+        p = L.plan(L.read_input(os.path.join(FIX, "shema.json")), FIX)
+        f = p["fields"]
+        self.assertEqual(f["verses"][0]["lines"][0]["start"], 0)  # the fixture's first line starts at 0
+        back = json.loads(json.dumps(f).replace("0.3", "0.30"))  # what a JavaScript hub returns: 0, not 0.0
+        self.assertEqual(L.written(back, p["body"]), L.written(f, p["body"]))
+        self.assertEqual(L.written({**f, "verses": json.loads(json.dumps(f["verses"]).replace('"start": 0,', '"start": 0.0,'))}, p["body"]), L.written(f, p["body"]))
+
+    def test_a_field_the_json_dropped_is_cleared_not_kept(self):
+        f = {"language": "sa", "verses": [], "tradition": "old"}
+        self.assertEqual(L.written({**f, "tradition": None}, "x"), L.written({"language": "sa", "verses": []}, "x"))
+        self.assertIn("tradition", L.owned())
+        self.assertNotIn("sit_verse", L.owned())
+        self.assertEqual(L.storage_paths({"verses": [{"recording": {"path": "/api/storage/2026/a.mp3"}}], "recording": "/api/storage/b.mp3"}), ["2026/a.mp3", "b.mp3"])
+
     def test_a_broken_text_writes_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "t.json")

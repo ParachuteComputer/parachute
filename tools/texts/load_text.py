@@ -41,7 +41,13 @@ WORD_KEYS = ("form", "text", "gloss", "lemma", "lemma_translit", "lemma_gloss", 
 
 
 def sha(b): return hashlib.sha256(b).hexdigest()
-def canon(x): return json.dumps(x, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+def whole(x):
+    """Numbers as JSON gives them back: 4.0 is 4 (a hub written to in JavaScript returns no difference)."""
+    if isinstance(x, float) and x.is_integer(): return int(x)
+    if isinstance(x, dict): return {k: whole(v) for k, v in x.items()}
+    if isinstance(x, list): return [whole(v) for v in x]
+    return x
+def canon(x): return json.dumps(whole(x), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 def key(s): return (s or "").strip().lower()
 
 
@@ -104,7 +110,7 @@ def plan(d, base):
                 words.append(nw)
             nl = {"text": text, "translit": translit, "words": words}
             for k in ("start", "end"):
-                if isinstance(l.get(k), (int, float)): nl[k] = round(float(l[k]), 2)
+                if isinstance(l.get(k), (int, float)): nl[k] = whole(round(float(l[k]), 2))
             if "start" in nl and "end" in nl and nl["end"] <= nl["start"]: problems.append(f"verse {i + 1} line {j + 1}: ends before it starts")
             lines.append(nl)
         nv = {"ref": v.get("ref") or f"{i + 1}", "lines": lines}
@@ -142,9 +148,24 @@ def body_of(title, lang, verses):
     return "\n".join(out).rstrip() + "\n"
 
 
+def owned():
+    """The fields the loader writes: the type's, less Library's own."""
+    return [k for k in TYPES["practice-text"][1] if k not in APPLET_FIELDS]
+
+
 def written(fields, body):
-    """What the loader wrote, as a hash: the fields it owns and the body (Library's own fields left out)."""
-    return sha(canon([{k: v for k, v in fields.items() if k not in APPLET_FIELDS}, body]).encode())
+    """What the loader wrote, as a hash: the fields it owns (a cleared one, null, counts as absent) and the body."""
+    return sha(canon([{k: fields[k] for k in owned() if fields.get(k) is not None}, body]).encode())
+
+
+def storage_paths(fields):
+    """The recordings a text's fields name, as storage paths (without /api/storage/)."""
+    out = [v["recording"]["path"] for v in fields.get("verses") or [] if isinstance(v.get("recording"), dict) and v["recording"].get("path")]
+    if fields.get("recording"): out.append(fields["recording"])
+    return [stored_path(x) for x in out]
+
+
+def stored_path(x): return re.sub(r"^/api/storage/", "", str(x or "")).lstrip("/")
 
 
 class Hub:
@@ -216,9 +237,22 @@ def run(p, hub, dry=False, force=False):
         if not mine or written(cf, cur.get("body") or cur.get("content") or "") != mine:
             did["done"] = "left: changed since the loader wrote it (or not the loader's); --force writes over it"
             return did
-    fields, attach = with_recordings(p, cf if cur else None, hub, dry, did)
+    fields, uploaded = with_recordings(p, cf if cur else None, hub, dry, did)
+    mimes = {stored_path(k): v for k, v in uploaded}
+    # a field the JSON no longer has is cleared, so it doesn't stay behind on the record
+    for k in owned():
+        if k not in fields and cf.get(k) is not None: fields[k] = None
     fields["loaded"] = written(fields, p["body"])
+
+    def attach(rid, have):
+        """Each recording the fields name, attached to the record if it isn't (a run cut off before is finished)."""
+        for path in storage_paths(fields):
+            if path in have or dry: continue
+            hub.req("POST", f"/records/{rid}/attachments", {"path": path, "mimeType": mimes.get(path, "audio/mpeg")})
+            did.setdefault("attached", []).append(path)
+
     if cur and cf.get("loaded") == fields["loaded"]:
+        attach(cur["id"], {stored_path(a.get("path")) for a in cur.get("attachments") or []})
         did["done"] = "unchanged"; return did
     if dry:
         did["done"] = ("would update" if cur else "would create") + f": {len(fields['verses'])} verses, " \
@@ -231,7 +265,7 @@ def run(p, hub, dry=False, force=False):
         new = hub.req("POST", "/records", {"path": p["path"], "body": p["body"], "types": ["practice-text"], "fields": fields, "if_exists": "ignore"})
         if new.get("existed"): raise SystemExit(f"{p['path']} appeared while this ran; run again")
         rid = new["id"]; did["done"] = "created"
-    for path, mime in attach: hub.req("POST", f"/records/{rid}/attachments", {"path": path, "mimeType": mime})
+    attach(rid, {stored_path(a.get("path")) for a in (cur or {}).get("attachments") or []})
     return did
 
 
