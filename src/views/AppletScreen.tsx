@@ -36,7 +36,7 @@ import { readRoleTags } from "../open/roles";
 import { fingerprint, grantExpiry, grantKey, grantOf } from "../applet/grant";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { codeHash, codeKindOf, extensionOf, modulePage, prepare, usesNote, type CodeKind } from "../applet/code";
-import { readImports, type Imported } from "../applet/resolveImports";
+import { newestFile, readImports, type Imported } from "../applet/resolveImports";
 import { compositeHash, filesFolder, filesOf, importsOf } from "../applet/imports";
 import reactKitSource from "virtual:react-kit";
 import reactNoteKitSource from "virtual:react-note-kit";
@@ -437,6 +437,19 @@ export default function AppletScreen() {
     return () => off();
   }, [rec?.key, appletId, watchPath]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // its own files, while it runs (an applet of several files): a file written now is changed code, as a change to its
+  // record is: its folder is read again from the hub and the screen rechecks (the card asks before the new version runs)
+  const filesWatch = loaded.state === "ok" && loaded.imports.some((i) => i.id.startsWith("./")) ? filesFolder(loaded.entry.path) : null;
+  useEffect(() => {
+    if (!rec || !filesWatch) return;
+    let first = true, off = () => {};
+    const again = () => { askAgain(rec.key, (read) => read.includes(`path_prefix=${new URLSearchParams({ p: filesWatch }).toString().slice(2)}`)); setRecheck((n) => n + 1); };
+    try {
+      off = clientFor(rec).subscribe({ pathPrefix: filesWatch, includeContent: false }, { onSnapshot: () => { if (!first) again(); first = false; }, onUpsert: again, onRemove: again });
+    } catch { /* no live query on this vault: opening it again reads the folder */ }
+    return () => off();
+  }, [rec?.key, filesWatch]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const entry = loaded.state === "ok" ? loaded.entry : null;
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
   const official = loaded.state === "ok" && loaded.official;
@@ -554,7 +567,10 @@ export default function AppletScreen() {
     return () => { on = false; };
   }, [saysChange, keys?.html, loaded.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const keptNow = kept_ && keys && kept_.for === keys.html && loaded.state === "ok" ? kept_ : null;
-  const changeNow = keptNow && loaded.state === "ok" ? (() => {
+  // a file of its own written after its main record (an applet of several files): the main record's writer isn't who
+  // changed it, so the card names the file, not a writer
+  const fileChanged = loaded.state === "ok" ? newestFile(loaded.imports, loaded.now.updatedAt) : null;
+  const changeNow = fileChanged ? `Its file ${fileChanged.names.join(", ")} changed ${ago(fileChanged.at, Date.now()) ?? "just now"}.` : keptNow && loaded.state === "ok" ? (() => {
     const t = Date.now(), c = lastCodeChange(loaded.now, keptNow.versions, t);
     return changedLine(c.changed, { now: t, version: c.version, own: { key: keptNow.key, account: rec ? userOf(rec.accessToken) : null }, named: lineOptions(keyring).approverName });
   })() : null;

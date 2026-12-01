@@ -13,7 +13,9 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { originOf, listVaults, type VaultRecord } from "../vault/store";
 import { whoseOf } from "../vault/whose";
 
-export type Imported = { id: string; name: string; vault: string; host: string; own: boolean; whose: "mine" | "theirs" | "trusted"; kind: "tsx" | "jsx"; source: string; hash: string };
+export type Imported = { id: string; name: string; vault: string; host: string; own: boolean; whose: "mine" | "theirs" | "trusted"; kind: "tsx" | "jsx"; source: string; hash: string;
+  /** a file of its own (`./shelf`): when it was last written, to say which changed on the card */
+  changedAt?: string | null };
 /** `newer`: what it imports was made for a newer app (level.ts): the applet says "Update Parachute to open …". */
 export type ImportsRead = { ok: true; imports: Imported[] } | { ok: false; error: string; newer?: true };
 const hostOf = (issuer: string) => { try { return new URL(issuer).host; } catch { return issuer; } };
@@ -22,13 +24,19 @@ const hostOf = (issuer: string) => { try { return new URL(issuer).host; } catch 
  *  imports. A TSX or JSX file runs as written; a CSS file runs as a module that adds its sheet. Each goes in the import
  *  table under the name it is imported by, so the loader, the applet's hash and its card take them as they take a
  *  component: a change to any file is a change to the applet, and asks again. */
-export async function readFiles(rec: VaultRecord, source: string, path: string, list: (folder: string) => Promise<{ path?: string | null; extension?: string | null; content?: string | null }[]> = (folder) => keptClientFor(rec).queryNotes({ pathPrefix: folder, limit: 200, includeContent: true })): Promise<ImportsRead> {
+/** How many records a folder is read for: its files are 24 at most, and a page this full means more is in there. */
+export const FOLDER_READ = 200;
+export async function readFiles(rec: VaultRecord, source: string, path: string, list: (folder: string) => Promise<{ path?: string | null; extension?: string | null; content?: string | null; tags?: readonly string[] | null; updatedAt?: string | null }[]> = (folder) => keptClientFor(rec).queryNotes({ pathPrefix: folder, limit: FOLDER_READ, includeContent: true })): Promise<ImportsRead> {
   const first = filesOf(source);
   if (!first.length) return { ok: true, imports: [] };
   const folder = filesFolder(path);
   const rows = await list(folder);
-  // a file by its name: the record directly in the folder (not deeper), its extension written either way
-  const byName = new Map(rows.filter((r) => !String(r.path ?? "").slice(folder.length).includes("/")).map((r) => [String(r.path ?? "").slice(folder.length).replace(/\.(tsx|jsx|css)$/i, ""), r]));
+  if (rows.length >= FOLDER_READ) return { ok: false, error: `its folder ${folder} holds too many records to read its files from (keep only its files there)` };
+  // a file by its name: a record directly in the folder, as written (the hub matches a folder whatever its case), not
+  // deeper, and no applet or component of its own (a record tagged so is that, not a file)
+  const byName = new Map(rows.filter((r) => { const p = String(r.path ?? ""); return p.startsWith(folder) && !p.slice(folder.length).includes("/")
+    && !(r.tags ?? []).some((t) => t === "applet" || t === "component" || t.startsWith("applet/") || t.startsWith("component/")); })
+    .map((r) => [String(r.path ?? "").slice(folder.length).replace(/\.(tsx|jsx|css)$/i, ""), r]));
   const out: Imported[] = [], seen = new Set<string>(), queue = [...first];
   while (queue.length) {
     const spec = queue.shift()!;
@@ -48,7 +56,7 @@ export async function readFiles(rec: VaultRecord, source: string, path: string, 
       queue.push(...filesOf(body));
     }
     const code = fileModule(css, body);
-    out.push({ id: spec, name, vault: rec.vault, host: hostOf(rec.issuer), own: true, whose: whoseOf(rec), kind: css ? "tsx" : (ext as "tsx" | "jsx"), source: code, hash: await codeHash(css ? "tsx" : (ext as "tsx" | "jsx"), code) });
+    out.push({ id: spec, name, vault: rec.vault, host: hostOf(rec.issuer), own: true, whose: whoseOf(rec), kind: css ? "tsx" : (ext as "tsx" | "jsx"), source: code, hash: await codeHash(css ? "tsx" : (ext as "tsx" | "jsx"), code), changedAt: n.updatedAt ?? null });
   }
   return { ok: true, imports: out };
 }
@@ -116,3 +124,10 @@ export const importLines = (imports: readonly Imported[]) => [
 const componentLines = (imports: readonly Imported[]) => imports.map((i) => i.own
   ? { text: `Includes «${i.name}», a component from this vault: its code runs inside this applet`, stress: false }
   : { text: `Includes «${i.name}» from ${i.vault}${i.whose === "trusted" ? " (trusted)" : ""}: its code runs inside this applet and sees what it sees`, stress: true });
+
+/** Its own files written after its main record was: their names and the newest time; null when none was. */
+export function newestFile(imports: readonly Imported[], mainAt: string | null): { names: string[]; at: string } | null {
+  const after = imports.filter((i) => i.id.startsWith("./") && i.changedAt && (!mainAt || i.changedAt > mainAt));
+  if (!after.length) return null;
+  return { names: after.map((i) => i.id.slice(2)), at: after.map((i) => i.changedAt!).sort().at(-1)! };
+}

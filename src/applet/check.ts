@@ -143,7 +143,8 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       const frameIds = importsOf(record.body);
       for (const spec of imports) {
         if ((PROVIDED_IMPORTS as readonly string[]).includes(spec)) continue;
-        if (spec.startsWith(".")) continue; // its own files: checked below, each as the frame reads it
+        // its own files: checked below, each as the frame reads it; one required but not imported never loads
+        if (spec.startsWith(".")) { if (!filesOf(record.body).includes(spec)) errors.push(`"${spec}" is required but not imported: the frame loads a file of its own only for \`import … from "${spec}"\``); continue; }
         if (spec.startsWith(IMPORT_PREFIX)) {
           if (!frameIds.includes(spec.slice(IMPORT_PREFIX.length))) errors.push(`"${spec}" is required but not imported: the frame loads a component only for \`import … from "${spec}"\``);
           continue;
@@ -199,13 +200,14 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         if (!out.ok) { errors.push(`file "${name}" does not compile: ${out.error}`); continue; }
         if (importsOf(f.body).length) errors.push(`file "${name}" imports a component: only the applet's main record may`);
         for (const r of requiresOf(out.js)) {
-          if ((PROVIDED_IMPORTS as readonly string[]).includes(r) || r.startsWith(".")) continue;
+          if ((PROVIDED_IMPORTS as readonly string[]).includes(r)) continue;
+          if (r.startsWith(".")) { if (!filesOf(f.body).includes(r)) errors.push(`file "${name}" requires "${r}" without importing it: the frame loads a file only for \`import … from "${r}"\``); continue; }
           errors.push(`file "${name}" imports "${r}": a file may import only ${PROVIDED_IMPORTS.join(", ")} and the applet's other files`);
         }
         queue.push(...filesOf(f.body));
       }
       for (const f of record.files ?? []) if (![...used].some((s) => fileName(s) === f.name)) warnings.push(`file "${f.name}" is in its folder, and nothing imports it`);
-      if (levelNeeded(meta.needs) < FILES_LEVEL) warnings.push(`an applet of several files needs app level ${FILES_LEVEL}: add "needs": ${FILES_LEVEL} in fields, so an older app says to update rather than failing`);
+      if (levelNeeded(meta.needs) < FILES_LEVEL) errors.push(`an applet of several files needs app level ${FILES_LEVEL}: add "needs": ${FILES_LEVEL} in fields, so an older app says to update rather than failing`);
     }
   }
 

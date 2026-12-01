@@ -34,19 +34,17 @@ test("an applet of several files: the card lists them, it runs with its own part
     await expect(byline).toHaveText("Frank Herbert");
     expect(await byline.evaluate((el) => getComputedStyle(el).fontStyle)).toBe("italic");
 
-    // a change to one file (as an AI makes it) is a change to the applet: the card asks again
+    // a change to one file (as an AI makes it), while the applet is open, is a change to the applet: the card asks
+    // again at once, and names the file that changed (not the main record's last writer)
     const shelf = await api(hub, "GET", `notes/${files.shelf}`) as { updatedAt: string };
     await record(hub, "update", { id: files.shelf, if_updated_at: shelf.updatedAt, body: src("shelf.tsx").replace("Nothing on this shelf.", "This shelf is empty.") });
-    await page.goto(`/v/kitchen/a/${main.id}`);
-    // a fresh start asks for a tap before it opens anything
-    const open = page.getByRole("button", { name: new RegExp(`^Open Reading ${stamp}`) });
-    await open.waitFor({ timeout: 8000 }).then(() => open.click(), () => {});
     await expect(page.getByText(/changed since you allowed it/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Its file shelf changed/)).toBeVisible();
 
     // Vault's list of applets says it is a folder
     await page.goto("/vault?vault=kitchen");
     await page.frameLocator("iframe.applet-frame:visible").getByRole("button", { name: /Applets/ }).first().click();
-    await expect(frame(page).getByText(/5 files: its own and books, shelf, book-drawer, styles\.css/)).toBeVisible();
+    await expect(frame(page).getByText(/4 files of its own: books, shelf, book-drawer, styles\.css/)).toBeVisible();
   } finally {
     for (const id of made.reverse()) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }

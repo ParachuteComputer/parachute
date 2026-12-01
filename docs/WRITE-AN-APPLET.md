@@ -538,14 +538,17 @@ import { useBooks } from "./books";
 import "./styles.css";
 ```
 
-- A file is `./name` (a TSX or JSX module) or `./name.css` (CSS); `name` is lower-case letters, digits and dashes. Only
-  its own folder, one level: no `../`, no `./a/b`. 24 files at most.
+- A file is `./name` (a TSX or JSX module) or `./name.css` (CSS); `name` is lower-case letters, digits and dashes, 40
+  at most. Only its own folder, one level: no `../`, no `./a/b`. 24 files at most, and keep nothing else in the folder.
+  A file carries no tags (a record there tagged `applet` or `component` is that, not a file).
 - A file may import what the main record may (`react`, `parachute`) and the applet's other files; only the main record
   imports a component (`component:<id>`).
 - The files are the applet's code. Its hash covers every file, so a change to any one is a change to the applet: the
-  card asks again before the new version runs, and lists the files ("Has 4 files of its own in its folder"). Vault's
-  list of applets says the same. They are the app's own records, as the applet's is: no applet writes one, and they
-  don't show among a vault's notes.
+  card asks again before the new version runs (always: the quiet line for a change your AI made is for applets of one
+  record), lists the files ("Has 4 files of its own in its folder") and names the file that changed. A file written
+  while the applet is open is seen at once, as a change to its record is. Vault's list of applets says the same.
+- They are the app's own records, as the applet's is: no applet writes one, and they don't show among a vault's notes.
+  That holds for every record with the extension `css`: a vault keeps CSS only as an applet's.
 - Give the record `"needs": 10`: an older app can't load the files, and says "Update Parachute" instead.
 - Write each file with `create-record` (`path: "Applets/Reading/shelf"`, `extension: "tsx"`, no tags), and change one
   with `update-record`, as for the main record. Check the whole folder first: `npx vite-node scripts/check-applet.ts

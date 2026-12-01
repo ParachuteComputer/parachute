@@ -49,7 +49,11 @@ function readLocal(jsonPath: string): AppletRecordInput {
   }
   // its own files: <stem>/<name>.tsx|jsx|css beside it, as the records in its folder hold them
   const dir = jsonPath.replace(/\.json$/, "");
-  const files = existsSync(dir) ? readdirSync(dir).flatMap((f) => { const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f); return m ? [{ name: m[1], extension: m[2], body: readFileSync(join(dir, f), "utf8") }] : []; }) : [];
+  const files = existsSync(dir) ? readdirSync(dir).flatMap((f) => {
+    const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f);
+    if (!m) { console.warn(`  WARN:  ${f} in ${dir} isn't a file an applet can have (lower-case name, .tsx, .jsx or .css): left out`); return []; }
+    return [{ name: m[1], extension: m[2], body: readFileSync(join(dir, f), "utf8") }];
+  }) : [];
   return { path: meta.path, extension: meta.extension, tags: meta.tags, fields: meta.fields, body: readFileSync(codePath, "utf8"), ...(files.length ? { files } : {}) };
 }
 
