@@ -78,7 +78,7 @@ export default function BottomBar() {
           <Link className="home-bar-place home-bar-applets" to="/applets" aria-current={pathname === APPLETS || (listHome && pathname === "/") ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⁂" /></span><span className="home-bar-name">Applets</span>
           </Link>
-          <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
+          <Link className="home-bar-place home-bar-settings" to="/settings" aria-current={pathname === "/settings" || pathname.startsWith("/settings/") ? "page" : undefined}>
             <span className="home-bar-glyph" aria-hidden="true"><Glyph g="⛭" /></span><span className="home-bar-name">Settings</span>
           </Link>
         </span>

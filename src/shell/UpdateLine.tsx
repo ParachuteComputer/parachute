@@ -24,7 +24,7 @@ export default function UpdateLine() {
         : missed ? <span role="status">The update didn't install</span>
         : <span>A newer Parachute is ready <span className="quiet">(built {builtOn(s.offer.at)})</span></span>}
       {(install.kind === "idle" || install.kind === "failed") && (missed
-        ? <button type="button" className="quiet-button" onClick={() => void navigate("/settings#s-updates")}>Why</button>
+        ? <button type="button" className="quiet-button" onClick={() => void navigate("/settings/about")}>Why</button>
         : <button type="button" className="quiet-button" onClick={go}>Download</button>)}
       {/* Later even while Android asks: its question can go away without an answer (Settings has Download again) */}
       {install.kind !== "downloading" && install.kind !== "installed" && <button type="button" className="quiet-button" onClick={() => putOff(s.offer.at)}>Later</button>}
