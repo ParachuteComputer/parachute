@@ -771,10 +771,12 @@ fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// What the media server's refusal means, in words (buzz-media `error.rs` maps its refusals to these statuses).
-fn upload_refused(status: u16, bytes: &[u8]) -> String {
+/// What the media server's refusal means, in words (buzz-media `error.rs` maps its refusals to these statuses; `said`
+/// is its answer, which for a 422 names metadata when that was the reason, else an image it couldn't read).
+fn upload_refused(status: u16, bytes: &[u8], said: &str) -> String {
     let image = bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"GIF8") || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
     match status {
+        422 if image && !said.contains("metadata") && !said.trim().is_empty() => "The chat server can't read this image.".into(),
         422 if image => "This image carries hidden details the chat server won't accept.".into(),
         422 => "The chat server won't accept this file as it is.".into(),
         413 => "This file is larger than the chat server takes.".into(),
@@ -1268,8 +1270,13 @@ impl Broker {
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        // cleaned first, so the hash signed and sent is of the bytes that go
-        let bytes = bytes::Bytes::from(crate::media::sanitize_image_for_upload(decode_body(body_b64)?).map_err(|line| no("unsendable", line))?);
+        // cleaned first, so the hash signed and sent is of the bytes that go; off the async workers, as a large picture's
+        // decode and encode can take seconds
+        let body = decode_body(body_b64)?;
+        let clean = tauri::async_runtime::spawn_blocking(move || crate::media::sanitize_image_for_upload(body))
+            .await
+            .map_err(|_| no("unsendable", "Couldn't prepare this image on this device. Attach it again."))?;
+        let bytes = bytes::Bytes::from(clean.map_err(|line| no("unsendable", line))?);
         let hash = sha256_hex(&bytes);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
@@ -1299,7 +1306,8 @@ impl Broker {
         let res = res.ok_or_else(|| no("unreachable", "The media server didn't answer."))?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(no("failed", upload_refused(status, &bytes)));
+            let said = read_capped(res, 4096).await.unwrap_or_default();
+            return Err(no("failed", upload_refused(status, &bytes, &String::from_utf8_lossy(&said))));
         }
         let body = read_capped(res, 1024 * 1024).await?;
         serde_json::from_slice(&body).map_err(|_| no("failed", "The media server's answer wasn't a descriptor."))

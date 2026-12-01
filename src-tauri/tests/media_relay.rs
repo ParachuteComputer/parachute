@@ -185,11 +185,25 @@ async fn the_upload_sends_the_cleaned_bytes_under_their_own_hash() {
 /// A refusal the cleaner couldn't prevent reads as words, not a bare code.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_image_says_why_in_words() {
-    let (origin, _) = serve(|s: &http_server::Seen| if s.path.starts_with("/.well-known/") { reply(404, &[], b"") } else { reply(422, &[], b"metadata") }).await;
+    // as buzz-media answers: its error's words in JSON
+    let (origin, _) = serve(|s: &http_server::Seen| match s.path.as_str() {
+        p if p.starts_with("/.well-known/") => reply(404, &[], b""),
+        "/upload" if s.body.len() < 150 => reply(422, &[], br#"{"error":"invalid image data"}"#),
+        _ => reply(422, &[], br#"{"error":"media contains metadata or a non-canonical metadata channel"}"#),
+    })
+    .await;
     let k = Keys::generate();
     let b = broker("refused", &k, &origin.replace("http://", "ws://"));
     let e = b.upload(&k, "s", "r", &B64.encode(macos_png()), "image/png").await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), ("failed", "This image carries hidden details the chat server won't accept."));
+    // refused as unreadable, it isn't blamed on metadata
+    let e = b.upload(&k, "s", "r", &B64.encode(plain_png(&gradient(2, 2, 0))), "image/png").await.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("failed", "The chat server can't read this image."));
+    // a PNG whose first chunk isn't its IHDR is refused here
+    let mut no_ihdr = b"\x89PNG\r\n\x1a\n".to_vec();
+    no_ihdr.extend(png_chunk(b"IDAT", &[0; 13]));
+    no_ihdr.extend(png_chunk(b"IEND", &[]));
+    assert_eq!(b.upload(&k, "s", "r", &B64.encode(&no_ihdr), "image/png").await.unwrap_err().message, "This file is damaged or incomplete, so it can't be sent.");
     // and what can't be cleaned is refused here, in words, before anything is sent
     let e = b.upload(&k, "s", "r", &B64.encode(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"), "image/png").await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), ("unsendable", "This file is damaged or incomplete, so it can't be sent."));

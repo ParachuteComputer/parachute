@@ -7,7 +7,8 @@
 //! since EXIF orientation has to be baked in before EXIF can go. Anything over the pixel limit is scaled to fit.
 //!
 //! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0),
-//! where it has run since 9-30; the logic is unchanged but for one check (an animated WebP must name its canvas).
+//! where it has run since 9-30; the logic is unchanged but for two checks (an animated WebP must name its canvas, a
+//! PNG must start with its IHDR).
 //! Dropping an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter;
 //! the relay allows no profile, so that is the price of sending it. A Buzz agent or team snapshot's tEXt manifest,
 //! which the relay alone allows, goes too: nothing in this app sends those. A refusal is one plain line, ready to show as it is.
@@ -315,6 +316,9 @@ pub fn sanitize_image_for_upload(bytes: Vec<u8>) -> Result<Vec<u8>> {
                 .map(u32::from_be_bytes)
                 .ok_or_else(damaged)
         };
+        if clean.get(8..16) != Some(b"\0\0\0\x0dIHDR".as_slice()) {
+            return Err(damaged());
+        }
         let (w, h) = (dimension(16)?, dimension(20)?);
         // EXIF is rare in a PNG, but where it turns the image that has to be baked in before it goes.
         use image::ImageDecoder as _;
