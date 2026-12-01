@@ -159,7 +159,10 @@ test("a long recording in the browser: a new part every ten minutes, and all of 
   await page.screenshot({ path: join(out, "sent.png") });
   const [note] = await kept();
   const atts = (await api(hubState(), "GET", `notes/${note.id}/attachments`)) as { id: string; path: string; mimeType: string; metadata?: Record<string, unknown> }[];
-  expect(atts).toHaveLength(Math.ceil(said / 600));
+  // a part every ten minutes (a recorder's seconds run a hair long, so the last edge may fall just past Stop)
+  expect(atts.length).toBeGreaterThanOrEqual(Math.max(1, Math.floor(said / 600)));
+  expect(atts.length).toBeLessThanOrEqual(Math.ceil(said / 600));
+  expect(atts.map((a) => a.metadata?.segment_index).sort()).toEqual(atts.map((_a, i) => i));
   for (const a of [...atts].sort((x, y) => Number(x.metadata?.segment_index) - Number(y.metadata?.segment_index))) {
     const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${a.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
     const file = `part-${String(a.metadata?.segment_index).padStart(2, "0")}.${a.mimeType.split("/")[1]}`;

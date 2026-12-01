@@ -18,9 +18,9 @@ export const nativeRecorder = (invoke: Invoke = tauri): RecorderBackend => ({
     if (!l) throw new Error("The recording couldn't start.");
     return { ...l, subject };
   },
-  pause: async () => { await invoke("rec_pause"); },
-  resume: async () => { await invoke("rec_resume"); },
-  stop: async () => asRec((await invoke<{ recording?: unknown }>("rec_stop"))?.recording),
+  pause: async (subject) => { await invoke("rec_pause", { subject: subject === null ? null : plainSubject(subject) }); },
+  resume: async (subject) => { await invoke("rec_resume", { subject: subject === null ? null : plainSubject(subject) }); },
+  stop: async (subject) => asRec((await invoke<{ recording?: unknown }>("rec_stop", { subject: subject === null ? null : plainSubject(subject) }))?.recording),
   status: async (since) => asLive(await invoke("rec_status", { since })),
   async list(subject) {
     const said = await invoke<{ recordings?: unknown }>("rec_list", { subject: plainSubject(subject) });

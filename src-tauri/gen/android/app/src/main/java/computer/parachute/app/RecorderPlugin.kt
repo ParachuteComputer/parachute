@@ -31,6 +31,11 @@ class RecStartArgs {
 }
 
 @InvokeArg
+class RecWhoseArgs {
+  var subject: String? = null
+}
+
+@InvokeArg
 class RecStatusArgs {
   var since: Long = 0
 }
@@ -90,24 +95,31 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     val dir = Recordings.dir(activity, id)
     val name = args.name.trim().take(100)
     if (dir == null) { invoke.reject("The recording couldn't be started."); return }
-    // the place is taken before its folder is made: a list read meanwhile leaves the new folder alone
     val live = RecorderService.Live(id, args.subject, name, dir)
-    if (!RecorderService.claim(live)) { invoke.reject("A recording is going already."); return }
-    val undo = { RecorderService.release(live); dir.deleteRecursively() }
-    if (!dir.mkdirs()) { undo(); invoke.reject("The recording couldn't be started."); return }
-    try {
-      Recordings.write(dir, JSONObject().put("id", id).put("subject", args.subject).put("name", name).put("state", "recording")
-        .put("started", System.currentTimeMillis()).put("seconds", 0).put("parts", 0).put("bytes", 0).put("type", "audio/ogg"))
-    } catch (e: Exception) { undo(); invoke.reject("The recording couldn't be started."); return }
+    // under the folder's lock: a list read meanwhile sees either no folder yet, or one that holds the place
+    val made = synchronized(Recordings.lock) {
+      if (!RecorderService.claim(live)) return@synchronized "A recording is going already."
+      try {
+        if (!dir.mkdirs()) throw java.io.IOException("no folder")
+        Recordings.write(dir, JSONObject().put("id", id).put("subject", args.subject).put("name", name).put("state", "recording")
+          .put("started", System.currentTimeMillis()).put("seconds", 0).put("parts", 0).put("bytes", 0).put("type", "audio/ogg"))
+        ""
+      } catch (e: Exception) {
+        RecorderService.release(live)
+        dir.deleteRecursively()
+        "The recording couldn't be started."
+      }
+    }
+    if (made.isNotEmpty()) { invoke.reject(made); return }
     try { RecorderService.start(activity) } catch (e: Exception) {
-      undo()
+      synchronized(Recordings.lock) { RecorderService.release(live); dir.deleteRecursively() }
       invoke.reject("Android didn't let the recording start.")
       return
     }
     Thread {
       val began = live.began.await(8, TimeUnit.SECONDS)
       if (!began || live.failed.isNotEmpty()) {
-        if (!began) RecorderService.stop()
+        if (!began) RecorderService.stop(null)
         invoke.reject(live.failed.ifEmpty { "The recording couldn't start." })
       } else invoke.resolve(status(0))
     }.start()
@@ -129,19 +141,23 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.resolve(status(args.since))
   }
 
-  @Command
-  fun pause(invoke: Invoke) { RecorderService.pause(); invoke.resolve(status(Long.MAX_VALUE)) }
+  /** The applet a call is for; null (none said) is the shell's own line, for whichever recording is going. */
+  private fun subjectOf(invoke: Invoke): String? = try { invoke.parseArgs(RecWhoseArgs::class.java).subject } catch (e: Exception) { null }
 
   @Command
-  fun resume(invoke: Invoke) { RecorderService.resume(); invoke.resolve(status(Long.MAX_VALUE)) }
+  fun pause(invoke: Invoke) { RecorderService.pause(subjectOf(invoke)); invoke.resolve(status(Long.MAX_VALUE)) }
+
+  @Command
+  fun resume(invoke: Invoke) { RecorderService.resume(subjectOf(invoke)); invoke.resolve(status(Long.MAX_VALUE)) }
 
   /** Ends it; answers once its last page is on disk, with the recording as kept (null when nothing was heard). */
   @Command
   fun stop(invoke: Invoke) {
     val l = RecorderService.live
-    if (l == null) { invoke.resolve(JSObject().put("recording", JSONObject.NULL)); return }
+    val subject = subjectOf(invoke)
+    if (l == null || (subject != null && l.subject != subject)) { invoke.resolve(JSObject().put("recording", JSONObject.NULL)); return }
     Thread {
-      RecorderService.stop()
+      RecorderService.stop(subject)
       val meta = Recordings.read(l.dir)
       invoke.resolve(JSObject().put("recording", if (meta == null) JSONObject.NULL else js(meta)))
     }.start()
@@ -172,9 +188,9 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   fun rename(invoke: Invoke) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
     val dir = Recordings.owned(activity, args.subject, args.id)
-    val meta = dir?.let { Recordings.read(it) }
-    if (dir == null || meta == null) { invoke.reject("no such recording"); return }
-    try { Recordings.write(dir, meta.put("name", args.name.trim().take(100))); invoke.resolve() } catch (e: Exception) { invoke.reject("The name couldn't be kept.") }
+    if (dir == null) { invoke.reject("no such recording"); return }
+    // changed in one step with whatever the service writes of a recording still going
+    try { if (Recordings.update(dir) { it.put("name", args.name.trim().take(100)) } == null) invoke.reject("no such recording") else invoke.resolve() } catch (e: Exception) { invoke.reject("The name couldn't be kept.") }
   }
 
   /** What the app notes on a recording (where it was sent): kept beside it, so it is there after a restart. */
@@ -182,9 +198,8 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   fun note(invoke: Invoke) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
     val dir = Recordings.owned(activity, args.subject, args.id)
-    val meta = dir?.let { Recordings.read(it) }
-    if (dir == null || meta == null || args.json.length > 4000) { invoke.reject("no such recording"); return }
-    try { Recordings.write(dir, meta.put("sent", JSONObject(args.json))); invoke.resolve() } catch (e: Exception) { invoke.reject("It couldn't be noted.") }
+    if (dir == null || args.json.length > 64 * 1024) { invoke.reject("no such recording"); return }
+    try { val sent = JSONObject(args.json); if (Recordings.update(dir) { it.put("sent", sent) } == null) invoke.reject("no such recording") else invoke.resolve() } catch (e: Exception) { invoke.reject("It couldn't be noted.") }
   }
 
   @Command
@@ -192,8 +207,10 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
     val dir = Recordings.owned(activity, args.subject, args.id)
     if (dir == null) { invoke.resolve(); return }
-    if (RecorderService.live?.id == args.id) { invoke.reject("It is still recording."); return }
-    dir.deleteRecursively()
+    synchronized(Recordings.lock) {
+      if (RecorderService.live?.id == args.id) { invoke.reject("It is still recording."); return }
+      dir.deleteRecursively()
+    }
     invoke.resolve()
   }
 }

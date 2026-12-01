@@ -56,10 +56,11 @@ export async function startRecording(subject: string, name: string): Promise<Liv
   await refreshLive();
   return l;
 }
-export async function pauseRecording() { await (await deviceRecorder()).pause(); await refreshLive(); }
-export async function resumeRecording() { await (await deviceRecorder()).resume(); await refreshLive(); }
-export async function stopRecording(): Promise<Rec | null> {
-  const rec = await (await deviceRecorder()).stop();
+/** `subject`: the applet asking, for its own recording only; none: the shell's own line, for whichever is going. */
+export async function pauseRecording(subject: string | null = null) { await (await deviceRecorder()).pause(subject); await refreshLive(); }
+export async function resumeRecording(subject: string | null = null) { await (await deviceRecorder()).resume(subject); await refreshLive(); }
+export async function stopRecording(subject: string | null = null): Promise<Rec | null> {
+  const rec = await (await deviceRecorder()).stop(subject);
   await refreshLive();
   return rec;
 }

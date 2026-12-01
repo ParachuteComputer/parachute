@@ -8,7 +8,9 @@ export const PART_S = 600;
 export const NAME_MAX = 100;
 
 /** Where a recording was sent: the record it is on, and which parts are there (their stored paths, in order). */
-export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; done: boolean };
+export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; done: boolean;
+  /** The next part's stored path, noted once it was uploaded and before it was attached to the record. */
+  stored?: string };
 
 /** A recording kept on this device. */
 export type Rec = {
@@ -49,10 +51,12 @@ export type RecorderBackend = {
   /** Whether it goes on with the screen off and the app in the background. */
   background: boolean;
   start(subject: string, name: string): Promise<Live>;
-  pause(): Promise<void>;
-  resume(): Promise<void>;
-  /** Ends it; the recording as kept, or null when nothing was heard. */
-  stop(): Promise<Rec | null>;
+  /** `subject`: the applet whose recording it is (another's is left alone); null: the shell's own line, for
+   *  whichever is going. */
+  pause(subject: string | null): Promise<void>;
+  resume(subject: string | null): Promise<void>;
+  /** Ends it; the recording as kept, or null when nothing was heard (or it isn't `subject`'s). */
+  stop(subject: string | null): Promise<Rec | null>;
   status(since: number): Promise<Live | null>;
   /** This applet's recordings, newest first. One the app died on comes back here as `recovered`. */
   list(subject: string): Promise<Rec[]>;
@@ -80,7 +84,7 @@ export function asRec(x: unknown): Rec | null {
     parts: typeof r.parts === "number" && Number.isInteger(r.parts) && r.parts >= 0 ? r.parts : 0,
     bytes: typeof r.bytes === "number" && r.bytes >= 0 ? r.bytes : 0,
     type: typeof r.type === "string" ? r.type : "audio/ogg", state,
-    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { ...r.sent, transcribe: r.sent.transcribe === true, done: r.sent.done === true } } : {}),
+    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}) } } : {}),
   };
 }
 

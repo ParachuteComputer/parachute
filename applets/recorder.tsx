@@ -129,7 +129,8 @@ export default function Recorder() {
   };
   // the note it goes onto: the one a send already began with, else a new one named by when it was recorded
   const noteFor = async (r: Kept, named: string): Promise<{ id: string }> => {
-    if (r.sent) { const was = await vault.getRecord(r.sent.note).catch(() => null); if (was) return was; }
+    // (the note not there any more makes a new one; the vault out of reach is an error: the send waits for it)
+    if (r.sent) { const was = await vault.getRecord(r.sent.note); if (was) return was; }
     const rec = { ...r, name: named };
     const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
     for (const path of [pathFor(rec), `${pathFor(rec)} ${when.stamp(new Date())}`]) {

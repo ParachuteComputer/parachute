@@ -25,9 +25,10 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
       if (!tapped()) throw notTapped();
       return toGoing(await startRecording(subject, name), await recordsInBackground());
     },
-    async pause() { if (own()) await pauseRecording(); return mine(); },
-    async resume() { if (own()) await resumeRecording(); return mine(); },
-    async stop() { if (!(await mine())) return null; const r = await stopRecording(); return r ? toKept(r) : null; },
+    // (checked here, and again by the recorder itself, which is told whose call it is)
+    async pause() { if (own()) await pauseRecording(subject); return mine(); },
+    async resume() { if (own()) await resumeRecording(subject); return mine(); },
+    async stop() { if (!(await mine())) return null; const r = await stopRecording(subject); return r ? toKept(r) : null; },
     now: mine,
     recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),
     part: async (id, n) => (await deviceRecorder()).part(subject, id, n),

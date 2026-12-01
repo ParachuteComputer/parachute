@@ -897,6 +897,60 @@ describe("vault.upload: a file the person picked on this screen, carried onto a 
   });
 });
 
+describe("vault.attachRecording: one of its long recordings, carried onto a record it may change (RECORDER.md)", () => {
+  const make = (o: { send?: boolean; recordings?: boolean; closed?: () => boolean } = {}) => {
+    const calls: [string, string, boolean][] = [], events: [string, unknown][] = [];
+    const deps: VaultDeps = {
+      ...vault,
+      ...(o.send === false ? {} : {
+        async sendRecording(id: string, from: { rec: { id: string } }, transcribe: boolean, progress: (sent: number, parts: number) => void) {
+          calls.push([id, from.rec.id, transcribe]); progress(1, 2); progress(2, 2);
+          if (from.rec.id === "rfails000") throw new Error("part 2 of 2: down");
+          return { parts: 2 };
+        },
+      }),
+    };
+    // this applet made two recordings on this device; any other id is not its own
+    const mine = (id: string) => ({ vault: "v", rec: { id, name: "", started: 1, seconds: 700, parts: 2, bytes: 9, type: "audio/ogg", state: "done" as const }, part: async () => ({ bytes: new ArrayBuffer(1), type: "audio/ogg" }), keep: async () => {} });
+    const router = createRouter([createVaultModule(deps, { ...(o.recordings === false ? {} : { recordings: async (id: string) => (id === "r1abcdefg" || id === "rfails000" ? mine(id) : null) }), emit: (e, d) => events.push([e, d]) })]);
+    const grant = { "vault.read": ["Recipes/"], "vault.update": ["Recipes/"] };
+    const ctx = { charge() {}, closed: o.closed ?? (() => false) };
+    return { calls, events, send: (params: unknown, g: Record<string, string[]> = grant) => router.call("vault", "attachRecording", params, g, ctx) as Promise<{ parts: number }> };
+  };
+  it("sends its own recording onto a record in its folders, its progress named by the call's id", async () => {
+    const { send, calls, events } = make();
+    expect(await send({ noteId: "Recipes/Toast", recording: "r1abcdefg", transcribe: true, id: "s1" })).toEqual({ parts: 2 });
+    expect(calls).toEqual([["r1", "r1abcdefg", true]]);
+    expect(events).toEqual([["vault.recording", { id: "s1", sent: 1, parts: 2 }], ["vault.recording", { id: "s1", sent: 2, parts: 2 }]]);
+  });
+  it("sends only a recording it made, onto only a record it may change", async () => {
+    const { send, calls } = make();
+    // another applet's recording (or none at all) is not its own to send
+    await expect(send({ noteId: "r1", recording: "r9zzzzzzz" })).rejects.toMatchObject({ code: "out_of_scope" });
+    for (const recording of ["../r1abcdefg", "r1", "f1", 3, ""]) await expect(send({ noteId: "r1", recording }), String(recording)).rejects.toMatchObject({ code: "bad_params" });
+    await expect(send({ noteId: "r1", recording: "r1abcdefg", id: "<script>" })).rejects.toMatchObject({ code: "bad_params" });
+    await expect(send({ noteId: "r1", recording: "r1abcdefg", transcribe: "yes" })).rejects.toMatchObject({ code: "bad_params" });
+    await expect(send({ noteId: "r1", recording: "r1abcdefg", bytes: new ArrayBuffer(2) })).rejects.toMatchObject({ code: "bad_params" });
+    // a record outside its folders; an applet's own code note; with no right to change at all
+    await expect(send({ noteId: "j1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(send({ noteId: "a2", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(send({ noteId: "r1", recording: "r1abcdefg" }, { "vault.read": ["Recipes/"] })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(make({ send: false }).send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(make({ recordings: false }).send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "not_granted" });
+    expect(calls).toEqual([]);
+  });
+  it("says why a send stopped, and tells a closed screen nothing", async () => {
+    const { send } = make();
+    await expect(send({ noteId: "r1", recording: "rfails000" })).rejects.toMatchObject({ code: "failed", message: expect.stringContaining("part 2 of 2: down") });
+    let closed = false;
+    const late = make({ closed: () => closed });
+    const p = late.send({ noteId: "r1", recording: "r1abcdefg", id: "s2" });
+    closed = true;
+    await p.catch(() => {});
+    expect(late.events).toEqual([]);
+  });
+});
+
 describe("an applet granted only to add, in one folder (Home's line into Inbox/)", () => {
   const home = (() => { const r = parseManifest((homeRecord as { fields: { applet: unknown } }).fields.applet); if (!r.ok) throw new Error(r.error); return r.manifest; })();
   it("adds a record there", async () => {

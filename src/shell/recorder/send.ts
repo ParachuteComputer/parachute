@@ -34,8 +34,15 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
   if (!rec.parts) throw new Error("the recording is empty");
   const step = stepper(io, () => io.read());
   // going on with what landed before, when it was sent to this same record
-  const before = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent.parts.slice(0, rec.parts) : [];
-  const sent: Sent = { vault: to.vault, note: to.note, parts: [...before], transcribe: to.transcribe, done: false };
+  const was = rec.sent && rec.sent.vault === to.vault && rec.sent.note === to.note ? rec.sent : null;
+  const sent: Sent = { vault: to.vault, note: to.note, parts: was ? was.parts.slice(0, rec.parts) : [], transcribe: to.transcribe, done: false };
+  // a part that was stored last time with no word of whether it reached the record (the app closed in between): on
+  // the record already, it counts; else it is attached below without being sent again
+  let stored = was?.stored && sent.parts.length < rec.parts ? was.stored : null;
+  if (stored && await step("reading the record", () => io.attached(stored!))) { sent.parts.push(stored); stored = null; }
+  // which record it is going to is noted before anything is written there: a send cut off at any point goes on with
+  // this record, never a second one
+  await keep({ ...sent, parts: [...sent.parts], ...(stored ? { stored } : {}) });
   progress(sent.parts.length, rec.parts);
   if (to.transcribe && sent.parts.length < rec.parts) {
     // a place for each part's transcript, in order, before any part goes up: parts are transcribed as they land, and
@@ -52,16 +59,23 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
   }
   for (let n = sent.parts.length; n < rec.parts; n++) {
     const p = await part(n);
-    const name = `${(rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording"} ${String(n + 1).padStart(2, "0")}.${EXT[p.type] ?? "ogg"}`;
-    const stored = await step(`part ${n + 1} of ${rec.parts}`, () => io.put(p.bytes, name, p.type));
+    let path = stored;
+    stored = null;
+    if (!path) {
+      const name = `${(rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording"} ${String(n + 1).padStart(2, "0")}.${EXT[p.type] ?? "ogg"}`;
+      path = (await step(`part ${n + 1} of ${rec.parts}`, () => io.put(p.bytes, name, p.type))).path;
+      // noted before it is attached: if the app closes now, the next send finds whether it landed and doesn't send it twice
+      await keep({ ...sent, parts: [...sent.parts], stored: path });
+    }
+    const at = path;
     let tried = false;
     await step(`attaching part ${n + 1}`, async () => {
       // tried before: it may have landed with its answer lost
-      if (tried && await io.attached(stored.path)) return;
+      if (tried && await io.attached(at)) return;
       tried = true;
-      await io.attach(stored.path, p.type, to.transcribe, n);
+      await io.attach(at, p.type, to.transcribe, n);
     });
-    sent.parts.push(stored.path);
+    sent.parts.push(at);
     await keep({ ...sent, parts: [...sent.parts] }).catch(() => {});
     progress(sent.parts.length, rec.parts);
   }

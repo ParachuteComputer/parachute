@@ -5,12 +5,14 @@ import { refreshLive, useRecorderBackend } from "./index";
 import type { Live, RecorderBackend } from "./types";
 
 const NUL = "\u0000";
+const asked: string[] = [];
 function backend(live: () => Live | null): RecorderBackend {
-  return { background: true, start: async () => live()!, pause: async () => {}, resume: async () => {}, stop: async () => null, status: async () => live(), list: async () => [],
+  return { background: true, start: async () => live()!, pause: async () => { asked.push("pause"); }, resume: async () => { asked.push("resume"); },
+    stop: async () => { asked.push("stop"); return { id: "r1abcdefg", name: "", started: 1, seconds: 3, parts: 1, bytes: 9, type: "audio/ogg", state: "done" }; }, status: async () => live(), list: async () => [],
     part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), rename: async () => {}, note: async () => {}, remove: async () => {} };
 }
 const going = (subject: string, seq: number, levels: number[]): Live => ({ id: "r1abcdefg", subject, name: "", state: "recording", held: "", seconds: seq / 10, bytes: 0, levels, seq });
-afterEach(() => useRecorderBackend(null));
+afterEach(() => { useRecorderBackend(null); asked.length = 0; });
 
 describe("an applet's own recording", () => {
   it("is told as it goes, with only the new levels each time, and once when it ends", async () => {
@@ -39,8 +41,18 @@ describe("an applet's own recording", () => {
     expect(theirs).toEqual([]);
     expect(await longDepsFor(`home${NUL}n1`, () => true, () => new Error("no tap")).now()).toMatchObject({ id: "r1abcdefg", background: true });
     expect(await longDepsFor(`home${NUL}n2`, () => true, () => new Error("no tap")).now()).toBeNull();
-    // and it can't stop or pause what isn't its own
-    expect(await longDepsFor(`home${NUL}n2`, () => true, () => new Error("no tap")).stop()).toBeNull();
+    // another applet can't stop, pause or resume what isn't its own: the device's recorder isn't even asked
+    const other = longDepsFor(`home${NUL}n2`, () => true, () => new Error("no tap"));
+    asked.length = 0;
+    expect(await other.stop()).toBeNull();
+    expect(await other.pause()).toBeNull();
+    expect(await other.resume()).toBeNull();
+    expect(asked).toEqual([]);
+    // its own applet can, each of them
+    const own = longDepsFor(`home${NUL}n1`, () => true, () => new Error("no tap"));
+    await own.pause(); await own.resume();
+    expect(await own.stop()).toMatchObject({ id: "r1abcdefg", seconds: 3 });
+    expect(asked).toEqual(["pause", "resume", "stop"]);
   });
 
   it("starts only on the person's tap", async () => {

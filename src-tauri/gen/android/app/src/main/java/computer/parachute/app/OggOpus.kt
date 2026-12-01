@@ -104,25 +104,31 @@ object OggOpus {
   private fun laces(size: Int) = size / 255 + 1
 
   /**
-   * Writes one file: the two headers, then audio, a page each time `pageSamples` of it has gathered. `sync` is called
-   * after a page is written (the service makes the file durable there, every few seconds).
+   * Writes one file: the two headers, then audio, a page each time `pageSamples` of it has gathered. `sync(force)` is
+   * called after a page is written: the service makes the file durable there every few seconds, and at once when
+   * `force` says the page must not be lost (a pause, the file's end).
+   *
+   * A page's position is the sound decoded up to its end, the encoder's lead-in (the header's pre-skip) included, as
+   * RFC 7845 counts it; what is heard is that less the pre-skip (`samples`).
    */
   class Writer(
     private val out: OutputStream,
     private val headBytes: ByteArray,
     private val serial: Int,
     private val pageSamples: Int = RATE,
-    private val sync: () -> Unit = {},
+    private val sync: (force: Boolean) -> Unit = {},
   ) {
+    private val skip = preSkip(headBytes)
     private var sequence = 0
     private var pending = ArrayList<ByteArray>()
     private var pendingLaces = 0
     private var pendingSamples = 0
-    /** Samples written to the file so far (whole pages only), and gathered for the next page. */
+    /** What the packets written to the file so far decode to (whole pages only). */
     var written = 0L; private set
     var bytes = 0L; private set
     private var closed = false
-    val samples: Long get() = written + pendingSamples
+    /** The sound it holds, as heard: written and gathered, less what a player skips at the start. */
+    val samples: Long get() = maxOf(0L, written + pendingSamples - skip)
 
     init {
       emit(page(serial, sequence++, 0, 0x02, listOf(headBytes)))
@@ -131,18 +137,18 @@ object OggOpus {
 
     private fun emit(p: ByteArray) { out.write(p); bytes += p.size }
 
-    private fun flush(flags: Int) {
+    private fun flush(flags: Int, force: Boolean = false) {
       written += pendingSamples
-      emit(page(serial, sequence++, preSkip(headBytes) + written, flags, pending))
+      emit(page(serial, sequence++, written, flags, pending))
       pending = ArrayList()
       pendingLaces = 0
       pendingSamples = 0
       out.flush()
-      sync()
+      sync(force)
     }
 
-    /** One Opus packet, as the encoder gave it. */
-    fun write(packet: ByteArray) {
+    /** One Opus packet, as the encoder gave it. `end`: it is this file's last, and its page says so. */
+    fun write(packet: ByteArray, end: Boolean = false) {
       check(!closed) { "closed" }
       val n = laces(packet.size)
       require(n <= 255) { "a packet too large for a page" }
@@ -150,14 +156,18 @@ object OggOpus {
       pending.add(packet)
       pendingLaces += n
       pendingSamples += samplesIn(packet)
-      if (pendingSamples >= pageSamples) flush(0)
+      if (end) { closed = true; try { flush(0x04, force = true) } finally { out.close() } }
+      else if (pendingSamples >= pageSamples) flush(0)
     }
 
-    /** The last page, marked as the end; the stream is closed. */
+    /** What has gathered goes to the file now and is made durable (before a pause: nothing waits in memory). */
+    fun flushPage() { if (!closed && pending.isNotEmpty()) flush(0, force = true) }
+
+    /** The last page, marked as the end, made durable; the stream is closed. */
     fun close() {
       if (closed) return
       closed = true
-      try { flush(0x04) } finally { out.close() }
+      try { flush(0x04, force = true) } finally { out.close() }
     }
   }
 
@@ -168,7 +178,8 @@ object OggOpus {
 
   /**
    * Reads a file's pages from the start, checking each one's checksum, up to the last whole one. A file cut off
-   * mid-page (the process was killed) is whole up to `end`.
+   * mid-page (the process was killed) is whole up to `end`. `samples`: what is heard (the last position, less the
+   * pre-skip its header names).
    */
   fun scan(file: File): Scan {
     RandomAccessFile(file, "r").use { f ->

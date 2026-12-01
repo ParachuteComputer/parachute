@@ -1,5 +1,5 @@
-// The long recorder where there is no native one (a browser, the Mac and Linux apps, iOS, Android 8 and 9): the
-// page's own MediaRecorder. Nothing is held in memory: each second of sound it hands over is written to IndexedDB at
+// The long recorder where there is no native one (a browser, the Mac app, iOS, Android 8 and 9; not the Linux app,
+// whose window has media capture turned off, src-tauri/src/lib.rs): the page's own MediaRecorder. Nothing is held in memory: each second of sound it hands over is written to IndexedDB at
 // once (the spool), so a reload, a crash or a closed tab loses at most the last second, and the recording is there on
 // the next open (`recovered`). Every ten minutes a new MediaRecorder takes over on the same microphone, so each part
 // is a whole file that plays alone (a few milliseconds may fall between two parts). Its honest limits: a phone's
@@ -32,6 +32,10 @@ export type Media = {
   mime(): string;
   /** How loud the stream is now, 0 to 1 (null: no meter here); `close` lets its audio graph go. */
   meter(stream: MediaStream): { level(): number; close(): void } | null;
+  /** Says to this browser's other tabs that recording `id` is being made here, for as long as this page lives (a tab
+   *  that dies lets go by itself); the way to let go. `elsewhere`: whether another tab says so of `id`. */
+  hold(id: string): () => void;
+  elsewhere(id: string): Promise<boolean>;
   /** The screen kept on while it records (a phone's browser stops hearing once it locks); the way to let it go. */
   awake(): Promise<() => void>;
   now(): number;
@@ -71,23 +75,41 @@ export const pageMedia = (): Media => ({
     take();
     return () => { over = true; document.removeEventListener("visibilitychange", take); void lock?.release().catch(() => {}); };
   },
+  hold(id) {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (!locks) return () => {};
+    let over = false, let_go = () => {};
+    void locks.request(lockName(id), () => (over ? undefined : new Promise<void>((r) => { let_go = r; }))).catch(() => {});
+    return () => { over = true; let_go(); };
+  },
+  async elsewhere(id) {
+    const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+    if (!locks?.query) return false;
+    return ((await locks.query()).held ?? []).some((l) => l.name === lockName(id));
+  },
   now: () => performance.now(),
 });
+const lockName = (id: string) => `parachute.recording.${id}`;
 
 export const canRecordHere = () => typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function" && typeof MediaRecorder !== "undefined";
 
 type Going = {
   row: Row; stream: MediaStream; recorder: MediaRecorder; part: number;
+  /** The bytes written of each part: a part counts once it holds sound. */
+  partBytes: number[];
   /** The seconds of sound in the pieces handed over so far, and when the last one came (null while paused). */
   acc: number; pieceAt: number | null;
   levels: number[]; levelSeq: number; meter: ReturnType<Media["meter"]>; ticker: ReturnType<typeof setInterval> | null;
   /** The writes, one after another; a failed one ends the recording (`failed`). */
-  tail: Promise<void>; failed: "storage" | "mic" | null; sleep: () => void;
+  tail: Promise<void>; failed: "storage" | "mic" | null; closed: boolean; sleep: () => void; release: () => void;
   ended: Promise<void>; end: () => void; finishing: Promise<Rec | null> | null;
 };
 
 export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderBackend {
   let cur: Going | null = null;
+  // a start on its way (the microphone being opened): the one place is taken from its first moment, so a second
+  // start in the same tap can't open a second microphone
+  let starting = false;
   // the time is counted piece by piece (one about every second), each for no more than a piece can hold: a page the
   // browser froze for an hour counts nothing it didn't hear
   const since = (g: Going) => (g.pieceAt === null ? 0 : Math.min(1.5, (media.now() - g.pieceAt) / 1000));
@@ -97,7 +119,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     const r = media.recorder(g.stream, media.mime());
     let seq = 0;
     r.ondataavailable = (e) => {
-      if (!e.data.size) return;
+      // (after it is closed nothing more is taken: what is kept is what Stop said)
+      if (!e.data.size || g.closed) return;
       const mine = seq++;
       // counted when it is handed over (the last piece of a part is a fraction of a second: not counted as one)
       const whole = r.state !== "inactive";
@@ -109,6 +132,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         const bytes = await blob.arrayBuffer();
         await spool.add(g.row.id, part, mine, bytes, at);
         g.row.bytes += bytes.byteLength;
+        g.partBytes[part] = (g.partBytes[part] ?? 0) + bytes.byteLength;
       }).catch(() => { if (!g.failed) { g.failed = "storage"; void finish(g); } });
       // ten minutes in this part: the next recorder takes over at once, on the same microphone
       if (whole && cur === g && g.part === part && seq >= PART_S && !g.finishing) { g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part); try { r.stop(); } catch { /* stopped */ } }
@@ -128,10 +152,15 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     g.stream.getTracks().forEach((t) => t.stop());
     g.meter?.close();
     await g.tail;
+    g.closed = true;
     if (cur === g) cur = null;
     g.end();
+    g.release();
     if (!g.row.bytes) { await spool.drop(g.row.id).catch(() => {}); return null; }
-    g.row = { ...g.row, state: "done", seconds: Math.round(total * 10) / 10, parts: g.part + 1, ...(g.failed ? { stopped: g.failed } : {}) };
+    // the parts that hold sound: one begun at a ten-minute edge and stopped before a piece came isn't one
+    let parts = 0;
+    while ((g.partBytes[parts] ?? 0) > 0) parts++;
+    g.row = { ...g.row, state: "done", seconds: Math.round(total * 10) / 10, parts, ...(g.failed ? { stopped: g.failed } : {}) };
     await spool.put(g.row).catch(() => {});
     return pub(g.row);
   })());
@@ -144,6 +173,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     await spool.put(fixed);
     return fixed;
   };
+  /** The one going, if it is `subject`'s (or whichever, for the shell's own line: null). */
+  const mine = (subject: string | null) => (cur && (subject === null || cur.row.subject === subject) ? cur : null);
   const owned = async (subject: string, id: string): Promise<Row> => {
     const row = await spool.get(id);
     if (!row || row.subject !== subject) throw new Error("no such recording");
@@ -153,51 +184,54 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
   return {
     background: false,
     async start(subject, name) {
-      if (cur) throw new Error("A recording is going already.");
+      if (cur || starting) throw new Error("A recording is going already.");
       if (!media.can()) throw new Error("This device can't record here: the microphone isn't open to Parachute on it.");
-      let stream: MediaStream;
-      try { stream = await media.open(); } catch (e) {
-        throw new Error((e as { name?: string })?.name === "NotAllowedError" ? "Parachute isn't allowed to use the microphone. Allow it in this device's settings, then try again." : "The microphone couldn't be opened.");
-      }
-      if (cur) { stream.getTracks().forEach((t) => t.stop()); throw new Error("A recording is going already."); }
-      const type = mediaType(media.mime()) ?? "audio/webm";
-      const row: Row = { id: newId(), subject, name: name.trim().slice(0, NAME_MAX), started: Date.now(), seconds: 0, parts: 1, bytes: 0, type, state: "recording" };
-      let end = () => {};
-      const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, part: 0, acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
-        tail: Promise.resolve(), failed: null, sleep: () => {}, ended: new Promise<void>((r) => { end = r; }), end: () => end(), finishing: null };
+      starting = true;
       try {
-        await spool.put(row);
-        g.recorder = record(g, 0);
-      } catch (e) {
-        stream.getTracks().forEach((t) => t.stop());
-        await spool.drop(row.id).catch(() => {});
-        throw new Error(e instanceof DOMException && e.name === "NotSupportedError" ? "This device can't record in a format Parachute sends." : "The recording couldn't start.");
-      }
-      cur = g;
-      // the microphone taken away (unplugged, another app): what was heard is kept
-      for (const t of stream.getAudioTracks()) t.addEventListener("ended", () => { if (!g.failed) g.failed = "mic"; void finish(g); });
-      g.meter = media.meter(stream);
-      if (g.meter) g.ticker = setInterval(() => { if (g.recorder.state !== "recording") return; g.levels.push(g.meter!.level()); if (g.levels.length > LEVELS) g.levels.shift(); g.levelSeq++; }, 100);
-      void media.awake().then((sleep) => { if (cur === g) g.sleep = sleep; else sleep(); });
-      return { id: row.id, subject, name: row.name, state: "recording", held: "", seconds: 0, bytes: 0, levels: [], seq: 0 };
+        let stream: MediaStream;
+        try { stream = await media.open(); } catch (e) {
+          throw new Error((e as { name?: string })?.name === "NotAllowedError" ? "Parachute isn't allowed to use the microphone. Allow it in this device's settings, then try again." : "The microphone couldn't be opened.");
+        }
+        const type = mediaType(media.mime()) ?? "audio/webm";
+        const row: Row = { id: newId(), subject, name: name.trim().slice(0, NAME_MAX), started: Date.now(), seconds: 0, parts: 1, bytes: 0, type, state: "recording" };
+        let end = () => {};
+        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, part: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
+          tail: Promise.resolve(), failed: null, closed: false, sleep: () => {}, release: () => {}, ended: new Promise<void>((r) => { end = r; }), end: () => end(), finishing: null };
+        try {
+          await spool.put(row);
+          g.recorder = record(g, 0);
+        } catch (e) {
+          stream.getTracks().forEach((t) => t.stop());
+          await spool.drop(row.id).catch(() => {});
+          throw new Error(e instanceof DOMException && e.name === "NotSupportedError" ? "This device can't record in a format Parachute sends." : "The recording couldn't start.");
+        }
+        cur = g;
+        g.release = media.hold(row.id);
+        // the microphone taken away (unplugged, another app): what was heard is kept
+        for (const t of stream.getAudioTracks()) t.addEventListener("ended", () => { if (!g.failed) g.failed = "mic"; void finish(g); });
+        g.meter = media.meter(stream);
+        if (g.meter) g.ticker = setInterval(() => { if (g.recorder.state !== "recording") return; g.levels.push(g.meter!.level()); if (g.levels.length > LEVELS) g.levels.shift(); g.levelSeq++; }, 100);
+        void media.awake().then((sleep) => { if (cur === g) g.sleep = sleep; else sleep(); });
+        return { id: row.id, subject, name: row.name, state: "recording", held: "", seconds: 0, bytes: 0, levels: [], seq: 0 };
+      } finally { starting = false; }
     },
-    async pause() {
-      const g = cur;
+    async pause(subject) {
+      const g = mine(subject);
       if (!g || g.recorder.state !== "recording") return;
       g.acc = seconds(g); g.pieceAt = null;
       g.recorder.pause();
       g.row.state = "paused";
       await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
     },
-    async resume() {
-      const g = cur;
+    async resume(subject) {
+      const g = mine(subject);
       if (!g || g.recorder.state !== "paused") return;
       g.recorder.resume();
       g.pieceAt = media.now();
       g.row.state = "recording";
       await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
     },
-    stop: async () => (cur ? finish(cur) : null),
+    stop: async (subject) => { const g = mine(subject); return g ? finish(g) : null; },
     async status(since) {
       const g = cur;
       if (!g) return null;
@@ -210,7 +244,9 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       for (const row of await spool.all()) {
         let r: Row | null = row;
         if (cur?.row.id === row.id) r = { ...cur.row, seconds: seconds(cur) };
-        else if (row.state !== "done") r = await recover(row).catch(() => row);
+        // being recorded in another tab of this browser: left alone, and said as it is. Else nobody ended it: recovered
+        // (and if its pieces can't be read just now, still listed as kept, to be read again next time)
+        else if (row.state !== "done" && !(await media.elsewhere(row.id).catch(() => false))) r = await recover(row).catch((): Row => ({ ...row, state: "done", stopped: "recovered" }));
         if (r && r.subject === subject) out.push(pub(r));
       }
       return out.sort((a, b) => b.started - a.started);
@@ -282,8 +318,24 @@ export function idbSpool(idb: IDBFactory | null = typeof indexedDB === "undefine
     all: async () => ((await run<Row[]>(["recs"], "readonly", (tx) => tx.objectStore("recs").getAll())) ?? []),
     add: async (id, part, seq, bytes, at) => { await run(["pieces"], "readwrite", (tx) => { tx.objectStore("pieces").put({ id, part, seq, bytes, at } satisfies Piece); }); },
     part: async (id, part) => (await pieces(id, part)).map((p) => p.bytes),
-    // keys and the last row only would do; a recovery is rare and a recording's rows are read once
-    ends: async (id) => { const all = await pieces(id); return { parts: all.reduce((m, p) => Math.max(m, p.part + 1), 0), seconds: all.reduce((m, p) => Math.max(m, p.at), 0), bytes: all.reduce((n, p) => n + p.bytes.byteLength, 0) }; },
+    // a piece at a time (a cursor), never the whole recording in memory: two hours are some 20 MB
+    ends: async (id) => {
+      const tx = (await open()).transaction(["pieces"], "readonly");
+      const out = { parts: 0, seconds: 0, bytes: 0 };
+      return new Promise<typeof out>((res, rej) => {
+        const req = tx.objectStore("pieces").openCursor(range(id));
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) return;
+          const p = c.value as Piece;
+          out.parts = Math.max(out.parts, p.part + 1); out.seconds = Math.max(out.seconds, p.at); out.bytes += p.bytes.byteLength;
+          c.continue();
+        };
+        tx.oncomplete = () => res(out);
+        tx.onerror = () => rej(tx.error ?? new Error("the recording couldn't be read"));
+        tx.onabort = () => rej(tx.error ?? new Error("the recording couldn't be read"));
+      });
+    },
     drop: async (id) => { await run(["recs", "pieces"], "readwrite", (tx) => { tx.objectStore("recs").delete(id); tx.objectStore("pieces").delete(range(id)); }); },
   };
 }

@@ -44,6 +44,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
@@ -55,40 +56,61 @@ object Recordings {
   /** Under this much free, a recording isn't started, and one going is stopped and kept. */
   const val MIN_FREE = 16L * 1024 * 1024
   private val ID = Regex("^r[a-z0-9]{6,24}$")
+  private val PART = Regex("^[0-9]{3}\\.ogg$")
+  /** The folder's one lock: a list (which recovers and may remove), a new recording's folder and first meta.json, and
+   *  every write of a meta.json. The capture thread takes it only for its own short meta writes. */
+  val lock = Any()
 
   fun root(ctx: Context): File = File(ctx.filesDir, "recordings").apply { mkdirs() }
   fun dir(ctx: Context, id: String): File? = if (ID.matches(id)) File(root(ctx), id) else null
-  fun part(dir: File, n: Int): File = File(dir, "%03d.ogg".format(n))
+  // (the same digits whatever the phone's language: a part written as 000 is found as 000)
+  fun part(dir: File, n: Int): File = File(dir, String.format(Locale.ROOT, "%03d.ogg", n))
   fun newId(): String = "r" + java.lang.Long.toString(System.currentTimeMillis(), 36) + (1000..9999).random()
 
   fun read(dir: File): JSONObject? = try { JSONObject(File(dir, "meta.json").readText()) } catch (e: Exception) { null }
 
-  /** Written beside, made durable, then renamed over: never half a file. */
-  fun write(dir: File, meta: JSONObject) {
+  /** Written beside, made durable, then renamed over: never half a file. One writer at a time. */
+  fun write(dir: File, meta: JSONObject) = synchronized(lock) {
     val tmp = File(dir, "meta.json.tmp")
     FileOutputStream(tmp).use { it.write(meta.toString().toByteArray()); it.fd.sync() }
     if (!tmp.renameTo(File(dir, "meta.json"))) throw java.io.IOException("meta.json couldn't be written")
   }
 
-  /** The parts a folder holds, in order, empty ones left out. */
-  fun parts(dir: File): List<File> =
-    (dir.listFiles { f -> f.name.matches(Regex("^\\d{3}\\.ogg$")) } ?: emptyArray()).sortedBy { it.name }
+  /** What meta.json says, changed and written back in one step, so two writers (a rename, the service) don't undo
+   *  each other. Null when there is none to change. */
+  fun update(dir: File, change: (JSONObject) -> Unit): JSONObject? = synchronized(lock) {
+    val m = read(dir) ?: return null
+    change(m)
+    write(dir, m)
+    m
+  }
+
+  /** The parts a folder holds, in order. */
+  fun parts(dir: File): List<File> = (dir.listFiles { f -> PART.matches(f.name) } ?: emptyArray()).sortedBy { it.name }
 
   /**
    * A recording nobody ended (the app was killed, the phone died): its parts are measured, a torn last page cut off,
-   * and it is kept as `recovered`. One with no sound at all is removed. Not for the one being recorded now.
+   * and it is kept as `recovered`. Nothing that might hold sound is removed: only a part with nothing but its
+   * headers, and the folder of a recording with no sound at all. What can't be read now is left as it is, for the next
+   * look. Not for the one being recorded now. Under `lock`.
    */
   private fun recover(dir: File, meta: JSONObject): JSONObject? {
     var samples = 0L
     var bytes = 0L
     var n = 0
     for (f in parts(dir)) {
-      val scan = try { OggOpus.scan(f) } catch (e: Exception) { OggOpus.Scan(0, 0) }
-      if (scan.samples <= 0) { f.delete(); continue }
-      if (scan.end < f.length()) try { java.io.RandomAccessFile(f, "rw").use { it.setLength(scan.end) } } catch (e: Exception) { /* plays to there anyway */ }
+      val scan = try { OggOpus.scan(f) } catch (e: Exception) {
+        Log.w(TAG, "a part couldn't be read; the recording is left as it is: ${e.javaClass.simpleName}")
+        return meta
+      }
+      // only its two header pages (a part begun in the moment the app died): not a part
+      if (scan.samples <= 0 && f.length() < 4096) { f.delete(); continue }
+      // a torn last page (at most one: more than that isn't a torn page, and stays)
+      val torn = f.length() - scan.end
+      if (scan.samples > 0 && torn in 1..65_535) try { java.io.RandomAccessFile(f, "rw").use { it.setLength(scan.end) } } catch (e: Exception) { /* plays to there anyway */ }
       // parts stay numbered without a gap, so part n is always file n
       val want = part(dir, n)
-      if (f != want) f.renameTo(want)
+      if (f != want && !f.renameTo(want)) return meta
       samples += scan.samples
       bytes += want.length()
       n++
@@ -101,21 +123,26 @@ object Recordings {
   }
 
   /** Every recording kept here for `subject` (all of them for null), newest first. */
-  fun list(ctx: Context, subject: String?): List<JSONObject> {
-    val liveId = RecorderService.live?.id
+  fun list(ctx: Context, subject: String?): List<JSONObject> = synchronized(lock) {
     val out = ArrayList<JSONObject>()
     for (d in root(ctx).listFiles { f -> f.isDirectory } ?: emptyArray()) {
       var meta = read(d)
-      if (meta == null) { if (parts(d).isEmpty()) d.deleteRecursively(); continue }
-      if (d.name == liveId) {
-        RecorderService.live?.let { meta!!.put("state", it.state).put("seconds", it.seconds()) }
-      } else if (meta.optString("state") != "done") {
-        meta = recover(d, meta) ?: continue
+      if (meta == null) {
+        if (parts(d).isEmpty()) d.deleteRecursively() else Log.w(TAG, "a recording's meta.json can't be read: ${d.name} is kept and not listed")
+        continue
       }
-      if (subject == null || meta!!.optString("subject") == subject) out.add(meta!!)
+      // (asked for each folder: the one being recorded now is whichever holds the place at this moment)
+      val live = RecorderService.live?.takeIf { it.id == d.name }
+      if (live != null) meta.put("state", live.state).put("seconds", live.seconds())
+      else if (meta.optString("state") != "done") {
+        meta = recover(d, meta) ?: continue
+        // (left as it was because it couldn't be read just now: listed as kept all the same)
+        if (meta.optString("state") != "done") meta.put("state", "done").put("stopped", "recovered")
+      }
+      if (subject == null || meta.optString("subject") == subject) out.add(meta)
     }
     out.sortByDescending { it.optLong("started") }
-    return out
+    out
   }
 
   /** A recording's folder, only for the applet it was made by. */
@@ -141,15 +168,18 @@ class RecorderService : Service() {
     @Volatile var bytes = 0L
     @Volatile var parts = 0
     @Volatile var failed = ""
+    /** Stop came before the service began it: it doesn't begin. */
+    @Volatile var cancelled = false
     val began = CountDownLatch(1)
     val ended = CountDownLatch(1)
     // how loud each tenth of a second was (0 to 1), the last minute of them; `seq` counts every one ever added
     private val levels = FloatArray(LEVELS)
     private var seq = 0L
     @Synchronized fun level(v: Float) { levels[(seq % LEVELS).toInt()] = v; seq++ }
-    /** The levels after `since` (at most the last minute), and the count to ask from next time. */
+    /** The levels after `since` (at most the last minute; none for a `since` at or past the count), and the count to
+     *  ask from next time. */
     @Synchronized fun levelsSince(since: Long): Pair<Long, FloatArray> {
-      val from = maxOf(since, seq - LEVELS, 0)
+      val from = minOf(maxOf(since, seq - LEVELS, 0), seq)
       return Pair(seq, FloatArray((seq - from).toInt()) { levels[((from + it) % LEVELS).toInt()] })
     }
     fun seconds(): Double = samples.toDouble() / OggOpus.RATE
@@ -162,6 +192,7 @@ class RecorderService : Service() {
     const val ACTION_RESUME = "computer.parachute.app.RECORD_RESUME"
     const val ACTION_STOP = "computer.parachute.app.RECORD_STOP"
     private const val CHANNEL = "recording"
+    private const val CHANNEL_ENDED = "recording-ended"
     private const val ONGOING_ID = 7411
     private const val ENDED_ID = 7412
     const val LEVELS = 600
@@ -172,6 +203,8 @@ class RecorderService : Service() {
     /** A debug build mixes this file's sound (16-bit mono PCM at the recording rate) into the microphone's, when it is
      *  there: the test phone's microphone hears nothing, and a transcript needs words. Never in a release build. */
     const val TEST_VOICE = "test-voice.pcm"
+    /** No sound for this long while it should be recording: the microphone is opened again. */
+    private const val STALLED_MS = 4000L
 
     @Volatile var live: Live? = null
       private set
@@ -185,30 +218,40 @@ class RecorderService : Service() {
       return true
     }
 
-    /** Lets the place go again when the recording never began. */
+    /** Lets the place go again when the recording is over, or never began. */
     @Synchronized fun release(l: Live) { if (live === l) live = null }
 
-    /** Starts it for the recording that holds the place, its folder and meta.json made. The app must be on screen. */
+    /** Starts it for the recording that holds the place, its folder and meta.json made. The app is on screen (the
+     *  person just tapped), so a plain start is allowed; the service puts itself in the foreground as it begins. A
+     *  plain start has no deadline to meet: a recording stopped before it began costs nothing. */
     fun start(ctx: Context) {
-      ContextCompat.startForegroundService(ctx, Intent(ctx, RecorderService::class.java).setAction(ACTION_START))
+      ctx.startService(Intent(ctx, RecorderService::class.java).setAction(ACTION_START))
     }
 
-    fun pause() { instance?.setPaused(true) }
-    fun resume() { instance?.setPaused(false) }
+    /** For the applet whose recording it is (`subject`), or the shell's own line (null: whichever is going). */
+    fun pause(subject: String?) { live?.takeIf { subject == null || it.subject == subject }?.let { instance?.setPaused(it, true) } }
+    fun resume(subject: String?) { live?.takeIf { subject == null || it.subject == subject }?.let { instance?.setPaused(it, false) } }
 
-    /** Ends the recording and waits until its last page is written. */
-    fun stop(why: String = ""): Boolean {
+    /** Ends the recording and waits until its last page is written. False: it isn't this subject's to end. */
+    fun stop(subject: String?, why: String = ""): Boolean {
       val l = live ?: return true
-      instance?.end(why) ?: run { l.ended.countDown(); release(l) }
-      return l.ended.await(10, TimeUnit.SECONDS)
+      if (subject != null && l.subject != subject) return false
+      // one not begun yet (its start is on its way to the service) doesn't begin: the service lets it go when the
+      // start arrives
+      l.cancelled = true
+      instance?.end(l, why)
+      l.ended.await(10, TimeUnit.SECONDS)
+      return true
     }
   }
 
   private var wake: PowerManager.WakeLock? = null
+  /** The recording this service is making (null between recordings). */
+  @Volatile private var own: Live? = null
   @Volatile private var running = false
   @Volatile private var paused = false
   @Volatile private var why = ""
-  private var thread: Thread? = null
+  @Volatile private var thread: Thread? = null
   private val lock = Object()
   private val main = Handler(Looper.getMainLooper())
   private var recordingCallback: AudioManager.AudioRecordingCallback? = null
@@ -218,12 +261,10 @@ class RecorderService : Service() {
   @Volatile private var reopen = false
   /** The newest start Android delivered: stopping names it, so a start that came after isn't stopped with it. */
   private var lastStart = 0
-  /** No sound for this long while it should be recording: the microphone is opened again. */
-  private val stalledAfterMs = 4000L
   private val watch = object : Runnable {
     override fun run() {
       if (!running) return
-      if (!paused && !reopen && SystemClock.elapsedRealtime() - lastSound > stalledAfterMs) {
+      if (!paused && !reopen && SystemClock.elapsedRealtime() - lastSound > STALLED_MS) {
         // a read that never returns (the phone's audio went away under it: after a call, a headset pulled) is ended
         // from here; the recording thread then opens the microphone again
         reopen = true
@@ -238,33 +279,39 @@ class RecorderService : Service() {
   override fun onCreate() {
     super.onCreate()
     instance = this
-    getSystemService(NotificationManager::class.java).createNotificationChannel(
-      NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Shown while Parachute records, with Pause and Stop"
-        setShowBadge(false)
-      }
-    )
+    val nm = getSystemService(NotificationManager::class.java)
+    nm.createNotificationChannel(NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW).apply {
+      description = "Shown while Parachute records, with Pause and Stop"
+      setShowBadge(false)
+    })
+    // a recording that ended by itself is the one notice to be noticed: it makes a sound
+    nm.createNotificationChannel(NotificationChannel(CHANNEL_ENDED, "A recording stopped by itself", NotificationManager.IMPORTANCE_DEFAULT).apply {
+      description = "When the storage filled or the microphone stopped while Parachute was recording"
+    })
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     lastStart = startId
     when (intent?.action) {
       ACTION_START -> begin()
-      ACTION_PAUSE -> setPaused(true)
-      ACTION_RESUME -> setPaused(false)
-      ACTION_STOP -> end("")
+      // (the notification's own buttons: whichever recording is going)
+      ACTION_PAUSE -> own?.let { setPaused(it, true) }
+      ACTION_RESUME -> own?.let { setPaused(it, false) }
+      ACTION_STOP -> own?.let { end(it, "") }
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
       else -> {}
     }
     // nothing to record (a tap on a notification that outlived its recording, or Android's own restart)
-    if (live == null && !running) stopSelf(startId)
+    if (own == null && live == null) stopSelf(startId)
     return START_NOT_STICKY
   }
 
   private fun begin() {
-    val l = live
-    if (l == null || running) return
+    val l = live ?: return
+    if (own != null) return
+    // stopped before it began: nothing was opened, nothing is kept
+    if (l.cancelled) { l.dir.deleteRecursively(); finished(l); return }
     // the service may be the one the last recording used (Android hadn't let it go yet): it begins clean
     synchronized(lock) { why = ""; paused = false }
     reopen = false
@@ -274,29 +321,36 @@ class RecorderService : Service() {
       // Android refused (the app wasn't on screen, or the microphone isn't allowed)
       Log.w(TAG, "the recording service couldn't start: ${e.javaClass.simpleName}")
       l.failed = "Android didn't let the recording start."
+      l.dir.deleteRecursively()
       finished(l)
       return
     }
+    own = l
     running = true
     wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parachute:recorder").also {
       it.setReferenceCounted(false)
       it.acquire()
     }
     thread = Thread({ capture(l) }, "parachute-recorder").also { it.start() }
+    // Stop came while it was beginning (after the look above): it ends at once
+    if (l.cancelled) end(l, "")
   }
 
-  private fun setPaused(now: Boolean) {
-    val l = live ?: return
-    if (!running || paused == now) return
+  private fun setPaused(l: Live, now: Boolean) {
+    if (own !== l || !running || paused == now) return
+    if (!now) {
+      // going on: awake again, and the quiet of the pause isn't taken for a microphone that stopped
+      lastSound = SystemClock.elapsedRealtime()
+      wake?.acquire()
+    }
     synchronized(lock) { paused = now; lock.notifyAll() }
     l.state = if (now) "paused" else "recording"
     notifyOngoing(l)
   }
 
-  private fun end(reason: String) {
-    // never began (Android refused the service): let who waits go. Ending already: its thread says when it is done
-    if (thread == null) { live?.let { finished(it) }; return }
-    if (!running) return
+  /** Ends `l` if it is the one this service is making; its thread says when it is done. */
+  private fun end(l: Live, reason: String) {
+    if (own !== l || !running) return
     synchronized(lock) { if (why.isEmpty()) why = reason; running = false; lock.notifyAll() }
     // a read waiting on a microphone that gives nothing would keep Stop waiting with it
     try { mic?.stop() } catch (e: Exception) { /* gone already */ }
@@ -306,21 +360,24 @@ class RecorderService : Service() {
   override fun onTaskRemoved(rootIntent: Intent?) { /* keep recording */ }
 
   override fun onDestroy() {
-    end("")
-    thread?.let { try { it.join(5000) } catch (e: InterruptedException) { /* going anyway */ } }
+    own?.let { end(it, "") }
+    thread?.let { try { it.join(3000) } catch (e: InterruptedException) { /* going anyway */ } }
     recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
     wake?.let { if (it.isHeld) it.release() }
     if (instance === this) instance = null
     super.onDestroy()
   }
 
-  /** The recording is over (ended, or never began): tell who waits, drop the notification, stop. */
+  /** `l` is over (ended, or never began): tell who waits, drop the notification, stop. */
   private fun finished(l: Live) {
     l.began.countDown()
     main.post {
-      wake?.let { if (it.isHeld) it.release() }
-      thread = null
-      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      if (own === l || own == null) {
+        wake?.let { if (it.isHeld) it.release() }
+        own = null
+        thread = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      }
       // only now is there room for the next recording: its start can't arrive before this one let go of the
       // foreground, and stopSelf below leaves the service be if that start is already on its way
       release(l)
@@ -329,14 +386,23 @@ class RecorderService : Service() {
     }
   }
 
-  private fun meta(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null): JSONObject {
-    val m = Recordings.read(l.dir) ?: JSONObject()
-    m.put("id", l.id).put("subject", l.subject).put("name", m.optString("name", l.name)).put("state", state)
-      .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
-    if (!m.has("started")) m.put("started", System.currentTimeMillis())
-    if (stopped.isNotEmpty()) m.put("stopped", stopped)
-    if (gaps != null && gaps.length() > 0) m.put("gaps", gaps)
-    return m
+  /** What meta.json says of `l` now. Mid-recording a write that fails is logged and the recording goes on: the
+   *  files say what was heard, whatever meta.json says (Recordings.recover). */
+  private fun note(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null, must: Boolean = false) {
+    try {
+      synchronized(Recordings.lock) {
+        val m = Recordings.read(l.dir) ?: JSONObject()
+        m.put("id", l.id).put("subject", l.subject).put("name", m.optString("name", l.name)).put("state", state)
+          .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
+        if (!m.has("started")) m.put("started", System.currentTimeMillis())
+        if (stopped.isNotEmpty()) m.put("stopped", stopped)
+        if (gaps != null && gaps.length() > 0) m.put("gaps", gaps)
+        Recordings.write(l.dir, m)
+      }
+    } catch (e: Exception) {
+      if (must) throw e
+      Log.w(TAG, "meta.json wasn't written: ${e.javaClass.simpleName}")
+    }
   }
 
   /** The microphone, at 48 kHz or else 16 kHz; `only`: at that rate (opened again mid-recording, the encoder's). */
@@ -355,6 +421,15 @@ class RecorderService : Service() {
     return null
   }
 
+  /** Starts a microphone just opened. It is `mic` from before it starts, so Android's word on it (silenced, or
+   *  not) isn't missed; what Android says of it right now is read too. */
+  private fun startMic(r: AudioRecord, l: Live): Boolean {
+    mic = r
+    val ok = try { r.startRecording(); r.recordingState == AudioRecord.RECORDSTATE_RECORDING } catch (e: Exception) { false }
+    if (ok && Build.VERSION.SDK_INT >= 29) l.silenced = try { r.activeRecordingConfiguration?.isClientSilenced == true } catch (e: Exception) { false }
+    return ok
+  }
+
   /** The debug build's test voice, or null (see TEST_VOICE). */
   private fun testVoice(): ShortArray? {
     if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
@@ -369,14 +444,13 @@ class RecorderService : Service() {
   private fun capture(l: Live) {
     var record: AudioRecord? = null
     var codec: MediaCodec? = null
-    var reopens = 0
     var writer: OggOpus.Writer? = null
     var stream: FileOutputStream? = null
     val gaps = JSONArray()
     var stopped = ""
+    var broke = false
     try {
       record = openRecord() ?: throw Refused("The microphone couldn't be opened.")
-      mic = record
       val rate = record.sampleRate
       codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
       codec.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, rate, 1).apply {
@@ -384,10 +458,9 @@ class RecorderService : Service() {
         setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8192)
       }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
       codec.start()
-      record.startRecording()
-      if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw Refused("The microphone is in use by something else.")
       watchSilenced(l)
-      Recordings.write(l.dir, meta(l, "recording"))
+      if (!startMic(record, l)) throw Refused("The microphone is in use by something else.")
+      note(l, "recording", must = true)
       l.began.countDown()
       lastSound = SystemClock.elapsedRealtime()
       main.postDelayed(watch, 2000)
@@ -407,15 +480,20 @@ class RecorderService : Service() {
       var levelSum = 0.0
       var levelN = 0
       var wasHeld = false
+      var tries = 0 // at opening the microphone again, since it last gave sound
       val serial = (System.nanoTime() and 0x7fffffff).toInt()
 
       fun open(): OggOpus.Writer {
         val out = FileOutputStream(Recordings.part(l.dir, l.parts))
         stream = out
-        return OggOpus.Writer(out, head!!, serial + l.parts, OggOpus.RATE) {
-          // a page a second reaches the file; every five seconds it is made durable (the battery pulled loses that much)
+        // the encoder's lead-in is skipped once, at the recording's start: a later part begins mid-sound, and a
+        // player drops nothing of it
+        val h = if (l.parts == 0) head!! else OggOpus.head(0, rate)
+        return OggOpus.Writer(out, h, serial + l.parts, OggOpus.RATE) { force ->
+          // a page a second reaches the file; every five seconds it is made durable (the battery pulled loses that
+          // much), and at once where it must not be lost (a pause, the part's end)
           val now = SystemClock.elapsedRealtime()
-          if (now - lastSync >= 5000) { out.fd.sync(); lastSync = now }
+          if (force || now - lastSync >= 5000) { out.fd.sync(); lastSync = now }
         }
       }
       fun drain(untilEnd: Boolean) {
@@ -431,23 +509,26 @@ class RecorderService : Service() {
             if (csd != null && csd.remaining() >= 19) { val h = ByteArray(csd.remaining()); csd.duplicate().get(h); if (String(h, 0, 8, Charsets.US_ASCII) == "OpusHead") head = h.copyOf(19).also { it[18] = 0 } }
             continue
           }
+          if (i == -3) continue // INFO_OUTPUT_BUFFERS_CHANGED: nothing to take, and not the end
           if (i < 0) { if (untilEnd && i == MediaCodec.INFO_TRY_AGAIN_LATER) continue; return }
           val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
           if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
             val packet = ByteArray(info.size)
             codec.getOutputBuffer(i)!!.apply { position(info.offset); get(packet) }
             if (head == null) head = OggOpus.head(312, rate)
-            var w = writer ?: open().also { writer = it; l.parts++ }
-            // a new file at a packet's edge once this one holds ten minutes: nothing is lost between them
-            if (w.samples >= PART_SAMPLES) {
-              w.close()
-              doneBefore += w.samples; bytesBefore += w.bytes
-              w = open().also { writer = it; l.parts++ }
-              Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
-            }
-            w.write(packet)
+            val w = writer ?: open().also { writer = it; l.parts++ }
+            // the packet that fills ten minutes ends this file, on a page of its own sound; the next one opens the
+            // next file: nothing is lost between them
+            val last = w.samples + OggOpus.samplesIn(packet) >= PART_SAMPLES
+            w.write(packet, end = last)
             l.samples = doneBefore + w.samples
             l.bytes = bytesBefore + w.bytes
+            if (last) {
+              doneBefore += w.samples; bytesBefore += w.bytes
+              writer = null
+              stream = null
+              note(l, l.state, gaps = gaps)
+            }
           }
           codec.releaseOutputBuffer(i, false)
           if (end) return
@@ -456,49 +537,44 @@ class RecorderService : Service() {
 
       while (running) {
         if (paused) {
-          // the microphone is let go while paused (its indicator goes out), and opened again on Resume
+          // nothing waits in memory through a pause; the microphone is let go (its indicator goes out), and opened
+          // again on Resume
+          writer?.flushPage()
           try { record?.stop() } catch (e: Exception) { /* opened again below */ }
-          Recordings.write(l.dir, meta(l, "paused", gaps = gaps))
+          note(l, "paused", gaps = gaps)
           wake?.let { if (it.isHeld) it.release() }
           synchronized(lock) { while (paused && running) lock.wait() }
           if (!running) break
           wake?.acquire()
           lastSound = SystemClock.elapsedRealtime()
-          try { record?.startRecording() } catch (e: Exception) { /* opened again below */ }
-          if (record?.recordingState != AudioRecord.RECORDSTATE_RECORDING) reopen = true
-          Recordings.write(l.dir, meta(l, "recording", gaps = gaps))
+          if (record == null || !startMic(record, l)) reopen = true
+          note(l, "recording", gaps = gaps)
           continue
         }
         if (reopen) {
           // the microphone went away under the recording (an error, or no sound for some seconds): it is opened
           // again, every few seconds for about a minute, and for as long as a call lasts. What was heard stays, the
-          // stretch without sound is noted, and the recording goes on
+          // stretch without sound is noted, and the recording goes on. It counts as back once it gives sound
+          if (!l.stalled) {
+            l.stalled = true
+            writer?.flushPage()
+            main.post { own?.let { notifyOngoing(it) } }
+          }
+          mic = null
           try { record?.release() } catch (e: Exception) { /* gone */ }
           record = null
-          mic = null
-          l.stalled = true
-          val again = openRecord(rate)
-          val ok = again != null && try { again.startRecording(); again.recordingState == AudioRecord.RECORDSTATE_RECORDING } catch (e: Exception) { false }
-          if (!ok) {
-            again?.release()
+          if (tries++ > 0) {
             val inCall = getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
-            if (!inCall && ++reopens > 20) { stopped = "mic"; break }
-            if (reopens == 1 || inCall) main.post { live?.let { notifyOngoing(it) } }
+            if (inCall) tries = 1 else if (tries > 20) { stopped = "mic"; break }
             synchronized(lock) { if (running && !paused) lock.wait(3000) }
-            continue
+            if (!running || paused) continue
           }
-          Log.i(TAG, "the microphone was opened again")
-          record = again
-          mic = again
-          reopens = 0
-          reopen = false
-          l.stalled = false
-          lastSound = SystemClock.elapsedRealtime()
-          // one note for one place in the recording, however many tries it took there
-          val last = if (gaps.length() > 0) gaps.getJSONObject(gaps.length() - 1) else null
-          if (last == null || last.optDouble("at", -1.0) != l.seconds()) gaps.put(JSONObject().put("at", l.seconds()).put("why", "mic"))
-          Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
-          main.post { live?.let { notifyOngoing(it) } }
+          val again = openRecord(rate)
+          if (again != null && startMic(again, l)) {
+            record = again
+            reopen = false
+            lastSound = SystemClock.elapsedRealtime()
+          } else { mic = null; again?.release() }
           continue
         }
         val n = record!!.read(pcm, 0, frame, AudioRecord.READ_BLOCKING)
@@ -506,17 +582,28 @@ class RecorderService : Service() {
         if (n < 0) { reopen = true; continue }
         if (n == 0) { if (!reopen) Thread.sleep(5); continue }
         lastSound = SystemClock.elapsedRealtime()
+        if (l.stalled) {
+          // it gives sound again: one note for one place in the recording, however many tries it took there
+          Log.i(TAG, "the microphone is back")
+          l.stalled = false
+          tries = 0
+          val last = if (gaps.length() > 0) gaps.getJSONObject(gaps.length() - 1) else null
+          if (last == null || last.optDouble("at", -1.0) != l.seconds()) gaps.put(JSONObject().put("at", l.seconds()).put("why", "mic"))
+          note(l, l.state, gaps = gaps)
+          main.post { own?.let { notifyOngoing(it) } }
+        }
         // a call, or another app that outranks this one: Android hands over silence. That stretch is left out, and
         // noted, and the recording goes on when the microphone is back
         val held = l.silenced
         if (held != wasHeld) {
           wasHeld = held
           if (held) {
+            writer?.flushPage()
             val last = if (gaps.length() > 0) gaps.getJSONObject(gaps.length() - 1) else null
             if (last == null || last.optDouble("at", -1.0) != l.seconds()) gaps.put(JSONObject().put("at", l.seconds()).put("why", "call"))
           }
-          Recordings.write(l.dir, meta(l, l.state, gaps = gaps))
-          main.post { live?.let { notifyOngoing(it) } }
+          note(l, l.state, gaps = gaps)
+          main.post { own?.let { notifyOngoing(it) } }
         }
         if (held) continue
         if (voice != null) for (k in 0 until n) { pcm[k] = (pcm[k] + voice[voiceAt]).coerceIn(-32768, 32767).toShort(); voiceAt = (voiceAt + 1) % voice.size }
@@ -524,8 +611,10 @@ class RecorderService : Service() {
         levelN += n
         if (levelN >= rate / 10) { l.level(min(1.0, sqrt(sqrt(levelSum / levelN) * 4)).toFloat()); levelSum = 0.0; levelN = 0 }
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, 0, n)
-        // every sample goes in: wait for room in the encoder, taking what it has finished meanwhile
-        while (running) {
+        // every sample goes in: wait for room in the encoder, taking what it has finished meanwhile. An encoder that
+        // takes nothing for five seconds has stopped: the recording ends with what it has
+        val feedBy = SystemClock.elapsedRealtime() + 5000
+        while (true) {
           val i = codec.dequeueInputBuffer(20_000)
           if (i >= 0) {
             codec.getInputBuffer(i)!!.apply { clear(); put(bytes, 0, n * 2) }
@@ -534,6 +623,8 @@ class RecorderService : Service() {
             break
           }
           drain(false)
+          if (!running) break
+          if (SystemClock.elapsedRealtime() > feedBy) throw IllegalStateException("the encoder stopped taking sound")
         }
         drain(false)
         val now = SystemClock.elapsedRealtime()
@@ -542,41 +633,46 @@ class RecorderService : Service() {
           if (l.dir.usableSpace < Recordings.MIN_FREE) { stopped = "storage"; break }
         }
       }
-      // what the encoder still holds, then the last page
-      if (stopped != "storage") {
-        try {
-          val i = codec.dequeueInputBuffer(200_000)
-          if (i >= 0) { codec.queueInputBuffer(i, 0, 0, fed * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); drain(true) }
-        } catch (e: Exception) { /* what was written is whole */ }
-      }
+      // what the encoder still holds, then the last page (there is room for it: the storage check stops with 16 MB free)
+      try {
+        val i = codec.dequeueInputBuffer(200_000)
+        if (i >= 0) { codec.queueInputBuffer(i, 0, 0, fed * 1_000_000L / rate, MediaCodec.BUFFER_FLAG_END_OF_STREAM); drain(true) } else drain(false)
+      } catch (e: java.io.IOException) { throw e } catch (e: Exception) { /* what was written is whole */ }
     } catch (e: Exception) {
       Log.w(TAG, "the recording stopped: ${e.javaClass.simpleName}: ${e.message}")
       // the disk refusing a write is the storage running out; anything else is the microphone or the encoder
+      broke = true
       stopped = if (e is java.io.IOException) "storage" else "mic"
       if (l.began.count > 0) l.failed = if (e is Refused) e.message!! else "The recording couldn't start."
     } finally {
-      try { writer?.close() } catch (e: Exception) { try { stream?.close() } catch (e2: Exception) { /* closed */ } }
-      try { record?.stop() } catch (e: Exception) { /* not started */ }
-      record?.release()
-      mic = null
+      running = false
       main.removeCallbacks(watch)
+      try { writer?.close() } catch (e: Exception) { /* closed below */ }
+      try { stream?.close() } catch (e: Exception) { /* closed */ }
+      val r = record
+      mic = null
+      try { r?.stop() } catch (e: Exception) { /* not started */ }
+      r?.release()
       try { codec?.stop() } catch (e: Exception) { /* not started */ }
       codec?.release()
       recordingCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioRecordingCallback(it) }
       recordingCallback = null
       if (why.isNotEmpty()) stopped = why
-      if (l.samples == 0L) {
+      // the files say what was kept, whatever the counters said: a part with nothing but its headers isn't one, and
+      // after a failed write the time is what the files hold
+      val all = Recordings.parts(l.dir)
+      val empty = all.isNotEmpty() && (try { OggOpus.scan(all.last()).samples } catch (e: Exception) { 1L }) <= 0L
+      val files = if (empty) all.dropLast(1).also { all.last().delete() } else all
+      if (broke && files.isNotEmpty()) l.samples = files.sumOf { f -> try { OggOpus.scan(f).samples } catch (e: Exception) { 0L } }
+      if (l.samples == 0L || files.isEmpty()) {
         // nothing was heard: no recording is kept
         l.dir.deleteRecursively()
       } else {
-        // the files say what was kept, whatever the counters said
-        val files = Recordings.parts(l.dir)
         l.parts = files.size
         l.bytes = files.sumOf { it.length() }
-        try { Recordings.write(l.dir, meta(l, "done", stopped, gaps)) } catch (e: Exception) { /* recovered on the next open */ }
+        note(l, "done", stopped, gaps) // (if this can't be written, the next open recovers it from the files)
         if (stopped == "storage" || stopped == "mic") ended(l, stopped)
       }
-      running = false
       finished(l)
     }
   }
@@ -603,39 +699,44 @@ class RecorderService : Service() {
   private fun act(action: String, code: Int): PendingIntent =
     PendingIntent.getService(this, code, Intent(this, RecorderService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-  /** The notification while it records: its name, the running time, Pause or Resume, Stop. */
+  /** The notification while it records: its name, the running time, Pause or Resume, Stop. On a locked screen: that
+   *  it records and for how long, without the name. */
   private fun ongoing(l: Live): Notification {
     val isPaused = l.state == "paused"
     val held = l.held.isNotEmpty()
-    val b = NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(R.drawable.ic_notify)
-      .setContentTitle(if (isPaused) "Recording paused" else if (held) "Recording is waiting" else "Recording")
-      .setContentText(if (!held || isPaused) l.name else if (l.held == "call") "A call has the microphone. It goes on when the call ends." else "Waiting for the microphone. It goes on when it is back.")
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setCategory(NotificationCompat.CATEGORY_SERVICE)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-      .setContentIntent(openApp())
-    if (!isPaused && !held) {
+    fun base(): NotificationCompat.Builder {
+      val b = NotificationCompat.Builder(this, CHANNEL)
+        .setSmallIcon(R.drawable.ic_notify)
+        .setContentTitle(if (isPaused) "Recording paused" else if (held) "Recording is waiting" else "Recording")
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .setContentIntent(openApp())
       // Android counts the time itself from when this much was recorded
-      b.setUsesChronometer(true).setShowWhen(true).setWhen(System.currentTimeMillis() - (l.seconds() * 1000).toLong())
-    } else b.setShowWhen(false)
+      if (!isPaused && !held) b.setUsesChronometer(true).setShowWhen(true).setWhen(System.currentTimeMillis() - (l.seconds() * 1000).toLong())
+      else b.setShowWhen(false)
+      return b
+    }
+    val b = base()
+      .setContentText(if (!held || isPaused) l.name else if (l.held == "call") "A call has the microphone. It goes on when the call ends." else "Waiting for the microphone. It goes on when it is back.")
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(base().build())
     if (isPaused) b.addAction(0, "Resume", act(ACTION_RESUME, 2)) else b.addAction(0, "Pause", act(ACTION_PAUSE, 1))
     b.addAction(0, "Stop", act(ACTION_STOP, 3))
     return b.build()
   }
 
   private fun notifyOngoing(l: Live) {
-    if (!running) return
+    if (!running || own !== l) return
     try { getSystemService(NotificationManager::class.java).notify(ONGOING_ID, ongoing(l)) } catch (e: Exception) { /* not allowed to show: it records all the same */ }
   }
 
-  /** It stopped by itself: said once, where the person will see it. */
+  /** It stopped by itself: said once, where the person will notice. */
   private fun ended(l: Live, stopped: String) {
     val text = if (stopped == "storage") "This phone's storage is full. What was recorded is kept." else "The microphone stopped. What was recorded is kept."
     try {
-      getSystemService(NotificationManager::class.java).notify(ENDED_ID, NotificationCompat.Builder(this, CHANNEL)
+      getSystemService(NotificationManager::class.java).notify(ENDED_ID, NotificationCompat.Builder(this, CHANNEL_ENDED)
         .setSmallIcon(R.drawable.ic_notify).setContentTitle("Recording stopped").setContentText(text)
         .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(openApp()).build())
     } catch (e: Exception) { /* not allowed to show */ }

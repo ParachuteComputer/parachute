@@ -14,8 +14,9 @@ class OggOpusTest {
   /** A 20 ms packet as the encoder gives them: its first byte says so (CELT, fullband, one frame). */
   private fun packet(size: Int = 60, fill: Int = 7) = ByteArray(size) { if (it == 0) 0xF8.toByte() else fill.toByte() }
 
+  // (no pre-skip in most of these, so a file's length is its packets'; one test below is about the pre-skip)
   private fun write(file: File, packets: Int, close: Boolean = true): OggOpus.Writer {
-    val w = OggOpus.Writer(FileOutputStream(file), OggOpus.head(312, 48000), 99)
+    val w = OggOpus.Writer(FileOutputStream(file), OggOpus.head(0, 48000), 99)
     repeat(packets) { w.write(packet()) }
     if (close) w.close()
     return w
@@ -100,11 +101,65 @@ class OggOpusTest {
 
   @Test fun largePacketsAreLacedAndNeverSplitAcrossPages() {
     val f = tmp()
-    val w = OggOpus.Writer(FileOutputStream(f), OggOpus.head(312, 48000), 5)
+    val w = OggOpus.Writer(FileOutputStream(f), OggOpus.head(0, 48000), 5)
     // 300 packets of 600 bytes: three lacing values each, so a page takes 85 at most
     repeat(300) { w.write(packet(600)) }
     w.close()
     assertEquals(300L * 960, OggOpus.scan(f).samples)
     assertEquals(f.length(), OggOpus.scan(f).end)
+  }
+
+  /** Each page of a file: its flags, how many lacing values it has, its position. */
+  private fun pages(f: File): List<Triple<Int, Int, Long>> {
+    val b = f.readBytes()
+    val out = ArrayList<Triple<Int, Int, Long>>()
+    var at = 0
+    while (at + 27 <= b.size) {
+      val segs = b[at + 26].toInt() and 0xff
+      var granule = 0L
+      for (i in 0 until 8) granule = granule or ((b[at + 6 + i].toLong() and 0xff) shl (8 * i))
+      out.add(Triple(b[at + 5].toInt(), segs, granule))
+      at += 27 + segs + (0 until segs).sumOf { b[at + 27 + it].toInt() and 0xff }
+    }
+    return out
+  }
+
+  @Test fun whatIsHeardIsThePacketsLessTheEncodersLeadIn() {
+    val f = tmp()
+    val w = OggOpus.Writer(FileOutputStream(f), OggOpus.head(312, 48000), 7)
+    repeat(100) { w.write(packet()) } // 2 s of packets
+    assertEquals(100L * 960 - 312, w.samples)
+    w.close()
+    // a page's position counts the lead-in (RFC 7845): the last one is all the packets decode to
+    assertEquals(100L * 960, pages(f).last().third)
+    assertEquals(100L * 960 - 312, OggOpus.scan(f).samples)
+  }
+
+  @Test fun aPartsLastPacketPutsTheEndOnAPageThatHoldsSound() {
+    val f = tmp()
+    val w = OggOpus.Writer(FileOutputStream(f), OggOpus.head(0, 48000), 3)
+    repeat(49) { w.write(packet()) }
+    w.write(packet(), end = true) // the packet that fills the second, and the part
+    val last = pages(f).last()
+    assertEquals(0x04, last.first)
+    assertEquals(50, last.second)
+    assertEquals(50L * 960, OggOpus.scan(f).samples)
+    w.close() // closed already: nothing more is written
+    assertEquals(3, pages(f).size)
+  }
+
+  @Test fun beforeAPauseWhatHasGatheredGoesToTheFile() {
+    val f = tmp()
+    var forced = 0
+    val w = OggOpus.Writer(FileOutputStream(f), OggOpus.head(0, 48000), 3, sync = { force -> if (force) forced++ })
+    repeat(20) { w.write(packet()) } // 0.4 s: no page yet
+    assertEquals(0L, OggOpus.scan(f).samples)
+    w.flushPage()
+    assertEquals(20L * 960, OggOpus.scan(f).samples)
+    assertEquals(1, forced)
+    w.flushPage() // nothing gathered: no empty page
+    assertEquals(3, pages(f).size)
+    w.close()
+    assertEquals(2, forced)
   }
 }

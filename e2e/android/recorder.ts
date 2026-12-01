@@ -6,7 +6,7 @@
 //   scripts/android-drive.sh <debug.apk> recorder <folder>
 // RECORDER_MINUTES: how long the screen-off recording runs (default 2; the proof run uses 90).
 // RECORDER_WORDS_MINUTES: how long to wait at the end for the hub to write every part's words (a hub with a transcriber).
-// RECORDER_STAGES: which of screenoff,call,kill,storage,send to walk (default: all).
+// RECORDER_STAGES: which of pause,screenoff,call,swipe,kill,storage,send to walk (default: all).
 // RECORDER_VOICE: a 16-bit mono 48 kHz PCM file mixed into the microphone's sound by the debug build
 // (RecorderService.kt TEST_VOICE): the test phone's microphone hears nothing, and a transcript needs words.
 import { existsSync, writeFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import { phone, wait } from "./phone";
 const PKG = "computer.parachute.app";
 const MINUTES = Number(process.env.RECORDER_MINUTES ?? 2);
 const WORDS_MINUTES = Number(process.env.RECORDER_WORDS_MINUTES ?? 0);
-const STAGES = new Set((process.env.RECORDER_STAGES ?? "screenoff,call,kill,storage,send").split(",").filter(Boolean));
+const STAGES = new Set((process.env.RECORDER_STAGES ?? "pause,screenoff,call,swipe,kill,storage,send").split(",").filter(Boolean));
 const out = process.env.DRIVE_OUT ?? "android-drive";
 const ph = await phone(process.argv[2]);
 const { hub, nsec } = ph.world;
@@ -154,6 +154,28 @@ await ph.shot("recording");
 // the phone's own notification, pulled down
 await sh("cmd statusbar expand-notifications"); await wait(1500); await ph.shot("notification"); await sh("cmd statusbar collapse"); await wait(800);
 
+// Pause holds the time and lets the microphone go; Resume goes on in the same recording (in the app, then from the
+// phone's own notification, which reaches the service with no app in between)
+if (STAGES.has("pause")) {
+  await applet().getByRole("button", { name: "Pause", exact: true }).click();
+  await until("Pause didn't pause", () => visible(applet().getByText("Paused. Resume goes on in the same recording.") as never), 15);
+  const at = secondsOf(await timer());
+  await wait(4000);
+  if (secondsOf(await timer()) !== at) await fail("the time ran on while paused");
+  const mic = await sh("dumpsys audio | grep -c 'session:.*computer.parachute.app' ; cmd appops query-op --user 0 RECORD_AUDIO allow | grep -c parachute");
+  say(`paused at ${at} s; on disk ${JSON.stringify((await onDisk()).at(-1)?.meta?.state)}; the service still in the foreground: ${(await service()).foreground} (${mic.replace(/\s+/g, " ").trim()})`);
+  await ph.shot("paused");
+  await applet().getByRole("button", { name: "Resume", exact: true }).click();
+  await until("Resume didn't go on", async () => secondsOf(await timer()) >= at + 3, 30);
+  // the same from the notification: its buttons are the service's own
+  await sh(`am startservice -n ${PKG}/.RecorderService -a ${PKG}.RECORD_PAUSE`);
+  await until("the notification's Pause didn't pause", () => visible(applet().getByText("Paused. Resume goes on in the same recording.") as never), 15);
+  await sh(`am startservice -n ${PKG}/.RecorderService -a ${PKG}.RECORD_RESUME`);
+  const t = secondsOf(await timer());
+  await until("the notification's Resume didn't go on", async () => secondsOf(await timer()) >= t + 3, 30);
+  say(`resumed in the app and from the service's own buttons; now ${await timer()}`);
+}
+
 // 3. the screen off, the phone idle (Doze forced), for MINUTES: it goes on, and the file grows on disk meanwhile
 if (STAGES.has("screenoff")) {
   const before = secondsOf(await timer());
@@ -202,6 +224,31 @@ if (STAGES.has("call")) {
   say(`after the call: it went on from ${t1} s (before the call: ${before} s); gaps ${JSON.stringify(mid?.meta?.gaps ?? [])}`);
   if (!held) say("NOTE: this phone's call did not silence the microphone, so the pause for a call was not exercised here");
   await ph.shot("after-call");
+}
+
+// the app swiped away from the recent apps while it records: the recording goes on, and the app opened again finds it
+if (STAGES.has("swipe")) {
+  const before = (await onDisk()).at(-1)!.parts.reduce((n, x) => n + x.bytes, 0);
+  const task = /taskId=(\d+)[^\n]*computer\.parachute\.app/.exec(await sh("am stack list"))?.[1] ?? /Task id #(\d+)/.exec(await sh(`dumpsys activity activities | grep -B2 -m1 ${PKG}`))?.[1];
+  say(`swiped away (task ${task}): ${(await sh(`am stack remove ${task}`)).trim() || "removed"}`);
+  await wait(8000);
+  const svc2 = await service();
+  const after = (await onDisk()).at(-1)!.parts.reduce((n, x) => n + x.bytes, 0);
+  say(`with no screen: the service ${svc2.running && svc2.foreground ? "is still in the foreground" : "is gone"}; on disk ${before} -> ${after} bytes; activity ${(await sh(`dumpsys activity activities | grep -c 'ActivityRecord.*${PKG}'`)).trim()}`);
+  if (!svc2.running || after <= before) await fail("swiping the app away ended the recording");
+  await sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1`);
+  await wait(4000);
+  await ph.reconnect();
+  for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
+  // the app's own line says it is recording, on whatever screen it opened
+  await until("the app opened again doesn't say it is recording", () => visible(p().locator(".recording-line")), 90);
+  await ph.shot("opened-again-still-recording");
+  await toApplets();
+  await openRecorder();
+  await until("Recorder doesn't show the recording going", async () => secondsOf(await timer()) > 0, 30);
+  const t1 = secondsOf(await timer()); await wait(4000);
+  if (secondsOf(await timer()) <= t1) await fail("the recording found again isn't going on");
+  say(`opened again: Recorder shows it going, ${await timer()}`);
 }
 
 // 5. Stop: the recording is kept, named, and its files are whole

@@ -34,7 +34,7 @@ for it.
 | **Android 14+** | A microphone service can only start while the app is on screen, and can't be restarted from the background. | It starts on the person's tap. It is never sticky: if Android kills it, what was heard is on disk for the next open. |
 | **The process dies** (killed, crash, out of memory, battery) | A recording held in memory is gone. An MP4/M4A is unplayable: its index (`moov`) is written at stop. | Ogg Opus, a page a second, each page whole and checksummed, made durable every five seconds. A file cut anywhere plays to its last page. Recovery cuts a torn page off and lists it. |
 | **Out of memory on long blobs** | An hour as one Blob, then an ArrayBuffer, then across the bridge: three copies. | Nothing is held. Parts of ten minutes (about 2 MB) are the largest thing ever in memory. |
-| **A phone call** | Android hands other apps silence while a call has the microphone. | The service is told (`AudioRecordingCallback`, `isClientSilenced`): that stretch is left out and noted, and it goes on by itself after. |
+| **A phone call** | Android hands other apps silence while a call has the microphone. On some phones the microphone's stream dies with the call. | The service is told (`AudioRecordingCallback`, `isClientSilenced`): that stretch is left out and noted, and it goes on by itself after. A microphone that gives no sound for four seconds is opened again, for as long as the call lasts. |
 | **Storage full** | A write fails; a platform recorder leaves a broken file. | Checked before start (32 MB) and every ten seconds (16 MB): it stops, closes the file whole and says so in a notification. |
 | **The upload** | One request: a drop starts over, or the recording is thrown away with the screen. | The recording stays on the device until the person removes it. It goes up a part at a time; what landed is noted after each; sending again goes on from there. |
 | **iOS** | A WKWebView's capture is cut when the app goes to the background. A native recorder needs the `audio` background mode and an `AVAudioSession`, loses the session to a call or Siri (it must take it back on the interruption's end), and an M4A is unplayable after a kill. | Not built. Today iOS uses the page's recorder with the spool: it survives a crash, not the background. The native path is an `AVAudioEngine` plugin writing the same parts. |
@@ -56,10 +56,11 @@ One recorder for the whole app, one recording at a time, behind one interface (`
 - **Android 10+**: `RecorderService.kt`. `AudioRecord` (48 kHz mono) → `MediaCodec` Opus at 24 kbit/s (about 11 MB an
   hour) → our own Ogg writer (`OggOpus.kt`, 150 lines, so we decide when a page reaches the disk). Files live in the
   app's own folder, `files/recordings/<id>/000.ogg, 001.ogg, …` with `meta.json` beside them, never in a backup.
-  A new file starts at a packet's edge every ten minutes, so nothing falls between parts. The notification shows the
+  A new file starts at a packet's edge every ten minutes, so nothing falls between parts (a player needs a few
+  milliseconds to settle at each part's start). The notification shows the
   name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` and `src-tauri/src/recorder.rs` are
   the way in; Rust reads a part's bytes from disk.
-- **Everywhere else** (a browser, the Mac and Linux apps, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
+- **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
   minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
 - **Recovery** is the same on both: a recording nobody ended is measured from what is on disk and listed as
@@ -107,6 +108,13 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - **iOS and the Mac have no native recorder yet** (see the table). The Mac's page recorder is expected to go on in
   the background; that was not proved on a Mac in this work.
 - **Android 8 and 9** use the page's recorder (the Opus encoder came with Android 10).
+- **The Linux app can't record** (its window has media capture turned off, `src-tauri/src/lib.rs`); a Linux browser can.
+- **A recording stays with the applet that made it.** If that applet is revoked or removed, its recordings stay on
+  the device unseen until it is allowed again; there is no screen of the app's own to list or remove them yet
+  (owner: Uni to schedule).
+- **A slow or busy hub** can take longer over a ten-minute part than the hub allows a transcriber (120 s for a remote
+  one, 600 s for a local one). That part's place then says "Transcription unavailable (part N)"; its sound is in
+  the vault all the same.
 - **One recording at a time**, and the quick sheet can't open while a long one goes (the microphone is taken).
 - **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
 - **Power lost** (not a kill): up to the last five seconds may be missing.

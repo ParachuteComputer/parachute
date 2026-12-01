@@ -59,19 +59,21 @@ pub async fn rec_status<R: Runtime>(app: AppHandle<R>, since: i64) -> Result<Val
     call(&app, "status", serde_json::json!({ "since": since })).await
 }
 
+/// Pause, resume and stop name the applet whose recording it is; Kotlin leaves another's alone. No subject is the
+/// shell's own line, for whichever is going.
 #[tauri::command]
-pub async fn rec_pause<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
-    call(&app, "pause", Value::Null).await
+pub async fn rec_pause<R: Runtime>(app: AppHandle<R>, subject: Option<String>) -> Result<Value, String> {
+    call(&app, "pause", serde_json::json!({ "subject": subject })).await
 }
 
 #[tauri::command]
-pub async fn rec_resume<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
-    call(&app, "resume", Value::Null).await
+pub async fn rec_resume<R: Runtime>(app: AppHandle<R>, subject: Option<String>) -> Result<Value, String> {
+    call(&app, "resume", serde_json::json!({ "subject": subject })).await
 }
 
 #[tauri::command]
-pub async fn rec_stop<R: Runtime>(app: AppHandle<R>) -> Result<Value, String> {
-    call(&app, "stop", Value::Null).await
+pub async fn rec_stop<R: Runtime>(app: AppHandle<R>, subject: Option<String>) -> Result<Value, String> {
+    call(&app, "stop", serde_json::json!({ "subject": subject })).await
 }
 
 #[tauri::command]
