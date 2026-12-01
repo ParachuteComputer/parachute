@@ -20,5 +20,5 @@ export function hostedCsp(app: Record<string, string>): string {
  *  (a note's, an applet's). `/vault` is an older way in to Vault that a host keeping vaults at `/vault` takes for
  *  itself: nothing in the app leads there by a page load. */
 export function hostedManifest(app: Record<string, string>) {
-  return { contract: 1, csp: hostedCsp(app), spa: ["/", "/add", "/accept", "/oauth/callback", "/settings", "/open-link", "/key", "/key/pair", "/connect", "/capture", "/journal", "/v/*"] };
+  return { contract: 1, csp: hostedCsp(app), spa: ["/", "/add", "/accept", "/oauth/callback", "/settings", "/parts", "/open-link", "/key", "/key/pair", "/connect", "/capture", "/journal", "/v/*"] };
 }
