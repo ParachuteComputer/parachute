@@ -153,6 +153,8 @@ const CSS = `
 .vlt .folder-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 600 var(--fs-small) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--text); }
 .vlt .folder-count { flex: none; font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); }
 .vlt .folder > .pa-list { margin-bottom: 0; }
+/* the folders in a folder: set in under its name */
+.vlt .folders-in { margin: 2px 0 8px 14px; }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
@@ -372,8 +374,11 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const [folders, setFolders] = useState<{ name: string; count: number }[] | null>(null);
   // which folders are open on this device (they start folded: a folder's notes are read when it opens)
   const [opened, setOpened] = useSaved<string[]>(`open:${v.key}`, []);
-  // each open folder's own notes, a page at a time
-  type Part = { rows: Rec[]; next: number | null; busy: boolean };
+  // each open folder's own notes, a page at a time, and the folders in it (T-476: an import's Meetings, Projects, read
+  // when it opens; none from a vault that groups only by top folder, and then its notes are one list, as they were)
+  type Folder = { name: string; count: number };
+  // (`subsAt`: how many notes the folder held when its folders were read: they are read again only when that changes)
+  type Part = { rows: Rec[]; next: number | null; busy: boolean; subs?: Folder[]; subsAt?: number };
   const [parts, setParts] = useState<Record<string, Part>>({});
   const partsRef = useRef(parts);
   partsRef.current = parts;
@@ -396,7 +401,8 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   /** a folder's rows with what this screen kept laid over them (a note is never added to a folder it isn't in) */
   const overLocal = (list: Rec[]): Rec[] => list.map((r) => { const l = local.current.get(r.id); return l && (l.updatedAt ?? "") > (r.updatedAt ?? "") ? { ...r, ...l } : r; });
   /** is a path under one of the vault's folders (its notes are read in the folder, not in the list under them) */
-  const folderOfPath = (path: string) => (folderNow.current ?? []).find((x) => path.toLowerCase().startsWith(`${x.name.toLowerCase()}/`))?.name ?? null;
+  const folderOfPath = (path: string) => [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])]
+    .filter((x) => path.toLowerCase().startsWith(`${x.name.toLowerCase()}/`)).sort((a, b) => b.name.length - a.name.length)[0]?.name ?? null;
   const withLocal = (list: Rec[]): Rec[] => {
     let out = list;
     for (const [id, r] of [...local.current].reverse()) {
@@ -414,7 +420,29 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const readFolders = (): Promise<{ name: string; count: number }[]> =>
     typeof (vaults as { folders?: unknown }).folders !== "function" ? Promise.resolve([])
       : vaults.folders(v.key).then((f: { name: string; count: number }[]) => (folderNow.current = f.filter((x) => !isNotesFolder(x.name))), () => folderNow.current ?? []);
-  const readPart = (name: string, offset: number) => notesFrom(v.key, offset, { path: `${name}/` });
+  /** How many notes a known folder holds, as its parent's list (or the vault's) says. */
+  const countOf = (name: string) => [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])].find((f) => f.name === name)?.count;
+  /** a folder's page of its own notes (outside the folders in it); its first page reads those folders too, unless they
+   *  were read when it held as many notes as now (a refresh on every change would read them again for nothing) */
+  const readPart = async (name: string, offset: number, force = false): Promise<{ rows: Rec[]; next: number | null; subs: Folder[]; subsAt?: number }> => {
+    const had = partsRef.current[name], count = countOf(name);
+    const reread = offset === 0 && (force || !(had?.subs && count !== undefined && had.subsAt === count));
+    const subs: Folder[] = reread
+      ? (typeof (vaults as { folders?: unknown }).folders !== "function" ? [] : (await vaults.folders(v.key, `${name}/`).catch(() => had?.subs ?? []) as Folder[])
+          .filter((f) => f.name.length > name.length + 1 && f.name.toLowerCase().startsWith(`${name.toLowerCase()}/`)))
+      : had?.subs ?? [];
+    const page = await notesFrom(v.key, offset, { path: `${name}/`, outside: outsideOf(subs) });
+    // a note in a folder inside that wasn't read (moved there, the count unchanged): its folders are read again
+    if (!reread && offset === 0 && page.rows.some((r) => r.path.slice(name.length + 1).includes("/"))) return readPart(name, 0, true);
+    return { ...page, subs, subsAt: reread ? count : had?.subsAt };
+  };
+  /** Is a folder on screen: open (or shown open), inside folders that all are. */
+  const visible = (name: string): boolean => {
+    const known = [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])];
+    const lower = name.toLowerCase();
+    return (openedRef.current.includes(name) || passing(name)) && known.filter((f) => lower.startsWith(`${f.name.toLowerCase()}/`)).every((f) => openedRef.current.includes(f.name) || passing(f.name));
+  };
+  const sameSubs = (a?: Folder[], b?: Folder[]) => (a ?? []).map((f) => f.name).join("\n") === (b ?? []).map((f) => f.name).join("\n");
   const load = () => readFolders().then((fs) => {
     // the same folders as when the list was read before? Else what was read further down was read at other places
     const same = fs.map((f) => f.name).join("\n") === foldersRef.current;
@@ -425,11 +453,12 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
       setRows(withLocal(mergeHead(head, was, was !== null && n !== null)));
       setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
       setFailed(null);
-      // (the most recently opened eight: a frame may read 60 times in 10 s)
-      for (const name of fs.map((f) => f.name).filter((f) => openedRef.current.includes(f) && partsRef.current[f]).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
-        readPart(name, 0).then(({ rows: first, next: more }) => setParts((all) => {
-          const was = all[name];
-          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: was?.busy ?? false } };
+      // (the open folders on screen, the most recently opened eight: a frame may read 60 times in 10 s)
+      for (const name of Object.keys(partsRef.current).filter(visible).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
+        readPart(name, 0).then(({ rows: first, next: more, subs, subsAt }) => setParts((all) => {
+          // (other folders in it now: what was read further down was read outside other folders, so it starts again)
+          const was = sameSubs(all[name]?.subs, subs) ? all[name] : undefined;
+          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: all[name]?.busy ?? false, subs, subsAt } };
         }), () => {});
       }
     });
@@ -444,20 +473,25 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const readMore = (name: string) => {
     const was = partsRef.current[name];
     if (was?.busy || (was && was.next === null)) return;
-    setParts((all) => ({ ...all, [name]: { rows: was?.rows ?? [], next: was?.next ?? 0, busy: true } }));
-    readPart(name, was ? (was.next as number) : 0).then(({ rows: page, next: n }) => setParts((all) => {
+    // (the folders in it stay drawn while the next page is read, and after a read that fails)
+    setParts((all) => ({ ...all, [name]: { ...all[name], rows: was?.rows ?? [], next: was?.next ?? 0, busy: true } }));
+    readPart(name, was ? (was.next as number) : 0).then(({ rows: page, next: n, subs, subsAt }) => setParts((all) => {
       const now = all[name]?.rows ?? [], ids = new Set(now.map((r) => r.id));
-      return { ...all, [name]: { rows: overLocal([...now, ...page.filter((r) => !ids.has(r.id))]), next: n, busy: false } };
-    }), (e: unknown) => { toast(`${name} couldn't be read: ${said(e)}`, { error: true }); setParts((all) => ({ ...all, [name]: { rows: all[name]?.rows ?? [], next: all[name]?.next ?? 0, busy: false } })); });
+      return { ...all, [name]: { rows: overLocal([...now, ...page.filter((r) => !ids.has(r.id))]), next: n, busy: false, subs, subsAt } };
+    }), (e: unknown) => { toast(`${name} couldn't be read: ${said(e)}`, { error: true }); setParts((all) => ({ ...all, [name]: { ...all[name], rows: all[name]?.rows ?? [], next: all[name]?.next ?? 0, busy: false } })); });
   };
   // (a section's toggle also comes when it is drawn: only a change is kept)
   const setFolderOpen = (name: string, open: boolean) => {
     if (open === opened.includes(name)) return;
     setOpened((was: string[]) => (open ? [...was.filter((x) => x !== name), name] : was.filter((x) => x !== name)));
   };
+  /** a folder that is all its parent holds (its one folder, no notes beside it): shown open, one tap saved per step */
+  const passing = (name: string) => Object.values(partsRef.current).some((p) => p.subs?.length === 1 && p.subs[0].name === name && !p.rows.length && p.next === null && !p.busy);
+  const isOpen = (name: string) => opened.includes(name) || passing(name);
   useEffect(() => {
-    for (const f of folders ?? []) if (opened.includes(f.name) && !asked.current.has(f.name)) { asked.current.add(f.name); readMore(f.name); }
-  }, [folders, opened]);
+    const known = [...(folders ?? []), ...Object.values(parts).flatMap((p) => p.subs ?? [])];
+    for (const f of known) if (isOpen(f.name) && !asked.current.has(f.name)) { asked.current.add(f.name); readMore(f.name); }
+  }, [folders, opened, parts]);
   // the list is read while it shows: on a phone an open note has taken its place, and a note opened straight from a
   // link or from Changes reads only itself (a frame's reads are counted: applet/contract.ts)
   const listed = wide || (record === null && fresh === null);
@@ -527,6 +561,24 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r),
     aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
     current: r.id === shown, onPress: () => open(r.id) });
+  /** A folder: the folders in it (each the same, by its own name under its parent's), then its own notes. */
+  const folderView = (g: Folder, parent: string): ReactNode => {
+    const part = parts[g.name];
+    const label = parent ? g.name.slice(parent.length + 1) : g.name;
+    return (
+      <details key={g.name} className="folder" data-folder={g.name} open={isOpen(g.name)}
+        onToggle={(e) => { if (!passing(g.name)) setFolderOpen(g.name, (e.currentTarget as HTMLDetailsElement).open); }}>
+        <summary>
+          <svg className="folder-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.25 2.5L7.75 6L4.25 9.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span className="folder-name">{label}</span>
+          <span className="folder-count">{g.count}</span>
+        </summary>
+        {!part || (part.busy && !part.rows.length && !part.subs) ? <Loading>Reading {label}…</Loading>
+          : <>{part.subs?.length ? <div className="folders-in">{part.subs.map((x) => folderView(x, g.name))}</div> : null}
+              {(part.rows.length > 0 || part.next !== null) && <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}</>}
+      </details>
+    );
+  };
   const days: { day: string; rows: Rec[] }[] = [];
   for (const r of rows ?? []) { const day = dayOf(r.updatedAt); if (days[days.length - 1]?.day === day) days[days.length - 1].rows.push(r); else days.push({ day, rows: [r] }); }
   return (
@@ -542,21 +594,7 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
             : !rows ? <Loading>Reading your notes…</Loading>
             : !rows.length && !folders?.length ? <Empty>{canWrite ? "Nothing written here yet. New note starts one." : "Nothing written here yet."}</Empty>
             : <section aria-label="Notes">
-                {(folders ?? []).map((g) => {
-                  const part = parts[g.name];
-                  return (
-                    <details key={g.name} className="folder" data-folder={g.name} open={opened.includes(g.name)}
-                      onToggle={(e) => setFolderOpen(g.name, (e.currentTarget as HTMLDetailsElement).open)}>
-                      <summary>
-                        <svg className="folder-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.25 2.5L7.75 6L4.25 9.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                        <span className="folder-name">{g.name}</span>
-                        <span className="folder-count">{g.count}</span>
-                      </summary>
-                      {!part || (part.busy && !part.rows.length) ? <Loading>Reading {g.name}…</Loading>
-                        : <List rows={part.rows.map((r) => row(r))} more={part.next !== null ? { label: "More", onPress: () => readMore(g.name), busy: part.busy } : undefined} />}
-                    </details>
-                  );
-                })}
+                {(folders ?? []).map((g) => folderView(g, ""))}
                 {days.length > 0 && !!folders?.length && <p className="sect">Not in a folder</p>}
                 {days.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === days.length - 1 && next !== null ? { label: "Older notes", onPress: older, busy } : undefined} />)}
                 <div ref={end} />

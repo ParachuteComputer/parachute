@@ -172,8 +172,9 @@ declare module "parachute" {
     ask(): Promise<{ changed: boolean }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
-     *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error. */
-    folders(vault: string): Promise<{ name: string; count: number }[]>;
+     *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
+     *  `under` a folder ("Notion/"): the folders in it, by their full names ("Notion/Wren's notes"); none from a vault that groups only by top folder. */
+    folders(vault: string, under?: string): Promise<{ name: string; count: number }[]>;
     query(vault: string, q?: { type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where?: { field: string; op: string; value: unknown }[]; sort?: { by: string; dir: "asc" | "desc" }; limit?: number; offset?: number }): Promise<{ records: VaultsRecord[]; more: boolean }>;
     get(vault: string, id: string): Promise<VaultsRecord>;
     /** A picture attached to that record, as its words link it (`/api/storage/…`): give it to the Note as fetchBlob. */

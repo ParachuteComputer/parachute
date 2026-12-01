@@ -59,14 +59,24 @@ const SAMPLE_RECORDS: MockRec[] = [
   rec("r-old-3", "Loose old thing", 5200),
 ];
 const topOf = (path: string) => (path.includes("/") ? path.split("/")[0] : "");
-const folderList = () => {
+const folderList = (records: MockRec[] = SAMPLE_RECORDS) => {
   const by = new Map<string, number>();
-  for (const r of SAMPLE_RECORDS) if (!r.types.length && topOf(r.path) && topOf(r.path) !== "Notes") by.set(topOf(r.path), (by.get(topOf(r.path)) ?? 0) + 1);
+  for (const r of records) if (!r.types.length && topOf(r.path) && topOf(r.path) !== "Notes") by.set(topOf(r.path), (by.get(topOf(r.path)) ?? 0) + 1);
+  return [...by].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+};
+/** the folders one step under a folder, named in full, as core groups them with a path prefix (parachute-core#194) */
+const folderListUnder = (records: MockRec[], under: string) => {
+  const by = new Map<string, number>();
+  for (const r of records) {
+    if (r.types.length || !r.path.toLowerCase().startsWith(under.toLowerCase())) continue;
+    const rest = r.path.slice(under.length);
+    if (rest.includes("/")) { const f = under + rest.split("/")[0]; by.set(f, (by.get(f) ?? 0) + 1); }
+  }
   return [...by].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
 };
 /** the hub's list: newest first, a page of `limit` after `offset`, folders left out or read by themselves */
-const hubQuery = async (_v: string, q: { search?: string; path?: string; outside?: string[]; limit?: number; offset?: number }) => {
-  let all = SAMPLE_RECORDS.filter((r) => !q.path || r.path.toLowerCase().startsWith(q.path.toLowerCase()));
+const hubQuery = async (_v: string, q: { search?: string; path?: string; outside?: string[]; limit?: number; offset?: number }, records: MockRec[] = SAMPLE_RECORDS) => {
+  let all = records.filter((r) => !q.path || r.path.toLowerCase().startsWith(q.path.toLowerCase()));
   all = all.filter((r) => !(q.outside ?? []).some((o) => r.path.toLowerCase().startsWith(o.toLowerCase())));
   if (q.search) all = all.filter((r) => `${r.title} ${r.preview ?? ""}`.toLowerCase().includes(q.search!.toLowerCase()));
   const page = all.slice(q.offset ?? 0, (q.offset ?? 0) + (q.limit ?? 50));
@@ -150,6 +160,56 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(dets.map((d) => d.querySelector(".folder-count")?.textContent)).toEqual(["2", "101", "1"]);
     // nothing of a folder is read until it opens
     expect(queryFn.mock.calls.every(([, q]) => !q.path)).toBe(true);
+  });
+
+  it("an import's folder opens to the folders in it, then its own notes; a folder that is all its parent holds is shown open (T-476 demo snag 6)", async () => {
+    const imported = [...SAMPLE_RECORDS,
+      rec("n-k", "Notion/Wren's notes/Meetings/2026-10-07 Creek Sensors kickoff", 30),
+      rec("n-b", "Notion/Wren's notes/Meetings/2026-10-21 Bench test", 31),
+      rec("n-i", "Notion/Wren's notes/Ideas/Garden bot", 32),
+      rec("n-h", "Notion/Wren's notes/Home", 33),
+      rec("n-p", "Notion/Wren's notes/People/Dee Alvarado", 34, { types: ["person"] }),
+    ];
+    queryFn.mockReset().mockImplementation((v: string, q: never) => hubQuery(v, q, imported));
+    foldersFn.mockReset().mockImplementation(async (_v: string, under?: string) => (under ? folderListUnder(imported, under) : folderList(imported)));
+    render(<Vault />);
+    const region = await section();
+    expect(folder(region, "Notion").querySelector(".folder-count")?.textContent).toBe("4");
+    openFolder(folder(region, "Notion"));
+    // Notion holds one folder and nothing else: it is shown open, and in it the folders the export had, then its page
+    await waitFor(() => expect(folder(region, "Notion/Wren's notes/Meetings")).toBeTruthy());
+    const wren = folder(region, "Notion/Wren's notes");
+    expect(wren.open).toBe(true);
+    expect(wren.querySelector(".folder-name")?.textContent).toBe("Wren's notes");
+    expect([...wren.querySelectorAll<HTMLDetailsElement>(":scope > .folders-in > details.folder")].map((d) => [d.querySelector(".folder-name")?.textContent, d.querySelector(".folder-count")?.textContent]))
+      .toEqual([["Ideas", "1"], ["Meetings", "2"]]);
+    await waitFor(() => expect(names(wren).join("|")).toContain("Home"));
+    // its own notes are its own: the Meetings aren't listed loose beside their folder
+    expect(names(wren).join("|")).not.toContain("kickoff");
+    openFolder(folder(region, "Notion/Wren's notes/Meetings"));
+    await waitFor(() => expect(names(folder(region, "Notion/Wren's notes/Meetings")).join("|")).toContain("Creek Sensors kickoff"));
+  });
+
+  it("More in a folder that holds folders keeps them drawn, and reads on outside them (T-476 demo snag 6, review)", async () => {
+    const nested = [...SAMPLE_RECORDS, rec("g-north", "Garden/Beds/North bed", 25)];
+    queryFn.mockReset().mockImplementation((v: string, q: never) => hubQuery(v, q, nested));
+    foldersFn.mockReset().mockImplementation(async (_v: string, under?: string) => (under ? folderListUnder(nested, under) : folderList(nested)));
+    render(<Vault />);
+    const region = await section();
+    openFolder(folder(region, "Garden"));
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThanOrEqual(30));
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    const before = names(folder(region, "Garden")).length;
+    fireEvent.click(within(folder(region, "Garden")).getAllByRole("button", { name: "More" }).at(-1)!);
+    // while the next page is read, and after, the folder in it is still there
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThan(before));
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    const later = queryFn.mock.calls.filter(([, q]) => q.path === "Garden/" && q.offset > 0);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every(([, q]) => (q.outside ?? []).includes("Garden/Beds/"))).toBe(true);
+    // the folder's own notes never hold the inner folder's
+    expect(names(folder(region, "Garden")).filter((n) => n.includes("North bed"))).toHaveLength(0);
   });
 
   it("reads a folder's notes when it opens, in a page, with More under them for the rest", async () => {
