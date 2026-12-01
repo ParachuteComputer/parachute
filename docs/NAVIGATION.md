@@ -82,8 +82,8 @@ Three layers, from what no record can touch to what is most yours.
    Cloud's page. What only Cloud's account page does sits under **On your Parachute Cloud account page**, which says
    before the tap that it opens that page (a new tab; the system browser in the app): **Connected AIs** (`#connected`),
    **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
-   and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of
-   your own there is no such group.
+   and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of your own
+   there is no such group.
 3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did. On
    the first screen of a start, the app's Back goes to the list, and the phone's Back leaves the app.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
