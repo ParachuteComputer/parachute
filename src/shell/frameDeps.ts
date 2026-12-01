@@ -94,7 +94,7 @@ const homeRead = async () => {
 };
 const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
   get: homeRead,
-  bringIn: async (vault, noteId) => { await confirmed(from, { title: "Bring this into your Parachute?", body: "Your frame asks to write a pointer to it in your home vault. Nothing of it runs until you allow it.", act: "Bring it in" }); await bringThingIn(vault, noteId); },
+  bringIn: async (vault, noteId) => { await confirmed(from, { title: "Bring this into your Parachute?", body: "Your frame asks to write a pointer to it in your main vault. Nothing of it runs until you allow it.", act: "Bring it in" }); await bringThingIn(vault, noteId); },
   addEmbed: async (vault, noteId) => { await confirmed(from, { title: "Add this to your home?", body: "Your frame asks to put this component on your home applet's page. It asks before it runs.", act: "Add to home" }); return addToHome(vault, noteId); },
   addVault: async (hub, vault) => {
     // only a vault the shell itself found on offer: the sheet below never words what a frame made up

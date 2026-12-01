@@ -37,11 +37,11 @@ async function folderOf(page: Page, name: string) {
   return d;
 }
 const garden = (page: Page) => folderOf(page, "Garden");
-/** Vault, at the test's vault: picked from Your vaults when Vault holds more than one. */
+/** Vault, at the test's vault: picked from its list when Vault holds more than one. */
 async function openVault(page: Page) {
   await page.goto("/vault");
   await expect(vaultUi(page).getByRole("heading", { level: 1 })).toBeVisible();
-  const pick = vaultUi(page).getByRole("region", { name: "Vaults" }).getByRole("button", { name: new RegExp(`^${VAULT}\\b`) });
+  const pick = vaultUi(page).getByRole("region", { name: "Yours" }).getByRole("button", { name: new RegExp(`^${VAULT}\\b`) });
   if (await pick.isVisible()) await pick.click();
   await expect(vaultUi(page).getByRole("heading", { level: 1, name: VAULT })).toBeVisible();
 }

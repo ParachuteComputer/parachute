@@ -109,6 +109,8 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   await opens.getByRole("radio", { name: /Cook mode/ }).check();
   await expect.poll(async () => (await record()).start).toEqual({ vault: VAULT, applet: "Applets/Cook mode" });
   await expect(opens.getByRole("radio", { name: /Cook mode/ })).toBeChecked();
+  // (this device's choice is kept once the record's write has answered: the radio shows checked while it is on its way)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("parachute.start.v1"))).not.toBeNull();
   const chosen = JSON.parse(await page.evaluate(() => localStorage.getItem("parachute.start.v1") ?? "null"));
   expect(chosen?.vault).toBe(VAULT);
   expect(chosen?.noteId).toBe(((await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Applets/Cook mode")}`)) as { id: string }[])[0]?.id);

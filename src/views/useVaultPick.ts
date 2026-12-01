@@ -8,7 +8,7 @@ import type { AppletEntry } from "../applet/discovery";
 import { dOf, pickOfDecision, type Content, type Decision, type PickRead, type Subject } from "../applet/approvals";
 import { approvalsHere, floorOf, signedPick, signPick, signsHere, subjectOf as approvalSubject } from "../applet/approvalStore";
 import { devicePick, onDevicePick, setDevicePick } from "../applet/pickStore";
-import { asksVaults, heldIn, KEEPS_NOTES, reachOf, refKey, type VaultRef } from "../applet/vaultPick";
+import { asksVaults, heldIn, KEEPS_NOTES, LISTS_ALL, reachOf, refKey, type VaultRef } from "../applet/vaultPick";
 import { BUNDLED, OFFICIAL_NAMES, officialId, officialOf, type OfficialName } from "../applet/parachuteSource";
 import { parseApp } from "../applet/app";
 import { deviceGrants, subjectOf as grantSubject } from "../applet/grants";
@@ -67,7 +67,8 @@ export function useVaultPick(o: { rec: VaultRecord | null; entry: AppletEntry | 
   /** read again when the approvals in the home vault change */ recheck: number }): VaultPickNow {
   const name = o.official && o.entry ? officialOf(o.entry.noteId) : null;
   const keeps = !!name && (KEEPS_NOTES as readonly string[]).includes(name);
-  const asks = !!o.entry && (asksVaults(o.entry.app) || keeps);
+  // Vault lists every vault the person holds: no pick, every vault given (LISTS_ALL)
+  const asks = !!o.entry && name !== LISTS_ALL && (asksVaults(o.entry.app) || keeps);
   const one = keeps || !!o.entry?.pickOne;
   const [n, setN] = useState(0);
   const again = () => setN((x) => x + 1);
@@ -122,7 +123,7 @@ export function ownSubject(name: OfficialName, home: VaultRecord): Subject {
  *  device that reads signed picks but can't sign one (an anchor alone). `signed`: told before it is written. */
 export async function keepOwnPick(name: OfficialName, label: string, pick: VaultRef[] | null, passcode: string | null, signed?: (c: Content) => void): Promise<Content | null> {
   const home = homeVault();
-  if (!home) throw new Error("there's no home vault yet");
+  if (!home) throw new Error("there's no main vault yet");
   const s = ownSubject(name, home);
   if (await signsHere()) return JSON.parse((await signPick(s, label, pick, passcode, signed)).ev.content) as Content;
   if (await approvalsHere()) throw new Error("Change it on a device that holds your key: this one reads the vaults you picked there");
@@ -157,6 +158,7 @@ export async function reachersNow(): Promise<Map<string, string[]>> {
   const items: { name: string; subject: Subject; own: VaultRef | null; one: boolean }[] = [];
   for (const n of OFFICIAL_NAMES) {
     const r = BUNDLED[n].record.fields, p = parseApp(r.app), keeps = (KEEPS_NOTES as readonly string[]).includes(n);
+    if (n === LISTS_ALL) continue;
     if ((p.ok && asksVaults(p.app)) || keeps) items.push({ name: (r.applet as { name: string }).name, subject: ownSubject(n, home), own: null, one: keeps });
   }
   const g = deviceGrants();
