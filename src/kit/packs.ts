@@ -12,8 +12,9 @@
 //      made, or the pack's version is newer than the one recorded.
 // Applying twice changes nothing. Nothing is renamed, retyped, replaced or deleted.
 
-/** "a" or "an" before a word, by how it starts as most words go: an email, an order, a user, a unit. */
-const aOrAn = (w: string) => `${/^(?:[aeio]|u(?!ni|s[aeiu]|ti|r[aeo]))/i.test(w) ? "an" : "a"} ${w}`;
+/** "a" or "an" before a word, by how it sounds as most words go: an email, an order, an hour, a user, a url, a one-off.
+ *  (applets/vault.tsx keeps its own copy: a sealed applet imports nothing of the app's.) */
+const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
 
 export const PACK_CONTRACT = 1;
 export const RECEIPTS = "Parachute/Receipts/";

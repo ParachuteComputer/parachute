@@ -153,6 +153,9 @@ const startedAsHome = new Set<string>();
  *  stopped". One not started yet (a link from outside, which waits for a tap) is offered, not called stopped (T-476
  *  walk: "Studio is stopped." read as broken). */
 const stoppedHere = new Set<string>();
+/** The history entries whose "is yours now" line (Make it mine) was shown and then hidden or left: Back to one doesn't
+ *  show it again. */
+const madeDone = new Set<string>();
 /** A read's `id`, as the app asks for a note by it. */
 const idOf = (read: string) => { try { return new URLSearchParams(read.slice(read.indexOf("?") + 1)).get("id"); } catch { return null; } };
 
@@ -235,7 +238,8 @@ export default function AppletScreen() {
   const [hubError, setHubError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   // Make it mine, just done (MineSheet's onDone, below): one line on the copy says so, until hidden
-  const [madeHidden, setMadeHidden] = useState(false);
+  const [madeHidden, setMadeHidden] = useState(() => madeDone.has(location.key));
+  useEffect(() => () => { if ((location.state as { mine?: unknown } | null)?.mine === "made") madeDone.add(location.key); }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const connectAsk = useConnectLine(rec ?? null);
   // Make it mine, or Go back from a copy (views/MineSheet.tsx): from the ⋯ menu, or the list's link (`?mine=1`, `?mine=back`)
   const [mineAsk, setMineAsk] = useState<"make" | "back" | null>(() => (params.get("mine") === "1" ? "make" : params.get("mine") === "back" ? "back" : null));
@@ -1076,7 +1080,7 @@ export default function AppletScreen() {
       onVaults={pickNow.asks ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
     {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
-    {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => setMadeHidden(true)}>×</button></p>}
+    {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}

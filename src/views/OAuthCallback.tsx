@@ -50,7 +50,9 @@ export default function OAuthCallback() {
     if (!code || !state) { setError("This page needs a sign-in from a hub."); return; }
     // taken here before: the app moved on from this page, and Back brought it here again
     if (usedHere(state)) { nav(listVaults().length || hostedNow()?.cloud ? "/" : "/add", { replace: true }); return; }
-    markUsed(state);
+    // a return of the sign-in this tab started is taken now, whatever comes of it (its code is used up); one that isn't
+    // (another tab's, a stale one) says why each time
+    if (peekPending(state)) markUsed(state);
     finishStep(code, state, params.get("iss")).then(async (next) => {
       if ("pick" in next) { setPick(next.pick); return; }
       // left before the answer came: the first-vault step never shows, so its token is ended here

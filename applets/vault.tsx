@@ -52,8 +52,9 @@ const kindOf = (s: Spec | undefined, v?: unknown) => {
 };
 const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
 const label = (name: string) => name.replace(/_/g, " ");
-/** "a" or "an" before a word, by how it starts as most words go: an invoice, an order, a user, a unit. */
-const aOrAn = (w: string) => `${/^(?:[aeio]|u(?!ni|s[aeiu]|ti|r[aeo]))/i.test(w) ? "an" : "a"} ${w}`;
+/** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
+ *  the same). */
+const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
 /** A reference names a record by its path: shown by the record's name (its last part), as a person reads it. */
 const isRef = (s: Spec | undefined) => s?.type === "reference";
 const shownAs = (s: Spec | undefined, v: unknown) => (isRef(s) && v !== null && v !== undefined && v !== ""

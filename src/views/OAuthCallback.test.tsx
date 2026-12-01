@@ -21,7 +21,9 @@ const where = () => screen.getByText(/^at:/).textContent;
 describe("the sign-in's return page", () => {
   it("reached again by Back, after its sign-in finished here: into the app, not a dead page", async () => {
     saveVault({ issuer: "https://hub.example", vault: "home", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", scope: "", addedAt: "" });
-    // the hub's token address: its code is already used
+    // the sign-in this tab started (as beginSignIn leaves it), and the hub's token address, which refuses its code
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
+      step: "open", vault: "home", level: "read", why: "signin", how: "page", issuer: "https://hub.example", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", codeVerifier: "v", state: "s1", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } }));
     // the first visit takes the return (whatever came of it)
     app("/oauth/callback?code=c1&state=s1");
