@@ -1,6 +1,7 @@
-// A newer build, said once above the bar (shell/updates.ts): Download, or Later (until a later build). On Android it
-// then says how the download goes and when Android is asking, and that an update didn't install (Why: Settings → Updates,
-// which says the same at length, and what this build is).
+// The one line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
+// Else a newer build, said once (shell/updates.ts): Download, or Later (until a later build). On Android it then says
+// how the download goes and when Android is asking, and that an update didn't install (Why: Settings → Updates, which
+// says the same at length, and what this build is).
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";

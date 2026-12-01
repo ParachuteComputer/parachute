@@ -34,11 +34,11 @@
 //                                    with bytes: false, [{name, type, size, file}] (`file` a handle, for vault.upload)
 //                                      or when the shell makes the session again
 //   uni.voice.record({max_s})        → (reach: [voice]) the shell's recorder, during a tap: {bytes, type, duration}
+//                                      on Send, null on Cancel or when the shell makes the session again
+//                                      (docs/design/KEYRING.md "Voice, files, links, storage")
 //   uni.voice.start({name}) / pause() / resume() / stop() / now() / recordings() / part(id, n) / rename(id, name) /
 //   remove(id) / onLive(cb)          → the long recorder (modules/voice.ts): kept on the device as it is heard
 //   uni.vault.attachRecording(noteId, recording, {transcribe, onProgress}) → a long recording onto a note, part by part
-//                                      on Send, null on Cancel or when the shell makes the session again
-//                                      (docs/design/KEYRING.md "Voice, files, links, storage")
 //   uni.storage.get/set/keys         → (storage) a little JSON kept by the shell on this device for it, 256 KB in all (a
 //                                      value of any size within it: set sends it as bytes)
 //   uni.storage.setFile/getFile/fileKeys → (storage) files kept on this device until it lets them go (what it hasn't

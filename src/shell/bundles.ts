@@ -38,7 +38,7 @@ export type Look = "launcher" | "notes";
 /** One applet, as the bar names it today: its vault's name (and hub's origin, when not the home's) and its note's path or id. */
 export type Place = { hub?: string; vault: string; applet: string };
 /** A place on the bar that is the app's own: `home` (the bundle's home screen: Notes or the list, by its `look`),
- *  `connect` (Connect an AI), or an applet the app ships (`capture`, `journal`, `vault`: the home vault's copy, or the screen that adds it). */
+ *  `connect` (Connect an AI), or an applet the app ships (`capture`, `journal`, `recorder`, `vault`: the home vault's copy, or the screen that adds it). */
 export type AppPlace = { screen: "home" | "connect" } | { shipped: "capture" | "journal" | "recorder" | "vault" | "notes" | "connect" | "home" };
 export type BarEntry = Place | AppPlace;
 export const isAppPlace = (e: BarEntry): e is AppPlace => "screen" in e || "shipped" in e;

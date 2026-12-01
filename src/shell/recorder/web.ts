@@ -153,15 +153,16 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     g.meter?.close();
     await g.tail;
     g.closed = true;
-    if (cur === g) cur = null;
     g.end();
-    g.release();
-    if (!g.row.bytes) { await spool.drop(g.row.id).catch(() => {}); return null; }
+    if (!g.row.bytes) { await spool.drop(g.row.id).catch(() => {}); if (cur === g) cur = null; g.release(); return null; }
     // the parts that hold sound: one begun at a ten-minute edge and stopped before a piece came isn't one
     let parts = 0;
     while ((g.partBytes[parts] ?? 0) > 0) parts++;
     g.row = { ...g.row, state: "done", seconds: Math.round(total * 10) / 10, parts, ...(g.failed ? { stopped: g.failed } : {}) };
     await spool.put(g.row).catch(() => {});
+    // only now is it no longer the one going: a list read meanwhile saw it as that, never as one nobody ended
+    if (cur === g) cur = null;
+    g.release();
     return pub(g.row);
   })());
 
@@ -298,7 +299,12 @@ export function idbSpool(idb: IDBFactory | null = typeof indexedDB === "undefine
     if (!idb) { rej(new Error("this browser keeps no recordings")); return; }
     const r = idb.open(DB, 1);
     r.onupgradeneeded = () => { r.result.createObjectStore("recs", { keyPath: "id" }); r.result.createObjectStore("pieces", { keyPath: ["id", "part", "seq"] }); };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => {
+      // the browser closed it under us (its storage cleared, another tab's newer version): opened again next time
+      r.result.onclose = () => { db = null; };
+      r.result.onversionchange = () => { r.result.close(); db = null; };
+      res(r.result);
+    };
     r.onerror = () => { db = null; rej(r.error ?? new Error("the recordings can't be opened")); };
   }));
   const run = async <T>(stores: string[], mode: IDBTransactionMode, f: (tx: IDBTransaction) => IDBRequest<T> | void): Promise<T | undefined> => {

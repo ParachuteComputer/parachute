@@ -115,7 +115,8 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - **A slow or busy hub** can take longer over a ten-minute part than the hub allows a transcriber (120 s for a remote
   one, 600 s for a local one). That part's place then says "Transcription unavailable (part N)"; its sound is in
   the vault all the same.
-- **One recording at a time**, and the quick sheet can't open while a long one goes (the microphone is taken).
+- **One recording at a time.** While a long one goes, `voice.record` (the quick sheet) answers "a recording is going:
+  stop it first" instead of opening on a second microphone.
 - **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
 - **Power lost** (not a kill): up to the last five seconds may be missing.
 - **A microphone blocked for all apps** (GrapheneOS's switch) gives silence, not an error: the shape stays flat.

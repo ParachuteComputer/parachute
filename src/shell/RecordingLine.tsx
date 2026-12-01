@@ -28,7 +28,7 @@ export default function RecordingLine({ live, onKept }: { live: Live | null; onK
     <aside className="update-line recording-line" aria-label="Recording">
       <span role="timer" aria-label={paused ? "Recording paused" : "Recording"}>
         <span className={paused || live.held ? "rec-dot rec-dot-off" : "rec-dot"} aria-hidden="true" />
-        <strong>{paused ? "Paused" : live.held ? "Waiting for the microphone" : "Recording"}</strong> {clock(live.seconds)}{live.name ? <span className="quiet"> · {live.name}</span> : null}
+        <strong>{paused ? "Paused" : live.held ? "Waiting for the microphone" : "Recording"}</strong> {clock(live.seconds)}
       </span>
       <button type="button" className="quiet-button" disabled={busy} onClick={() => act(() => (paused ? resumeRecording() : pauseRecording()))}>{paused ? "Resume" : "Pause"}</button>
       <button type="button" className="quiet-button" disabled={busy} onClick={() => act(async () => { if (await stopRecording()) onKept(); })}>Stop</button>

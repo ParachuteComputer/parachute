@@ -10,7 +10,7 @@ import type { Live, Rec, RecorderBackend } from "./types";
 
 let backend: Promise<RecorderBackend> | null = null;
 /** For the tests: the recorder to use, or null for this device's own. */
-export function useRecorderBackend(b: RecorderBackend | null) { backend = b ? Promise.resolve(b) : null; live = null; seq = 0; stopTicking(); }
+export function setRecorderBackend(b: RecorderBackend | null) { backend = b ? Promise.resolve(b) : null; live = null; seq = 0; failures = 0; stopTicking(); }
 export const deviceRecorder = (): Promise<RecorderBackend> =>
   (backend ??= (inShell() ? nativeAvailable().then((yes) => (yes ? nativeRecorder() : webRecorder(idbSpool()))) : Promise.resolve(webRecorder(idbSpool()))));
 
@@ -31,15 +31,26 @@ function set(next: Live | null) {
 }
 
 /** Asks the recorder what is going now. While something is, it is asked again four times a second (the time and the
- *  meter are read, not pushed: the native recorder is another thread, and keeps no listener of the page's). */
-export async function refreshLive(): Promise<Live | null> {
-  const r = await deviceRecorder();
-  let now: Live | null;
-  try { now = await r.status(live ? seq : 0); } catch { return live; }
-  set(now);
-  if (now && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
-  if (!now) stopTicking();
-  return now;
+ *  meter are read, not pushed: the native recorder is another thread, and keeps no listener of the page's). One ask
+ *  at a time: a tick that comes while the last is unanswered gets that same answer, so no level is counted twice and
+ *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone. */
+let asking: Promise<Live | null> | null = null;
+let failures = 0;
+export function refreshLive(): Promise<Live | null> {
+  return (asking ??= (async () => {
+    try {
+      const r = await deviceRecorder();
+      let now: Live | null;
+      try { now = await r.status(live ? seq : 0); failures = 0; } catch {
+        if (++failures < 5) return live;
+        now = null;
+      }
+      set(now);
+      if (now && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
+      if (!now) stopTicking();
+      return now;
+    } finally { asking = null; }
+  })());
 }
 
 export const liveNow = () => live;
