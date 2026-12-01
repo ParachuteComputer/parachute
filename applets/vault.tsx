@@ -749,7 +749,7 @@ function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: strin
   useEffect(() => { if (on && !list) vaults.list().then((l: Held[]) => setList(l), () => setList([v])); }, [on]);
   if (typeof (vaults as any).move !== "function") return null;
   if (!on) return <Button small kind="quiet" onClick={() => setOn(true)}>Move</Button>;
-  const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && mayChange(x)));
+  const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && x.level === "write"));
   const there = targets.find((x) => x.key === to) ?? v;
   const go = () => {
     setBusy(true);

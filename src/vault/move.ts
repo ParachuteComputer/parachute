@@ -19,7 +19,7 @@ const strs = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => ty
 export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const pathIn = (folder: string, path: string) => (folder ? `${folder}/${nameOf(path)}` : nameOf(path));
 
-type Whole = { id: string; path: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[]; updatedAt: string | null };
+type Whole = { id: string; path: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[]; updatedAt: string | null; createdAt: string | null; extension: string | null };
 /** One record, whole (its words, fields, types and tags), as the door gives it. */
 async function whole(req: Req, door: Door, vault: string, id: string): Promise<Whole> {
   const raw = await req(vault, "GET", `/${door}/${encodeURIComponent(id)}${door === "records" ? "?include_body=true" : ""}`);
@@ -28,7 +28,8 @@ async function whole(req: Req, door: Door, vault: string, id: string): Promise<W
   const body = typeof raw.body === "string" ? raw.body : typeof raw.content === "string" ? raw.content : null;
   if (body === null) throw new Error("Its words couldn't be read. Nothing was moved.");
   const fields = plain(raw.fields) ? raw.fields : plain(raw.metadata) ? raw.metadata : {};
-  return { id: raw.id, path: raw.path, body, fields, types: strs(raw.types), tags: strs(raw.tags), updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null };
+  return { id: raw.id, path: raw.path, body, fields, types: strs(raw.types), tags: strs(raw.tags), updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : null, extension: typeof raw.extension === "string" ? raw.extension : null };
 }
 
 /** Move one record to `toPath` in `to` (the same vault: a new path; another: a copy, then the original deleted).
@@ -45,9 +46,11 @@ export async function moveRecord(req: Req, doors: { from: Door; to: Door }, from
   // into another vault: only a note whose version is known, and with no files attached (they don't move yet)
   if (!r.updatedAt) throw new Error("Its version couldn't be read. Nothing was moved.");
   if (await hasFiles(req, doors.from, from, r.id)) throw new Error("It has pictures or files attached, which can't move to another vault yet. Nothing was moved.");
+  // (its date carries, so a journal's note keeps its day; and its kind of file)
+  const kept = { ...(r.createdAt ? { createdAt: r.createdAt } : {}), ...(r.extension ? { extension: r.extension } : {}) };
   const body = doors.to === "records"
-    ? { path: toPath, body: r.body, fields: r.fields, types: r.types, tags: r.tags }
-    : { path: toPath, content: r.body, metadata: r.fields, tags: [...r.types, ...r.tags] };
+    ? { path: toPath, body: r.body, fields: r.fields, types: r.types, tags: r.tags, ...kept }
+    : { path: toPath, content: r.body, metadata: r.fields, tags: [...r.types, ...r.tags], ...kept };
   const made = await req(to, "POST", `/${doors.to}`, body);
   if (!plain(made) || typeof made.id !== "string") throw new Error("The other vault didn't take it. Nothing was moved.");
   // changed while it was copied (an AI, another device): the copy goes, the original stays, and nothing is lost
@@ -56,8 +59,10 @@ export async function moveRecord(req: Req, doors: { from: Door; to: Door }, from
     await req(to, "DELETE", `/${doors.to}/${encodeURIComponent(made.id)}`).catch(() => undefined);
     throw new Error("It changed while it was being moved. Nothing was moved: try again.");
   }
-  // the copy is there: only now does the original go (kept in its vault's history, so it can be put back there)
-  await req(from, "DELETE", `/${doors.from}/${encodeURIComponent(r.id)}`);
+  // the copy is there: only now does the original go (kept in its vault's history, so it can be put back there); a
+  // delete refused (a vault held for reading, a moment's error) takes the copy back, so no note is there twice
+  try { await req(from, "DELETE", `/${doors.from}/${encodeURIComponent(r.id)}`); }
+  catch (e) { await req(to, "DELETE", `/${doors.to}/${encodeURIComponent(made.id)}`).catch(() => undefined); throw e; }
   return { id: made.id };
 }
 
@@ -77,15 +82,19 @@ export async function hasFiles(req: Req, door: Door, vault: string, id: string):
 export const FOLDER_MAX = 2000;
 export async function folderRecords(req: Req, door: Door, vault: string, folder: string, max = FOLDER_MAX): Promise<{ id: string; path: string }[]> {
   const out: { id: string; path: string }[] = [];
-  for (let offset = 0; ; ) {
+  const seen = new Set<string>();
+  for (let offset = 0, read = 0; ; ) {
     const q = new URLSearchParams({ path_prefix: `${folder}/`, limit: "100", offset: String(offset), ...(door === "records" ? { include_body: "false" } : { include_content: "false" }) });
     const raw = await req(vault, "GET", `/${door}?${q}`);
     const rows = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
-    const got = rows.filter(plain).flatMap((x) => (typeof x.id === "string" && typeof x.path === "string" && x.path.startsWith(`${folder}/`) ? [{ id: x.id, path: x.path }] : []));
-    out.push(...got);
-    // (paged until a page comes back empty: a door that answers fewer than asked is not taken as the end)
-    if (!rows.length) break;
-    if (out.length > max) throw new Error(`${folder} holds more than ${max} notes: share it in parts (move some into a folder of their own first).`);
+    // each note once (a note made while this pages shifts the pages), and a page that brings no note not seen is the end
+    const fresh = rows.filter(plain).filter((x) => typeof x.id === "string" && !seen.has(x.id));
+    for (const x of fresh) seen.add(x.id as string);
+    out.push(...fresh.flatMap((x) => (typeof x.path === "string" && x.path.startsWith(`${folder}/`) ? [{ id: x.id as string, path: x.path }] : [])));
+    // (paged until a page comes back empty or brings nothing new: a door that answers fewer than asked is not the end)
+    if (!rows.length || !fresh.length) break;
+    read += rows.length;
+    if (out.length > max || read > max * 5) throw new Error(`${folder} holds more than ${max} notes: share it in parts (move some into a folder of their own first).`);
     offset += rows.length;
   }
   return out;

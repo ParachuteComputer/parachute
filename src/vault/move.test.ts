@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { moveFolder, moveRecord, type Req } from "./move";
 
 type Rec = { id: string; path: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[]; updatedAt: string };
-function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false, o: { files?: string[]; noBody?: boolean; editAfterCopy?: boolean } = {}) {
+function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false, o: { files?: string[]; noBody?: boolean; editAfterCopy?: boolean; refuseDelete?: string } = {}) {
   const db = new Map(Object.entries(seed).map(([k, v]) => [k, [...v]]));
   const log: string[] = [];
   let n = 0;
@@ -25,12 +25,12 @@ function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false, 
     if (method === "GET") return new URLSearchParams(path.split("?")[1]).get("offset") === "0" ? rows : [];
     if (method === "PATCH") { const r = rows.find((x) => x.id === id)!; r.path = (body as { path: string }).path; r.updatedAt = "later"; return r; }
     if (method === "POST") { const b = body as Rec; if (failCreate(b.path)) throw new Error("refused"); const r = { ...b, id: `new${++n}`, updatedAt: "now" }; rows.push(r); return r; }
-    if (method === "DELETE") { db.set(vault, rows.filter((x) => x.id !== id)); return null; }
+    if (method === "DELETE") { if (vault === o.refuseDelete) throw Object.assign(new Error("read only"), { status: 403 }); db.set(vault, rows.filter((x) => x.id !== id)); return null; }
     throw new Error("unexpected");
   };
   return { db, log, req };
 }
-const rec = (id: string, path: string): Rec => ({ id, path, body: `words of ${path}`, fields: { n: 1 }, types: ["recipe"], tags: ["x"], updatedAt: "t0" });
+const rec = (id: string, path: string): Rec => ({ id, path, body: `words of ${path}`, fields: { n: 1 }, types: ["recipe"], tags: ["x"], updatedAt: "t0", createdAt: "2026-11-02T07:45:00Z" } as Rec);
 const R = { from: "records", to: "records" } as const;
 
 describe("moveRecord", () => {
@@ -43,7 +43,7 @@ describe("moveRecord", () => {
     const v = vaults({ k: [rec("a", "Loose")], p: [] });
     const r = await moveRecord(v.req, R, "k", "a", "p", "Loose", "t0");
     expect(v.db.get("k")).toEqual([]);
-    expect(v.db.get("p")!.map((x) => [x.id, x.path, x.body, x.types, x.tags, x.fields])).toEqual([[r.id, "Loose", "words of Loose", ["recipe"], ["x"], { n: 1 }]]);
+    expect(v.db.get("p")!.map((x) => [x.id, x.path, x.body, x.types, x.tags, x.fields, (x as Rec & { createdAt?: string }).createdAt])).toEqual([[r.id, "Loose", "words of Loose", ["recipe"], ["x"], { n: 1 }, "2026-11-02T07:45:00Z"]]);
     expect(v.log.indexOf("POST p /records")).toBeLessThan(v.log.indexOf("DELETE k /records/a"));
   });
   it("a copy the other vault refuses deletes nothing", async () => {
@@ -68,6 +68,11 @@ describe("what a move into another vault refuses, losing nothing", () => {
   it("files attached: nothing copied, nothing deleted", async () => {
     const v = vaults({ k: [rec("a", "Loose")], p: [] }, undefined, { files: ["a"] });
     await expect(moveRecord(v.req, R, "k", "a", "p", "Loose", "t0")).rejects.toThrow(/files attached/);
+    expect([v.db.get("k")!.length, v.db.get("p")!.length]).toEqual([1, 0]);
+  });
+  it("an original that can't be deleted (a vault held for reading): the copy goes too, so it is never there twice", async () => {
+    const v = vaults({ k: [rec("a", "Loose")], p: [] }, undefined, { refuseDelete: "k" });
+    await expect(moveRecord(v.req, R, "k", "a", "p", "Loose", "t0")).rejects.toThrow(/read only/);
     expect([v.db.get("k")!.length, v.db.get("p")!.length]).toEqual([1, 0]);
   });
   it("an edit that lands while it is copied: the copy goes, the original stays", async () => {

@@ -57,7 +57,7 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
     void doorOf(shellReq, from).then(async (door) => {
       const n = await folderRecords(shellReq, door, from, folder);
       const held: string[] = [];
-      for (const r of n.slice(0, 300)) if (await hasFiles(shellReq, door, from, r.id)) held.push(r.path.slice(folder.length + 1));
+      for (const r of n) if (await hasFiles(shellReq, door, from, r.id)) held.push(r.path.slice(folder.length + 1));
       return { n, held };
     }).then(({ n, held }) => { if (on) { setNotes(n); setWithFiles(held); } }, (e: unknown) => { if (on) setFailed(e instanceof Error ? e.message : String(e)); });
     return () => { on = false; };
@@ -85,7 +85,7 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
           : <section aria-label="What moves">
               <p className="small">{notes.length === 1 ? "1 note moves" : `${notes.length} notes move`}:</p>
               <ul className="plain small">{shown.map((s) => <li key={s}>{s}</li>)}{notes.length > shown.length && <li className="quiet">and {notes.length - shown.length} more</li>}</ul>
-              <p className="small quiet">Links to them from other notes in {rec.vault} stop working, and their history stays in {rec.vault}. Everyone you invite reads all of the new vault.</p>
+              <p className="small quiet">Their words, fields, types and dates move. Links to them from other notes in {rec.vault} stop working, and their history stays in {rec.vault}. Everyone you invite reads all of the new vault.</p>
               {withFiles.length > 0 && <p className="error" role="alert">{withFiles.slice(0, 3).join(", ")}{withFiles.length > 3 ? ` and ${withFiles.length - 3} more` : ""} {withFiles.length === 1 ? "has" : "have"} pictures or files attached, which can't move to another vault yet. Move {withFiles.length === 1 ? "it" : "them"} out of {folder} first.</p>}
             </section>}
         <label className="field"><span>The vault's name</span>

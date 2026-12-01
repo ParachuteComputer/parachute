@@ -583,6 +583,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!deps.moves) throw new ContractError(ERROR_CODES.notGranted);
           if (!deps.moves.tapped()) throw new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
           held(p.vault); held(p.to); ctx.charge(6);
+          // both vaults held for writing: a move out of (or into) one held for reading is refused before anything is copied
+          const lv = (k: string) => deps.list().find((x) => x.key === k)?.level ?? null;
+          for (const k of [p.vault, p.to]) if (lv(k) !== "write") throw refuse(`you can only read ${deps.list().find((x) => x.key === k)?.name ?? "that vault"} here`);
           const folder = p.folder.trim() ? cleanFolder(p.folder) : "";
           if (folder === null) throw refuse("that isn't a folder a note can move into");
           let now: Rec & { extension?: unknown };

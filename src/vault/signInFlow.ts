@@ -374,7 +374,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     const doors = { from: await doorOf(shellReq, from), to: await doorOf(shellReq, rec.key) };
     const r = await moveFolder(shellReq, doors, from, pending.move.folder, rec.key);
     if (r.error) throw new Error(`${vault} is made. ${r.moved} of ${r.moved + r.left} notes moved into it before one couldn't (${r.error}); the rest are still in ${pending.move.folder}.`);
-  }
+  } else if (pending.move) throw new Error(`${vault} is made, and nothing moved into it: this device may not change the vault ${pending.move.folder} is in. Move its notes on a device that may.`);
   // the person's own change needed write, and the hub gave it: kept as theirs (vault/reach.ts)
   if (pending.why === "write" && level === "write") noteOwnWrite(rec);
   // the hub gave read where the person asked to change notes: they hold read only there, and asking again won't help
