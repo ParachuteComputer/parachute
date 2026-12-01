@@ -194,6 +194,6 @@ export function allowedDestination(to: string): boolean {
   let u: URL;
   try { u = new URL(to, "http://app.invalid"); } catch { return false; }
   if (u.origin !== "http://app.invalid" || !/^\/(?![\/\\])/.test(to)) return false;
-  return u.pathname === "/" || u.pathname === "/settings" || u.pathname === "/add" || u.pathname === "/connect" || u.pathname === "/capture" || u.pathname === "/journal" || u.pathname === "/vault"
+  return u.pathname === "/" || u.pathname === "/settings" || u.pathname === "/parts" || u.pathname === "/add" || u.pathname === "/connect" || u.pathname === "/capture" || u.pathname === "/journal" || u.pathname === "/vault"
     || /^\/v\/[^/]+(?:\/[na]\/[^/]+|\/n\/[^/]+\/edit|\/new)?$/.test(u.pathname);
 }

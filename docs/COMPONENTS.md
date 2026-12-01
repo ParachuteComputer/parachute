@@ -7,7 +7,7 @@ an example. Build from these and an applet looks like the rest of Parachute, in 
 a phone and a computer, with no CSS of its own. (The calls that read and write, `vault`, `app`, `ready` and the rest,
 are in the applet guide, linked below.)
 
-- **Live:** the app draws most of these examples in your own look: Settings › Your AI › Parts for building applets.
+- **Live:** the app draws most of these examples in your own look: Applets › Parts for building applets.
 - **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).
 - **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).
 

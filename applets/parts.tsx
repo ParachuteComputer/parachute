@@ -1,9 +1,10 @@
 // Parts: every part of the kit, drawn live with made-up content, with when to use it, its props and the code.
 // MADE FROM src/kit/catalogue.ts by `npm run catalogue` (src/kit/catalogue.gen.ts). Don't edit this file: change the
 // catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
-// this file is stale. The app shows it at Settings › Your AI › Parts for building applets; it asks for nothing of the vault.
-import { type ReactNode, useState } from "react";
-import { Button, Card, Days, Drawer, Empty, Field, Fields, List, Loading, MailBody, Note, Page, Problem, Search, still, Table, Tabs, toast, useSaved, useTheme, when, Write } from "parachute";
+// this file is stale. The app shows it at Applets › Parts for building applets; it asks for nothing of the vault (the
+// app hands it the names of the person's own components in `ready`).
+import { type ReactNode, useEffect, useState } from "react";
+import { Button, Card, Days, Drawer, Empty, Field, Fields, List, Loading, MailBody, Note, Page, Problem, ready, Search, still, Table, Tabs, toast, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
@@ -376,6 +377,26 @@ const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNo
 ];
 const GROUPS = ["All","The screen","Showing things","Taking words","Actions","States","Notes and links","Time and state","Layout"];
 
+/** A component of the person's own (a record tagged `component` in a vault of theirs), as the app hands it in `ready`. */
+type Own = { id: string; name: string; glyph?: string; note?: string; vault: string; props: string[] };
+/** The name an applet imports it by: the id in capitals (`seed-order` is SeedOrder). */
+const importName = (id: string) => id.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
+
+/** Your own parts: the components in your vaults, each with the line that imports it into an applet (the shelf). */
+function Yours({ own }: { own: Own[] }) {
+  return (
+    <section className="parts-part" id="yours" aria-label="Your own">
+      <h2>Your own</h2>
+      {own.length ? <>
+        <p>Components in your vaults. Any applet of yours imports one by its id, as it imports a part:</p>
+        <List label="Your components" hideLabel rows={own.map((c) => ({ key: `${c.vault} ${c.id}`, title: c.name, glyph: c.glyph || undefined,
+          meta: <>{c.note && <>{c.note}<br /></>}<code>{`import ${importName(c.id)} from "component:${c.id}";`}</code></>,
+          aside: c.vault }))} />
+      </> : <p className="parts-quiet">None yet. A part you draw in one applet and want in another becomes a component: a record tagged <code>component</code>, imported by <code>component:</code> and its id. Ask your AI to make one from an applet's own part.</p>}
+    </section>
+  );
+}
+
 /** A line of the catalogue's words: `code` between backticks drawn as code. */
 function Words({ children }: { children: string }) {
   return <>{children.split("`").map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s))}</>;
@@ -400,6 +421,8 @@ function Shown({ p }: { p: Part }) {
 
 export default function Parts() {
   const [group, setGroup] = useSaved("group", "All");
+  const [own, setOwn] = useState<Own[] | null>(null);
+  useEffect(() => { ready().then((r) => setOwn(((r as { own?: Own[] }).own) ?? []), () => setOwn([])); }, []);
   const parts = PARTS.filter((p) => group === "All" || p.group === group);
   return (
     <Page title="Parts" kicker="For building applets">
@@ -412,6 +435,7 @@ export default function Parts() {
       `}</style>
       <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
+      {group === "All" && own !== null && <Yours own={own} />}
       {parts.map((p) => <Shown key={p.name} p={p} />)}
       {(group === "All" || group === "Layout") && LAYOUT.map((l) => (
         <section className="parts-part" id={l.name} key={l.name} aria-label={l.name}>

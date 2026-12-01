@@ -1,4 +1,4 @@
-// /parts: the kit's parts, drawn live (Settings › Your AI › Parts for building applets). It is the Parts applet
+// /parts: the kit's parts, drawn live (Applets › Parts for building applets), and the person's own components. It is the Parts applet
 // (applets/parts.tsx, made from src/kit/catalogue.ts), run in the same sealed frame every applet runs in, so what a
 // person or their AI sees here is exactly what an applet gets: the kit and the person's look.
 //
@@ -10,6 +10,9 @@ import body from "../../applets/parts.tsx?raw";
 import AppletFrame, { appletPage } from "../applet/frame";
 import { prepare } from "../applet/code";
 import { createSavedModule } from "../applet/modules/saved";
+import { refreshComponents } from "../applet/useComponents";
+import { listVaults } from "../vault/store";
+import { whoseOf } from "../vault/whose";
 import { createThemeModule } from "../applet/modules/theme";
 import { createRouter } from "../applet/router";
 import { deviceSaved } from "../shell/saved";
@@ -25,14 +28,24 @@ const ROUTER = createRouter([
 ]);
 const GRANT = {};
 
+/** The person's own components: in each vault of theirs on this device, its name, id, glyph, note and props. Names
+ *  only, never code: the page shows how to import one, it runs none. */
+async function ownComponents() {
+  const mine = listVaults().filter((v) => whoseOf(v) === "mine");
+  const read = await Promise.all(mine.map((v) => refreshComponents(v).catch(() => null)));
+  return read.flatMap((r, i) => (r?.state === "ok" ? r.entries.map((c) => ({ id: c.component.id, name: c.component.name, glyph: c.component.glyph, ...(c.component.note ? { note: c.component.note } : {}), vault: mine[i].vault, props: Object.keys(c.component.props) })) : []));
+}
+
 export default function Parts() {
   const [page, setPage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [own, setOwn] = useState<Awaited<ReturnType<typeof ownComponents>> | null>(null);
   useEffect(() => {
     let on = true;
     // what it saved is in hand before its first paint, as for any applet
     void deviceSaved().load(SUBJECT).then(() => { if (on) setSaved(true); });
+    void ownComponents().then((o) => { if (on) setOwn(o); }, () => { if (on) setOwn([]); });
     prepare(body, "tsx").then(({ compiled }) => {
       if (!on) return;
       if (compiled?.ok) setPage(appletPage("tsx", body, compiled.js, "Parts")); else setError(compiled?.error ?? "it couldn't be read");
@@ -40,12 +53,12 @@ export default function Parts() {
     return () => { on = false; };
   }, []);
   // read as it is sent, so a frame started again gets what was saved since
-  const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], get saved() { return deviceSaved().now(SUBJECT); } }), []);
+  const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], own: own ?? [], get saved() { return deviceSaved().now(SUBJECT); } }), [own]);
   return (
     <main className="screen applet-screen">
-      <Bar title="Parts" back="/settings" />
+      <Bar title="Parts" back="/applets" />
       {error && <p className="error" role="alert">The parts couldn't be drawn: {error}.</p>}
-      {page && saved && <AppletFrame html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
+      {page && saved && own !== null && <AppletFrame html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
     </main>
   );
 }
