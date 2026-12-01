@@ -26,7 +26,7 @@ test("sign in to the Parachute on the hub, open a vault, and read a note", async
   await page.goto(`/v/${VAULT}/n/${new URL(page.url()).searchParams.get("record")}?with=vault`);
   await expect(ui(page).getByRole("heading", { level: 1, name: "Welcome" }).last()).toBeVisible();
   // a wikilink goes to the note it names
-  await ui(page).getByRole("link", { name: "Recipes/Tomato toast" }).click();
+  await ui(page).getByRole("link", { name: "Tomato toast", exact: true }).click(); // a link reads as its note's name (T-476)
   await expect(ui(page).locator(".prose-note h1")).toHaveText("Tomato toast");
   await expect(ui(page).locator(".note-where")).toContainText("#recipe");
 });

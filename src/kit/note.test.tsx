@@ -64,3 +64,16 @@ describe("Note and the links Uni writes", () => {
     expect(links[1][1]).toBe(path);
   });
 });
+
+describe("a link to a record in a folder reads as the record's name (T-476 demo snag 2)", () => {
+  it("[[Notion/Wren's notes/People/Dee Alvarado]] reads Dee Alvarado; an alias still wins", () => {
+    const body = "Met [[Notion/Wren's notes/People/Dee Alvarado]] and [[Notion/Wren's notes/People/Tom Becker|Tom]] about [[Creek Sensors]].";
+    const { container } = render(<Note body={body} path="Notes/Met" onLink={() => {}} />);
+    expect(container.textContent).toContain("Met Dee Alvarado and Tom about Creek Sensors.");
+    expect(container.textContent).not.toContain("Notion/");
+  });
+  it("a heading's words stay: [[Notes/X#A/B]] reads X#A/B", () => {
+    const { container } = render(<Note body="See [[Notes/X#A/B]]." path="Notes/See" onLink={() => {}} />);
+    expect(container.textContent).toContain("See X#A/B.");
+  });
+});

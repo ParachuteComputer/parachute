@@ -114,6 +114,41 @@ describe("notionImport", () => {
     expect(paren.pack.records.find((x) => x.path === "Notion/Index")!.body).toContain("[[Notion/Notes (weekly)|Notes]]");
   });
 
+  test("a journal lands in Journal: dated pages under a page or table named Journal, the links to them followed (T-476 demo snag 1)", () => {
+    const enc = (t: string) => new TextEncoder().encode(t);
+    const J = "Journal fa8b9cb54d6956892bc0f3dc409406c0", id = (n: number) => String(n).repeat(32).slice(0, 32);
+    const r = notionImport(new Map([
+      [`E/index.html`, enc("<p>Workspace name: Wren's notes</p>")],
+      [`E/${J}.md`, enc(`# Journal\n\n[2026-09-22](Journal%20fa8b9cb54d6956892bc0f3dc409406c0/2026-09-22%20${id(1)}.md)\n`)],
+      [`E/${J}/2026-09-22 ${id(1)}.md`, enc("# 2026-09-22\n\nRode to the creek.\n")],
+      [`E/${J}/@October 4, 2026 ${id(2)}.md`, enc("# @October 4, 2026\n\nBench test.\n")],
+      [`E/${J}/Ideas for next year ${id(3)}.md`, enc("# Ideas for next year\n\nA kiln.\n")],
+      [`E/Diary ${id(4)}_all.csv`, enc("Name,Mood\r\n2026-11-12,good\r\nNot a day,ok\r\n")],
+      [`E/Projects ${id(5)}.md`, enc("# Projects\n\nnothing dated: 2026-01-01 stays\n")],
+      [`E/Projects ${id(5)}/2026-01-01 ${id(6)}.md`, enc("# 2026-01-01\n\nplan\n")],
+    ]));
+    const paths = r.pack.records.map((x) => x.path).sort();
+    expect(paths).toEqual([
+      "Journal/2026-09-22", "Journal/2026-11-12", "Journal/@October 4, 2026",
+      "Notion/Wren's notes/Diary", "Notion/Wren's notes/Diary/Not a day", "Notion/Wren's notes/Journal", "Notion/Wren's notes/Journal/Ideas for next year",
+      "Notion/Wren's notes/Projects", "Notion/Wren's notes/Projects/2026-01-01",
+    ]);
+    expect(r.pack.records.find((x) => x.path === "Notion/Wren's notes/Journal")!.body).toContain("[[Journal/2026-09-22]]");
+    expect(r.pack.records.find((x) => x.path === "Journal/2026-11-12")).toMatchObject({ types: ["diary"], fields: { mood: "good" } });
+    expect(r.notes).toContain("3 journal pages went to Journal, where your journal is.");
+    // only a day page right under the journal, and a real day in a form Journal reads: the rest stays where it was
+    const odd = notionImport(new Map([
+      [`E/${J}.md`, enc("# Journal\n")],
+      [`E/${J}/Projects ${id(7)}.md`, enc("# Projects\n")],
+      [`E/${J}/Projects ${id(7)}/2026-01-01 Kickoff ${id(8)}.md`, enc("# 2026-01-01 Kickoff\n\nplan\n")],
+      [`E/${J}/2026-02-31 ${id(9)}.md`, enc("# 2026-02-31\n\nno such day\n")],
+      [`E/${J}/2026-09-24T10:00 ${id(1)}.md`, enc("# 2026-09-24T10:00\n\nx\n")],
+      [`E/${J}/2026 plans ${id(2)}.md`, enc("# 2026 plans\n\nx\n")],
+      [`E/${J}/Sept 3, 2026 ${id(3)}.md`, enc("# Sept 3, 2026\n\nx\n")],
+    ]));
+    expect(odd.pack.records.map((x) => x.path).filter((p) => p.startsWith("Journal/"))).toEqual(["Journal/Sept 3, 2026"]);
+  });
+
   test("a row whose page says another title is matched by its properties, relations included", () => {
     const enc = (t: string) => new TextEncoder().encode(t);
     const P = "Projects 1111111111111111111111111111111a", T = "Tasks 2222222222222222222222222222222b", pid = "3333333333333333333333333333333c";
