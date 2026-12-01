@@ -377,7 +377,8 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   // each open folder's own notes, a page at a time, and the folders in it (T-476: an import's Meetings, Projects, read
   // when it opens; none from a vault that groups only by top folder, and then its notes are one list, as they were)
   type Folder = { name: string; count: number };
-  type Part = { rows: Rec[]; next: number | null; busy: boolean; subs?: Folder[] };
+  // (`subsAt`: how many notes the folder held when its folders were read: they are read again only when that changes)
+  type Part = { rows: Rec[]; next: number | null; busy: boolean; subs?: Folder[]; subsAt?: number };
   const [parts, setParts] = useState<Record<string, Part>>({});
   const partsRef = useRef(parts);
   partsRef.current = parts;
@@ -419,15 +420,27 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const readFolders = (): Promise<{ name: string; count: number }[]> =>
     typeof (vaults as { folders?: unknown }).folders !== "function" ? Promise.resolve([])
       : vaults.folders(v.key).then((f: { name: string; count: number }[]) => (folderNow.current = f.filter((x) => !isNotesFolder(x.name))), () => folderNow.current ?? []);
-  /** a folder's page of its own notes (outside the folders in it); its first page reads those folders too */
-  const readPart = async (name: string, offset: number): Promise<{ rows: Rec[]; next: number | null; subs: Folder[] }> => {
-    const subs: Folder[] = offset === 0
-      ? (typeof (vaults as { folders?: unknown }).folders !== "function" ? [] : (await vaults.folders(v.key, `${name}/`).catch(() => partsRef.current[name]?.subs ?? []) as Folder[])
+  /** How many notes a known folder holds, as its parent's list (or the vault's) says. */
+  const countOf = (name: string) => [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])].find((f) => f.name === name)?.count;
+  /** a folder's page of its own notes (outside the folders in it); its first page reads those folders too, unless they
+   *  were read when it held as many notes as now (a refresh on every change would read them again for nothing) */
+  const readPart = async (name: string, offset: number): Promise<{ rows: Rec[]; next: number | null; subs: Folder[]; subsAt?: number }> => {
+    const had = partsRef.current[name], count = countOf(name);
+    const fresh = offset === 0 && !(had?.subs && count !== undefined && had.subsAt === count);
+    const subs: Folder[] = fresh
+      ? (typeof (vaults as { folders?: unknown }).folders !== "function" ? [] : (await vaults.folders(v.key, `${name}/`).catch(() => had?.subs ?? []) as Folder[])
           .filter((f) => f.name.length > name.length + 1 && f.name.toLowerCase().startsWith(`${name.toLowerCase()}/`)))
-      : partsRef.current[name]?.subs ?? [];
+      : had?.subs ?? [];
     const page = await notesFrom(v.key, offset, { path: `${name}/`, outside: outsideOf(subs) });
-    return { ...page, subs };
+    return { ...page, subs, subsAt: fresh ? count : had?.subsAt };
   };
+  /** Is a folder on screen: open (or shown open), inside folders that all are. */
+  const visible = (name: string): boolean => {
+    const known = [...(folderNow.current ?? []), ...Object.values(partsRef.current).flatMap((p) => p.subs ?? [])];
+    const lower = name.toLowerCase();
+    return (openedRef.current.includes(name) || passing(name)) && known.filter((f) => lower.startsWith(`${f.name.toLowerCase()}/`)).every((f) => openedRef.current.includes(f.name) || passing(f.name));
+  };
+  const sameSubs = (a?: Folder[], b?: Folder[]) => (a ?? []).map((f) => f.name).join("\n") === (b ?? []).map((f) => f.name).join("\n");
   const load = () => readFolders().then((fs) => {
     // the same folders as when the list was read before? Else what was read further down was read at other places
     const same = fs.map((f) => f.name).join("\n") === foldersRef.current;
@@ -438,11 +451,12 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
       setRows(withLocal(mergeHead(head, was, was !== null && n !== null)));
       setNext((cur: number | null) => (was && n !== null && cur !== null ? Math.max(cur, n) : n));
       setFailed(null);
-      // (the most recently opened eight: a frame may read 60 times in 10 s)
-      for (const name of Object.keys(partsRef.current).filter((f) => openedRef.current.includes(f) || passing(f)).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
-        readPart(name, 0).then(({ rows: first, next: more, subs }) => setParts((all) => {
-          const was = all[name];
-          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: was?.busy ?? false, subs } };
+      // (the open folders on screen, the most recently opened eight: a frame may read 60 times in 10 s)
+      for (const name of Object.keys(partsRef.current).filter(visible).sort((a, b) => openedRef.current.indexOf(b) - openedRef.current.indexOf(a)).slice(0, 8)) {
+        readPart(name, 0).then(({ rows: first, next: more, subs, subsAt }) => setParts((all) => {
+          // (other folders in it now: what was read further down was read outside other folders, so it starts again)
+          const was = sameSubs(all[name]?.subs, subs) ? all[name] : undefined;
+          return { ...all, [name]: { rows: overLocal(mergeHead(first, was?.rows ?? null, more !== null && was?.next !== null)), next: was && was.next !== null && more !== null ? Math.max(was.next, more) : more, busy: all[name]?.busy ?? false, subs, subsAt } };
         }), () => {});
       }
     });
@@ -457,11 +471,12 @@ function NotesScreen({ v, back, record, fresh, open, write, made, tables, sharin
   const readMore = (name: string) => {
     const was = partsRef.current[name];
     if (was?.busy || (was && was.next === null)) return;
-    setParts((all) => ({ ...all, [name]: { rows: was?.rows ?? [], next: was?.next ?? 0, busy: true } }));
-    readPart(name, was ? (was.next as number) : 0).then(({ rows: page, next: n, subs }) => setParts((all) => {
+    // (the folders in it stay drawn while the next page is read, and after a read that fails)
+    setParts((all) => ({ ...all, [name]: { ...all[name], rows: was?.rows ?? [], next: was?.next ?? 0, busy: true } }));
+    readPart(name, was ? (was.next as number) : 0).then(({ rows: page, next: n, subs, subsAt }) => setParts((all) => {
       const now = all[name]?.rows ?? [], ids = new Set(now.map((r) => r.id));
-      return { ...all, [name]: { rows: overLocal([...now, ...page.filter((r) => !ids.has(r.id))]), next: n, busy: false, subs } };
-    }), (e: unknown) => { toast(`${name} couldn't be read: ${said(e)}`, { error: true }); setParts((all) => ({ ...all, [name]: { rows: all[name]?.rows ?? [], next: all[name]?.next ?? 0, busy: false } })); });
+      return { ...all, [name]: { rows: overLocal([...now, ...page.filter((r) => !ids.has(r.id))]), next: n, busy: false, subs, subsAt } };
+    }), (e: unknown) => { toast(`${name} couldn't be read: ${said(e)}`, { error: true }); setParts((all) => ({ ...all, [name]: { ...all[name], rows: all[name]?.rows ?? [], next: all[name]?.next ?? 0, busy: false } })); });
   };
   // (a section's toggle also comes when it is drawn: only a change is kept)
   const setFolderOpen = (name: string, open: boolean) => {

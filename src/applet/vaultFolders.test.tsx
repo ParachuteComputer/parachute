@@ -190,6 +190,28 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     await waitFor(() => expect(names(folder(region, "Notion/Wren's notes/Meetings")).join("|")).toContain("Creek Sensors kickoff"));
   });
 
+  it("More in a folder that holds folders keeps them drawn, and reads on outside them (T-476 demo snag 6, review)", async () => {
+    const nested = [...SAMPLE_RECORDS, rec("g-north", "Garden/Beds/North bed", 25)];
+    queryFn.mockReset().mockImplementation((v: string, q: never) => hubQuery(v, q, nested));
+    foldersFn.mockReset().mockImplementation(async (_v: string, under?: string) => (under ? folderListUnder(nested, under) : folderList(nested)));
+    render(<Vault />);
+    const region = await section();
+    openFolder(folder(region, "Garden"));
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThanOrEqual(30));
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    const before = names(folder(region, "Garden")).length;
+    fireEvent.click(within(folder(region, "Garden")).getAllByRole("button", { name: "More" }).at(-1)!);
+    // while the next page is read, and after, the folder in it is still there
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    await waitFor(() => expect(names(folder(region, "Garden")).length).toBeGreaterThan(before));
+    expect(folder(region, "Garden/Beds")).toBeTruthy();
+    const later = queryFn.mock.calls.filter(([, q]) => q.path === "Garden/" && q.offset > 0);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every(([, q]) => (q.outside ?? []).includes("Garden/Beds/"))).toBe(true);
+    // the folder's own notes never hold the inner folder's
+    expect(names(folder(region, "Garden")).filter((n) => n.includes("North bed"))).toHaveLength(0);
+  });
+
   it("reads a folder's notes when it opens, in a page, with More under them for the rest", async () => {
     render(<Vault />);
     const region = await section();
