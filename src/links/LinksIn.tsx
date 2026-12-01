@@ -69,7 +69,7 @@ export default function OpenLink() {
   const why = !parsed.ok ? parsed.reason : `This device doesn't hold the ${parsed.vault} vault on ${new URL(parsed.issuer).host}.`;
   return (
     <main className="screen">
-      <Bar title="Can't open this link" back="/" />
+      <Bar title="Can't open this link" back="/" deadEnd />
       <section className="card" role="alert">
         <p>{why}</p>
         <p className="link-raw"><code>{raw.slice(0, 300)}{raw.length > 300 ? "…" : ""}</code></p>

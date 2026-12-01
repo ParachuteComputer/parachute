@@ -1,8 +1,9 @@
 // Back goes back (docs/NAVIGATION.md, rule 3; T-476, Aaron 12-01: "I was on settings on add a parachute, then I clicked
 // back and it brought me to home screen instead of to where I was on settings"). The top bar's Back on a screen opened
 // from Settings used to be a link to the list, so it left Settings behind and added a step. Now it is one step back in
-// what the person did, to the screen and the scroll they came from; the phone's Back does the same; and a screen opened
-// by a link from outside, with nothing behind it, goes to the place it names.
+// what the person did, to the screen and the scroll they came from (the browser restores the scroll of an entry it goes
+// back to; a link forward never could); the phone's Back does the same; and a screen opened by a link from outside,
+// with nothing behind it, goes to the place it names.
 import { expect, test, type Locator, type Page } from "./test";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -72,6 +73,27 @@ test("Settings › Connect an AI › Back lands on Settings where it was (an app
   await back(page).click();
   await expect(page).toHaveURL(/\/settings$/);
   await sameHeight(connect, was);
+});
+
+test("Settings loaded again (a reload, as after a sign-in elsewhere) is where it was left", async ({ page }) => {
+  const add = await settingsAt(page, "Add a Parachute");
+  const was = await top(add);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await sameHeight(add, was, "where it was before the reload");
+});
+
+test("a dead end (a vault this device doesn't hold) goes to the list in one step, whatever is behind it", async ({ page }) => {
+  await page.goto("/");
+  await bar(page).getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  // (an applet's address in a vault that isn't here, reached inside the app: there is a step behind it)
+  await page.evaluate(() => { history.pushState({ ...history.state, idx: (history.state?.idx ?? 0) + 1, key: "deadend" }, "", "/v/nowhere/a/x"); dispatchEvent(new PopStateEvent("popstate", { state: history.state })); });
+  await expect(page.getByRole("heading", { name: "Not here" })).toBeVisible();
+  const steps = await entries(page);
+  await back(page).click();
+  await expect(bar(page).getByRole("link", { name: "Vault", exact: true })).toHaveAttribute("aria-current", "page");
+  expect(await entries(page), "in its place").toBe(steps);
 });
 
 test("a screen opened by a link from outside has nothing behind it: Back goes to the place it names, in one step", async ({ page }) => {

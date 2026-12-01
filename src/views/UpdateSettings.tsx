@@ -2,7 +2,8 @@
 // Download installs it from here (with how far the download is, and Android's refusal in words), and after a try this
 // says whether it took. Only in a build made with an update feed; the others say their build at the foot of Settings.
 import { useEffect } from "react";
-import { useLocation } from "react-router";
+import { useLocation, useNavigationType } from "react-router";
+import { atFirstEntry } from "../ui/history";
 import { openLinkOut } from "../shell/device";
 import { builtOn, checkUpdates, download, mb, OWN, share, useInstall, useUpdate } from "../shell/updates";
 
@@ -12,8 +13,11 @@ export default function UpdateSettings() {
   useEffect(() => { void checkUpdates(true); }, []);
   // the line's Why comes here (each tap a new visit, so it scrolls even when Settings is open)
   const at = useLocation();
+  // (not when they come Back to it: then it is where they left it, as the browser restores it; a link from outside,
+  // the first entry, still goes to its part)
+  const type = useNavigationType();
   const shown = s.kind !== "none";
-  useEffect(() => { if (shown && at.hash === "#s-updates") document.getElementById("s-updates")?.scrollIntoView({ block: "start" }); }, [at.key, at.hash, shown]);
+  useEffect(() => { if (shown && at.hash === "#s-updates" && !(type === "POP" && !atFirstEntry())) document.getElementById("s-updates")?.scrollIntoView({ block: "start" }); }, [at.key, at.hash, shown]);
   if (s.kind === "none") return null;
   const busy = install.kind === "downloading" || install.kind === "installed";
   // the try that didn't take, while its build is still the one offered

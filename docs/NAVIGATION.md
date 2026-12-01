@@ -81,11 +81,12 @@ Three layers, from what no record can touch to what is most yours.
    the system browser in the app). On a hub of your own
    there is no such group.
 3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did,
-   to the screen and the scroll you left: Settings › Add a Parachute › Back is Settings, where you were on it
-   (`src/shell/scrollMemory.ts`; the frame and applets are kept running, so they are where you left them). Back never
-   adds a step. On the first screen of a start, or a screen a link from outside opened, there is no step back: the
-   app's Back goes to the place that screen names (the list, or Settings for a screen of Settings'), in its place, and
-   the phone's Back leaves the app. `e2e/back.spec.ts` holds it.
+   to the screen and the scroll you left: Settings › Add a Parachute › Back is Settings, where you were on it. Back
+   never adds a step: no screen's Back is a link to a fixed place (until 12-01 Add a Parachute's was, to the list). On
+   the first screen of a start, or a screen a link from outside opened, there is no step back: the app's Back goes to
+   the place that screen names (the list, or Settings for a screen of Settings'), in its place, and the phone's Back
+   leaves the app. A dead end ("Not here", a link that can't be opened) always goes to the list, in its place.
+   `e2e/back.spec.ts` holds it.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 
