@@ -62,7 +62,7 @@ test("rooms on a real relay: a voice note, a link, a saved file, an attached fil
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();
     const card = page.getByRole("region", { name: /asking for access/ });
-    await expect(card).toContainText("Record from your microphone when you press record (the app shows its own recorder)");
+    await expect(card).toContainText("Record from your microphone when you press record, until you stop it (the app shows that it is recording)");
     await expect(card).toContainText("Open web addresses in your browser: what it reads could leave in an address it opens");
     await expect(card).toContainText("Save files to your device's Downloads");
     await expect(card).toContainText("Ask you to pick a file or picture to give it");
