@@ -5,7 +5,8 @@
 import type { PeopleNames } from "../applet/changes";
 import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
-import { withCurrentToken } from "./client";
+import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
+import { endedSaying } from "./failure";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
@@ -14,14 +15,24 @@ export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null :
 /** Parachute Cloud shares by email (T-476): its account door, called with the vault's own sign-in, no key. */
 export const sharesByEmail = (rec: VaultRecord): boolean => rec.door === "cloud";
 
+const CLOUD_MS = 20_000;
 /** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). */
 async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown): Promise<T> {
   const f = withCurrentToken(rec.key, fetch);
-  const res = await f(`${originOf(rec.issuer)}/account/vaults/${encodeURIComponent(rec.vault)}${path}`, {
-    method, cache: "no-store",
-    headers: { Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+  // its own time: a call the person waited on a sheet for (the kit waits as long as the sheet is up) never hangs after it
+  const send = (token: string) => f(`${originOf(rec.issuer)}/account/vaults/${encodeURIComponent(rec.vault)}${path}`, {
+    method, cache: "no-store", signal: AbortSignal.timeout(CLOUD_MS),
+    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  }).catch((e: unknown) => { throw (e as { name?: string })?.name === "TimeoutError" ? new Error("Parachute Cloud didn't answer in time. Try again.") : e; });
+  let res = await send(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  // the sign-in past its time (T-476 sims: every Send was "answered 401" half an hour in, until a reload): renewed once,
+  // as the vault's own reads renew it (client.ts), and sent again; a renewal Cloud refuses is said in plain words
+  if (res.status === 401) {
+    const fresh = await refreshOnce(rec.key);
+    if (fresh) { void res.body?.cancel().catch(() => {}); res = await send(fresh); }
+    else if (lastRefreshFailure(rec.key) === "refused") throw Object.assign(new Error(endedSaying(rec)), { code: "signed_out", status: 401 });
+  }
   const json = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   if (!res.ok) throw Object.assign(new Error(json?.message ?? `Parachute Cloud answered ${res.status}.`), { code: json?.error ?? String(res.status), status: res.status });
   return json as T;
@@ -95,7 +106,10 @@ async function tool(rec: VaultRecord, name: "invite-to-vault" | "take-back-invit
 export async function inviteTo(rec: VaultRecord, name: string, from: string | null, by?: { email: string; can: "read" | "write" }): Promise<{ id: string; url: string; expires_at: string; email?: string }> {
   if (sharesByEmail(rec)) {
     if (!by) throw new Error("Parachute Cloud invites by email: give their address.");
-    const r = await cloudCall<CloudInvite & { sent: boolean }>(rec, "POST", "/invites", { email: by.email, name, can: by.can, ...(from ? { from } : {}) });
+    const r = await cloudCall<CloudInvite & { sent: boolean }>(rec, "POST", "/invites", { email: by.email, name, can: by.can, ...(from ? { from } : {}) }).catch((e: unknown) => {
+      // someone already in: by the name the person gave them (Cloud's words name their address)
+      throw (e as { code?: string })?.code === "already_member" ? Object.assign(new Error(`${name} is in ${rec.vault} already.`), { code: "already_member" }) : e;
+    });
     if (from) { try { localStorage.setItem(FROM, from); } catch { /* asked again next time */ } }
     if (!r.sent) throw new Error(`The invite is made, but its mail to ${r.email} didn't go. Take it back and try again.`);
     return { id: r.id, url: "", expires_at: r.expires_at, email: r.email };

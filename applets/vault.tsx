@@ -1329,7 +1329,7 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
             : from === null
               ? <Field label="Your name, as the people you invite see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void setFrom(x) : Promise.reject(new Error("name")))} />
               : np?.byEmail
-                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); void people.load(); }} />
+                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} />
                 : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
           {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
@@ -1365,7 +1365,7 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
 
 /** Invite someone by email (Parachute Cloud, T-476): their address, what you call them, can change or can only read.
  *  Cloud mails them the invite; they type a code it mails them, and are in. */
-function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string }) => void }) {
+function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string } | null) => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [can, setCan] = useState<"write" | "read">("write");
@@ -1374,8 +1374,11 @@ function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { n
   const go = () => {
     if (!nameOk(name)) return;
     setBusy(true);
+    // what shows after Send is this Send's: the line of the last one goes, and its toast takes the place of any before
+    sent(null);
     (vaults as any).invite(v.key, name.trim(), from, { email: email.trim(), can }).then((r: { email?: string; expires_at: string }) => {
       sent({ name: name.trim(), email: r.email ?? email.trim(), until: r.expires_at });
+      toast(`The invite to ${name.trim()} is sent.`);
       setEmail(""); setName("");
     }, (e: unknown) => quiet(e, "Not sent")).finally(() => setBusy(false));
   };
@@ -1387,7 +1390,7 @@ function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { n
         <Button small kind={can === "write" ? "primary" : "plain"} aria-pressed={can === "write"} onClick={() => setCan("write")}>Can change</Button>
         <Button small kind={can === "read" ? "primary" : "plain"} aria-pressed={can === "read"} onClick={() => setCan("read")}>Can only read</Button>
       </div>
-      <p className="note-meta">We mail them an invite. They type a code we send to that address, and they're in {v.name}: no password, no app. Their changes show as {name.trim() || "theirs"}.</p>
+      <p className="note-meta">We mail them an invite. They type a code we send to that address, and they're in {v.name}: no password, no app. {can === "read" ? `${name.trim() || "They"} can read everything in ${v.name}, not change it.` : `Their changes show as ${name.trim() || "theirs"}.`}</p>
       <div className="acts"><Button small kind="primary" disabled={!ok} busy={busy} onClick={go}>Send</Button></div>
     </div>
   );

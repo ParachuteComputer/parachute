@@ -124,7 +124,9 @@ export default function AcceptInvite() {
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
-        <p>{can} Your changes show under the name {invite.name}, and {invite.from ?? "its owner"} can end your access any time.</p>
+        {/* read only: there are no changes of theirs to name */}
+        <p>{invite.can === "read" ? `You can read everything in it, and ${invite.from ?? "its owner"} can end your access any time.`
+          : `${can} Your changes show under the name ${invite.name}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
         {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a notebook shared with you opens there.</p>
           : !mailed ? <>
             {error && <p className="error" role="alert">{error}</p>}
