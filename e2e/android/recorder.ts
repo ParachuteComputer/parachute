@@ -5,6 +5,7 @@
 // wrote (pulled off the phone into the folder, for ffprobe) and the hub, not against what the screen says.
 //   scripts/android-drive.sh <debug.apk> recorder <folder>
 // RECORDER_MINUTES: how long the screen-off recording runs (default 2; the proof run uses 90).
+// RECORDER_WORDS_MINUTES: how long to wait at the end for the hub to write every part's words (a hub with a transcriber).
 // RECORDER_STAGES: which of screenoff,call,kill,storage,send to walk (default: all).
 // RECORDER_VOICE: a 16-bit mono 48 kHz PCM file mixed into the microphone's sound by the debug build
 // (RecorderService.kt TEST_VOICE): the test phone's microphone hears nothing, and a transcript needs words.
@@ -16,6 +17,7 @@ import { phone, wait } from "./phone";
 
 const PKG = "computer.parachute.app";
 const MINUTES = Number(process.env.RECORDER_MINUTES ?? 2);
+const WORDS_MINUTES = Number(process.env.RECORDER_WORDS_MINUTES ?? 0);
 const STAGES = new Set((process.env.RECORDER_STAGES ?? "screenoff,call,kill,storage,send").split(",").filter(Boolean));
 const out = process.env.DRIVE_OUT ?? "android-drive";
 const ph = await phone(process.argv[2]);
@@ -104,7 +106,7 @@ const closeDrawer = async () => { await p().keyboard.press("Escape"); await wait
 
 say(`app at ${p().url()}; ${MINUTES} min with the screen off; stages ${[...STAGES].join(", ")}`);
 for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
-setTimeout(() => { console.error("FAILED: the walk ran past its time"); process.exit(1); }, (MINUTES + 45) * 60_000).unref();
+setTimeout(() => { console.error("FAILED: the walk ran past its time"); process.exit(1); }, (MINUTES + WORDS_MINUTES + 45) * 60_000).unref();
 
 // the debug build's test voice, where the service looks for it
 if (process.env.RECORDER_VOICE && existsSync(process.env.RECORDER_VOICE)) {
@@ -288,10 +290,22 @@ if (STAGES.has("storage")) {
 }
 
 if (sentNote) {
-  // what the hub wrote into the note meanwhile (a hub with a transcriber: the words; without: its own marker)
-  const n = (await api(hubState(), "GET", `notes/${sentNote}?include_content=true`)) as { content?: string };
-  writeFileSync(join(out, "vault-note-after.md"), n.content ?? "");
-  say(`the note now: ${JSON.stringify((n.content ?? "").slice(0, 300))}`);
+  // what the hub wrote into the note (a hub with a transcriber: each part's words in its place; without: its own
+  // marker). RECORDER_WORDS_MINUTES: how long to wait for the words of every part
+  const read = async () => ((await api(hubState(), "GET", `notes/${sentNote}?include_content=true`)) as { content?: string }).content ?? "";
+  let body = await read();
+  for (let i = 0; i < WORDS_MINUTES * 4 && /_Transcript pending/.test(body); i++) { await wait(15_000); body = await read(); }
+  writeFileSync(join(out, "vault-note-after.md"), body);
+  const atts = (await api(hubState(), "GET", `notes/${sentNote}/attachments`)) as { path: string; metadata?: Record<string, unknown> }[];
+  writeFileSync(join(out, "vault-attachments-after.json"), JSON.stringify(atts, null, 1));
+  // the parts as the vault holds them, for ffprobe
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(out, "files", "vault"), { recursive: true });
+  for (const a of atts) {
+    const r = await fetch(`${hubState().origin}/vault/kitchen/api/storage/${a.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
+    writeFileSync(join(out, "files", "vault", `part-${String(a.metadata?.segment_index).padStart(2, "0")}.ogg`), new Uint8Array(await r.arrayBuffer()));
+  }
+  say(`the note now: ${body.split(/\s+/).length} words; parts still waiting ${(body.match(/_Transcript pending/g) ?? []).length}, unavailable ${(body.match(/_Transcription unavailable/g) ?? []).length}; ${JSON.stringify(body.slice(0, 240))}`);
 }
 say("WALK OK");
 process.exit(0);

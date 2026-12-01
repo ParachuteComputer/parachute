@@ -119,3 +119,23 @@ async fn read_part(path: &std::path::Path) -> Result<Vec<u8>, String> {
     }
     tokio::fs::read(path).await.map_err(|_| "the part couldn't be read".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_part_is_read_whole_and_one_far_too_large_is_refused() {
+        let dir = std::env::temp_dir().join(format!("parachute-rec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("000.ogg");
+        std::fs::write(&part, b"OggS and the rest").unwrap();
+        assert_eq!(read_part(&part).await.unwrap(), b"OggS and the rest");
+        assert_eq!(read_part(&dir.join("001.ogg")).await.unwrap_err(), "no such part");
+        // sparse: sixteen megabytes and a byte, without writing them
+        let big = dir.join("big.ogg");
+        std::fs::File::create(&big).unwrap().set_len(PART_MAX + 1).unwrap();
+        assert_eq!(read_part(&big).await.unwrap_err(), "the part is too large");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
