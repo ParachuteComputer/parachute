@@ -1465,8 +1465,33 @@ function Shared({ v, back }: { v: Held; back: { label: string; onPress: () => vo
       <p className="sect">Shared with you</p>
       <p className="note-meta">{v.name} is someone else's. You can take a copy of everything in it before you leave.</p>
       {/* what the person's AI may do here is theirs to say, on their account's page (Parachute Cloud, T-476) */}
+      <ForAi v={v} />
       {v.aiPage && <div className="acts"><Button small kind="quiet" onClick={() => void links_.follow(v.aiPage!)}>Your AI reads it · Allow writing</Button></div>}
       <div className="acts"><Button small busy={busy === "copy"} disabled={busy !== null} onClick={copy}>Take a copy</Button> <Button small kind="quiet" busy={busy === "leave"} disabled={busy !== null} onClick={leave}>Leave</Button></div>
+    </section>
+  );
+}
+
+/** What the person's AI is told about this vault (T-476 several vaults): their own line on what it is for, and
+ *  whether it is their main vault. The vault's door keeps it and repeats it to an AI connected to every vault; a door
+ *  that keeps none shows nothing here. */
+function ForAi({ v }: { v: Held }) {
+  type W = { for: string | null; main: boolean; shared: boolean };
+  const w = vaults as unknown as { words?: (key: string) => Promise<W | null>; say?: (key: string, line: string) => Promise<W | null> };
+  const [now, setNow] = useState<W | null>(null);
+  useEffect(() => {
+    setNow(null);
+    if (typeof w.words !== "function") return;
+    let on = true;
+    w.words(v.key).then((x) => { if (on) setNow(x); }, () => {});
+    return () => { on = false; };
+  }, [v.key]);
+  if (!now || typeof w.say !== "function") return null;
+  return (
+    <section aria-label="What your AI is told">
+      <h2 className="sect">What your AI is told</h2>
+      <p className="note-meta">{now.main ? `${v.name} is your main vault: what you ask it to keep goes here unless you say where. ` : now.shared ? `Other people read ${v.name}: it writes here only when you say so. ` : ""}{now.for ? `You said: “${now.for}”` : "Say in a line what this vault is for."}</p>
+      <Field label={`What ${v.name} is for`} placeholder="Like: the household's shopping, chores and trips" action="Keep" onAction={(x) => w.say!(v.key, x).then((r) => { if (r) { setNow(r); toast("Your AI is told that from its next chat."); } })} />
     </section>
   );
 }

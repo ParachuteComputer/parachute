@@ -11,6 +11,7 @@
 //   offline          the last allowed copy (kept on this device) runs while the home vault can't be read.
 //   stops            a frame that fails gives way to the built-in one; one still marked as shown when the app starts
 //                    again (it hung the app, or the app closed while it showed) asks again on its card.
+import { tellMain } from "../vault/words";
 import { useSyncExternalStore } from "react";
 import defaultSource from "../frame/default-frame.tsx?raw";
 import { codeHash, codeKindOf, prepare, TRANSPILER } from "../applet/code";
@@ -180,7 +181,7 @@ let failedNow: { hash: string; why: string } | null = null;
 export function frameShown(hash: string) { const k = kept(); if (k.starting !== hash) keep({ ...k, starting: hash }); }
 export function frameHidden(hash: string) { const k = kept(); if (k.starting === hash) keep({ ...k, starting: undefined }); }
 
-export function setHome(key: string) { try { storage()?.setItem(HOME_KEY, key); } catch { /* session only */ } set({ read: null }); void readFrameRecord(); }
+export function setHome(key: string) { try { storage()?.setItem(HOME_KEY, key); } catch { /* session only */ } set({ read: null }); void readFrameRecord(); tellMain(homeVault(), true); }
 
 /** Allow what was just written, only if the vault holds exactly that: the built-in frame, in the note just written.
  *  Anything else (someone changed it in between) is the card's to ask about. */

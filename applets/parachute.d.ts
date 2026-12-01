@@ -175,6 +175,10 @@ declare module "parachute" {
     others?(): Promise<{ ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null }[]>;
     /** Parachute's own Vault only, during a tap: hide a vault (by its `ref`) from its list, or show it again. */
     hide?(ref: string, hidden: boolean): Promise<{ ok: true }>;
+    /** Parachute's own Vault only: what the person says of a vault for their AI, kept by the vault's door (null: a
+     *  door that keeps none). `say` sets the one line, during a tap; an empty line clears it. */
+    words?(vault: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
+    say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
     /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
     openOther?(ref: string): Promise<{ ok: true }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;

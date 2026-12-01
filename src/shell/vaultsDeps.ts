@@ -1,6 +1,7 @@
 // What the `vaults` and `sharing` words reach (applet/modules/vaults.ts), answered by the shell: each vault's own API
 // with this device's sign-in (a change to a vault held only for reading is refused before it is sent, and the person
 // is asked: vault/writeAsk.ts), the vault's live changes, and what the app knows of who reaches a vault.
+import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
 import { askManage } from "../vault/signInFlow";
@@ -131,7 +132,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
     ...(opts.ask ? { ask: opts.ask } : {}),
-    list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined),
+    list: () => { if (opts.lists) tellMain(homeVault()); return heldVaults(opts.given, opts.lists ? hiddenNow() : undefined); },
     hubs: () => heldHubs(opts.given, !!opts.everyHub),
     ...(opts.lists ? ((l) => ({
       // what the person hid, read before the list is given (signed in the main vault, or kept on this device)
@@ -142,6 +143,12 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
         const i = ref.indexOf(" ");
         if (i < 1) throw new Error("That isn't a vault.");
         await setHidden({ hub: ref.slice(0, i), vault: ref.slice(i + 1) }, hidden);
+      },
+      // what the person says of a vault for their AI: its line, kept by the vault's door (vault/words.ts)
+      words: async (key: string) => readWords(rec(key)),
+      say: async (key: string, line: string) => {
+        if (!l.tapped()) throw notTapped();
+        return sayLine(rec(key), line);
       },
       openOther: async (ref: string) => {
         if (!l.tapped()) throw notTapped();
