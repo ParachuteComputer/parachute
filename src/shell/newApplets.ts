@@ -8,12 +8,13 @@
 // vault of the person's own. The vault's list of writers (`GET <vault>/api/writers`, core after 0.9.0-pre.2) says what
 // each key is: one of kind `person` is the person's own Parachute app on another device, not an AI. A hub without the
 // list (404) is read by the rule alone. Never one the app ships (Parachute's own, a copy of one, the app's own folders).
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { madeByOwnAi, maybeOwnAi, type Writer, type Writers } from "./ownAi";
 export { madeByOwnAi, type Writer, type Writers };
 import { officialCopyOf } from "../applet/parachuteSource";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { clientFor } from "../vault/client";
+import { onFresh } from "../vault/readCache";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { userOf } from "../services/signals";
@@ -51,12 +52,14 @@ export function writersFrom(body: unknown): Map<string, Writer> {
   return out;
 }
 
+const askWriters = (rec: VaultRecord) => (clientFor(rec) as unknown as Requesting).request<unknown>("/api/writers", { cache: "no-store" });
+
 function readWriters(rec: VaultRecord): Writers | undefined {
   const was = writersRead.get(rec.key);
   if (was?.state === "read") return was.writers;
   if (was && (was.state !== "failed" || Date.now() - was.at < RETRY_MS)) return undefined;
   writersRead.set(rec.key, { state: "reading" });
-  void (clientFor(rec) as unknown as Requesting).request<unknown>("/api/writers", { cache: "no-store" }).then(
+  void askWriters(rec).then(
     (body) => { writersRead.set(rec.key, { state: "read", writers: writersFrom(body) }); bump(); },
     (e: unknown) => {
       // no such list on this hub (core 0.8, 0.9.0-pre.2): the rule alone, for this session
@@ -144,9 +147,32 @@ export function aiWrote(writers: Writers | undefined): boolean | undefined {
   if (writers === null) return false;
   return [...writers.values()].some((w) => (w.kind === "app" || w.kind === "agent") && !/^parachute\b/i.test(w.name ?? ""));
 }
+/** Ask again whether an AI has written here, when the writers as read say none has (and the hub lists them): what was
+ *  read stands meanwhile, so the line doesn't blink. */
+const rereading = new Set<string>();
+function writersAgain(rec: VaultRecord) {
+  const was = writersRead.get(rec.key);
+  if (was?.state !== "read" || !was.writers || aiWrote(was.writers) !== false || rereading.has(rec.key)) return;
+  rereading.add(rec.key);
+  void askWriters(rec).then((body) => { writersRead.set(rec.key, { state: "read", writers: writersFrom(body) }); bump(); }, () => { /* what was read stands */ })
+    .finally(() => rereading.delete(rec.key));
+}
+/** While the line shows, it is asked again at the two moments an AI may have just written (T-476 walk: it stayed after
+ *  the AI wrote, until a reload): the person coming back to the app (from their AI, where they connected it), and a
+ *  read of the vault whose answer changed (notes arriving). Never on a timer. */
+function watchForAi(rec: VaultRecord | null, f: () => void): () => void {
+  const off = subscribeNewPlaces(f);
+  if (!rec || typeof document === "undefined") return off;
+  const back = () => { if (document.visibilityState !== "hidden") writersAgain(rec); };
+  document.addEventListener("visibilitychange", back);
+  addEventListener("focus", back);
+  const offFresh = onFresh((vault) => { if (vault === rec.key) writersAgain(rec); });
+  return () => { off(); offFresh(); document.removeEventListener("visibilitychange", back); removeEventListener("focus", back); };
+}
 /** Whether the Connect line shows at the top of Vault in this vault: never while its writers are being read. */
 export function useConnectLine(rec: VaultRecord | null): boolean {
-  return useSyncExternalStore(subscribeNewPlaces, () => {
+  const subscribe = useCallback((f: () => void) => watchForAi(rec, f), [rec?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useSyncExternalStore(subscribe, () => {
     if (!rec || !isMine(rec) || lineHiddenFor(rec.key)) return false;
     return aiWrote(readWriters(rec)) === false;
   });
