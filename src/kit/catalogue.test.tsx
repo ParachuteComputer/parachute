@@ -126,6 +126,17 @@ describe("the examples follow the kit's own rules", () => {
 });
 
 describe("the app can draw it", () => {
+  it("when the person's vaults didn't answer in time, the Parts applet says so rather than \"None yet\"", async () => {
+    const out = await transpile(read(APPLET_PATH), "tsx");
+    if (!out.ok) throw new Error(out.error);
+    const kit = { ...lib, ready: async () => ({ own: [], ownLate: true }), toast: () => {}, useTheme: () => null, useSaved: (_k: string, initial: unknown) => React.useState(initial) };
+    const module = { exports: {} as { default?: React.ComponentType } };
+    new Function("require", "module", "exports", out.js)((n: string) => ({ react: React, "react/jsx-runtime": JSXRuntime, parachute: kit } as Record<string, unknown>)[n], module, module.exports);
+    const Parts = module.exports.default!;
+    const { container } = render(<Parts />);
+    await waitFor(() => expect(container.querySelector('section[id="yours"]')?.textContent).toContain("didn't answer in time"));
+    expect(container.querySelector('section[id="yours"]')?.textContent).not.toContain("None yet");
+  }, 120_000);
   it("the Parts applet draws every part's section and every live example, with the kit's own parts", async () => {
     const out = await transpile(read(APPLET_PATH), "tsx");
     if (!out.ok) throw new Error(out.error);

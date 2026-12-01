@@ -37,20 +37,22 @@ const OWN_WAIT_MS = 2000;
 async function ownComponents() {
   const mine = listVaults().filter((v) => whoseOf(v) === "mine");
   const read = await Promise.all(mine.map((v) => refreshComponents(v).catch(() => null)));
-  return read.flatMap((r, i) => (r?.state === "ok" ? r.entries.filter((c) => !c.newer).map((c) => ({ id: c.component.id, name: c.component.name, glyph: c.component.glyph, ...(c.component.note ? { note: c.component.note } : {}), vault: mine[i].vault, key: mine[i].key, props: Object.keys(c.component.props) })) : []));
+  return read.flatMap((r, i) => (r?.state === "ok" ? r.entries.filter((c) => !c.newer).map((c) => ({ id: c.component.id, name: c.component.name, glyph: c.component.glyph, ...(c.component.note ? { note: c.component.note } : {}), vault: mine[i].vault, props: Object.keys(c.component.props) })) : []));
 }
-const inTime = <T,>(p: Promise<T>, ms: number, otherwise: T) => Promise.race([p, new Promise<T>((done) => setTimeout(() => done(otherwise), ms))]);
+const LATE = Symbol("late");
+const inTime = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<typeof LATE>((done) => setTimeout(() => done(LATE), ms))]);
 
 export default function Parts() {
   const [page, setPage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [own, setOwn] = useState<Awaited<ReturnType<typeof ownComponents>> | null>(null);
+  const [late, setLate] = useState(false);
   useEffect(() => {
     let on = true;
     // what it saved is in hand before its first paint, as for any applet
     void deviceSaved().load(SUBJECT).then(() => { if (on) setSaved(true); });
-    void inTime(ownComponents(), OWN_WAIT_MS, []).then((o) => { if (on) setOwn(o); }, () => { if (on) setOwn([]); });
+    void inTime(ownComponents(), OWN_WAIT_MS).then((o) => { if (!on) return; if (o === LATE) { setLate(true); setOwn([]); } else setOwn(o); }, () => { if (on) setOwn([]); });
     prepare(body, "tsx").then(({ compiled }) => {
       if (!on) return;
       if (compiled?.ok) setPage(appletPage("tsx", body, compiled.js, "Parts")); else setError(compiled?.error ?? "it couldn't be read");
@@ -58,7 +60,7 @@ export default function Parts() {
     return () => { on = false; };
   }, []);
   // read as it is sent, so a frame started again gets what was saved since
-  const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], own: own ?? [], get saved() { return deviceSaved().now(SUBJECT); } }), [own]);
+  const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], own: own ?? [], ownLate: late, get saved() { return deviceSaved().now(SUBJECT); } }), [own, late]);
   return (
     <main className="screen applet-screen">
       <Bar title="Parts" back="/applets" />
