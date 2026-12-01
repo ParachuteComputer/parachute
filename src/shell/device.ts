@@ -58,9 +58,15 @@ export async function pictureOut(url: string): Promise<{ type: string; bytes: Ar
  *  browser, the browser's own download, under the name given. */
 export async function saveFileOut(name: string, bytes: ArrayBuffer, type: string): Promise<string> {
   if (inShell()) return invoke<string>("save_file", { name, bytes: b64(new Uint8Array(bytes)), mime: type });
-  // always as plain bytes (its name carries its kind): a blob of an applet's choosing, typed as a page or a picture
-  // with script in it, would open in this page's own origin wherever a browser shows it instead of saving it
   void type;
+  return browserSave(name, bytes);
+}
+
+/** The browser's own download, under the name given: the one place the page makes a blob address (pageSeal.test.ts).
+ *  Always as plain bytes (its name carries its kind): a blob of an applet's choosing, typed as a page or a picture
+ *  with script in it, would open in this page's own origin wherever a browser shows it instead of saving it. `bytes`
+ *  may be a Blob the app was handed (a vault's export): the browser saves from it, with no second copy made here. */
+function browserSave(name: string, bytes: BlobPart): string {
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   const a = document.createElement("a");
   a.href = url; a.download = name; a.rel = "noopener"; a.hidden = true;
@@ -69,6 +75,21 @@ export async function saveFileOut(name: string, bytes: ArrayBuffer, type: string
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return name;
+}
+
+/** The most the installed app saves as one file: its own side takes a file as text (base64) and refuses a larger one
+ *  (src-tauri/src/files.rs FILE_MAX, the same number). A browser saves a file of any size itself. */
+export const SAVE_MOST = inShell() ? 25 * 1024 * 1024 : Infinity;
+
+/** A file the app was handed whole (a vault's export) into the person's Downloads. In a browser the browser saves the
+ *  Blob itself, with no second copy made here; in the installed app, as `saveFileOut` (up to SAVE_MOST: the caller
+ *  asks for no more). What the app's own side refuses is said in its words. */
+export async function saveBlobOut(name: string, blob: Blob): Promise<string> {
+  if (inShell()) {
+    try { return await saveFileOut(name, await blob.arrayBuffer(), "application/x-tar"); }
+    catch (e) { throw e instanceof Error ? e : new Error(typeof e === "string" && e ? e : `${name} couldn't be saved.`); }
+  }
+  return browserSave(name, blob);
 }
 
 /** Where an applet's storage is kept: the saved store (shell/saved.ts), one per applet (its grant's subject). */

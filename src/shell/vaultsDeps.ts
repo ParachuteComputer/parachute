@@ -11,7 +11,7 @@ import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
 import { connectorAddress, findVault, hostOf, listVaults, originOf, vaultUrlOf, type VaultRecord } from "../vault/store";
-import { saveFileOut } from "./device";
+import { saveBlobOut, SAVE_MOST } from "./device";
 import { signOutVault } from "../vault/signOut";
 import { isMine } from "../vault/whose";
 import { heldLevel, giveBack, appletLevel } from "../vault/reach";
@@ -300,7 +300,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       if (left) signOutVault(v);
       return left;
     },
-    copy: async (key) => { const v = rec(key); await saveFileOut(`${v.vault}.tar`, await (await copyOf(v)).arrayBuffer(), "application/x-tar"); },
+    copy: async (key) => { const v = rec(key); await saveBlobOut(`${v.vault}.tar`, await copyOf(v, "copy", SAVE_MOST)); },
     takeBack: (key, id) => takeBackInvite(rec(key), id),
     end: (key, pubkey) => endAccess(rec(key), pubkey),
     confirm: opts.confirm,
