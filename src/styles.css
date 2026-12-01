@@ -398,6 +398,7 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
 /* Settings › Your account (views/AccountSettings.tsx): a link out a line, what it opens under it */
 .account-rows { margin: 4px 0 2px; }
 .account-download > p { margin: 4px 0 8px; }
+.account-download > p:empty { margin: 0; }
 .account-out { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .account-out > p { margin: 4px 0; }
 .account-rows li { padding: 6px 0; }

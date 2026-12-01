@@ -138,21 +138,16 @@ export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: 
  *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them ("copy"), and
  *  for Settings › Your account › Download ("download": the words a refusal is said in). A sign-in past its time is
  *  renewed once and the export asked again, as Sharing's calls are (cloudCall): Settings left open half an hour
- *  answered 401 at every tap. The vault has CLOUD_MS to begin answering (the file itself may take as long as it takes).
+ *  answered 401 at every tap (the renewal has CLOUD_MS; the export as long as it takes).
  *  `most`: the largest file the caller can save; a larger one is refused before it is read (`code: "too_big"`). */
 export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy", most = Infinity): Promise<Blob> {
   const f = withCurrentToken(rec.key, fetch);
   const noun = what === "copy" ? "copy" : "download";
-  const late = () => new Error(`${rec.vault} didn't answer in time. Try again.`);
-  const ask = async (token: string | undefined) => {
-    // a limit on reaching the vault only: cleared once it has begun to answer
-    const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), CLOUD_MS);
-    try { return await f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: stop.signal }); }
-    // (a fetch that throws is the network's or the engine's own words: said plainly here)
-    catch { throw stop.signal.aborted ? late() : new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); }
-    finally { clearTimeout(timer); }
-  };
+  const late = () => new Error(`Parachute's sign-in to ${rec.vault} wasn't renewed in time. Try again.`);
+  // (no time limit on the export itself: Cloud builds the whole file before it answers, so a large vault takes long
+  // to begin. A fetch that throws is the network's or the engine's own words: said plainly here.)
+  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+    .catch(() => { throw new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); });
   let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
   if (res.status === 401) {
     let timer: ReturnType<typeof setTimeout> | undefined;

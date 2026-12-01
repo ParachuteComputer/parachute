@@ -1,7 +1,7 @@
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
-import { openLinkOut, saveFileOut } from "../shell/device";
+import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link } from "react-router";
@@ -107,8 +107,9 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const [said, setSaid] = useState("");
   const copy = () => {
     setBusy("copy"); setSaid("");
-    copyOf(v).then(async (b) => { await saveFileOut(`${v.vault}.tar`, await b.arrayBuffer(), "application/x-tar"); setSaid(`A copy of ${v.vault} is in your downloads.`); },
-      (e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
+    // (the most this device can save as one file, asked before the copy is read: device.ts SAVE_MOST)
+    copyOf(v, "copy", SAVE_MOST).then((b) => saveBlobOut(`${v.vault}.tar`, b)).then(() => setSaid(`A copy of ${v.vault} is in your downloads.`))
+      .catch((e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
   };
   const leave = () => {
     setBusy("leave"); setSaid("");
