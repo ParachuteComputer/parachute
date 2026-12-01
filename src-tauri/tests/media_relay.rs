@@ -12,7 +12,7 @@ use std::io::Cursor;
 
 use http_server::{reply, serve};
 use image::{AnimationDecoder, Rgb, RgbImage, RgbaImage};
-use images::{exif_tiff, gradient, macos_png, plain_png, png_chunk, png_chunks};
+use images::{exif_tiff, gradient, macos_png, plain_png, png_chunk, png_chunks, zlib_stored};
 use nostr::base64::engine::general_purpose::STANDARD as B64;
 use nostr::base64::Engine;
 use nostr::Keys;
@@ -340,6 +340,63 @@ async fn too_large_and_unshrinkable_says_so_and_sends_nothing() {
     }
     assert!(of(&seen, "PUT").is_empty());
     assert_eq!(of(&seen, "HEAD").len(), 3, "each asked about once, none remade");
+}
+
+/// A 48x30 picture of 256 colours as an indexed PNG, stored without compression: remade smaller it comes out as RGB, more
+/// bytes per pixel, so the first steps are larger than the original.
+fn palette_png() -> Vec<u8> {
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut ihdr = Vec::new();
+    for v in [48u32, 30] {
+        ihdr.extend_from_slice(&v.to_be_bytes());
+    }
+    ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+    let plte: Vec<u8> = (0..768).map(|_| next() as u8).collect();
+    let mut rows = Vec::new();
+    for _ in 0..30 {
+        rows.push(0);
+        rows.extend((0..48).map(|_| next() as u8));
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(png_chunk(b"IHDR", &ihdr));
+    out.extend(png_chunk(b"PLTE", &plte));
+    out.extend(png_chunk(b"IDAT", &zlib_stored(&rows)));
+    out.extend(png_chunk(b"IEND", &[]));
+    out
+}
+
+/// A step that comes out no smaller isn't asked about: every size asked is below the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_that_grows_is_skipped_not_asked() {
+    let raw = palette_png();
+    let whole = clean(raw.clone()).unwrap();
+    let (origin, seen) = blossom(whole.len() - 1).await;
+    let k = Keys::generate();
+    let b = broker("grows", &k, &origin.replace("http://", "ws://"));
+    b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    let sizes: Vec<usize> = of(&seen, "HEAD").iter().map(|s| s.header("x-content-length").unwrap().parse().unwrap()).collect();
+    assert!(sizes.len() >= 2 && sizes.windows(2).all(|w| w[1] < w[0]), "{sizes:?}");
+}
+
+/// A server's reason can't turn the app's own sentence around: bidi and zero-width characters go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reason_loses_characters_that_hide_or_turn_text() {
+    let (origin, _) = serve(|s: &http_server::Seen| match s.method.as_str() {
+        _ if s.path.starts_with("/.well-known/") => reply(404, &[], b""),
+        "HEAD" => reply(405, &[], b""),
+        _ => reply(415, &[("content-type", "application/json")], json!({ "error": "not\u{202e}this\u{200b} type" }).to_string().as_bytes()),
+    })
+    .await;
+    let k = Keys::generate();
+    let b = broker("bidi", &k, &origin.replace("http://", "ws://"));
+    let e = b.upload(&k, "s", "r", &B64.encode(b"hello"), "text/plain").await.unwrap_err();
+    assert_eq!(e.message, "The media server doesn't take this kind of file. It said: \u{201c}notthis type\u{201d}");
 }
 
 /// A two-frame 2x2 GIF with a comment, an XMP application extension and a loop, as an editor might save it.
