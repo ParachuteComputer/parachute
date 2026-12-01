@@ -54,11 +54,13 @@ export const proofTemplate = (c: { challenge: string; htu: string; host: string 
   tags: [["u", c.htu], ["method", "POST"], ["challenge", c.challenge], ["client_id", clientId], ["host", c.host], ["purpose", "program"], ["jkt", jkt]],
 });
 
-const refusal = async (step: "challenge" | "token", r: Awaited<ReturnType<Fetch>>) => {
+const refusal = (step: "challenge" | "token", status: number, text: string) => {
   let j: { error?: unknown; error_description?: unknown } = {};
-  try { j = JSON.parse(await r.text()) as typeof j; } catch { /* not JSON */ }
-  return new ProgramRefused(step, r.status, typeof j.error === "string" ? j.error : "unknown", typeof j.error_description === "string" ? j.error_description.slice(0, 200) : "");
+  try { j = JSON.parse(text) as typeof j; } catch { /* not JSON */ }
+  return new ProgramRefused(step, status, typeof j.error === "string" ? j.error : "unknown", typeof j.error_description === "string" ? j.error_description.slice(0, 200) : "");
 };
+/** A 200's JSON, or the door answered something else. */
+const answer = <T>(step: "challenge" | "token", text: string): T => { try { return JSON.parse(text) as T; } catch { throw new ProgramRefused(step, 200, "unexpected", "not JSON"); } };
 
 export type SignIn = {
   /** The PDS's origin, with a trailing slash. */
@@ -75,26 +77,34 @@ export type SignIn = {
   dpop: DpopKey;
 };
 
-/** Sign in: challenge, proof, token. Throws ProgramRefused with the door's own error. */
-export async function programSignIn(o: SignIn): Promise<ProgramToken & { nonce: string | null }> {
+/** Sign in: challenge, proof, token. `nonce`: the server's DPoP nonce when one is known already (it saves the
+ *  round trip that asks for it). Throws ProgramRefused with the door's own error. */
+export async function programSignIn(o: SignIn & { nonce?: string | null }): Promise<ProgramToken & { nonce: string | null }> {
   const json = { "content-type": "application/json" };
   const r1 = await o.fetch(`${o.pds}oauth/program/challenge`, { method: "POST", headers: json, body: JSON.stringify({ client_id: o.clientId, key: o.pubkey, ...(o.scope ? { scope: o.scope } : {}) }) });
-  if (r1.status !== 200) throw await refusal("challenge", r1);
-  const c = JSON.parse(await r1.text()) as { challenge?: unknown; htu?: unknown; host?: unknown; kind?: unknown; purpose?: unknown };
+  const t1 = await r1.text();
+  if (r1.status !== 200) throw refusal("challenge", r1.status, t1);
+  const c = answer<{ challenge?: unknown; htu?: unknown; host?: unknown; kind?: unknown; purpose?: unknown }>("challenge", t1);
   if (typeof c.challenge !== "string" || typeof c.htu !== "string" || typeof c.host !== "string" || c.kind !== 27237 || c.purpose !== "program") throw new ProgramRefused("challenge", 200, "unexpected", "not a program challenge");
   // the token is asked for where we asked for the challenge, never somewhere the answer names
-  if (new URL(c.htu).origin !== new URL(o.pds).origin || c.host !== new URL(o.pds).host) throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names another server");
-  const proof = await o.sign(proofTemplate({ challenge: c.challenge, htu: c.htu, host: c.host }, o.clientId, o.dpop.jkt));
+  let there: URL;
+  try { there = new URL(c.htu); } catch { throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names no address"); }
+  if (there.origin !== new URL(o.pds).origin || c.host !== new URL(o.pds).host) throw new ProgramRefused("challenge", 200, "unexpected", "the challenge names another server");
+  const htu = c.htu;
+  const proof = await o.sign(proofTemplate({ challenge: c.challenge, htu, host: c.host }, o.clientId, o.dpop.jkt));
   const body = JSON.stringify({ challenge: c.challenge, proof });
-  const ask = async (nonce?: string) => o.fetch(c.htu as string, { method: "POST", headers: { ...json, DPoP: await o.dpop.proof("POST", c.htu as string, { nonce }) }, body });
-  let r2 = await ask();
-  let nonce = r2.headers.get("dpop-nonce");
-  // the first answer usually asks for a nonce; asking again with it does not spend the challenge
-  if (r2.status === 400 && nonce && /use_dpop_nonce/.test(await r2.text().catch(() => ""))) { r2 = await ask(nonce); nonce = r2.headers.get("dpop-nonce") ?? nonce; }
-  if (r2.status !== 200) throw await refusal("token", r2);
-  const t = JSON.parse(await r2.text()) as { access_token?: unknown; token_type?: unknown; expires_in?: unknown; scope?: unknown; sub?: unknown };
-  if (typeof t.access_token !== "string" || t.token_type !== "DPoP" || typeof t.sub !== "string" || !t.sub.startsWith("did:")) throw new ProgramRefused("token", 200, "unexpected", "not a DPoP token");
-  return { access_token: t.access_token, scope: typeof t.scope === "string" ? t.scope : "", sub: t.sub, expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000, nonce };
+  let nonce = o.nonce ?? null;
+  // an answer that only asks for a (newer) nonce leaves the challenge unspent: ask again with it, a few times at most
+  for (let tries = 0; ; tries++) {
+    const r2 = await o.fetch(htu, { method: "POST", headers: { ...json, DPoP: await o.dpop.proof("POST", htu, { nonce: nonce ?? undefined }) }, body });
+    const t2 = await r2.text();
+    const fresh = r2.headers.get("dpop-nonce");
+    if (r2.status === 400 && fresh && tries < 3 && /"use_dpop_nonce"/.test(t2)) { nonce = fresh; continue; }
+    if (r2.status !== 200) throw refusal("token", r2.status, t2);
+    const t = answer<{ access_token?: unknown; token_type?: unknown; expires_in?: unknown; scope?: unknown; sub?: unknown }>("token", t2);
+    if (typeof t.access_token !== "string" || t.token_type !== "DPoP" || typeof t.sub !== "string" || !t.sub.startsWith("did:")) throw new ProgramRefused("token", 200, "unexpected", "not a DPoP token");
+    return { access_token: t.access_token, scope: typeof t.scope === "string" ? t.scope : "", sub: t.sub, expires_at: Date.now() + (typeof t.expires_in === "number" ? t.expires_in : 3600) * 1000, nonce: fresh ?? nonce };
+  }
 }
 
 /** A signed-in program: requests to the PDS with its token, a new DPoP proof each time, the latest nonce. Signs in
@@ -104,7 +114,7 @@ export function programSession(o: Omit<SignIn, "dpop"> & { dpop?: DpopKey }) {
   let signing: Promise<ProgramToken> | null = null;
   const signIn = () => (signing ??= (async () => {
     dpop ??= await makeDpopKey();
-    const t = await programSignIn({ ...o, dpop });
+    const t = await programSignIn({ ...o, dpop, nonce });
     nonce = t.nonce ?? nonce; token = t;
     return t;
   })().finally(() => { signing = null; }));
@@ -118,10 +128,12 @@ export function programSession(o: Omit<SignIn, "dpop"> & { dpop?: DpopKey }) {
       let r = await go(t);
       for (let i = 0; i < 2 && r.status === 401; i++) {
         const fresh = r.headers.get("dpop-nonce");
+        // the server moved to a new nonce: the same request again with it
         if (fresh && fresh !== nonce) { nonce = fresh; r = await go(t); continue; }
-        // the token no longer holds (an hour passed there, or the person turned the switch off): sign in once more;
-        // a refusal there (the switch is off) is thrown as it is
-        token = null; t = await signIn(); r = await go(t);
+        // the token no longer holds (an hour passed there, or the person turned the switch off): sign in once more,
+        // unless a request beside this one already did; a refusal there (the switch is off) is thrown as it is
+        if (token === t) token = null;
+        t = await live(); r = await go(t);
         break;
       }
       const fresh = r.headers.get("dpop-nonce"); if (fresh) nonce = fresh;

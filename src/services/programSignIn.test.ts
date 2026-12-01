@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { startTechne, rpcScope, METHODS as APP_METHODS, type Account } from "../../e2e/services/techne";
-import { METHODS, parseTechne, scopeOf, techneServices } from "../applet/techne";
+import { METHODS, parseTechne, scopeOf, TECHNE_ME_ID, techneServices } from "../applet/techne";
 import { makeDpopKey, programSession, programSignIn, ProgramRefused, type Fetch, type ProofTemplate, type SignedProof } from "./programSignIn";
 
 const sk = generateSecretKey(), ME = getPublicKey(sk);
@@ -24,15 +24,55 @@ const proxy = () => ({ "atproto-proxy": `${ap.did}#atproto_appview` });
 const refused = async (p: Promise<unknown>) => { try { await p; } catch (e) { if (e instanceof ProgramRefused) return `${e.step} ${e.status} ${e.code}`; throw e; } return "signed in"; };
 
 describe("program sign-in", () => {
+  it("who am I has a token that can only say who it is, even for a card that only posts", async () => {
+    const t = parseTechne({ at: `${ap.origin}/`, can: ["post"] });
+    if (!t.ok || !t.techne) throw new Error("not parsed");
+    const me = techneServices(t.techne).find((x) => x.id === TECHNE_ME_ID)!.program!;
+    expect(me.scope).toBe("atproto");
+    const s = programSession({ ...base(), clientId: me.client, scope: me.scope });
+    expect(JSON.parse(await (await s.request("GET", `${ap.origin}/xrpc/com.atproto.server.getSession`, {})).text())).toMatchObject({ did: maya.did });
+    const post = await s.request("POST", `${ap.origin}/xrpc/social.scenius.createCirclePost`, { ...proxy(), "content-type": "application/json" }, new TextEncoder().encode(JSON.stringify({ collective: "did:plc:c", post: { text: "from who am I", createdAt: new Date().toISOString() } })));
+    expect(post.status).toBe(403);
+    expect(ap.posts.some((p) => p.value.text === "from who am I")).toBe(false);
+  });
+
+  it("goes on when the server moves to a new DPoP nonce: the same call again, and a later sign-in", async () => {
+    const s = programSession({ ...base(), scope: read() });
+    await s.who();
+    ap.rotate();
+    const before = ap.proofs.length;
+    expect((await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, proxy())).status).toBe(200);
+    // by the new nonce, not by signing in again
+    expect(ap.proofs.length).toBe(before);
+    ap.rotate();
+    expect((await programSignIn({ ...base(), scope: read(), dpop: await makeDpopKey(), nonce: "an old one" })).sub).toBe(maya.did);
+  });
+
+  it("two calls that find the token ended sign in once between them", async () => {
+    // the second call's refusal is held back until the first has signed in again and finished
+    let n = 0, release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const held: Fetch = async (u, init) => { const r = await f(u, init); if (u.includes("getProfile") && ++n === 2) await gate; return r; };
+    const s = programSession({ ...base(), scope: read(), fetch: held });
+    await s.who();
+    ap.endTokens();
+    const before = ap.proofs.length;
+    const url = `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`;
+    const a = s.request("GET", url, proxy()), b = s.request("GET", url, proxy());
+    expect((await Promise.race([a, b])).status).toBe(200);
+    release();
+    expect((await Promise.all([a, b])).map((r) => r.status)).toEqual([200, 200]);
+    expect(ap.proofs.length - before).toBe(1);
+  });
+
   it("each capability's token asks only for that capability's methods, all of them in the app's metadata", async () => {
     const t = parseTechne({ at: `${ap.origin}/`, can: ["read", "post", "follow"] });
     if (!t.ok || !t.techne) throw new Error("not parsed");
     expect(Object.keys(METHODS).filter((m) => !APP_METHODS.includes(m))).toEqual([]);
     expect(scopeOf(t.techne, "post")).toBe(`atproto ${rpcScope("social.scenius.createCirclePost", ap.did)}`);
     const services = techneServices(t.techne);
-    expect(services.map((s) => [s.id, s.auth, s.program?.client])).toEqual(["read", "post", "follow"].map((c) => [`techne-${c}`, "program", ap.clientId]));
     // the shell's own services, as the web build's signer runs them: read signs in and reads; it can't post
-    const read = services[0].program!;
+    const read = services.find((x) => x.id === "techne-read")!.program!;
     const s = programSession({ ...base(), clientId: read.client, scope: read.scope });
     expect((await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, { "atproto-proxy": read.proxy })).status).toBe(200);
     expect((await s.request("POST", `${ap.origin}/xrpc/social.scenius.offerConnection`, { "atproto-proxy": read.proxy }, new TextEncoder().encode(JSON.stringify({ subject: "did:plc:someone" })))).status).toBe(403);

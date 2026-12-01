@@ -132,13 +132,15 @@ export const scopeOf = (t: Techne, cap: TechneCap) =>
   ["atproto", ...Object.entries(METHODS).filter(([, m]) => m.cap === cap).map(([nsid]) => `rpc:${nsid}?aud=${platformDid(t)}%23atproto_appview`)].join(" ");
 
 /** Techne as the broker reaches it: one service per capability the card names, each signed in as a program with its
- *  own token (asked for only when a call of that capability goes). Their ids aren't ones an applet can name: the
- *  shell opens them on a broker of its own, and only the techne module calls them. */
+ *  own token (asked for only when a call of that capability goes), and one for who am I, whose token can only say who
+ *  it is (`atproto`: no platform method). Their ids aren't ones an applet can name: the shell opens them on a broker
+ *  of its own, and only the techne module calls them. */
+export const TECHNE_ME_ID = "techne-me";
 export const techneServiceId = (cap: TechneCap) => `techne-${cap}`;
-export const techneServices = (t: Techne): HttpService[] => t.can.map((cap) => ({
-  id: techneServiceId(cap), kind: "http", url: `${pdsOf(t)}xrpc/`, auth: "program",
-  program: { client: clientIdOf(t), scope: scopeOf(t, cap), proxy: `${platformDid(t)}#atproto_appview` },
-}));
+export const techneServices = (t: Techne): HttpService[] => {
+  const service = (id: string, scope: string): HttpService => ({ id, kind: "http", url: `${pdsOf(t)}xrpc/`, auth: "program", program: { client: clientIdOf(t), scope, proxy: `${platformDid(t)}#atproto_appview` } });
+  return [service(TECHNE_ME_ID, "atproto"), ...t.can.map((cap) => service(techneServiceId(cap), scopeOf(t, cap)))];
+};
 
 const NSID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+\.[a-zA-Z][a-zA-Z0-9]{0,62}$/;
 

@@ -38,7 +38,8 @@ export async function startTechne(accounts: Record<string, Account>) {
   const challenges = new Map<string, { key: string; scope: string; at: number }>();
   const tokens = new Map<string, { key: string; jkt: string; scope: string; until: number }>();
   const jtis = new Set<string>();
-  const nonce = randomBytes(12).toString("base64url");
+  // the DPoP nonce a proof must carry; `rotate` moves on to a new one, as a real server does from time to time
+  let nonce = randomBytes(12).toString("base64url");
   let did = "";
   const clientId = () => `${origin}/client-metadata.json`;
   /** What the app's metadata asks for: sign-in, and each platform method the app may call. */
@@ -105,9 +106,10 @@ export async function startTechne(accounts: Record<string, Account>) {
       const proof = input?.proof as Event | undefined;
       const note = (error: string | null) => seen.push({ method: "POST", nsid, pubkey: proof?.pubkey ?? null, error, body: body.toString("utf8") });
       if (!dpop.ok) { note(dpop.error); if (dpop.error === "use_dpop_nonce") oauth(400, "use_dpop_nonce", "send it again with the nonce", { "dpop-nonce": nonce }); else oauth(401, "invalid_dpop_proof", dpop.error); return; }
-      const ch = typeof input?.challenge === "string" ? challenges.get(input.challenge) : undefined;
+      if (typeof input?.challenge !== "string") { note("no challenge"); oauth(400, "invalid_request", "challenge is missing"); return; }
+      const ch = challenges.get(input.challenge);
       // any answer from here on spends the challenge
-      if (typeof input?.challenge === "string") challenges.delete(input.challenge);
+      challenges.delete(input.challenge);
       const once = (n: string) => { const t = proof?.tags?.filter((x) => x[0] === n) ?? []; return t.length === 1 ? t[0][1] : undefined; };
       const bad = !ch || Date.now() - ch.at > 300_000 ? "the challenge is unknown, used or old"
         : !proof || proof.kind !== 27237 ? "wrong kind (a NIP-98 event is refused)"
@@ -115,7 +117,7 @@ export async function startTechne(accounts: Record<string, Account>) {
         : proof.pubkey !== ch.key ? "signed by another key"
         : proof.content !== "" ? "content"
         : Math.abs(proof.created_at - Date.now() / 1000) > 60 ? "created_at off by more than 60 seconds"
-        : once("u") !== htu || once("method") !== "POST" || once("challenge") !== input!.challenge || once("client_id") !== clientId() || once("host") !== new URL(origin).host || once("purpose") !== "program" ? "a tag missing, twice or wrong"
+        : once("u") !== htu || once("method") !== "POST" || once("challenge") !== input.challenge || once("client_id") !== clientId() || once("host") !== new URL(origin).host || once("purpose") !== "program" ? "a tag missing, twice or wrong"
         : once("jkt") !== dpop.jkt ? "jkt is not your DPoP key's" : null;
       if (bad) { note(bad); oauth(400, "invalid_grant", bad); return; }
       const acct = accounts[proof!.pubkey];
@@ -196,5 +198,7 @@ export async function startTechne(accounts: Record<string, Account>) {
   const port = await listen(server);
   origin = `http://127.0.0.1:${port}`;
   did = `did:web:127.0.0.1%3A${port}`;
-  return { origin, did, clientId: clientId(), seen, proofs, posts, connections, close: () => new Promise<void>((r) => server.close(() => r())) };
+  return { origin, did, clientId: clientId(), seen, proofs, posts, connections, rotate: () => { nonce = randomBytes(12).toString("base64url"); },
+    /** Every token ends now, as after its hour. */
+    endTokens: () => tokens.clear(), close: () => new Promise<void>((r) => server.close(() => r())) };
 }

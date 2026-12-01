@@ -48,7 +48,8 @@ test("techne: reads as you from the card; the first post asks and is signed for 
     expect([signedBy("com.atproto.server.getSession"), signedBy("social.scenius.getProfile"), signedBy("pub.techne.draft.query.listRecords")].every((n) => n > 0)).toBe(true);
     expect(signedBy("social.scenius.createCirclePost")).toBe(0);
     // signed in as a program, Techne's way (kind 27237, never NIP-98), for a token that reads and nothing else
-    expect(ap.proofs.map((p) => [p.kind, p.pubkey])).toEqual([[27237, ME]]);
+    expect(ap.proofs.length).toBeGreaterThan(0);
+    expect(ap.proofs.every((p) => p.kind === 27237 && p.pubkey === ME)).toBe(true);
     const scopes = () => ap.seen.filter((s) => s.nsid === "/oauth/program/challenge").map((s) => (JSON.parse(s.body) as { scope: string }).scope);
     expect(scopes().some((x) => /createCirclePost|offerConnection/.test(x))).toBe(false);
 
@@ -149,10 +150,10 @@ test("techne: a hostile applet reaches no unlisted method, no write its card doe
     // and none of it reached the AppView
     const reached = ap.seen.slice(from).map((s) => s.nsid);
     expect(reached.filter((n) => !["/oauth/program/challenge", "/oauth/program/token", "com.atproto.server.getSession", "social.scenius.getProfile"].includes(n))).toEqual([]);
-    // it signed in once, for reading only: no token that could post or follow was ever asked for
+    // it signed in for reading only: no token that could post or follow was ever asked for
     const asked = ap.seen.slice(from).filter((s) => s.nsid === "/oauth/program/challenge").map((s) => (JSON.parse(s.body) as { scope: string }).scope);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain("rpc:social.scenius.getProfile");
-    expect(asked[0]).not.toMatch(/createCirclePost|offerConnection/);
+    // two tokens: one that can only say who it is, one that reads
+    expect(asked.map((x) => (x === "atproto" ? "me" : /rpc:social\.scenius\.getProfile/.test(x) ? "read" : x)).sort()).toEqual(["me", "read"]);
+    expect(asked.some((x) => /createCirclePost|offerConnection/.test(x))).toBe(false);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }
 });

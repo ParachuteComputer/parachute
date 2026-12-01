@@ -47,7 +47,7 @@ call goes through the shell.
    person's key on the native side, and keeps the token for the session, bound to a DPoP key made for it. So there is
    one token per applet per capability, and **Techne itself holds each token to that capability's methods**: the
    shell's check (`checkCall`) is the first gate of two. A token for posting is asked for only after the person
-   allowed posting.
+   allowed posting; who am I has a token of its own that can do nothing else (`atproto` alone).
 3. **Each call:** to the PDS with the token and a new DPoP proof; a platform method carries `atproto-proxy`, and the
    PDS sends it on to the AppView. The applet sees neither key nor token.
 4. **Who am I:** `techne.me()` answers `{did, handle}` from the PDS's `com.atproto.server.getSession`.
@@ -187,7 +187,9 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
    Techne applet works only in the test build: on a device Rust doesn't know `auth: "program"`.
 2. **Host Parachute's client metadata** at `PARACHUTE_CLIENT_ID` (a public file: `client_name` Parachute, the scope
    of every method in the table). A production deploy: Aaron's go-ahead.
-3. **From the Techne team:** an account on staging to run the applet against the real thing; whether a program can
+3. **From the Techne team:** an account on staging to run the applet against the real thing (the stand-in answers
+   401 once a token has ended or the switch is off, and the shell signs in again on that; what the real PDS answers
+   there isn't documented); whether a program can
    be held to `space:` scopes so `read` needn't see every private circle; ending one applet's token without turning
    programs off; whether `deleteCirclePost` can be held to what one session wrote.
 4. **Settings → Techne:** the key's ID (npub), whether Techne lets programs sign in with it (a signed `getSession`),
@@ -228,8 +230,9 @@ the right call". What it raised, checked against the code, and what became of it
   not in the spike. The fixed host list is named as a gap.
 - **Prefer a scoped per-applet token to NIP-98 per request**, only if Techne can narrow it: written into the sign-in
   section and the questions for the Techne team.
-- **`at` as a signing oracle:** not taken. A NIP-98 signature binds the exact URL, so one made for the applet's own
-  server can't be used at Techne; that is already true of every `nip98` service. Said in the table.
+- **`at` as a signing oracle:** not taken. (12-01: with the program sign-in, the proof names the server's URL and
+  host, the challenge and a DPoP key, and the shell asks for the token only where it asked for the challenge, so a
+  proof made for the applet's own server can't be used at Techne.) Said in the table.
 - **A vault writer hiding a taking back:** partly. Deleting a record only makes the applet ask again; putting an older
   one back works on a device that never saw the taking back, as for every approval today. Said under Left.
 - **Single key, links identities:** Aaron's decision (one key, 11-18); left as is, said under Left.
