@@ -194,3 +194,57 @@ async fn a_refused_image_says_why_in_words() {
     let e = b.upload(&k, "s", "r", &B64.encode(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"), "image/png").await.unwrap_err();
     assert_eq!((e.code, e.message.as_str()), ("unsendable", "This file is damaged or incomplete, so it can't be sent."));
 }
+
+/// A two-frame 2x2 GIF with a comment, an XMP application extension and a loop, as an editor might save it.
+fn gif() -> Vec<u8> {
+    let mut g = b"GIF89a".to_vec();
+    g.extend_from_slice(&[2, 0, 2, 0, 0x80, 0, 0]); // 2x2, a two-colour global table
+    g.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+    g.extend_from_slice(&[0x21, 0xff, 11]);
+    g.extend_from_slice(b"NETSCAPE2.0");
+    g.extend_from_slice(&[3, 1, 0, 0, 0]);
+    g.extend_from_slice(&[0x21, 0xfe, 9]);
+    g.extend_from_slice(b"Boulder!!");
+    g.push(0);
+    g.extend_from_slice(&[0x21, 0xff, 11]);
+    g.extend_from_slice(b"XMP DataXMP");
+    g.extend_from_slice(&[5]);
+    g.extend_from_slice(b"<x:x>");
+    g.push(0);
+    for _ in 0..2 {
+        g.extend_from_slice(&[0x21, 0xf9, 4, 0, 10, 0, 0, 0]); // 1/10 s
+        g.extend_from_slice(&[0x2c, 0, 0, 0, 0, 2, 0, 2, 0, 0]);
+        g.extend_from_slice(&[2, 2, 0x44, 0x01, 0]); // LZW: clear, four pixels of colour 0, end
+    }
+    g.push(0x3b);
+    g
+}
+
+#[test]
+fn a_gif_keeps_its_frames_and_loop_and_loses_its_comments() {
+    let raw = gif();
+    assert!(relay_takes(&raw).is_err(), "the relay refuses comments and XMP");
+    let clean = sanitize_image_for_upload(raw).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/gif".into()));
+    assert!(!clean.windows(7).any(|w| w == b"Boulder") && !clean.windows(3).any(|w| w == b"XMP"));
+    assert!(clean.windows(11).any(|w| w == b"NETSCAPE2.0"), "it still loops");
+    assert_eq!(clean.iter().filter(|&&b| b == 0x2c).count(), 2, "both frames");
+}
+
+#[test]
+fn an_animated_webp_that_names_no_canvas_is_refused_here() {
+    let img = gradient(8, 8, 1);
+    let mut simple = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut simple).encode(&img, 8, 8, image::ExtendedColorType::Rgba8).unwrap();
+    let mut frame = vec![0u8; 16];
+    frame[6] = 7; // 8x8, minus one
+    frame[9] = 7;
+    frame.extend_from_slice(&simple[12..]);
+    let mut body = b"WEBP".to_vec();
+    body.extend(riff_chunk(b"ANIM", &[0; 6]));
+    body.extend(riff_chunk(b"ANMF", &frame));
+    let mut raw = b"RIFF".to_vec();
+    raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    raw.extend(body);
+    assert_eq!(sanitize_image_for_upload(raw), Err("This file is damaged or incomplete, so it can't be sent.".into()));
+}

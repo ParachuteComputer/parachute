@@ -7,7 +7,10 @@
 //! since EXIF orientation has to be baked in before EXIF can go. Anything over the pixel limit is scaled to fit.
 //!
 //! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0),
-//! where it has run since 9-30; the logic is unchanged. A refusal is one plain line, ready to show as it is.
+//! where it has run since 9-30; the logic is unchanged but for one check (an animated WebP must name its canvas).
+//! Dropping an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter;
+//! the relay allows no profile, so that is the price of sending it. A Buzz agent or team snapshot's tEXt manifest,
+//! which the relay alone allows, goes too: nothing in this app sends those. A refusal is one plain line, ready to show as it is.
 
 /// The relay's defaults (`BUZZ_MAX_*_BYTES`; the deployed relay sets none of them).
 const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
@@ -365,12 +368,13 @@ pub fn sanitize_image_for_upload(bytes: Vec<u8>) -> Result<Vec<u8>> {
                     .find(|(k, _)| k == b"VP8X")
                     .map(|(_, d)| d.to_vec())
             });
-            if let Some(d) = canvas.filter(|d| d.len() >= 10) {
-                let w = u32::from_le_bytes([d[4], d[5], d[6], 0]) + 1;
-                let h = u32::from_le_bytes([d[7], d[8], d[9], 0]) + 1;
-                if !fits(w, h) {
-                    return Err(refuse(format!("This animation is {w}x{h}; Buzz takes up to 25 megapixels. Scale it down, then attach it again.")));
-                }
+            // An animation has to say its canvas (VP8X), or the relay can't measure it and refuses it. (Here only: the
+            // Uni app's copy lets one without through.)
+            let d = canvas.filter(|d| d.len() >= 10).ok_or_else(damaged)?;
+            let w = u32::from_le_bytes([d[4], d[5], d[6], 0]) + 1;
+            let h = u32::from_le_bytes([d[7], d[8], d[9], 0]) + 1;
+            if !fits(w, h) {
+                return Err(refuse(format!("This animation is {w}x{h}; Buzz takes up to 25 megapixels. Scale it down, then attach it again.")));
             }
             return within_size(clean);
         }

@@ -1271,7 +1271,9 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-/** A picture as the relay takes it: drawn again, so no camera metadata (place, device) goes with it. A GIF stays as it is. */
+/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell cleans what goes to
+ *  the relay of metadata itself (src-tauri/src/media.rs): a canvas's own PNG can carry chunks the relay refuses. A GIF
+ *  stays as it is. */
 async function plainImage(f: File): Promise<{ bytes: ArrayBuffer; type: string; w?: number; h?: number }> {
   if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
   const bmp = await createImageBitmap(f);
@@ -1354,7 +1356,7 @@ function Composer({ st, relay, room, thread, members, queue, typing, setErr, sen
     } catch (e: any) { setErr(`Not sent: ${e?.message ?? e}`); }
     setBusy(false);
   };
-  // files from the shell's own picker (pictures are drawn again on the way out, plainImage)
+  // files from the shell's own picker (pictures are drawn again on the way out, plainImage, and cleaned in the shell)
   const attach = async () => {
     try {
       const picked: { name: string; type: string; bytes: ArrayBuffer }[] = await app.pick({ multiple: true });
