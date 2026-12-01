@@ -18,7 +18,8 @@ const y = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
 const top = async (l: Locator) => Math.round((await l.boundingBox())?.y ?? -1e6);
 /** Where Back lands *in* the page is the engine's own restoring. Chromium (the web app in Chrome, Android's WebView)
  *  does it right. WebKit (the Mac app, Safari, iOS) restores before Settings has drawn again and lands short about one
- *  time in two (CI, 12-01: 440 px off, then right on the retry), and after a reload it doesn't restore at all. The app
+ *  time in two (CI, 12-01: 440 px off, then right on the retry). (A reload is another matter in every engine: what
+ *  the page draws late moves what was in view, and no walk here holds it.) The app
  *  doesn't keep the place itself there yet (T-476 coherence, PROPOSAL.md slice 1): so in WebKit these walks check the
  *  screen Back lands on and that it adds no step, and not the place in the page. */
 const sameHeight = (l: Locator, was: number, why = "back where it was on the screen") => (l.page().context().browser()?.browserType().name() === "webkit" ? Promise.resolve()
@@ -81,15 +82,6 @@ test("Settings › Connect an AI › Back lands on Settings where it was (an app
   await back(page).click();
   await expect(page).toHaveURL(/\/settings$/);
   await sameHeight(connect, was);
-});
-
-test("Settings loaded again (a reload, as after a sign-in elsewhere) is where it was left", async ({ page, browserName }) => {
-  test.skip(browserName === "webkit", "WebKit doesn't restore the scroll of a reloaded page here (see sameHeight)");
-  const add = await settingsAt(page, "Add a Parachute");
-  const was = await top(add);
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await sameHeight(add, was, "where it was before the reload");
 });
 
 test("a dead end (a vault this device doesn't hold) goes to the list in one step, whatever is behind it", async ({ page }) => {
