@@ -106,8 +106,13 @@ group("the vaults a hub lists and grants", () => {
     expect(listFrom(listed([{ name: "a" }], "all")).all).toBe(true);
     // Parachute Cloud's vaults shared with the person (T-476): apart from theirs, each at its level, cleaned the same way
     const withShared = { result: { content: [{ type: "text", text: JSON.stringify({ covered: "all", vaults: [{ name: "mine" }],
-      shared: [{ name: "supper", level: "write" }, { name: "club", level: "read" }, { name: "Bad Name", level: "write" }, { name: "mine", level: "read" }, { level: "write" }, { name: "podcast@door.example", door: "https://door.example", level: "write" }] }) }] } };
-    expect(listFrom(withShared)).toEqual({ vaults: ["mine"], all: true, shared: [{ name: "supper", level: "write" }, { name: "club", level: "read" }] });
+      shared: [{ name: "supper", level: "write" }, { name: "club", level: "read" }, { name: "Bad Name", level: "write" }, { name: "mine", level: "read" }, { level: "write" },
+        // what the person may do there: write when the door says their AI may write, or says they may and haven't let it
+        { name: "family", level: "read", to_write: "https://my.example/account/shared-vault?vault=family" },
+        // a vault on another door (cross-door): kept apart, by the name the account door gives it
+        { name: "podcast", vault: "podcast@door.example", door: "https://door.example", level: "read", to_write: "x" }, { name: "plain", door: "http://door.example", level: "write" }] }) }] } };
+    expect(listFrom(withShared)).toEqual({ vaults: ["mine"], all: true, shared: [{ name: "supper", level: "write", may: "write" }, { name: "club", level: "read", may: "read" }, { name: "family", level: "read", may: "write" }],
+      elsewhere: [{ name: "podcast", ref: "podcast@door.example", door: "https://door.example", may: "write" }] });
     expect(listFrom(listed(Array.from({ length: 500 }, (_, i) => ({ name: `v${i}` })))).vaults).toHaveLength(MAX_VAULTS);
     expect(() => listFrom({ error: { code: 1 } })).toThrow();
     // an MCP door may answer as one server-sent event

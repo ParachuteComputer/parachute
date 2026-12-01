@@ -46,13 +46,17 @@ export type Parachute = { hub: string; issuer: string; accountMcp: string; vault
    *  person lets it reach. */
   mcp?: string;
   /** The hub's descriptor named `account_mcp_endpoint` itself (rather than the app taking the path for granted). */
-  accountMcpListed?: boolean };
+  accountMcpListed?: boolean;
+  /** Its account door tells an AI which vault is the person's main one and which are shared, and carries the record
+   *  tools (the descriptor's `account_mcp_brief`, Parachute Cloud from T-476): Cloud's account door is then its one address. */
+  accountMcpBrief?: boolean };
 
 /** Where an AI connects to every vault the person lets it reach on this hub, or null when it only takes one vault per
- *  address. The hub's one address (`mcp_endpoint`); else, on a hub (not Parachute Cloud, whose account door doesn't carry
- *  the vault's tools yet), its account door, which asks the same of the person; else none, and each vault's own
- *  `<vault>/mcp` is the address (docs/design/VERSIONS.md: older hubs). */
-export const oneAddress = (p: Parachute): string | null => p.mcp ?? (p.door !== "cloud" && p.accountMcpListed ? p.accountMcp : null);
+ *  address. The hub's one address (`mcp_endpoint`); else its account door, which asks the same of the person: on a hub,
+ *  and on Parachute Cloud once its descriptor says the account door carries the brief and the record tools
+ *  (`account_mcp_brief`, T-476; a Cloud without it gave the AI a line about the tools and nothing else); else none, and
+ *  each vault's own `<vault>/mcp` is the address (docs/design/VERSIONS.md: older hubs). */
+export const oneAddress = (p: Parachute): string | null => p.mcp ?? ((p.door !== "cloud" || p.accountMcpBrief) && p.accountMcpListed ? p.accountMcp : null);
 
 /** https, or http on this machine. */
 const safe = (raw: unknown): raw is string => {
@@ -96,7 +100,8 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   const accountMcpListed = accountMcp === d.account_mcp_endpoint && plainUrl(accountMcp);
   const mcp = safe(d.mcp_endpoint) && onHubOrDomain(d.mcp_endpoint, hub) && plainUrl(d.mcp_endpoint) ? d.mcp_endpoint : null;
   return { hub, issuer, accountMcp, vaultTemplate, ...(d.door === "cloud" ? { door: "cloud" as const } : {}), ...(appClientId ? { appClientId } : {}),
-    ...(mcp ? { mcp } : {}), ...(accountMcpListed ? { accountMcpListed } : {}) };
+    ...(mcp ? { mcp } : {}), ...(accountMcpListed ? { accountMcpListed } : {}),
+    ...(typeof d.account_mcp_brief === "number" && d.account_mcp_brief > 0 ? { accountMcpBrief: true } : {}) };
 }
 
 /** A vault's API root, from where the Parachute says its vaults live. */
@@ -113,7 +118,17 @@ export function rpcAnswer(text: string): unknown {
  *  could ask (homeFrom). */
 export type Listed = { vaults: string[]; all: boolean; home?: string | null;
   /** Vaults someone else owns and shared with the person (Parachute Cloud's `shared`, T-476): each at the level given. */
-  shared?: { name: string; level: Level }[] };
+  shared?: SharedRow[];
+  /** Vaults shared with the person that live on another Parachute (Cloud's `shared` rows with `door`, T-476 cross-door):
+   *  this app holds no sign-in there; the person's AI reaches them through Cloud's account door. */
+  elsewhere?: ElsewhereRow[] };
+/** A vault shared with the person on the same Parachute: `level`, what the door lists (for a connection given every
+ *  vault, what the person's AI may do); `may`, what the person may do there themselves: write when the door says so, or
+ *  says they may write and haven't allowed their AI yet (`to_write`). */
+export type SharedRow = { name: string; level: Level; may: Level };
+/** A vault shared with the person on another Parachute: its name there, `ref` as the account door names it
+ *  (`<name>@<host>`), and that Parachute's origin. */
+export type ElsewhereRow = { name: string; ref: string; door: string; may: Level };
 
 /** What the hub answered to `list-vaults` (a JSON-RPC result whose text is JSON). Only names a vault can have, each once,
  *  sorted; at most MAX_VAULTS. */
@@ -124,11 +139,21 @@ export function listFrom(body: unknown): Listed {
   let parsed: { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
   try { parsed = JSON.parse(text ?? "") as typeof parsed; } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
   const vaults = cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name));
-  // a row with `door` lives on another Parachute (T-476 cross-door, the next slice): this app holds no token there
-  // yet, so it isn't one to open here; the person's AI reaches it through the account door
-  const shared = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; level?: unknown; door?: unknown }[] : []).flatMap((x) =>
-    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const }] : []);
-  return { vaults, all: parsed.covered === "all", ...(shared.length ? { shared } : {}) };
+  const rows = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; vault?: unknown; level?: unknown; door?: unknown; to_write?: unknown }[] : []).slice(0, MAX_VAULTS);
+  const may = (x: { level?: unknown; to_write?: unknown }): Level => (x.level === "write" || (typeof x.to_write === "string" && x.to_write.length > 0) ? "write" : "read");
+  const shared: SharedRow[] = rows.flatMap((x) =>
+    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const, may: may(x) }] : []);
+  // a row with `door` lives on another Parachute (T-476 cross-door): this app holds no sign-in there, so it isn't one to
+  // open here; the person's AI reaches it through the account door, named `<name>@<host>`
+  const elsewhere: ElsewhereRow[] = rows.flatMap((x) => {
+    if (typeof x?.name !== "string" || typeof x.door !== "string" || cleanVaultNames([x.name]).length !== 1) return [];
+    let door: URL;
+    try { door = new URL(x.door); } catch { return []; }
+    if (door.protocol !== "https:" && !(door.protocol === "http:" && isLoopback(door.hostname))) return [];
+    const ref = typeof x.vault === "string" && x.vault === `${x.name}@${door.host}` ? x.vault : `${x.name}@${door.host}`;
+    return [{ name: x.name, ref, door: door.origin, may: may(x) }];
+  });
+  return { vaults, all: parsed.covered === "all", ...(shared.length ? { shared } : {}), ...(elsewhere.length ? { elsewhere } : {}) };
 }
 
 /** The one call that lists the person's vaults: `list-vaults` on the hub's account MCP. */
