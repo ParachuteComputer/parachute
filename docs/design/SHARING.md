@@ -108,7 +108,7 @@ it. The slice changes no stamp; the app names `by` through `names`.
   - no name known (a released core, which has no writers list; a stamp of no one in the vault): as today. A record
     opened straight from a link draws at once from the kept copy with the names already known, and asks for the rest
     (people and writers) behind it, drawing again once they are read.
-- **Ended**: when a vault answers 401 and the hub refuses to refresh the sign-in, Vault says "You no longer reach
+- **Ended**: when a vault answers 401 and the hub refuses to refresh the sign-in, Vault (and the note editor) says "You no longer reach
   recipes. Its owner may have ended your access; you can remove it in Settings." in place of "Vault rejected the token
   (401)"; for your own vault, "Parachute's sign-in to recipes has ended. Sign in again from Settings." A hub that
   doesn't answer keeps the ordinary problem. Try again stays in each.
@@ -176,6 +176,11 @@ before anything opens; can change or can only read, the whole vault, free, owns 
 5. **End or Leave.** Aaron's **End**, or Bo's **Leave** (Settings, on the vault's row: "Shared with you", with **Take
    a copy** first, the vault's export; also in Vault's Sharing for someone who has a vault of their own), ends the membership: his tokens are revoked and the vault refuses him from its next
    request. A handover of the vault, or either account's delete, ends every member too.
+
+The sharing calls (people, invite, take back, end, leave) use the vault's own sign-in: one past its time (about half
+an hour) is renewed once and the call sent again; a renewal Cloud refuses says "Parachute's sign-in to recipes has
+ended. Sign in again from Settings." An applet's call that asks on the app's own sheet waits for the person as long as
+the sheet is up, so the answer after Send always lands (the Sent line, the row, or what Cloud said, in its words).
 
 Not in this slice: phones and Macs open a shared Cloud vault in the browser for now (the installed app's sign-in to a
 shared vault, and a member's own AI, come next); the personal Cloudflare door refuses these routes until its gate.
