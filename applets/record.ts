@@ -2,7 +2,7 @@
 // fields, <name>.tsx (or .html) its code. `{{name}}` in the path and fields, and `"{{name}}"` (quoted) in the code, is
 // filled from `vars` (a server's address, a key); one left unfilled is an error, so no applet goes in with a placeholder. A component an applet imports
 // (`import Room from "component:room"`) is here as <id>.json and <id>.tsx, tagged `component`: `withImports` gives it
-// along with the applet, so both go into the vault together. Runs under Node (type stripping) and the tests.
+// along with the applet, so both go into the vault together; so do the applet's own files (<name>/<file>.tsx|css). Runs under Node (type stripping) and the tests.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { importsOf } from "../src/applet/imports.ts";
 
@@ -31,7 +31,6 @@ export function appletRecord(name: string, vars: Record<string, string> = {}): A
   return { path: fill(meta.path), extension: meta.extension, tags: meta.tags, fields: dropEmpty(JSON.parse(fill(JSON.stringify(meta.fields)))), body: fillCode(readFileSync(file, "utf8")) };
 }
 
-/** The components an applet imports, each from this folder (its id is its file's name), then the applet itself. */
 /** An applet's own files (src/applet/imports.ts), here as <name>/<file>.tsx|jsx|css: each the record it is in a vault,
  *  beside the applet's (`Applets/Library/helpers`), with no tags and no fields. Empty for an applet of one file. */
 export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">): AppletRecord[] {
@@ -43,9 +42,11 @@ export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">):
   });
 }
 
+/** An applet's own files, then the components it imports (each from this folder, its id is its file's name), then the
+ *  applet itself. */
 export function withImports(name: string, vars: Record<string, string> = {}): AppletRecord[] {
   const applet = appletRecord(name, vars);
-  // its components, then its own files, then the applet: what it imports is there before it is read
+  // what it imports is there before it is read
   return [...filesOfApplet(name, applet), ...importsOf(applet.body).map((id) => {
     const c = appletRecord(id, vars);
     if (!c.tags.includes("component") || (c.fields.component as { id?: unknown } | undefined)?.id !== id) throw new Error(`${name} imports ${id}, and applets/${id}.json isn't the component ${id}`);

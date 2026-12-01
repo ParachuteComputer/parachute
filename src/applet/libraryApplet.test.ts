@@ -367,7 +367,7 @@ describe("applets/library record validation and TypeScript check", () => {
   it("passes checkAppletRecord cleanly with zero errors, warnings, or kit conformance findings", async () => {
     const meta = JSON.parse(readFileSync(join(process.cwd(), "applets", "library.json"), "utf8")) as Omit<AppletRecordInput, "body">;
     const body = readFileSync(join(process.cwd(), "applets", "library.tsx"), "utf8");
-    const files = readdirSync(join(process.cwd(), "applets", "library")).map((f) => ({ name: f.replace(/\.(tsx|css)$/, ""), extension: f.split(".").pop()!, body: readFileSync(join(process.cwd(), "applets", "library", f), "utf8") }));
+    const files = readdirSync(join(process.cwd(), "applets", "library")).map((f) => ({ name: f.replace(/\.(tsx|jsx|css)$/, ""), extension: f.split(".").pop()!, body: readFileSync(join(process.cwd(), "applets", "library", f), "utf8") }));
     const res = await checkAppletRecord({ ...meta, body, files });
     expect(res.ok).toBe(true);
     expect(res.errors).toEqual([]);
@@ -383,17 +383,18 @@ describe("applets/library record validation and TypeScript check", () => {
     const names = readdirSync(join(root, "applets", "library")).filter((f) => f.endsWith(".tsx"));
     copyFileSync(join(root, "applets", "library.tsx"), join(dir, "main.tsx"));
     for (const f of names) copyFileSync(join(root, "applets", "library", f), join(dir, f));
-    const program = ts.createProgram(
-      [join(root, "applets", "parachute.d.ts"), join(dir, "main.tsx"), ...names.map((f) => join(dir, f))],
-      {
-        strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
-        types: [], typeRoots: [join(root, "node_modules", "@types")],
-      },
-    );
-    const said = ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName.replace(dir, "").replace(root, "") ?? ""}:${d.start ?? 0}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
-    rmSync(dir, { recursive: true, force: true });
-    expect(said).toEqual([]);
+    try {
+      const program = ts.createProgram(
+        [join(root, "applets", "parachute.d.ts"), join(dir, "main.tsx"), ...names.map((f) => join(dir, f))],
+        {
+          strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+          types: [], typeRoots: [join(root, "node_modules", "@types")],
+        },
+      );
+      const said = ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName.replace(dir, "").replace(root, "") ?? ""}:${d.start ?? 0}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
+      expect(said).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 30_000);
 });
 

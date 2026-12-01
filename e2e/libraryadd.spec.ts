@@ -41,7 +41,7 @@ async function jobs(): Promise<Rec[]> {
 async function openLibrary(page: Page, made: string[]) {
   const r = appletRecord("library");
   // Library is a folder: its own files first, then the applet that imports them
-    for (const f of filesOfApplet("library", r)) made.push(((await api(hubState(), "POST", "notes", { path: f.path, content: f.body, tags: [], extension: f.extension })) as { id: string }).id);
+  for (const f of filesOfApplet("library", r)) made.push(((await api(hubState(), "POST", "notes", { path: f.path, content: f.body, tags: [], extension: f.extension })) as { id: string }).id);
   const applet = await api(hubState(), "POST", "notes", { path: r.path, content: r.body, tags: r.tags, metadata: r.fields, extension: r.extension });
   made.push(applet.id);
   await page.setViewportSize({ width: 390, height: 844 });
