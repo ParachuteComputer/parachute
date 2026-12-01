@@ -20,6 +20,7 @@ import { createVaultModule } from "../../../src/applet/modules/vault";
 import { createThemeModule } from "../../../src/applet/modules/theme";
 import { createSavedModule } from "../../../src/applet/modules/saved";
 import { createBackModule } from "../../../src/applet/modules/back";
+import { createEditingModule } from "../../../src/applet/modules/editing";
 import { DEFAULT_THEME, cssOf, tokensOf, type Tokens } from "../../../src/theme/theme";
 import { frameHead } from "../../../src/kit/frameCss";
 import { connectHost, type Host } from "./host";
@@ -55,6 +56,7 @@ function run(host: Host, p: Payload, entry: AppletEntry, html: string) {
     // what the kit saves as the person goes (drafts, where it was): kept while this view is open
     createSavedModule({ all: async () => ({ ...saved }), put: async (entries) => { Object.assign(saved, entries); return "ok"; } }),
     createBackModule(() => {}),
+    createEditingModule(() => {}),
   ]);
   const grant = resolvedOf(entry.manifest);
   const doc = buildSrcdoc(html, { kitSource: buildKitSource({ vaultClientSource }), headExtra: frameHead(cssOf(tokens)) });
