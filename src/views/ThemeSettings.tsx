@@ -7,7 +7,7 @@
 // up again at each change, so Flowing is seen to move and Still to not; one line under each group saying what the
 // choice in force does; and one line saying what the last tap changed, or why this device shows no difference.
 import { useEffect, useState } from "react";
-import { makeThemeMine, readTheme, screenNow, setDensity, setLook, setMotion, setScheme, setScreen, useTheme } from "../theme/store";
+import { makeThemeMine, readTheme, screenNow, themeNow, setDensity, setLook, setMotion, setScheme, setScreen, useTheme } from "../theme/store";
 import { COLOR_KEYS, DENSITIES, LOOK_NAMES, MOTIONS, SCHEMES, type Density, type LookName, type Motion, type Scheme } from "../theme/theme";
 import { homeVault } from "../shell/frameSource";
 
@@ -20,7 +20,7 @@ export const LOOK_SAYS: Record<LookName, string> = {
   paper: "Warm paper under the hour's sky, with fine lines.",
   almanac: "Ink rules and type, like an old almanac.",
   book: "A printed page: no raised cards, small capitals.",
-  daylight: "Black on white, nothing moving, for e-paper.",
+  daylight: "Black on white with heavier lines, for e-paper.",
 };
 export const DENSITY_SAYS: Record<Density, string> = {
   compact: "Smaller text and tighter rows: more on a screen.",
@@ -37,6 +37,10 @@ export const MOTION_SAYS: Record<Motion, string> = {
   still: "Nothing moves: sheets and screens change at once.",
 };
 
+/** This screen is on Daylight (theme.ts `onScreen`): it draws black on white, light and still, whatever the theme says.
+ *  A choice of style, of light or dark, or of motion is kept for the person's other screens and shows nothing here. */
+const DAYLIGHT_HOLDS = "This screen is on Daylight, so it doesn't show here.";
+
 /** Why this device stays still whatever the theme says, if it does (theme.ts MOTION_CSS; the Daylight screen choice). */
 function heldStill(): string | null {
   if (screenNow() === "daylight") return "This screen is on Daylight, which is always still.";
@@ -48,7 +52,7 @@ function heldStill(): string | null {
 /** A small sample of a screen in the look as it is now: a title, two rows, a button, and a sheet that comes up again
  *  each time `beat` changes, on the theme's own times (so it rises when Flowing, and is simply there when Still). It is
  *  drawn with the theme's variables only, so every choice shows in it as it shows in the app. */
-function LookPreview({ beat, onPlay }: { beat: number; onPlay: () => void }) {
+function LookPreview({ beat, moves, onPlay }: { beat: number; moves: boolean; onPlay: () => void }) {
   return (
     <div className="look-preview" role="group" aria-label="Preview">
       <div className="look-preview-screen" aria-hidden="true">
@@ -58,9 +62,11 @@ function LookPreview({ beat, onPlay }: { beat: number; onPlay: () => void }) {
           <li><span className="row-title">Seed list</span><span className="row-sub">Last week</span></li>
         </ul>
         <span className="look-preview-button">Save</span>
-        <div key={beat} className="look-preview-sheet" data-beat={beat}><strong>A sheet</strong><span>comes up like this</span></div>
+        {/* it rises only when a tap asked (a change, Show it again): nothing arrives by itself when Settings opens */}
+        <div key={beat} className={beat ? "look-preview-sheet look-preview-rises" : "look-preview-sheet"}><strong>A sheet</strong><span>comes up like this</span></div>
       </div>
-      <button type="button" className="quiet-button" onClick={onPlay}>Show it again</button>
+      {/* nothing to show again when nothing moves */}
+      {moves && <button type="button" className="quiet-button" onClick={onPlay}>Show it again</button>}
     </div>
   );
 }
@@ -76,13 +82,20 @@ export default function ThemeSettings() {
   // read when shown, as the frame area does: what an agent changed is seen here even with the live query down
   useEffect(() => { void readTheme(); }, [home?.key]);
   // what the last tap changed, in words, and the preview's sheet coming up again to show it
-  const [said, setSaid] = useState("");
+  // (kept with the choices it was said of: when the theme is then changed from elsewhere, by the person's agent or on
+  // another device, or the app couldn't read back what it wrote, the line is no longer true and isn't shown)
+  const [said, setSaid] = useState<{ line: string; of: string } | null>(null);
   const [beat, setBeat] = useState(0);
-  const act = (f: () => Promise<void>, changed = "") => async () => {
-    setBusy(true); setError(null); setSaid(changed && "Saving…");
-    try { await f(); setSaid(changed); setBeat((b) => b + 1); } catch (e) { setSaid(""); setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  const choices = `${t.theme.look} ${t.theme.density} ${t.theme.scheme} ${t.theme.motion} ${t.from} ${screenNow()}`;
+  const say = (line: string) => { const now = themeNow(); setSaid({ line, of: `${now.theme.look} ${now.theme.density} ${now.theme.scheme} ${now.theme.motion} ${now.from} ${screenNow()}` }); setBeat((b) => b + 1); };
+  const act = (f: () => Promise<void>, changed: string) => async () => {
+    setBusy(true); setError(null); setSaid(null);
+    try { await f(); say(changed); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const still = heldStill();
+  const daylight = screenNow() === "daylight";
+  /** A line about a choice this screen can't show while it is on Daylight. */
+  const here = (line: string) => (daylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
   const says = (line: string) => <p className="choice-says small quiet">{line}</p>;
   const palette = t.tokens.scheme === "dark" ? t.theme.dark : t.theme.colors;
   return (
@@ -90,15 +103,15 @@ export default function ThemeSettings() {
       <h3 id="s-look">Look</h3>
       <p role="status" className="look-status">{t.from === "vault" ? <>Your own theme, kept in <strong>{home?.vault}</strong>. Change it there (Vault, Parachute's own), or ask your agent to.</> : "The built-in theme."}</p>
       <p className="swatches" aria-label="Colours">{COLOR_KEYS.map((k) => <span key={k} className="swatch" title={k} style={{ background: palette[k] }} />)}</p>
-      <LookPreview beat={beat} onPlay={() => setBeat((b) => b + 1)} />
+      <LookPreview beat={beat} moves={t.tokens.motion !== "still" && !still} onPlay={() => setBeat((b) => b + 1)} />
       {/* (not a second status: the line above is the region's) */}
-      <p className="look-said small" aria-live="polite">{said}</p>
+      <p className="look-said small" aria-live="polite">{said && said.of === choices ? said.line : ""}</p>
       {home && (
         <>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Style</legend>
-            {(t.theme.look === "daylight" ? LOOK_NAMES : STYLES).map((l) => <label key={l}><input type="radio" name="look" checked={t.theme.look === l} onChange={act(() => setLook(l), `Style is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`)} /> {LOOK_NAME[l]}</label>)}
-            {says(LOOK_SAYS[t.theme.look])}
+            {(t.theme.look === "daylight" ? LOOK_NAMES : STYLES).map((l) => <label key={l}><input type="radio" name="look" checked={t.theme.look === l} onChange={act(() => setLook(l), here(`Style is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`))} /> {LOOK_NAME[l]}</label>)}
+            {says(here(LOOK_SAYS[t.theme.look]))}
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Density</legend>
@@ -107,21 +120,21 @@ export default function ThemeSettings() {
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Light or dark</legend>
-            {SCHEMES.map((s) => <label key={s}><input type="radio" name="scheme" checked={t.theme.scheme === s} onChange={act(() => setScheme(s), `Light or dark is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`)} /> {SCHEME_NAME[s]}</label>)}
-            {says(SCHEME_SAYS[t.theme.scheme])}
+            {SCHEMES.map((s) => <label key={s}><input type="radio" name="scheme" checked={t.theme.scheme === s} onChange={act(() => setScheme(s), here(`Light or dark is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`))} /> {SCHEME_NAME[s]}</label>)}
+            {says(here(SCHEME_SAYS[t.theme.scheme]))}
           </fieldset>
           <fieldset className="plain choice" disabled={busy}>
             <legend className="settings-sub">Motion</legend>
             {MOTIONS.map((m) => <label key={m}><input type="radio" name="motion" checked={t.theme.motion === m} onChange={act(() => setMotion(m), `Motion is ${MOTION_NAME[m]} now. ${m === "flowing" && still ? still : MOTION_SAYS[m]}`)} /> {MOTION_NAME[m]}</label>)}
             {says(t.theme.motion === "flowing" && still ? `${MOTION_SAYS.flowing} ${still}` : MOTION_SAYS[t.theme.motion])}
           </fieldset>
-          {t.from === "built-in" && <button type="button" className="quiet-button" disabled={busy} onClick={act(makeThemeMine)}>Make this look mine</button>}
+          {t.from === "built-in" && <button type="button" className="quiet-button" disabled={busy} onClick={act(makeThemeMine, `This look is yours now, kept in ${home.vault}.`)}>Make this look mine</button>}
         </>
       )}
       <fieldset className="plain choice">
         <legend className="settings-sub">This screen</legend>
-        <label><input type="radio" name="screen" checked={screenNow() === "theme"} onChange={() => { setScreen("theme"); setSaid("This screen follows the theme now."); setBeat((b) => b + 1); }} /> As the theme</label>
-        <label><input type="radio" name="screen" checked={screenNow() === "daylight"} onChange={() => { setScreen("daylight"); setSaid(`This screen is on Daylight now. ${LOOK_SAYS.daylight}`); setBeat((b) => b + 1); }} /> Daylight: black on white, for e-paper</label>
+        <label><input type="radio" name="screen" checked={screenNow() === "theme"} onChange={() => { setScreen("theme"); say("This screen follows the theme now."); }} /> As the theme</label>
+        <label><input type="radio" name="screen" checked={screenNow() === "daylight"} onChange={() => { setScreen("daylight"); say("This screen is on Daylight now: black on white, and nothing moves."); }} /> Daylight: black on white, for e-paper</label>
       </fieldset>
       {error && <p className="error" role="alert">{error}</p>}
     </section>
