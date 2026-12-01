@@ -168,6 +168,8 @@ export type VaultsDeps = {
   /** Parachute's own Vault (T-476): the vaults the person reaches that this device doesn't hold. */
   others?(): Promise<OtherVault[]>;
   /** Parachute's own Vault: hide a vault from its list, or show it again (kept signed where the key is); during a tap. */
+  /** Parachute's own Vault: after its list was shown with what the device kept, whether the read under way changed it. */
+  settled?(): Promise<boolean>;
   hide?(ref: string, hidden: boolean): Promise<void>;
   /** Parachute's own Vault: open a vault this device doesn't hold, for reading (the hub's consent); during a tap. The
    *  page leaves for the hub. */
@@ -551,6 +553,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       ask: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => { if (!deps.ask) throw new ContractError(ERROR_CODES.notGranted); return { changed: await deps.ask() }; } },
       // T-476: Parachute's own Vault lists every vault the person reaches; any other applet is refused these
       others: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => { if (!deps.others) throw new ContractError(ERROR_CODES.notGranted); return deps.others(); } },
+      settled: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => ({ changed: deps.settled ? await deps.settled() : false }) },
       hide: { cap: null, validate: one((p) => (hasOnly(p, ["ref", "hidden"]) && str(p.ref, 500) && typeof p.hidden === "boolean" ? p as { ref: string; hidden: boolean } : null)),
         run: async (p) => { if (!deps.hide) throw new ContractError(ERROR_CODES.notGranted); await deps.hide(p.ref, p.hidden); return { ok: true }; } },
       words: { cap: null, validate: one((p) => (hasOnly(p, ["vault"]) && str(p.vault, 500) ? p as { vault: string } : null)),

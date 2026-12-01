@@ -39,30 +39,56 @@ const readOf = async (s: Subject, fresh = false): Promise<PickRead> => {
 
 let now: { home: string; refs: VaultRef[]; sure: boolean } | null = null;
 const listeners = new Set<() => void>();
-/** The list as last read (empty until read), by `hub vault`. */
+/** What this device last read, kept across starts: Vault's list shows with it at once (opening a record from another
+ *  screen starts the app's page anew, and Vault with it), and the read that follows corrects it. For showing only: a
+ *  change to the list always reads it first (setHidden). */
+const SEEN_KEY = "parachute.vault.hidden.seen.v1";
+function seen(home: string): VaultRef[] | null {
+  try {
+    const k = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "null") as { home?: unknown; refs?: unknown } | null;
+    return k && k.home === home ? parsePick(k.refs) : null;
+  } catch { return null; }
+}
+/** The list as last read (this session, else what the device kept from before; empty until either), by `hub vault`. */
 export function hiddenNow(): Set<string> {
   const h = homeVault();
-  return new Set(h && now?.home === h.key ? now.refs.map(refKey) : []);
+  if (!h) return new Set();
+  return new Set((now?.home === h.key ? now.refs : seen(h.key) ?? []).map(refKey));
 }
 export const onHidden = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 /** `sure`: read from a list that counts (or the device's own); else hidden nothing for now, and changed nowhere. */
-const set = (home: string, refs: VaultRef[], sure = true) => { now = { home, refs: sortPick(refs), sure }; listeners.forEach((f) => f()); };
+const set = (home: string, refs: VaultRef[], sure = true) => {
+  now = { home, refs: sortPick(refs), sure };
+  if (sure) { try { localStorage.setItem(SEEN_KEY, JSON.stringify({ home, refs: now.refs })); } catch { /* this session only */ } }
+  listeners.forEach((f) => f());
+};
 
 /** Read the list: the one kept (signed, or on this device), else what an old pick of Vault's left out, else none. A list
  *  that can't be confirmed (an approval seen here, none counting now) hides nothing: hiding is only for looks. */
 /** How long Vault's list waits for the main vault before it shows with what was read last (offline, a slow hub). */
-const READ_MS = 3000;
+const READ_MS = 1500;
 let reading: Promise<Set<string>> | null = null;
 /** Read the list, one read at a time. `wait`: however long it takes (before a change to it); else Vault's list waits at
  *  most READ_MS the first time in a session, then shows with what this device read last. */
 export function readHidden(wait = false): Promise<Set<string>> {
   const r = reading ??= readHiddenNow().finally(() => { reading = null; });
   if (wait) return r;
-  // read once already this session: Vault's list shows with that at once, and this read lands for its next showing
+  // read before (this session, or kept by the device): Vault's list shows with that at once, and this read lands for
+  // its next showing
   // (every reload of Vault's list asks; a vault's own screens must not wait a round trip to the main vault each time)
   const h = homeVault();
-  if (h && now?.home === h.key) { void r.catch(() => {}); return Promise.resolve(hiddenNow()); }
+  if (h && (now?.home === h.key || seen(h.key) !== null)) { void r.catch(() => {}); return Promise.resolve(hiddenNow()); }
   return Promise.race([r, new Promise<Set<string>>((done) => setTimeout(() => done(hiddenNow()), READ_MS))]);
+}
+const sig = (h: Set<string>) => [...h].sort().join("|");
+let shownWith: string | null = null;
+/** Vault's list is being given with this set hidden: kept, so `hiddenSettled` can say whether it still holds. */
+export function shownHidden(h: Set<string>): Set<string> { shownWith = sig(h); return h; }
+/** After Vault's list was given: once the read under way (if any) has landed, whether what is hidden differs from what
+ *  the list was given with (a read that landed in between counts too). */
+export async function hiddenSettled(): Promise<boolean> {
+  await reading?.catch(() => null);
+  return shownWith !== null && sig(hiddenNow()) !== shownWith;
 }
 async function readHiddenNow(): Promise<Set<string>> {
   const home = homeVault();

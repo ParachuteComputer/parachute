@@ -209,7 +209,12 @@ export default function Vault() {
   const [at, setAt] = useSaved<At>("at", { vault: null, type: null, record: null });
   const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, ...next }));
   const load = () => Promise.all([vaults.list(), typeof (vaults as { others?: unknown }).others === "function" ? (vaults as any).others().catch(() => []) : []])
-    .then(([l, o]: [Held[], Other[]]) => { setList(l); setOthers(o); setFailed(null); }, setFailed);
+    .then(([l, o]: [Held[], Other[]]) => {
+      setList(l); setOthers(o); setFailed(null);
+      // the list came at once, with what this device last read of what is hidden: when the read under way changes it, once more
+      const settled = (vaults as { settled?: () => Promise<boolean> }).settled;
+      if (typeof settled === "function") void settled().then((changed) => { if (changed) void load(); }, () => {});
+    }, setFailed);
   useEffect(() => {
     // the app sends a vault, and a record in it, when it opens one here (a tap on a record no other applet opens)
     // (Home's line sends `show: "changes"`: the vault's Changes)

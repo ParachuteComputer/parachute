@@ -29,7 +29,7 @@ import { officialCopyOf } from "../applet/parachuteSource";
 import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 import { refKey } from "../applet/vaultPick";
-import { hiddenNow, readHidden, setHidden } from "../applet/vaultHidden";
+import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "../applet/vaultHidden";
 import { notTapped } from "../applet/modules/app";
 import { frontOf, mayIn, toWriteIn } from "../vault/newVaults";
 import { aiPageFor, openOtherVault, otherVaults } from "./vaultList";
@@ -136,7 +136,9 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     hubs: () => heldHubs(opts.given, !!opts.everyHub),
     ...(opts.lists ? ((l) => ({
       // what the person hid, read before the list is given (signed in the main vault, or kept on this device)
-      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, await readHidden().catch(() => hiddenNow())); },
+      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, shownHidden(await readHidden().catch(() => hiddenNow()))); },
+      // the list was shown at once with what this device kept: true when the read under way then changed what is hidden
+      settled: () => hiddenSettled(),
       others: async () => otherVaults(await readHidden().catch(() => hiddenNow())),
       hide: async (ref: string, hidden: boolean) => {
         if (!l.tapped()) throw notTapped();

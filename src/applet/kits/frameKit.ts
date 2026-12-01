@@ -670,6 +670,7 @@ export const FRAME_KIT = String.raw`(function () {
       // T-476, Parachute's own Vault only: the vaults the person reaches that this device doesn't hold; hide one from its
       // list or show it again; open one for reading (the page leaves for the hub). An older app has none: a caller checks
       others: function () { return call("vaults", "others", {}); },
+      settled: function () { return call("vaults", "settled", {}).then(function (r) { return !!r.changed; }); },
       hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
       openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
       // T-476, Parachute's own Vault only: the person's line on what a vault is for, told to their AI by its door
