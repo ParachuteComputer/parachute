@@ -1,7 +1,7 @@
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
-import { openLinkOut } from "../shell/device";
+import { openLinkOut, saveFileOut } from "../shell/device";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link } from "react-router";
@@ -26,6 +26,7 @@ import { useParachutes, type ParachuteLine } from "../shell/parachutes";
 import { listHub } from "../shell/homeSettings";
 import { askVault, signOutOf } from "../vault/signInFlow";
 import { signOutVault } from "../vault/signOut";
+import { copyOf, leaveVault, sharesByEmail } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
 import AccountSettings from "./AccountSettings";
@@ -87,10 +88,43 @@ function VaultRow({ v }: { v: VaultRecord }) {
             <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
+          {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
         </div>
       </details>
       <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>
     </li>
+  );
+}
+
+/** A vault someone shared with you on Parachute Cloud (T-476): take a copy of it, and leave it. Here because Settings is
+ *  the one screen every guest reaches (a guest with no vault of their own has no Vault applet to hold Sharing). */
+function SharedWithYou({ v }: { v: VaultRecord }) {
+  const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [said, setSaid] = useState("");
+  const copy = () => {
+    setBusy("copy"); setSaid("");
+    copyOf(v).then(async (b) => { await saveFileOut(`${v.vault}.tar`, await b.arrayBuffer(), "application/x-tar"); setSaid(`A copy of ${v.vault} is in your downloads.`); },
+      (e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
+  };
+  const leave = () => {
+    setBusy("leave"); setSaid("");
+    leaveVault(v).then((left) => { if (left) signOutVault(v); else setSaid("You weren't on it any more."); },
+      (e: unknown) => setSaid(e instanceof Error ? e.message : "Not left.")).finally(() => { setBusy(null); setAsking(false); });
+  };
+  return (
+    <div className="vault-shared">
+      <p className="small">Shared with you. You can take a copy of everything in it before you leave.</p>
+      {!asking ? <div className="vault-acts">
+        <button type="button" className="quiet-button" disabled={busy !== null} onClick={copy}>{busy === "copy" ? "Saving…" : "Take a copy"}</button>
+        <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(true)}>Leave</button>
+      </div> : <div className="vault-acts">
+        <p className="small">Leave {v.vault}? You can no longer read or change it, on any device. What you wrote stays, under your name.</p>
+        <button type="button" className="quiet-button" disabled={busy !== null} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
+        <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(false)}>Not now</button>
+      </div>}
+      {said && <p className="small" role="status">{said}</p>}
+    </div>
   );
 }
 

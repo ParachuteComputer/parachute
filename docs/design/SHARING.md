@@ -174,8 +174,8 @@ before anything opens; can change or can only read, the whole vault, free, owns 
    never admin. His writes are stamped with his account, and Changes names them "Bo" (`/account/vaults/<v>/names`).
 4. **Aaron's list** says "Bo · can change · bo@… · signs in by email" (or "with their key", once Bo links his own key
    to his account: an invite by email then reaches that key too, accepted with the account token the key signs in to).
-5. **End or Leave.** Aaron's **End**, or Bo's **Leave** (Sharing, on a vault shared with him, with **Take a copy**
-   first: the vault's export), ends the membership: his tokens are revoked and the vault refuses him from its next
+5. **End or Leave.** Aaron's **End**, or Bo's **Leave** (Settings, on the vault's row: "Shared with you", with **Take
+   a copy** first, the vault's export; also in Vault's Sharing for someone who has a vault of their own), ends the membership: his tokens are revoked and the vault refuses him from its next
    request. A handover of the vault, or either account's delete, ends every member too.
 
 Not in this slice: phones and Macs open a shared Cloud vault in the browser for now (the installed app's sign-in to a
