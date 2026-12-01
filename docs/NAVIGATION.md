@@ -92,9 +92,9 @@ Three layers, from what no record can touch to what is most yours.
    be opened) always goes to the list, in its place. `e2e/back.spec.ts` holds it.
    **Not held yet: the same spot on the page.** Settings is drawn again when you come back to it, and each engine
    restores its scroll in its own way: Chrome gets it right (the spec checks it there), Android's WebView came back
-   about 390 px lower (the 12-01 walk on a virtual phone), WebKit lands short about one time in two. Inside Vault the
-   phone's Back does not yet go back a screen at all. Both are the navigation pass's to fix by structure (a screen
-   that stays drawn, Vault's screens as steps), not by restoring.
+   about 390 px lower (the 12-01 walk on a virtual phone), WebKit sometimes lands short (seen once in CI). Inside
+   Vault the phone's Back does not yet go back a screen at all. Both are to be fixed by structure (a screen that stays
+   drawn, Vault's screens as steps), not by restoring: the T-476 coherence proposal, slice 1.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 
