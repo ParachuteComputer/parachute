@@ -109,3 +109,83 @@ test("the sky at a place's head follows the part of the day, looked at on each m
   await expect.poll(() => appletVar(page, "--sky-top")).toBe("#e6f0f6");
   expect(await same()).toBe(1);
 });
+
+// T-476, Aaron 12-01: "changing Flowing to Still, theres no clear feedback on wahts even hapening". Every Look choice
+// says what it does, says what the tap changed, and shows it in a small preview whose sheet comes up again on the
+// theme's own times: it rises when Flowing and is simply there when Still.
+test("Look says what each choice does, says what a tap changed, and shows it in a preview", async ({ page }) => {
+  await page.goto("/settings");
+  const look = page.getByRole("region", { name: "Look" });
+  const preview = look.getByRole("group", { name: "Preview" });
+  const sheet = preview.locator(".look-preview-sheet");
+  const said = look.locator(".look-said");
+  const rise = () => sheet.evaluate((el) => { const c = getComputedStyle(el); return `${c.animationName} ${c.animationDuration}`; });
+  // the sheet on screen is marked, so one that came up again (a new one) is told from one that stayed
+  const mark = () => sheet.evaluate((el) => { (el as HTMLElement).dataset.seen = "1"; });
+  const cameUpAgain = async () => (await sheet.getAttribute("data-seen")) === null;
+  const titlePx = () => preview.locator(".look-preview-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const motion = look.getByRole("group", { name: "Motion" });
+  const again = preview.getByRole("button", { name: "Show it again" });
+  await expect(preview).toBeVisible();
+  // before any tap: what the choice in force does; nothing has said anything, and nothing arrives by itself
+  await expect(motion.locator(".choice-says")).toHaveText("Sheets rise and screens ease in, briefly.");
+  await expect(said).toHaveText("");
+  expect(await rise()).toBe("none 0s");
+
+  // Still: said in words, and the preview's sheet comes up again with no motion; nothing to show again
+  await mark();
+  await motion.getByRole("radio", { name: "Still" }).click();
+  await expect(said).toHaveText("Motion is Still now. Nothing moves: sheets and screens change at once.");
+  await expect(motion.locator(".choice-says")).toHaveText("Nothing moves: sheets and screens change at once.");
+  expect(await cameUpAgain(), "the sheet came up again").toBe(true);
+  expect(await rise()).toBe("look-preview-rise 0s");
+  await expect(again).toHaveCount(0);
+
+  // Flowing again: it rises
+  await mark();
+  await motion.getByRole("radio", { name: "Flowing" }).click();
+  await expect(said).toHaveText("Motion is Flowing now. Sheets rise and screens ease in, briefly.");
+  expect(await cameUpAgain()).toBe(true);
+  expect(await rise()).toBe("look-preview-rise 0.3s");
+
+  // Show it again plays the sheet without changing anything
+  await mark();
+  await again.click();
+  expect(await cameUpAgain()).toBe(true);
+  await expect(motion.getByRole("radio", { name: "Flowing" })).toBeChecked();
+
+  // Density: the words, and the preview's own text grows; at the roomiest the sheet still covers nothing, and no row breaks
+  const small = await titlePx();
+  await look.getByRole("radio", { name: "Roomy" }).click();
+  await expect(said).toHaveText("Density is Roomy now. Larger text and more room around it.");
+  await expect(look.getByRole("group", { name: "Density" }).locator(".choice-says")).toHaveText("Larger text and more room around it.");
+  await expect.poll(titlePx).toBeGreaterThan(small);
+  // (once the sheet has come to rest: while it rises it is lower than where it ends)
+  await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const box = async (sel: string) => (await preview.locator(sel).first().boundingBox())!;
+  const [save, sh, row] = [await box(".look-preview-button"), await box(".look-preview-sheet"), await box(".look-preview-screen li")];
+  expect(save.y + save.height, "the sheet is below Save").toBeLessThanOrEqual(sh.y + 1);
+  expect(row.height, "a row is one line").toBeLessThan(48);
+
+  // a change from elsewhere (the person's agent): the line about the last tap is no longer true, and goes
+  const note = (await themeNote())! as { id: string; updatedAt: string; metadata: { theme: Record<string, unknown> } };
+  await api(hubState(), "PATCH", `notes/${note.id}`, { metadata: { ...note.metadata, theme: { ...note.metadata.theme, density: "compact" } }, if_updated_at: note.updatedAt });
+  await expect(look.getByRole("radio", { name: "Compact" })).toBeChecked({ timeout: 15_000 });
+  await expect(said).toHaveText("");
+
+  // This screen on Daylight: said, and a choice it can't show says so
+  await look.getByRole("radio", { name: /^Daylight/ }).click();
+  await expect(said).toHaveText("This screen is on Daylight now: black on white, and nothing moves.");
+  await look.getByRole("radio", { name: "Dark", exact: true }).click();
+  await expect(said).toHaveText("Light or dark is Dark now. Always dark. This screen is on Daylight, so it doesn't show here.");
+  expect(await rise()).toBe("look-preview-rise 0s");
+  await look.getByRole("radio", { name: "As the theme" }).click();
+  await expect(said).toHaveText("This screen follows the theme now.");
+  await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
+
+  // a device set to reduce motion: Flowing says why nothing moves here
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await expect(motion.locator(".choice-says")).toHaveText("Sheets rise and screens ease in, briefly. This device is set to reduce motion, so it stays still here.");
+  await expect(again).toHaveCount(0);
+});

@@ -1,0 +1,353 @@
+//! Images you share lose their hidden metadata: the app's own privacy rule, applied to every upload before it is hashed
+//! and signed. A photo can carry where it was taken, the camera or phone, the time, the editing software and its
+//! settings; a screenshot carries the display's colour profile and the system's own chunks. None of it goes.
+//!
+//! PNG, WebP and GIF are cleaned structurally, so pixels and animation are untouched. JPEG is decoded and re-encoded,
+//! since EXIF orientation has to be baked in before EXIF can go (and likewise a PNG or WebP that EXIF turns). Dropping
+//! an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter: that is the
+//! price of sending no profile.
+//!
+//! Nothing here knows any server's limits. The upload asks the server first (services.rs) and, only if it says the file
+//! is too large, has [`scaled`] make it smaller, a step at a time, until the server says it will take it.
+//!
+//! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0).
+//! A refusal is one plain line, ready to show as it is.
+
+/// One plain line that says why an image can't be sent and, where there is one, what to do.
+type Error = String;
+type Result<T> = std::result::Result<T, Error>;
+
+fn refuse(line: impl Into<String>) -> Error {
+    line.into()
+}
+
+fn damaged() -> Error {
+    refuse("This file is damaged or incomplete, so it can't be sent.")
+}
+
+/// PNG ancillary chunks that affect only rendering or animation. Everything else ancillary (eXIf, iCCP, iTXt/tEXt/zTXt,
+/// pHYs, tIME, vendor chunks such as Apple's iDOT) can carry details about the picture, its maker or its device.
+const PNG_KEEP_ANCILLARY: [&[u8; 4]; 11] = [
+    b"cHRM", b"gAMA", b"sBIT", b"sRGB", b"bKGD", b"hIST", b"tRNS", b"sPLT", b"acTL", b"fcTL",
+    b"fdAT",
+];
+
+/// Remove metadata from PNG structurally: keep critical chunks and the
+/// rendering/animation chunks above, drop the rest and anything after IEND.
+/// Pixels (and APNG frames) are untouched, so this is lossless and cheap even
+/// for large screenshots. Returns None when the bytes aren't a well-formed PNG.
+fn strip_png_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIG) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(SIG);
+    let mut i = SIG.len();
+    loop {
+        let header = bytes.get(i..i + 8)?;
+        let len = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
+        let kind: &[u8; 4] = header[4..8].try_into().ok()?;
+        let end = i.checked_add(12)?.checked_add(len)?;
+        if end > bytes.len() {
+            return None;
+        }
+        let ancillary = kind[0] & 0x20 != 0;
+        if !ancillary || PNG_KEEP_ANCILLARY.contains(&kind) {
+            out.extend_from_slice(&bytes[i..end]);
+        }
+        if kind == b"IEND" {
+            return Some(out);
+        }
+        i = end;
+    }
+}
+
+fn png_is_animated(png: &[u8]) -> bool {
+    let mut i = 8;
+    while let Some(header) = png.get(i..i + 8) {
+        if &header[4..8] == b"acTL" {
+            return true;
+        }
+        if &header[4..8] == b"IDAT" {
+            return false;
+        }
+        let Ok(len) = <[u8; 4]>::try_from(&header[..4]) else {
+            return false;
+        };
+        i += 12 + u32::from_be_bytes(len) as usize;
+    }
+    false
+}
+
+fn webp_chunks(body: &[u8]) -> Option<Vec<([u8; 4], &[u8])>> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < body.len() {
+        // Stray bytes shorter than a chunk header, or a chunk that overruns, end the image: what follows isn't part of it.
+        let Some(header) = body.get(i..i + 8) else {
+            break;
+        };
+        let kind: [u8; 4] = header[..4].try_into().ok()?;
+        let len = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
+        let start = i + 8;
+        let Some(data) = body.get(start..start.checked_add(len)?) else {
+            break;
+        };
+        out.push((kind, data));
+        i = start + len + (len & 1);
+    }
+    Some(out)
+}
+
+fn webp_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(kind);
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() & 1 == 1 {
+        out.push(0);
+    }
+}
+
+/// Keep only the picture and animation chunks, clear the metadata flags and fix the RIFF size. None: not well-formed.
+fn strip_webp_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    let declared = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
+    let end = declared.checked_add(8)?.min(bytes.len());
+    let chunks = webp_chunks(bytes.get(12..end)?)?;
+    let mut body = Vec::with_capacity(bytes.len());
+    let mut has_image = false;
+    for (kind, data) in chunks {
+        match &kind {
+            b"VP8X" => {
+                let mut x = data.to_vec();
+                *x.first_mut()? &= !(0x20 | 0x08 | 0x04);
+                webp_chunk(&mut body, &kind, &x);
+            }
+            b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" => {
+                has_image |= &kind != b"ANIM" && &kind != b"ALPH";
+                webp_chunk(&mut body, &kind, data);
+            }
+            b"ANMF" => {
+                // A frame's header, then only its picture chunks.
+                let inner = webp_chunks(data.get(16..)?)?;
+                let mut frame = data[..16].to_vec();
+                for (k, d) in inner {
+                    if matches!(&k, b"VP8 " | b"VP8L" | b"ALPH") {
+                        webp_chunk(&mut frame, &k, d);
+                    }
+                }
+                webp_chunk(&mut body, &kind, &frame);
+                has_image = true;
+            }
+            _ => {} // ICCP, EXIF, XMP and anything unknown
+        }
+    }
+    if !has_image {
+        return None;
+    }
+    let mut out = Vec::with_capacity(body.len() + 12);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((body.len() + 4) as u32).to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    Some(out)
+}
+
+fn webp_is_animated(bytes: &[u8]) -> bool {
+    webp_chunks(bytes.get(12..).unwrap_or(&[]))
+        .is_some_and(|c| c.iter().any(|(k, _)| k == b"ANIM" || k == b"ANMF"))
+}
+
+/// Copy a GIF keeping only frames, their timing and the looping extension. None: not well-formed.
+fn strip_gif_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    fn sub_blocks(bytes: &[u8], mut i: usize) -> Option<usize> {
+        loop {
+            let len = *bytes.get(i)? as usize;
+            i = i.checked_add(1 + len)?;
+            if len == 0 {
+                return (i <= bytes.len()).then_some(i);
+            }
+            if i > bytes.len() {
+                return None;
+            }
+        }
+    }
+    let packed = *bytes.get(10)?;
+    let mut i = 13usize;
+    if packed & 0x80 != 0 {
+        i = i.checked_add(3usize << ((packed & 7) + 1))?;
+    }
+    let mut out = bytes.get(..i)?.to_vec();
+    loop {
+        match bytes.get(i).copied() {
+            // Cut off after a whole block: end it where it stops, as a viewer would.
+            None => break,
+            Some(0x3b) => break,
+            Some(0x2c) => {
+                let image_packed = *bytes.get(i + 9)?;
+                let mut end = i + 10;
+                if image_packed & 0x80 != 0 {
+                    end = end.checked_add(3usize << ((image_packed & 7) + 1))?;
+                }
+                let end = sub_blocks(bytes, end.checked_add(1)?)?;
+                out.extend_from_slice(bytes.get(i..end)?);
+                i = end;
+            }
+            Some(0x21) => {
+                let label = *bytes.get(i + 1)?;
+                match label {
+                    0xf9 if bytes.get(i + 2) == Some(&4) && bytes.get(i + 7) == Some(&0) => {
+                        out.extend_from_slice(bytes.get(i..i + 8)?);
+                        i += 8;
+                    }
+                    0xff if bytes.get(i + 2) == Some(&11)
+                        && matches!(
+                            bytes.get(i + 3..i + 14),
+                            Some(b"NETSCAPE2.0" | b"ANIMEXTS1.0")
+                        )
+                        && bytes.get(i + 14) == Some(&3)
+                        && bytes.get(i + 15) == Some(&1)
+                        && bytes.get(i + 18) == Some(&0) =>
+                    {
+                        out.extend_from_slice(bytes.get(i..i + 19)?);
+                        i += 19;
+                    }
+                    _ => i = sub_blocks(bytes, i + 2)?, // comments, XMP, plain text, anything else
+                }
+            }
+            Some(_) => return None,
+        }
+    }
+    out.push(0x3b);
+    Some(out)
+}
+
+fn decoded(bytes: &[u8], format: image::ImageFormat) -> Result<image::DynamicImage> {
+    use image::ImageDecoder as _;
+    let bad = || {
+        refuse("This image is damaged or in a form this device can't read, so it can't be sent.")
+    };
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_decoder()
+        .map_err(|_| bad())?;
+    decoder
+        .set_limits(image::Limits::default())
+        .map_err(|_| too_big_to_decode())?;
+    let orientation = decoder.orientation().map_err(|_| bad())?;
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| match e {
+        image::ImageError::Limits(_) => too_big_to_decode(),
+        _ => bad(),
+    })?;
+    img.apply_orientation(orientation);
+    Ok(img)
+}
+
+fn too_big_to_decode() -> Error {
+    refuse(
+        "This image is too large for this device to prepare. Scale it down, then attach it again.",
+    )
+}
+
+fn encoded(img: &image::DynamicImage, format: image::ImageFormat) -> Result<Vec<u8>> {
+    let failed = || refuse("Couldn't prepare this image on this device. Attach it again.");
+    let mut out = std::io::Cursor::new(Vec::new());
+    if format == image::ImageFormat::Jpeg {
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
+        img.to_rgb8()
+            .write_with_encoder(enc)
+            .map_err(|_| failed())?;
+    } else {
+        img.write_to(&mut out, format).map_err(|_| failed())?;
+    }
+    Ok(out.into_inner())
+}
+
+/// Does EXIF say to turn this picture?
+fn turned(bytes: &[u8], format: image::ImageFormat) -> bool {
+    use image::ImageDecoder as _;
+    image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_decoder()
+        .and_then(|mut d| d.orientation())
+        .is_ok_and(|o| o != image::metadata::Orientation::NoTransforms)
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+fn is_jpeg(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+fn is_gif(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+/// The image without its hidden metadata, upright, at its own size; or why it can't be sent. Anything that isn't a PNG,
+/// JPEG, GIF or WebP passes through as it is.
+pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if is_png(&bytes) {
+        let clean = strip_png_metadata(&bytes).ok_or_else(damaged)?;
+        // A PNG opens with its IHDR; one that doesn't is malformed, whatever follows.
+        if clean.get(8..16) != Some(b"\0\0\0\x0dIHDR".as_slice()) {
+            return Err(damaged());
+        }
+        // EXIF is rare in a PNG, but where it turns the image that has to be baked in before it goes.
+        if !png_is_animated(&clean) && turned(&bytes, image::ImageFormat::Png) {
+            let upright = decoded(&bytes, image::ImageFormat::Png)?;
+            return encoded(&upright, image::ImageFormat::Png);
+        }
+        return Ok(clean);
+    }
+    if is_jpeg(&bytes) {
+        let upright = decoded(&bytes, image::ImageFormat::Jpeg)?;
+        return encoded(&upright, image::ImageFormat::Jpeg);
+    }
+    if is_gif(&bytes) {
+        return strip_gif_metadata(&bytes).ok_or_else(damaged);
+    }
+    if is_webp(&bytes) {
+        let clean = strip_webp_metadata(&bytes).ok_or_else(damaged)?;
+        if webp_is_animated(&clean) {
+            // An animation opens with its canvas (VP8X: ten bytes, the animation flag set); one that doesn't is
+            // malformed. (Here only: the Uni app's copy lets one without through.)
+            let first = webp_chunks(&clean[12..]).and_then(|c| c.into_iter().next().map(|(k, d)| (k, d.to_vec())));
+            match first {
+                Some((k, d)) if &k == b"VP8X" && d.len() == 10 && d[0] & 0x02 != 0 => {}
+                _ => return Err(damaged()),
+            }
+            return Ok(clean);
+        }
+        // Only a turned picture needs its pixels: the rest keep their compressed bytes, with no loss and no growth.
+        if turned(&bytes, image::ImageFormat::WebP) {
+            let upright = decoded(&bytes, image::ImageFormat::WebP)?;
+            return encoded(&upright, image::ImageFormat::WebP);
+        }
+        return Ok(clean);
+    }
+    Ok(bytes)
+}
+
+/// A cleaned still PNG or JPEG with its width and height times `side` (between 0 and 1), in its own format; None when
+/// it can't be made smaller here: an animation, a GIF, a WebP (this device writes WebP only losslessly, which makes a
+/// photo larger, not smaller), anything not a picture, or one already a pixel wide.
+pub fn scaled(clean: &[u8], side: f64) -> Result<Option<Vec<u8>>> {
+    let format = if is_png(clean) && !png_is_animated(clean) {
+        image::ImageFormat::Png
+    } else if is_jpeg(clean) {
+        image::ImageFormat::Jpeg
+    } else {
+        return Ok(None);
+    };
+    let img = decoded(clean, format)?;
+    let shrink = |n: u32| ((f64::from(n) * side).floor() as u32).clamp(1, n);
+    let (w, h) = (shrink(img.width()), shrink(img.height()));
+    if (w, h) == (img.width(), img.height()) {
+        return Ok(None);
+    }
+    encoded(&img.thumbnail_exact(w, h), format).map(Some)
+}

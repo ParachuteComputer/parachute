@@ -667,6 +667,15 @@ export const FRAME_KIT = String.raw`(function () {
       hubs: function () { return call("vaults", "hubs", {}); },
       // the shell's own sheet, during a tap: which vaults it may reach (docs/ACCESS.md proposal 5); {changed}
       ask: function () { return call("vaults", "ask", {}); },
+      // T-476, Parachute's own Vault only: the vaults the person reaches that this device doesn't hold; hide one from its
+      // list or show it again; open one for reading (the page leaves for the hub). An older app has none: a caller checks
+      others: function () { return call("vaults", "others", {}); },
+      settled: function () { return call("vaults", "settled", {}).then(function (r) { return !!r.changed; }); },
+      hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
+      openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
+      // T-476, Parachute's own Vault only: the person's line on what a vault is for, told to their AI by its door
+      words: function (vault) { return call("vaults", "words", { vault: vault }).then(function (r) { return r.words; }); },
+      say: function (vault, line) { return call("vaults", "say", { vault: vault, line: line }).then(function (r) { return r.words; }); },
       types: function (vault) { return call("vaults", "types", { vault: vault }); },
       // T-476: the folders that hold notes of no type, from one read of the vault: [{ name, count }] (an older app has none: check);
       // under a folder ("Notion/"): the folders in it, by their full names

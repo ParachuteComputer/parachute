@@ -170,6 +170,20 @@ declare module "parachute" {
     /** During a tap: the shell's own sheet, which vaults this applet may reach (docs/ACCESS.md proposal 5). It never
      *  sees the list picked from; after a change the applet starts again on the new pick. */
     ask(): Promise<{ changed: boolean }>;
+    /** Parachute's own Vault only (T-476): the vaults the person reaches that this device doesn't hold. Refused to any
+     *  other applet; absent in an older app. */
+    others?(): Promise<{ ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null }[]>;
+    /** Parachute's own Vault only, during a tap: hide a vault (by its `ref`) from its list, or show it again. */
+    hide?(ref: string, hidden: boolean): Promise<{ ok: true }>;
+    /** Parachute's own Vault only: the list is given at once with what this device last read of what is hidden; this
+     *  answers when the read under way lands, true when it changed the list (read the list again then). */
+    settled?(): Promise<boolean>;
+    /** Parachute's own Vault only: what the person says of a vault for their AI, kept by the vault's door (null: a
+     *  door that keeps none). `say` sets the one line, during a tap; an empty line clears it. */
+    words?(vault: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
+    say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
+    /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
+    openOther?(ref: string): Promise<{ ok: true }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
@@ -338,7 +352,7 @@ declare module "parachute" {
   export function useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void];
   export function useTheme(): Record<string, string> | null;
   export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>;
-  export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { say(body: string): string; strip(body: string): string; again(): void };
+  export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void };
   export const when: {
     time(t: unknown): string;
     day(t: unknown, now?: Date): string;

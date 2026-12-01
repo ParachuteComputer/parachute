@@ -182,9 +182,17 @@ own events of the entry's kind and `t`, keeps those whose `d` starts with the pr
 (`svc_private_open` recomputes the event's id and checks its signature, then checks author, kind, `t` and `d` itself: a hostile relay can't hand it a forged event wrapping someone else's ciphertext); `savePrivate` has Rust seal and sign
 it (`svc_private_save`). An applet can't hand the shell ciphertext to open.
 
-**Media.** Rust uploads: it hashes the bytes it was given, signs kind 24242 (`t=upload`, `x` = that hash, `server` =
-the relay's host, `expiration` in five minutes) and PUTs them to `<relay origin>/upload` (falling back to
-`/media/upload`). Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
+**Media.** Rust uploads. Images you share lose their hidden metadata, as the app's own rule for every upload, whatever
+the server: PNG, WebP and GIF stripped of their metadata chunks (place, device, time, software, colour profile), a
+JPEG turned upright and re-encoded (`media.rs`, from the Uni app). What can't be cleaned is refused there in words
+(`unsendable`). The app knows no server's limits; it asks. For each candidate it hashes the bytes, signs kind 24242
+(`t=upload`, `x` = that hash, `server` = the relay's host, `expiration` in five minutes) and asks the server first
+(Blossom BUD-06: `HEAD <relay origin>/upload` with `X-SHA-256`, `X-Content-Length`, `X-Content-Type`). Only a 413
+makes a still picture smaller, 0.8 of each side per step from the cleaned original, asking again after each, so it
+shrinks only as far as the server needs (at most ten steps, skipping any that comes out no smaller; an animation, a GIF or a WebP isn't shrunk, and
+the server's reason is shown). Any other answer, or none, and the file goes as it is: a PUT to `<relay origin>/upload` (falling back
+to `/media/upload`). A refusal reads as words with the server's own reason (`X-Reason`, or the `error` in its JSON),
+never a bare code. NIP-11 publishes no media limits, so there is nothing to read there. Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
 kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 25 MB
 each way.
 

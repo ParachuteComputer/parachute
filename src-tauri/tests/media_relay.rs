@@ -1,0 +1,454 @@
+//! Images you share lose their hidden metadata (media.rs). Each picture here is built the way a device makes it, with
+//! its metadata, and held to the strictest media server we know, one that refuses any metadata at all (buzz-media
+//! `validation::validate_content`, at the rev the app's other relay crates pin; upstream's rules are the same):
+//! refused as made, taken once cleaned. The broker tests send pictures through `Broker::upload` to a fake Blossom server
+//! on loopback: it is asked first (BUD-06), and a picture shrinks only when the server says it is too large.
+#[path = "support/http_server.rs"]
+mod http_server;
+#[path = "support/images.rs"]
+mod images;
+
+use std::io::Cursor;
+
+use http_server::{reply, serve};
+use image::{AnimationDecoder, Rgb, RgbImage, RgbaImage};
+use images::{exif_tiff, gradient, macos_png, plain_png, png_chunk, png_chunks, zlib_stored};
+use nostr::base64::engine::general_purpose::STANDARD as B64;
+use nostr::base64::Engine;
+use nostr::Keys;
+use parachute_lib::media::clean;
+use parachute_lib::services::{sha256_hex, Applet, Broker};
+use serde_json::json;
+
+/// The relay's check, with its default limits.
+fn relay_takes(bytes: &[u8]) -> Result<String, String> {
+    let config: buzz_media::MediaConfig = serde_json::from_value(json!({
+        "s3_endpoint": "", "s3_access_key": "", "s3_secret_key": "", "s3_bucket": "",
+        "max_image_bytes": 50u64 * 1024 * 1024, "max_gif_bytes": 10u64 * 1024 * 1024, "public_base_url": "",
+    }))
+    .unwrap();
+    buzz_media::validation::validate_content(bytes, &config).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_macos_screenshot_png_is_taken_once_cleaned() {
+    let raw = macos_png();
+    assert!(relay_takes(&raw).is_err(), "the relay refuses it as made");
+    let clean = clean(raw.clone()).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/png".into()));
+    let kinds: Vec<[u8; 4]> = png_chunks(&clean).into_iter().map(|c| c.0).collect();
+    assert_eq!(kinds, vec![*b"IHDR", *b"IDAT", *b"IEND"]);
+    // lossless: the same pixels
+    assert_eq!(image::load_from_memory(&clean).unwrap().to_rgba8(), gradient(64, 40, 0));
+}
+
+#[test]
+fn an_exif_jpeg_is_taken_and_stands_upright() {
+    // 32x16, red on the left and blue on the right; EXIF says turn it a quarter clockwise (6), so it stands 16x32 with
+    // red on top
+    let img = RgbImage::from_fn(32, 16, |x, _| if x < 16 { Rgb([230, 20, 20]) } else { Rgb([20, 20, 230]) });
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode_image(&img).unwrap();
+    let tiff = exif_tiff(6);
+    let mut app1 = vec![0xff, 0xe1];
+    app1.extend_from_slice(&((tiff.len() + 8) as u16).to_be_bytes());
+    app1.extend_from_slice(b"Exif\0\0");
+    app1.extend(tiff);
+    let mut raw = jpeg[..2].to_vec();
+    raw.extend(app1);
+    raw.extend_from_slice(&jpeg[2..]);
+    assert!(relay_takes(&raw).is_err(), "the relay refuses EXIF");
+
+    let clean = clean(raw).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/jpeg".into()));
+    let out = image::load_from_memory(&clean).unwrap().to_rgb8();
+    assert_eq!(out.dimensions(), (16, 32), "turned");
+    let (top, bottom) = (out.get_pixel(8, 8), out.get_pixel(8, 24));
+    assert!(top[0] > 150 && top[2] < 100, "red on top: {top:?}");
+    assert!(bottom[2] > 150 && bottom[0] < 100, "blue below: {bottom:?}");
+}
+
+fn riff_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = kind.to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() & 1 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+#[test]
+fn a_webp_with_xmp_is_taken_once_cleaned() {
+    let img = gradient(48, 30, 9);
+    let mut simple = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut simple).encode(&img, 48, 30, image::ExtendedColorType::Rgba8).unwrap();
+    assert_eq!(&simple[12..16], b"VP8L");
+    let vp8l = &simple[12..];
+    // extended form: VP8X with the XMP flag, the picture, then the XMP itself
+    let mut vp8x = vec![0x04 | 0x10, 0, 0, 0];
+    vp8x.extend_from_slice(&(47u32.to_le_bytes()[..3]));
+    vp8x.extend_from_slice(&(29u32.to_le_bytes()[..3]));
+    let mut body = b"WEBP".to_vec();
+    body.extend(riff_chunk(b"VP8X", &vp8x));
+    body.extend_from_slice(vp8l);
+    body.extend(riff_chunk(b"XMP ", b"<x:xmpmeta><photoshop:City>Boulder</photoshop:City></x:xmpmeta>"));
+    let mut raw = b"RIFF".to_vec();
+    raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    raw.extend(body);
+    assert!(relay_takes(&raw).is_err(), "the relay refuses XMP");
+
+    let clean = clean(raw).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/webp".into()));
+    assert!(!clean.windows(4).any(|w| w == b"XMP "), "no XMP left");
+    assert_eq!(image::load_from_memory(&clean).unwrap().to_rgba8(), img, "the same pixels");
+}
+
+/// A two-frame APNG with a tEXt and an iCCP, as an editor might save it.
+fn apng() -> (Vec<u8>, [RgbaImage; 2]) {
+    let frames = [gradient(24, 16, 0), gradient(24, 16, 0x80)];
+    let idat = |img: &RgbaImage| png_chunks(&plain_png(img)).into_iter().filter(|c| &c.0 == b"IDAT").flat_map(|c| c.1).collect::<Vec<u8>>();
+    let ihdr = png_chunks(&plain_png(&frames[0])).remove(0).1;
+    let fctl = |seq: u32| {
+        let mut f = seq.to_be_bytes().to_vec();
+        for v in [24u32, 16, 0, 0] {
+            f.extend_from_slice(&v.to_be_bytes());
+        }
+        f.extend_from_slice(&[0, 1, 0, 10, 0, 0]); // 1/10 s, no dispose, source blend
+        f
+    };
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(png_chunk(b"IHDR", &ihdr));
+    out.extend(png_chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0]));
+    out.extend(png_chunk(b"tEXt", b"Software\0Some Editor"));
+    out.extend(png_chunk(b"fcTL", &fctl(0)));
+    out.extend(png_chunk(b"IDAT", &idat(&frames[0])));
+    out.extend(png_chunk(b"fcTL", &fctl(1)));
+    let mut fdat = 2u32.to_be_bytes().to_vec();
+    fdat.extend(idat(&frames[1]));
+    out.extend(png_chunk(b"fdAT", &fdat));
+    out.extend(png_chunk(b"IEND", &[]));
+    (out, frames)
+}
+
+#[test]
+fn an_apng_keeps_its_frames() {
+    let (raw, frames) = apng();
+    assert!(relay_takes(&raw).is_err(), "the relay refuses tEXt");
+    let clean = clean(raw).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/png".into()));
+    let kinds: Vec<[u8; 4]> = png_chunks(&clean).into_iter().map(|c| c.0).collect();
+    assert_eq!(kinds, vec![*b"IHDR", *b"acTL", *b"fcTL", *b"IDAT", *b"fcTL", *b"fdAT", *b"IEND"]);
+    let decoded: Vec<RgbaImage> = image::codecs::png::PngDecoder::new(Cursor::new(&clean)).unwrap().apng().unwrap().into_frames().map(|f| f.unwrap().into_buffer()).collect();
+    assert_eq!(decoded, frames.to_vec(), "both frames, as they were");
+}
+
+fn broker(name: &str, keys: &Keys, relay: &str) -> Broker {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let d = std::env::temp_dir().join(format!("parachute-media-relay-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let b = Broker::new(d).unwrap();
+    b.open(keys, "s", &Applet { name: "Rooms".into(), subject: "vault:home/rooms@1".into() }, &[json!({ "id": "r", "kind": "nostr-relay", "url": relay, "media": true })], &[]).unwrap();
+    b
+}
+
+/// The upload path itself: what reaches the media server is the cleaned image, and the hash it is signed and named by
+/// is the hash of those bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_upload_sends_the_cleaned_bytes_under_their_own_hash() {
+    let (origin, seen) = serve(|s: &http_server::Seen| {
+        if s.path.starts_with("/.well-known/") {
+            return reply(404, &[], b"");
+        }
+        let sha = sha256_hex(&s.body);
+        match relay_takes(&s.body) {
+            Err(e) => reply(422, &[], e.as_bytes()),
+            Ok(_) if s.header("x-sha-256") != Some(sha.as_str()) => reply(400, &[], b"hash"),
+            Ok(m) => reply(200, &[("content-type", "application/json")], json!({ "url": format!("http://x/{sha}.png"), "sha256": sha, "size": s.body.len(), "type": m }).to_string().as_bytes()),
+        }
+    })
+    .await;
+    let k = Keys::generate();
+    let b = broker("upload", &k, &origin.replace("http://", "ws://"));
+    let raw = macos_png();
+    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    let clean = clean(raw).unwrap();
+    assert_eq!(d["sha256"], sha256_hex(&clean));
+    let sent = seen.lock().unwrap().iter().filter(|s| s.method == "PUT").cloned().collect::<Vec<_>>();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, clean);
+    let auth: nostr::Event = serde_json::from_slice(&B64.decode(sent[0].header("authorization").unwrap().trim_start_matches("Nostr ")).unwrap()).unwrap();
+    let x = auth.tags.iter().find(|t| t.as_slice()[0] == "x").map(|t| t.as_slice()[1].clone());
+    assert_eq!(x, Some(sha256_hex(&clean)), "signed for the bytes that went");
+}
+
+/// A refusal reads as words, with the server's own reason, never a bare code.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_image_says_why_in_words() {
+    let (origin, _) = serve(|s: &http_server::Seen| if s.path.starts_with("/.well-known/") { reply(404, &[], b"") } else { reply(422, &[], b"metadata") }).await;
+    let k = Keys::generate();
+    let b = broker("refused", &k, &origin.replace("http://", "ws://"));
+    let e = b.upload(&k, "s", "r", &B64.encode(macos_png()), "image/png").await.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("failed", "The media server won't take this file as it is. It said: \u{201c}metadata\u{201d}"));
+    // a PNG whose first chunk isn't its IHDR is refused here
+    let mut no_ihdr = b"\x89PNG\r\n\x1a\n".to_vec();
+    no_ihdr.extend(png_chunk(b"IDAT", &[0; 13]));
+    no_ihdr.extend(png_chunk(b"IEND", &[]));
+    assert_eq!(b.upload(&k, "s", "r", &B64.encode(&no_ihdr), "image/png").await.unwrap_err().message, "This file is damaged or incomplete, so it can't be sent.");
+    // and what can't be cleaned is refused here, in words, before anything is sent
+    let e = b.upload(&k, "s", "r", &B64.encode(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"), "image/png").await.unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), ("unsendable", "This file is damaged or incomplete, so it can't be sent."));
+}
+
+/// A screenshot with a lot of detail, so its size is mostly pixels, with a Mac's metadata on it.
+fn busy_screenshot(w: u32, h: u32) -> Vec<u8> {
+    let mut seed = 0x2545_f491_u32;
+    let img = RgbaImage::from_fn(w, h, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let b = seed.to_le_bytes();
+        image::Rgba([b[0], b[1], b[2], 255])
+    });
+    images::macos_png_of(&img)
+}
+
+/// A fake Blossom server that answers BUD-06 (`HEAD /upload`) and takes files up to `limit` bytes.
+async fn blossom(limit: usize) -> (String, http_server::Log) {
+    serve(move |s: &http_server::Seen| {
+        let size: usize = s.header("x-content-length").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+        match (s.method.as_str(), s.path.as_str()) {
+            (_, p) if p.starts_with("/.well-known/") => reply(404, &[], b""),
+            ("HEAD", "/upload") if size > limit => reply(413, &[("x-reason", "File too large")], b""),
+            ("HEAD", "/upload") => reply(200, &[], b""),
+            ("PUT", "/upload") if s.body.len() > limit => reply(413, &[], b""),
+            ("PUT", "/upload") => {
+                let sha = sha256_hex(&s.body);
+                reply(200, &[("content-type", "application/json")], json!({ "url": format!("http://x/{sha}.png"), "sha256": sha, "size": s.body.len(), "type": "image/png" }).to_string().as_bytes())
+            }
+            _ => reply(404, &[], b""),
+        }
+    })
+    .await
+}
+
+fn of(seen: &http_server::Log, method: &str) -> Vec<http_server::Seen> {
+    seen.lock().unwrap().iter().filter(|s| s.method == method).cloned().collect()
+}
+
+/// The server says the picture is too large: it shrinks a step at a time, asked again after each, and goes at the first
+/// size the server says it takes, still clean.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_says_too_large_gets_the_picture_scaled_only_as_far_as_it_needs() {
+    let raw = busy_screenshot(199, 149);
+    let whole = clean(raw.clone()).unwrap();
+    let limit = whole.len() / 2;
+    let (origin, seen) = blossom(limit).await;
+    let k = Keys::generate();
+    let b = broker("too-large", &k, &origin.replace("http://", "ws://"));
+    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+
+    let asked = of(&seen, "HEAD");
+    let sent = of(&seen, "PUT");
+    assert_eq!(sent.len(), 1);
+    let got = &sent[0].body;
+    assert_eq!(d["sha256"], sha256_hex(got));
+    assert!(got.len() <= limit, "within what the server takes");
+    // every ask but the last was refused, and the last named exactly what went
+    assert!(asked.len() >= 2, "it was asked again after shrinking");
+    let sizes: Vec<usize> = asked.iter().map(|s| s.header("x-content-length").unwrap().parse().unwrap()).collect();
+    assert_eq!(sizes[0], whole.len(), "first asked about the picture at its own size");
+    assert!(sizes[..sizes.len() - 1].iter().all(|&n| n > limit), "it shrank only while the server said too large: {sizes:?}");
+    assert_eq!(*sizes.last().unwrap(), got.len());
+    assert_eq!(asked.last().unwrap().header("x-sha-256"), Some(sha256_hex(got).as_str()));
+    // one step per refusal, each from the cleaned original: 0.8 of each side per step
+    let steps = (asked.len() - 1) as i32;
+    let side = 0.8f64.powi(steps);
+    assert_eq!(got, &parachute_lib::media::scaled(&whole, side).unwrap().unwrap(), "made from the original at 0.8^{steps}");
+    let img = image::load_from_memory(got).unwrap();
+    assert_eq!((img.width(), img.height()), ((199.0 * side).floor() as u32, (149.0 * side).floor() as u32));
+    let kinds: Vec<[u8; 4]> = png_chunks(got).into_iter().map(|c| c.0).collect();
+    assert!(kinds.iter().all(|k| matches!(k, b"IHDR" | b"IDAT" | b"IEND")), "still clean: {kinds:?}");
+}
+
+/// The server says it takes the picture: it goes at its own size, only cleaned.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_takes_it_gets_it_unchanged_but_cleaned() {
+    let raw = busy_screenshot(200, 150);
+    let whole = clean(raw.clone()).unwrap();
+    let (origin, seen) = blossom(usize::MAX).await;
+    let k = Keys::generate();
+    let b = broker("takes", &k, &origin.replace("http://", "ws://"));
+    let d = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    assert_eq!(d["sha256"], sha256_hex(&whole));
+    let asked = of(&seen, "HEAD");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].header("x-content-length"), Some(whole.len().to_string().as_str()));
+    assert_eq!(asked[0].header("x-content-type"), Some("image/png"));
+    assert_eq!(asked[0].header("x-sha-256"), Some(sha256_hex(&whole).as_str()));
+    assert!(asked[0].header("authorization").is_some_and(|a| a.starts_with("Nostr ")));
+    let sent = of(&seen, "PUT");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, whole);
+}
+
+/// A server with no preflight (as upstream's relay today: no `HEAD /upload`, so 405) gets the picture as it is, and
+/// its own refusal reads in plain words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_no_preflight_gets_it_as_it_is_and_its_refusal_reads_plainly() {
+    let raw = busy_screenshot(200, 150);
+    let whole = clean(raw.clone()).unwrap();
+    let limit = whole.len() / 2;
+    let (origin, seen) = serve(move |s: &http_server::Seen| match s.method.as_str() {
+        _ if s.path.starts_with("/.well-known/") => reply(404, &[], b""),
+        "HEAD" => reply(405, &[], b""),
+        _ if s.body.len() > limit => reply(413, &[("content-type", "application/json")], json!({ "error": format!("file too large: {} bytes (max {limit})", s.body.len()) }).to_string().as_bytes()),
+        _ => {
+            let sha = sha256_hex(&s.body);
+            reply(200, &[("content-type", "application/json")], json!({ "sha256": sha, "size": s.body.len() }).to_string().as_bytes())
+        }
+    })
+    .await;
+    let k = Keys::generate();
+    let b = broker("no-preflight", &k, &origin.replace("http://", "ws://"));
+    let e = b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap_err();
+    assert_eq!(e.code, "failed");
+    assert_eq!(e.message, format!("This file is too large for the media server. It said: \u{201c}file too large: {} bytes (max {limit})\u{201d}", whole.len()));
+    let sent = of(&seen, "PUT");
+    assert_eq!(sent.len(), 1, "no shrinking without the server saying so");
+    assert_eq!(sent[0].body, whole);
+
+    // and a small one goes through as it is
+    let small = busy_screenshot(20, 10);
+    let d = b.upload(&k, "s", "r", &B64.encode(&small), "image/png").await.unwrap();
+    assert_eq!(d["sha256"], sha256_hex(&clean(small).unwrap()));
+}
+
+/// Too large and not something this device can shrink (a GIF, an animation, a WebP): the server's reason, and nothing
+/// sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_large_and_unshrinkable_says_so_and_sends_nothing() {
+    let (origin, seen) = blossom(10).await;
+    let k = Keys::generate();
+    let b = broker("unshrinkable", &k, &origin.replace("http://", "ws://"));
+    let mut webp = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&gradient(48, 30, 9), 48, 30, image::ExtendedColorType::Rgba8).unwrap();
+    for (bytes, kind) in [(gif(), "image/gif"), (apng().0, "image/png"), (webp, "image/webp")] {
+        let e = b.upload(&k, "s", "r", &B64.encode(bytes), kind).await.unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("failed", "This file is too large for the media server. It said: \u{201c}File too large\u{201d}"), "{kind}");
+    }
+    assert!(of(&seen, "PUT").is_empty());
+    assert_eq!(of(&seen, "HEAD").len(), 3, "each asked about once, none remade");
+}
+
+/// A 48x30 picture of 256 colours as an indexed PNG, stored without compression: remade smaller it comes out as RGB, more
+/// bytes per pixel, so the first steps are larger than the original.
+fn palette_png() -> Vec<u8> {
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut ihdr = Vec::new();
+    for v in [48u32, 30] {
+        ihdr.extend_from_slice(&v.to_be_bytes());
+    }
+    ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
+    let plte: Vec<u8> = (0..768).map(|_| next() as u8).collect();
+    let mut rows = Vec::new();
+    for _ in 0..30 {
+        rows.push(0);
+        rows.extend((0..48).map(|_| next() as u8));
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(png_chunk(b"IHDR", &ihdr));
+    out.extend(png_chunk(b"PLTE", &plte));
+    out.extend(png_chunk(b"IDAT", &zlib_stored(&rows)));
+    out.extend(png_chunk(b"IEND", &[]));
+    out
+}
+
+/// A step that comes out no smaller isn't asked about: every size asked is below the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_that_grows_is_skipped_not_asked() {
+    let raw = palette_png();
+    let whole = clean(raw.clone()).unwrap();
+    let (origin, seen) = blossom(whole.len() - 1).await;
+    let k = Keys::generate();
+    let b = broker("grows", &k, &origin.replace("http://", "ws://"));
+    b.upload(&k, "s", "r", &B64.encode(&raw), "image/png").await.unwrap();
+    let sizes: Vec<usize> = of(&seen, "HEAD").iter().map(|s| s.header("x-content-length").unwrap().parse().unwrap()).collect();
+    assert!(sizes.len() >= 2 && sizes.windows(2).all(|w| w[1] < w[0]), "{sizes:?}");
+}
+
+/// A server's reason can't turn the app's own sentence around: bidi and zero-width characters go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reason_loses_characters_that_hide_or_turn_text() {
+    let (origin, _) = serve(|s: &http_server::Seen| match s.method.as_str() {
+        _ if s.path.starts_with("/.well-known/") => reply(404, &[], b""),
+        "HEAD" => reply(405, &[], b""),
+        _ => reply(415, &[("content-type", "application/json")], json!({ "error": "not\u{202e}this\u{200b} type" }).to_string().as_bytes()),
+    })
+    .await;
+    let k = Keys::generate();
+    let b = broker("bidi", &k, &origin.replace("http://", "ws://"));
+    let e = b.upload(&k, "s", "r", &B64.encode(b"hello"), "text/plain").await.unwrap_err();
+    assert_eq!(e.message, "The media server doesn't take this kind of file. It said: \u{201c}notthis type\u{201d}");
+}
+
+/// A two-frame 2x2 GIF with a comment, an XMP application extension and a loop, as an editor might save it.
+fn gif() -> Vec<u8> {
+    let mut g = b"GIF89a".to_vec();
+    g.extend_from_slice(&[2, 0, 2, 0, 0x80, 0, 0]); // 2x2, a two-colour global table
+    g.extend_from_slice(&[0, 0, 0, 255, 255, 255]);
+    g.extend_from_slice(&[0x21, 0xff, 11]);
+    g.extend_from_slice(b"NETSCAPE2.0");
+    g.extend_from_slice(&[3, 1, 0, 0, 0]);
+    g.extend_from_slice(&[0x21, 0xfe, 9]);
+    g.extend_from_slice(b"Boulder!!");
+    g.push(0);
+    g.extend_from_slice(&[0x21, 0xff, 11]);
+    g.extend_from_slice(b"XMP DataXMP");
+    g.extend_from_slice(&[5]);
+    g.extend_from_slice(b"<x:x>");
+    g.push(0);
+    for _ in 0..2 {
+        g.extend_from_slice(&[0x21, 0xf9, 4, 0, 10, 0, 0, 0]); // 1/10 s
+        g.extend_from_slice(&[0x2c, 0, 0, 0, 0, 2, 0, 2, 0, 0]);
+        g.extend_from_slice(&[2, 4, 4, 65, 16, 5, 0]); // LZW, 3-bit codes: (clear, colour 0) four times, end
+    }
+    g.push(0x3b);
+    g
+}
+
+#[test]
+fn a_gif_keeps_its_frames_and_loop_and_loses_its_comments() {
+    let raw = gif();
+    assert!(relay_takes(&raw).is_err(), "the relay refuses comments and XMP");
+    let clean = clean(raw).unwrap();
+    assert_eq!(relay_takes(&clean), Ok("image/gif".into()));
+    assert!(!clean.windows(7).any(|w| w == b"Boulder") && !clean.windows(3).any(|w| w == b"XMP"));
+    assert!(clean.windows(11).any(|w| w == b"NETSCAPE2.0"), "it still loops");
+    assert_eq!(clean.iter().filter(|&&b| b == 0x2c).count(), 2, "both frames");
+}
+
+#[test]
+fn an_animated_webp_that_names_no_canvas_is_refused_here() {
+    let img = gradient(8, 8, 1);
+    let mut simple = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut simple).encode(&img, 8, 8, image::ExtendedColorType::Rgba8).unwrap();
+    let mut frame = vec![0u8; 16];
+    frame[6] = 7; // 8x8, minus one
+    frame[9] = 7;
+    frame.extend_from_slice(&simple[12..]);
+    let mut body = b"WEBP".to_vec();
+    body.extend(riff_chunk(b"ANIM", &[0; 6]));
+    body.extend(riff_chunk(b"ANMF", &frame));
+    let mut raw = b"RIFF".to_vec();
+    raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    raw.extend(body);
+    assert_eq!(clean(raw), Err("This file is damaged or incomplete, so it can't be sent.".into()));
+}

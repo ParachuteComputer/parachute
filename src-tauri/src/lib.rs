@@ -13,6 +13,7 @@ mod updates;
 pub mod key;
 pub mod keyring;
 pub mod levels;
+pub mod media;
 pub mod notify;
 pub mod pairing;
 pub mod saved;

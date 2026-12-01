@@ -14,7 +14,7 @@ export type HttpRes = { status: number; headers: Record<string, string>; body: s
 /** `at`: unix seconds. Oldest first. */
 export type LogLine = { at: number; applet: string; service: string; what: string; id?: string; count?: number };
 /** How a native call fails: `code` (no_key, no_session, not_granted, out_of_scope, bad_service, bad_event, no_token,
- *  too_large, unreachable, failed, storage, refused, hub_known, hub_listed, hub_probe, hub_unsure, hub_path) and words. */
+ *  too_large, unreachable, failed, unsendable, storage, refused, hub_known, hub_listed, hub_probe, hub_unsure, hub_path) and words. */
 export type NativeError = { code: string; message: string };
 
 /** One request on Uni's card, as Rust checked it (docs/design/KEYRING.md). Never the data key. */

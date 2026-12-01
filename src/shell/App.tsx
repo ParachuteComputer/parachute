@@ -20,6 +20,7 @@ import { listVaults } from "../vault/store";
 import { KeptFrame } from "./FrameArea";
 import KeyStart from "../key/KeyStart";
 import OfficialRoute from "../views/OfficialRoute";
+import Parts from "../views/Parts";
 import NoteEdit from "../views/NoteEdit";
 import Pair from "../key/Pair";
 import { keysHere, useKey } from "../key/key";
@@ -216,7 +217,7 @@ function useStart(): boolean {
 }
 
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */
-const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
+const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || path === "/parts" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
 const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
 
@@ -240,7 +241,7 @@ function ShellRoutes() {
   // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
   // forever): the first screen, to sign in. The address is kept (links/wanted.ts, below), so the sign-in comes back to it
   const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
-  const shell = signedOut || /^\/(add|accept|invite|oauth\/callback|settings|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
+  const shell = signedOut || /^\/(add|accept|invite|oauth\/callback|settings|parts|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
   // a record's or an applet's address in a vault this device doesn't hold (a link an AI handed over, opened in a
   // browser that isn't signed in): kept, so the sign-in the screen offers comes back to it (links/wanted.ts)
@@ -271,6 +272,7 @@ function ShellRoutes() {
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route path="/v/:vault/a/:applet" element={own ? null : <AppletRoute />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/parts" element={<Parts />} />
         <Route path="/connect" element={<OfficialRoute key="connect" which="connect" />} />
         <Route path="/capture" element={<OfficialRoute key="capture" which="capture" />} />
         <Route path="/journal" element={<OfficialRoute key="journal" which="journal" />} />

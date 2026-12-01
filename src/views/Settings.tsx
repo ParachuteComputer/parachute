@@ -1,7 +1,7 @@
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
-import { openLinkOut, saveFileOut } from "../shell/device";
+import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link } from "react-router";
@@ -40,6 +40,7 @@ import { nativeNow } from "../services/native";
 import { DEFAULTS } from "../shell/levelRules";
 import { onLevels } from "../shell/levels";
 import { useWhose } from "../vault/whose";
+import { useSeveral } from "../vault/several";
 import { ownFrame, settingsShown, usesCards } from "./settingsShown";
 
 /** What the app does with a person's data (docs/PRIVACY.md); the stores ask that it be reachable in the app. */
@@ -72,7 +73,8 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // applets here, so a Revoke elsewhere on this screen shows at once
   const reachers = useReachers(`${g.subjects().join(" ")}|${listVaults().map((x) => { const a = appletsNow(x.key); return `${x.key}:${a?.state === "ok" ? a.at : a?.state ?? ""}`; }).join(" ")}`);
   const across = reachers?.get(v.key) ?? [];
-  const facts = { level, home, applets: [...allowed, ...embeds], unknown, own: ownWrite(v), theirs: whose !== "mine", across };
+  const alone = !useSeveral();
+  const facts = { level, home, applets: [...allowed, ...embeds], unknown, own: ownWrite(v), theirs: whose !== "mine", across, alone };
   // write that no applet allowed here needs (the person's own, or held from before this app asked per vault): theirs to give back
   const needing = appletsNeedingWrite(v);
   const giveable = level === "write" && needing !== null && !needing.length && !home;
@@ -107,8 +109,9 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const [said, setSaid] = useState("");
   const copy = () => {
     setBusy("copy"); setSaid("");
-    copyOf(v).then(async (b) => { await saveFileOut(`${v.vault}.tar`, await b.arrayBuffer(), "application/x-tar"); setSaid(`A copy of ${v.vault} is in your downloads.`); },
-      (e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
+    // (the most this device can save as one file, asked before the copy is read: device.ts SAVE_MOST)
+    copyOf(v, "copy", SAVE_MOST).then((b) => saveBlobOut(`${v.vault}.tar`, b)).then(() => setSaid(`A copy of ${v.vault} is in your downloads.`))
+      .catch((e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
   };
   const leave = () => {
     setBusy("leave"); setSaid("");
@@ -215,6 +218,8 @@ export default function Settings({ children }: { children?: ReactNode }) {
   const vaults = useVaults();
   const parachutes = useParachutes();
   const shown = useShown(vaults);
+  // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
+  const several = useSeveral();
   return (
     <main className="screen settings">
       <Bar title="Settings" back={true} onBack={backOrLauncher} />
@@ -231,14 +236,14 @@ export default function Settings({ children }: { children?: ReactNode }) {
       <Group id="g-parachutes" title="Your Parachutes">
         <section className="card" aria-labelledby="s-vaults">
           <h3 id="s-vaults" className="sr-only">Your vaults</h3>
-          <p className="settings-lead">Parachute reaches your home vault, and another vault only when you open it or allow an applet there.</p>
+          {several && <p className="settings-lead">Parachute reaches your main vault, and another vault only when you open it or allow an applet there.</p>}
           <AskWhose vaults={vaults} />
           {parachutes.length ? parachutes.map((p) => (
             <section key={p.hub} className="settings-parachute" aria-label={`Parachute: ${said(p, parachutes)}`}>
               {/* its site beside its name, when it is called by a name (never a port: plainwords.spec) */}
               <h4>{p.home ? "Your Parachute" : said(p, parachutes)}{(p.home || p.name !== p.host) && <span className="quiet small">{siteOf(p.hub)}</span>}</h4>
               {p.vaults.length ? <>
-                <p className="small quiet">{reachCount(p.vaults.length)}</p>
+                {several && <p className="small quiet">{reachCount(p.vaults.length)}</p>}
                 <ul className="plain vault-rows">{p.vaults.map((v) => <VaultRow key={v.key} v={v} />)}</ul>
                 <VaultsToAdd hub={p.hub} name={said(p, parachutes)} />
                 <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Sign in again</Link> <span className="quiet">(sees which vaults you have there now)</span>{" · "}
@@ -252,6 +257,7 @@ export default function Settings({ children }: { children?: ReactNode }) {
         <section className="card" aria-labelledby="s-ai">
           <h3 id="s-ai">Your AI</h3>
           <p className="small">Claude, ChatGPT and other AIs reach your vaults through one address. <Link to="/connect">Connect an AI</Link></p>
+          <p className="small">What applets are built from, drawn in your look: <Link to="/parts">Parts for building applets</Link></p>
         </section>
         <AppletSettings vaults={vaults} />
         <ServicesSettings />

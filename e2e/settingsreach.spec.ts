@@ -13,10 +13,10 @@ test("Settings is a few groups; each vault is one line of what Parachute holds a
   await page.goto("/settings");
   // the groups, in order; one none of whose sections shows (This device, on the web) isn't drawn
   await expect(page.locator("main.settings h2:visible")).toHaveText(["You", "Your Parachutes", "Updates"]);
-  await expect(page.getByText("Parachute reaches your home vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
+  await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
   await expect(page.locator(".settings-parachute").first()).toContainText("Parachute reaches 3 vaults here.");
   // the home, and a vault held for a change of the person's own (the sign-in the tests share wrote a note in each)
-  await expect(line(page, "kitchen")).toHaveText("reads and changes notes · your home");
+  await expect(line(page, "kitchen")).toHaveText("reads and changes notes · your main vault");
   await expect(line(page, "pantry")).toHaveText("reads and changes notes · for your own changes");
   // whose it is and Sign out are behind the tap, not on the line
   await expect(page.getByRole("combobox", { name: "Whose pantry is" })).toBeHidden();

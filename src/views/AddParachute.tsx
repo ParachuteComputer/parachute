@@ -58,7 +58,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
       {/* noValidate: the app reads the address itself (parseHub takes a bare host, as the placeholder shows); a
           browser's url check refused "your-hub.example" with "Please enter a URL." (T-476 Android walk) */}
       <form className="card stack" onSubmit={submit} noValidate>
-        {first && <p className="lead">Your notes live in vaults on your Parachute. Sign in there once: Parachute reads and writes your home vault, and asks before it reads any other.</p>}
+        {first && <p className="lead">Your notes live on your Parachute. Sign in there once, and Parachute opens them here.</p>}
         <label className="field">
           <span>Your Parachute's address</span>
           <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="your-hub.example"

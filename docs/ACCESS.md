@@ -96,6 +96,18 @@ Connect and Home, and any applet asking `vaults`, `sharing`, `recent` or `change
   `vaults.ask()` (Vault: **Choose which vaults Vault reaches**). Each change signs a new approval (after the unlock,
   and the passcode where the levels ask it), so every device follows it; the applet starts again on the new pick.
 - **Card words.** *every vault on this device* is gone from the cards: *in the vaults you give it*.
+
+**Since 11-30 Vault has no pick** (T-476 several vaults, Aaron's call 2 on 11-30: "Vault lists every vault you hold,
+with no ticking"). Listing a vault reads nothing; the device still holds a vault only once the person opened it there,
+for reading, and the first change asks for write (`vaultPick.ts` `LISTS_ALL`; `shell/vaultList.ts`). Its list is every
+vault this device holds, and the ones a sign-in listed that it doesn't (*not opened here*; a tap asks that vault's hub
+for read, as Settings' Open line does). **Choose which vaults Vault reaches**, the line over Vault and *Vaults it
+reaches* in Vault's menu are gone; every other applet keeps its pick exactly as above. A row can be **hidden** from
+Vault's list (and its search) and shown again from its *Hidden* line: kept as a pick is, signed in an approval of its
+own (`parachute:vault-hidden`, the pick's shape: `applet/vaultHidden.ts`) where the device holds the key, on the device
+where it doesn't. Someone who had ticked Vault's pick keeps what they left out hidden, read once from that pick
+(`hiddenFromPick`); no pick hides nothing. With one vault of their own and nothing shared, a person meets none of this:
+no *Vaults it reaches*, no reach lines, no main vault (`vault/several.ts`).
 - **Tests.** `src/applet/approvals.test.ts` (hash with no pick is today's; with one it differs and ignores order and the
   device's language; an edited pick breaks the signature; an AI's own key widens nothing; a garbled pick refuses the
   whole approval; an older build sees a picked approval as other asks; a deleted or put-back approval reaches nothing); `src/shell/vaultPick.test.ts` (one vault of three, through the real
@@ -120,7 +132,7 @@ Connect and Home, and any applet asking `vaults`, `sharing`, `recent` or `change
   time; its card offers a choice of one, its own vault chosen. In the grant's key and the asks' hash only when declared.
   An older build doesn't read it and asks as for any pick.
 - **Not yet.** The long-press in the list doesn't offer Change yet (the applet's menu and Settings do). Taking a vault out drops nothing
-  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it.
+  at the hub by itself: a pick needs only read, and write still goes back with the last thing that needed it. Connect, which keeps its pick for vaults, is given the address of every door the person holds a vault on (an address reads no notes), so an AI can be connected to each. And the main vault is told to its door (`PUT /account/vaults/<v>/brief`, `src/vault/words.ts`) when the person chooses it and once per device, so the door can tell their AI which vault is theirs; the choice itself is still kept per device.
 
 **Older builds.** A build from before this doesn't know picks. There, Parachute's own Vault, Notes, Connect and Home
 still reach every vault that device holds, until the app is updated. For an applet with a card, the two undo each
