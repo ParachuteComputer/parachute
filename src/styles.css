@@ -617,3 +617,10 @@ main.settings ul.plain:empty, main.settings .settings-sub:has(+ ul.plain:empty) 
 .pick-ticks { margin: 8px 0; }
 .reach-line { display: block; flex-basis: 100%; font-size: var(--fs-small); }
 }
+
+/* Settings as a list and a page for each thing (T-476 coherence, call 2): the list is the kit's rows; a page with one
+   group says its name in the bar, so the group's own heading is for a screen reader only */
+main.settings-list .pa-list { margin-top: var(--s2); }
+main.settings-page .settings-group:only-of-type { border-top: 0; padding-top: var(--s1); }
+main.settings-page .settings-group:only-of-type > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+main.settings-page .pa-list { margin-top: var(--s3); }
