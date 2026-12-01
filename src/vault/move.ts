@@ -59,10 +59,16 @@ export async function moveRecord(req: Req, doors: { from: Door; to: Door }, from
     await req(to, "DELETE", `/${doors.to}/${encodeURIComponent(made.id)}`).catch(() => undefined);
     throw new Error("It changed while it was being moved. Nothing was moved: try again.");
   }
-  // the copy is there: only now does the original go (kept in its vault's history, so it can be put back there); a
-  // delete refused (a vault held for reading, a moment's error) takes the copy back, so no note is there twice
+  // the copy is there: only now does the original go (kept in its vault's history, so it can be put back there). A
+  // delete the vault refused (held for reading, changed meanwhile) takes the copy back, so no note is there twice; one
+  // whose answer was lost (it may have gone) keeps the copy, so the note is never only in history
   try { await req(from, "DELETE", `/${doors.from}/${encodeURIComponent(r.id)}`); }
-  catch (e) { await req(to, "DELETE", `/${doors.to}/${encodeURIComponent(made.id)}`).catch(() => undefined); throw e; }
+  catch (e) {
+    const status = (e as { status?: number })?.status;
+    if (status === 401 || status === 403 || status === 409 || status === 412 || status === 428) await req(to, "DELETE", `/${doors.to}/${encodeURIComponent(made.id)}`).catch(() => undefined);
+    else throw new Error(`It is now in the other vault too; its first copy may still be here (${e instanceof Error ? e.message : String(e)}). Check, and delete one.`);
+    throw e;
+  }
   return { id: made.id };
 }
 
