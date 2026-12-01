@@ -111,7 +111,7 @@ group("the vaults a hub lists and grants", () => {
         { name: "family", level: "read", to_write: "https://my.example/account/shared-vault?vault=family" },
         // a vault on another door (cross-door): kept apart, by the name the account door gives it
         { name: "podcast", vault: "podcast@door.example", door: "https://door.example", level: "read", to_write: "x" }, { name: "plain", door: "http://door.example", level: "write" }] }) }] } };
-    expect(listFrom(withShared)).toEqual({ vaults: ["mine"], all: true, shared: [{ name: "supper", level: "write", may: "write" }, { name: "club", level: "read", may: "read" }, { name: "family", level: "read", may: "write" }],
+    expect(listFrom(withShared)).toEqual({ vaults: ["mine"], all: true, shared: [{ name: "supper", level: "write", may: "write" }, { name: "club", level: "read", may: "read" }, { name: "family", level: "read", may: "write", toWrite: true }],
       elsewhere: [{ name: "podcast", ref: "podcast@door.example", door: "https://door.example", may: "write" }] });
     expect(listFrom(listed(Array.from({ length: 500 }, (_, i) => ({ name: `v${i}` })))).vaults).toHaveLength(MAX_VAULTS);
     expect(() => listFrom({ error: { code: 1 } })).toThrow();

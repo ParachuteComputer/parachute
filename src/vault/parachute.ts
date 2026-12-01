@@ -125,7 +125,9 @@ export type Listed = { vaults: string[]; all: boolean; home?: string | null;
 /** A vault shared with the person on the same Parachute: `level`, what the door lists (for a connection given every
  *  vault, what the person's AI may do); `may`, what the person may do there themselves: write when the door says so, or
  *  says they may write and haven't allowed their AI yet (`to_write`). */
-export type SharedRow = { name: string; level: Level; may: Level };
+export type SharedRow = { name: string; level: Level; may: Level;
+  /** the person may write there and hasn't let their AI yet: their account's page says it (Cloud's `to_write`) */
+  toWrite?: boolean };
 /** A vault shared with the person on another Parachute: its name there, `ref` as the account door names it
  *  (`<name>@<host>`), and that Parachute's origin. */
 export type ElsewhereRow = { name: string; ref: string; door: string; may: Level };
@@ -142,7 +144,7 @@ export function listFrom(body: unknown): Listed {
   const rows = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; vault?: unknown; level?: unknown; door?: unknown; to_write?: unknown }[] : []).slice(0, MAX_VAULTS);
   const may = (x: { level?: unknown; to_write?: unknown }): Level => (x.level === "write" || (typeof x.to_write === "string" && x.to_write.length > 0) ? "write" : "read");
   const shared: SharedRow[] = rows.flatMap((x) =>
-    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const, may: may(x) }] : []);
+    typeof x?.name === "string" && x.door === undefined && cleanVaultNames([x.name]).length === 1 && !vaults.includes(x.name) ? [{ name: x.name, level: x.level === "write" ? "write" as const : "read" as const, may: may(x), ...(typeof x.to_write === "string" && x.to_write ? { toWrite: true } : {}) }] : []);
   // a row with `door` lives on another Parachute (T-476 cross-door): this app holds no sign-in there, so it isn't one to
   // open here; the person's AI reaches it through the account door, named `<name>@<host>`
   const elsewhere: ElsewhereRow[] = rows.flatMap((x) => {

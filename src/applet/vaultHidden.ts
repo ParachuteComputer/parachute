@@ -10,7 +10,7 @@ import { approvalsHere, signedPick, signPick, signsHere, subjectOf } from "./app
 import { dOf, type PickRead, type Subject } from "./approvals";
 import { BUNDLED, officialId } from "./parachuteSource";
 import { devicePick, setDevicePick } from "./pickStore";
-import { hiddenFromPick, refKey, sortPick, type VaultRef } from "./vaultPick";
+import { hiddenFromPick, MAX_PICK, parsePick, refKey, sortPick, type VaultRef } from "./vaultPick";
 
 /** The approval that keeps the list: in the main vault, named for Vault, apart from Vault's own (old) pick. */
 export function hiddenSubject(home: Pick<VaultRecord, "issuer" | "vault">): Subject {
@@ -50,7 +50,17 @@ const set = (home: string, refs: VaultRef[], sure = true) => { now = { home, ref
 
 /** Read the list: the one kept (signed, or on this device), else what an old pick of Vault's left out, else none. A list
  *  that can't be confirmed (an approval seen here, none counting now) hides nothing: hiding is only for looks. */
-export async function readHidden(): Promise<Set<string>> {
+/** How long Vault's list waits for the main vault before it shows with what was read last (offline, a slow hub). */
+const READ_MS = 3000;
+let reading: Promise<Set<string>> | null = null;
+/** Read the list, one read at a time. `wait`: however long it takes (before a change to it); else Vault's list waits at
+ *  most READ_MS, then shows with what this device read last. */
+export function readHidden(wait = false): Promise<Set<string>> {
+  const r = reading ??= readHiddenNow().finally(() => { reading = null; });
+  if (wait) return r;
+  return Promise.race([r, new Promise<Set<string>>((done) => setTimeout(() => done(hiddenNow()), READ_MS))]);
+}
+async function readHiddenNow(): Promise<Set<string>> {
   const home = homeVault();
   if (!home) return new Set();
   const s = hiddenSubject(home), d = dOf(s);
@@ -78,11 +88,15 @@ export async function readHidden(): Promise<Set<string>> {
 export async function setHidden(ref: VaultRef, hidden: boolean): Promise<Set<string>> {
   const home = homeVault();
   if (!home) throw new Error("There's no main vault yet.");
-  if (now?.home !== home.key || !now.sure) await readHidden();
+  // only a vault named as a pick names one (a hub's origin, a vault's name): anything else would make the list unreadable
+  if (parsePick([ref]) === null) throw new Error("That isn't a vault.");
+  // read as it is now: a vault hidden on another device since this one last read stays hidden
+  await readHidden(true);
   // a list that can't be confirmed now is never written over: what was hidden on the other devices would show again
   if (!now?.sure) throw new Error("Parachute can't read which vaults you hid just now. Try again in a moment");
   const was = now.refs;
   const next = sortPick([...was.filter((r) => refKey(r) !== refKey(ref)), ...(hidden ? [ref] : [])]);
+  if (next.length > MAX_PICK) throw new Error(`${MAX_PICK} vaults are hidden already: show one first`);
   const s = hiddenSubject(home);
   // (an empty list is kept as one: it says the person chose, so an old pick is never read again)
   if (await signsHere()) await signPick(s, "Vault: hidden vaults", next);

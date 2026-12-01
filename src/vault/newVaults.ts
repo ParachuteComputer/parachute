@@ -42,7 +42,7 @@ const read = (): Kept => {
       }
       return out;
     };
-    const shared = byHub<SharedRow>(v?.shared, (x) => (isVaultName(x.name) ? { name: x.name, level: level(x.level), may: level(x.may) } : null));
+    const shared = byHub<SharedRow>(v?.shared, (x) => (isVaultName(x.name) ? { name: x.name, level: level(x.level), may: level(x.may), ...(x.toWrite === true ? { toWrite: true } : {}) } : null));
     const elsewhere = byHub<ElsewhereRow>(v?.elsewhere, (x) => (isVaultName(x.name) && typeof x.ref === "string" && typeof x.door === "string" ? { name: x.name, ref: x.ref, door: x.door, may: level(x.may) } : null));
     const front: Record<string, string> = {};
     if (v?.front && typeof v.front === "object" && !Array.isArray(v.front)) for (const [h, o] of Object.entries(v.front).slice(0, 50)) if (typeof o === "string") front[h] = o;
@@ -84,6 +84,8 @@ export const frontOf = (hub: string): string | null => read().front[originOf(hub
 export function mayIn(hub: string, vault: string): "read" | "write" | null {
   return sharedOn(hub).find((r) => r.name === vault)?.may ?? null;
 }
+/** May the person let their AI write in a vault shared with them, and haven't yet (Cloud's `to_write`, at the last sign-in)? */
+export const toWriteIn = (hub: string, vault: string): boolean => !!sharedOn(hub).find((r) => r.name === vault)?.toWrite;
 const askedAt = new Map<string, number>();
 
 /** The sign-in learned whether the person reaches every vault on `hub` (they run it). */

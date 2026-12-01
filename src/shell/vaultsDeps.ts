@@ -30,7 +30,7 @@ import { bareName } from "../applet/files";
 import { refKey } from "../applet/vaultPick";
 import { hiddenNow, readHidden, setHidden } from "../applet/vaultHidden";
 import { notTapped } from "../applet/modules/app";
-import { frontOf, mayIn } from "../vault/newVaults";
+import { frontOf, mayIn, toWriteIn } from "../vault/newVaults";
 import { aiPageFor, openOtherVault, otherVaults } from "./vaultList";
 
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
@@ -52,7 +52,7 @@ export function heldVaults(given?: (key: string) => boolean, hidden?: ReadonlySe
     // their AI may do there
     const may = mine ? null : mayIn(hub, v.vault), front = !mine && hidden ? frontOf(hub) : null;
     return { key: v.key, name: v.vault, host: hostOf(v.issuer), mine, home: home?.key === v.key, level: heldLevel(v), connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud: onCloud(v),
-      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref) } : {}), ...(front && may ? { aiPage: aiPageFor(front, v.vault) } : {}) };
+      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref) } : {}), ...(front && toWriteIn(hub, v.vault) ? { aiPage: aiPageFor(front, v.vault) } : {}) };
   });
 }
 
