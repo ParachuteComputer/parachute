@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveVault } from "../vault/store";
 import { setWhose } from "../vault/whose";
 import { dropAllKept, keptFetch } from "../vault/readCache";
-import { useConnectLine } from "./newApplets";
+import { hideConnectLine, useConnectLine } from "./newApplets";
 
 afterEach(() => { vi.unstubAllGlobals(); dropAllKept(); localStorage.clear(); });
 
@@ -71,5 +71,22 @@ describe("Vault's Connect line", () => {
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
     await waitFor(() => expect(h.asked()).toBe(after + 1));
     expect(result.current).toBe(true);
+  });
+
+  it("asks the hub nothing when the person comes back while the line isn't showing (hidden, or someone else's vault)", async () => {
+    const h = hub();
+    const rec = home("line-hidden");
+    const { result } = renderHook(() => useConnectLine(rec));
+    await waitFor(() => expect(result.current).toBe(true));
+    act(() => { hideConnectLine(rec.key); });
+    expect(result.current).toBe(false);
+    const theirs = home("line-theirs");
+    setWhose(theirs, "theirs");
+    renderHook(() => useConnectLine(theirs));
+    await new Promise((r) => setTimeout(r, 20));
+    const after = h.asked();
+    act(() => { dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.asked()).toBe(after);
   });
 });

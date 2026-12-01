@@ -147,10 +147,11 @@ export function aiWrote(writers: Writers | undefined): boolean | undefined {
   if (writers === null) return false;
   return [...writers.values()].some((w) => (w.kind === "app" || w.kind === "agent") && !/^parachute\b/i.test(w.name ?? ""));
 }
-/** Ask again whether an AI has written here, when the writers as read say none has (and the hub lists them): what was
- *  read stands meanwhile, so the line doesn't blink. */
+/** Ask again whether an AI has written here, when the line shows (the person's own vault, not hidden) and the writers
+ *  as read say none has (and the hub lists them): what was read stands meanwhile, so the line doesn't blink. */
 const rereading = new Set<string>();
 function writersAgain(rec: VaultRecord) {
+  if (!isMine(rec) || lineHiddenFor(rec.key)) return;
   const was = writersRead.get(rec.key);
   if (was?.state !== "read" || !was.writers || aiWrote(was.writers) !== false || rereading.has(rec.key)) return;
   rereading.add(rec.key);
