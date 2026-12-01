@@ -90,8 +90,8 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <p className="small">{why(facts).long}</p>
           <WhoseLine v={v} />
           <div className="vault-acts">
-            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings"); }}>Read only</button>}
-            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
+            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
+            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
@@ -334,6 +334,10 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
       </>}
       {/* on Parachute Cloud only (AccountSettings: hidden elsewhere, and the group with it) */}
       {page === "account" && <Group id="g-account" title="Your account"><AccountSettings /></Group>}
+      {/* (what shows when the page has nothing of its own here: a line, never a blank page; read again as Cloud or the
+          device's levels answer) */}
+      {page === "account" && !onCloud(homeVault(vaults)) && <p className="quiet settings-none">Your account is kept by Parachute Cloud. Your vaults here are on a Parachute of your own, which has no account page.</p>}
+      {page === "device" && !shown.security && !inShell() && <p className="quiet settings-none">Nothing to set on this device in a browser. The installed app has its unlock and notifications here.</p>}
       {page === "device" && <Group id="g-device" title="This device">
         {shown.security && <SecuritySettings />}
         <NotifySettings />

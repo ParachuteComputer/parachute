@@ -74,7 +74,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
   // device, and the one left in the home vault never allows it here again
   const revoke = (subject: string, id: string, a: { manifest: { id: string; name: string } } | undefined) => void (async () => {
     const told = await takeBack(rec, id, a?.manifest.name ?? "this applet", a?.manifest.id ?? null);
-    grants.revoke(subject); techne.forget(subject); forgetSaved(subject); if (a) setDevicePick(dOf(approvalSubject(rec, id, a.manifest.id)), null); setSaid(told); onChange(); void giveBack(rec.key, "/settings");
+    grants.revoke(subject); techne.forget(subject); forgetSaved(subject); if (a) setDevicePick(dOf(approvalSubject(rec, id, a.manifest.id)), null); setSaid(told); onChange(); void giveBack(rec.key, "/settings/applets");
   })();
   // from the grants themselves, so a grant whose applet is gone from the vault can still be revoked
   const subjects = grants.subjects().filter((s) => s.startsWith(subjectOf(rec.key, "")));
