@@ -9,7 +9,7 @@
       "id": "recorder",
       "name": "Recorder",
       "glyph": "◍",
-      "note": "record for as long as you like; send it to your vault with its words",
+      "note": "long recordings, sent to your vault with their words",
       "access": [{ "vault": "here", "allow": [{ "path": "Recordings/", "verbs": ["read", "create", "update"] }] }],
       "reach": ["voice"]
     },

@@ -1,7 +1,7 @@
 // The long recorder (docs/design/RECORDER.md): what the shell asks of whatever records on this device. Two do:
 // native.ts (Android 10+: a foreground service, files in the app's own folder) and web.ts (everywhere else: the page's
 // MediaRecorder, every second written to IndexedDB). Both keep a recording in parts of ten minutes, each a whole file
-// that plays alone, and both keep what was heard when the app dies mid-recording.
+// that plays alone, and both keep what was heard when a recording is cut off (the recorder killed, the page gone).
 
 /** Ten minutes a part: what one transcription call takes (core's `segment_index`). */
 export const PART_S = 600;
@@ -24,7 +24,7 @@ export type Rec = {
   /** Each part's type: "audio/ogg" (Android), "audio/webm" or "audio/mp4" (a browser's own). */
   type: string;
   state: "recording" | "paused" | "done";
-  /** Why it ended, when not by Stop: the storage ran out, the microphone went, or the app died and it was recovered. */
+  /** Why it ended, when not by Stop: the storage ran out, the microphone went, or it was cut off (the recorder killed, the page gone) and recovered. */
   stopped?: "storage" | "mic" | "recovered";
   /** Stretches left out because something else had the microphone (a call): where in the recording, in seconds. */
   gaps?: { at: number; why: string }[];
@@ -58,7 +58,7 @@ export type RecorderBackend = {
   /** Ends it; the recording as kept, or null when nothing was heard (or it isn't `subject`'s). */
   stop(subject: string | null): Promise<Rec | null>;
   status(since: number): Promise<Live | null>;
-  /** This applet's recordings, newest first. One the app died on comes back here as `recovered`. */
+  /** This applet's recordings, newest first. One that was cut off comes back here as `recovered`. */
   list(subject: string): Promise<Rec[]>;
   part(subject: string, id: string, n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
   rename(subject: string, id: string, name: string): Promise<void>;

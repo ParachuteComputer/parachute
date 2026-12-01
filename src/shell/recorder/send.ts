@@ -64,7 +64,9 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
     if (!path) {
       const name = `${(rec.name || "recording").replace(/[^\p{L}\p{N} _-]+/gu, " ").trim().slice(0, 60) || "recording"} ${String(n + 1).padStart(2, "0")}.${EXT[p.type] ?? "ogg"}`;
       path = (await step(`part ${n + 1} of ${rec.parts}`, () => io.put(p.bytes, name, p.type))).path;
-      // noted before it is attached: if the app closes now, the next send finds whether it landed and doesn't send it twice
+      // noted before it is attached: if the app closes now, the next send finds whether it landed and doesn't send it
+      // twice. (If this note itself can't be kept the send stops here: the stored file stays in the vault's storage
+      // with nothing pointing at it, and the next send stores the part again.)
       await keep({ ...sent, parts: [...sent.parts], stored: path });
     }
     const at = path;

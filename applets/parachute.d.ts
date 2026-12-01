@@ -250,7 +250,7 @@ declare module "parachute" {
     pick(opts: { accept?: string; multiple?: boolean; bytes: false }): Promise<PickedFile[]>;
   };
   /** A long recording kept on this device (`voice.recordings`). `parts`: ten minutes each. `stopped`: why it ended when
-   *  not by Stop (`recovered`: the app died while it recorded; what was heard is kept). `sent`: the record it was sent
+   *  not by Stop (`recovered`: it was cut off while recording; what was heard is kept). `sent`: the record it was sent
    *  to and how many parts are there. */
   export type KeptRecording = {
     id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;

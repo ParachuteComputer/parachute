@@ -106,6 +106,8 @@ export type VaultDeps = {
 };
 /** What the live query says: the folder's notes as they are (on each connect), a note new or changed, one gone. */
 export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { remove: string };
+/** What attachRecording says when the note it was to go onto isn't in the vault any more. */
+export const RECORD_GONE = "gone: the record isn't there any more";
 /** One of an applet's long recordings, as the send needs it: what it is, its parts' bytes, and where to note what landed. */
 export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>; keep(sent: Sent): Promise<void> };
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
@@ -710,7 +712,15 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no recordings from applets here");
           ctx.charge(1);
           let note: VaultNote;
-          try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
+          // a note that couldn't be read just now (the hub out of reach) is said apart from one that isn't there any
+          // more: a send that goes on later goes on with the same note, and makes another only when it is gone. Gone is
+          // said only of the note this recording was sent to (no other note's being there is told to an applet)
+          try { note = await deps.getNote(v.noteId); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            if ((e as Error)?.message !== "not found") throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
+            const was = await opts.recordings(v.recording).catch(() => null);
+            throw was?.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          }
           if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           const from = await opts.recordings(v.recording).catch(() => null);
           if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");

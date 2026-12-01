@@ -124,6 +124,32 @@ test("it goes on while another screen is open, and Pause holds the time; Stop on
   await expect(back.getByRole("button", { name: /Recording \d{4}/ })).toContainText("On this device");
 });
 
+test("a second tab of the same browser leaves a recording going in the first alone: not recovered, not removable; the first keeps all of it", async ({ page, context }) => {
+  const app = await recorder(page);
+  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(app.getByRole("timer")).toHaveText("0:03", { timeout: 15_000 });
+  // the second tab: the same IndexedDB, and the browser's own Web Locks say the first holds it
+  const other = await context.newPage();
+  const two = await recorder(other);
+  const row = two.getByRole("button", { name: /Recording \d{4}/ });
+  await expect(row).toContainText("Recording in another window", { timeout: 15_000 });
+  await expect(row).not.toContainText("Recovered");
+  await row.click();
+  const open = two.getByRole("dialog");
+  await expect(open).toContainText("Recording in another window");
+  await expect(open.getByRole("button", { name: /Send|Remove/ })).toHaveCount(0);
+  await other.close();
+  // the first tab goes on, and its Stop keeps the whole time (nothing of it was taken or cut by the second)
+  await expect.poll(async () => seconds(await app.getByRole("timer").innerText()), { timeout: 15_000 }).toBeGreaterThanOrEqual(6);
+  await app.getByRole("button", { name: "Stop", exact: true }).click();
+  const kept = app.getByRole("dialog");
+  await expect(kept).toContainText("On this device");
+  const said = (await kept.locator(".rec-facts").first().innerText()).match(/^(\d+) s/);
+  expect(Number(said?.[1])).toBeGreaterThanOrEqual(6);
+  await expect.poll(() => kept.locator("audio").evaluate((a: HTMLAudioElement) => a.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(await kept.locator("audio").evaluate((a: HTMLAudioElement) => a.error)).toBeNull();
+});
+
 // The proof run, not part of the suite: RECORDER_LONG_MINUTES=20 RECORDER_LONG_OUT=<folder> (and RECORDER_VOICE_WAV for
 // words). It records that long in the browser, sends it, and writes what the vault holds into the folder: each part's
 // file (for ffprobe) and the note.
@@ -162,7 +188,7 @@ test("a long recording in the browser: a new part every ten minutes, and all of 
   // a part every ten minutes (a recorder's seconds run a hair long, so the last edge may fall just past Stop)
   expect(atts.length).toBeGreaterThanOrEqual(Math.max(1, Math.floor(said / 600)));
   expect(atts.length).toBeLessThanOrEqual(Math.ceil(said / 600));
-  expect(atts.map((a) => a.metadata?.segment_index).sort()).toEqual(atts.map((_a, i) => i));
+  expect(atts.map((a) => Number(a.metadata?.segment_index)).sort((a, b) => a - b)).toEqual(atts.map((_a, i) => i));
   for (const a of [...atts].sort((x, y) => Number(x.metadata?.segment_index) - Number(y.metadata?.segment_index))) {
     const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${a.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
     const file = `part-${String(a.metadata?.segment_index).padStart(2, "0")}.${a.mimeType.split("/")[1]}`;

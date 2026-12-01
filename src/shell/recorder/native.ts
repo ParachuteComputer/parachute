@@ -1,6 +1,6 @@
 // The long recorder on Android 10 and newer: Rust's commands (src-tauri/src/recorder.rs) to the foreground service
-// (gen/android/.../RecorderService.kt). It records with the screen off, the app in the background or swiped away, and
-// what it heard is in files up to the last second if the app is killed. The subject is said in plain text, as the
+// (gen/android/.../RecorderService.kt, in a process of its own). It records with the screen off, the app in the
+// background, swiped away or dead, and what it heard is in files up to the last second if the recorder itself is killed. The subject is said in plain text, as the
 // native side takes every applet's (services/shellNative.ts).
 import { plainSubject } from "../../services/shellNative";
 import { asLive, asRec, type Rec, type RecorderBackend } from "./types";

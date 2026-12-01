@@ -195,8 +195,9 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     state(args.since) { invoke.resolve(said(it)) }
   }
 
-  /** The applet a call is for; null (none said) is the shell's own line, for whichever recording is going. */
-  private fun subjectOf(invoke: Invoke): String? = try { invoke.parseArgs(RecWhoseArgs::class.java).subject } catch (e: Exception) { null }
+  /** The applet a call is for; none said (Rust says so: `subject: null`) is the shell's own line, for whichever
+   *  recording is going. Arguments that can't be read are nobody's: an applet no recording can be of. */
+  private fun subjectOf(invoke: Invoke): String? = try { invoke.parseArgs(RecWhoseArgs::class.java).subject } catch (e: Exception) { "\u0000unreadable" }
 
   /** Pause or Resume, said to the service (which leaves another applet's recording alone); then the state. */
   private fun say(invoke: Invoke, action: String) {

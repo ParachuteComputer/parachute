@@ -12,7 +12,8 @@ const isOf = (l: Live | null, subject: string): l is Live => !!l && plainSubject
 
 export const toKept = (r: Rec): Kept => {
   const { sent, ...rest } = r;
-  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done, transcribe: sent.transcribe } } : {}) };
+  // (sent only when every part it has now is there: one recovered late may hold more than was sent)
+  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe } } : {}) };
 };
 const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
 

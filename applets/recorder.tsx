@@ -1,6 +1,6 @@
 // Recorder: a voice recorder for long recordings (docs/design/RECORDER.md). One big button; while it records, the
 // time, the shape of what it hears, Pause and Stop. The app keeps the recording on this device as it is heard (voice.start), in parts
-// of ten minutes, so its length is only the storage, and one the app died on is still here (Recovered). On an Android
+// of ten minutes, so its length is only the storage, and one that was cut off is still here (Recovered). On an Android
 // phone it goes on with the screen off; in a browser the page has to stay in front, and it says so.
 // Stop opens the recording: name it and send it to this vault. Sending makes a note in Recordings/ (typed `recording`:
 // the type this applet's record names in `opens`, so Vault lists them as a table) and the app carries the sound onto it
@@ -32,6 +32,7 @@ export const pathFor = (r: { name: string; started: number }) => {
 };
 /** What a row says under a recording's name. */
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null) => {
+  if (r.state !== "done") return "Recording in another window";
   if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
   if (r.sent?.done) return "In your vault";
   if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;
@@ -40,6 +41,8 @@ export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | nul
   if (r.stopped === "mic") return "Stopped: the microphone went";
   return "On this device";
 };
+/** attachRecording's word for a note a send began on that isn't in the vault any more. */
+const gone = (e: any) => /^gone:/.test(String(e?.message ?? ""));
 const clash = (e: any) => e?.status === 409 || /conflict|elsewhere/i.test(String(e?.message ?? e));
 
 const CSS = `
@@ -127,10 +130,8 @@ export default function Recorder() {
     if (to.trim() === r.name) return;
     try { await voice.rename!(r.id, to.trim()); await load(); } catch (e: any) { toast(`Not renamed: ${e?.message ?? e}`, { error: true }); }
   };
-  // the note it goes onto: the one a send already began with, else a new one named by when it was recorded
-  const noteFor = async (r: Kept, named: string): Promise<{ id: string }> => {
-    // (the note not there any more makes a new one; the vault out of reach is an error: the send waits for it)
-    if (r.sent) { const was = await vault.getRecord(r.sent.note); if (was) return was; }
+  // a new note for it, named by when it was recorded
+  const newNote = async (r: Kept, named: string): Promise<{ id: string }> => {
     const rec = { ...r, name: named };
     const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
     for (const path of [pathFor(rec), `${pathFor(rec)} ${when.stamp(new Date())}`]) {
@@ -143,8 +144,11 @@ export default function Recorder() {
     setSending((s) => ({ ...s, [r.id]: { sent: r.sent?.parts ?? 0, parts: r.parts } }));
     try {
       if (named !== r.name) await voice.rename!(r.id, named);
-      const note = await noteFor(r, named);
-      await vault.attachRecording!(note.id, r.id, { transcribe: true, onProgress: (p) => setSending((s) => ({ ...s, [r.id]: p })) });
+      const onto = (note: string) => vault.attachRecording!(note, r.id, { transcribe: true, onProgress: (p) => setSending((s) => ({ ...s, [r.id]: p })) });
+      // a send that began goes on onto the same note (the vault out of reach is an error: Send again goes on); a new
+      // note only when that one isn't there any more
+      if (!r.sent) await onto((await newNote(r, named)).id);
+      else await onto(r.sent.note).catch(async (e: any) => { if (!gone(e)) throw e; await onto((await newNote(r, named)).id); });
       toast("Sent to your vault. Its words follow, part by part.");
     } catch (e: any) { toast(`Not all of it was sent: ${e?.message ?? e}. It is kept here; Send goes on from where it stopped.`, { error: true }); }
     setSending((s) => { const { [r.id]: _done, ...rest } = s; return rest; });
@@ -191,12 +195,12 @@ export default function Recorder() {
           <p className="rec-facts">{long(opened.seconds)} · {size(opened.bytes)} · {when.full(new Date(opened.started))}<br />{stateOf(opened, sending[opened.id])}{opened.gaps?.length ? ` · ${opened.gaps.length === 1 ? "one stretch without the microphone was left out" : `${opened.gaps.length} stretches without the microphone were left out`}` : ""}</p>
           <Player rec={opened} />
           <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t) => void rename(opened, t)} clearOnAction={false} />
-          <div className="rec-actions">
+          {opened.state === "done" && <div className="rec-actions">
             {opened.sent?.done
               ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
               : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void send(opened)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
             <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => void remove(opened)}>{sure ? (opened.sent?.done ? "Remove it from this device?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
-          </div>
+          </div>}
         </div>}
       </Drawer>
     </>}

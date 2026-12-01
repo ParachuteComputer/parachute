@@ -31,7 +31,7 @@ function set(next: Live | null) {
 }
 
 /** Asks the recorder what is going now. While something is, it is asked again four times a second (the time and the
- *  meter are read, not pushed: the native recorder is another thread, and keeps no listener of the page's). One ask
+ *  meter are read, not pushed: the native recorder is another process, and keeps no listener of the page's). One ask
  *  at a time: a tick that comes while the last is unanswered gets that same answer, so no level is counted twice and
  *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone. */
 let asking: Promise<Live | null> | null = null;
@@ -42,7 +42,11 @@ export function refreshLive(): Promise<Live | null> {
       const r = await deviceRecorder();
       let now: Live | null;
       try { now = await r.status(live ? seq : 0); failures = 0; } catch {
-        if (++failures < 5) return live;
+        if (++failures < 5) {
+          // (asked again all the same: a line that says Recording is never left without its clock)
+          if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
+          return live;
+        }
         now = null;
       }
       set(now);
@@ -61,18 +65,22 @@ export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNo
 /** Whether a recording here goes on with the screen off and the app in the background. */
 export const recordsInBackground = async () => (await deviceRecorder()).background;
 
+/** After a change, the state is asked afresh: an ask sent before the change (and answered after it) is let land first. */
+const afterChange = async () => { await asking?.catch(() => {}); return refreshLive(); };
+
 export async function startRecording(subject: string, name: string): Promise<Live> {
   const l = await (await deviceRecorder()).start(subject, name);
+  await asking?.catch(() => {});
   set(l);
   await refreshLive();
   return l;
 }
 /** `subject`: the applet asking, for its own recording only; none: the shell's own line, for whichever is going. */
-export async function pauseRecording(subject: string | null = null) { await (await deviceRecorder()).pause(subject); await refreshLive(); }
-export async function resumeRecording(subject: string | null = null) { await (await deviceRecorder()).resume(subject); await refreshLive(); }
+export async function pauseRecording(subject: string | null = null) { await (await deviceRecorder()).pause(subject); await afterChange(); }
+export async function resumeRecording(subject: string | null = null) { await (await deviceRecorder()).resume(subject); await afterChange(); }
 export async function stopRecording(subject: string | null = null): Promise<Rec | null> {
   const rec = await (await deviceRecorder()).stop(subject);
-  await refreshLive();
+  await afterChange();
   return rec;
 }
 

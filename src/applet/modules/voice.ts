@@ -18,7 +18,7 @@
 //                              nothing was heard
 //   voice.now()              → the one going now, or null. Its changes come as the event `voice.live` (the same
 //                              shape; `levels` only the new ones; null when it ends)
-//   voice.recordings()       → the ones kept on this device, newest first. One the app died on is there, `stopped:
+//   voice.recordings()       → the ones kept on this device, newest first. One that was cut off is there, `stopped:
 //                              "recovered"`
 //   voice.part(id, n)        → {bytes, type}: one part (ten minutes, about 2 MB), to play it
 //   voice.rename(id, name), voice.remove(id)

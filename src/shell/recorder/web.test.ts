@@ -62,10 +62,13 @@ describe("the page's long recorder", () => {
   it("stops into a recording with its time and size, and lets the microphone go", async () => {
     const spool = memorySpool(), a = media();
     const r = webRecorder(spool, a.m);
-    await r.start("applet-a", "");
+    const live = await r.start("applet-a", "");
+    // the recording is held as this tab's for as long as it goes (another tab must not take it as cut off)
+    expect([...a.held]).toEqual([live.id]);
     a.second(5);
     a.pass(400);
     const rec = await r.stop(null);
+    expect(a.held.size).toBe(0);
     expect(rec).toMatchObject({ state: "done", parts: 1, bytes: 540, type: "audio/webm" });
     expect(rec!.seconds).toBeCloseTo(5.4, 1);
     expect(rec!.stopped).toBeUndefined();
@@ -130,7 +133,10 @@ describe("the page's long recorder", () => {
     const silent: Media = { ...a.m, recorder: (...args) => { const x = a.m.recorder(...args); const stop = x.stop.bind(x); x.stop = () => { x.ondataavailable = null; stop(); }; return x; } };
     const r2 = webRecorder(memorySpool(), silent);
     await r2.start("applet-a", "");
+    expect(a.held.size).toBe(2);
     expect(await r2.stop(null)).toBeNull();
+    // the nothing-heard stop lets its hold go too (the first is still recording)
+    expect(a.held.size).toBe(1);
     expect(await r2.list("applet-a")).toEqual([]);
   });
 
@@ -205,8 +211,32 @@ describe("the page's long recorder", () => {
     const second = webRecorder(spool, b.m);
     expect((await second.list("applet-a"))[0]).toMatchObject({ id: live.id, state: "recording" });
     expect((await spool.get(live.id))!.state).toBe("recording");
+    // nor can the other tab remove it: its pieces stay, and the first tab's Stop keeps the whole of it
+    await expect(second.remove("applet-a", live.id)).rejects.toThrow("It is still recording.");
+    expect(spool.pieces.size).toBe(3);
     b.elsewhere.delete(live.id);
     expect((await second.list("applet-a"))[0]).toMatchObject({ state: "done", stopped: "recovered" });
+  });
+
+  it("a list that read its rows before a Stop doesn't call the stopped recording recovered", async () => {
+    const spool = memorySpool(), a = media();
+    const first = webRecorder(spool, a.m);
+    const live = await first.start("applet-a", "");
+    a.second(3);
+    await settle();
+    // the other tab's list reads the rows while the recording still goes; the first tab stops before that list
+    // gets to it (it was busy asking whether the row is held)
+    const b = media();
+    let let_go: () => void = () => {};
+    const asked = new Promise<void>((r) => { let_go = r; });
+    const second = webRecorder(spool, { ...b.m, elsewhere: async () => { await asked; return false; } });
+    const listed = second.list("applet-a");
+    await settle();
+    await first.stop(null);
+    let_go();
+    const [row] = await listed;
+    expect(row.stopped).toBeUndefined();
+    expect((await spool.get(live.id))!.stopped).toBeUndefined();
   });
 
   it("pause, resume and stop asked for another applet leave the recording alone", async () => {

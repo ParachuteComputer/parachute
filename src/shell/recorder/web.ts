@@ -167,7 +167,10 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
   })());
 
   /** A recording nobody ended (the page was closed or died): what its pieces say, kept as recovered. */
-  const recover = async (row: Row): Promise<Row | null> => {
+  const recover = async (stale: Row): Promise<Row | null> => {
+    // read again: it may have been stopped (here, or in another tab) since the list read its rows
+    const row = (await spool.get(stale.id)) ?? stale;
+    if (row.state === "done") return row;
     const e = await spool.ends(row.id);
     if (!e.bytes) { await spool.drop(row.id); return null; }
     const fixed: Row = { ...row, state: "done", seconds: e.seconds, parts: e.parts, bytes: e.bytes, stopped: row.stopped ?? "recovered" };
@@ -267,7 +270,10 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     async remove(subject, id) {
       if (cur?.row.id === id) throw new Error("It is still recording.");
       const row = await spool.get(id);
-      if (row && row.subject === subject) await spool.drop(id);
+      if (!row || row.subject !== subject) return;
+      // one being made in another tab of this browser isn't this tab's to remove
+      if (row.state !== "done" && await media.elsewhere(id).catch(() => false)) throw new Error("It is still recording.");
+      await spool.drop(id);
     },
   };
 }

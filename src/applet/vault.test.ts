@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createRouter } from "./router";
 import { createSession } from "./session";
-import { createVaultModule, isAppletCode, type VaultDeps, type VaultNote } from "./modules/vault";
+import { createVaultModule, isAppletCode, RECORD_GONE, type VaultDeps, type VaultNote } from "./modules/vault";
 import { createThemeModule } from "./modules/theme";
 import { parseManifest } from "./manifest";
 import { resolvedOf } from "./discovery";
@@ -898,20 +898,22 @@ describe("vault.upload: a file the person picked on this screen, carried onto a 
 });
 
 describe("vault.attachRecording: one of its long recordings, carried onto a record it may change (RECORDER.md)", () => {
-  const make = (o: { send?: boolean; recordings?: boolean; closed?: () => boolean } = {}) => {
+  const make = (o: { send?: boolean; recordings?: boolean; closed?: () => boolean; between?: () => void; getNote?: VaultDeps["getNote"]; sentTo?: string } = {}) => {
     const calls: [string, string, boolean][] = [], events: [string, unknown][] = [];
     const deps: VaultDeps = {
       ...vault,
+      ...(o.getNote ? { getNote: o.getNote } : {}),
       ...(o.send === false ? {} : {
         async sendRecording(id: string, from: { rec: { id: string } }, transcribe: boolean, progress: (sent: number, parts: number) => void) {
-          calls.push([id, from.rec.id, transcribe]); progress(1, 2); progress(2, 2);
+          calls.push([id, from.rec.id, transcribe]); progress(1, 2); o.between?.(); progress(2, 2);
           if (from.rec.id === "rfails000") throw new Error("part 2 of 2: down");
           return { parts: 2 };
         },
       }),
     };
     // this applet made two recordings on this device; any other id is not its own
-    const mine = (id: string) => ({ vault: "v", rec: { id, name: "", started: 1, seconds: 700, parts: 2, bytes: 9, type: "audio/ogg", state: "done" as const }, part: async () => ({ bytes: new ArrayBuffer(1), type: "audio/ogg" }), keep: async () => {} });
+    const mine = (id: string) => ({ vault: "v", rec: { id, name: "", started: 1, seconds: 700, parts: 2, bytes: 9, type: "audio/ogg", state: "done" as const,
+      ...(o.sentTo ? { sent: { vault: "v", note: o.sentTo, parts: ["Recordings/a 01.ogg"], transcribe: true, done: false } } : {}) }, part: async () => ({ bytes: new ArrayBuffer(1), type: "audio/ogg" }), keep: async () => {} });
     const router = createRouter([createVaultModule(deps, { ...(o.recordings === false ? {} : { recordings: async (id: string) => (id === "r1abcdefg" || id === "rfails000" ? mine(id) : null) }), emit: (e, d) => events.push([e, d]) })]);
     const grant = { "vault.read": ["Recipes/"], "vault.update": ["Recipes/"] };
     const ctx = { charge() {}, closed: o.closed ?? (() => false) };
@@ -942,12 +944,23 @@ describe("vault.attachRecording: one of its long recordings, carried onto a reco
   it("says why a send stopped, and tells a closed screen nothing", async () => {
     const { send } = make();
     await expect(send({ noteId: "r1", recording: "rfails000" })).rejects.toMatchObject({ code: "failed", message: expect.stringContaining("part 2 of 2: down") });
+    // the screen closes while the send goes, between two parts: what came before was told, nothing after
     let closed = false;
-    const late = make({ closed: () => closed });
-    const p = late.send({ noteId: "r1", recording: "r1abcdefg", id: "s2" });
-    closed = true;
-    await p.catch(() => {});
-    expect(late.events).toEqual([]);
+    const late = make({ closed: () => closed, between: () => { closed = true; } });
+    await late.send({ noteId: "r1", recording: "r1abcdefg", id: "s2" });
+    expect(late.calls).toHaveLength(1);
+    expect(late.events).toEqual([["vault.recording", { id: "s2", sent: 1, parts: 2 }]]);
+  });
+  it("a note it can't read just now is a failure to try again, not a note gone; gone is said only of the note its recording was sent to", async () => {
+    // the hub out of reach: "failed", so "Send the rest" waits for it rather than making a second note
+    const away = make({ getNote: async () => { throw new Error("fetch failed"); }, sentTo: "r1" });
+    await expect(away.send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "failed", message: "the vault couldn't be read just now" });
+    // the note its send began on is gone: said so, and only then is a new note made
+    const gone = make({ getNote: async () => { throw new Error("not found"); }, sentTo: "r1" });
+    await expect(gone.send({ noteId: "r1", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "failed", message: RECORD_GONE });
+    // any other note that isn't there is out of its scope, as before: an applet can't learn which notes there are
+    await expect(gone.send({ noteId: "Elsewhere/x", recording: "r1abcdefg" })).rejects.toMatchObject({ code: "out_of_scope" });
+    expect([...away.calls, ...gone.calls]).toEqual([]);
   });
 });
 

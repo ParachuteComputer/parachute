@@ -117,6 +117,8 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - **A slow or busy hub** can take longer over a ten-minute part than the hub allows a transcriber (120 s for a remote
   one, 600 s for a local one). That part's place then says "Transcription unavailable (part N)"; its sound is in
   the vault all the same.
+- **Two tabs of one browser** know of each other's recording through Web Locks; a browser without them (Safari
+  before 15.4, a page not served securely) may list another tab's recording as recovered while it still goes.
 - **One recording at a time.** While a long one goes, `voice.record` (the quick sheet) answers "a recording is going:
   stop it first" instead of opening on a second microphone.
 - **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
@@ -132,8 +134,8 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - `src/shell/recorder/send.test.ts`: places first, parts numbered, a send cut off resumes, a lost answer isn't doubled.
 - `e2e/recorder.spec.ts`: the real browser recorder against a real hub: record, the shell's line, send, a reload
   mid-recording, another screen.
-- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: pause and resume (the app, the
-  notification), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
+- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: pause and resume (the app; the
+  notification's buttons where the walk's tap lands on them), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
   storage filled, sent to the vault. It checks the files the
   service wrote, not the screen.
 

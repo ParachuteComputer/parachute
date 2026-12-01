@@ -1,8 +1,9 @@
 // The long recorder on the phone (T-476, docs/design/RECORDER.md; Aaron, 12-01: "a really good voice recorder … record
 // in the background … doesnt lead to things being dropped"). A person signs in, opens Recorder and records with the
-// screen off; a call takes the microphone; the app is killed mid-recording and the recording is there on the next open;
-// the storage fills; then it goes to their vault part by part. Each claim is checked against the files the service
-// wrote (pulled off the phone into the folder, for ffprobe) and the hub, not against what the screen says.
+// screen off; a call takes the microphone; the app is swiped away and it goes on; the recorder's own process is killed
+// mid-recording and what it heard is there; the storage fills; then it goes to their vault part by part. Each claim is
+// checked against the files the service wrote (pulled off the phone into the folder, for ffprobe) and the hub, not
+// against what the screen says.
 //   scripts/android-drive.sh <debug.apk> recorder <folder>
 // RECORDER_MINUTES: how long the screen-off recording runs (default 2; the proof run uses 90).
 // RECORDER_WORDS_MINUTES: how long to wait at the end for the hub to write every part's words (a hub with a transcriber).
@@ -245,6 +246,7 @@ if (STAGES.has("swipe")) {
   const task = /taskId=(\d+)[^\n]*computer\.parachute\.app/.exec(await sh("am stack list"))?.[1] ?? /Task id #(\d+)/.exec(await sh(`dumpsys activity activities | grep -B2 -m1 ${PKG}`))?.[1];
   say(`swiped away (task ${task}): ${(await sh(`am stack remove ${task}`)).trim() || "removed"}`);
   await wait(8000);
+  await ph.shot("swiped-away");
   const svc2 = await service();
   const after = (await onDisk()).at(-1)!.parts.reduce((n, x) => n + x.bytes, 0);
   say(`with no screen: the service ${svc2.running && svc2.foreground ? "is still in the foreground" : "is gone"}; on disk ${before} -> ${after} bytes; app process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}, recorder process ${(await sh(`pidof ${PKG}:recorder`)).trim() || "gone"}`);
