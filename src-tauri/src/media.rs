@@ -332,15 +332,14 @@ pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// A cleaned still picture with its width and height times `side` (between 0 and 1), in its own format; None when it
-/// can't be made smaller here (an animation, a GIF, anything not a picture, or already a pixel wide).
+/// A cleaned still PNG or JPEG with its width and height times `side` (between 0 and 1), in its own format; None when
+/// it can't be made smaller here: an animation, a GIF, a WebP (this device writes WebP only losslessly, which makes a
+/// photo larger, not smaller), anything not a picture, or one already a pixel wide.
 pub fn scaled(clean: &[u8], side: f64) -> Result<Option<Vec<u8>>> {
     let format = if is_png(clean) && !png_is_animated(clean) {
         image::ImageFormat::Png
     } else if is_jpeg(clean) {
         image::ImageFormat::Jpeg
-    } else if is_webp(clean) && !webp_is_animated(clean) {
-        image::ImageFormat::WebP
     } else {
         return Ok(None);
     };

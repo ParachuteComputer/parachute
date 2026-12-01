@@ -791,7 +791,7 @@ fn upload_refused(status: u16, reason: Option<String>) -> String {
 /// A server's reason as one short printable line, or None.
 fn plain_reason(text: &str) -> Option<String> {
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+    let line: String = line.chars().filter(|&c| !hidden(c)).take(200).collect();
     (!line.is_empty()).then_some(line)
 }
 
@@ -1313,7 +1313,7 @@ impl Broker {
             .header("x-sha-256", hash)
             .header("x-content-length", size.to_string())
             .header("x-content-type", media_type)
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(15))
             .send()
             .await;
         match res {
@@ -1342,7 +1342,7 @@ impl Broker {
         let server = Self::server_tag(&call.service.origin);
         let mut bytes = clean.to_vec();
         let mut side = 1.0;
-        let mut steps = 0;
+        let mut steps = 0u32;
         let (hash, auth) = loop {
             let hash = sha256_hex(&bytes);
             let ev = blossom_event(keys, Blossom::Upload, &hash, &server)?;
@@ -1351,15 +1351,19 @@ impl Broker {
             match self.preflight(&first, &auth, &hash, bytes.len(), media_type).await {
                 Preflight::Takes | Preflight::Unsure => break (hash, auth),
                 Preflight::TooLarge(reason) => {
-                    steps += 1;
-                    side *= SCALE_STEP;
-                    // always from the cleaned original, so each step loses only what its own size does
-                    let smaller = if steps <= SCALE_STEPS {
+                    // always from the cleaned original, so each step loses only what its own size does; a step that
+                    // comes out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
+                    let mut smaller = None;
+                    while smaller.is_none() && steps < SCALE_STEPS {
+                        steps += 1;
+                        side *= SCALE_STEP;
                         let clean = clean.clone();
-                        prepare(move || crate::media::scaled(&clean, side)).await?
-                    } else {
-                        None
-                    };
+                        match prepare(move || crate::media::scaled(&clean, side)).await? {
+                            Some(b) if b.len() < bytes.len() => smaller = Some(b),
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
                     match smaller {
                         Some(b) => bytes = b,
                         None => return Err(no("failed", upload_refused(413, reason))),

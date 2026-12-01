@@ -189,8 +189,8 @@ JPEG turned upright and re-encoded (`media.rs`, from the Uni app). What can't be
 (`t=upload`, `x` = that hash, `server` = the relay's host, `expiration` in five minutes) and asks the server first
 (Blossom BUD-06: `HEAD <relay origin>/upload` with `X-SHA-256`, `X-Content-Length`, `X-Content-Type`). Only a 413
 makes a still picture smaller, 0.8 of each side per step from the cleaned original, asking again after each, so it
-shrinks only as far as the server needs (at most ten steps; an animation or a GIF isn't shrunk, and the server's
-reason is shown). Any other answer, or none, and the file goes as it is: a PUT to `<relay origin>/upload` (falling back
+shrinks only as far as the server needs (at most ten steps, skipping any that comes out no smaller; an animation, a GIF or a WebP isn't shrunk, and
+the server's reason is shown). Any other answer, or none, and the file goes as it is: a PUT to `<relay origin>/upload` (falling back
 to `/media/upload`). A refusal reads as words with the server's own reason (`X-Reason`, or the `error` in its JSON),
 never a bare code. NIP-11 publishes no media limits, so there is nothing to read there. Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
 kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 25 MB

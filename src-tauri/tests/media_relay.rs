@@ -241,7 +241,7 @@ fn of(seen: &http_server::Log, method: &str) -> Vec<http_server::Seen> {
 /// size the server says it takes, still clean.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_says_too_large_gets_the_picture_scaled_only_as_far_as_it_needs() {
-    let raw = busy_screenshot(200, 150);
+    let raw = busy_screenshot(199, 149);
     let whole = clean(raw.clone()).unwrap();
     let limit = whole.len() / 2;
     let (origin, seen) = blossom(limit).await;
@@ -262,11 +262,12 @@ async fn a_server_that_says_too_large_gets_the_picture_scaled_only_as_far_as_it_
     assert!(sizes[..sizes.len() - 1].iter().all(|&n| n > limit), "it shrank only while the server said too large: {sizes:?}");
     assert_eq!(*sizes.last().unwrap(), got.len());
     assert_eq!(asked.last().unwrap().header("x-sha-256"), Some(sha256_hex(got).as_str()));
-    // one step per refusal, from the original: 0.8 of each side per step
+    // one step per refusal, each from the cleaned original: 0.8 of each side per step
     let steps = (asked.len() - 1) as i32;
     let side = 0.8f64.powi(steps);
+    assert_eq!(got, &parachute_lib::media::scaled(&whole, side).unwrap().unwrap(), "made from the original at 0.8^{steps}");
     let img = image::load_from_memory(got).unwrap();
-    assert_eq!((img.width(), img.height()), ((200.0 * side).floor() as u32, (150.0 * side).floor() as u32));
+    assert_eq!((img.width(), img.height()), ((199.0 * side).floor() as u32, (149.0 * side).floor() as u32));
     let kinds: Vec<[u8; 4]> = png_chunks(got).into_iter().map(|c| c.0).collect();
     assert!(kinds.iter().all(|k| matches!(k, b"IHDR" | b"IDAT" | b"IEND")), "still clean: {kinds:?}");
 }
@@ -324,15 +325,21 @@ async fn a_server_with_no_preflight_gets_it_as_it_is_and_its_refusal_reads_plain
     assert_eq!(d["sha256"], sha256_hex(&clean(small).unwrap()));
 }
 
-/// Too large and not something this device can shrink (a GIF): the server's reason, and nothing sent.
+/// Too large and not something this device can shrink (a GIF, an animation, a WebP): the server's reason, and nothing
+/// sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn too_large_and_unshrinkable_says_so_and_sends_nothing() {
     let (origin, seen) = blossom(10).await;
     let k = Keys::generate();
-    let b = broker("gif", &k, &origin.replace("http://", "ws://"));
-    let e = b.upload(&k, "s", "r", &B64.encode(gif()), "image/gif").await.unwrap_err();
-    assert_eq!((e.code, e.message.as_str()), ("failed", "This file is too large for the media server. It said: \u{201c}File too large\u{201d}"));
+    let b = broker("unshrinkable", &k, &origin.replace("http://", "ws://"));
+    let mut webp = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&gradient(48, 30, 9), 48, 30, image::ExtendedColorType::Rgba8).unwrap();
+    for (bytes, kind) in [(gif(), "image/gif"), (apng().0, "image/png"), (webp, "image/webp")] {
+        let e = b.upload(&k, "s", "r", &B64.encode(bytes), kind).await.unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), ("failed", "This file is too large for the media server. It said: \u{201c}File too large\u{201d}"), "{kind}");
+    }
     assert!(of(&seen, "PUT").is_empty());
+    assert_eq!(of(&seen, "HEAD").len(), 3, "each asked about once, none remade");
 }
 
 /// A two-frame 2x2 GIF with a comment, an XMP application extension and a loop, as an editor might save it.
