@@ -151,8 +151,9 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
     // a tar (its magic at 257), holding the vault's notes as Markdown files
     expect(bytes.subarray(257, 262).toString("latin1")).toBe("ustar");
     expect(bytes.includes(Buffer.from("Welcome.md"))).toBe(true);
-    await expect(account.getByRole("status")).toHaveText(new RegExp(`^${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar is in your downloads\\.$`));
+    await expect(account.getByRole("status")).toHaveText(new RegExp(`^Your browser is saving ${VAULT}-export-\\d{4}-\\d\\d-\\d\\d\\.tar\\.$`));
   } else {
+    test.info().annotations.push({ type: "not exercised", description: "this hub has no export route (before 0.9): the download itself did not run" });
     await button.click();
     await expect(account.getByRole("alert")).toContainText("couldn't be made");
   }
@@ -163,7 +164,7 @@ test("on Parachute Cloud, Settings › Your account downloads a vault in the app
   // what only Cloud's page does is under a heading that says where the tap goes and how to come back
   // (the page that serves the app serves the account page too, my.parachute.computer/console: links out, in a new tab)
   const out = account.getByRole("group", { name: "On your Parachute Cloud account page" });
-  await expect(out).toContainText("These open that page in a new tab. It is Parachute Cloud's own page, for your account. Close the tab to come back here.");
+  await expect(out).toContainText("These open that page in a new tab. It is Parachute Cloud's own page, for your account. Come back here when you're done.");
   await expect(account.getByRole("link")).toHaveCount(3);
   for (const [name, href] of [["Connected AIs", `${origin}/console#connected`], ["Delete my account", `${origin}/console#delete`], ["A vault that isn't on this device", `${origin}/console#download`]]) {
     const link = out.getByRole("link", { name });

@@ -71,6 +71,29 @@ export async function saveFileOut(name: string, bytes: ArrayBuffer, type: string
   return name;
 }
 
+/** The most the installed app saves in one go: the file crosses to the app's own side as text (base64), several
+ *  copies of it in memory at once, and a phone gives out long before a vault's 1 GB. */
+export const SAVE_MOST = 150 * 1024 * 1024;
+
+/** A file the app was handed whole (a vault's export) into the person's Downloads. In a browser the browser saves the
+ *  Blob itself, with no second copy made here; in the installed app, as `saveFileOut`, up to SAVE_MOST (past it: an
+ *  error with `code: "too_big"`, so the screen can say where else to get it). */
+export async function saveBlobOut(name: string, blob: Blob): Promise<string> {
+  if (inShell()) {
+    if (blob.size > SAVE_MOST) throw Object.assign(new Error(`${name} is ${Math.round(blob.size / (1024 * 1024))} MB, more than the app can save in one go yet.`), { code: "too_big" });
+    return saveFileOut(name, await blob.arrayBuffer(), "application/x-tar");
+  }
+  // (plain bytes, as saveFileOut: never a type a browser would open in this page's origin)
+  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.rel = "noopener"; a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return name;
+}
+
 /** Where an applet's storage is kept: the saved store (shell/saved.ts), one per applet (its grant's subject). */
 export function storageFor(subject: string, store = deviceSaved(), kept = deviceFiles()): StorageDeps {
   return {

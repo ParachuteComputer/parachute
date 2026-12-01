@@ -76,8 +76,8 @@ Three layers, from what no record can touch to what is most yours.
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
    step in Start here on a new vault, and one line at the top of Vault (*Your AI isn't connected yet · Connect it*, hideable) until an AI has written in the home vault. On Parachute Cloud, what the account
-   holds is in Settings → **Your account** (T-476 sims). **Download everything** is done there, in the app: a button a
-   vault of yours on this device, which saves that vault's own export (`<vault>-export-<date>.tar`, Markdown files and
+   holds is in Settings → **Your account** (T-476 sims). **Download everything** is done there, in the app: one button for
+   each vault on this device, which saves that vault's own export (`<vault>-export-<date>.tar`, Markdown files and
    attachments) to Downloads. What only Cloud's account page does sits under **On your Parachute Cloud account page**,
    which says before the tap that it opens that page (a new tab; the system browser in the app) and how to come back:
    **Connected AIs** (`#connected`), **Delete my account** (`#delete`) and the download of **a vault that isn't on

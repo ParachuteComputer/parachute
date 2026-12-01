@@ -135,12 +135,22 @@ export const endAccess = async (rec: VaultRecord, key: string) =>
 export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: boolean }>(rec, "DELETE", "/membership")).left === true;
 
 /** A copy of everything the person can read in a vault, as the vault's own export (a tar of Markdown files and their
- *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them. */
-export async function copyOf(rec: VaultRecord): Promise<Blob> {
+ *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them ("copy"), and
+ *  for Settings › Your account › Download ("download": the words a refusal is said in). A sign-in past its time is
+ *  renewed once and the export asked again, as Sharing's calls are (cloudCall): Settings left open half an hour
+ *  answered 401 at every tap. */
+export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy"): Promise<Blob> {
   const f = withCurrentToken(rec.key, fetch);
-  const res = await f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${findVault(rec.key)?.accessToken ?? rec.accessToken}` }, cache: "no-store" });
-  if (!res.ok) throw new Error(res.status === 403 ? "This vault doesn't let you take a copy." : `The copy couldn't be made (${res.status}).`);
-  return res.blob();
+  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  if (res.status === 401) {
+    const fresh = await refreshOnce(rec.key);
+    if (fresh) { void res.body?.cancel().catch(() => {}); res = await ask(fresh); }
+  }
+  if (res.ok) return res.blob();
+  if (res.status === 401) throw new Error(endedSaying(rec));
+  if (what === "copy") throw new Error(res.status === 403 ? "This vault doesn't let you take a copy." : `The copy couldn't be made (${res.status}).`);
+  throw new Error(res.status === 403 ? `This sign-in isn't allowed to download ${rec.vault}.` : `The download couldn't be made (${res.status}).`);
 }
 
 /** Names already read, per vault and stamp, for this session (a name changes rarely; a new stamp is asked). */
