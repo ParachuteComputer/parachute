@@ -196,7 +196,7 @@ async function allowWritten(noteId: string): Promise<void> {
 /** "Make this mine": copy the built-in frame into the home vault, as its record, and run it. */
 export async function makeThisMine(): Promise<void> {
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   const based = await defaultFrameHash();
   const made = await clientFor(home).createNote({ path: FRAME_PATH, content: DEFAULT_FRAME_SOURCE, tags: [FRAME_TAG], metadata: { frame: { based_on: based } }, extension: "tsx" } as Parameters<ReturnType<typeof clientFor>["createNote"]>[0]);
   await allowWritten(made.id);

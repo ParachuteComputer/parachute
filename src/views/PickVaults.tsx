@@ -24,15 +24,15 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
         {pick.vaults.map((v) => (
           <label key={v} className="line"><span><input type="checkbox" checked={mine.includes(v)} onChange={() => flip(v)} /> {v}</span></label>
         ))}
-        <p className="small quiet">The others are someone else's: their applets can't ask the app for anything, show things from elsewhere, or be your home.</p>
+        <p className="small quiet">The others are someone else's: their applets can't ask the app for anything, show things from elsewhere, or be your main vault.</p>
       </fieldset>}
       {choices.length > 1 && <fieldset className="plain">
-        <legend>{pick.home ? "Which one is your home?" : "Which vault do you want to open?"}</legend>
+        <legend>{pick.home ? "Which one is your main vault?" : "Which vault do you want to open?"}</legend>
         {choices.map((v) => (
           <label key={v} className="line"><span><input type="radio" name="first" checked={chosen === v} onChange={() => setFirst(v)} /> {v}</span></label>
         ))}
       </fieldset>}
-      <p className="small quiet">{pick.home ? "Parachute reads and writes your home now. Your other vaults are asked for one at a time, when you open one or allow an applet in it." : "Parachute reads this one now. The others are asked for one at a time, when you open them."}</p>
+      <p className="small quiet">{pick.home ? "Parachute reads and writes your main vault now. Your other vaults are asked for one at a time, when you open one or allow an applet in it." : "Parachute reads this one now. The others are asked for one at a time, when you open them."}</p>
       <button className="primary" type="button" disabled={busy || !chosen} onClick={() => void go()}>{busy ? "Signing in…" : "Continue"}</button>
       <button className="quiet-button" type="button" disabled={busy} onClick={onCancel}>Back</button>
     </div>

@@ -39,7 +39,7 @@ export async function pointerFor(rec: Pick<VaultRecord, "issuer" | "vault">, rec
  *  for it is re-pinned instead. */
 export async function bringIn(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string, what: { kind: Pointer["kind"]; id: string; name: string; code: string }): Promise<PointerNote> {
   const home = homeVault();
-  if (!home || !isMine(home)) throw new Error("You have no home vault of your own to bring it into.");
+  if (!home || !isMine(home)) throw new Error("You have no main vault of your own to bring it into.");
   const c = clientFor(home);
   const pointer: Pointer = { hub: originOf(rec.issuer), vault: rec.vault, record: recordId, kind: what.kind, id: what.id, name: what.name, code: what.code };
   const all = await readPointers(c);

@@ -38,7 +38,7 @@ export function namesOf(refs: readonly VaultRef[], choices: readonly Choice[] = 
  *  list, or it went missing or was put back): it reaches none until they are picked again. Said plainly, no blame. */
 export const unconfirmedLine = (applet: string) => `${applet} reaches no vault here until you pick its vaults again`;
 export const reachLine = (applet: string, refs: readonly VaultRef[], choices?: readonly Choice[], one = false) =>
-  (one ? `${applet} keeps its notes in ${namesOf(refs.slice(0, 1), choices)[0] ?? "your home"}` : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
+  (one ? `${applet} keeps its notes in ${namesOf(refs.slice(0, 1), choices)[0] ?? "your main vault"}` : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
 
 /** The ticks: one per vault on offer; `one`: a choice of one. */
 export function PickTicks({ choices, ticked, onChange, legend = "Which vaults may it reach?", one = false, legendHidden = false }: {
@@ -52,7 +52,7 @@ export function PickTicks({ choices, ticked, onChange, legend = "Which vaults ma
       {choices.map((c) => (
         <label key={refKey(c.ref)} className="line"><span>
           <input type={one ? "radio" : "checkbox"} name={one ? "pick-one" : undefined} checked={on(c.ref)} onChange={() => flip(c.ref)} /> {c.name}
-          {(c.home || c.theirs || !c.held) && <span className="quiet"> · {[c.home ? "your home" : null, c.theirs ? "someone else's" : null, c.held ? null : "not on this device yet"].filter(Boolean).join(" · ")}</span>}
+          {(c.home || c.theirs || !c.held) && <span className="quiet"> · {[c.home ? "main" : null, c.theirs ? "someone else's" : null, c.held ? null : "not on this device yet"].filter(Boolean).join(" · ")}</span>}
         </span></label>
       ))}
       <p className="small quiet">Only the vaults you tick. A vault you add later isn't in it until you tick it here.</p>

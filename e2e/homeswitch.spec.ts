@@ -15,35 +15,35 @@ test("a home the app can't reach: Journal, Settings and the list offer the vault
   await page.goto("/applets");
   // the list: the home's line says so, and where to go
   const list = ui(page).getByRole("list", { name: "Applets" });
-  await expect(list.getByText(`Can't reach ${VAULT}, your home vault, just now.`)).toBeVisible({ timeout: 20_000 });
+  await expect(list.getByText(`Can't reach ${VAULT}, your main vault, just now.`)).toBeVisible({ timeout: 20_000 });
   await expect(list.getByRole("link", { name: "Choose another home" })).toBeVisible();
 
   // Settings: said at the top, with the vaults it can reach
   await page.goto("/settings");
-  const home = page.getByRole("region", { name: "Your home vault" });
-  await expect(home).toContainText(`Parachute can't reach ${VAULT}, your home vault.`);
-  await expect(home.getByRole("button", { name: "Make letters your home" })).toBeVisible();
-  await expect(home.getByRole("button", { name: "Make pantry your home" })).toBeVisible();
+  const home = page.getByRole("region", { name: "Your main vault" });
+  await expect(home).toContainText(`Parachute can't reach ${VAULT}, your main vault.`);
+  await expect(home.getByRole("button", { name: "Make letters your main vault" })).toBeVisible();
+  await expect(home.getByRole("button", { name: "Make pantry your main vault" })).toBeVisible();
 
   // Journal: the same offer on its card; one tap and it runs in the new home
   await page.goto(`/v/${VAULT}/a/parachute:journal`);
   const said = page.getByRole("alert");
-  await expect(said).toContainText(`Parachute can't reach ${VAULT}, your home vault, just now.`, { timeout: 30_000 });
-  await said.getByRole("button", { name: "Make pantry your home" }).click();
+  await expect(said).toContainText(`Parachute can't reach ${VAULT}, your main vault, just now.`, { timeout: 30_000 });
+  await said.getByRole("button", { name: "Make pantry your main vault" }).click();
   await expect(page).toHaveURL(/\/v\/pantry\/a\/parachute%3Ajournal/);
   await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible({ timeout: 30_000 });
   await page.goto("/settings");
   await expect(page.getByRole("radio", { name: "pantry", exact: true })).toBeChecked();
-  await expect(page.getByRole("region", { name: "Your home vault" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Your main vault" })).toHaveCount(0);
 });
 
 test("in Settings, one tap makes another vault home, and says so", async ({ page }) => {
   await page.route(`${hubState().origin}/vault/${VAULT}/**`, (r) => r.abort("connectionrefused"));
   await page.goto("/settings");
-  const home = page.getByRole("region", { name: "Your home vault" });
-  await home.getByRole("button", { name: "Make letters your home" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "letters is your home now." })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Your home vault" })).toHaveCount(0);
+  const home = page.getByRole("region", { name: "Your main vault" });
+  await home.getByRole("button", { name: "Make letters your main vault" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "letters is your main vault now." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Your main vault" })).toHaveCount(0);
   await expect(page.getByRole("radio", { name: "letters", exact: true })).toBeChecked();
 });
 
@@ -58,8 +58,8 @@ test("a person with no other vault of their own here is told how to add one, not
   });
   await page.route(`${hubState().origin}/vault/${VAULT}/**`, (r) => r.abort("connectionrefused"));
   await page.goto("/settings");
-  const home = page.getByRole("region", { name: "Your home vault" });
+  const home = page.getByRole("region", { name: "Your main vault" });
   await expect(home).toContainText("No other vault of yours is on this device.");
   await expect(home.getByRole("link", { name: "Add a Parachute" })).toBeVisible();
-  await expect(home.getByRole("button", { name: /your home/ })).toHaveCount(0);
+  await expect(home.getByRole("button", { name: /your main vault/ })).toHaveCount(0);
 });

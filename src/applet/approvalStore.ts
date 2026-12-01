@@ -33,7 +33,7 @@ export const raiseFloor = (s: Subject, n: number) => { const m = readMap(SEEN_KE
 export const anchorNow = (): string | null => { const h = homeVault(); const v = h ? readMap(ANCHOR_KEY)[h.key] : null; return typeof v === "string" && /^[0-9a-f]{64}$/.test(v) ? v : null; };
 export function setAnchor(npubOrHex: string | null): void {
   const h = homeVault();
-  if (!h) throw new Error("There's no home vault yet.");
+  if (!h) throw new Error("There's no main vault yet.");
   const hex = npubOrHex === null ? null : /^[0-9a-f]{64}$/.test(npubOrHex.trim()) ? npubOrHex.trim() : npubDecode(npubOrHex.trim());
   if (npubOrHex !== null && !hex) throw new Error("That isn't a public key (npub1… or 64 hex characters).");
   const m = { ...readMap(ANCHOR_KEY) };
@@ -151,7 +151,7 @@ export async function takeBack(rec: Pick<VaultRecord, "issuer" | "vault">, recor
     // nothing of this applet's was approved for every device: there is nothing to take back
     if (id === null) return null;
     const r = await signApproval({ subject: { ...at, applet: id }, name, approved: false, code: "", scope: "" });
-    return r.written ? null : "Stopped on this device. Your other devices keep running it until Parachute can change notes in your home vault.";
+    return r.written ? null : "Stopped on this device. Your other devices keep running it until Parachute can change notes in your main vault.";
   } catch (e) {
     return `Stopped on this device only: ${e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message).replace(/\.$/, "") : "the taking back couldn't be signed"}.`;
   }

@@ -10,10 +10,10 @@ const WHY: Record<string, string> = {
   "no-home": "The built-in frame runs.",
   gate: "The built-in frame runs: a frame from your vault runs only once the self-test has passed on this device.",
   "no-record": "The built-in frame runs. Make it yours to change it, or ask your agent to.",
-  many: "The built-in frame runs: your home vault holds more than one note tagged parachute-frame. Keep one.",
+  many: "The built-in frame runs: your main vault holds more than one note tagged parachute-frame. Keep one.",
   bad: "The built-in frame runs: your frame's note couldn't be read.",
   declined: "The built-in frame runs: you chose it over your frame.",
-  unreachable: "The built-in frame runs: your home vault can't be reached, and this device has no copy of your frame yet.",
+  unreachable: "The built-in frame runs: your main vault can't be reached, and this device has no copy of your frame yet.",
   waiting: "Looking for your frame…",
   ask: "Your frame is waiting for you to allow it.",
 };
@@ -31,7 +31,7 @@ export default function FrameSettings() {
   return (
     <section className="card" aria-labelledby="s-frame">
       <h3 id="s-frame">Frame</h3>
-      {!home && vaults.length > 0 && <p className="quiet">No home vault: none of your vaults is marked as yours.</p>}
+      {!home && vaults.length > 0 && <p className="quiet">No main vault: none of your vaults is marked as yours.</p>}
       <p role="status" className="frame-status">{status}</p>
       {fs.choice.run === "built-in" && fs.choice.why === "failed" && fs.failedWhy && <p className="quiet">It said: <q data-untrusted="true">{fs.failedWhy}</q></p>}
       {home && fs.read?.state === "none" && (
