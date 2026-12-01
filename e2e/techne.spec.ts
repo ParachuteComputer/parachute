@@ -1,14 +1,14 @@
 // Techne in applets (docs/design/TECHNE.md), end to end in the web build: the Techne applet (applets/techne.tsx) reads
-// the person's profile and recent posts as them, signed with their key, from its card's Allow alone; the first Post asks
+// the person's profile and recent posts as them, signed in with their key (Techne's program sign-in), from its card's Allow alone; the first Post asks
 // on the shell's own sheet, Not now sends nothing, Allow signs an approval of posting only and the post lands; Take back
 // in Settings makes the next one ask again. A hostile applet can't reach a method nobody listed, a write its card
-// doesn't name, a write without a tap, or the AppView as a plain service. The AppView is a stand-in with Techne's method
+// doesn't name, a write without a tap, or the AppView as a plain service. Techne is a stand-in: its PDS's program sign-in and its AppView's method
 // shapes (e2e/services/techne.ts); the key is the test signer's (VITE_E2E_SIGNER=1).
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
 import { installApplet, ui } from "./helpers";
-import { startTechne, type Account } from "./services/techne";
+import { rpcScope, startTechne, type Account } from "./services/techne";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -47,6 +47,10 @@ test("techne: reads as you from the card; the first post asks and is signed for 
     await expect(app.getByRole("region", { name: "Your recent posts" })).toContainText("Seed swap at the library");
     expect([signedBy("com.atproto.server.getSession"), signedBy("social.scenius.getProfile"), signedBy("pub.techne.draft.query.listRecords")].every((n) => n > 0)).toBe(true);
     expect(signedBy("social.scenius.createCirclePost")).toBe(0);
+    // signed in as a program, Techne's way (kind 27237, never NIP-98), for a token that reads and nothing else
+    expect(ap.proofs.map((p) => [p.kind, p.pubkey])).toEqual([[27237, ME]]);
+    const scopes = () => ap.seen.filter((s) => s.nsid === "/oauth/program/challenge").map((s) => (JSON.parse(s.body) as { scope: string }).scope);
+    expect(scopes().some((x) => /createCirclePost|offerConnection/.test(x))).toBe(false);
 
     // the first post asks; Not now sends nothing
     const sheet = page.getByRole("dialog", { name: "«Techne» wants to post as you on Techne" });
@@ -64,6 +68,9 @@ test("techne: reads as you from the card; the first post asks and is signed for 
     await expect(app.getByRole("region", { name: "Your recent posts" })).toContainText("Tomatoes are ready to share", { timeout: 20_000 });
     expect(ap.posts.some((p) => p.author === maya.did && p.value.text === "Tomatoes are ready to share, come by the garden.")).toBe(true);
     expect((await approvalsSigned(page)).slice(before)).toEqual(["Techne"]);
+    // only now a second token, held by Techne to posting alone
+    expect(scopes().at(-1)).toBe(`atproto ${rpcScope("social.scenius.createCirclePost", ap.did)}`);
+    expect(ap.seen.find((s) => s.nsid === "social.scenius.createCirclePost" && !s.error)?.scope).toBe(scopes().at(-1));
     const kept = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Parachute/Approvals/")}&limit=200`)) as { path: string }[];
     // beside the applet's own approval, under a name Vault can show (not a bare id)
     expect(kept.some((n) => n.path.endsWith(`${applet.id}/Posting on Techne`))).toBe(true);
@@ -141,6 +148,11 @@ test("techne: a hostile applet reaches no unlisted method, no write its card doe
     expect(r.plain).toMatchObject({ ok: false, code: "unknown_namespace" });
     // and none of it reached the AppView
     const reached = ap.seen.slice(from).map((s) => s.nsid);
-    expect(reached.filter((n) => !["com.atproto.server.getSession", "social.scenius.getProfile"].includes(n))).toEqual([]);
+    expect(reached.filter((n) => !["/oauth/program/challenge", "/oauth/program/token", "com.atproto.server.getSession", "social.scenius.getProfile"].includes(n))).toEqual([]);
+    // it signed in once, for reading only: no token that could post or follow was ever asked for
+    const asked = ap.seen.slice(from).filter((s) => s.nsid === "/oauth/program/challenge").map((s) => (JSON.parse(s.body) as { scope: string }).scope);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain("rpc:social.scenius.getProfile");
+    expect(asked[0]).not.toMatch(/createCirclePost|offerConnection/);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }
 });

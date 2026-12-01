@@ -10,6 +10,7 @@ import { checkCard, deliveryWrap, forgetWrap, replyWrap, secretRequest, sealPub 
 import { originOf, RESPONSE_HEADERS, type Service } from "../applet/services";
 import { personName } from "../applet/modules/vaults";
 import { fromB64, toB64 } from "./broker";
+import { programSession, ProgramRefused, type SignedProof } from "./programSignIn";
 import { DEFAULTS, codeOf, floored, raise, type Level, type Levels, type LevelsStatus } from "../shell/levelRules";
 
 export const E2E_SIGNER_MARK = "parachute-e2e-test-signer";
@@ -30,6 +31,7 @@ export function e2eNative(secretHex: string): Native {
   const sk = Uint8Array.from(secretHex.match(/../g)!.map((h) => parseInt(h, 16)));
   const pubkey = getPublicKey(sk);
   const sessions = new Map<string, Sess>();
+  const programs = new Map<string, ReturnType<typeof programSession>>();
   // kept for the tab (a test goes to Settings and back, which reloads the page)
   const KEPT = "parachute.e2e.tokens";
   const tokens = new Map<string, string>(Object.entries((() => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}") as Record<string, string>; } catch { return {}; } })()));
@@ -87,7 +89,7 @@ export function e2eNative(secretHex: string): Native {
   const trusted = (session: string, service: string) => { const s = svc(session, service); return s.kind === "nostr-relay" ? (s.approvals?.from ?? []).filter((k) => approvers().some((a) => a.pubkey === k)) : []; };
   return {
     async open(session, applet, services) { sessions.set(session, { applet, services: new Map(services.map((s) => [s.id, s])) }); return { pubkey }; },
-    async close(session) { sessions.delete(session); },
+    async close(session) { sessions.delete(session); for (const k of [...programs.keys()]) if (k.startsWith(`${session}\n`)) programs.delete(k); },
     async relayAuth(session, service, challenge) { const s = svc(session, service); const ev = sign(22242, "", [["relay", s.url], ["challenge", challenge]]); log(session, service, "sign-in", ev.id); return ev; },
     async signEvent(session, service, t) { svc(session, service); const ev = sign(t.kind, t.content, t.tags); log(session, service, `kind ${t.kind}`, ev.id); return ev; },
     async http(session, service, req, typed) {
@@ -110,6 +112,22 @@ export function e2eNative(secretHex: string): Native {
         // a join op's carries the join mark (services.rs JOIN_MARK)
         if (s.join && body?.length) { try { const j = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>; const op = j[s.join.field]; if (typeof op === "string" && s.join.ops.includes(op)) tags.push(["parachute", "join", op]); } catch { /* not JSON */ } }
         const ev = sign(27235, "", tags); headers.authorization = authHeader(ev); log(session, service, `${req.method} ${new URL(url).pathname}`, ev.id);
+      } else if (s.kind === "http" && s.auth === "program" && s.program) {
+        // Techne's program sign-in: a token for this applet and this scope, kept for the session, then the request
+        // with it (services/programSignIn.ts). A platform method is sent on to the AppView by the PDS.
+        const p = s.program, key = `${session}\n${s.id}`;
+        let ps = programs.get(key);
+        if (!ps) programs.set(key, ps = programSession({ pds: new URL(s.url).origin + "/", clientId: p.client, scope: p.scope, pubkey,
+          sign: async (t) => { const ev = finalizeEvent(t, sk) as unknown as SignedProof; log(session, service, "sign-in to Techne", ev.id); return ev; },
+          fetch: (u, init) => fetch(u, { ...init, body: init.body as BodyInit | undefined, redirect: "manual", credentials: "omit" }) }));
+        if (!/^com\.atproto\./.test(req.path.replace(/^\//, ""))) headers["atproto-proxy"] = p.proxy;
+        log(session, service, `${req.method} ${new URL(url).pathname}`);
+        let res;
+        try { res = await ps.request(req.method, url, headers, body); }
+        catch (e) { if (e instanceof ProgramRefused) return { status: e.status === 200 ? 502 : e.status, headers: { "content-type": "application/json" }, body: toB64(new TextEncoder().encode(JSON.stringify({ error: e.code, message: e.detail }))) }; throw e; }
+        const keep: Record<string, string> = {};
+        for (const k of RESPONSE_HEADERS) { const v = res.headers.get(k); if (v) keep[k] = v; }
+        return { status: res.status, headers: keep, body: toB64(new Uint8Array(await res.arrayBuffer())) };
       } else if (s.kind === "http" && s.auth === "token") {
         const sealed = tokens.get(tokenKey(sess(session).applet.subject, s));
         if (sealed) headers.authorization = `Bearer ${nip44.decrypt(sealed, selfKey())}`;

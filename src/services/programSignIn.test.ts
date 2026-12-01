@@ -1,0 +1,95 @@
+// @vitest-environment node
+// Techne's program sign-in against the stand-in PDS (e2e/services/techne.ts), over real HTTP on loopback: the same
+// code the web build's test signer runs, with a made-up key. What must hold: the token is bound and scoped, a NIP-98
+// event is never taken, and the person's switch ends it.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { startTechne, rpcScope, METHODS as APP_METHODS, type Account } from "../../e2e/services/techne";
+import { METHODS, parseTechne, scopeOf, techneServices } from "../applet/techne";
+import { makeDpopKey, programSession, programSignIn, ProgramRefused, type Fetch, type ProofTemplate, type SignedProof } from "./programSignIn";
+
+const sk = generateSecretKey(), ME = getPublicKey(sk);
+const stranger = generateSecretKey();
+// made up
+const maya: Account = { did: "did:plc:e2emaya", handle: "maya.techne.example", displayName: "Maya Example", bio: "Gardener.", programs: true };
+const sign = (key = sk) => async (t: ProofTemplate) => finalizeEvent(t, key) as unknown as SignedProof;
+const f: Fetch = (u, init) => fetch(u, init as RequestInit);
+
+let ap: Awaited<ReturnType<typeof startTechne>>;
+beforeAll(async () => { ap = await startTechne({ [ME]: maya }); });
+afterAll(async () => { await ap.close(); });
+const base = () => ({ pds: `${ap.origin}/`, clientId: ap.clientId, pubkey: ME, sign: sign(), fetch: f });
+const read = () => `atproto ${rpcScope("social.scenius.getProfile", ap.did)}`;
+const proxy = () => ({ "atproto-proxy": `${ap.did}#atproto_appview` });
+const refused = async (p: Promise<unknown>) => { try { await p; } catch (e) { if (e instanceof ProgramRefused) return `${e.step} ${e.status} ${e.code}`; throw e; } return "signed in"; };
+
+describe("program sign-in", () => {
+  it("each capability's token asks only for that capability's methods, all of them in the app's metadata", async () => {
+    const t = parseTechne({ at: `${ap.origin}/`, can: ["read", "post", "follow"] });
+    if (!t.ok || !t.techne) throw new Error("not parsed");
+    expect(Object.keys(METHODS).filter((m) => !APP_METHODS.includes(m))).toEqual([]);
+    expect(scopeOf(t.techne, "post")).toBe(`atproto ${rpcScope("social.scenius.createCirclePost", ap.did)}`);
+    const services = techneServices(t.techne);
+    expect(services.map((s) => [s.id, s.auth, s.program?.client])).toEqual(["read", "post", "follow"].map((c) => [`techne-${c}`, "program", ap.clientId]));
+    // the shell's own services, as the web build's signer runs them: read signs in and reads; it can't post
+    const read = services[0].program!;
+    const s = programSession({ ...base(), clientId: read.client, scope: read.scope });
+    expect((await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, { "atproto-proxy": read.proxy })).status).toBe(200);
+    expect((await s.request("POST", `${ap.origin}/xrpc/social.scenius.offerConnection`, { "atproto-proxy": read.proxy }, new TextEncoder().encode(JSON.stringify({ subject: "did:plc:someone" })))).status).toBe(403);
+  });
+
+  it("signs in with the key and reads its own profile", async () => {
+    const before = ap.seen.length;
+    const s = programSession({ ...base(), scope: read() });
+    const who = await s.who();
+    expect(who).toEqual({ did: maya.did, scope: read() });
+    const session = await s.request("GET", `${ap.origin}/xrpc/com.atproto.server.getSession`, {});
+    expect(JSON.parse(await session.text())).toEqual({ did: maya.did, handle: maya.handle });
+    const profile = await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, proxy());
+    expect(profile.status).toBe(200);
+    expect(JSON.parse(await profile.text())).toMatchObject({ displayName: "Maya Example" });
+    // one proof, of the door's own kind, every tag once
+    const proof = ap.proofs.at(-1)!;
+    expect(proof.kind).toBe(27237);
+    expect(proof.tags.map((t) => t[0]).sort()).toEqual(["challenge", "client_id", "host", "jkt", "method", "purpose", "u"]);
+    expect(ap.seen.slice(before).filter((x) => x.nsid === "social.scenius.getProfile" && x.pubkey === ME && !x.error)).toHaveLength(1);
+  });
+
+  it("a token asked for reading can't post: Techne holds it to its scope", async () => {
+    const s = programSession({ ...base(), scope: read() });
+    const r = await s.request("POST", `${ap.origin}/xrpc/social.scenius.createCirclePost`, { ...proxy(), "content-type": "application/json" }, new TextEncoder().encode(JSON.stringify({ collective: "did:plc:c", post: { text: "x", createdAt: new Date().toISOString() } })));
+    expect(r.status).toBe(403);
+    expect(ap.posts.some((p) => p.value.text === "x")).toBe(false);
+  });
+
+  it("refuses a key that is on no account, and a scope the app doesn't have", async () => {
+    expect(await refused(programSignIn({ ...base(), pubkey: getPublicKey(stranger), sign: sign(stranger), dpop: await makeDpopKey() }))).toBe("token 403 access_denied");
+    expect(await refused(programSignIn({ ...base(), scope: "atproto repo:com.example.note", dpop: await makeDpopKey() }))).toBe("challenge 400 invalid_scope");
+  });
+
+  it("refuses a NIP-98 event, another key's signature, and a proof for another DPoP key", async () => {
+    const nip98 = async (t: ProofTemplate) => finalizeEvent({ ...t, kind: 27235 }, sk) as unknown as SignedProof;
+    expect(await refused(programSignIn({ ...base(), sign: nip98, dpop: await makeDpopKey() }))).toBe("token 400 invalid_grant");
+    expect(await refused(programSignIn({ ...base(), sign: sign(stranger), dpop: await makeDpopKey() }))).toBe("token 400 invalid_grant");
+    const other = await makeDpopKey();
+    const wrongJkt = async (t: ProofTemplate) => finalizeEvent({ ...t, tags: t.tags.map((x) => (x[0] === "jkt" ? ["jkt", other.jkt] : x)) }, sk) as unknown as SignedProof;
+    expect(await refused(programSignIn({ ...base(), sign: wrongJkt, dpop: await makeDpopKey() }))).toBe("token 400 invalid_grant");
+  });
+
+  it("a token lifted to another DPoP key is refused", async () => {
+    const t = await programSignIn({ ...base(), scope: read(), dpop: await makeDpopKey() });
+    const thief = await makeDpopKey();
+    const url = `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`;
+    const r = await fetch(url, { headers: { ...proxy(), authorization: `DPoP ${t.access_token}`, DPoP: await thief.proof("GET", url, { nonce: t.nonce ?? undefined, token: t.access_token }) } });
+    expect(r.status).toBe(401);
+  });
+
+  it("turning the switch off ends it: the next call is refused, and so is signing in again", async () => {
+    const s = programSession({ ...base(), scope: read() });
+    expect((await s.who()).did).toBe(maya.did);
+    maya.programs = false;
+    try {
+      expect(await refused(s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, proxy()))).toBe("token 403 access_denied");
+    } finally { maya.programs = true; }
+  });
+});

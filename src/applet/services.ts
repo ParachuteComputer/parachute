@@ -14,6 +14,10 @@ import denied from "./denied-kinds.json";
 export const SERVICE_KINDS = ["nostr-relay", "http"] as const;
 export const HTTP_AUTHS = ["none", "nip98", "token"] as const;
 export type HttpAuth = (typeof HTTP_AUTHS)[number];
+/** Techne's program sign-in (services/programSignIn.ts): only the shell's own Techne service has it, never an applet's
+ *  declared one (`auth: "program"` isn't in HTTP_AUTHS, so a declaration naming it is refused). `client`: the app's
+ *  client metadata URL; `scope`: what this token may do; `proxy`: the AppView a platform method is sent on to. */
+export type Program = { client: string; scope: string; proxy: string };
 export type PrivateEntry = { kind: 30078; d: string; t: string };
 /** A room a relay service is limited to (docs/design/KEYRING.md): its NIP-29 id, which is enforced, and the applet's
  *  name for it, which the card shows quoted as the applet's own word. */
@@ -30,7 +34,7 @@ export type RelayService = { id: string; kind: "nostr-relay"; url: string; publi
 export type Approve = { field: string; ops: string[] };
 /** `join`: ops that ask to join a private network, signed as you only after this device's join level (the passcode
  *  and the unlock, by default: docs/design/KEYRING.md "Joining a network"). */
-export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth; approve?: Approve; join?: Approve };
+export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; approve?: Approve; join?: Approve; program?: Program };
 export type Service = RelayService | HttpService;
 
 /** The words a card uses for the kinds it knows. Any other kind a service declares is "kind N events". Every kind the

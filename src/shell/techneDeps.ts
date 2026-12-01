@@ -3,7 +3,7 @@
 // request to the AppView through a broker of its own (an http service with NIP-98 that the applet's `services` never
 // reach). The check itself is the module's (applet/modules/techne.ts).
 import type { TechneDeps } from "../applet/modules/techne";
-import { askOf, capRecord, capScope, isWrite, techneService, TECHNE_SERVICE_ID, WHO_AM_I, type Techne, type TechneCap } from "../applet/techne";
+import { askOf, capRecord, capScope, isWrite, METHODS, techneServiceId, techneServices, WHO_AM_I, type Techne, type TechneCap } from "../applet/techne";
 import { deviceTechne, type Signed } from "../applet/techneGrants";
 import { approvalFor, floorOf, raiseFloor, signApproval, signsHere } from "../applet/approvalStore";
 import { revokeFloor, type Subject } from "../applet/approvals";
@@ -61,13 +61,15 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
   const writes = o.techne.can.filter(isWrite);
   let broker: Promise<Broker | null> | null = null;
   const open = () => (broker ??= nativeNow().then((native) => native
-    ? createBroker({ native, session: `t${Math.random().toString(36).slice(2)}`, applet: { name: o.name, subject: o.subject }, services: [techneService(o.techne)], hubs: knownHubs(), emit: () => {}, shell: o.shell() })
+    ? createBroker({ native, session: `t${Math.random().toString(36).slice(2)}`, applet: { name: o.name, subject: o.subject }, services: techneServices(o.techne), hubs: knownHubs(), emit: () => {}, shell: o.shell() })
     : null));
   const send = async (http: "GET" | "POST", nsid: string, params: Record<string, string>, input: unknown) => {
     const b = await open();
     if (!b) throw new Error("Techne needs the Parachute app on a device, which holds your key");
     const q = new URLSearchParams(params).toString();
-    const r = await b.fetch({ service: TECHNE_SERVICE_ID, path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
+    // each capability has its own token; who am I goes with the first the card names
+    const cap = Object.prototype.hasOwnProperty.call(METHODS, nsid) ? METHODS[nsid].cap : o.techne.can[0];
+    const r = await b.fetch({ service: techneServiceId(cap), path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
       ...(http === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(input ?? {}) } : {}) });
     return { status: r.status, body: r.body };
   };
@@ -79,7 +81,9 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
     me: async () => {
       const r = await send("GET", WHO_AM_I, {}, undefined);
       const b = (r.body ?? {}) as { did?: unknown; handle?: unknown };
-      if (r.status !== 200 || typeof b.did !== "string") throw new Error(`Techne doesn't know this key (${r.status}): add it to your account, with programs allowed to sign in`);
+      // the door's own no (403 access_denied): the key isn't on a Techne account, or its switch is off
+      if (r.status === 403) throw new Error("Techne doesn't let this key sign in yet. On your Techne account page, under Ways to sign in, add your key and turn on “Programs can sign in with this key”.");
+      if (r.status !== 200 || typeof b.did !== "string") throw new Error(`Techne didn't sign you in (${r.status})`);
       return { did: b.did, ...(typeof b.handle === "string" ? { handle: b.handle } : {}) };
     },
     close: () => { void broker?.then((b) => b?.close()); broker = null; },
