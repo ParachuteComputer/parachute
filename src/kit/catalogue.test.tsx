@@ -1,8 +1,9 @@
 // The catalogue is the one place the kit's parts are listed (catalogue.ts), and what is made from it can't drift:
-// a part of the kit missing from it fails here, as does a stale Parts applet or docs page, an example that goes around
-// the kit, a prop the kit's types don't have, or an example the kit can't draw.
+// a part of the kit missing from it fails here, as does a stale Parts applet or docs page, an example that doesn't
+// type-check against the kit's own types (a prop, a row's field, a call's name), one that goes around the kit, or one
+// the kit can't draw. What it can't hold: the words beside an example, which a reviewer reads.
 // @vitest-environment jsdom
-import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
@@ -13,13 +14,12 @@ import { checkAppletRecord } from "../applet/check";
 import { transpile } from "../applet/code";
 import { PART_NAMES } from "../applet/kits/modules";
 import { CATALOGUE, GROUPS, LAYOUT } from "./catalogue";
-import { APPLET_PATH, DOCS_PATH, buildApplet, buildDocs, kitShapes, shownCode } from "./catalogue.gen";
+import { APPLET_PATH, DOCS_PATH, buildApplet, buildDocs, buildTypeProbe, kitShapes, shownCode } from "./catalogue.gen";
 import { check } from "./conformance";
 import * as lib from "../frame/lib";
 
 const root = process.cwd();
 const read = (p: string) => readFileSync(join(root, p), "utf8");
-const hasShot = (name: string) => existsSync(join(root, "docs", "components", `${name}.png`));
 afterEach(cleanup);
 
 describe("the catalogue lists the kit", () => {
@@ -52,32 +52,33 @@ describe("its props are the kit's own types", () => {
       if (/^[A-Z]/.test(e.name)) { expect(shapes[e.name].kind, e.name).toBe("component"); expect(shapes[e.name].props.length, e.name).toBeGreaterThan(0); }
     }
   });
-  it("an example gives a part only props its type has", () => {
-    for (const e of CATALOGUE.filter((x) => shapes[x.name].kind === "component")) {
-      const own = shapes[e.name].props.filter((p) => !p.name.includes("[")).map((p) => p.name);
-      const file = ts.createSourceFile("example.tsx", `const drawn = (<>${e.code}</>);`, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
-      let seen = 0;
-      const visit = (n: ts.Node) => {
-        if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && n.tagName.getText(file) === e.name) {
-          seen++;
-          for (const a of n.attributes.properties) {
-            const name = a.name?.getText(file) ?? "";
-            // Button takes a button's own attributes too (its type says so)
-            if (shapes[e.name].more && /^(onClick|disabled|aria-\w+)$/.test(name)) continue;
-            expect(own, `${e.name}: its example uses «${name}», which its type doesn't have`).toContain(name);
-          }
-        }
-        ts.forEachChild(n, visit);
-      };
-      visit(file);
-      expect(seen, `${e.name}: its example doesn't draw it`).toBeGreaterThan(0);
-    }
+  it("every example type-checks against the kit's types, as an applet's code would: props, rows, calls", () => {
+    // the examples, each a function in one module (live or not), and the Parts applet as it is written
+    const dir = mkdtempSync(join(root, ".catalogue-types-"));
+    try {
+      const probe = join(dir, "examples.tsx"), applet = join(dir, "parts.tsx");
+      writeFileSync(probe, buildTypeProbe());
+      writeFileSync(applet, read(APPLET_PATH));
+      const program = ts.createProgram([join(root, "applets", "parachute.d.ts"), probe, applet], {
+        strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+        types: [], typeRoots: [join(root, "node_modules", "@types")],
+      });
+      const said = ts.getPreEmitDiagnostics(program).map((d) => {
+        const at = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
+        return `${d.file?.fileName.replace(dir, "") ?? ""}:${at} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+      });
+      expect(said).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 60_000);
+  it("each part's example draws the part", () => {
+    for (const e of CATALOGUE.filter((x) => shapes[x.name].kind === "component")) expect(shownCode(e), e.name).toMatch(new RegExp(`<${e.name}[\\s>/]`));
   });
 });
 
 describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
-  it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs(undefined, hasShot)));
+  it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);
     for (const e of CATALOGUE) { expect(docs, e.name).toContain(`### ${e.name}\n`); expect(docs, e.name).toContain(shownCode(e)); }
@@ -113,7 +114,7 @@ describe("the app can draw it", () => {
     for (const e of CATALOGUE) {
       const section = container.querySelector(`section[id="${e.name}"]`);
       expect(section, `${e.name}: no section`).toBeTruthy();
-      if (e.live === false) expect(section!.textContent, e.name).toContain("Not drawn here");
+      if (e.live === false) expect(section!.textContent, e.name).toContain("Not drawn here, because");
       else expect(section!.querySelector(".parts-example")?.childElementCount, `${e.name}: its example drew nothing`).toBeGreaterThan(0);
     }
     for (const l of LAYOUT) expect(container.querySelector(`section[id="${l.name}"] .${l.name}`), l.name).toBeTruthy();

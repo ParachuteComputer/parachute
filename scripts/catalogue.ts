@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { APPLET_PATH, DOCS_PATH, buildApplet, buildDocs } from "../src/kit/catalogue.gen.ts";
 
 const root = join(import.meta.dirname, "..");
-const hasShot = (name: string) => existsSync(join(root, "docs", "components", `${name}.png`));
-const made: [string, string][] = [[APPLET_PATH, buildApplet()], [DOCS_PATH, buildDocs(undefined, hasShot)]];
+const made: [string, string][] = [[APPLET_PATH, buildApplet()], [DOCS_PATH, buildDocs()]];
 const check = process.argv.includes("--check");
 let stale = 0;
 for (const [path, text] of made) {

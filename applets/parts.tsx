@@ -1,7 +1,7 @@
 // Parts: every part of the kit, drawn live with made-up content, with when to use it, its props and the code.
 // MADE FROM src/kit/catalogue.ts by `npm run catalogue` (src/kit/catalogue.gen.ts). Don't edit this file: change the
 // catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
-// this file is stale. The app shows it at Settings › Parts for building applets; it asks for nothing of the vault.
+// this file is stale. The app shows it at Settings › Your AI › Parts for building applets; it asks for nothing of the vault.
 import { type ReactNode, useState } from "react";
 import { Button, Card, Days, Drawer, Empty, Field, Fields, List, Loading, MailBody, Note, Page, Problem, Search, still, Table, Tabs, toast, useSaved, useTheme, when, Write } from "parachute";
 
@@ -126,7 +126,7 @@ function ButtonExample() {
   );
 }
 
-function ToastExample() {
+function toastCallExample() {
   return (
     <>
       <div className="pa-actions">
@@ -172,12 +172,12 @@ function NoteExample() {
 function MailBodyExample() {
   return (
     <>
-      <MailBody text={"Hello Dana,\n\nThe proofs are at https://example.com/proofs and I'm at june@example.com.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
+      <MailBody text={"Hello Dana,\n\nThe proofs are ready. Tell me which cover you want.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
     </>
   );
 }
 
-function WhenExample() {
+function whenCallExample() {
   const t = Date.now() - 26 * 60 * 60 * 1000;
   return (
     <>
@@ -193,7 +193,7 @@ function WhenExample() {
   );
 }
 
-function UseSavedExample() {
+function useSavedCallExample() {
   const [count, setCount] = useSaved("catalogue-count", 0);
   return (
     <>
@@ -205,7 +205,7 @@ function UseSavedExample() {
   );
 }
 
-function UseThemeExample() {
+function useThemeCallExample() {
   const theme = useTheme();
   return (
     <>
@@ -214,7 +214,7 @@ function UseThemeExample() {
   );
 }
 
-function StillExample() {
+function stillCallExample() {
   return (
     <>
       <p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>
@@ -222,7 +222,7 @@ function StillExample() {
   );
 }
 
-function PaActionsExample() {
+function paActionsCallExample() {
   return (
     <>
       <div className="pa-actions"><Button kind="primary">Save</Button><Button kind="quiet">Cancel</Button></div>
@@ -230,7 +230,7 @@ function PaActionsExample() {
   );
 }
 
-function PaGridExample() {
+function paGridCallExample() {
   return (
     <>
       <div className="pa-grid">
@@ -242,7 +242,7 @@ function PaGridExample() {
   );
 }
 
-function PaTightExample() {
+function paTightCallExample() {
   return (
     <>
       <div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>
@@ -256,7 +256,7 @@ const PARTS: Part[] = [
     code: "<Page title=\"Reading\" kicker=\"Shelf\" aside={<Button small>Sort</Button>} onRefresh={load}>\n  <List label=\"Reading\" rows={rows} />\n</Page>",
     props: [["title?","ReactNode"],["kicker?","ReactNode"],["aside?","ReactNode"],["back?","{ label: string; onPress: () => void }"],["onRefresh?","() => unknown"],["wide?","boolean"],["scroll?","boolean"],["start?","\"first\" | \"last\""],["className?","string"],["children?","ReactNode"]],
     Example: null },
-  { name: "Tabs", group: "The screen", level: 1, what: "Places to switch between in one screen. The one shown is marked.", use: "Two to five views of the same things (Open, Done; Want, Reading, Finished).", instead: "Not for filters that combine, and not for navigation between applets.", why: "",
+  { name: "Tabs", group: "The screen", level: 1, what: "Places to switch between in one screen. The one shown is marked.", use: "A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.", instead: "Not for filters that combine, and not for navigation between applets.", why: "",
     code: "const [tab, setTab] = useState(\"reading\");\n\n<Tabs label=\"Shelves\" current={tab} onChange={setTab}\n  tabs={[{ key: \"reading\", label: \"Reading\", count: 2 }, { key: \"want\", label: \"Want to read\" }, { key: \"read\", label: \"Read\" }]} />",
     props: [["label","string"],["tabs","readonly { key: string; label: ReactNode; count?: number }[]"],["current","string"],["onChange","(key: string) => void"]],
     Example: TabsExample },
@@ -311,7 +311,7 @@ const PARTS: Part[] = [
   { name: "toast", group: "Actions", level: 1, what: "A short word after an action, rising at the foot of the screen and gone by itself.", use: "Saying what a tap did: \"Saved\", \"Not sent: offline\". With `{ error: true }` for what failed after an action.", instead: "Not for what failed while reading: that is `Problem`, which stays and offers Try again.", why: "",
     code: "<div className=\"pa-actions\">\n  <Button onClick={() => toast(\"Saved\")}>Say it worked</Button>\n  <Button onClick={() => toast(\"Not saved: it changed somewhere else\", { error: true })}>Say it failed</Button>\n</div>",
     props: [["toast(text: string, opts?: { error?: boolean }): void",""]],
-    Example: ToastExample },
+    Example: toastCallExample },
   { name: "Empty", group: "States", level: 1, what: "What shows when there is nothing yet: a sprig and a line.", use: "An empty list. Say what to do next, in the person's words.", instead: "", why: "",
     code: "<Empty>No books yet. Add one above, or ask your AI.</Empty>",
     props: [["children?","ReactNode"]],
@@ -328,8 +328,8 @@ const PARTS: Part[] = [
     code: "<Note path=\"Recipes/Rye bread\" body={\"## Rye bread\\n\\nMix 500 g rye with water and **rest it overnight**.\\n\\n- [ ] Feed the starter\\n- [x] Buy caraway\"} />",
     props: [["id?","string"],["body","string"],["path?","string"],["tags?","readonly string[]"],["fields?","Record<string, unknown>"],["onLink?","(target: string) => void"],["fetchBlob?","(src: string) => Promise<Blob>"]],
     Example: NoteExample },
-  { name: "MailBody", group: "Notes and links", level: 9, what: "A message's body as a good mail app draws it, its HTML made safe.", use: "Mail, or any text or HTML that came from someone else. Web pictures wait for the person's yes.", instead: "", why: "",
-    code: "<MailBody text={\"Hello Dana,\\n\\nThe proofs are at https://example.com/proofs and I'm at june@example.com.\\n\\n> On Monday you wrote:\\n> Send them when they're ready.\"} />",
+  { name: "MailBody", group: "Notes and links", level: 9, what: "A message's body as a good mail app draws it, its HTML made safe.", use: "Mail, or any text or HTML that came from someone else. Its addresses are links (they open with `links` on the card), a quoted reply is folded, and web pictures wait for the person's yes.", instead: "", why: "",
+    code: "<MailBody text={\"Hello Dana,\\n\\nThe proofs are ready. Tell me which cover you want.\\n\\n> On Monday you wrote:\\n> Send them when they're ready.\"} />",
     props: [["html?","string | null"],["text?","string | null"],["pictures?","boolean"],["onShowPictures?","() => void"],["inline?","(cid: string) => Promise<Blob | null>"]],
     Example: MailBodyExample },
   { name: "Link", group: "Notes and links", level: 1, what: "One link to a note or a web address.", use: "Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).", instead: "Never an anchor of your own. To open a row's record, `link.open(record)` in its `onPress`.", why: "it asks the app where a note lives, which an applet does with `open` on its card",
@@ -347,32 +347,32 @@ const PARTS: Part[] = [
   { name: "when", group: "Time and state", level: 1, what: "Dates and times, said one way in every applet, in the person's language.", use: "Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since. A date alone (`\"2026-11-21\"`) is that day on this device.", instead: "Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`) or a slice of an ISO string.", why: "",
     code: "const t = Date.now() - 26 * 60 * 60 * 1000;\n\n<List label=\"One time, six ways\" rows={[\n  { key: \"short\", title: \"when.short(t)\", aside: when.short(t) },\n  { key: \"day\", title: \"when.day(t)\", aside: when.day(t) },\n  { key: \"date\", title: \"when.date(t)\", aside: when.date(t) },\n  { key: \"time\", title: \"when.time(t)\", aside: when.time(t) },\n  { key: \"ago\", title: \"when.ago(t)\", aside: when.ago(t) },\n  { key: \"full\", title: \"when.full(t)\", aside: when.full(t) },\n]} />",
     props: [["time","(t: unknown) => string"],["day","(t: unknown, now?: Date) => string"],["date","(t: unknown, now?: Date) => string"],["short","(t: unknown, now?: Date) => string"],["full","(t: unknown, now?: Date) => string"],["ago","(t: unknown, now?: Date) => string"],["stamp","(t: unknown) => string"],["path","(t: unknown, seconds?: boolean) => string"],["parse","(t: unknown) => Date | null"]],
-    Example: WhenExample },
+    Example: whenCallExample },
   { name: "useSaved", group: "Time and state", level: 1, what: "`useState` that the app keeps on this device.", use: "A draft, the tab it was on, the item open: anything that should be there when the applet opens again.", instead: "Never the browser's own storage: the frame has none. What should follow the person to another device is a field on a record.", why: "",
     code: "const [count, setCount] = useSaved(\"catalogue-count\", 0);\n\n<div className=\"pa-actions\">\n  <Button onClick={() => setCount(count + 1)}>Count one more</Button>\n  <span>{count} so far</span>\n</div>",
     props: [["useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void]",""]],
-    Example: UseSavedExample },
+    Example: useSavedCallExample },
   { name: "useTheme", group: "Time and state", level: 1, what: "The person's look as values: its colours, `scheme`, `density`, `motion`.", use: "Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).", instead: "", why: "",
     code: "const theme = useTheme();\n\n<p>{theme ? `This screen is ${theme.scheme}, ${theme.density}, ${theme.motion}.` : \"Asking the app for the look…\"}</p>",
     props: [["useTheme(): Record<string, string> | null",""]],
-    Example: UseThemeExample },
+    Example: useThemeCallExample },
   { name: "still", group: "Time and state", level: 7, what: "Whether nothing should move now: reduced motion, an e-paper screen, a still theme.", use: "Before any motion your own code makes (a drag, `requestAnimationFrame`). CSS on the theme's times needs nothing: they are 0 then.", instead: "", why: "",
     code: "<p>{still() ? \"Nothing moves on this screen.\" : \"This screen may move.\"}</p>",
     props: [["still(): boolean",""]],
-    Example: StillExample },
+    Example: stillCallExample },
   { name: "voiceNote", group: "Time and state", level: 1, what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.", use: "In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.", instead: "", why: "it writes a record and attaches the recording, so it needs a vault",
     code: "<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />",
     props: [["voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>",""]],
     Example: null },
-  { name: "useTranscripts", group: "Time and state", level: 1, what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.", use: "With `voiceNote`, on the list that shows the new note.", instead: "", why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
-    code: "const words = useTranscripts(notes.map((n) => n.body), load);\n<List label=\"Notes\" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body ?? \"\") }))} />",
-    props: [["useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { say(body: string): string; strip(body: string): string; again(): void }",""]],
+  { name: "useTranscripts", group: "Time and state", level: 1, what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.", use: "With `voiceNote`, on the list that shows the new note: `say(body)` is the waiting line (or null once the words are in), `strip(body)` the text without the hub's marker.", instead: "", why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
+    code: "const words = useTranscripts(notes.map((n) => n.body), load);\n\n<List label=\"Notes\" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />",
+    props: [["useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void }",""]],
     Example: null },
 ];
 const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNode }[] = [
-  { name: "pa-actions", what: "Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's.", code: "<div className=\"pa-actions\"><Button kind=\"primary\">Save</Button><Button kind=\"quiet\">Cancel</Button></div>", Example: PaActionsExample },
-  { name: "pa-grid", what: "Lists or cards side by side when there is room (about 280 px each), one under another on a phone. With `Page wide` for a board.", code: "<div className=\"pa-grid\">\n  <Card title=\"In progress\"><p>2 projects</p></Card>\n  <Card title=\"Overdue\"><p>1 project</p></Card>\n  <Card title=\"Budget\"><p>4,500</p></Card>\n</div>", Example: PaGridExample },
-  { name: "pa-tight", what: "Buttons stacked with no gap between them, each keeping its own tap.", code: "<div className=\"pa-tight\"><Button small>Mon</Button><Button small>Tue</Button></div>", Example: PaTightExample },
+  { name: "pa-actions", what: "Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's.", code: "<div className=\"pa-actions\"><Button kind=\"primary\">Save</Button><Button kind=\"quiet\">Cancel</Button></div>", Example: paActionsCallExample },
+  { name: "pa-grid", what: "Lists or cards side by side when there is room (about 280 px each), one under another on a phone. With `Page wide` for a board.", code: "<div className=\"pa-grid\">\n  <Card title=\"In progress\"><p>2 projects</p></Card>\n  <Card title=\"Overdue\"><p>1 project</p></Card>\n  <Card title=\"Budget\"><p>4,500</p></Card>\n</div>", Example: paGridCallExample },
+  { name: "pa-tight", what: "For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself.", code: "<div className=\"pa-tight\"><Button small>Mon</Button><Button small>Tue</Button></div>", Example: paTightCallExample },
 ];
 const GROUPS = ["All","The screen","Showing things","Taking words","Actions","States","Notes and links","Time and state","Layout"];
 
@@ -386,8 +386,8 @@ function Shown({ p }: { p: Part }) {
     <section className="parts-part" id={p.name} aria-label={p.name}>
       <h2>{p.name}</h2>
       <p><Words>{p.what}</Words></p>
-      {p.Example ? <div className="parts-example"><p.Example /></div> : <p className="parts-quiet">Not drawn here: {p.why}.</p>}
-      <p><strong>Use it for.</strong> <Words>{p.use}</Words></p>
+      {p.Example ? <div className="parts-example"><p.Example /></div> : <p className="parts-quiet">Not drawn here, because {p.why}.</p>}
+      <p><strong>When.</strong> <Words>{p.use}</Words></p>
       {p.instead && <p><strong>Instead.</strong> <Words>{p.instead}</Words></p>}
       <details>
         <summary>The code{p.props.length ? " and its props" : ""}</summary>
@@ -410,7 +410,7 @@ export default function Parts() {
         .parts-quiet { color: var(--muted); }
         .parts-part pre { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
       `}</style>
-      <p>Every part an applet imports from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
+      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
       {parts.map((p) => <Shown key={p.name} p={p} />)}
       {(group === "All" || group === "Layout") && LAYOUT.map((l) => (

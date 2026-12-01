@@ -58,7 +58,8 @@ export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.
   return out;
 }
 
-const exampleName = (name: string) => `${name[0].toUpperCase()}${name.slice(1)}Example`;
+/** A function's name for a part's example: `ListExample`; a call's, which may share a part's letters (link, Link): `linkCallExample`. */
+export const exampleName = (name: string) => (/^[A-Z]/.test(name) ? `${name}Example` : `${name}CallExample`);
 const indent = (s: string, by: string) => s.split("\n").map((l) => (l ? by + l : l)).join("\n");
 /** The example as an applet would write it: its state, then what it draws. */
 export const shownCode = (e: Entry) => (e.setup ? `${e.setup}\n\n${e.code}` : e.code);
@@ -78,7 +79,7 @@ export function buildApplet(shapes = kitShapes()): string {
   return `// Parts: every part of the kit, drawn live with made-up content, with when to use it, its props and the code.
 // MADE FROM src/kit/catalogue.ts by \`npm run catalogue\` (src/kit/catalogue.gen.ts). Don't edit this file: change the
 // catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
-// this file is stale. The app shows it at Settings › Parts for building applets; it asks for nothing of the vault.
+// this file is stale. The app shows it at Settings › Your AI › Parts for building applets; it asks for nothing of the vault.
 import { type ReactNode, useState } from "react";
 import { ${kitNames.join(", ")} } from "parachute";
 
@@ -105,8 +106,8 @@ function Shown({ p }: { p: Part }) {
     <section className="parts-part" id={p.name} aria-label={p.name}>
       <h2>{p.name}</h2>
       <p><Words>{p.what}</Words></p>
-      {p.Example ? <div className="parts-example"><p.Example /></div> : <p className="parts-quiet">Not drawn here: {p.why}.</p>}
-      <p><strong>Use it for.</strong> <Words>{p.use}</Words></p>
+      {p.Example ? <div className="parts-example"><p.Example /></div> : <p className="parts-quiet">Not drawn here, because {p.why}.</p>}
+      <p><strong>When.</strong> <Words>{p.use}</Words></p>
       {p.instead && <p><strong>Instead.</strong> <Words>{p.instead}</Words></p>}
       <details>
         <summary>The code{p.props.length ? " and its props" : ""}</summary>
@@ -129,7 +130,7 @@ export default function Parts() {
         .parts-quiet { color: var(--muted); }
         .parts-part pre { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
       \`}</style>
-      <p>Every part an applet imports from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
+      <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
       {parts.map((p) => <Shown key={p.name} p={p} />)}
       {(group === "All" || group === "Layout") && LAYOUT.map((l) => (
@@ -146,6 +147,16 @@ export default function Parts() {
 `;
 }
 
+/** Every example as code an applet could hold, live or not, each in a function of its own: what catalogue.test.tsx
+ *  type-checks against applets/parachute.d.ts, so an example can't name a prop, a row's field or a call the kit lacks. */
+export function buildTypeProbe(): string {
+  const body = CATALOGUE.map((e) => {
+    const lead = [e.given, e.setup].filter(Boolean).map((l) => indent(l!, "  ")).join("\n");
+    return `export function ${exampleName(e.name)}() {\n${lead ? `${lead}\n` : ""}  return (\n    <>\n${indent(e.code, "      ")}\n    </>\n  );\n}`;
+  }).join("\n\n");
+  return `import { useState } from "react";\nimport { ${[...new Set([...Object.keys(PART_LEVEL), "vault"])].join(", ")} } from "parachute";\nvoid useState;\n\n${body}\n`;
+}
+
 const mdCell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
 /** A heading's anchor as GitHub and the docs site make it: lower case, and -1 for the second of a name (link after Link). */
 function anchors(names: readonly string[]): Record<string, string> {
@@ -154,10 +165,9 @@ function anchors(names: readonly string[]): Record<string, string> {
   return out;
 }
 /** The pictures in docs/components/ that show a part under another name. */
-const SHOT: Record<string, string> = { Problem: "loading-and-problem" };
 
 /** docs/COMPONENTS.md: the same catalogue as one page of markdown, for a person, the docs site and an AI. */
-export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boolean = () => false): string {
+export function buildDocs(shapes = kitShapes()): string {
   // in the order the headings come: by group
   const at = anchors(GROUPS.flatMap((g) => CATALOGUE.filter((x) => x.group === g).map((x) => x.name)));
   const out: string[] = [
@@ -165,11 +175,12 @@ export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boole
     "",
     "<!-- MADE FROM src/kit/catalogue.ts by `npm run catalogue`. Don't edit this page: change the catalogue (the words and examples) or applets/parachute.d.ts (the props) and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
     "",
-    "Every part an applet imports from `\"parachute\"`: what it is, when to use it, what to use instead, its props and an",
-    "example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on a",
-    "phone and a computer, with no CSS of its own.",
+    "Every part an applet draws with, from `\"parachute\"`: what it is, when to use it, what to use instead, its props and",
+    "an example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on",
+    "a phone and a computer, with no CSS of its own. (The calls that read and write, `vault`, `app`, `ready` and the rest,",
+    "are in WRITE-AN-APPLET.md, below.)",
     "",
-    "- **Live:** the app draws every example on this page in your own look: Settings › Parts for building applets.",
+    "- **Live:** the app draws most of these examples in your own look: Settings › Your AI › Parts for building applets.",
     "- **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).",
     "- **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
     "",
@@ -186,12 +197,10 @@ export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boole
     for (const e of CATALOGUE.filter((x) => x.group === g)) {
       const s = shapes[e.name];
       out.push(`### ${e.name}`, "", e.what, "");
-      const shot = SHOT[e.name] ?? e.name.toLowerCase();
-      if (hasShot(shot)) out.push(`![${e.name}](components/${shot}.png)`, "");
-      out.push(`**Use it for.** ${e.use}`, "");
+      out.push(`**When.** ${e.use}`, "");
       if (e.instead) out.push(`**Instead.** ${e.instead}`, "");
       out.push("```tsx", shownCode(e), "```", "");
-      if (e.live === false) out.push(`Not drawn in the app's Parts page: ${e.why}.`, "");
+      if (e.live === false) out.push(`Not drawn in the app's Parts page, because ${e.why}.`, "");
       if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
       else if (s?.props.length) {
         out.push(s.kind === "component" ? "| Prop | Type |" : "| Call | Type |", "|---|---|", ...s.props.map((p) => `| \`${p.name}${p.optional ? "?" : ""}\` | \`${mdCell(p.type)}\` |`), "");
@@ -206,7 +215,6 @@ export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boole
   out.push(
     "## Plain HTML",
     "",
-    ...(hasShot("plain-html") ? ["![Plain HTML](components/plain-html.png)", ""] : []),
     "Bare elements are drawn in the theme too, in TSX and in an HTML applet: a heading, a paragraph, a link, a",
     "`<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. In an HTML applet the parts' classes work:",
     "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`, `<ul>` inside `<div class=\"pa-list\">`.",
@@ -219,9 +227,15 @@ export function buildDocs(shapes = kitShapes(), hasShot: (name: string) => boole
     "   ([THEME.md](THEME.md)). Most things stay here.",
     "2. **Wait for the second use.** When another applet needs the same thing, or an AI keeps redrawing it, it is a",
     "   candidate ([INVENTORY.md](INVENTORY.md) is where the first parts came from).",
-    "3. **Move it into the kit** in one change: the component in `src/kit/` on the tokens only, its `pa-` rules in",
-    "   `src/kit/parts.css`, its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`, the next level), its type",
-    "   in `applets/parachute.d.ts`, and its entry in `src/kit/catalogue.ts` (what, when, instead, an example).",
+    "3. **Move it into the kit** in one change. Each of these fails the type check or a test if left out:",
+    "   - the component in `src/kit/`, drawn on the tokens only, and its `pa-` rules in `src/kit/parts.css`;",
+    "   - its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`): the next level, and `APP_LEVEL`",
+    "     (`src/applet/level.ts`) rises to it;",
+    "   - both kit entries, which hand it to applets (`src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts`), and",
+    "     `src/frame/lib.ts`, which hands it to a frame of the person's;",
+    "   - its type in `applets/parachute.d.ts` (its props here come from there);",
+    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example), and its row in the parts table of",
+    "     [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md) with the level it came in.",
     "4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in",
     "   the catalogue, its example follows the design rules, and both files are fresh.",
     "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.",

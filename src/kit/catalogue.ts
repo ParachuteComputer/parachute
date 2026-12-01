@@ -1,9 +1,9 @@
 // The parts catalogue: every part the kit gives an applet, said once. For each: what it is, when to use it, what to use
 // instead, and a small example that the app really draws. Everything that lists the parts is made from this file
 // (scripts/catalogue.ts): docs/COMPONENTS.md, which the docs site and an AI read as markdown, and applets/parts.tsx,
-// the Parts applet the app shows at Settings › Parts for building applets. The props come from applets/parachute.d.ts,
+// the Parts applet the app shows at Settings › Your AI › Parts for building applets. The props come from applets/parachute.d.ts,
 // so a prop is never written twice. catalogue.test.tsx fails when a part of the kit (PART_NAMES) is missing here, when
-// either file is stale, or when an example goes around the kit.
+// either file is stale, when an example doesn't type-check against the kit's types, or when one goes around the kit.
 //
 // To add a part to the kit: docs/COMPONENTS.md, "Adding a part".
 import type { PartName } from "../applet/kits/modules.ts";
@@ -28,11 +28,14 @@ export type Entry = {
   live?: false;
   /** With `live: false`: why it isn't drawn. */
   why?: string;
+  /** With `live: false`: declarations for the names its example uses and doesn't define (its records, its state), so
+   *  the example is type-checked against the kit's types like the live ones. Never shown. */
+  given?: string;
 };
 
 export const CATALOGUE: readonly Entry[] = [
   // ── the screen ──
-  { name: "Page", group: "The screen", live: false, why: "this page is one: its title, its width and its margins are Page's",
+  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "this page is one: its title, its width and its margins are Page's",
     what: "The applet's screen: its title, one width and margin, a way back, pull to read again.",
     use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.",
     instead: "Never a main element or a page title of your own.",
@@ -41,7 +44,7 @@ export const CATALOGUE: readonly Entry[] = [
 </Page>` },
   { name: "Tabs", group: "The screen",
     what: "Places to switch between in one screen. The one shown is marked.",
-    use: "Two to five views of the same things (Open, Done; Want, Reading, Finished).",
+    use: "A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.",
     instead: "Not for filters that combine, and not for navigation between applets.",
     setup: `const [tab, setTab] = useState("reading");`,
     code: `<Tabs label="Shelves" current={tab} onChange={setTab}
@@ -59,7 +62,7 @@ export const CATALOGUE: readonly Entry[] = [
     <Button kind="quiet" onClick={() => setOpen(false)}>Close</Button>
   </div>
 </Drawer>` },
-  { name: "Pages", group: "The screen", live: false, why: "it fills the room its box gives it, so it needs a screen of its own",
+  { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
     what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.",
     use: "Only for a conversation or a log that opens at its newest (`start=\"last\"`). Every other screen scrolls as a `Page`.",
     code: `<Pages start="last">
@@ -126,7 +129,7 @@ export const CATALOGUE: readonly Entry[] = [
     setup: `const [found, setFound] = useState("");`,
     code: `<Search label="Search the shelf" placeholder="Search" live={300} onSearch={setFound} />
 <p>{found ? \`Looking for “\${found}”\` : "Nothing typed yet."}</p>` },
-  { name: "Record", group: "Taking words", live: false, why: "it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card",
+  { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card",
     what: "The microphone button: the app's own recorder.",
     use: "A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.",
     instead: "Never the browser's microphone: the frame has none.",
@@ -178,8 +181,8 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<Note path="Recipes/Rye bread" body={"## Rye bread\\n\\nMix 500 g rye with water and **rest it overnight**.\\n\\n- [ ] Feed the starter\\n- [x] Buy caraway"} />` },
   { name: "MailBody", group: "Notes and links",
     what: "A message's body as a good mail app draws it, its HTML made safe.",
-    use: "Mail, or any text or HTML that came from someone else. Web pictures wait for the person's yes.",
-    code: `<MailBody text={"Hello Dana,\\n\\nThe proofs are at https://example.com/proofs and I'm at june@example.com.\\n\\n> On Monday you wrote:\\n> Send them when they're ready."} />` },
+    use: "Mail, or any text or HTML that came from someone else. Its addresses are links (they open with `links` on the card), a quoted reply is folded, and web pictures wait for the person's yes.",
+    code: `<MailBody text={"Hello Dana,\\n\\nThe proofs are ready. Tell me which cover you want.\\n\\n> On Monday you wrote:\\n> Send them when they're ready."} />` },
   { name: "Link", group: "Notes and links", live: false, why: "it asks the app where a note lives, which an applet does with `open` on its card",
     what: "One link to a note or a web address.",
     use: "Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).",
@@ -189,7 +192,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "Plain text with the links in it drawn as `Link`s.",
     use: "A message or a line someone wrote that may name notes. With `web`, its web addresses too.",
     code: `<Linked text="Proofs are in [[Autumn catalogue]]; the brief is at https://example.com/brief" web />` },
-  { name: "link", group: "Notes and links", live: false, why: "it opens notes in the app, which an applet does with `open` on its card",
+  { name: "link", group: "Notes and links", live: false, given: `const books = [{ id: "1", path: "Books/The Overstory" }];`, why: "it opens notes in the app, which an applet does with `open` on its card",
     what: "The links as calls: open a note, follow a link, find the links in text.",
     use: "`link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.",
     code: `<List label="Books" rows={books.map((b) => ({ key: b.id, title: b.path.replace("Books/", ""), onPress: () => link.open(b) }))} />` },
@@ -230,11 +233,11 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.",
     use: "In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.",
     code: `<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body }))} />` },
-  { name: "useTranscripts", group: "Time and state", live: false, why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
+  { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
     what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.",
-    use: "With `voiceNote`, on the list that shows the new note.",
-    code: `const words = useTranscripts(notes.map((n) => n.body), load);
-<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body ?? "") }))} />` },
+    use: "With `voiceNote`, on the list that shows the new note: `say(body)` is the waiting line (or null once the words are in), `strip(body)` the text without the hub's marker.",
+    setup: `const words = useTranscripts(notes.map((n) => n.body), load);`,
+    code: `<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />` },
 ];
 
 /** The class names an applet lays things out with, with no CSS of its own. Each is a rule in parts.css. */
@@ -247,6 +250,6 @@ export const LAYOUT: readonly { name: string; what: string; code: string }[] = [
   <Card title="Overdue"><p>1 project</p></Card>
   <Card title="Budget"><p>4,500</p></Card>
 </div>` },
-  { name: "pa-tight", what: "Buttons stacked with no gap between them, each keeping its own tap.",
+  { name: "pa-tight", what: "For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself.",
     code: `<div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>` },
 ];

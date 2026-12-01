@@ -2,11 +2,12 @@
 
 <!-- MADE FROM src/kit/catalogue.ts by `npm run catalogue`. Don't edit this page: change the catalogue (the words and examples) or applets/parachute.d.ts (the props) and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->
 
-Every part an applet imports from `"parachute"`: what it is, when to use it, what to use instead, its props and an
-example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on a
-phone and a computer, with no CSS of its own.
+Every part an applet draws with, from `"parachute"`: what it is, when to use it, what to use instead, its props and
+an example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on
+a phone and a computer, with no CSS of its own. (The calls that read and write, `vault`, `app`, `ready` and the rest,
+are in WRITE-AN-APPLET.md, below.)
 
-- **Live:** the app draws every example on this page in your own look: Settings › Parts for building applets.
+- **Live:** the app draws most of these examples in your own look: Settings › Your AI › Parts for building applets.
 - **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).
 - **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).
 
@@ -45,7 +46,7 @@ phone and a computer, with no CSS of its own.
 | While a voice note waits for its words: reads again a few times, and says the line to show meanwhile | [`useTranscripts`](#usetranscripts) |
 | Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's | [`pa-actions`](#pa-actions) |
 | Lists or cards side by side when there is room (about 280 px each), one under another on a phone. With `Page wide` for a board | [`pa-grid`](#pa-grid) |
-| Buttons stacked with no gap between them, each keeping its own tap | [`pa-tight`](#pa-tight) |
+| For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself | [`pa-tight`](#pa-tight) |
 
 ## The screen
 
@@ -53,7 +54,7 @@ phone and a computer, with no CSS of its own.
 
 The applet's screen: its title, one width and margin, a way back, pull to read again.
 
-**Use it for.** Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.
+**When.** Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.
 
 **Instead.** Never a main element or a page title of your own.
 
@@ -63,7 +64,7 @@ The applet's screen: its title, one width and margin, a way back, pull to read a
 </Page>
 ```
 
-Not drawn in the app's Parts page: this page is one: its title, its width and its margins are Page's.
+Not drawn in the app's Parts page, because this page is one: its title, its width and its margins are Page's.
 
 | Prop | Type |
 |---|---|
@@ -82,9 +83,7 @@ Not drawn in the app's Parts page: this page is one: its title, its width and it
 
 Places to switch between in one screen. The one shown is marked.
 
-![Tabs](components/tabs.png)
-
-**Use it for.** Two to five views of the same things (Open, Done; Want, Reading, Finished).
+**When.** A few views of the same things (Open, Done; Want, Reading, Finished). More than fit scroll sideways.
 
 **Instead.** Not for filters that combine, and not for navigation between applets.
 
@@ -106,7 +105,7 @@ const [tab, setTab] = useState("reading");
 
 A panel that rises from the foot of the screen over the page.
 
-**Use it for.** A record's detail, a short form or a choice, opened from a row. It follows the finger and gives focus back.
+**When.** A record's detail, a short form or a choice, opened from a row. It follows the finger and gives focus back.
 
 **Instead.** Not a second screen: a long form or a reading view is a screen of its own (hold `onBack`).
 
@@ -137,7 +136,7 @@ Level 4: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A part of a screen that scrolls on its own: a talk between a head and the line you write in.
 
-**Use it for.** Only for a conversation or a log that opens at its newest (`start="last"`). Every other screen scrolls as a `Page`.
+**When.** Only for a conversation or a log that opens at its newest (`start="last"`). Every other screen scrolls as a `Page`.
 
 ```tsx
 <Pages start="last">
@@ -145,7 +144,7 @@ A part of a screen that scrolls on its own: a talk between a head and the line y
 </Pages>
 ```
 
-Not drawn in the app's Parts page: it fills the room its box gives it, so it needs a screen of its own.
+Not drawn in the app's Parts page, because it fills the room its box gives it, so it needs a screen of its own.
 
 | Prop | Type |
 |---|---|
@@ -163,9 +162,7 @@ Level 7: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 Things of a kind, as rows under a label.
 
-![List](components/list.png)
-
-**Use it for.** Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.
+**When.** Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.
 
 **Instead.** Never a list element of your own, and never one `Card` per row. A status is a word in `aside` or `meta`, not a coloured pill.
 
@@ -201,9 +198,7 @@ Things of a kind, as rows under a label.
 
 A block that stands apart from the rows around it, with a title.
 
-![Card](components/card.png)
-
-**Use it for.** A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.
+**When.** A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.
 
 **Instead.** Use few: rows are a `List`, not cards. For cards side by side, put them in a `pa-grid`.
 
@@ -223,9 +218,7 @@ A block that stands apart from the rows around it, with a title.
 
 Records as rows and columns. The first column stays in view; a header can sort.
 
-![Table](components/table.png)
-
-**Use it for.** When the columns are the point: orders with a total and a date, figures to compare.
+**When.** When the columns are the point: orders with a total and a date, figures to compare.
 
 **Instead.** On a phone a `List` reads better for anything with fewer than three columns.
 
@@ -253,9 +246,7 @@ Level 3: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A record's fields, name and value, each changed where it stands.
 
-![Fields](components/fields.png)
-
-**Use it for.** A record's detail or a short form over its fields: a choice, a number, a date, yes or no. `onSave(name, value)` runs as each is changed.
+**When.** A record's detail or a short form over its fields: a choice, a number, a date, yes or no. `onSave(name, value)` runs as each is changed.
 
 **Instead.** Not for free text: that is `Write`.
 
@@ -279,9 +270,7 @@ Level 3: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 What happened, a day at a time: a strip of marks, weeks set apart, today marked.
 
-![Days](components/days.png)
-
-**Use it for.** A habit's last four weeks, a streak, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.
+**When.** A habit's last four weeks, a streak, how often something was written. Give `counts` (one number a day, today last) or `times`. With `inline` it sits in a row's `meta`.
 
 **Instead.** It shows; it is not a control. The kit has no progress bar: say progress in words ("3 of 5 this week") or with `Days`.
 
@@ -303,9 +292,7 @@ What happened, a day at a time: a strip of marks, weeks set apart, today marked.
 
 One line to write on, with its one action.
 
-![Field](components/field.png)
-
-**Use it for.** Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.
+**When.** Adding a thing by name: a task, a book, a client. `onAction(text)` runs on the button or Enter, and the line clears itself.
 
 **Instead.** Never a raw input. Several values at once are `Fields`; more than a line is `Write`.
 
@@ -327,9 +314,7 @@ One line to write on, with its one action.
 
 A box to write in, and its action.
 
-![Write](components/write.png)
-
-**Use it for.** A note, a message, a longer answer. `line` makes it one line that grows; `dock` pins it at the foot of the screen, as a chat's box.
+**When.** A note, a message, a longer answer. `line` makes it one line that grows; `dock` pins it at the foot of the screen, as a chat's box.
 
 **Instead.** Never a raw textarea.
 
@@ -363,9 +348,7 @@ const [draft, setDraft] = useState("");
 
 A search box. Enter searches; emptying it searches for nothing.
 
-![Search](components/search.png)
-
-**Use it for.** Finding among more rows than fit a screen. With `live`, it searches at each pause in typing.
+**When.** Finding among more rows than fit a screen. With `live`, it searches at each pause in typing.
 
 ```tsx
 const [found, setFound] = useState("");
@@ -387,7 +370,7 @@ const [found, setFound] = useState("");
 
 The microphone button: the app's own recorder.
 
-**Use it for.** A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.
+**When.** A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.
 
 **Instead.** Never the browser's microphone: the frame has none.
 
@@ -397,7 +380,7 @@ The microphone button: the app's own recorder.
 </Write>
 ```
 
-Not drawn in the app's Parts page: it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card.
+Not drawn in the app's Parts page, because it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card.
 
 | Prop | Type |
 |---|---|
@@ -415,9 +398,7 @@ Not drawn in the app's Parts page: it opens the app's recorder, which an applet 
 
 A button in the app's look.
 
-![Button](components/button.png)
-
-**Use it for.** `primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card. It takes `onClick`.
+**When.** `primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card. It takes `onClick`.
 
 **Instead.** Never a raw button element, and never a colour of your own on one. Side by side, they go in a `pa-actions` row.
 
@@ -442,7 +423,7 @@ It also takes a button's own attributes (`onClick`, `disabled`, `aria-label`…)
 
 A short word after an action, rising at the foot of the screen and gone by itself.
 
-**Use it for.** Saying what a tap did: "Saved", "Not sent: offline". With `{ error: true }` for what failed after an action.
+**When.** Saying what a tap did: "Saved", "Not sent: offline". With `{ error: true }` for what failed after an action.
 
 **Instead.** Not for what failed while reading: that is `Problem`, which stays and offers Try again.
 
@@ -463,9 +444,7 @@ toast(text: string, opts?: { error?: boolean }): void
 
 What shows when there is nothing yet: a sprig and a line.
 
-![Empty](components/empty.png)
-
-**Use it for.** An empty list. Say what to do next, in the person's words.
+**When.** An empty list. Say what to do next, in the person's words.
 
 ```tsx
 <Empty>No books yet. Add one above, or ask your AI.</Empty>
@@ -479,7 +458,7 @@ What shows when there is nothing yet: a sprig and a line.
 
 The quiet line while something is read.
 
-**Use it for.** While the first read is on its way. It shows only after 300 ms, so a quick read never flashes it.
+**When.** While the first read is on its way. It shows only after 300 ms, so a quick read never flashes it.
 
 **Instead.** Never a line or a spinner of your own.
 
@@ -495,9 +474,7 @@ The quiet line while something is read.
 
 What went wrong, said once, with Try again.
 
-![Problem](components/loading-and-problem.png)
-
-**Use it for.** A read that failed. Your words first; the error's own words sit under Details.
+**When.** A read that failed. Your words first; the error's own words sit under Details.
 
 **Instead.** After an action that failed, a `toast` with `{ error: true }`.
 
@@ -517,7 +494,7 @@ What went wrong, said once, with Try again.
 
 A note's text as the app's note view draws it: markdown, and typed notes as their type.
 
-**Use it for.** Showing a record's body. Give its `id` and its attached pictures are drawn; give `tags` and `fields` so a typed note draws as its type.
+**When.** Showing a record's body. Give its `id` and its attached pictures are drawn; give `tags` and `fields` so a typed note draws as its type.
 
 **Instead.** Never render markdown yourself.
 
@@ -539,10 +516,10 @@ A note's text as the app's note view draws it: markdown, and typed notes as thei
 
 A message's body as a good mail app draws it, its HTML made safe.
 
-**Use it for.** Mail, or any text or HTML that came from someone else. Web pictures wait for the person's yes.
+**When.** Mail, or any text or HTML that came from someone else. Its addresses are links (they open with `links` on the card), a quoted reply is folded, and web pictures wait for the person's yes.
 
 ```tsx
-<MailBody text={"Hello Dana,\n\nThe proofs are at https://example.com/proofs and I'm at june@example.com.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
+<MailBody text={"Hello Dana,\n\nThe proofs are ready. Tell me which cover you want.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
 ```
 
 | Prop | Type |
@@ -559,7 +536,7 @@ Level 9: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 One link to a note or a web address.
 
-**Use it for.** Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).
+**When.** Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).
 
 **Instead.** Never an anchor of your own. To open a row's record, `link.open(record)` in its `onPress`.
 
@@ -567,7 +544,7 @@ One link to a note or a web address.
 <p>See <Link to="[[Rye bread]]" from="Recipes/Index">the rye bread</Link> for the timings.</p>
 ```
 
-Not drawn in the app's Parts page: it asks the app where a note lives, which an applet does with `open` on its card.
+Not drawn in the app's Parts page, because it asks the app where a note lives, which an applet does with `open` on its card.
 
 | Prop | Type |
 |---|---|
@@ -579,13 +556,13 @@ Not drawn in the app's Parts page: it asks the app where a note lives, which an 
 
 Plain text with the links in it drawn as `Link`s.
 
-**Use it for.** A message or a line someone wrote that may name notes. With `web`, its web addresses too.
+**When.** A message or a line someone wrote that may name notes. With `web`, its web addresses too.
 
 ```tsx
 <Linked text="Proofs are in [[Autumn catalogue]]; the brief is at https://example.com/brief" web />
 ```
 
-Not drawn in the app's Parts page: it asks the app where each note lives, which an applet does with `open` on its card.
+Not drawn in the app's Parts page, because it asks the app where each note lives, which an applet does with `open` on its card.
 
 | Prop | Type |
 |---|---|
@@ -596,13 +573,13 @@ Not drawn in the app's Parts page: it asks the app where each note lives, which 
 
 The links as calls: open a note, follow a link, find the links in text.
 
-**Use it for.** `link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.
+**When.** `link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.
 
 ```tsx
 <List label="Books" rows={books.map((b) => ({ key: b.id, title: b.path.replace("Books/", ""), onPress: () => link.open(b) }))} />
 ```
 
-Not drawn in the app's Parts page: it opens notes in the app, which an applet does with `open` on its card.
+Not drawn in the app's Parts page, because it opens notes in the app, which an applet does with `open` on its card.
 
 | Call | Type |
 |---|---|
@@ -618,7 +595,7 @@ Not drawn in the app's Parts page: it opens notes in the app, which an applet do
 
 Dates and times, said one way in every applet, in the person's language.
 
-**Use it for.** Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since. A date alone (`"2026-11-21"`) is that day on this device.
+**When.** Every date and time you show. `when.short` for a row's `aside`, `when.day` for a heading, `when.ago` for how long since. A date alone (`"2026-11-21"`) is that day on this device.
 
 **Instead.** Never the browser's own date formatting (`toLocaleDateString`, `Intl`, `getHours`) or a slice of an ISO string.
 
@@ -651,7 +628,7 @@ const t = Date.now() - 26 * 60 * 60 * 1000;
 
 `useState` that the app keeps on this device.
 
-**Use it for.** A draft, the tab it was on, the item open: anything that should be there when the applet opens again.
+**When.** A draft, the tab it was on, the item open: anything that should be there when the applet opens again.
 
 **Instead.** Never the browser's own storage: the frame has none. What should follow the person to another device is a field on a record.
 
@@ -672,7 +649,7 @@ useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void]
 
 The person's look as values: its colours, `scheme`, `density`, `motion`.
 
-**Use it for.** Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).
+**When.** Rarely: when code, not CSS, needs a value (a canvas, a chart). CSS reads the same values as variables (`var(--accent)`).
 
 ```tsx
 const theme = useTheme();
@@ -688,7 +665,7 @@ useTheme(): Record<string, string> | null
 
 Whether nothing should move now: reduced motion, an e-paper screen, a still theme.
 
-**Use it for.** Before any motion your own code makes (a drag, `requestAnimationFrame`). CSS on the theme's times needs nothing: they are 0 then.
+**When.** Before any motion your own code makes (a drag, `requestAnimationFrame`). CSS on the theme's times needs nothing: they are 0 then.
 
 ```tsx
 <p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>
@@ -704,13 +681,13 @@ Level 7: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A recording made a note: the record is created, the sound attached, the hub asked for its words.
 
-**Use it for.** In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.
+**When.** In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.
 
 ```tsx
 <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
 ```
 
-Not drawn in the app's Parts page: it writes a record and attaches the recording, so it needs a vault.
+Not drawn in the app's Parts page, because it writes a record and attaches the recording, so it needs a vault.
 
 ```ts
 voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>
@@ -720,17 +697,18 @@ voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, cre
 
 While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.
 
-**Use it for.** With `voiceNote`, on the list that shows the new note.
+**When.** With `voiceNote`, on the list that shows the new note: `say(body)` is the waiting line (or null once the words are in), `strip(body)` the text without the hub's marker.
 
 ```tsx
 const words = useTranscripts(notes.map((n) => n.body), load);
-<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body ?? "") }))} />
+
+<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />
 ```
 
-Not drawn in the app's Parts page: it reads records again while the hub writes a voice note's words, so it needs a vault.
+Not drawn in the app's Parts page, because it reads records again while the hub writes a voice note's words, so it needs a vault.
 
 ```ts
-useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { say(body: string): string; strip(body: string): string; again(): void }
+useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void }
 ```
 
 ## Layout
@@ -759,15 +737,13 @@ Lists or cards side by side when there is room (about 280 px each), one under an
 
 ### pa-tight
 
-Buttons stacked with no gap between them, each keeping its own tap.
+For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself.
 
 ```tsx
 <div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>
 ```
 
 ## Plain HTML
-
-![Plain HTML](components/plain-html.png)
 
 Bare elements are drawn in the theme too, in TSX and in an HTML applet: a heading, a paragraph, a link, a
 `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. In an HTML applet the parts' classes work:
@@ -781,9 +757,15 @@ A part is a promise to every applet written against it, so the kit grows slowly 
    ([THEME.md](THEME.md)). Most things stay here.
 2. **Wait for the second use.** When another applet needs the same thing, or an AI keeps redrawing it, it is a
    candidate ([INVENTORY.md](INVENTORY.md) is where the first parts came from).
-3. **Move it into the kit** in one change: the component in `src/kit/` on the tokens only, its `pa-` rules in
-   `src/kit/parts.css`, its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`, the next level), its type
-   in `applets/parachute.d.ts`, and its entry in `src/kit/catalogue.ts` (what, when, instead, an example).
+3. **Move it into the kit** in one change. Each of these fails the type check or a test if left out:
+   - the component in `src/kit/`, drawn on the tokens only, and its `pa-` rules in `src/kit/parts.css`;
+   - its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`): the next level, and `APP_LEVEL`
+     (`src/applet/level.ts`) rises to it;
+   - both kit entries, which hand it to applets (`src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts`), and
+     `src/frame/lib.ts`, which hands it to a frame of the person's;
+   - its type in `applets/parachute.d.ts` (its props here come from there);
+   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example), and its row in the parts table of
+     [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md) with the level it came in.
 4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in
    the catalogue, its example follows the design rules, and both files are fresh.
 5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.

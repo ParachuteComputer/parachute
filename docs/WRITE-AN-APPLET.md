@@ -214,7 +214,7 @@ The kit is the standard library: for each thing an applet needs, there is one pa
 all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
 [COMPONENTS.md](COMPONENTS.md): every part with when to use it, what to use instead, its props and an example. It is
 made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
-at Settings › Parts for building applets. Reach for the part before writing your own:
+at Settings › Your AI › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
