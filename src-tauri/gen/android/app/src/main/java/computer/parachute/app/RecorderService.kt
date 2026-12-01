@@ -160,7 +160,7 @@ object Recordings {
         continue
       }
       // (its name as the recorder holds it: a rename's write to meta.json may not have landed yet)
-      if (live != null && d.name == live.first) { meta.put("state", live.second).put("seconds", live.third); liveName?.let { meta.put("name", it) } }
+      if (live != null && d.name == live.first) { meta.put("state", live.second).put("seconds", live.third); if (liveName != null) meta.put("name", liveName) }
       // being written now while the recorder's process is running (it didn't answer in time): left as it is
       else if (meta.optString("state") != "done" && alive && parts(d).any { Math.abs(System.currentTimeMillis() - it.lastModified()) < FRESH_MS }) Unit
       else if (meta.optString("state") != "done") {
