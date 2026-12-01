@@ -18,6 +18,8 @@ export const PART_LEVEL = {
   still: 7, Pages: 7,
   // reading mail (T-476): a message's body, its HTML drawn safely in a shadow root of its own
   MailBody: 9,
+  // one system (T-476 coherence, call 5): a choice of two to four that says what it does, and the line after a tap
+  Choice: 10, Said: 10,
 } as const;
 export type PartName = keyof typeof PART_LEVEL;
 export const PART_NAMES = Object.keys(PART_LEVEL) as PartName[];
