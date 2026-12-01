@@ -249,23 +249,11 @@ export default function Vault() {
     sharing={() => setAt((a: At) => ({ ...a, sharing: true }))} changes={() => setAt((a: At) => ({ ...a, changes: true }))} applets={() => setAt((a: At) => ({ ...a, applets: true }))} />;
 }
 
-/** Who else is in a vault, for the line under its name (T-476): the names of its people where the person may read them
- *  (their own vault), null where nobody can say. Asked once per vault while Vault is open. */
-const peopleAsked = new Map<string, Promise<string[] | null>>();
-function peopleOf(v: Held): Promise<string[] | null> {
-  let p = peopleAsked.get(v.key);
-  if (!p) {
-    const ask = (vaults as { people?: (key: string) => Promise<{ people: { name: string | null }[] | null }> }).people;
-    p = v.mine && typeof ask === "function" ? ask(v.key).then((r) => (r.people ? r.people.map((x) => x.name ?? "someone") : null), () => null) : Promise.resolve(null);
-    peopleAsked.set(v.key, p);
-  }
-  return p;
-}
-function usePeople(v: Held | null): string[] | null | undefined {
-  const [names, setNames] = useState<{ key: string; names: string[] | null } | null>(null);
-  useEffect(() => { if (!v) return; let on = true; void peopleOf(v).then((n) => { if (on) setNames({ key: v.key, names: n }); }); return () => { on = false; }; }, [v?.key]);
-  return v && names?.key === v.key ? names.names : undefined;
-}
+/** Who else is in a vault, for the line under its name (T-476): the names of its people, once its Sharing screen has
+ *  read them (null: nobody can say). The line itself asks nothing: an applet has 60 calls in 10 s (contract.ts LIMITS),
+ *  a vault's notes use most of them when they open, and one more call there made a busy screen wait for its own reads
+ *  (CI: viewer.spec "a new type", packs.spec "Make this a template"). */
+const peopleKnown = new Map<string, string[] | null>();
 /** "Ines and you", "Ines, Bo and you", "Ines, Bo and 3 more and you". */
 const andYou = (names: string[]) => {
   const xs = [...new Set(names)];
@@ -273,9 +261,9 @@ const andYou = (names: string[]) => {
 };
 /** The line under a vault's name: who sees it. */
 function WhoSees({ v }: { v: Held }) {
-  const names = usePeople(v);
-  if (names === undefined && v.mine) return <p className="whosees">&nbsp;</p>;
-  const text = !v.mine ? "Shared" : names === null ? "Yours" : names.length ? `Shared · ${andYou(names)}` : "Yours alone";
+  // their own: "Yours" until Sharing has read who else is in it, then "Yours alone" or the names
+  const names = v.mine ? peopleKnown.get(v.key) : undefined;
+  const text = !v.mine ? "Shared" : names == null ? "Yours" : names.length ? `Shared · ${andYou(names)}` : "Yours alone";
   return <p className={`whosees${v.mine && !names?.length ? "" : " shared"}`}>{text}</p>;
 }
 
@@ -1274,7 +1262,10 @@ function usePeople(v: Held) {
   const load = () => {
     if (!on) return Promise.resolve();
     const key = v.key;
-    return ask!(key).then((x) => { if (current.current === key) { setNow(x); setFailed(null); } },
+    return ask!(key).then((x) => {
+      // kept for the line under the vault's name (WhoSees), which asks nothing itself
+      peopleKnown.set(key, x?.people ? x.people.map((p: { name?: string | null }) => p.name ?? "someone") : null);
+      if (current.current === key) { setNow(x); setFailed(null); } },
       (e: unknown) => { if (current.current === key) { setNow(null); setFailed(e); } });
   };
   // only the vault's owner lists its people: a vault of someone else's asks nothing (no signed request for a no)
