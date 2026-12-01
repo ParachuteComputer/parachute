@@ -61,7 +61,8 @@ One recorder for the whole app, one recording at a time, behind one interface (`
   milliseconds to settle at each part's start). The notification shows the
   name, Android's own running clock, Pause/Resume and Stop. `RecorderPlugin.kt` (the app's process) asks it by
   intent and reads its state over a bound Messenger; `src-tauri/src/recorder.rs` is the shell's way to the plugin, and
-  reads a part's bytes from disk.
+  reads a part's bytes from disk. Both processes write `meta.json` files, one at a time: `FolderLock.kt` holds a lock on
+  a file in the recordings folder across both, and a recording once kept as done stays done.
 - **Everywhere else** (a browser, the Mac app, iOS, Android 8 and 9): `web.ts`, the page's `MediaRecorder`
   with each second written to IndexedDB as it comes, and a new `MediaRecorder` on the same microphone every ten
   minutes (a few milliseconds may fall between two parts). It asks the screen to stay on.
@@ -129,11 +130,17 @@ others; the folder, the note's shape and what Stop does are all in that one file
 ## Tests
 
 - `OggOpusTest.kt` (JVM): a file cut mid-page reads whole to its last page; a damaged page ends the read; the checksum.
+- `FolderLockTest.kt` (JVM): a meta.json write in one process waits for the other (a second JVM holds the lock); a
+  kept recording stays done; a call whose arguments can't be read is nobody's.
+- `src/shell/recorder/index.test.ts`: one status ask at a time, five failures and it is gone, the clock asked through a
+  failed ask. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
+- `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be
+  sent or removed there.
 - `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add
   no time; an applet touches only its own; storage refusing a write.
 - `src/shell/recorder/send.test.ts`: places first, parts numbered, a send cut off resumes, a lost answer isn't doubled.
 - `e2e/recorder.spec.ts`: the real browser recorder against a real hub: record, the shell's line, send, a reload
-  mid-recording, another screen.
+  mid-recording, another screen, a second tab while the first records (Web Locks).
 - `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: pause and resume (the app; the
   notification's buttons where the walk's tap lands on them), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
   storage filled, sent to the vault. It checks the files the

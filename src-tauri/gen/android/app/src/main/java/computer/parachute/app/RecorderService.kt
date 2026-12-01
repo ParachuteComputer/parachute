@@ -62,9 +62,17 @@ object Recordings {
   const val MIN_FREE = 16L * 1024 * 1024
   private val ID = Regex("^r[a-z0-9]{6,24}$")
   private val PART = Regex("^[0-9]{3}\\.ogg$")
-  /** The folder's one lock: a list (which recovers and may remove), a new recording's folder and first meta.json, and
-   *  every write of a meta.json. The capture thread takes it only for its own short meta writes. */
-  val lock = Any()
+  /** The folder's one lock, held across both processes (FolderLock.kt): a list (which recovers and may remove), a new
+   *  recording's folder and first meta.json, and every write of a meta.json. The capture thread takes it only for its
+   *  own short meta writes. `root`: the recordings folder (a recording's folder's parent). */
+  fun <T> locked(root: File, block: () -> T): T = FolderLock.of(root).locked(block)
+  /** The state meta.json is given: a recording once kept as done stays done (a late write of the one going, a rename
+   *  that crossed its Stop, mustn't turn it back into one the next list takes as cut off). */
+  fun stateAfter(stored: String?, asked: String): String = if (stored == "done") "done" else asked
+  /** Whose a call is, as `read` says it: null (none said) is the shell's own line, for whichever recording is going.
+   *  Arguments that can't be read are nobody's: a subject no recording can be of (never null, which would be all). */
+  fun whose(read: () -> String?): String? = try { read() } catch (e: Exception) { NOBODY }
+  const val NOBODY = "\u0000unreadable"
 
   fun root(ctx: Context): File = File(ctx.filesDir, "recordings").apply { mkdirs() }
   fun dir(ctx: Context, id: String): File? = if (ID.matches(id)) File(root(ctx), id) else null
@@ -75,7 +83,7 @@ object Recordings {
   fun read(dir: File): JSONObject? = try { JSONObject(File(dir, "meta.json").readText()) } catch (e: Exception) { null }
 
   /** Written beside, made durable, then renamed over: never half a file. One writer at a time. */
-  fun write(dir: File, meta: JSONObject) = synchronized(lock) {
+  fun write(dir: File, meta: JSONObject) = locked(dir.parentFile!!) {
     // (a name of this process's own: the app and the recorder are two)
     val tmp = File(dir, "meta.json.tmp.${android.os.Process.myPid()}")
     FileOutputStream(tmp).use { it.write(meta.toString().toByteArray()); it.fd.sync() }
@@ -84,8 +92,8 @@ object Recordings {
 
   /** What meta.json says, changed and written back in one step, so two writers (a rename, the service) don't undo
    *  each other. Null when there is none to change. */
-  fun update(dir: File, change: (JSONObject) -> Unit): JSONObject? = synchronized(lock) {
-    val m = read(dir) ?: return null
+  fun update(dir: File, change: (JSONObject) -> Unit): JSONObject? = locked(dir.parentFile!!) {
+    val m = read(dir) ?: return@locked null
     change(m)
     write(dir, m)
     m
@@ -131,7 +139,7 @@ object Recordings {
   /** Every recording kept here for `subject` (all of them for null), newest first. `live`: the one being recorded
    *  now (its id, state and seconds, as the recorder's process says them), which is left as it is. Asked by the app's
    *  process only. */
-  fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?): List<JSONObject> = synchronized(lock) {
+  fun list(ctx: Context, subject: String?, live: Triple<String, String, Double>?): List<JSONObject> = locked(root(ctx)) {
     val out = ArrayList<JSONObject>()
     for (d in root(ctx).listFiles { f -> f.isDirectory } ?: emptyArray()) {
       var meta = read(d)
@@ -307,10 +315,13 @@ class RecorderService : Service() {
       ACTION_RESUME -> mine(intent)?.let { setPaused(it, false) }
       // answered once its last page is written (at once when there is none of this applet's to stop)
       ACTION_STOP -> mine(intent)?.let { l -> reply?.let { l.stopReplies.add(it) }; end(l, "") } ?: answer(reply, true)
-      ACTION_RENAME -> mine(intent)?.takeIf { it.id == intent.getStringExtra(EXTRA_ID) }?.let { l ->
-        l.name = (intent.getStringExtra(EXTRA_NAME) ?: "").trim().take(100)
-        note(l, l.state)
-        notifyOngoing(l)
+      ACTION_RENAME -> {
+        val name = (intent.getStringExtra(EXTRA_NAME) ?: "").trim().take(100)
+        val l = mine(intent)?.takeIf { it.id == intent.getStringExtra(EXTRA_ID) }
+        if (l != null) { l.name = name; note(l, l.state); notifyOngoing(l) }
+        // it ended between the app's look and this (its meta.json is done and no longer this service's): kept there
+        else intent.getStringExtra(EXTRA_ID)?.let { Recordings.dir(this, it) }?.takeIf { Recordings.read(it)?.optString("subject") == intent.getStringExtra(EXTRA_SUBJECT) }
+          ?.let { d -> try { Recordings.update(d) { m -> m.put("name", name) } } catch (e: Exception) { Log.w(TAG, "a rename wasn't kept: ${e.javaClass.simpleName}") } }
       }
       // brought back by Android with nothing to do (it is never sticky): a microphone service can't start from the
       // background, and what was recorded is on disk for the next open
@@ -410,10 +421,11 @@ class RecorderService : Service() {
    *  files say what was heard, whatever meta.json says (Recordings.recover). */
   private fun note(l: Live, state: String, stopped: String = "", gaps: JSONArray? = null, must: Boolean = false) {
     try {
-      synchronized(Recordings.lock) {
+      Recordings.locked(l.dir.parentFile!!) {
         val m = Recordings.read(l.dir) ?: JSONObject()
-        // (while it goes, a rename comes through this service: the name it holds is the name)
-        m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", state)
+        // (while it goes, a rename comes through this service: the name it holds is the name. One that crossed the
+        // end can't make it a recording going again)
+        m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", Recordings.stateAfter(m.optString("state"), state))
           .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
         if (!m.has("started")) m.put("started", System.currentTimeMillis())
         if (stopped.isNotEmpty()) m.put("stopped", stopped)

@@ -163,9 +163,9 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       if (dir == null) { invoke.reject("The recording couldn't be started."); return@state }
       // its place is taken before its folder is made: a list read meanwhile leaves the new folder alone
       starting = id
-      val undo = { synchronized(Recordings.lock) { dir.deleteRecursively() }; starting = null }
+      val undo = { Recordings.locked(dir.parentFile!!) { dir.deleteRecursively() }; starting = null }
       try {
-        synchronized(Recordings.lock) {
+        Recordings.locked(dir.parentFile!!) {
           if (!dir.mkdirs()) throw java.io.IOException("no folder")
           Recordings.write(dir, JSONObject().put("id", id).put("subject", args.subject).put("name", name).put("state", "recording")
             .put("started", System.currentTimeMillis()).put("seconds", 0).put("parts", 0).put("bytes", 0).put("type", "audio/ogg"))
@@ -197,7 +197,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
 
   /** The applet a call is for; none said (Rust says so: `subject: null`) is the shell's own line, for whichever
    *  recording is going. Arguments that can't be read are nobody's: an applet no recording can be of. */
-  private fun subjectOf(invoke: Invoke): String? = try { invoke.parseArgs(RecWhoseArgs::class.java).subject } catch (e: Exception) { "\u0000unreadable" }
+  private fun subjectOf(invoke: Invoke): String? = Recordings.whose { invoke.parseArgs(RecWhoseArgs::class.java).subject }
 
   /** Pause or Resume, said to the service (which leaves another applet's recording alone); then the state. */
   private fun say(invoke: Invoke, action: String) {
@@ -289,7 +289,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     if (dir == null) { invoke.resolve(); return }
     state(Long.MAX_VALUE) { going ->
       if (going?.getString("id") == args.id || starting == args.id) { invoke.reject("It is still recording."); return@state }
-      synchronized(Recordings.lock) { dir.deleteRecursively() }
+      Recordings.locked(dir.parentFile!!) { dir.deleteRecursively() }
       invoke.resolve()
     }
   }
