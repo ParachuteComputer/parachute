@@ -317,6 +317,14 @@ declare module "parachute" {
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
+  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 10). */
+  export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode }): ReactNode;
+  /** A status as a word in a quiet box; `wants` for the one that wants the person. Never colour alone (level 10). */
+  export function Tag(props: { wants?: boolean; children?: ReactNode }): ReactNode;
+  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 10). */
+  export function Meter(props: { value: number; of: number; label: string }): ReactNode;
+  /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 10). */
+  export function Row(props: { quiet?: boolean; children?: ReactNode }): ReactNode;
   export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean }): ReactNode;
   export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;

@@ -16,6 +16,7 @@ export { useOpenWith } from "./open/useOpenWith";
 export { Bar } from "../ui/Bar";
 /** The parts applets have (docs/WRITE-AN-APPLET.md), for a frame of the person's too. */
 export { Card, Days, Empty, Field, List } from "../kit/parts";
+export { Figure, Meter, Row, Tag } from "../kit/parts-figures";
 export { Fields, Table } from "../kit/parts-data";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../kit/screen";
 export { when } from "../kit/when";
