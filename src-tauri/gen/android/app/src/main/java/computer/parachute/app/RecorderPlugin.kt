@@ -88,16 +88,19 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     if (Recordings.root(activity).usableSpace < Recordings.MIN_FREE * 2) { invoke.reject("This phone's storage is nearly full: there isn't room to record."); return }
     val id = Recordings.newId()
     val dir = Recordings.dir(activity, id)
-    if (dir == null || !dir.mkdirs()) { invoke.reject("The recording couldn't be started."); return }
     val name = args.name.trim().take(100)
+    if (dir == null) { invoke.reject("The recording couldn't be started."); return }
+    // the place is taken before its folder is made: a list read meanwhile leaves the new folder alone
+    val live = RecorderService.Live(id, args.subject, name, dir)
+    if (!RecorderService.claim(live)) { invoke.reject("A recording is going already."); return }
+    val undo = { RecorderService.release(live); dir.deleteRecursively() }
+    if (!dir.mkdirs()) { undo(); invoke.reject("The recording couldn't be started."); return }
     try {
       Recordings.write(dir, JSONObject().put("id", id).put("subject", args.subject).put("name", name).put("state", "recording")
         .put("started", System.currentTimeMillis()).put("seconds", 0).put("parts", 0).put("bytes", 0).put("type", "audio/ogg"))
-    } catch (e: Exception) { dir.deleteRecursively(); invoke.reject("The recording couldn't be started."); return }
-    val live = RecorderService.Live(id, args.subject, name, dir)
-    try { RecorderService.start(activity, live) } catch (e: Exception) {
-      RecorderService.live = null
-      dir.deleteRecursively()
+    } catch (e: Exception) { undo(); invoke.reject("The recording couldn't be started."); return }
+    try { RecorderService.start(activity) } catch (e: Exception) {
+      undo()
       invoke.reject("Android didn't let the recording start.")
       return
     }

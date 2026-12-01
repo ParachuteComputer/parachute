@@ -171,11 +171,22 @@ class RecorderService : Service() {
     const val TEST_VOICE = "test-voice.pcm"
 
     @Volatile var live: Live? = null
+      private set
     @Volatile private var instance: RecorderService? = null
 
-    /** Starts it for a recording whose folder and meta.json are made already. The app must be on screen. */
-    fun start(ctx: Context, live: Live) {
-      this.live = live
+    /** Takes the one place there is for a recording: false when another is going. From then on `live` is this one,
+     *  so the folder made for it next isn't taken for a recording nobody ended (Recordings.list). */
+    @Synchronized fun claim(next: Live): Boolean {
+      if (live != null) return false
+      live = next
+      return true
+    }
+
+    /** Lets the place go again when the recording never began. */
+    @Synchronized fun release(l: Live) { if (live === l) live = null }
+
+    /** Starts it for the recording that holds the place, its folder and meta.json made. The app must be on screen. */
+    fun start(ctx: Context) {
       ContextCompat.startForegroundService(ctx, Intent(ctx, RecorderService::class.java).setAction(ACTION_START))
     }
 
@@ -185,7 +196,7 @@ class RecorderService : Service() {
     /** Ends the recording and waits until its last page is written. */
     fun stop(why: String = ""): Boolean {
       val l = live ?: return true
-      instance?.end(why) ?: run { l.ended.countDown(); live = null }
+      instance?.end(why) ?: run { l.ended.countDown(); release(l) }
       return l.ended.await(10, TimeUnit.SECONDS)
     }
   }
@@ -273,7 +284,7 @@ class RecorderService : Service() {
   /** The recording is over (ended, or never began): tell who waits, drop the notification, stop. */
   private fun finished(l: Live) {
     l.began.countDown()
-    if (live === l) live = null
+    release(l)
     l.ended.countDown()
     main.post {
       wake?.let { if (it.isHeld) it.release() }
@@ -512,7 +523,7 @@ class RecorderService : Service() {
     val isPaused = l.state == "paused"
     val held = l.held.isNotEmpty()
     val b = NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+      .setSmallIcon(R.drawable.ic_notify)
       .setContentTitle(if (isPaused) "Recording paused" else if (held) "Recording is waiting" else "Recording")
       .setContentText(if (held && !isPaused) "A call has the microphone. It goes on when the call ends." else l.name)
       .setOngoing(true)
@@ -540,7 +551,7 @@ class RecorderService : Service() {
     val text = if (stopped == "storage") "This phone's storage is full. What was recorded is kept." else "The microphone stopped. What was recorded is kept."
     try {
       getSystemService(NotificationManager::class.java).notify(ENDED_ID, NotificationCompat.Builder(this, CHANNEL)
-        .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Recording stopped").setContentText(text)
+        .setSmallIcon(R.drawable.ic_notify).setContentTitle("Recording stopped").setContentText(text)
         .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(openApp()).build())
     } catch (e: Exception) { /* not allowed to show */ }
   }
