@@ -110,9 +110,11 @@ test("a new vault: Start here leads to Vault and Connect; Clients and sessions s
   // the vault has them, and a new session starts from its template
   const types = (await api({ origin: hub.origin, token: mintToken(`vault:${FRESH}:read`) }, "GET", "types?include_schema=true", undefined, FRESH)) as { name: string; fields: Record<string, { type: string }> }[];
   expect(types.find((t) => t.name === "follow-up")?.fields).toMatchObject({ client: { type: "reference" }, due: { type: "date" }, done: { type: "boolean" } });
-  // Vault opens where it was left (Packs, with Clients and sessions installed): back to the vault, its session type
-  await expect(app.getByRole("region", { name: "Installed packs" })).toContainText("Clients and sessions", { timeout: 30_000 });
-  await app.getByRole("button", { name: "← Types and tables" }).click();
+  // a new start opens Vault on the vault's notes, not on Packs where it was left (T-476 demo snag 10); its session type
+  // is under Types and tables
+  await expect(app.getByRole("button", { name: "New note" })).toBeVisible({ timeout: 30_000 });
+  await expect(app.getByRole("region", { name: "Installed packs" })).toHaveCount(0);
+  await app.getByRole("button", { name: "Types and tables" }).click();
   await app.getByText("session", { exact: true }).click({ timeout: 30_000 });
   await app.getByLabel("New session").fill("Sam, first session");
   await app.getByRole("button", { name: "Add" }).click();

@@ -212,6 +212,19 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(names(folder(region, "Garden")).filter((n) => n.includes("North bed"))).toHaveLength(0);
   });
 
+  it("a new start opens on the vault's notes, not the sub-screen it was left on (T-476 demo snag 10)", async () => {
+    for (const left of [{ changes: true }, { tables: true }, { sharing: true }, { type: "book", tables: true }]) {
+      savedStore.set("at", { vault: "home", type: null, record: null, ...left });
+      const view = render(<Vault />);
+      expect(await screen.findByRole("region", { name: "Notes" })).toBeTruthy();
+      view.unmount();
+    }
+    // a note left open stays open
+    savedStore.set("at", { vault: "home", type: null, record: "r-wifi", changes: true });
+    render(<Vault />);
+    await waitFor(() => expect(getFn).toHaveBeenCalledWith("home", "r-wifi"));
+  });
+
   it("reads a folder's notes when it opens, in a page, with More under them for the rest", async () => {
     render(<Vault />);
     const region = await section();
