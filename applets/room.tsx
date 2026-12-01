@@ -1271,11 +1271,11 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell cleans what goes to
- *  the relay of metadata itself (src-tauri/src/media.rs): a canvas's own PNG can carry chunks the relay refuses. A GIF
- *  stays as it is. */
+/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell takes every
+ *  picture's hidden metadata off itself (src-tauri/src/media.rs). A GIF or WebP stays as it is, so an animation keeps
+ *  its frames. */
 async function plainImage(f: File): Promise<{ bytes: ArrayBuffer; type: string; w?: number; h?: number }> {
-  if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
+  if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/webp" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
   const bmp = await createImageBitmap(f);
   const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");

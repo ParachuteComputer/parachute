@@ -56,7 +56,7 @@ async fn the_relay_takes_a_file_and_gives_it_back() {
     img.put_pixel(0, 0, image::Rgba([t[0], t[1], t[2], 255]));
     img.put_pixel(1, 0, image::Rgba([t[3], t[4], t[5], 255]));
     let raw = images::macos_png_of(&img);
-    let clean = parachute_lib::media::sanitize_image_for_upload(raw.clone()).unwrap();
+    let clean = parachute_lib::media::clean(raw.clone()).unwrap();
     assert_ne!(clean, raw);
     let d = b.upload(&k, "s", "rooms", &B64.encode(&raw), "image/png").await.unwrap();
     let sha = d["sha256"].as_str().unwrap().to_string();
