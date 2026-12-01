@@ -1,8 +1,9 @@
 // docs/ACCESS.md proposal 5: an applet that reaches across vaults reaches only the vaults the person ticks for it. On
-// the real hub's three vaults (kitchen, the home; letters; pantry), in the web build: Parachute's own Vault with its line
-// and sheet, on a device without the key (the pick kept there) and on two devices with one key (the pick signed into the
-// home vault, so the second follows it); and a test applet with a card, whose ticks decide what it reaches, and which
-// is refused pantry through `vaults` and `sharing`. The second lock (every word, each call) is src/shell/vaultPick.test.ts.
+// the real hub's three vaults (kitchen, the main vault; letters; pantry), in the web build: Parachute's own Vault, which
+// has no pick since T-476 and lists every vault, with a vault hidden kept on a device without the key and signed into
+// the main vault on two devices with one key (the second follows it); a test applet with a card, whose ticks decide what
+// it reaches, and which is refused pantry through `vaults` and `sharing`; and Journal and Capture, a pick of one. The
+// second lock (every word, each call) is src/shell/vaultPick.test.ts.
 import { readFileSync } from "node:fs";
 import { devices, expect, test, type Browser, type Page } from "./test";
 import { api, hubState, mintToken, record, VAULT } from "./hub";
