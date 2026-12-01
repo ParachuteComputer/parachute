@@ -17,7 +17,7 @@ import { Link } from "react-router";
 import { dOf, type PickRead, type Subject } from "../applet/approvals";
 import { signedPick } from "../applet/approvalStore";
 import { devicePick, setDevicePick } from "../applet/pickStore";
-import { asksVaults, KEEPS_NOTES, reachOf, type VaultRef } from "../applet/vaultPick";
+import { asksVaults, KEEPS_NOTES, LISTS_ALL, reachOf, type VaultRef } from "../applet/vaultPick";
 import { BUNDLED, OFFICIAL_NAMES, officialId, officialPath } from "../applet/parachuteSource";
 import { parseApp } from "../applet/app";
 import { homeVault } from "../shell/frameSource";
@@ -28,6 +28,7 @@ import { heldLine, isWrite, type TechneCap } from "../applet/techne";
 import { takeBackTechne } from "../shell/techneDeps";
 import { subjectOf as approvalSubject } from "../applet/approvalStore";
 import type { AppletEntry } from "../applet/discovery";
+import { useSeveral } from "../vault/several";
 
 const grants = deviceGrants();
 const techne = deviceTechne();
@@ -66,6 +67,7 @@ function DefaultsIn({ rec }: { rec: VaultRecord }) {
 
 function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }) {
   const applets = useApplets(rec, false);
+  const several = useSeveral();
   // when a Revoke's taking back went no further than this device (applet/approvalStore.ts `takeBack`)
   const [said, setSaid] = useState<string | null>(null);
   // Revoke here is Revoke in the applet's menu: on a device with the person's key the approval is taken back on every
@@ -85,7 +87,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
         <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
         {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}
-        {a && asksVaults(a.app) && <ReachLine subject={approvalSubject(rec, id, a.manifest.id)} name={a.manifest.name} own={refOf(rec)} href={`/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(id)}`} one={!!a.pickOne} />}
+        {a && asksVaults(a.app) && several && <ReachLine subject={approvalSubject(rec, id, a.manifest.id)} name={a.manifest.name} own={refOf(rec)} href={`/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(id)}`} one={!!a.pickOne} />}
         {a?.techne && <TechneHeld rec={rec} subject={subject} entry={a} />}
         {a?.techneError && <p className="quiet applet-techne">It reaches nothing on Techne: {a.techneError}.</p>}
       </li>
@@ -115,7 +117,8 @@ function ReachLine({ subject, name, own, href, one = false }: { subject: Subject
 function OwnReaches() {
   const h = homeVault();
   if (!h) return null;
-  const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); return (p.ok && asksVaults(p.app)) || (KEEPS_NOTES as readonly string[]).includes(n); });
+  // (Vault lists every vault the person holds: it has no pick, T-476)
+  const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); return n !== LISTS_ALL && ((p.ok && asksVaults(p.app)) || (KEEPS_NOTES as readonly string[]).includes(n)); });
   return <>{own.map((n) => {
     const m = BUNDLED[n].record.fields.applet as { id: string; name: string };
     return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} one={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
@@ -142,6 +145,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
+  // what each reaches is a choice only with more than one vault (vault/several.ts)
+  const several = useSeveral();
   return (
     <section className="card" aria-labelledby="s-applets">
       <h3 id="s-applets">Applets</h3>
@@ -156,8 +161,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
       <button type="button" className="quiet-button" disabled={run.running} onClick={runSelfTest}>Run again</button>
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
-      <h4 className="settings-sub">Vaults they reach</h4>
-      <ul className="plain" aria-label="Vaults they reach"><OwnReaches /></ul>
+      {several && <><h4 className="settings-sub">Vaults they reach</h4>
+      <ul className="plain" aria-label="Vaults they reach"><OwnReaches /></ul></>}
       <h4 className="settings-sub">Allowed</h4>
       <ul className="plain" aria-label="Allowed applets">{vaults.map((v) => <AllowedIn key={v.key} rec={v} onChange={() => setN((n) => n + 1)} />)}</ul>
       <h4 className="settings-sub">On your pages</h4>

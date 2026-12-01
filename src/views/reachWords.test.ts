@@ -5,7 +5,7 @@ const f = (x: Partial<ReachFacts>): ReachFacts => ({ level: "read", home: false,
 
 describe("what Parachute holds of a vault, in words", () => {
   it("the home is said as the home, whatever else reaches it", () => {
-    expect(reachLine(f({ level: "write", home: true, applets: ["Journal"] }))).toBe("reads and changes notes · your home");
+    expect(reachLine(f({ level: "write", home: true, applets: ["Journal"] }))).toBe("reads and changes notes · your main vault");
   });
   it("names the applets allowed there, sorted, the rest counted", () => {
     expect(reachLine(f({ level: "write", applets: ["Mail"] }))).toBe("reads and changes notes · for Mail");

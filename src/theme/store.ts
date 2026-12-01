@@ -192,11 +192,11 @@ export function watchTheme(): () => void {
  *  change writes the built-in theme in full, with the change, as the person's own (copy-on-write). */
 async function changeTheme(change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
   const home = homeVault();
-  if (!home) throw new Error("There's no home vault yet.");
+  if (!home) throw new Error("There's no main vault yet.");
   const c = clientFor(home);
   const rows = await c.queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
   const n = pick(rows);
-  if (!n && rows.length > 1) throw new Error(`Your home vault has ${rows.length} theme notes; keep one, at ${THEME_PATH}.`);
+  if (!n && rows.length > 1) throw new Error(`Your main vault has ${rows.length} theme notes; keep one, at ${THEME_PATH}.`);
   if (n) {
     const was = themeOf(n);
     const theme = change(plain(was) ? withTodays({ ...was }) : recordOf(DEFAULT_THEME));

@@ -30,7 +30,7 @@ test("Your bar lists the bundles in the person's other vaults and says what each
     const uni = choice.getByRole("radio", { name: /Uni/ });
     await expect(uni).toBeVisible();
     await expect(choice).toContainText("Uni, in pantry. On the bar: Shelves, Applets.");
-    await expect(page.getByText("Choosing a bundle kept in another vault makes that vault your home.")).toBeVisible();
+    await expect(page.getByText("Choosing a bundle kept in another vault makes that vault your main vault.")).toBeVisible();
 
     await uni.check();
     await expect(uni).toBeChecked();
