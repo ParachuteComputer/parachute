@@ -588,14 +588,27 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           let now: Rec & { extension?: unknown };
           try { now = await getRec(p.vault, p.id, false); } catch (e) { throw failed(e); }
           if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: it stays where it is");
-          if (p.to !== p.vault && isPublic(now)) throw refuse("it is published: unpublish it first, then move it");
+          // the version the person saw, as for any change
+          if (p.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${p.vault} ${p.id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           const toPath = pathIn(folder, now.path);
           if (!writablePath(toPath)) throw refuse("that isn't a place a note can move to");
+          const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
+          if (p.to !== p.vault) {
+            if (isPublic(now)) throw refuse("it is published: unpublish it first, then move it");
+            // as create: never into a type that publishes what it is given there
+            const pub = await publishingTypes(p.to);
+            if ([...now.types, ...now.tags].some((t) => pub.has(t))) throw refuse("its type publishes what it is given in that vault: publishing is sharing's");
+            // as remove: its deletion here must be one that can be put back
+            try { await deps.request(p.vault, "GET", `/${doors.from}/${encodeURIComponent(now.id)}/versions?limit=1`); }
+            catch { throw refuse("this vault keeps no history, so a note moved out of it couldn't be put back here"); }
+          }
           try {
-            const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
             const r = await moveRecord((v, m, path, body) => deps.request(v, m, path, body), doors, p.vault, now.id, p.to, toPath, p.if_updated_at);
             return { id: r.id, vault: p.to, path: toPath };
-          } catch (e) { throw failed(e); }
+          } catch (e) {
+            if ((e as { status?: number })?.status === 403) throw refuse(`you can only read ${deps.list().find((x) => x.key === p.to)?.name ?? "that vault"}`);
+            throw failed(e);
+          }
         } },
       newVault: { cap: null, validate: one((p) => (hasOnly(p, ["vault", "folder"]) && (p.vault === undefined || (str(p.vault, 500) && typeof p.folder === "string" && p.folder.length <= 200)) ? p as { vault?: string; folder?: string } : null)),
         run: async (p: { vault?: string; folder?: string }) => { if (!deps.newVault) throw new ContractError(ERROR_CODES.notGranted); if (p.vault) held(p.vault); await deps.newVault(p.vault ? { vault: p.vault, folder: p.folder ?? "" } : undefined); return { ok: true }; } },

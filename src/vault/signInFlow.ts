@@ -367,7 +367,9 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   // a vault the person just made (New vault): their line for it, told to its door now that it is open; quiet either way
   if (pending.say && level === "write") void sayLine(rec, pending.say).catch(() => undefined);
   // Share this folder: the folder's notes move into the vault just made, now that it is open for writing (vault/move.ts)
-  if (pending.move && level === "write" && findVault(pending.move.from)) {
+  // (only from a vault of the person's own this device may change, and never into itself)
+  const moveFrom = pending.move ? findVault(pending.move.from) : null;
+  if (pending.move && level === "write" && moveFrom && whoseOf(moveFrom) === "mine" && levelIn(moveFrom.scope, moveFrom.vault) === "write" && moveFrom.key !== rec.key) {
     const from = pending.move.from;
     const doors = { from: await doorOf(shellReq, from), to: await doorOf(shellReq, rec.key) };
     const r = await moveFolder(shellReq, doors, from, pending.move.folder, rec.key);

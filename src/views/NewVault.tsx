@@ -6,7 +6,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { heldLevel } from "../vault/reach";
-import { doorOf, folderRecords, shellReq } from "../vault/move";
+import { doorOf, folderRecords, hasFiles, shellReq } from "../vault/move";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { useVaults } from "../vault/hooks";
 import { isVaultName } from "../vault/address";
@@ -44,6 +44,7 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
   const rec = vaults.find((v) => v.key === from) ?? null;
   const [notes, setNotes] = useState<{ id: string; path: string }[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [withFiles, setWithFiles] = useState<string[]>([]);
   const [typed, setTyped] = useState(() => nameFrom(folder));
   const [line, setLine] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,7 +53,13 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
   useEffect(() => {
     if (!ok) return;
     let on = true;
-    void doorOf(shellReq, from).then((door) => folderRecords(shellReq, door, from, folder)).then((n) => { if (on) setNotes(n); }, (e: unknown) => { if (on) setFailed(e instanceof Error ? e.message : String(e)); });
+    // what moves, and any note with files attached (they can't move to another vault yet: said before anything moves)
+    void doorOf(shellReq, from).then(async (door) => {
+      const n = await folderRecords(shellReq, door, from, folder);
+      const held: string[] = [];
+      for (const r of n.slice(0, 300)) if (await hasFiles(shellReq, door, from, r.id)) held.push(r.path.slice(folder.length + 1));
+      return { n, held };
+    }).then(({ n, held }) => { if (on) { setNotes(n); setWithFiles(held); } }, (e: unknown) => { if (on) setFailed(e instanceof Error ? e.message : String(e)); });
     return () => { on = false; };
   }, [from, folder, ok]);
   const bar = <Bar title="Share this folder" back={true} onBack={backOrLauncher} />;
@@ -79,13 +86,14 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
               <p className="small">{notes.length === 1 ? "1 note moves" : `${notes.length} notes move`}:</p>
               <ul className="plain small">{shown.map((s) => <li key={s}>{s}</li>)}{notes.length > shown.length && <li className="quiet">and {notes.length - shown.length} more</li>}</ul>
               <p className="small quiet">Links to them from other notes in {rec.vault} stop working, and their history stays in {rec.vault}. Everyone you invite reads all of the new vault.</p>
+              {withFiles.length > 0 && <p className="error" role="alert">{withFiles.slice(0, 3).join(", ")}{withFiles.length > 3 ? ` and ${withFiles.length - 3} more` : ""} {withFiles.length === 1 ? "has" : "have"} pictures or files attached, which can't move to another vault yet. Move {withFiles.length === 1 ? "it" : "them"} out of {folder} first.</p>}
             </section>}
         <label className="field"><span>The vault's name</span>
           <input autoCapitalize="off" autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={!!error} /></label>
         <label className="field"><span>What it's for <span className="quiet">(optional)</span></span>
           <input value={line} maxLength={160} placeholder={`${folder}, kept with the people I share it with`} onChange={(e) => setLine(e.target.value)} /></label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary" type="submit" disabled={busy || !name || !notes?.length}>{busy ? "Sharing…" : `Make ${name || "it"} and move ${notes?.length ?? 0} ${notes?.length === 1 ? "note" : "notes"}`}</button>
+        <button className="primary" type="submit" disabled={busy || !name || !notes?.length || withFiles.length > 0}>{busy ? "Sharing…" : `Make ${name || "it"} and move ${notes?.length ?? 0} ${notes?.length === 1 ? "note" : "notes"}`}</button>
       </form>
     </main>
   );

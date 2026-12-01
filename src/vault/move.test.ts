@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { moveFolder, moveRecord, type Req } from "./move";
 
 type Rec = { id: string; path: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[]; updatedAt: string };
-function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false) {
+function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false, o: { files?: string[]; noBody?: boolean; editAfterCopy?: boolean } = {}) {
   const db = new Map(Object.entries(seed).map(([k, v]) => [k, [...v]]));
   const log: string[] = [];
   let n = 0;
@@ -13,8 +13,16 @@ function vaults(seed: Record<string, Rec[]>, failCreate = (_: string) => false) 
     log.push(`${method} ${vault} ${path.split("?")[0]}`);
     const rows = db.get(vault)!;
     const id = decodeURIComponent(path.split("?")[0].split("/")[2] ?? "");
-    if (method === "GET" && id) { const r = rows.find((x) => x.id === id); if (!r) throw Object.assign(new Error("not found"), { status: 404 }); return r; }
-    if (method === "GET") { const p = new URLSearchParams(path.split("?")[1]).get("path_prefix") ?? ""; return rows.filter((r) => r.path.startsWith(p)); }
+    if (method === "GET" && path.includes("/attachments")) return (o.files ?? []).includes(id) ? [{ path: "2026-12-01/a.png" }] : [];
+    if (method === "GET" && id) {
+      const r = rows.find((x) => x.id === id); if (!r) throw Object.assign(new Error("not found"), { status: 404 });
+      // someone edits it once the copy is made (an AI, another device)
+      if (o.editAfterCopy && log.some((l) => l.startsWith("POST"))) r.updatedAt = "edited";
+      if (o.noBody) { const { body: _b, ...rest } = r; return rest; }
+      return r;
+    }
+    // (the listing gives every note on a page of offset 0 and nothing after: the folder is judged by the app itself)
+    if (method === "GET") return new URLSearchParams(path.split("?")[1]).get("offset") === "0" ? rows : [];
     if (method === "PATCH") { const r = rows.find((x) => x.id === id)!; r.path = (body as { path: string }).path; r.updatedAt = "later"; return r; }
     if (method === "POST") { const b = body as Rec; if (failCreate(b.path)) throw new Error("refused"); const r = { ...b, id: `new${++n}`, updatedAt: "now" }; rows.push(r); return r; }
     if (method === "DELETE") { db.set(vault, rows.filter((x) => x.id !== id)); return null; }
@@ -51,7 +59,31 @@ describe("moveRecord", () => {
   });
 });
 
+describe("what a move into another vault refuses, losing nothing", () => {
+  it("words that couldn't be read: no empty copy, nothing deleted", async () => {
+    const v = vaults({ k: [rec("a", "Loose")], p: [] }, undefined, { noBody: true });
+    await expect(moveRecord(v.req, R, "k", "a", "p", "Loose", "t0")).rejects.toThrow(/words couldn't be read/);
+    expect([v.db.get("k")!.length, v.db.get("p")!.length]).toEqual([1, 0]);
+  });
+  it("files attached: nothing copied, nothing deleted", async () => {
+    const v = vaults({ k: [rec("a", "Loose")], p: [] }, undefined, { files: ["a"] });
+    await expect(moveRecord(v.req, R, "k", "a", "p", "Loose", "t0")).rejects.toThrow(/files attached/);
+    expect([v.db.get("k")!.length, v.db.get("p")!.length]).toEqual([1, 0]);
+  });
+  it("an edit that lands while it is copied: the copy goes, the original stays", async () => {
+    const v = vaults({ k: [rec("a", "Loose")], p: [] }, undefined, { editAfterCopy: true });
+    await expect(moveRecord(v.req, R, "k", "a", "p", "Loose", "t0")).rejects.toThrow(/changed while/);
+    expect([v.db.get("k")!.length, v.db.get("p")!.length]).toEqual([1, 0]);
+  });
+});
+
 describe("moveFolder", () => {
+  it("a folder with a note with files moves nothing, and says which", async () => {
+    const v = vaults({ k: [rec("a", "Allotment/Beds"), rec("b", "Allotment/Plan")], p: [] }, undefined, { files: ["b"] });
+    const r = await moveFolder(v.req, R, "k", "Allotment", "p");
+    expect([r.moved, r.left, r.error]).toEqual([0, 2, "Plan has pictures or files attached, which can't move to another vault yet"]);
+    expect(v.db.get("p")).toEqual([]);
+  });
   it("moves each note under the folder, keeping where it sits in it, and nothing outside it", async () => {
     const v = vaults({ k: [rec("a", "Recipes/Bread"), rec("b", "Recipes/Cakes/Lemon"), rec("c", "Recipes2/Other"), rec("d", "Loose")], p: [] });
     expect(await moveFolder(v.req, R, "k", "Recipes", "p")).toEqual({ moved: 2, left: 0 });
