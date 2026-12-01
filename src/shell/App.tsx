@@ -40,10 +40,12 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+import { useScrollMemory } from "./scrollMemory";
 
 /** The one listener for real taps on the shell's own links, and the rule that a tap's mark is gone once the person moves on. */
 function Taps() {
   const location = useLocation();
+  useScrollMemory();
   useEffect(() => installTapListener(), []);
   // notifications while the app is closed follow the grants (services/notify.ts): sent at start, on every change, and
   // when the app comes back to the front
