@@ -143,7 +143,8 @@ that but still inside the cancel's cooldown reads Rust's "That was just cancelle
    service's `rooms` when it has them, every field, expiry, digests, the box opens with this device's sealing key, the
    class and caps, replay against the answers ledger. It answers with a view: rows (action, credential, class, scope,
    window, uses, payload, request digest, expires, `always_unlock`), or the one-line refusal. Never the data key.
-3. The applet draws it and its buttons (a hold for `needsHold`: powerful and `always_unlock`, as the Uni app).
+3. The applet draws it and its buttons: Approve is a plain tap on every row (no hold since 12-01, PERMISSIONS.md "Allow
+   is a tap"); a powerful row (`always_unlock`) is confirmed by the device unlock that follows, outside the frame.
 4. `services.answer(id, event, decision, rids)`: Rust checks the card again; for an approve, **the device unlock**
    unless a grace covers it (routine only); records each answer in the ledger (on disk before anything goes out), builds
    the gift wrap (rumor 46042 `[["e", card]]` `{dek?, v, rid, request_digest, decision}`, seal signed by the approval

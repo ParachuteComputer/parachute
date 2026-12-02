@@ -97,7 +97,8 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
 
 /** What one applet reaches: its pick (signed, or kept here), else the home and its own vault; Change opens the shell's
  *  sheet over the applet. */
-function ReachLine({ subject, name, own, href, one = false }: { subject: Subject; name: string; own: VaultRef | null; href: string; one?: boolean }) {
+function ReachLine({ subject, name, own, href, one = false, keeps = false }: { subject: Subject; name: string; own: VaultRef | null; href: string; one?: boolean;
+  /** Journal or Capture: one of Parachute's own applets, on a row of its own with where it works */ keeps?: boolean }) {
   const [read, setRead] = useState<PickRead | undefined>(undefined);
   const d = dOf(subject);
   useEffect(() => {
@@ -107,11 +108,11 @@ function ReachLine({ subject, name, own, href, one = false }: { subject: Subject
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   if (read === undefined) return null;
   const h = homeVault();
-  const change = <Link className="link-button" to={`${href}?vaults=change`} aria-label={one ? `Change where ${name} works` : undefined}>Change</Link>;
+  const change = <Link className="link-button" to={`${href}?vaults=change`} aria-label={keeps ? `Change where ${name} works` : undefined}>Change</Link>;
   // Journal and Capture: one of Parachute's own applets, and the vault it works in as its own setting (T-476)
-  if (one) return (
+  if (keeps) return (
     <span className="reach-line own-applet"><strong>{name}</strong> <span className="quiet small">Parachute's applet</span><br />
-      <span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : worksIn(reachOf(read.pick, h ? refOf(h) : null, own, true))}</span> · {change}</span>
+      <span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : worksIn(reachOf(read.pick, h ? refOf(h) : null, own, one))}</span> · {change}</span>
   );
   return (
     <span className="reach-line"><span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : reachLine(name, reachOf(read.pick, h ? refOf(h) : null, own, one), undefined, one)}</span> · {change}</span>
@@ -127,7 +128,7 @@ function OwnReaches({ keeps }: { keeps: boolean }) {
   const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); const k = (KEEPS_NOTES as readonly string[]).includes(n); return n !== LISTS_ALL && k === keeps && ((p.ok && asksVaults(p.app)) || k); });
   return <>{own.map((n) => {
     const m = BUNDLED[n].record.fields.applet as { id: string; name: string };
-    return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} one={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
+    return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} one={n === "journal"} keeps={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
   })}</>;
 }
 

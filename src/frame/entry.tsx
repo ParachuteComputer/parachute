@@ -22,6 +22,8 @@ on("theme", (t) => {
   if (t?.scheme === "light" || t?.scheme === "dark") s.setProperty("color-scheme", t.scheme);
   // still: nothing moves (theme.ts MOTION_CSS reads this mark)
   if (t?.motion === "flowing" || t?.motion === "still") document.documentElement.dataset.motion = t.motion;
+  // the built-in look, as the shell marks its own document (theme/store.ts): the kit's sheet reads it
+  if (typeof t?.look === "string" && /^[a-z]{1,20}$/.test(t.look)) document.documentElement.dataset.look = t.look;
 });
 
 function mount(Frame: ComponentType) {

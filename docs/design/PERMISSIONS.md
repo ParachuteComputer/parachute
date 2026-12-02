@@ -41,8 +41,55 @@ The rule (`face.test.ts`): every line the details stress keeps its facts on the 
 applet names, an untrusted approver's key, the gateway). Only unstressed lines fold away: private notes, the note on
 what an approval card shows, tagging, components from the applet's own vault.
 
-**Show details** sits beside the buttons. On a page, opening it never moves Allow; on an embed's sheet (which grows upward) Allow settles again after each toggle, so a tap meant for something else can't land on it. It holds the old card,
+**Show details** sits beside the buttons. On a page, opening it never moves Allow; on an embed's sheet (which grows upward) it can, so after each toggle Allow settles again (on a page too: one rule), and a tap meant for something else can't land on it. It holds the old card,
 word for word: every line from `grantLines`, the full closing sentence, when the grant ends, and its fingerprint.
+
+## Allow is a tap (12-01)
+
+Aaron: *"Having to hold to approve is funky feeling, especially on desktop; and maybe not necessary because we have to
+enter our password after."* and *"maybe the strategy is to just have something that can't be defined by the applet that
+pops up afterwards, which is where the asking for the password is."*
+
+So Allow, and Approve on an approval card, is a plain tap or click. No control in the app is held to approve. What
+protects a grant that matters is a step the applet can't draw, imitate or click: the card itself where the shell draws
+it, and after it the device unlock (Android's biometric or screen lock, Touch ID or the Mac's password, Face ID or the
+iPhone's passcode, elsewhere a native OK/Cancel dialog: `src-tauri/src/keyring.rs` `unlock`) or the passcode typed on
+the shell's own field or sheet. Two guards stay, because they cost a person nothing: only a real tap counts
+(`isTrusted`), and on the shell's card a tap counts only when it began 700 ms after the card was painted
+(`useSettledPress`, `LINK_OUT_HOLD_MS`), so the second tap of a double tap that opened the applet, or a tap something
+slid under the finger, can't answer it. Until then Allow is marked `aria-disabled`.
+
+The hold lived in one place: Rooms' answer to Uni's powerful credential card (`applets/room.tsx`, as the Uni app had
+it). It was drawn inside the applet's frame, so it never kept the applet itself from anything; the unlock after it did.
+Now that row's Approve is the same button as a routine row's.
+
+**Which flows end in a step drawn outside the applet**
+
+| Flow | After the tap | Drawn by |
+|---|---|---|
+| The shell's card (an applet's page, a component's sheet) on a device with the person's key and home: Allow signs an approval for every device | the unlock, or the passcode then the unlock, at the `code` level (never less than the unlock) | the OS, the native dialog, the shell's passcode field |
+| The same card, where this exact version was approved on another device (Continue) | nothing more on this device, unless the hub's step | the shell's card |
+| The same card in the web app, or on a device without the person's key | nothing more, unless the hub's step | the shell's card itself: no frame of that applet runs before Allow |
+| The hub's step (the device doesn't hold the vault's level yet) | the hub's consent page, its password only when not signed in there | the hub, another origin |
+| Uni's powerful card in Rooms | always the unlock | the OS or the native dialog |
+| Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the passcode, or nothing at Tap only (a lowering the person signed); on Android nothing within 300 s of an unlock | the OS, the shell's passcode sheet |
+| Hermes's typed `/approve` or `/deny` from Rooms (an applet with the `approvals` grant) | nothing more: a tap in the frame pays for it, no unlock (KEYRING.md) | the applet |
+| Any approval card in the web app | can't be answered: signing needs the app | |
+| Trusting Uni's key, a secret, a frame writing into a vault, a link out | the shell's own sheet; trusting a key also the unlock | the shell, the OS |
+| Joining a private network (an http service's `join`) | the passcode by default (`join` level) | the shell's sheet, the OS |
+
+**Which grants need a step of their own (proposal, to decide)**
+
+- *Proposed: none on the shell's card beyond the above.* The card is already the shell's, outside every frame, with the
+  settle and a real tap. A second shell step there (for writing outside its folder, other vaults, services,
+  notifications, someone else's code) would add a tap without keeping any applet out: none of that applet runs yet.
+  Where the person's key signs, the unlock already follows.
+- *Proposed: a shell sheet for an approval answered with no unlock* (a routine card at Tap only or in Android's grace,
+  and Hermes's typed `/approve`). There the
+  applet draws the card and its Approve, and a tap anywhere in its frame pays for the call, so an applet holding the
+  `approvals` grant could answer what the person didn't read. The sheet would say, in Rust's view of the card (never the
+  applet's words), the credential, action and window, with Approve and Cancel, settled as above. Not built: it needs
+  the card's view handed to a new shell sheet and its own tests (`services.answer`, `e2eNative.ts`, `cards.rs`).
 
 ## The hub's step
 
@@ -206,4 +253,4 @@ read of `/api/writers` answers an empty list, which reads as "unknown" here, so 
 ## What didn't change
 
 The grant's key (`grantKey`, v3), what is enforced at runtime, the manifest format, the unlock for powerful approvals,
-the settle time on an embed's sheet. Every grant made before still holds; no applet record needs changing.
+the settle time (on an embed's sheet, and since 12-01 on an applet's page too). Every grant made before still holds; no applet record needs changing.

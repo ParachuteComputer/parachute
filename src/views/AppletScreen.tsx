@@ -53,7 +53,7 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { findVault, hostOf, listVaults, originOf } from "../vault/store";
 import { covers } from "../vault/parachute";
 import { appletLevel, canWrite, giveBack, heldLevel } from "../vault/reach";
-import { homeVault } from "../shell/frameSource";
+import { homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
 import { onLevels } from "../shell/levels";
 import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
@@ -88,10 +88,10 @@ import { useDeviceSheets } from "./DeviceSheets";
 import { createServicesModule } from "../applet/modules/services";
 import { createBroker, type Broker } from "../services/broker";
 import { useShellSheets } from "./ShellSheets";
-import { keepOwnPick, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
+import { keepOwnPick, keptAll, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
 import { useSeveral } from "../vault/several";
-import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
-import { KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
+import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, ToLine, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
+import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
 import { techneDeps } from "../shell/techneDeps";
@@ -300,7 +300,11 @@ export default function AppletScreen() {
           const at = keeps && !there ? await keptIn(which) : null;
           if (!on) return;
           if (at && !("held" in at && at.held)) { setLoaded({ state: "away", name: (BUNDLED[which].record.fields.applet as { name: string }).name, ref: "ref" in at ? at.ref : null }); return; }
-          const to = at && "rec" in at ? at.rec : there ? rec : h;
+          // Capture's "to" line (T-476): asked for one of the vaults it works in, it runs there this once (`?to=1`); opened
+          // anew it starts on the main vault again
+          const toHere = which === "capture" && new URLSearchParams(location.search).get("to") === "1" && (await keptAll("capture")).some((v) => v.key === rec.key);
+          if (!on) return;
+          const to = toHere ? rec : at && "rec" in at ? at.rec : there ? rec : h;
           if (to.key !== rec.key) { setLoaded({ state: "home", to: `/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(appletId)}${location.search}` }); return; }
           if (which === "home") { const k = await keptIn("capture"); if (!on) return; if (k && "rec" in k) { if (k.rec.key !== rec.key) here = k.rec.key; } else if (k) here = null; }
         }
@@ -995,7 +999,7 @@ export default function AppletScreen() {
       <GrantCard name={name} glyph={entry.manifest.glyph} vault={rec.vault} whose={whoseOf(rec)} host={hostOf(rec.issuer)} runs={mode === "approved-code" ? "approved-code" : "sealed"}
         grant={{ ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] }} ownFolder={ownFolder(entry.path)} keyring={lineOptions(keyring)}
         imports={loaded.state === "ok" ? loaded.imports : []} scope={keys.scope} code={keys.html} status={status} was={grants.record(subject)}
-        broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())}
+        broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
         hubAsk={covers(heldLevel(rec), appletLevel(entry.manifest)) ? null : { host: hostOf(rec.issuer), level: appletLevel(entry.manifest) }}
         approvedElsewhere={approvedElsewhere ? signedNow && signedNow.run ? signedNow.content.device ?? "another device" : null : null}
         signing={signing} history={{ changed: changeNow, other: otherApproved }}
@@ -1087,10 +1091,16 @@ export default function AppletScreen() {
       return <PickLine text={`${namesOf([ref])[0]} isn't one of ${name}'s vaults`} act="Add" onChange={() => setPicking({ add: ref })} />;
     }
     if (pickNow.unconfirmed) return <PickLine text={unconfirmedLine(name)} onChange={() => setPicking({ add: null })} />;
+    // Capture working in more than one vault: one small line, "to ari ▾", where it writes (T-476)
+    if (official && officialOf(entry.noteId) === "capture" && rec && appletId) {
+      const into = heldIn(listVaults(), pickNow.reach, originOf).filter((v) => isMine(v));
+      if (into.length > 1) return <ToLine here={rec.vault} hereKey={rec.key} vaults={into.map((v) => ({ key: v.key, name: v.vault }))}
+        onPick={(k) => navigate(`/v/${encodeURIComponent(k)}/a/${encodeURIComponent(appletId)}?to=1`)} />;
+    }
     if (pickNow.missing.length) return <MissingLine refs={pickNow.missing} onOpen={openPicked} />;
     const d = dOf(approvalAt);
     // Journal and Capture: a choice among the person's own vaults only
-    const choices = pickChoices().filter((c) => !(ownName && pickNow.one) || !c.theirs);
+    const choices = pickChoices().filter((c) => !(ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)) || !c.theirs);
     if (!quiet && official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
       return <PickLine text={reachLine(name, pickNow.reach, undefined, pickNow.one)} onChange={() => setPicking({ add: null })} onDismiss={() => { hideLine(d); setLineGone((x) => x + 1); }} />;
     return null;
@@ -1116,7 +1126,7 @@ export default function AppletScreen() {
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}
-      one={pickNow.one} mineOnly={!!ownName && pickNow.one} />}
+      one={pickNow.one} mineOnly={!!ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)} />}
     {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} />}
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}
