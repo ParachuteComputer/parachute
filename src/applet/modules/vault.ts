@@ -99,7 +99,7 @@ export type VaultDeps = {
   upload?(id: string, file: ChosenFile, progress: (p: Progress) => void, closed: () => boolean): Promise<Manifest>;
   /** One of the applet's long recordings (shell/recorder), carried onto the note `id` part by part, each attached with
    *  its number so the hub transcribes it part by part (shell/recorder/send.ts). Absent: not_granted. */
-  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number }>;
+  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }>;
   /** The vault's live query for the notes under a folder, without their content: what is there on each (re)connect,
    *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
@@ -109,7 +109,9 @@ export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { r
 /** What attachRecording says when the note a recording's send began on is gone: removed, or moved where the applet may not change it. */
 export const RECORD_GONE = "gone: the record it was being sent to isn't there any more (removed, or moved out of its folders)";
 /** One of an applet's long recordings, as the send needs it: what it is, its parts' bytes, and where to note what landed. */
-export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>; keep(sent: Sent): Promise<void> };
+export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
+  /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void>;
+  /** Its send after it stopped failed (a quick sheet's: kept for its screen, with Send again). */ failed?(): void };
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
 type FileParams = { id: string; path: string };
 type AttachFromParams = { noteId: string; from: string; path: string };
@@ -707,7 +709,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       },
       // one of its long recordings (voice.recordings) onto a note it may change, judged as attach is. The shell sends it
       // part by part and notes what landed, so sending again goes on from there; `id` names its progress events
-      // (`vault.recording` {id, sent, parts}). The applet never holds the bytes.
+      // (`vault.recording` {id, sent, parts}). The applet never holds the bytes. One still being recorded sends the
+      // parts that are whole and answers `done: false`; sent again after it stops, the rest go.
       attachRecording: {
         cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "recording", "transcribe", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)
@@ -717,33 +720,39 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run(v: RecordingParams, scopes, ctx) {
           if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no recordings from applets here");
           ctx.charge(1);
-          let note: VaultNote;
-          // a note that couldn't be read just now (the hub out of reach) is said apart from one that is gone: a send
-          // that goes on later goes on with the same note, and makes another only when it is gone. Gone (deleted, or
-          // moved where this applet may no longer change it) is said only of the note this recording was sent to: of
-          // any other note, missing and out of its folders are the same answer, so nothing tells an applet which
-          // notes there are. (The hub answers a missing note with a 404, VaultNotFoundError in the client.)
-          const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
-          const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-          try { note = await deps.getNote(v.noteId); } catch (e) {
-            if (e instanceof ContractError) throw e;
-            const x = e as { message?: string; status?: number; name?: string } | null;
-            if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
-            throw await refused();
-          }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
-          const from = await opts.recordings(v.recording).catch(() => null);
-          if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
-          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
-          try {
-            return await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
-          } catch (e) {
-            throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
-          } finally {
-            forget(v.noteId, note.id, note.path);
-            lists.forget(note.id);
-          }
+          // a stopped recording whose send fails here, however it fails (the vault out of reach, the note moved), is
+          // told of: a quick sheet's comes back to its screen with Send again
+          const told = await opts.recordings(v.recording).catch(() => null);
+          return (async () => {
+            if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted);
+            let note: VaultNote;
+            // a note that couldn't be read just now (the hub out of reach) is said apart from one that is gone: a send
+            // that goes on later goes on with the same note, and makes another only when it is gone. Gone (deleted, or
+            // moved where this applet may no longer change it) is said only of the note this recording was sent to: of
+            // any other note, missing and out of its folders are the same answer, so nothing tells an applet which
+            // notes there are. (The hub answers a missing note with a 404, VaultNotFoundError in the client.)
+            const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
+            const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+            try { note = await deps.getNote(v.noteId); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              const x = e as { message?: string; status?: number; name?: string } | null;
+              if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
+              throw await refused();
+            }
+            if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
+            const from = await opts.recordings(v.recording).catch(() => null);
+            if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
+            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+            const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
+            try {
+              return await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
+            } catch (e) {
+              throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+            } finally {
+              forget(v.noteId, note.id, note.path);
+              lists.forget(note.id);
+            }
+          })().catch((e: unknown) => { if (told?.rec.state === "done") told.failed?.(); throw e; });
         },
       },
       attachFrom: {

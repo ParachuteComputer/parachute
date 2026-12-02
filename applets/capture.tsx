@@ -1,10 +1,10 @@
 // Capture: Parachute Simplified's quick way in (docs/SIMPLE.md). Write a line or say it; it lands in Inbox/ of this vault as
 // a note of its own, named by its first words (a voice note: "Voice note" and when), where Notes, the vault and your AI
 // read it. Written on the kit: a voice note is recorded on the app's own sheet (Record) and made a note the hub writes
-// the words into (voiceNote, useTranscripts). Below the box, the latest captures; a tap opens one in the app, where it
+// the words into (Record with note, useTranscripts). Below the box, the latest captures; a tap opens one in the app, where it
 // can be edited (link.open).
 import { useEffect, useState } from "react";
-import { Empty, link, List, Loading, Page, Problem, ready, Record, toast, useSaved, useTranscripts, vault, voiceNote, when, Write } from "parachute";
+import { Empty, link, List, Loading, Page, Problem, ready, Record, toast, useSaved, useTranscripts, vault, when, Write } from "parachute";
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string };
 /** Inbox/<the first words>: a capture is named by what it says (the same words again also get the time: make) */
@@ -13,6 +13,8 @@ export function pathFor(text: string, at = new Date()) {
   return `Inbox/${words || `Note ${when.stamp(at)}`}`;
 }
 const voicePath = (at: Date) => `Inbox/Voice note ${when.stamp(at)}`;
+/** "40 s", "12 min", "1 h 5 min" */
+const long = (s: number) => { const m = Math.round(s / 60); return s < 60 ? `${Math.round(s)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 /** The vault refused the name: a note is there already (the kit's vault client says 409, "edited elsewhere"). */
 const clash = (e: any) => e?.status === 409 || /conflict|elsewhere/i.test(String(e?.message ?? e));
 /** A new note at this path; a name already taken (the same words again) gets the time, then a number:
@@ -57,20 +59,16 @@ export default function Capture() {
     await load().catch(() => {});
     setBusy(false);
   };
-  const recorded = async (r: { bytes: ArrayBuffer; type: string; duration: number }) => {
-    setBusy(true);
-    try {
-      const at = new Date();
-      await voiceNote(r, (body) => make(voicePath(at), body, at, true));
-    } catch (e: any) { toast(`Voice note not saved: ${e?.message ?? e}`, { error: true }); setBusy(false); return; }
-    words.again(); toast(`Saved ${Math.round(r.duration)} s of voice. The words follow in a moment.`);
+  // a voice note: made when there is something to put in it (a long one while it records, its words coming meanwhile)
+  const voiced = (body: string, at: Date) => make(voicePath(at), body, at, true);
+  const recorded = async (r: { duration: number }) => {
+    words.again(); toast(`Saved ${long(r.duration)} of voice. The words follow in a moment.`);
     await load().catch(() => {});
-    setBusy(false);
   };
 
   return <Page title="Capture" onRefresh={load}>
     <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={setText} onSend={save} send={busy ? "Saving…" : "Save"} busy={busy}>
-      <Record onRecorded={recorded} disabled={busy} label="Say it: record a voice note">Say it</Record>
+      <Record note={voiced} onRecorded={recorded} disabled={busy} label="Say it: record a voice note">Say it</Record>
     </Write>
     {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read Inbox</Problem>
       : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (

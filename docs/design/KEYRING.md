@@ -241,9 +241,10 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   the foot of its screen, already recording, as the Uni app's microphone button does: a running time, Send and Cancel on
   one row, the shape of what it hears; nothing pulses. It rests beside the applet, never over it: the frame above gets
   shorter, so the applet still scrolls under a finger while it records (the message being answered can be read) and its
-  foot stays in sight. Going to the background (the screen locks, another app comes to the front), reaching
-  `max_s`, or the microphone going stops it and keeps what was recorded, for Send or Cancel. So does leaving the screen while it records (the top bar's Back, a tab on the bar, the phone's Back): the recorder stops and waits where it was, "Your recording is kept", for Send on coming back, and nothing is sent by leaving. If the screen itself goes (it isn't kept running, or its frame is made again) the recording is held for that applet's screen, with Save a copy and Discard: the frame that asked is gone, so it can't be sent. A second mic or attach tap while one sheet is open changes nothing (no recording, no files). The shell records with MediaRecorder (`audio/webm;codecs=opus`, 32 kbit/s, as the
-  Uni app) in its own document, never the frame; Send hands the applet `{bytes, type, duration}`. The applet uploads it
+  foot stays in sight. Going to the background where the device can't record there (a browser; Android's recorder
+  goes on with the screen off), reaching the applet's own `max_s` if it asked one, or the microphone going stops it and keeps what was recorded, for Send or Cancel. So does leaving the screen while it records (the top bar's Back, a tab on the bar, the phone's Back): the recorder stops and waits where it was, "Your recording is kept", for Send on coming back, and nothing is sent by leaving. If the screen itself goes (it isn't kept running, or its frame is made again) the recording is held for that applet's screen, with Save a copy and Discard: the frame that asked is gone, so it can't be sent. A second mic or attach tap while one sheet is open changes nothing (no recording, no files). The shell records on the device's recorder (Android's service, Ogg Opus; else the page's
+  MediaRecorder, WebM Opus, 24 kbit/s) in its own document, never the frame; Send hands the applet `{bytes, type,
+  duration}` (a long one also `parts`, each of which Rooms sends as a voice note of its own). The applet uploads it
   with `services.upload` (the production relay takes WebM Opus) and posts a kind 9 with an audio `imeta` and an empty
   body, as the Uni app. Rooms aren't transcribed by the app (Uni transcribes on its side, as now). A voice journal entry
   goes to the vault as an attachment with `transcribe: true` (`vault.attach`), as the Uni app's journal does; the hub
@@ -276,7 +277,8 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   ([UPLOADS.md](UPLOADS.md)). The applet never holds the bytes.
 - **Save** names are reduced to a bare file name (no separators, no leading dot, at most 100 characters); one file a
   second.
-- As built: `voice.record({max_s})` (1–600 s, default 600); `app.pick` gives at most 10 files; `storage.keys()` lists
+- As built: `voice.record({max_s})` (no length unless `max_s` asks one, up to a day; it records on the device's
+  recorder, docs/design/RECORDER.md "No ten minutes"); `app.pick` gives at most 10 files; `storage.keys()` lists
   the applet's keys. A voice note's `imeta` carries no `duration`: the relay refuses it on audio ("only valid for
   video/mp4"), as the Uni app found; Chromium's WebM has no length in it either, so a player may show none until it has
   played. Linux desktop can't record: the shell turns media off for the whole webview there (`seal_webview`), and the
