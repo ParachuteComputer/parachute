@@ -40,7 +40,7 @@ setup("sign in on the hub with a password, then add the vault in the app", async
   // the sign-in put the hub on the person's list, in a settings note of the home vault; the tests that follow write
   // their own settings note, so the shared start has none (e2e/parachutes.spec.ts covers the list)
   for (const n of await api(hubState(), "GET", "notes?tag=parachute-settings")) await api(hubState(), "DELETE", `notes/${n.id}`);
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
   await page.context().storageState({ path: SIGNED_IN });
 });

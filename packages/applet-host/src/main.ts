@@ -25,7 +25,8 @@ import { DEFAULT_THEME, cssOf, tokensOf, type Tokens } from "../../../src/theme/
 import { frameHead } from "../../../src/kit/frameCss";
 import { connectHost, type Host } from "./host";
 import { mcpVaultDeps } from "./mcpVault";
-import { readPayload, type Payload } from "./payload";
+import { fileModules, readPayload, type FileModule, type Payload } from "./payload";
+import { compositeHash } from "../../../src/applet/imports";
 import { asksFor, roleTagsVia } from "./asks";
 import { withoutRoles } from "../../../src/applet/opens";
 
@@ -39,12 +40,16 @@ function say(words: string) {
 
 const tokensFor = (host: Host): Tokens => tokensOf(DEFAULT_THEME, host.context().theme === "dark");
 
-/** What runs in the frame: an HTML applet as written, a TSX/JSX one as its compiled module with React. */
-async function pageOf(kind: CodeKind, code: string, name: string): Promise<{ ok: true; html: string } | { ok: false; why: string }> {
+/** What runs in the frame: an HTML applet as written, a TSX/JSX one as its compiled module with React, and its own
+ *  files (a folder applet) each compiled on its own, in the import table, as the app's applet screen builds it. */
+async function pageOf(kind: CodeKind, code: string, files: readonly FileModule[], name: string): Promise<{ ok: true; html: string } | { ok: false; why: string }> {
   if (kind === "html") return { ok: true, html: code };
-  const out = await transpile(code, kind);
+  const [out, ...parts] = await Promise.all([transpile(code, kind), ...files.map((f) => transpile(f.source, f.kind))]);
   if (!out.ok) return { ok: false, why: `${name} couldn't be read: ${out.error}` };
-  return { ok: true, html: modulePage(out.js, usesNote(code) ? reactNoteKitSource : reactKitSource, [], name) };
+  const bad = parts.findIndex((c) => !c.ok);
+  if (bad >= 0) return { ok: false, why: `${name} couldn't be read: «${files[bad].id}»: ${(parts[bad] as { error: string }).error}` };
+  const note = usesNote(code) || files.some((f) => usesNote(f.source));
+  return { ok: true, html: modulePage(out.js, note ? reactNoteKitSource : reactKitSource, files.map((f, k) => ({ id: f.id, js: (parts[k] as { js: string }).js })), name) };
 }
 
 function run(host: Host, p: Payload, entry: AppletEntry, html: string) {
@@ -105,15 +110,19 @@ async function main() {
   if (a.entry.newer) { say(`${a.entry.manifest.name} needs a newer Parachute.`); return; }
   const kind = codeKindOf(p.record);
   if (!kind) { say(`${a.entry.manifest.name} isn't code Parachute runs.`); return; }
-  // the connector sent this code because the person approved its hash; the view checks the same hash itself
-  if ((await codeHash(kind, p.code)) !== p.approval.code) { say(`${a.entry.manifest.name} changed since you approved it. Approve it again in Parachute.`); return; }
+  // the connector sent this code because the person approved its hash; the view checks the same hash itself (a folder
+  // applet's covers every file, as the app hashes it)
+  const files = await fileModules(p);
+  if (files.length && kind === "html") { say(`${a.entry.manifest.name} isn't code Parachute runs.`); return; }
+  const hash = files.length ? await compositeHash(kind as "tsx" | "jsx", p.code, files) : await codeHash(kind, p.code);
+  if (hash !== p.approval.code) { say(`${a.entry.manifest.name} changed since you approved it. Approve it again in Parachute.`); return; }
   // and what it asks for: its fields as they are now, hashed as the approving device hashed them
   let roles: string[];
   try { roles = await roleTagsVia((name, args) => host.callTool(name, args)); } catch { say(`${a.entry.manifest.name} can't open: the vault's settings couldn't be read.`); return; }
   const asks = await asksFor(p, roles);
   if (!asks.ok) { say(`${a.entry.manifest.name} can't open here: ${asks.why}.`); return; }
   if (asks.scope !== p.approval.scope) { say(`${a.entry.manifest.name} asks for more than when you approved it. Approve it again in Parachute.`); return; }
-  const page = await pageOf(kind, p.code, a.entry.manifest.name);
+  const page = await pageOf(kind, p.code, files, a.entry.manifest.name);
   if (!page.ok) { say(page.why); return; }
   // what it opens, without the vault's role tags (as the app runs it)
   running = run(host, p, { ...a.entry, opens: withoutRoles(a.entry.opens, roles) }, page.html);

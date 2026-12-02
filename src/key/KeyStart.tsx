@@ -49,7 +49,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
 
   return (
     <main className="screen">
-      <Bar title={first ? "Parachute" : "Your key"} back={first ? undefined : "/settings"} />
+      <Bar title={first ? "Parachute" : "Your key"} back={first ? undefined : "/settings/you"} />
       {first && <section className="card stack">
         <p className="lead">New to Parachute, or your notes are on {CLOUD_NAME}?</p>
         <button type="button" className="primary" onClick={() => void cloud()} disabled={busy}>Start with {CLOUD_NAME}</button>

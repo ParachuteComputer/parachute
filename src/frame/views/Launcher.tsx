@@ -73,8 +73,8 @@ export default function Launcher() {
   return (
     <main className="screen launcher">
       <h1 className="launcher-title">Applets</h1>
-      {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so here is every applet. <Link to="/settings">Settings</Link></p>}
-      {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your bundle")} For now this is another bundle. <Link to="/settings">Settings</Link></p>}
+      {home.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so here is every applet. <Link to="/settings/you">Settings</Link></p>}
+      {home.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(home.noticeName ?? "your bundle")} For now this is another bundle. <Link to="/settings/you">Settings</Link></p>}
       {fresh === undefined ? <Loading /> : <>
       {/* what the person's AI just made (shell/newApplets.ts): first, under New, until Pin or Not now */}
       {(home.newApplets ?? []).length > 0 && <>
@@ -244,8 +244,8 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
     })}
     {brought.map((p) => <Brought key={p.noteId} p={p} />)}
     {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
-    {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
-      : applets.why === "refused" ? <>{v.vault} wants you to sign in again: <Link to="/settings">Settings</Link>.</> : `The applets in ${v.vault} couldn't be read.`}</li>}
+    {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings/vaults">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
+      : applets.why === "refused" ? <>{v.vault} wants you to sign in again: <Link to="/settings/vaults">Settings</Link>.</> : `The applets in ${v.vault} couldn't be read.`}</li>}
   </>;
 }
 

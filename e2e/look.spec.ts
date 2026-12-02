@@ -149,7 +149,7 @@ test("Daylight is this screen's own: chosen in Settings it draws black on white 
   const themeRows = async () => { const r = await api(hubState(), "GET", "notes?tag=parachute-theme"); return (Array.isArray(r) ? r : r.notes) as { id: string }[]; };
   const shellBg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const before = (await themeRows()).length;
-  await page.goto("/settings");
+  await page.goto("/settings/look");
   await page.getByRole("radio", { name: /^Daylight/ }).check();
   await expect.poll(shellBg).toBe("rgb(255, 255, 255)");
   expect(await themeRows()).toHaveLength(before);

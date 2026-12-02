@@ -188,12 +188,12 @@ function paramsOk(m: Method, p: Record<string, unknown>): boolean {
   }
 }
 
-/** The app addresses the frame may send the person to: the vault list, a vault, a note, an applet, Settings, Add, Parts
- *  (from Applets); and the shell's own editor (a new note, a note's words), Connect, Capture and Journal (docs/SIMPLE.md). */
+/** The app addresses the frame may send the person to: the vault list, Applets, a vault, a note, an applet, Settings and its
+ *  pages, Add, Parts (from Applets); and the shell's own editor (a new note, a note's words), Connect, Capture and Journal (docs/SIMPLE.md). */
 export function allowedDestination(to: string): boolean {
   let u: URL;
   try { u = new URL(to, "http://app.invalid"); } catch { return false; }
   if (u.origin !== "http://app.invalid" || !/^\/(?![\/\\])/.test(to)) return false;
-  return u.pathname === "/" || u.pathname === "/settings" || u.pathname === "/parts" || u.pathname === "/add" || u.pathname === "/connect" || u.pathname === "/capture" || u.pathname === "/journal" || u.pathname === "/vault"
+  return u.pathname === "/" || u.pathname === "/applets" || u.pathname === "/settings" || /^\/settings\/[a-z-]+$/.test(u.pathname) || u.pathname === "/parts" || u.pathname === "/add" || u.pathname === "/connect" || u.pathname === "/capture" || u.pathname === "/journal" || u.pathname === "/vault"
     || /^\/v\/[^/]+(?:\/[na]\/[^/]+|\/n\/[^/]+\/edit|\/new)?$/.test(u.pathname);
 }

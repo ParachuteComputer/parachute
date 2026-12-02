@@ -6,6 +6,7 @@ import type { FrameVault } from "../../bridge/protocol";
 import { readerFor, useHome, useShownAgain, useVaults } from "../data";
 import { isAppOwn, noteHref, titleOf } from "../../vault/notes";
 import { Empty } from "../../kit/parts";
+import EmptyVault from "./EmptyVault";
 import { Loading, Problem, Search, Tabs } from "../../kit/screen";
 import { when } from "../../kit/when";
 import { VaultsToOpen } from "./Launcher";
@@ -88,8 +89,8 @@ export default function NotesHome() {
         <h1>Notes</h1>
         {into && <Link className="primary notes-new" to={`/v/${encodeURIComponent(into.key)}/new`}>New note</Link>}
       </header>
-      {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so this is Parachute's own. <Link to="/settings">Settings</Link></p>}
-      {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bundle")} For now this is Parachute's own. <Link to="/settings">Settings</Link></p>}
+      {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bundle didn't load, so this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
+      {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bundle")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />
       {all.length > 1 && <Tabs label="Vaults" current={chosen?.key ?? ""} onChange={tab} tabs={[{ key: "", label: "All" }, ...all.map((v) => ({ key: v.key, label: v.vault }))]} />}
       {parachutes.map((p) => <VaultsToOpen key={p.hub} p={p} />)}
@@ -98,7 +99,7 @@ export default function NotesHome() {
       {rows && rows.length > 0 && <NoteRows label={term ? "Search results" : "Notes"} rows={rows.map(({ v, n }) => ({
         key: `${v.key}/${n.id}`, to: noteHref(v.key, n.id), title: titleOf(n), meta: shown.length > 1 ? v.vault : "", aside: when.short(updated(n)),
       }))} />}
-      {rows && !rows.length && (term ? <p className="quiet">Nothing matches “{term}”.</p> : <Empty>Nothing written here yet. Start with New note, or Capture below.</Empty>)}
+      {rows && !rows.length && (term ? <p className="quiet">Nothing matches “{term}”.</p> : into ? <EmptyVault v={into} /> : <Empty>Nothing written here yet.</Empty>)}
       <p className="launcher-foot"><Link to="/add">Add a Parachute</Link></p>
     </main>
   );

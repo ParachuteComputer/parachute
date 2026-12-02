@@ -37,15 +37,24 @@ async function staysInside(page: Page) {
 test("a newcomer (no key on this device, no frame of their own) sees none of the key sections, and no one's names", async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page);
-  await page.goto("/settings");
-  // what every person has is there, and the applets were read (their section says how they run here)
+  await page.goto("/settings/vaults");
+  // what every person has is there: the vaults, each line inside its card
   await expect(heading(page, "Your Parachutes")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
   await shot(page, "settings-newcomer-390.png");
   await staysInside(page);
-  for (const s of SECTIONS) await expect(heading(page, s)).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText(NAMES);
+  // the applets were read (their page says how they run here)
+  await page.goto("/settings/applets");
+  await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
+  await expect(page.locator("main")).not.toContainText(NAMES);
+  // none of the key sections, on the pages that would hold them
+  for (const p of ["you", "device"]) {
+    await page.goto(`/settings/${p}`);
+    for (const s of SECTIONS) await expect(heading(page, s)).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText(NAMES);
+  }
   // the privacy policy is reachable from inside the app (Google Play and Apple ask it)
+  await page.goto("/settings/about");
   await expect(page.getByRole("link", { name: "Privacy", exact: true })).toHaveAttribute("href", "https://parachute.computer/privacy/");
 });
 
@@ -59,8 +68,12 @@ test("with the person's key here, an applet to approve and a frame of theirs, th
   const frame = await mcp(hub, "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"], content: "export default function Frame() { return null; }" }) as { id: string };
   try {
     await signIn(page);
-    await page.goto("/settings");
-    for (const s of SECTIONS) await expect(heading(page, s)).toBeVisible({ timeout: 45_000 });
+    // the key's sections are on You, Security on This device
+    await page.goto("/settings/you");
+    for (const s of SECTIONS.filter((x) => x !== "Security")) await expect(heading(page, s)).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator("main")).not.toContainText(NAMES);
+    await page.goto("/settings/device");
+    await expect(heading(page, "Security")).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText("your agent's approval cards", { exact: false })).toBeVisible();
     await expect(page.getByText("a private network", { exact: false })).toBeVisible();
     await shot(page, "settings-keyed-390.png");

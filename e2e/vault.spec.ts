@@ -5,8 +5,11 @@ import { MORE_VAULTS, VAULT } from "./hub";
 /** Into a vault, as a person does: Settings, its Open (which carries on to Vault, Parachute's own applet); then its plain view, which these tests read. */
 const openVault = async (page: Page, vault = VAULT) => {
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
-  // Vault runs once this new device's self-test has passed
+  // Vault runs once this new device's self-test has passed (on the Applets page)
+  await page.getByRole("button", { name: /^Applets/ }).click();
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
+  await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
   await page.getByRole("link", { name: `Open ${vault}`, exact: true }).click();
   await expect(page).toHaveURL(/\/a\/parachute%3Avault\?vault=/);
   await page.goto(`/v/${vault}?with=vault`);
@@ -50,6 +53,7 @@ test("the vaults stay after a reload, and Sign out of the Parachute forgets them
   const recs = await page.evaluate(() => JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string; tokenEndpoint: string; refreshToken: string; clientId: string; revocationEndpoint: string }[]);
   expect(recs.map((r) => r.vault).sort()).toEqual([VAULT, MORE_VAULTS[0].vault].sort());
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
   const revoked = page.waitForResponse((r) => r.url() === recs[0].revocationEndpoint);
   await page.getByRole("button", { name: "Sign out of your Parachute" }).click();
   await revoked;
