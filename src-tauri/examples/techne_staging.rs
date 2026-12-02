@@ -88,8 +88,8 @@ async fn main() {
     let rkey = uri.rsplit('/').next().unwrap_or("").to_string();
 
     let list = b.http(&keys, &Role::Everyday, "s", "techne-read-circles", &get(format!("social.scenius.listCirclePosts?collective={circle}"))).await.unwrap();
-    let there = said(&list)["posts"].as_array().is_some_and(|ps| ps.iter().any(|p| p["uri"] == uri.as_str()));
-    step("read it in the circle (circles token)", list.status == 200 && there, format!("{} {} posts", list.status, said(&list)["posts"].as_array().map(Vec::len).unwrap_or(0)));
+    let there = said(&list)["records"].as_array().is_some_and(|ps| ps.iter().any(|p| p["uri"] == uri.as_str()));
+    step("read it in the circle (circles token)", list.status == 200 && there, format!("{} {} records", list.status, said(&list)["records"].as_array().map(Vec::len).unwrap_or(0)));
 
     // what Rust refuses before anything is sent: another circle, a post it didn't make
     let other = b.http(&keys, &Role::Everyday, "s", "techne-read-circles", &get("social.scenius.listCirclePosts?collective=did:plc:aq7sg57nnuynv2oorzhykkyg".into())).await;
@@ -100,8 +100,8 @@ async fn main() {
     let del = b.http(&keys, &Role::Everyday, "s", "techne-post-circles", &post("social.scenius.deleteCirclePost", json!({ "collective": circle, "rkey": rkey }))).await.unwrap();
     step("delete what it posted", del.status == 200 && said(&del)["deleted"] == true, format!("{} {}", del.status, said(&del)));
     let list = b.http(&keys, &Role::Everyday, "s", "techne-read-circles", &get(format!("social.scenius.listCirclePosts?collective={circle}"))).await.unwrap();
-    let gone = !said(&list)["posts"].as_array().is_some_and(|ps| ps.iter().any(|p| p["uri"] == uri.as_str()));
-    step("gone from the circle", list.status == 200 && gone, format!("{} {} posts", list.status, said(&list)["posts"].as_array().map(Vec::len).unwrap_or(0)));
+    let gone = !said(&list)["records"].as_array().is_some_and(|ps| ps.iter().any(|p| p["uri"] == uri.as_str()));
+    step("gone from the circle", list.status == 200 && said(&list)["records"].is_array() && gone, format!("{} {} records", list.status, said(&list)["records"].as_array().map(Vec::len).unwrap_or(0)));
 
     let signins = b.log_lines(subject).iter().filter(|l| l.what == "sign-in to Techne").count();
     println!("sign-ins: {signins} (one per token: who am I, read, circles, posting)");
