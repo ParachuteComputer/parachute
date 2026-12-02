@@ -225,6 +225,9 @@ others; the folder, the note's shape and what Stop does are all in that one file
   notification's buttons where the walk's tap lands on them), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
   storage filled, sent to the vault. It checks the files the
   service wrote, not the screen.
+- `e2e/android/quicksheet.ts` (`scripts/android-drive.sh <apk> quicksheet`): the quick sheet on the phone, Capture's
+  Say it, with the screen off under forced Doze for `RECORDER_MINUTES`: the note's parts and words polled while it
+  records (each poll kept in `during/`), Send, then one file on the note, ffprobed against the time the sheet said.
 
 ## Subtract
 
