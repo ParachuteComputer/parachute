@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { joinOgg, oggPages } from "./oggJoin";
+import { joinOgg, oggCrc, oggPages, opusSamples } from "./oggJoin";
 
 const part = (n: number) => new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", `part${n}.ogg`)));
 const serialOf = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at + 14, true);
@@ -28,7 +28,17 @@ describe("a recording's parts as one Ogg file", () => {
     const times = pages.map((p) => p.granule).filter((g) => g >= 0n);
     expect([...times].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(times);
     const sound = (b: Uint8Array) => { const ps = oggPages(b); const o = ps[0].start + 27 + b[ps[0].start + 26]; return Number(ps.at(-1)!.granule) - (b[o + 10] | (b[o + 11] << 8)); };
-    expect(sound(one)).toBe(parts.reduce((n, b) => n + sound(b), 0));
+    // each page's time is what its packets hold, counted from their own first bytes (RFC 7845: only the stream's
+    // very last page may say less, trimming its end); six seconds of tone at 48 kHz, give or take the parts' lead-ins
+    let held = 0;
+    for (const [i, p] of pages.entries()) {
+      const n = one[p.start + 26];
+      let at = p.start + 27 + n, size = 0;
+      for (let x = 0; x < n; x++) { const l = one[p.start + 27 + x]; size += l; if (l < 255) { if (i >= 2) held += opusSamples(one, at, size); at += size; size = 0; } }
+      if (i < 2 || p.granule < 0n) continue;
+      if (i < pages.length - 1) expect(Number(p.granule), `page ${i}`).toBe(held);
+      else { expect(Number(p.granule)).toBeLessThanOrEqual(held); expect(held - Number(p.granule)).toBeLessThan(960); }
+    }
     expect(sound(one) / 48000).toBeCloseTo(6, 1);
   });
 
@@ -38,5 +48,12 @@ describe("a recording's parts as one Ogg file", () => {
     expect(joinOgg([part(0), bad])).toBeNull();
     expect(joinOgg([part(1).slice(200), part(2)])).toBeNull();
     expect(joinOgg([part(1)])).toEqual(part(1));
+    // a page that goes on with a packet begun on the page before: its time can't be counted, so no join
+    const carried = part(2), at = oggPages(carried)[3].start;
+    carried[at + 5] |= 0x01;
+    carried[at + 22] = carried[at + 23] = carried[at + 24] = carried[at + 25] = 0;
+    new DataView(carried.buffer).setUint32(at + 22, oggCrc(carried.slice(at, oggPages(part(2))[3].end)), true);
+    expect(oggPages(carried)).toHaveLength(oggPages(part(2)).length);
+    expect(joinOgg([part(0), carried])).toBeNull();
   });
 });

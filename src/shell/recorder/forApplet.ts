@@ -5,6 +5,7 @@ import type { Going, Kept, LongDeps } from "../../applet/modules/voice";
 import type { RecordingSource } from "../../applet/modules/vault";
 import { deviceRecorder, liveNow, sheetOf, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
 import type { Live, Rec, Sent } from "./types";
+import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
 
 /** Whether a recording going is this applet's: the native recorder says its subject in plain text (native.ts). */
@@ -36,7 +37,8 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     async unsent(id) {
       const of = sheetOf(subject);
       const rec = (await (await deviceRecorder()).list(of)).find((x) => x.id === id && x.state === "done");
-      if (rec) for (const f of [...sheetFailed]) f(of, id);
+      // (still being sent by the shell, the frame having stopped waiting: not given back while it goes)
+      if (rec && !sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id);
     },
     now: mine,
     recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),
@@ -51,7 +53,16 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
 const sheetFailed = new Set<(sheet: string, id: string) => void>();
 export function onSheetSendFailed(f: (sheet: string, id: string) => void): () => void { sheetFailed.add(f); return () => { sheetFailed.delete(f); }; }
 
-/** What was sent of a recording still going (the device keeps a `sent` only beside one that is done): here, in this
+/** What was sent of a sheet's recording while it went, written beside it on the device (its note is then known
+ *  after a restart, and to a kept recording's Send again). The note it went to, or null. */
+export async function keepSent(sheet: string, id: string): Promise<{ vault: string; note: string; parts: number } | null> {
+  const s = sentWhileGoing.get(id);
+  if (!s) return null;
+  await deviceRecorder().then((r) => r.note(sheet, id, s)).catch(() => {});
+  return { vault: s.vault, note: s.note, parts: s.parts.length };
+}
+
+/** What was sent of a recording, as this page last noted it (the device keeps a `sent` only beside one that is done): here, in this
  *  page, until it is done and noted on the device. */
 const sentWhileGoing = new Map<string, Sent>();
 
@@ -66,14 +77,21 @@ export async function recordingSource(subject: string, id: string, vault: string
   if (!found) { of = sheetOf(subject); found = (await r.list(of)).find((x) => x.id === id); }
   if (!found) return null;
   const going = found.state !== "done", sheet = of !== subject;
-  const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
+  // what this page sent is the newest it knows (every send's note lands here first; one on the device may have failed)
+  const mem = sentWhileGoing.get(id);
+  const rec = mem ? { ...found, sent: mem } : found;
   // stopped: what was sent while it went is kept beside it on the device now, before anything else can fail, so its
   // note is known after a restart too
-  if (!going && !found.sent && rec.sent) await r.note(of, id, rec.sent).catch(() => {});
+  if (!going && rec.sent && rec.sent !== found.sent) await r.note(of, id, rec.sent).catch(() => {});
   return { vault, rec, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
-    ...(sheet ? { failed: () => { for (const f of [...sheetFailed]) f(of, id); } } : {}),
+    // (a second send refused while the first goes isn't a failure: the first may yet land)
+    ...(sheet ? { failed: () => { if (!sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id); } } : {}),
     keep: async (sent) => {
-      if (going) { sentWhileGoing.set(id, sent); return; }
+      // while it goes, kept here and, where the recorder takes it (the page's), beside it on the device too: a page
+      // reloaded mid-recording still knows its note
+      // (Android's recorder keeps it only once stopped: not asked while it goes)
+      sentWhileGoing.set(id, sent);
+      if (going) { if (!r.background) await r.note(of, id, sent).catch(() => {}); return; }
       await r.note(of, id, sent);
       if (sent.done) { sentWhileGoing.delete(id); if (sheet) await r.remove(of, id).catch(() => {}); }
     } };

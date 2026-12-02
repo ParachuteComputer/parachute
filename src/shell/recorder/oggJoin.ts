@@ -17,6 +17,15 @@ export function oggCrc(b: Uint8Array): number {
   return c;
 }
 
+/** The samples (48 kHz) one Opus packet holds, from its first byte or two (RFC 6716 3.1), as OggOpus.kt counts them. */
+export function opusSamples(b: Uint8Array, at: number, size: number): number {
+  if (size < 1) return 0;
+  const toc = b[at], config = toc >> 3;
+  const frame = config < 12 ? [480, 960, 1920, 2880][config & 3] : config < 16 ? [480, 960][config & 1] : [120, 240, 480, 960][config & 3];
+  const frames = (toc & 3) === 0 ? 1 : (toc & 3) < 3 ? 2 : size < 2 ? 0 : b[at + 1] & 0x3f;
+  return frame * frames;
+}
+
 type Page = { start: number; end: number; type: number; granule: bigint; packetsEnded: number };
 
 /** The whole pages of one Ogg file, in order (it stops at the first that isn't whole or doesn't check). */
@@ -41,8 +50,6 @@ export function oggPages(b: Uint8Array): Page[] {
   return out;
 }
 
-/** What an Opus stream's decoder skips at its start (OpusHead), from its first page. */
-const preSkip = (b: Uint8Array, p: Page) => { const o = p.start + 27 + b[p.start + 26]; return b[o + 10] | (b[o + 11] << 8); };
 
 /** The parts of one recording as one Ogg Opus file (null: one of them isn't whole). One part comes back as it is. */
 export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
@@ -52,19 +59,31 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
     if (!pages.length || pages.at(-1)!.end !== b.length) return null;
     const o = pages[0].start + 27 + b[pages[0].start + 26];
     if (k === 0 && new TextDecoder().decode(b.subarray(o, o + 8)) !== "OpusHead") return null;
+    // a packet carried across pages (a page that goes on from the last, or ends mid-packet): its time can't be read
+    // where it ends, so these parts aren't joined (OggOpus.kt never writes one)
+    for (const p of pages) { const n = b[p.start + 26]; if (p.type & 0x01 || (n > 0 && b[p.start + 26 + n] === 255)) return null; }
   }
   const chunks: Uint8Array[] = [];
-  let serial = 0, seq = 0, total = 0n;
-  const last: { chunk: Uint8Array } = { chunk: new Uint8Array() };
+  let serial = 0, seq = 0, acc = 0n, trim = 0n;
+  // each page's time is counted from the packets themselves (what a decoder makes of them), not taken from the part:
+  // a part's own last page may trim its end, which only the stream's very last page may do
+  let lastTimed: DataView | null = null;
   parts.forEach((b, k) => {
     const pages = oggPages(b);
-    if (!pages.length) return;
-    const skip = BigInt(preSkip(b, pages[0]));
     // the two headers (OpusHead, OpusTags): the first part's only
     let headers = 0, first = 0;
     while (first < pages.length && headers < 2) headers += pages[first++].packetsEnded;
-    let partEnd = total;
+    let own = 0n, ownEnd = 0n;
     pages.forEach((p, i) => {
+      const n = b[p.start + 26];
+      // the samples of the packets on this page (none is carried across pages: refused above)
+      let ended = 0n, size = 0, startOf = p.start + 27 + n;
+      for (let x = 0; x < n; x++) {
+        const l = b[p.start + 27 + x];
+        size += l;
+        if (l < 255) { if (i >= first) ended += BigInt(opusSamples(b, startOf, size)); startOf += size; size = 0; }
+      }
+      if (i >= first) { own += ended; if (p.granule !== -1n) ownEnd = p.granule; }
       if (k > 0 && i < first) return;
       const page = b.slice(p.start, p.end);
       const v = new DataView(page.buffer);
@@ -73,22 +92,19 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
       v.setUint32(18, seq++, true);
       // only the very first page begins the stream, only the very last ends it
       page[5] = (k === 0 && i === 0 ? p.type : p.type & ~0x02) & ~0x04;
-      if (p.granule !== -1n) {
-        // the first part keeps its own time (with what its decoder skips); each later one runs on from the one before
-        const g = k === 0 ? p.granule : total + p.granule - skip;
-        v.setBigInt64(6, g, true);
-        partEnd = g;
+      if (i >= first) {
+        acc += ended;
+        if (p.granule !== -1n) { v.setBigInt64(6, acc, true); lastTimed = v; }
       }
-      v.setUint32(22, 0, true);
-      v.setUint32(22, oggCrc(page), true);
       chunks.push(page);
-      last.chunk = page;
     });
-    total = partEnd;
+    // what the last part's own end trims (its last page says less than its packets hold): the stream's end trims it
+    if (k === parts.length - 1 && own > ownEnd) trim = own - ownEnd;
   });
-  // the end of the stream
-  const end = last.chunk;
-  if (end.length) { end[5] |= 0x04; const v = new DataView(end.buffer); v.setUint32(22, 0, true); v.setUint32(22, oggCrc(end), true); }
+  if (lastTimed) (lastTimed as DataView).setBigInt64(6, acc - trim, true);
+  // the end of the stream; then each page's checksum, made again
+  if (chunks.length) chunks[chunks.length - 1][5] |= 0x04;
+  for (const page of chunks) { const v = new DataView(page.buffer); v.setUint32(22, 0, true); v.setUint32(22, oggCrc(page), true); }
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
   let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }

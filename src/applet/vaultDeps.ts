@@ -4,7 +4,7 @@ import { VaultConflictError, type CreateNotePayload, type UpdateNotePayload, typ
 import type { RecordingSource, VaultDeps, VaultNote } from "./modules/vault";
 import { mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
-import { sendRecording, type SendIo } from "../shell/recorder/send";
+import { sendingNow, sendRecording, type SendIo } from "../shell/recorder/send";
 import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
@@ -126,11 +126,10 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
  *  the parts come off once their words are in. */
 export async function sendRecordingTo(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
   // one send of a recording at a time: a second (Send again while a slow one still goes) would send it twice
-  if (sending.has(from.rec.id)) throw new Error("it is being sent already");
-  sending.add(from.rec.id);
-  try { return await sendOnce(c, id, from, transcribe, progress, closed); } finally { sending.delete(from.rec.id); }
+  if (sendingNow.has(from.rec.id)) throw new Error("it is being sent already");
+  sendingNow.add(from.rec.id);
+  try { return await sendOnce(c, id, from, transcribe, progress, closed); } finally { sendingNow.delete(from.rec.id); }
 }
-const sending = new Set<string>();
 async function sendOnce(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
   const io: SendIo = {
     read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },

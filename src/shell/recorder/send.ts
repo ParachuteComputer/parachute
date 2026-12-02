@@ -24,6 +24,10 @@ export type SendIo = Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep"
   attached(path: string): Promise<boolean>;
 };
 
+/** The recordings being sent now (their ids): one send of a recording at a time, and a refusal of a second one isn't
+ *  the send failing. */
+export const sendingNow = new Set<string>();
+
 /** Where part `n`'s transcript goes in the record's words (the hub's own marker, byte for byte). */
 export const pendingMark = (n: number) => `_Transcript pending (part ${n + 1})._`;
 /** What the hub writes there when a part's words couldn't be made (its retry needs the part on the record). */
@@ -108,6 +112,8 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
     const on = sent.whole;
     if (on && await step("reading the record", () => io.attached(on))) sent.wholeOn = true;
     else {
+      // (none kept whole: the parts stay the recording on the record. One that can't be read just now fails the
+      // send, and sending again tries it again: the parts are on the record meanwhile, and the sound on the device)
       const w = on ? null : await whole();
       const path = on ?? (w ? (await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type))).path : null);
       if (path) {
