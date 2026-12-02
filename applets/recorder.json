@@ -15,6 +15,6 @@
     },
     "app": ["open"],
     "opens": [{ "type": "recording", "path": "Recordings/" }],
-    "needs": 10
+    "needs": 11
   }
 }

@@ -797,25 +797,25 @@ const CSS = `
 .lang-text { margin: 0; font: var(--fs-body)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
 .lang-muted { margin: 4px 0 0; font: var(--fs-small)/1.45 var(--sans); color: var(--muted); }
 .lang-divider { margin: var(--gap) 0; border: 0; border-top: var(--line-head); }
-.lang-rate { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: var(--gap); }
+.lang-rate { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: var(--gap); }
 .lang-rate.lang-one { grid-template-columns: minmax(0, 1fr); }
-.lang-rate button { width: 100%; min-height: 48px; flex-direction: column; gap: 2px; padding: 6px 4px; }
+.lang-rate button { width: 100%; min-height: 48px; flex-direction: column; gap: 2px; padding: 8px 4px; }
 .lang-ivl { font: var(--fs-label) var(--sans); opacity: .8; font-variant-numeric: tabular-nums; }
-.lang-match { margin: 0 0 var(--gap); padding: 6px 10px; border-radius: var(--radius-field); background: var(--tint); font: var(--fs-small)/1.4 var(--sans); color: var(--text); }
+.lang-match { margin: 0 0 var(--gap); padding: 8px 8px; border-radius: var(--radius-field); background: var(--tint); font: var(--fs-small)/1.4 var(--sans); color: var(--text); }
 .lang-gap { margin-top: var(--gap); }
 .lang-listen { margin: 0 0 var(--gap); }
 .lang-listen .pa-actions { flex-wrap: wrap; }
-.lang-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.lang-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
 .lang-compare button { width: 100%; min-height: 44px; }
 .lang-ops { display: inline-flex; gap: 4px; align-items: center; }
-.lang-tag { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); padding-top: 3px; }
+.lang-tag { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); padding-top: 4px; }
 .lang-band { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); }
 .lang-band-shaky { color: var(--danger); }
 .lang-band-solid { color: var(--text); }
 .lang-band-known { color: var(--accent); }
 .lang-band-new { color: var(--muted); }
 .lang-week { margin: 0; font: var(--fs-lead)/1.4 var(--serif); color: var(--text); font-variant-numeric: tabular-nums; }
-.lang-step { display: inline-flex; align-items: center; gap: 6px; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.lang-step { display: inline-flex; align-items: center; gap: 8px; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 `;
 
 type WordRec = { rec: AppletRecord; data: WordData };

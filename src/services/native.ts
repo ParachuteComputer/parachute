@@ -45,7 +45,11 @@ export interface Native {
   /** `passcode`: typed on the shell's own sheet, when this device's level for the op asks it (a join op, or an approve
    *  op at the passcode level); refused with code `passcode` until it is given. */
   http(session: string, service: string, req: HttpReq, passcode?: string | null): Promise<HttpRes>;
-  upload(session: string, service: string, body: string, type: string): Promise<unknown>;
+  /** The bytes as given (base64). `fit`: the applet asked to fit the server (ask it first, BUD-06; shrink a picture only
+   *  when it says too large). */
+  upload(session: string, service: string, body: string, type: string, fit?: boolean): Promise<unknown>;
+  /** A picture (base64) without its hidden metadata, upright (media.rs `clean`); anything else as it is. No key used. */
+  cleanImage(body: string): Promise<string>;
   media(session: string, service: string, sha256: string, ext: string): Promise<{ type: string; body: string }>;
   privateOpen(session: string, service: string, event: SignedEvent): Promise<string>;
   privateSave(session: string, service: string, d: string, text: string): Promise<SignedEvent>;
@@ -85,14 +89,14 @@ export interface Native {
   idleTouch(): Promise<LevelsStatus>;
   /** Open Parachute after the idle lock: the device unlock. */
   idleUnlock(): Promise<LevelsStatus>;
-  /** Sharing a vault with a friend (docs/design/SHARING.md): one of the hub's four sharing tools at its account MCP,
+  /** Sharing a vault with a friend (docs/design/SHARING.md): one of the hub's four sharing tools at its account MCP (and its create-vault, for New vault),
    *  signed by the key (NIP-98); the body is built from checked fields on the native side. The tool's answer; a
    *  refusal rejects with a NativeError (`not_owner`, `unknown_key`, `no_key`, ...). */
   sharingTool?(hub: string, tool: SharingTool, args: Record<string, string>): Promise<unknown>;
   /** Accept an invite on `hub` with the key (NIP-98): what it lets you into; `no_invite` when it isn't open. */
   acceptInvite?(hub: string, code: string): Promise<InviteView>;
 }
-export type SharingTool = "list-access" | "invite-to-vault" | "take-back-invite" | "revoke-access";
+export type SharingTool = "list-access" | "invite-to-vault" | "take-back-invite" | "revoke-access" | "create-vault";
 /** An invite, as the hub reads it to whoever holds it (core api-share-invites.ts). */
 export type InviteView = { vault: string; from: string | null; name: string; can: string; expires_at: string;
   /** Parachute Cloud's invite (T-476): the address it was sent to, which Join mails a code to */

@@ -11,7 +11,7 @@
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
 //! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
-//! (an image that can't be cleaned of metadata or brought within the relay's limits: media.rs), `storage`,
+//! (an image `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -157,6 +157,8 @@ pub enum Auth {
     None,
     Nip98,
     Token,
+    /// Techne's program sign-in (program.rs): the shell's own Techne services only, with their `program`.
+    Program,
 }
 
 /// `approve` on an http service (docs/design/KEYRING.md): a JSON body whose `field` is one of `ops` is signed with the
@@ -174,7 +176,8 @@ pub enum ServiceKind {
     Relay { publish: Vec<u16>, media: bool, private: Vec<PrivateEntry>, rooms: Vec<String>, approvals: Vec<String> },
     /// `join` (docs/design/KEYRING.md "Joining a network"): a JSON body whose `field` is one of its ops asks to join a
     /// private network, signed with the person's key only after this device's `join` level (levels.rs).
-    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve> },
+    /// `program`: what an `auth: "program"` service signs in for (program.rs), and only then.
+    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
 }
 
 /// One declared service, normalised: `url` as the web side shows and keys it (a relay's without its trailing `/`, an
@@ -412,15 +415,16 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join", "program"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?, program?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
                 None | Some(Some("none")) => Auth::None,
                 Some(Some("nip98")) => Auth::Nip98,
                 Some(Some("token")) => Auth::Token,
-                _ => return Err(bad(format!("{id}: auth is none, nip98 or token"))),
+                Some(Some("program")) => Auth::Program,
+                _ => return Err(bad(format!("{id}: auth is none, nip98, token or program"))),
             };
             let ops_line = |name: &str| -> Result<Option<Approve>, Refusal> {
                 match o.get(name) {
@@ -449,8 +453,15 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                     return Err(bad(format!("{id}: approve and join name their ops in one field, each op in one of them")));
                 }
             }
+            // a program's sign-in is its own: no approve or join ops, and `program` only with it
+            let program = match auth {
+                Auth::Program if approve.is_none() && join.is_none() => Some(crate::program::parse(o.get("program"), &u).map_err(|e| bad(format!("{id}: {e}")))?),
+                Auth::Program => return Err(bad(format!("{id}: a program service has no approve or join"))),
+                _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
+                _ => None,
+            };
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
-            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join } })
+            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join, program } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
     }
@@ -771,18 +782,74 @@ fn decode_body(b64: &str) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// What the media server's refusal means, in words (buzz-media `error.rs` maps its refusals to these statuses).
-fn upload_refused(status: u16, bytes: &[u8]) -> String {
-    let image = bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"GIF8") || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
-    match status {
-        422 if image => "This image carries hidden details the chat server won't accept.".into(),
-        422 => "The chat server won't accept this file as it is.".into(),
-        413 => "This file is larger than the chat server takes.".into(),
-        415 => "The chat server doesn't take this kind of file.".into(),
-        429 => "The chat server is busy. Try again in a minute.".into(),
-        _ => format!("The chat server didn't take the file (it answered {status})."),
+/// What a media server's refusal means, in words, with the server's own reason when it gave one (BUD-06's `X-Reason`,
+/// or an `error` or `message` in a JSON body, or a short plain-text body).
+fn upload_refused(status: u16, reason: Option<String>) -> String {
+    let lead = match status {
+        413 => "This file is too large for the media server.".to_string(),
+        415 => "The media server doesn't take this kind of file.".into(),
+        422 => "The media server won't take this file as it is.".into(),
+        429 => "The media server is busy. Try again in a minute.".into(),
+        401 | 403 => "The media server didn't let you upload there.".into(),
+        _ => format!("The media server didn't take the file (it answered {status})."),
+    };
+    match reason {
+        Some(r) => format!("{lead} It said: \u{201c}{r}\u{201d}"),
+        None => lead,
     }
 }
+
+/// A server's reason as one short printable line, or None.
+fn plain_reason(text: &str) -> Option<String> {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line: String = line.chars().filter(|&c| !hidden(c)).take(200).collect();
+    (!line.is_empty()).then_some(line)
+}
+
+/// The reason a media server gave with a refusal.
+fn reason_of(headers: &reqwest::header::HeaderMap, body: &[u8]) -> Option<String> {
+    if let Some(r) = headers.get("x-reason").and_then(|v| v.to_str().ok()).and_then(plain_reason) {
+        return Some(r);
+    }
+    if let Ok(v) = serde_json::from_slice::<Value>(body) {
+        return ["error", "message", "reason"].iter().find_map(|k| v.get(k).and_then(Value::as_str)).and_then(plain_reason);
+    }
+    let text = std::str::from_utf8(body).ok()?;
+    (text.len() <= 300 && !text.trim_start().starts_with('<')).then(|| plain_reason(text)).flatten()
+}
+
+/// What a media server said to a BUD-06 preflight (`HEAD /upload`).
+enum Preflight {
+    /// It would take the file (2xx).
+    Takes,
+    /// It says the file is too large (413), with its reason if it gave one.
+    TooLarge(Option<String>),
+    /// No answer that says either: no preflight there, another refusal, or no reply. The upload itself will say.
+    Unsure,
+}
+
+/// Picture work (media.rs) off the async workers, as a large picture's decode and encode can take seconds.
+async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, Refusal> {
+    match tauri::async_runtime::spawn_blocking(job).await {
+        Ok(r) => r.map_err(|line| no("unsendable", line)),
+        Err(_) => Err(no("unsendable", "Couldn't prepare this image on this device. Attach it again.")),
+    }
+}
+
+/// A picture (base64) without its hidden metadata, upright, at its own size (media.rs [`crate::media::clean`]); anything
+/// that isn't a PNG, JPEG, GIF or WebP comes back as it is. The applet's choice, before it shares a picture.
+pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
+    // one picture at a time: a JPEG of a few hundred KB can decode to hundreds of MB, so an applet that loops can't make
+    // many at once
+    static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let bytes = decode_body(body_b64)?;
+    let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this image on this device. Attach it again."))?;
+    Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
+}
+
+/// How much smaller each side gets at each step when the server says a picture is too large, and how many steps at most.
+const SCALE_STEP: f64 = 0.8;
+const SCALE_STEPS: u32 = 10;
 
 /// A media type as a header can carry it.
 fn media_type_ok(t: &str) -> bool {
@@ -938,6 +1005,8 @@ pub struct Broker {
     opened: std::sync::atomic::AtomicU64,
     http: reqwest::Client,
     probe_http: reqwest::Client,
+    /// Techne's program sign-ins: a DPoP key and a token per applet, key and service, in memory (program.rs).
+    programs: crate::program::Programs,
 }
 
 impl Broker {
@@ -952,6 +1021,7 @@ impl Broker {
             opened: std::sync::atomic::AtomicU64::new(0),
             http: client(30)?,
             probe_http: client(10)?,
+            programs: crate::program::Programs::default(),
         })
     }
 
@@ -1169,7 +1239,7 @@ impl Broker {
     pub fn http_role(&self, session: &str, service: &str, req: &HttpReq) -> Result<Role, Refusal> {
         let call = self.call(session, service)?;
         match &call.service.kind {
-            ServiceKind::Http { auth: Auth::Nip98, approve, join } => {
+            ServiceKind::Http { auth: Auth::Nip98, approve, join, .. } => {
                 let body = req.body.as_deref().map(decode_body).transpose()?;
                 roles(approve.as_ref(), join.as_ref(), body.as_deref())
             }
@@ -1182,8 +1252,8 @@ impl Broker {
     /// and must be the one the caller took the keys for.
     pub async fn http(&self, keys: &Keys, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
         let call = self.call(session, service)?;
-        let (auth, approve, join) = match &call.service.kind {
-            ServiceKind::Http { auth, approve, join } => (*auth, approve.clone(), join.clone()),
+        let (auth, approve, join, program) = match &call.service.kind {
+            ServiceKind::Http { auth, approve, join, program } => (*auth, approve.clone(), join.clone(), program.clone()),
             ServiceKind::Relay { .. } => return Err(scope(format!("{service} isn't an http service"))),
         };
         let method = req.method.to_ascii_uppercase();
@@ -1228,6 +1298,10 @@ impl Broker {
                 v.set_sensitive(true);
                 headers.insert(reqwest::header::AUTHORIZATION, v);
             }
+            Auth::Program => {
+                let p = program.ok_or_else(|| bad("a program service without its program"))?;
+                return self.program_http(keys, &call, &p, &method, url, headers, body).await;
+            }
             Auth::None => {}
         }
         let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
@@ -1236,6 +1310,47 @@ impl Broker {
             rb = rb.body(b);
         }
         let res = rb.send().await.map_err(|_| no("unreachable", "The server didn't answer."))?;
+        Self::answer(res).await
+    }
+
+    /// A request to Techne as a program (program.rs): only who am I or a method the token's scope names, a platform
+    /// method through `atproto-proxy`, with the token this applet holds for this service (signing in first when it has
+    /// none). The door's own refusal of a sign-in is the answer (its status, `{error, message}`), as the web side's
+    /// test signer gives it.
+    #[allow(clippy::too_many_arguments)]
+    async fn program_http(&self, keys: &Keys, call: &Call, p: &crate::program::Program, method: &str, url: Url, mut headers: reqwest::header::HeaderMap, body: Option<Vec<u8>>) -> Result<HttpRes, Refusal> {
+        if !matches!(method, "GET" | "POST") {
+            return Err(scope("Techne's methods are GET or POST"));
+        }
+        let base = Url::parse(&call.service.url).map_err(|_| bad("the service's address"))?;
+        let rel = url.path().strip_prefix(base.path()).ok_or_else(|| scope("outside the service"))?;
+        let (_, platform) = crate::program::method_of(p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this token is for")))?;
+        self.guard(&call.hubs, &url).await?;
+        if platform {
+            headers.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| bad("proxy"))?);
+        }
+        // the PDS is the service's origin, as Techne's doc and programSignIn.ts have it
+        let pds = Url::parse(&format!("{}/", origin_key(&base))).map_err(|_| bad("the service's address"))?;
+        let pubkey = keys.public_key().to_hex();
+        let slot = crate::program::slot_key(&call.subject, &pubkey, &call.service.id, &call.service.url, p);
+        let sign = |c: &crate::program::Challenge, jkt: &str| -> Result<Event, Refusal> {
+            let ev = crate::program::proof_event(keys, c, &p.client, jkt)?;
+            self.log(call, "sign-in to Techne".into(), Some(ev.id.to_hex()), false)?;
+            Ok(ev)
+        };
+        self.log(call, format!("{method} {}", url.path()), None, false)?;
+        match self.programs.request(&self.http, &slot, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
+            Ok(res) => Self::answer(res).await,
+            Err(crate::program::Doors::Door { status, code, detail, .. }) => {
+                let said = serde_json::to_vec(&serde_json::json!({ "error": code, "message": detail })).unwrap_or_default();
+                Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]), body: B64.encode(said), graced: false })
+            }
+            Err(crate::program::Doors::Shell(r)) => Err(r),
+        }
+    }
+
+    /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).
+    async fn answer(res: reqwest::Response) -> Result<HttpRes, Refusal> {
         let status = res.status().as_u16();
         let mut out = BTreeMap::new();
         for h in RESPONSE_HEADERS {
@@ -1259,23 +1374,78 @@ impl Broker {
         origin_key(origin).split_once("://").map(|x| x.1.to_string()).unwrap_or_default()
     }
 
-    /// Upload a file to the relay's media server (Blossom): PUT /upload, or /media/upload when that isn't there. The
-    /// server's descriptor comes back as it said it.
-    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str) -> Result<Value, Refusal> {
+    /// Ask the media server whether it would take a file of this hash, size and type (Blossom BUD-06: `HEAD /upload`).
+    async fn preflight(&self, url: &Url, auth: &str, hash: &str, size: usize, media_type: &str) -> Preflight {
+        let res = self
+            .http
+            .head(url.clone())
+            .header("authorization", auth)
+            .header("x-sha-256", hash)
+            .header("x-content-length", size.to_string())
+            .header("x-content-type", media_type)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+        match res {
+            Ok(r) if r.status().is_success() => Preflight::Takes,
+            Ok(r) if r.status().as_u16() == 413 => Preflight::TooLarge(reason_of(r.headers(), b"")),
+            _ => Preflight::Unsure,
+        }
+    }
+
+    /// Upload a file to the relay's media server (Blossom): the bytes it is given, unchanged, signed and named by their own
+    /// hash. Whether a picture loses its metadata first is the applet's call ([`clean_image`]): only it knows where the
+    /// file goes. With `fit` the server is asked first whether it would take it (BUD-06), and only when it says the file
+    /// is too large is a picture remade smaller, a step at a time from the bytes given, asking again after each, so it
+    /// shrinks only as far as the server needs (a remade picture keeps no metadata). A server that doesn't answer the
+    /// question gets the file as it is. Without `fit` the file just goes, and a refusal reads as the server's own words.
+    /// Then PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
+    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str, fit: bool) -> Result<Value, Refusal> {
         let call = self.call(session, service)?;
         Self::media_server(&call)?;
         let media_type = if media_type.is_empty() { "application/octet-stream" } else { media_type };
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        // cleaned first, so the hash signed and sent is of the bytes that go
-        let bytes = bytes::Bytes::from(crate::media::sanitize_image_for_upload(decode_body(body_b64)?).map_err(|line| no("unsendable", line))?);
-        let hash = sha256_hex(&bytes);
+        let given = std::sync::Arc::new(decode_body(body_b64)?);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
-        let ev = blossom_event(keys, Blossom::Upload, &hash, &Self::server_tag(&call.service.origin))?;
-        self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
-        let auth = authorization(&ev);
+        let server = Self::server_tag(&call.service.origin);
+        let mut bytes = given.to_vec();
+        let mut side = 1.0;
+        let mut steps = 0u32;
+        let (hash, auth) = loop {
+            let hash = sha256_hex(&bytes);
+            let ev = blossom_event(keys, Blossom::Upload, &hash, &server)?;
+            self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
+            let auth = authorization(&ev);
+            if !fit {
+                break (hash, auth);
+            }
+            match self.preflight(&first, &auth, &hash, bytes.len(), media_type).await {
+                Preflight::Takes | Preflight::Unsure => break (hash, auth),
+                Preflight::TooLarge(reason) => {
+                    // always from the bytes given, so each step loses only what its own size does; a step that comes
+                    // out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
+                    let mut smaller = None;
+                    while smaller.is_none() && steps < SCALE_STEPS {
+                        steps += 1;
+                        side *= SCALE_STEP;
+                        let given = given.clone();
+                        match prepare(move || crate::media::scaled(&given, side)).await? {
+                            Some(b) if b.len() < bytes.len() => smaller = Some(b),
+                            Some(_) => {}
+                            None => break,
+                        }
+                    }
+                    match smaller {
+                        Some(b) => bytes = b,
+                        None => return Err(no("failed", upload_refused(413, reason))),
+                    }
+                }
+            }
+        };
+        let bytes = bytes::Bytes::from(bytes);
         let mut res = None;
         for path in ["/upload", "/media/upload"] {
             let url = call.service.origin.join(path).map_err(|_| scope("upload"))?;
@@ -1299,7 +1469,9 @@ impl Broker {
         let res = res.ok_or_else(|| no("unreachable", "The media server didn't answer."))?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(no("failed", upload_refused(status, &bytes)));
+            let headers = res.headers().clone();
+            let body = read_capped(res, 4096).await.unwrap_or_default();
+            return Err(no("failed", upload_refused(status, reason_of(&headers, &body))));
         }
         let body = read_capped(res, 1024 * 1024).await?;
         serde_json::from_slice(&body).map_err(|_| no("failed", "The media server's answer wasn't a descriptor."))
@@ -1511,9 +1683,17 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
 }
 
 #[tauri::command]
-pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String) -> Result<Value, Refusal> {
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String, fit: Option<bool>) -> Result<Value, Refusal> {
     let k = held(&app, &keys).await?;
-    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type).await
+    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type, fit.unwrap_or(false)).await
+}
+
+/// `services.cleanImage`: a picture without its hidden metadata, for an applet about to share it (media.rs). No key and
+/// no server: the bytes come back cleaned, or the reason they can't be.
+#[tauri::command]
+pub async fn svc_clean_image(body: String) -> Result<String, Refusal> {
+    clean_image(&body).await
 }
 
 #[tauri::command]
@@ -1869,8 +2049,8 @@ mod tests {
         assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "matrix", &req("GET", "x")).await), "no_token");
         assert_eq!(code(b.media(&k, "s1", "rooms", "AB", "png").await), "out_of_scope");
         assert_eq!(code(b.media(&k, "s1", "rooms", &"ab".repeat(32), "p/ng").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain").await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y", false).await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain", false).await), "out_of_scope");
         assert!(b.log_lines("vault:home/rooms@abc").is_empty(), "nothing was signed");
     }
 
@@ -2020,7 +2200,7 @@ mod tests {
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "https://push.example/" } })).is_ok());
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "http://localhost:8790/" } })).is_ok());
         let h = parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": { "field": "op", "ops": ["send.approve"] } })).unwrap();
-        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None });
+        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
         for bad in [
             json!({ "rooms": [] }), json!({ "rooms": [{ "id": "a b", "name": "x" }] }), json!({ "rooms": [{ "id": "a", "name": "x" }, { "id": "a", "name": "y" }] }),
             json!({ "approvals": { "from": [] } }), json!({ "approvals": { "from": ["npub1x"] } }), json!({ "approvals": { "from": [uni, uni] } }),

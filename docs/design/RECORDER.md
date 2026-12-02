@@ -96,7 +96,7 @@ await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sen
   part's transcript into the note (`_Transcript pending (part N)._`, core's own marker), then uploads each part and
   attaches it with `segment_index`, core's and Cloud's existing contract. No hub change.
 - `live.background` says whether this device keeps recording with the screen off, so an applet can say so honestly.
-- An applet that needs these says `needs: 10` (the app's level rose to 10 with them).
+- An applet that needs these says `needs: 11` (the app's level rose to 11 with them).
 
 ### 3. Recorder, Parachute's own applet (`applets/recorder.tsx`)
 

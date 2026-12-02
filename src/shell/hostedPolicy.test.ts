@@ -31,6 +31,7 @@ describe("the policy a web host sends with the app's page", () => {
     const m = hostedManifest(app);
     expect(m.contract).toBe(1);
     expect(m.spa).toContain("/oauth/callback");
+    expect(m.spa).toContain("/parts");
     expect(m.spa).not.toContain("/vault");
     expect(m.csp).toBe(csp);
   });

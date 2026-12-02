@@ -46,14 +46,14 @@ const gone = (e: any) => /^gone:/.test(String(e?.message ?? ""));
 const clash = (e: any) => e?.status === 409 || /conflict|elsewhere/i.test(String(e?.message ?? e));
 
 const CSS = `
-.rec-now { display: grid; justify-items: center; gap: 10px; padding: 18px 0 10px; }
+.rec-now { display: grid; justify-items: center; gap: var(--s3); padding: var(--s5) 0 var(--s3); }
 .rec-time { font: 600 var(--fs-display) var(--display); font-variant-numeric: tabular-nums; }
 .rec-shape { display: block; width: 100%; max-width: 420px; height: 56px; fill: var(--accent); }
 .rec-shape.rec-still { fill: var(--muted); }
 .rec-main.pa-button { min-width: 168px; min-height: 64px; font-size: var(--fs-lead); }
-.rec-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.rec-actions { display: flex; gap: var(--s3); flex-wrap: wrap; justify-content: center; }
 .rec-line { margin: 0; color: var(--muted); font-size: var(--fs-small); text-align: center; max-width: 34em; }
-.rec-open { display: grid; gap: 12px; }
+.rec-open { display: grid; gap: var(--s3); }
 .rec-open audio { width: 100%; }
 .rec-facts { margin: 0; color: var(--muted); font-size: var(--fs-small); }
 `;

@@ -3,9 +3,10 @@
 // (which a person's vault can replace) never writes: it only sends the person here. Only the person's own words: never
 // an app's own note (settings, frame, theme, pointers) or code, which the note view offers no Edit for either.
 import { heldLevel } from "../vault/reach";
+import { cleanFolder } from "../vault/folder";
 import { DRAFT_LATEST, DRAFT_RETURN } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
@@ -46,6 +47,9 @@ export default function NoteEdit() {
   const vaults = useVaults();
   const nav = useNavigate();
   const isNew = id === undefined;
+  // a new note in a folder (New vault's "Just me, for a topic" starts a folder: T-476): the folder's plain name
+  const [params] = useSearchParams();
+  const folder = isNew ? cleanFolder(params.get("folder") ?? "") ?? "" : "";
   const [note, setNote] = useState<Note | null>(null);
   // what the person typed, kept for this tab while the hub is asked for write (shell/WriteAsk.tsx leaves the page):
   // back here, it is as they left it
@@ -110,7 +114,7 @@ export default function NoteEdit() {
     const c = clientFor(target);
     try {
       if (isNew) {
-        const base = pathFromText(text);
+        const base = `${folder ? `${folder}/` : ""}${pathFromText(text)}`;
         // a note already at that path: the next free name
         for (let n = 1; ; n++) {
           try {
@@ -167,7 +171,7 @@ export default function NoteEdit() {
         </div>}
         <div className="row-buttons note-edit-actions">
           <button type="button" className="primary" disabled={state === "saving" || !target || (isNew && !text.trim())} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
-          <span className="quiet small">{isNew ? (target ? `Into ${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your hub asks you first." : ""}</span>
+          <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your hub asks you first." : ""}</span>
         </div>
       </>}
       {state === "error" && <p className="error" role="alert">{error}</p>}

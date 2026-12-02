@@ -1,21 +1,20 @@
-//! Images are cleaned before they go to a relay's media server, because the Buzz relay refuses any that carry metadata
-//! rather than cleaning them itself (buzz-media `validation.rs` `validate_image_metadata_free`: PNG iCCP, eXIf, text,
-//! pHYs and any unknown ancillary chunk such as Apple's iDOT; JPEG EXIF and other APPn; WebP ICC, EXIF and XMP; GIF
-//! comments), and refuses anything over 25 megapixels. Every macOS screenshot carries iCCP, pHYs and iDOT.
+//! A picture without its hidden metadata, for an applet about to share it (`services.cleanImage`). A photo can carry
+//! where it was taken, the camera or phone, the time, the editing software and its settings; a screenshot carries the
+//! display's colour profile and the system's own chunks. None of it stays. The shell doesn't clean on its own: an upload
+//! sends the bytes it is given, since only the applet knows whether the file goes to other people (Rooms cleans) or
+//! stays the person's own (a vault keeps every byte).
 //!
 //! PNG, WebP and GIF are cleaned structurally, so pixels and animation are untouched. JPEG is decoded and re-encoded,
-//! since EXIF orientation has to be baked in before EXIF can go. Anything over the pixel limit is scaled to fit.
+//! since EXIF orientation has to be baked in before EXIF can go (and likewise a PNG or WebP that EXIF turns). Dropping
+//! an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter: that is the
+//! price of sending no profile.
 //!
-//! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0),
-//! where it has run since 9-30; the logic is unchanged but for one check (an animated WebP must name its canvas).
-//! Dropping an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter;
-//! the relay allows no profile, so that is the price of sending it. A Buzz agent or team snapshot's tEXt manifest,
-//! which the relay alone allows, goes too: nothing in this app sends those. A refusal is one plain line, ready to show as it is.
-
-/// The relay's defaults (`BUZZ_MAX_*_BYTES`; the deployed relay sets none of them).
-const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
-const MAX_GIF_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_PIXELS: u64 = 25_000_000;
+//! Nothing here knows any server's limits. An upload asked to fit the server (services.rs, `fitToServer`) asks it first
+//! and, only if it says the file is too large, has [`scaled`] make it smaller, a step at a time, until it says it will
+//! take it.
+//!
+//! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0).
+//! A refusal is one plain line, ready to show as it is.
 
 /// One plain line that says why an image can't be sent and, where there is one, what to do.
 type Error = String;
@@ -29,14 +28,8 @@ fn damaged() -> Error {
     refuse("This file is damaged or incomplete, so it can't be sent.")
 }
 
-/// "12 MB", for messages.
-fn megabytes(bytes: u64) -> String {
-    format!("{} MB", bytes.div_ceil(1024 * 1024))
-}
-
-/// PNG ancillary chunks that affect only rendering and that the relay accepts.
-/// Everything else ancillary (eXIf, iCCP, iTXt/tEXt/zTXt, pHYs, tIME, vendor
-/// chunks such as Apple's iDOT) is a metadata channel the relay rejects.
+/// PNG ancillary chunks that affect only rendering or animation. Everything else ancillary (eXIf, iCCP, iTXt/tEXt/zTXt,
+/// pHYs, tIME, vendor chunks such as Apple's iDOT) can carry details about the picture, its maker or its device.
 const PNG_KEEP_ANCILLARY: [&[u8; 4]; 11] = [
     b"cHRM", b"gAMA", b"sBIT", b"sRGB", b"bKGD", b"hIST", b"tRNS", b"sPLT", b"acTL", b"fcTL",
     b"fdAT",
@@ -119,7 +112,7 @@ fn webp_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     }
 }
 
-/// Keep only the chunks the relay lists, clear the metadata flags and fix the RIFF size. None: not well-formed.
+/// Keep only the picture and animation chunks, clear the metadata flags and fix the RIFF size. None: not well-formed.
 fn strip_webp_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
     let declared = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
     let end = declared.checked_add(8)?.min(bytes.len());
@@ -232,18 +225,6 @@ fn strip_gif_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn fits(width: u32, height: u32) -> bool {
-    u64::from(width) * u64::from(height) <= MAX_PIXELS
-}
-
-/// Width and height that fit the relay's pixel limit, same shape.
-fn scaled_to_fit(width: u32, height: u32) -> (u32, u32) {
-    let factor = (MAX_PIXELS as f64 / (f64::from(width) * f64::from(height))).sqrt();
-    let w = ((f64::from(width) * factor).floor() as u32).max(1);
-    let h = ((f64::from(height) * factor).floor() as u32).max(1);
-    (w, h)
-}
-
 fn decoded(bytes: &[u8], format: image::ImageFormat) -> Result<image::DynamicImage> {
     use image::ImageDecoder as _;
     let bad = || {
@@ -270,14 +251,6 @@ fn too_big_to_decode() -> Error {
     )
 }
 
-fn shrink(img: image::DynamicImage) -> image::DynamicImage {
-    if fits(img.width(), img.height()) {
-        return img;
-    }
-    let (w, h) = scaled_to_fit(img.width(), img.height());
-    img.thumbnail_exact(w, h)
-}
-
 fn encoded(img: &image::DynamicImage, format: image::ImageFormat) -> Result<Vec<u8>> {
     let failed = || refuse("Couldn't prepare this image on this device. Attach it again.");
     let mut out = std::io::Cursor::new(Vec::new());
@@ -292,108 +265,92 @@ fn encoded(img: &image::DynamicImage, format: image::ImageFormat) -> Result<Vec<
     Ok(out.into_inner())
 }
 
-fn within_size(bytes: Vec<u8>) -> Result<Vec<u8>> {
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(refuse(format!(
-            "This image is {}; Buzz takes up to {}.",
-            megabytes(bytes.len() as u64),
-            megabytes(MAX_IMAGE_BYTES)
-        )));
+/// Does EXIF say to turn this picture?
+fn turned(bytes: &[u8], format: image::ImageFormat) -> bool {
+    use image::ImageDecoder as _;
+    image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_decoder()
+        .and_then(|mut d| d.orientation())
+        .is_ok_and(|o| o != image::metadata::Orientation::NoTransforms)
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+fn is_jpeg(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+fn is_gif(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+/// The image without its hidden metadata, upright, at its own size; or why it can't be sent. Anything that isn't a PNG,
+/// JPEG, GIF or WebP passes through as it is.
+pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if is_png(&bytes) {
+        let clean = strip_png_metadata(&bytes).ok_or_else(damaged)?;
+        // A PNG opens with its IHDR; one that doesn't is malformed, whatever follows.
+        if clean.get(8..16) != Some(b"\0\0\0\x0dIHDR".as_slice()) {
+            return Err(damaged());
+        }
+        // EXIF is rare in a PNG, but where it turns the image that has to be baked in before it goes.
+        if !png_is_animated(&clean) && turned(&bytes, image::ImageFormat::Png) {
+            let upright = decoded(&bytes, image::ImageFormat::Png)?;
+            return encoded(&upright, image::ImageFormat::Png);
+        }
+        return Ok(clean);
+    }
+    if is_jpeg(&bytes) {
+        let upright = decoded(&bytes, image::ImageFormat::Jpeg)?;
+        return encoded(&upright, image::ImageFormat::Jpeg);
+    }
+    if is_gif(&bytes) {
+        return strip_gif_metadata(&bytes).ok_or_else(damaged);
+    }
+    if is_webp(&bytes) {
+        let clean = strip_webp_metadata(&bytes).ok_or_else(damaged)?;
+        if webp_is_animated(&clean) {
+            // An animation opens with its canvas (VP8X: ten bytes, the animation flag set); one that doesn't is
+            // malformed. (Here only: the Uni app's copy lets one without through.)
+            let first = webp_chunks(&clean[12..]).and_then(|c| c.into_iter().next().map(|(k, d)| (k, d.to_vec())));
+            match first {
+                Some((k, d)) if &k == b"VP8X" && d.len() == 10 && d[0] & 0x02 != 0 => {}
+                _ => return Err(damaged()),
+            }
+            return Ok(clean);
+        }
+        // Only a turned picture needs its pixels: the rest keep their compressed bytes, with no loss and no growth.
+        if turned(&bytes, image::ImageFormat::WebP) {
+            let upright = decoded(&bytes, image::ImageFormat::WebP)?;
+            return encoded(&upright, image::ImageFormat::WebP);
+        }
+        return Ok(clean);
     }
     Ok(bytes)
 }
 
-/// Make an image acceptable to the relay, or say why it can't be. Anything that isn't one of the relay's images passes through.
-pub fn sanitize_image_for_upload(bytes: Vec<u8>) -> Result<Vec<u8>> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        let clean = strip_png_metadata(&bytes).ok_or_else(damaged)?;
-        // IHDR comes first, and it's all the relay reads to measure the image.
-        let dimension = |at: usize| {
-            clean
-                .get(at..at + 4)
-                .and_then(|b| b.try_into().ok())
-                .map(u32::from_be_bytes)
-                .ok_or_else(damaged)
-        };
-        let (w, h) = (dimension(16)?, dimension(20)?);
-        // EXIF is rare in a PNG, but where it turns the image that has to be baked in before it goes.
-        use image::ImageDecoder as _;
-        let turned = !png_is_animated(&clean)
-            && image::ImageReader::with_format(
-                std::io::Cursor::new(&bytes),
-                image::ImageFormat::Png,
-            )
-            .into_decoder()
-            .and_then(|mut d| d.orientation())
-            .is_ok_and(|o| o != image::metadata::Orientation::NoTransforms);
-        if turned {
-            let upright = shrink(decoded(&bytes, image::ImageFormat::Png)?);
-            return within_size(encoded(&upright, image::ImageFormat::Png)?);
-        }
-        if fits(w, h) {
-            return within_size(clean);
-        }
-        if png_is_animated(&clean) {
-            return Err(refuse(format!("This animation is {w}x{h}; Buzz takes up to 25 megapixels. Scale it down, then attach it again.")));
-        }
-        let scaled = shrink(decoded(&clean, image::ImageFormat::Png)?);
-        return within_size(encoded(&scaled, image::ImageFormat::Png)?);
+/// A still PNG or JPEG (upright, without metadata: a remade picture keeps none) with its width and height times `side` (between 0 and 1), in its own format; None when
+/// it can't be made smaller here: an animation, a GIF, a WebP (this device writes WebP only losslessly, which makes a
+/// photo larger, not smaller), anything not a picture, or one already a pixel wide.
+pub fn scaled(picture: &[u8], side: f64) -> Result<Option<Vec<u8>>> {
+    let format = if is_png(picture) && !png_is_animated(picture) {
+        image::ImageFormat::Png
+    } else if is_jpeg(picture) {
+        image::ImageFormat::Jpeg
+    } else {
+        return Ok(None);
+    };
+    let img = decoded(picture, format)?;
+    let shrink = |n: u32| ((f64::from(n) * side).floor() as u32).clamp(1, n);
+    let (w, h) = (shrink(img.width()), shrink(img.height()));
+    if (w, h) == (img.width(), img.height()) {
+        return Ok(None);
     }
-    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        let scaled = shrink(decoded(&bytes, image::ImageFormat::Jpeg)?);
-        return within_size(encoded(&scaled, image::ImageFormat::Jpeg)?);
-    }
-    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        let clean = strip_gif_metadata(&bytes).ok_or_else(damaged)?;
-        let w = u32::from(u16::from_le_bytes([clean[6], clean[7]]));
-        let h = u32::from(u16::from_le_bytes([clean[8], clean[9]]));
-        if !fits(w, h) {
-            return Err(refuse(format!("This GIF is {w}x{h}; Buzz takes up to 25 megapixels. Scale it down, then attach it again.")));
-        }
-        if clean.len() as u64 > MAX_GIF_BYTES {
-            return Err(refuse(format!(
-                "This GIF is {}; Buzz takes GIFs up to {}. Shorten it, then attach it again.",
-                megabytes(clean.len() as u64),
-                megabytes(MAX_GIF_BYTES)
-            )));
-        }
-        return Ok(clean);
-    }
-    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
-        let clean = strip_webp_metadata(&bytes).ok_or_else(damaged)?;
-        if webp_is_animated(&clean) {
-            // The canvas size is all the relay measures, and frames can't be scaled without re-encoding them.
-            let canvas = webp_chunks(&clean[12..]).and_then(|c| {
-                c.into_iter()
-                    .find(|(k, _)| k == b"VP8X")
-                    .map(|(_, d)| d.to_vec())
-            });
-            // An animation has to say its canvas (VP8X), or the relay can't measure it and refuses it. (Here only: the
-            // Uni app's copy lets one without through.)
-            let d = canvas.filter(|d| d.len() >= 10).ok_or_else(damaged)?;
-            let w = u32::from_le_bytes([d[4], d[5], d[6], 0]) + 1;
-            let h = u32::from_le_bytes([d[7], d[8], d[9], 0]) + 1;
-            if !fits(w, h) {
-                return Err(refuse(format!("This animation is {w}x{h}; Buzz takes up to 25 megapixels. Scale it down, then attach it again.")));
-            }
-            return within_size(clean);
-        }
-        use image::ImageDecoder as _;
-        let turned =
-            image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::WebP)
-                .into_decoder()
-                .and_then(|mut d| d.orientation())
-                .is_ok_and(|o| o != image::metadata::Orientation::NoTransforms);
-        let (w, h) =
-            image::ImageReader::with_format(std::io::Cursor::new(&clean), image::ImageFormat::WebP)
-                .into_dimensions()
-                .map_err(|_| damaged())?;
-        // Only these need the pixels: the rest keep their compressed bytes, with no loss and no growth.
-        if !turned && fits(w, h) {
-            return within_size(clean);
-        }
-        let scaled = shrink(decoded(&bytes, image::ImageFormat::WebP)?);
-        return within_size(encoded(&scaled, image::ImageFormat::WebP)?);
-    }
-    Ok(bytes)
+    encoded(&img.thumbnail_exact(w, h), format).map(Some)
 }

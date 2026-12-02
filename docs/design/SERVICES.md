@@ -39,6 +39,9 @@ services:
     auth: nip98                  # http: none | nip98 (each request signed as you) | token (a token the shell keeps)
 ```
 
+(The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
+[TECHNE.md](TECHNE.md)). An applet can't declare it.)
+
 Rules, strict like the manifest. An unknown key, a hidden character or an over-long value refuses the whole list (the
 applet still opens, and reaches no service; its settings page says why):
 
@@ -145,7 +148,8 @@ this holds: each service's id, kind, normalised url, auth, publish (sorted), med
 | `services.me()` | `{ pubkey }` (hex): who the shell signs as. Only with a relay or nip98 service granted. |
 | `services.fetch(id, path, { method, headers, body, as })` | One request to the declared url + `path`. `method`: GET, HEAD, POST, PUT, PATCH, DELETE. `body`: a string or bytes. `as`: `text` (default), `json` or `bytes`. Resolves `{ status, headers, body }`. |
 | `services.relay(id)` | The relay, through the shell's connection for this applet. `.subscribe(filters, onEvents, onEose?)` → a function that stops it; `.query(filters)` → the events until EOSE; `.publish({ kind, content, tags })` → `{ ok, id, message, event }` (or `.publish(signedEvent)`: sent as it is); `.sign({ kind, content, tags })` → the signed event, not sent; `.loadPrivate(entry)` → `[{ d, text, created_at }]`; `.savePrivate(d, text)`; `.onStatus(cb)` (`connecting`, `ready`, `closed`, with why). |
-| `services.upload(id, bytes, type)` | A file to the relay's media server: the server's descriptor `{ url, sha256, size, type, dim?, … }`. |
+| `services.upload(id, bytes, type, { fitToServer? })` | A file to the relay's media server, byte for byte as given: the server's descriptor `{ url, sha256, size, type, dim?, … }`. `fitToServer`: ask the server first, and shrink a still picture only as far as it says (Media, below). |
+| `services.cleanImage(bytes)` | A picture without its hidden metadata, upright, at its own size; anything else as it is. The applet's call, before it shares a picture (Media, below). |
 | `services.media(id, sha256, ext)` | A file from the relay's media server: `{ bytes, type }`, for a `blob:` URL. |
 
 An undeclared id is `not_granted`; a path, kind, tag or file outside the declaration is `out_of_scope`. Nothing is
@@ -182,13 +186,20 @@ own events of the entry's kind and `t`, keeps those whose `d` starts with the pr
 (`svc_private_open` recomputes the event's id and checks its signature, then checks author, kind, `t` and `d` itself: a hostile relay can't hand it a forged event wrapping someone else's ciphertext); `savePrivate` has Rust seal and sign
 it (`svc_private_save`). An applet can't hand the shell ciphertext to open.
 
-**Media.** Rust uploads: it first cleans an image of metadata, since the Buzz relay refuses any that carry it (PNG,
-WebP and GIF stripped of their metadata chunks; a JPEG turned upright and re-encoded; anything over 25 megapixels
-scaled to fit: `media.rs`, from the Uni app). What can't be cleaned is refused there in words (`unsendable`), and a
-422 from the server reads "This image carries hidden details the chat server won't accept." Then it hashes those
-bytes, signs kind 24242 (`t=upload`, `x` = that hash, `server` =
-the relay's host, `expiration` in five minutes) and PUTs them to `<relay origin>/upload` (falling back to
-`/media/upload`). Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
+**Media.** Rust uploads, and sends the bytes the applet gave, unchanged: whether a picture loses its metadata is the
+applet's call, since only it knows where the file goes: most of what Parachute keeps is personal, and a photo in your
+own vault keeps where and when it was taken. An applet that shares with other people calls
+`services.cleanImage` first (`svc_clean_image`, `media.rs`, from the Uni app): PNG, WebP and GIF stripped of their
+metadata chunks (place, device, time, software, colour profile), a JPEG turned upright and re-encoded; what can't be
+cleaned is refused in words (`unsendable`). Rooms cleans every file it sends; a vault attach keeps every byte. The
+upload hashes the bytes, signs kind 24242 (`t=upload`, `x` = that hash, `server` = the relay's host, `expiration` in
+five minutes) and PUTs them to `<relay origin>/upload` (falling back to `/media/upload`). The app knows no server's
+limits. With `fitToServer` it asks the server first (Blossom BUD-06: `HEAD <relay origin>/upload` with `X-SHA-256`,
+`X-Content-Length`, `X-Content-Type`); only a 413 makes a still picture smaller, 0.8 of each side per step from the
+bytes given (a remade picture keeps no metadata), asking again after each, so it shrinks only as far as the server
+needs (at most ten steps, skipping any that comes out no smaller; an animation, a GIF or a WebP isn't shrunk, and the
+server's reason is shown); any other answer, or none, and the file goes as it is. A refusal reads as words with the
+server's own reason (`X-Reason`, or the `error` in its JSON), never a bare code. NIP-11 publishes no media limits, so there is nothing to read there. Reads take a hash and an extension, never a URL: Rust GETs `<relay origin>/media/<sha256>.<ext>` with
 kind 24242 `t=get` for that hash (with `server` and `expiration`). It never signs `t=delete` or `t=list`. At most 25 MB
 each way.
 

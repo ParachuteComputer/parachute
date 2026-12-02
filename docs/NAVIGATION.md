@@ -61,7 +61,7 @@ Three layers, from what no record can touch to what is most yours.
 1. **The bar is your pins.** Its places are a mark and a name each ([LOOK.md](LOOK.md)), along the foot of the page on a
    phone, a sidebar down the left edge on a Mac (960 px and up), on the page's own paper, with the page beside it; the place
    you are in is the tab the colour of the page, joined to it on a phone, a quiet wash on a Mac (on the Daylight, the black
-   one), and a place opened from its tab rises from it. It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
+   one); switching place doesn't move, and a page a row opens slides in a short way ([LOOK.md](LOOK.md), Motion). It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
    pinned in the open bundle (its record's `bar`), in that order (up to 12), then **Applets**, the one way to the list,
    and last **Settings**: nothing else of the app's. The starting layout's bar is Vault alone, so the bar reads Vault, Applets, Settings. Settings is the app's own place, on the bar at every address, held
    at the right edge however full the bar is (at the foot of the sidebar on a Mac); no record names, moves or hides it,
@@ -84,13 +84,17 @@ Three layers, from what no record can touch to what is most yours.
    **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
    and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of your own
    there is no such group.
-3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did,
-   to the screen and the scroll you left: Settings › Add a Parachute › Back is Settings, where you were on it. Back
-   never adds a step: no screen's Back is a link to a fixed place (until 12-01 Add a Parachute's was, to the list). On
-   the first screen of a start, or a screen a link from outside opened, there is no step back: the app's Back goes to
-   the place that screen names (the list, or Settings for a screen of Settings'), in its place, and the phone's Back
-   leaves the app. A dead end ("Not here", a link that can't be opened) always goes to the list, in its place.
-   `e2e/back.spec.ts` holds it.
+3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did:
+   Settings › Add a Parachute › Back is Settings. Back never adds a step: no screen's Back is a link to a fixed place
+   (until 12-01 Add a Parachute's was, to the list). On the first screen of a start, or a screen a link from outside
+   opened, there is no step back: the app's Back goes to the place that screen names (the list, or Settings for a
+   screen of Settings'), in its place, and the phone's Back leaves the app. A dead end ("Not here", a link that can't
+   be opened) always goes to the list, in its place. `e2e/back.spec.ts` holds it.
+   **Not held yet: the same spot on the page.** Settings is drawn again when you come back to it, and each engine
+   restores its scroll in its own way: Chrome gets it right (the spec checks it there), Android's WebView came back
+   about 390 px lower (the 12-01 walk on a virtual phone), WebKit sometimes lands short (seen once in CI). Inside
+   Vault the phone's Back does not yet go back a screen at all. Both are to be fixed by structure (a screen that stays
+   drawn, Vault's screens as steps), not by restoring: the T-476 coherence proposal, slice 1.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 

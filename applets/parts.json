@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "path": "Applets/Parts",
+  "extension": "tsx",
+  "tags": ["applet"],
+  "fields": {
+    "applet": {
+      "contract": 2,
+      "id": "parts",
+      "name": "Parts",
+      "glyph": "❖",
+      "note": "every part of the kit, drawn live, with when to use it and the code"
+    },
+    "needs": 10
+  }
+}

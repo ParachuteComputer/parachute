@@ -113,6 +113,19 @@ A relay service may also name (all optional, each a line on the card; [design/KE
     notify: { mentions: true, from: [<hex>], gateway: https://push.example/ }  # pushed through that gateway while Parachute is closed
 ```
 
+**Sharing a picture.** The app sends a file's bytes as the applet gives them, and never cleans on its own: most of
+what a Parachute applet keeps is the person's own (a photo in their vault keeps where and when it was taken), and only
+the applet knows where a file goes. When it goes to other people (a room, a public page), clean it first:
+
+```ts
+const clean = await services.cleanImage(bytes);         // the picture without its metadata; anything else as it is
+const d = await services.upload("rooms", clean, type);  // { url, sha256, size, type, … } of the cleaned bytes
+```
+
+Rooms does this for every file it sends, with `fitToServer` so a picture the server says is too large goes smaller
+rather than not at all (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
+vault (`vault.attach`, `vault.upload`) keeps every byte.
+
 `approvals` counts only for keys the person trusts on this device (Settings → Approvals). The applet hands a card's
 signed message to the app (`services.card`), draws it, and on a tap answers (`services.answer`); the app checks the
 card, asks for the device unlock for powerful ones, seals the answer and sends it. A secret is typed on the app's own
@@ -211,7 +224,10 @@ Example: `applets/accounts.tsx` and `applets/accounts.json`.
 ### Write it on the kit
 
 The kit is the standard library: for each thing an applet needs, there is one part, and every applet uses it, so they
-all look and behave as one app and follow the person's theme. Reach for the part before writing your own:
+all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
+[COMPONENTS.md](COMPONENTS.md): every part with when to use it, what to use instead, its props and an example. It is
+made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
+at Settings › Your AI › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
@@ -219,7 +235,8 @@ all look and behave as one app and follow the person's theme. Reach for the part
 | say a date or a time | `when` (`when.short(t)`, `when.day`, `when.time`, …): never `Intl`, `toLocale…` or `getHours` |
 | show rows of things, short or long | `List` (a long one draws only what is on screen; `more` for the next page) |
 | say it is reading, there is nothing yet, or it failed | `Loading`, `Empty`, `Problem` (with Try again) |
-| say what an action did ("Saved", "Not sent: …") | `toast` |
+| say what an action did ("Saved", "Not sent: …") | `Said` where the tap was (a setting, a form that stays); `toast` after an action that leaves |
+| choose one of two to four (a setting) | `Choice` (it says what the chosen one does) |
 | show a choice, a short form or a detail over the page | `Drawer` |
 | take words: a line, a box, a chat's composer | `Field`, `Write` |
 | search | `Search` |
@@ -230,6 +247,7 @@ all look and behave as one app and follow the person's theme. Reach for the part
 | link to a note, or open one | `Link`, `Linked`, `Note`, `link.open` |
 | keep a draft, or where it was | `useSaved` |
 | colour and size | the theme's CSS variables and the type scale (`--fs-title` … `--fs-label`, [THEME.md](THEME.md)) |
+| space things | the steps `--s1` … `--s6` (4, 8, 12, 16, 24, 32 px), the density's `--pad` and `--gap`; a row someone taps is at least `--row` tall |
 | move something | nothing, mostly: the parts already arrive, give under a press and rise as sheets. Your own: `transform` and `opacity` on the theme's curves and times (`--ease-out`, `--t-state`, …) |
 
 Your own CSS is for what no part draws (a chart, a calendar grid) on those variables; columns and rows of buttons are `pa-grid` and `pa-actions`. What makes a screen feel good, as short
@@ -266,7 +284,7 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `app.save(name, bytes, type)` | With `save`: a file (an `ArrayBuffer`, 25 MB at most) into the person's Downloads, while they tap. The name is made bare (no folder, no leading dot, 100 characters at most) and the app picks a free one. Resolves `{ saved: name }`. |
 | `app.pick({ accept, multiple })` | With `attach`: the app's own picker, while they tap (`accept`: like `"image/*,.pdf"`). Resolves the files chosen, `[{ name, type, bytes }]` (25 MB each, 10 at most), or `[]`. With `bytes: false`, no bytes: `[{ name, type, size, file }]`, up to 2 GB each, where `file` is a handle for `vault.upload` (the app keeps the file; the applet never holds it). An app from before 11-24 refuses `bytes: false` (bad params): check `typeof vault.upload` first. |
 | `voice.record({ max_s })` | With `reach: [voice]`: the app's own recorder, opened by their tap, at the foot of the screen below the applet: it records at once, and Send or Cancel ends it. The applet stays readable and scrolls meanwhile; its frame gets shorter, so keep your foot in view on a resize (10 minutes unless `max_s` is less; going to the background, or the person leaving your screen, stops it and keeps it for them; leaving never sends it and never loses it). Resolves `{ bytes, type: "audio/webm", duration }` on Send, `null` on Cancel. The applet never touches the microphone. |
-| `voice.start({ name })`, `voice.pause()`, `voice.resume()`, `voice.stop()`, `voice.now()`, `voice.onLive(cb)` | With `reach: [voice]`, the long recorder ([design/RECORDER.md](design/RECORDER.md)): any length, kept on the device as it is heard, so nothing is lost if the app dies. `start` works only during their tap. You draw the screen; the app shows its own line with the time, Pause and Stop on every screen while it goes, and on Android it goes on with the screen off (`live.background`). `onLive(cb)` gives `{ state, held, seconds, levels, background }` about four times a second and `null` when it ends. `stop()` resolves the recording `{ id, name, started, seconds, parts, bytes, type }`, or `null` when nothing was heard. Needs `needs: 10`. |
+| `voice.start({ name })`, `voice.pause()`, `voice.resume()`, `voice.stop()`, `voice.now()`, `voice.onLive(cb)` | With `reach: [voice]`, the long recorder ([design/RECORDER.md](design/RECORDER.md)): any length, kept on the device as it is heard, so nothing is lost if the app dies. `start` works only during their tap. You draw the screen; the app shows its own line with the time, Pause and Stop on every screen while it goes, and on Android it goes on with the screen off (`live.background`). `onLive(cb)` gives `{ state, held, seconds, levels, background }` about four times a second and `null` when it ends. `stop()` resolves the recording `{ id, name, started, seconds, parts, bytes, type }`, or `null` when nothing was heard. Needs `needs: 11`. |
 | `voice.recordings()`, `voice.part(id, n)`, `voice.rename(id, name)`, `voice.remove(id)` | The recordings this applet made, kept on this device, newest first. One that was cut off is there with `stopped: "recovered"`. One still being made in another tab of the browser has `state` `"recording"` or `"paused"`: it can be played, not sent or removed there. `part` gives ten minutes of sound (`{ bytes, type }`, about 2 MB) to play. |
 | `saved.get(key)`, `saved.set(key, value)`, `saved.all()`, `saved.flush()` | What the app keeps for this applet on this device as it goes ([Saved state](#saved-state)): handed back with `ready`, so `get` answers at once after it; `set` reaches the app within 250 ms. |
 | `storage.get(key)`, `storage.set(key, value)`, `storage.keys()` | With `storage`: JSON kept by the app on this device for this applet (drafts; what it last showed, so its next open paints at once), 256 KB in all with what it saved, keys up to 100 characters. A value may be any size within the 256 KB: the kit sends it as JSON text in bytes, past the 8 KB a call's parameters may be. `set(key, null)` removes it. Never synced. |
@@ -282,7 +300,8 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `services.fetch(id, path, { method, headers, body, as })` | With `services`: a request to that server, under its url. `as`: `text`, `json` or `bytes`. Resolves `{ status, headers, body }`. |
 | `services.relay(id)` | With `services`: the relay. `.subscribe(filters, onEvents, onEose?)` (returns a function that stops it; one room per subscription on a Buzz relay), `.query(filters)`, `.publish({ kind, content, tags })` (resolves `{ ok, id, message, event }`; given an event signed before, it sends that event as it is: a retry is never a second copy), `.sign({ kind, content, tags })` (the signed event, not sent: keep it, then publish it), `.loadPrivate(prefix)`, `.savePrivate(d, text)`, `.onStatus(cb)`. |
 | `techne.me()`, `techne.call(method, { params, input })` | With `fields.techne` (above): who it acts as on Techne (`{ did, handle }`), and one call there, answered with the method's output. A write it hasn't been given asks the person first. Level 8. |
-| `services.upload(id, bytes, type)`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). |
+| `services.upload(id, bytes, type, { fitToServer? })`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). It goes up byte for byte, as given: to take a picture's metadata off first, call `services.cleanImage` (below, "Sharing a picture"). `fitToServer: true` asks the server first and, if it says too large, sends a still picture smaller, only as far as it needs; without it a refusal comes back in the server's own words. |
+| `services.cleanImage(bytes)` | With `services`: a picture without its hidden metadata (where and when it was taken, the phone or camera, the editing software, the colour profile), turned upright, at its own size; a GIF or an animation keeps its frames. Anything that isn't a PNG, JPEG, GIF or WebP comes back as it is; a damaged picture fails in words. An app from before 12-01 doesn't have it (`typeof services.cleanImage`). |
 | `services.me()` | Who the app signs as: `{ pubkey }`. |
 | `services.card(id, event)` | With `approvals`: Uni's card in that signed message, as the app checked it: `{ kind, refused, rows: [{ rid, credential, action, class, scope, ttl_s, uses, expires, always_unlock, answer, … }] }`. Never a key. |
 | `services.answer(id, event, "approve" \| "deny", rids)` | On a tap: the app asks for the unlock when it must, seals the answer with the approval key and sends it. Resolves `{ view, sent, failed? }`. A tap answers once. |
@@ -321,7 +340,9 @@ Its own frame, its own card, its own vault; or, from a vault you trust, imported
 ### The parts (`import { … } from "parachute"`, TSX and JSX only)
 
 The pieces to build a screen from, drawn in the app's look: they follow the person's theme, as the rest of the app
-does. Each takes plain props; a newer prop is only ever added, never changed.
+does. Each takes plain props; a newer prop is only ever added, never changed. Each part's props by type, with an
+example, are in the catalogue ([COMPONENTS.md](COMPONENTS.md), made from the kit's own types); this table says the
+finer points of each.
 
 | Part | What it draws |
 |---|---|
@@ -331,7 +352,9 @@ does. Each takes plain props; a newer prop is only ever added, never changed.
 | `<Linked text web? />` | Plain text with its note links drawn as `Link`s: a message, a mail. With `web`, its other web addresses too (they open only with `links`). |
 | `link (.to, .follow, .open, .parse, .find)` | The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text. |
 | `<Days times? counts? days? label? inline? />` | What changed, a day at a time: a column of ink marks per day, weeks set apart, today marked. Give `times` (ISO times, counted by day) or `counts` (one number a day, oldest first, today last: `1` and `0` for done or not). It shows; it is not a control. `days` defaults to 28; `inline` draws it inside a line (a row, a link). |
-| `<List label? hideLabel? rows more? />` | Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: "Late"`, not `true`), `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only. |
+| `<List label? hideLabel? rows more? />` | Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: "Late"`, not `true`), `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only. |
+| `<Choice label options value onChange disabled? />` | One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`. |
+| `<Said then?>…</Said>` | The one line that says what a tap just did, under the thing tapped, in ink with a tick (level 10): "Motion is Still now." `then` adds what follows, quieter. Empty, it says nothing. After an action that leaves the screen, `toast`. |
 | `<Card title?>…</Card>` | A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className="pa-actions">`. Rows of things are a `List`, not cards. |
 | `<Table label columns rows? groups? sort? onSort? more? />` | Records as rows and columns (level 3). `columns` is `[{ key, label, align?, width?, sortable? }]`, a row `{ key, cells: { [column key]: text }, onPress?, current?, label? }`; the first column stays in view as the rest scroll across, a header's tap calls `onSort(key)` (show it with `sort: { by, dir }`), `groups: [{ key, label, count?, rows }]` draws headings, and `more` reads the next page by itself as the foot comes near. A row off screen isn't drawn. |
 | `<Fields label? fields onSave? />` | A record's fields, name and value (level 3). A field is `{ name, label?, kind?, choices?, value, readOnly? }`, `kind` one of `text`, `number`, `yesno`, `choice`, `date`, `list`, `long`; with `onSave(name, value)` each is changed where it stands (a choice, a box for yes or no, a number, a date) and saved on Enter, on leaving it or on the pick, the value typed back by its kind (`""` is `null`). |
@@ -475,10 +498,12 @@ An applet looks like the rest of Parachute without any CSS of its own. Three ste
    switch places, `Table` and `Fields` show records, `Empty`, `Loading` and `Problem` say what state it is in,
    `Drawer` holds a detail or a short form, and `toast` says what an action did. Each part follows the person's
    theme and their look (paper, almanac, book, daylight), light and dark, on a phone and a computer. Every part,
-   drawn live with the code that draws it: [COMPONENTS.md](COMPONENTS.md).
+   with when to use it and the code that draws it: [COMPONENTS.md](COMPONENTS.md); drawn live in the app at
+   Settings › Your AI › Parts for building applets.
 2. **Plain HTML is drawn too.** `<h1>`, `<p>`, `<ul>`, `<table>`, `<blockquote>`, `<button>`, `<input>` and
-   `<select>` come out in the theme. In an HTML applet, the parts' classes give the same look as the parts:
-   `<button class="pa-button pa-primary">`, `<div class="pa-card">`.
+   `<select>` come out in the theme. That is for an applet written as an HTML page, where the parts' classes give
+   the same look as the parts (`<button class="pa-button pa-primary">`, `<div class="pa-card">`), and for text in
+   TSX (a heading, a paragraph). In TSX, what a part draws (a button, an input, a list, a link) is the part.
 3. **Your own CSS only for what is yours** (a board, a chart, a grid of days), written on the tokens, never on fixed
    values: colours `var(--text)`, `var(--muted)`, `var(--line)`, `var(--accent)`, `var(--surface)`; space
    `var(--pad)` and `var(--gap)`; rules `var(--line-row)` and `var(--line-head)`; corners `var(--radius-card)`,

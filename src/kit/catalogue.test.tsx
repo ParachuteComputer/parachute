@@ -1,0 +1,152 @@
+// The catalogue is the one place the kit's parts are listed (catalogue.ts), and what is made from it can't drift:
+// a part of the kit missing from it fails here, as does a stale Parts applet or docs page, an example that doesn't
+// type-check against the kit's own types (a prop, a row's field, a call's name), one that goes around the kit, or one
+// the kit can't draw. What it can't hold: the words beside an example, which a reviewer reads.
+// @vitest-environment jsdom
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import React from "react";
+import * as JSXRuntime from "react/jsx-runtime";
+import ts from "typescript";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { checkAppletRecord } from "../applet/check";
+import { transpile } from "../applet/code";
+import { PART_NAMES } from "../applet/kits/modules";
+import { CATALOGUE, GROUPS, LAYOUT } from "./catalogue";
+import { APPLET_PATH, DOCS_PATH, buildApplet, buildDocs, buildTypeProbe, kitShapes, shownCode } from "./catalogue.gen";
+import { check } from "./conformance";
+import * as lib from "../frame/lib";
+
+const root = process.cwd();
+const read = (p: string) => readFileSync(join(root, p), "utf8");
+afterEach(cleanup);
+
+describe("the catalogue lists the kit", () => {
+  it("every part the kit gives is in it, once, and nothing the kit doesn't give", () => {
+    expect(CATALOGUE.map((e) => e.name).sort()).toEqual([...PART_NAMES].sort());
+  });
+  it("every part says what it is and when to use it, in a group that exists; one not drawn says why", () => {
+    for (const e of CATALOGUE) {
+      expect(e.what.length, e.name).toBeGreaterThan(10);
+      expect(e.use.length, e.name).toBeGreaterThan(10);
+      expect(GROUPS, e.name).toContain(e.group);
+      expect(shownCode(e), e.name).toContain(e.name);
+      if (e.live === false) expect(e.why, `${e.name} isn't drawn: say why`).toBeTruthy();
+    }
+  });
+  it("most parts are drawn live: only those that need a vault, the microphone or the whole screen are not", () => {
+    expect(CATALOGUE.filter((e) => e.live === false).map((e) => e.name).sort()).toEqual(["Link", "Linked", "Page", "Pages", "Record", "link", "useTranscripts", "voiceNote"].sort());
+  });
+  it("each layout class is a rule in the kit's sheet", () => {
+    const css = read("src/kit/parts.css");
+    for (const l of LAYOUT) expect(css, l.name).toMatch(new RegExp(`\\.${l.name}\\b`));
+  });
+});
+
+describe("its props are the kit's own types", () => {
+  const shapes = kitShapes();
+  it("every part has a shape in applets/parachute.d.ts, and a component has props", () => {
+    for (const e of CATALOGUE) {
+      expect(shapes[e.name], `${e.name}: not declared in applets/parachute.d.ts`).toBeTruthy();
+      if (/^[A-Z]/.test(e.name)) { expect(shapes[e.name].kind, e.name).toBe("component"); expect(shapes[e.name].props.length, e.name).toBeGreaterThan(0); }
+    }
+  });
+  it("every example type-checks against the kit's types, as an applet's code would: props, rows, calls", () => {
+    // the examples, each a function in one module (live or not), and the Parts applet as it is written
+    // beside node_modules' own caches (React's types resolve from there), so nothing is written into the repo itself
+    mkdirSync(join(root, "node_modules", ".cache"), { recursive: true });
+    const dir = mkdtempSync(join(root, "node_modules", ".cache", "catalogue-types-"));
+    try {
+      const probe = join(dir, "examples.tsx"), applet = join(dir, "parts.tsx");
+      writeFileSync(probe, buildTypeProbe());
+      writeFileSync(applet, read(APPLET_PATH));
+      const program = ts.createProgram([join(root, "applets", "parachute.d.ts"), probe, applet], {
+        // skipLibCheck off: the kit's own types are checked too. A name they don't define would otherwise be an error
+        // type that takes anything, and every example using it would pass
+        strict: true, noEmit: true, skipLibCheck: false, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+        types: [], typeRoots: [join(root, "node_modules", "@types")],
+      });
+      const said = ts.getPreEmitDiagnostics(program).map((d) => {
+        const at = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
+        return `${d.file?.fileName.replace(dir, "") ?? ""}:${at} ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+      });
+      expect(said).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 180_000);
+  it("each example uses what it is the example of: a part is drawn, a call is called", () => {
+    for (const e of CATALOGUE) {
+      const used = shapes[e.name].kind === "component" ? new RegExp(`<${e.name}[\\s>/]`) : new RegExp(`(?<![\\w.])${e.name}\\s*[(.]`);
+      // as code, not as words: what is inside a string doesn't count as a call
+      const code = shownCode(e).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""');
+      expect(code, e.name).toMatch(used);
+    }
+  });
+  it("no example turns the type check off for a line", () => {
+    for (const e of CATALOGUE) expect(`${e.given ?? ""}\n${e.setup ?? ""}\n${e.code}`, e.name).not.toMatch(/@ts-(?:ignore|expect-error|nocheck)/);
+  });
+  it("what an undrawn example is given can't hide a mistake: no kit name declared again, no `any`, and only where nothing is drawn", () => {
+    const kit = new Set<string>([...PART_NAMES, "vault", "useState"]);
+    for (const e of CATALOGUE.filter((x) => x.given !== undefined)) {
+      expect(e.live, `${e.name}: a drawn example is checked as it is written; it takes no \`given\``).toBe(false);
+      const file = ts.createSourceFile("given.ts", e.given!, ts.ScriptTarget.ES2022, true);
+      const visit = (n: ts.Node) => {
+        if (n.kind === ts.SyntaxKind.AnyKeyword) throw new Error(`${e.name}: its \`given\` uses \`any\`, which would let a wrong example pass`);
+        // any declaration that names something: a const, a function, a class, an enum, a binding, a parameter
+        const named = (ts.isVariableDeclaration(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isEnumDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n)) && n.name && ts.isIdentifier(n.name) ? n.name.text : null;
+        if (named !== null) expect(kit.has(named), `${e.name}: its \`given\` declares «${named}», a name of the kit's: the example would no longer be checked against the kit`).toBe(false);
+        ts.forEachChild(n, visit);
+      };
+      visit(file);
+    }
+  });
+});
+
+describe("what is made from it is fresh", () => {
+  it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
+  it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
+  it("the docs page has a section for every part, with its example", () => {
+    const docs = read(DOCS_PATH);
+    for (const e of CATALOGUE) { expect(docs, e.name).toContain(`### ${e.name}\n`); expect(docs, e.name).toContain(shownCode(e)); }
+  });
+});
+
+describe("the examples follow the kit's own rules", () => {
+  it.each(CATALOGUE.map((e) => [e.name, e] as const))("%s's example goes around the kit nowhere", (_n, e) => {
+    expect(check(shownCode(e)).map((f) => `${f.what}: ${f.text}`)).toEqual([]);
+  });
+  it("the Parts applet is an applet the app runs, on the kit, at a level this app has", async () => {
+    const meta = JSON.parse(read("applets/parts.json")) as { path: string; extension: string; tags: string[]; fields: Record<string, unknown> };
+    const res = await checkAppletRecord({ ...meta, body: read(APPLET_PATH) });
+    expect(res.errors).toEqual([]);
+    expect(res.warnings).toEqual([]);
+    expect(res.conformance).toEqual([]);
+  });
+});
+
+describe("the app can draw it", () => {
+  it("the Parts applet draws every part's section and every live example, with the kit's own parts", async () => {
+    const out = await transpile(read(APPLET_PATH), "tsx");
+    if (!out.ok) throw new Error(out.error);
+    const saved = new Map<string, unknown>();
+    // "parachute" as the frame gives it: the kit's own parts, and stand-ins only for what asks the shell
+    const kit = { ...lib, toast: () => {}, useTheme: () => ({ scheme: "light", density: "regular", motion: "flowing" }),
+      useSaved: (key: string, initial: unknown) => { const [v, set] = React.useState(saved.has(key) ? saved.get(key) : initial); return [v, (n: unknown) => { saved.set(key, n); set(n); }]; } };
+    const mods: Record<string, unknown> = { react: React, "react/jsx-runtime": JSXRuntime, parachute: kit };
+    const module = { exports: {} as { default?: React.ComponentType } };
+    new Function("require", "module", "exports", out.js)((n: string) => { if (!(n in mods)) throw new Error(`it imports ${n}`); return mods[n]; }, module, module.exports);
+    const Parts = module.exports.default!;
+    const { container } = render(<Parts />);
+    for (const e of CATALOGUE) {
+      const section = container.querySelector(`section[id="${e.name}"]`);
+      expect(section, `${e.name}: no section`).toBeTruthy();
+      if (e.live === false) expect(section!.textContent, e.name).toContain("Not drawn here, because");
+      else expect(section!.querySelector(".parts-example")?.childElementCount, `${e.name}: its example drew nothing`).toBeGreaterThan(0);
+    }
+    for (const l of LAYOUT) expect(container.querySelector(`section[id="${l.name}"] .${l.name}`), l.name).toBeTruthy();
+    // the kit's own drawing, not a picture of it
+    expect(container.querySelectorAll(".pa-button").length).toBeGreaterThan(5);
+    expect(container.querySelectorAll(".pa-tab").length).toBeGreaterThan(5);
+  }, 120_000);
+});

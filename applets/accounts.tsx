@@ -80,13 +80,13 @@ const prefOf = (f: Record<string, any>, rows: Row[]) =>
   typeof f.account_preference === "string" && (f.account_preference === "auto" || rows.some((r) => r.name === f.account_preference)) ? f.account_preference as string : "auto";
 
 const CSS = `
-.acc { display: grid; gap: 14px; }
+.acc { display: grid; gap: 12px; }
 .acc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .acc-name { font-weight: 600; }
 .acc-tag, .acc-old, .acc-lead, .meter-side { color: var(--muted); font-size: var(--fs-small); }
 .acc-old { color: var(--accent); }
-.meters { display: grid; gap: 6px; margin-top: 4px; }
-.meter { display: grid; grid-template-columns: 7.5em 1fr auto; align-items: center; gap: 10px; }
+.meters { display: grid; gap: 8px; margin-top: 4px; }
+.meter { display: grid; grid-template-columns: 7.5em 1fr auto; align-items: center; gap: 8px; }
 .meter-label { font-size: var(--fs-small); }
 .meter-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter-bar > span { display: block; height: 100%; background: var(--text); border-radius: 3px; }
@@ -94,8 +94,8 @@ const CSS = `
 .meter[data-state="info"] .meter-bar > span { background: var(--muted); }
 .meter-text { font-variant-numeric: tabular-nums; font-size: var(--fs-small); min-width: 3.2em; text-align: right; }
 .meter-side { grid-column: 2 / 4; margin-top: -4px; }
-.acc-lead { margin: 0 0 14px; }
-.acc-foot { margin: 14px 0 0; }
+.acc-lead { margin: 0 0 12px; }
+.acc-foot { margin: 12px 0 0; }
 `;
 
 function Accounts({ rows, pref, short }: { rows: Row[]; pref: string; short: boolean }) {

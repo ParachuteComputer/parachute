@@ -19,6 +19,7 @@ import { Glyph } from "../ui/Glyph";
 import { endManageFor } from "../vault/manage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { subscribeNewVaults } from "../vault/newVaults";
 import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { PinButton } from "../ui/PinButton";
@@ -643,7 +644,7 @@ export default function AppletScreen() {
       ...(pickNow.asks ? { ask: () => (tappingIn(() => frameEl.current) ? new Promise<boolean>((done) => setPicking((p) => { if (p) { done(false); return p; } return { add: null, done }; })) : Promise.reject(notTapped())) } : {}),
       // Parachute's own Vault lists every vault the person reaches, and hides one or opens one during a tap (T-476);
       // Connect gives one address per door the person holds a vault on
-      ...(officialOf(entry.noteId) === "vault" ? { lists: { tapped: () => tappingIn(() => frameEl.current) } } : {}),
+      ...(officialOf(entry.noteId) === "vault" ? { lists: { tapped: () => tappingIn(() => frameEl.current), go: (path: string) => navRef.current(path) } } : {}),
       ...(officialOf(entry.noteId) === "connect" ? { everyHub: true } : {}),
       // the shell's own picker, as `app.pick` opens it: only while the person taps in this applet
       // (a Notion export carries its images: up to the import's own limit, not an attachment's 25 MB)
@@ -774,6 +775,10 @@ export default function AppletScreen() {
     });
     return () => { off(); if (t) clearTimeout(t); };
   }, [rec?.key, reader]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Parachute's own Vault: a vault found on a Parachute since (made in the console, on another device, by an AI) is told
+  // to its list at once (vault/newVaults.ts), so it shows with no reload (T-476)
+  const isVaultApplet = !!entry && officialOf(entry.noteId) === "vault";
+  useEffect(() => (isVaultApplet ? subscribeNewVaults(() => sessionNow.current?.sendEvent("vault.fresh", {})) : undefined), [isVaultApplet]);
   // kept running while hidden (shell/kept.tsx) only while it runs the person's own code, with nothing from another vault
   // (no imports from one, no embeds), and no note handed to it
   const keepable = granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");
@@ -953,8 +958,8 @@ export default function AppletScreen() {
       setPicking(null); setRecheck((x) => x + 1);
     })();
     return shell(<div className="card" role="status">
-      {ref ? <p>{loaded.name} keeps its notes in <strong>{vault}</strong>, which isn't on this device yet.</p>
-        : <p>Pick where {loaded.name} keeps its notes again: this device can't confirm the last pick, so it doesn't open meanwhile.</p>}
+      {ref ? <p>{loaded.name} works in <strong>{vault}</strong>, which isn't on this device yet.</p>
+        : <p>Pick where {loaded.name} works again: this device can't confirm the last pick, so it doesn't open meanwhile.</p>}
       {pickError && !picking && <p className="error" role="alert">{pickError}</p>}
       {ref && <><button type="button" className="primary" onClick={tap(() => openPicked(ref, "write"))}>Open {vault}</button>{" "}</>}
       <button type="button" className={ref ? "quiet-button" : "primary"} onClick={tap(() => setPicking({ add: null }))}>Change</button>
@@ -1096,7 +1101,7 @@ export default function AppletScreen() {
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); stoppedHere.add(`${rec.key} ${entry.noteId}`); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
-      onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} />}
+      onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} vaultsLabel={pickNow.one ? "Where it works" : undefined} />}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
     {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
     {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
@@ -1120,7 +1125,8 @@ export default function AppletScreen() {
 
 /** A running applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault,
  *  Stop, Revoke and Settings. A sheet over the frame, as the bar's own long-press menu is. */
-function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onMine, mineLabel, onClose }: { glyph: string; name: string; runs: string; note: { title?: string; href: string } | null;
+function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, vaultsLabel = "Vaults it reaches", onMine, mineLabel, onClose }: { glyph: string; name: string; runs: string; note: { title?: string; href: string } | null;
+  /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
   onStop: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null; onVaults: ((e: React.MouseEvent) => void) | null;
   /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine: ((e: React.MouseEvent) => void) | null; mineLabel: string; onClose: () => void }) {
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
@@ -1131,7 +1137,7 @@ function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, onMin
         <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>
         <ul className="plain sheet-list">
           {note && <li><Link className="sheet-choice" to={note.href} onClick={onClose}>Open the note in the vault view</Link></li>}
-          {onVaults && <li><button type="button" className="sheet-choice" onClick={onVaults}>Vaults it reaches</button></li>}
+          {onVaults && <li><button type="button" className="sheet-choice" onClick={onVaults}>{vaultsLabel}</button></li>}
           {onMine && <li><button type="button" className="sheet-choice" onClick={onMine}>{mineLabel}</button></li>}
           <li><button type="button" className="sheet-choice" onClick={onStop}>Stop</button></li>
           {onRevoke && <li><button type="button" className="sheet-choice" onClick={onRevoke}>Revoke</button></li>}

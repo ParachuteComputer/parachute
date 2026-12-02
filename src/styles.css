@@ -440,7 +440,7 @@ a.quiet-button { color: var(--text); text-decoration: none; display: inline-bloc
      opens): its bar's strip only */
   :root:has(.applet-screen:not([hidden] *)) body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); background-size: 100% calc(var(--t) + 40px); background-attachment: fixed; }
   :root:has(.applet-screen:not([hidden] *) > .applet-frame:not(.applet-frame-sized)) body { background-image: linear-gradient(to bottom, var(--sky-top) calc(var(--t) + 40px + var(--above, 0px)), var(--sky-mid) calc(var(--t) + 130px + var(--above, 0px)), var(--bg) calc(var(--t) + 210px + var(--above, 0px))); background-size: 100% calc(var(--t) + 210px + var(--above, 0px)); }
-  /* the line over an applet saying where it keeps its notes (views/VaultPick.tsx) moves its page, and so its sky, down
+  /* the line over an applet saying where it works (views/VaultPick.tsx) moves its page, and so its sky, down
      by its own height: one line, of one height, so the sky under the sidebar moves with it (the rarer lines there, an
      error pinning it or the start line, don't move it) */
   :root { --pick-h: 28px; }

@@ -12,6 +12,7 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
+    "catalogue": "vite-node scripts/catalogue.ts",
     "tauri": "tauri"
   },
   "dependencies": {
