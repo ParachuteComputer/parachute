@@ -220,7 +220,8 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun stop(invoke: Invoke) {
     val subject = subjectOf(invoke)
-    state(Long.MAX_VALUE) { going ->
+    // (no answer in a second: refused, and asked again, rather than said as nothing going while it records on)
+    state(Long.MAX_VALUE, unanswered = { invoke.reject("The recorder didn't answer.") }) { going ->
       val id = going?.getString("id")
       if (id == null || (subject != null && going.getString("subject") != subject)) { invoke.resolve(JSObject().put("recording", JSONObject.NULL)); return@state }
       val done = result(12_000) { _, _ ->
@@ -234,7 +235,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun list(invoke: Invoke) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
-    // (no answer in a second: refused, not read as nothing going, which would recover the recording being written)
+    // (no answer in a second: refused, not read as nothing going, which could recover a paused recording)
     state(Long.MAX_VALUE, unanswered = { invoke.reject("The recorder didn't answer.") }) { going ->
       // the one going (or being started) is left as it is; any other nobody ended is recovered. Measuring one reads
       // its files: not on the caller's thread
@@ -263,7 +264,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     val dir = Recordings.owned(activity, args.subject, args.id)
     if (dir == null) { invoke.reject("no such recording"); return }
     val name = args.name.trim().take(100)
-    state(Long.MAX_VALUE) { going ->
+    state(Long.MAX_VALUE, unanswered = { invoke.reject("The recorder didn't answer.") }) { going ->
       try {
         // the one going is the service's to write (its meta.json has one writer at a time): it is told the name
         if (going?.getString("id") == args.id) app.startService(service(RecorderService.ACTION_RENAME).putExtra(RecorderService.EXTRA_ID, args.id).putExtra(RecorderService.EXTRA_SUBJECT, args.subject).putExtra(RecorderService.EXTRA_NAME, name))
@@ -290,7 +291,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
     val dir = Recordings.owned(activity, args.subject, args.id)
     if (dir == null) { invoke.resolve(); return }
-    state(Long.MAX_VALUE) { going ->
+    state(Long.MAX_VALUE, unanswered = { invoke.reject("The recorder didn't answer.") }) { going ->
       if (going?.getString("id") == args.id || starting == args.id) { invoke.reject("It is still recording."); return@state }
       Recordings.locked(dir.parentFile!!) { dir.deleteRecursively() }
       invoke.resolve()

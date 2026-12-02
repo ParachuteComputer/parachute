@@ -165,3 +165,29 @@ describe("a recording for a note, while it records", () => {
     expect(looks).toBeGreaterThan(1);
   }, 15_000);
 });
+
+// Send while the recorder is slow to answer (Android: "The recorder didn't answer."): asked again, never taken as
+// nothing kept (REVIEW-quicksheet-3 #1).
+describe("Send while the recorder answers late", () => {
+  afterEach(() => { cleanup(); setRecorderBackend(null); });
+  it("stops it and hands over the recording, not nothing", async () => {
+    const t0 = Date.now();
+    const live = (): Live => ({ id: "r1abcdefg", subject: "s", name: "", state: "recording", held: "", seconds: (Date.now() - t0) / 1000, bytes: 0, levels: [], seq: Date.now() - t0 });
+    const rec = () => ({ ...live(), state: "done", parts: 2, sealed: 2, type: "audio/ogg", started: t0 } as unknown as Rec);
+    const late = () => Promise.reject(new Error("The recorder didn't answer."));
+    let stops = 0, lists = 0;
+    setRecorderBackend({ background: true, start: async () => live(), pause: async () => {}, resume: async () => {}, status: async () => live(),
+      stop: () => (++stops === 1 ? late() : Promise.resolve(rec())), list: () => (++lists === 1 ? Promise.resolve([]) : lists === 2 ? late() : Promise.resolve([rec()])),
+      part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), whole: async () => null, rename: async () => {}, note: async () => {}, remove: async () => {} } as RecorderBackend);
+    let got: unknown = "unanswered";
+    function Sheet() { const d = useDeviceSheets("Capture", true, "kitchen|capture-2"); return createElement("div", null, createElement("button", { onClick: () => void d.record(null, () => {}).then((r) => { got = r; }) }, "Say it"), d.ui); }
+    render(createElement(Sheet));
+    screen.getByText("Say it").click();
+    await waitFor(() => expect(screen.getByRole("timer").textContent).toContain("Recording"));
+    // (Send is armed a moment after the sheet opens)
+    await waitFor(() => expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false));
+    screen.getByRole("button", { name: "Send" }).click();
+    await waitFor(() => expect(got).toMatchObject({ recording: "r1abcdefg" }), { timeout: 8000 });
+    expect(stops).toBeGreaterThan(1);
+  }, 12_000);
+});

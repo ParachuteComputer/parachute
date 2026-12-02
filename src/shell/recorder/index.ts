@@ -47,6 +47,13 @@ const UNANSWERED_MS = 4000;
 export const UNANSWERED: unique symbol = Symbol("unanswered");
 /** Android's answer when its recorder is linked but didn't answer in a second (RecorderPlugin.kt `state`). */
 const LATE: RegExp = /didn't answer/;
+export const isLate = (e: unknown) => LATE.test(String((e as Error)?.message ?? e));
+/** `f()`, asked again (half a second apart, ten times at the most) while the recorder answers late. */
+export async function askedAgain<T>(f: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await f(); } catch (e) { if (!isLate(e) || i >= 9) throw e; await new Promise((r) => setTimeout(r, 500)); }
+  }
+}
 /** What `p` answers, or UNANSWERED after `ms` (an answer lost between the recorder and the page never comes). */
 export function answerWithin<T>(p: Promise<T>, ms = UNANSWERED_MS): Promise<T | typeof UNANSWERED> {
   let wait: ReturnType<typeof setTimeout> | undefined;
@@ -58,7 +65,7 @@ export function refreshLive(): Promise<Live | null> {
       const r = await deviceRecorder();
       let now: Live | null;
       try {
-        const said = await answerWithin(r.status(live ? seq : 0).catch((e: unknown): typeof UNANSWERED => { if (LATE.test(String((e as Error)?.message ?? e))) return UNANSWERED; throw e; }));
+        const said = await answerWithin(r.status(live ? seq : 0).catch((e: unknown): typeof UNANSWERED => { if (isLate(e)) return UNANSWERED; throw e; }));
         if (said === UNANSWERED) {
           console.warn(`recorder: a status ask had no answer (in ${UNANSWERED_MS} ms, or the recorder was late); asked again`);
           if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);

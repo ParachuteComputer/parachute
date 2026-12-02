@@ -24,7 +24,7 @@ import { saveFileOut } from "../shell/device";
 import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
 import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
-import { answerWithin, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
+import { answerWithin, askedAgain, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
 
 /** `tell(sealed, recording)`: the applet makes a note of it (`voice.record({id})`), and is told each time a part is
@@ -121,9 +121,10 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   const kept = async (): Promise<Rec | null> => (id.current ? (await (await deviceRecorder()).list(subject)).find((r) => r.id === id.current) ?? null : null);
   const end = (reason: Stopped | null) => (ended.current ??= (async () => {
     if (reason) setStopped(reason);
-    const r = await stopRecording(subject).catch(() => null);
+    // (a recorder that answers late is asked again: a late answer isn't "nothing kept")
+    const r = await askedAgain(() => stopRecording(subject)).catch(() => null);
     // (stopped by itself already: the microphone went, the storage ran out)
-    return r && r.id === id.current ? r : (await kept().catch(() => null));
+    return r && r.id === id.current ? r : (await askedAgain(kept).catch(() => null));
   })().then((r) => { unmarkSheet(mark.current); if (!gone.current) { setPhase("stopped"); if (r) setSecs(r.seconds); } return r; }));
 
   // it records from the moment the sheet opens: the tap that opened it was the person's, in the applet (tappingIn)
