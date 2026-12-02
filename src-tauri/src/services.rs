@@ -130,6 +130,9 @@ const BLOSSOM_KIND: u16 = 24242;
 const TOKEN_SALT: &[u8] = b"parachute-service-tokens-v1";
 const TOKENS_FILE: &str = "service-tokens.json";
 const LOG_DIR: &str = "service-log";
+/// The posts each applet made on Techne (program.rs `CREATE_POST`), the only ones it may delete.
+const POSTS_DIR: &str = "techne-posts";
+const MAX_POSTS: usize = 1000;
 
 /// The same `{ code, message }` the key door answers with.
 pub use crate::door::Refusal;
@@ -1069,8 +1072,19 @@ impl Broker {
         Ok(Opened { pubkey: keys.public_key().to_hex() })
     }
 
+    /// Where it keeps its files (a test starts a broker again from them).
+    pub fn dir_for_tests(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
+    /// Close a frame's session. When it was the applet's last one, its Techne sign-ins end with it (program.rs).
     pub fn close(&self, session: &str) {
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = sessions.remove(session) {
+            if !sessions.values().any(|o| o.subject == s.subject) {
+                self.programs.forget(&s.subject);
+            }
+        }
     }
 
     fn call(&self, session: &str, service: &str) -> Result<Call, Refusal> {
@@ -1324,14 +1338,25 @@ impl Broker {
         }
         let base = Url::parse(&call.service.url).map_err(|_| bad("the service's address"))?;
         let rel = url.path().strip_prefix(base.path()).ok_or_else(|| scope("outside the service"))?;
-        let (_, platform) = crate::program::method_of(p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this token is for")))?;
+        let (nsid, platform) = crate::program::method_of(p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this token is for")))?;
+        crate::program::circle_ok(p, &nsid, method, &url, body.as_deref()).map_err(scope)?;
+        let pubkey = keys.public_key().to_hex();
+        // a delete goes only for a post this applet made (no platform way to hold a token to its own posts: Techne, 12-01)
+        let deleting = if nsid == crate::program::DELETE_POST {
+            let k = crate::program::delete_key(body.as_deref()).ok_or_else(|| scope("a delete names its collective and rkey"))?;
+            if !self.posts_of(&call.subject, &pubkey).contains(&k) {
+                return Err(scope("it may delete only a post it made itself"));
+            }
+            Some(k)
+        } else {
+            None
+        };
         self.guard(&call.hubs, &url).await?;
         if platform {
             headers.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| bad("proxy"))?);
         }
         // the PDS is the service's origin, as Techne's doc and programSignIn.ts have it
         let pds = Url::parse(&format!("{}/", origin_key(&base))).map_err(|_| bad("the service's address"))?;
-        let pubkey = keys.public_key().to_hex();
         let slot = crate::program::slot_key(&call.subject, &pubkey, &call.service.id, &call.service.url, p);
         let sign = |c: &crate::program::Challenge, jkt: &str| -> Result<Event, Refusal> {
             let ev = crate::program::proof_event(keys, c, &p.client, jkt)?;
@@ -1339,14 +1364,53 @@ impl Broker {
             Ok(ev)
         };
         self.log(call, format!("{method} {}", url.path()), None, false)?;
-        match self.programs.request(&self.http, &slot, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
-            Ok(res) => Self::answer(res).await,
+        match self.programs.request(&self.http, &slot, &call.subject, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
+            Ok(res) => {
+                let res = Self::answer(res).await?;
+                if (200..300).contains(&res.status) {
+                    if nsid == crate::program::CREATE_POST {
+                        let made = B64.decode(&res.body).ok().and_then(|a| crate::program::created_key(body.as_deref(), &a));
+                        // the post is made either way: a list that can't be written costs only its later delete, said in
+                        // the log, never an answer that it failed (a retry would post it twice)
+                        if let Some(k) = made {
+                            if self.keep_post(&call.subject, &pubkey, &k, true).is_err() {
+                                let _ = self.log(call, "posted, but kept no note of it: it can't delete this post".into(), None, false);
+                            }
+                        }
+                    } else if let Some(k) = deleting {
+                        let _ = self.keep_post(&call.subject, &pubkey, &k, false);
+                    }
+                }
+                Ok(res)
+            }
             Err(crate::program::Doors::Door { status, code, detail, .. }) => {
                 let said = serde_json::to_vec(&serde_json::json!({ "error": code, "message": detail })).unwrap_or_default();
                 Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]), body: B64.encode(said), graced: false })
             }
             Err(crate::program::Doors::Shell(r)) => Err(r),
         }
+    }
+
+    fn posts_path(&self, subject: &str, pubkey: &str) -> PathBuf {
+        self.dir.join(POSTS_DIR).join(format!("{}.json", sha256_hex(format!("{subject}\n{pubkey}").as_bytes())))
+    }
+    /// The posts an applet made on Techne with this key (`collective rkey`): the only ones it may delete.
+    fn posts_of(&self, subject: &str, pubkey: &str) -> Vec<String> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        read_json(&self.posts_path(subject, pubkey))
+    }
+    fn keep_post(&self, subject: &str, pubkey: &str, key: &str, made: bool) -> Result<(), Refusal> {
+        let _g = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.posts_path(subject, pubkey);
+        let mut posts: Vec<String> = read_json(&path);
+        posts.retain(|k| k != key);
+        if made {
+            posts.push(key.to_string());
+        }
+        if posts.len() > MAX_POSTS {
+            posts.drain(..posts.len() - MAX_POSTS);
+        }
+        write_json(&path, &posts).map_err(|_| no("storage", "What it posted couldn't be kept, so it can't delete it later."))
     }
 
     /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).

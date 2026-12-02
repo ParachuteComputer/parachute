@@ -24,14 +24,20 @@ const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 const thumb = (j: Jwk) => b64u(createHash("sha256").update(`{"crv":"${j.crv}","kty":"${j.kty}","x":"${j.x}","y":"${j.y}"}`).digest());
 /** The scope of one platform method, as an app asks for it. */
 export const rpcScope = (nsid: string, did: string) => `rpc:${nsid}?aud=${did}%23atproto_appview`;
-type Post = { uri: string; cid: string; author: string; collection: string; value: Record<string, unknown>; time: string };
+type Post = { uri: string; cid: string; author: string; collection: string; value: Record<string, unknown>; time: string; collective?: string };
 
 /** What the app's client metadata asks for: every method the shell may call for an applet (src/applet/techne.ts
  *  METHODS; programSignIn.test.ts holds the two lists together), as Parachute's own hosted metadata must. A scope outside it is refused at the challenge. */
 export const METHODS = ["social.scenius.getProfile", "pub.techne.draft.query.listRecords", "pub.techne.draft.query.getRecords", "pub.techne.draft.query.countRecords",
-  "social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles", "social.scenius.createCirclePost", "social.scenius.offerConnection"];
+  "social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles", "social.scenius.createCirclePost", "social.scenius.deleteCirclePost", "social.scenius.offerConnection"];
+/** The circles' space, as Parachute's metadata registers it: a token reaches a circle only with it (Techne's private
+ *  spaces doc: an OAuth grant that names no `space:` scope reaches no space). The door takes scope words only as
+ *  listed, as the real one did on staging (12-01). */
+export const CIRCLE_SPACE = "space:pub.techne.draft.space.circle?authority=*";
+const CIRCLE_METHODS = ["social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles", "social.scenius.createCirclePost", "social.scenius.deleteCirclePost"];
 
-export async function startTechne(accounts: Record<string, Account>) {
+/** `circle`: the collective the made-up posts are in (listCirclePosts answers them there). */
+export async function startTechne(accounts: Record<string, Account>, o: { circle?: string } = {}) {
   const seen: TechneSeen[] = [];
   /** Every proof that got a token. */
   const proofs: Event[] = [];
@@ -43,7 +49,7 @@ export async function startTechne(accounts: Record<string, Account>) {
   let did = "";
   const clientId = () => `${origin}/client-metadata.json`;
   /** What the app's metadata asks for: sign-in, and each platform method the app may call. */
-  const appScope = () => ["atproto", ...METHODS.map((m) => rpcScope(m, did))].join(" ");
+  const appScope = () => ["atproto", ...METHODS.map((m) => rpcScope(m, did)), CIRCLE_SPACE].join(" ");
   /** A DPoP proof (RFC 9449): an ES256 JWT carrying its own key, for this method and URL, used once, with our nonce. */
   const checkDpop = async (h: string | string[] | undefined, htm: string, htu: string): Promise<{ ok: true; jkt: string; ath?: string } | { ok: false; error: string }> => {
     if (typeof h !== "string") return { ok: false, error: "no DPoP proof" };
@@ -70,7 +76,7 @@ export async function startTechne(accounts: Record<string, Account>) {
   // made up: two earlier posts of each account's, so "recent posts" has something to show
   for (const a of Object.values(accounts))
     for (const [i, text] of ["Seed swap at the library on Saturday. Bring what you saved.", "The bike co-op needs two more volunteers for Thursday."].entries())
-      posts.push({ uri: `at://${a.did}/pub.techne.draft.post/${tid()}`, cid: cid(), author: a.did, collection: "pub.techne.draft.post", value: { $type: "pub.techne.draft.post", text, createdAt: new Date(Date.now() - (i + 1) * 3_600_000).toISOString() }, time: new Date(Date.now() - (i + 1) * 3_600_000).toISOString() });
+      posts.push({ uri: `at://${a.did}/pub.techne.draft.post/${tid()}`, cid: cid(), author: a.did, collection: "pub.techne.draft.post", value: { $type: "pub.techne.draft.post", text, createdAt: new Date(Date.now() - (i + 1) * 3_600_000).toISOString() }, time: new Date(Date.now() - (i + 1) * 3_600_000).toISOString(), ...(o.circle ? { collective: o.circle } : {}) });
 
   const server = createServer(async (req, res) => {
     // the test signer runs in the browser: answer CORS, with the DPoP headers
@@ -145,6 +151,7 @@ export async function startTechne(accounts: Record<string, Account>) {
     else if (!accounts[t.key]?.programs) error = "programs can't sign in with this key";
     else if (!own && !proxied) { error = "a platform method goes through atproto-proxy"; status = 400; }
     else if (!own && !t.scope.split(" ").includes(rpcScope(nsid, did))) { error = `the token's scope doesn't have ${nsid}`; status = 403; }
+    else if (CIRCLE_METHODS.includes(nsid) && !t.scope.split(" ").includes(CIRCLE_SPACE)) { error = "the token reaches no circle (no space: scope)"; status = 403; }
     const who = !error && t ? accounts[t.key] : undefined;
     seen.push({ method: req.method ?? "", nsid, pubkey: who && t ? t.key : null, error, body: body.toString("utf8"), ...(t ? { scope: t.scope } : {}) });
     if (error) { res.writeHead(status, { "content-type": "application/json", ...(error === "use_dpop_nonce" ? { "dpop-nonce": nonce, "www-authenticate": 'DPoP error="use_dpop_nonce"' } : {}) }).end(JSON.stringify({ error: status === 403 ? "InsufficientScope" : status === 400 ? "InvalidRequest" : error === "use_dpop_nonce" ? "use_dpop_nonce" : "AuthenticationRequired", message: error })); return; }
@@ -179,9 +186,24 @@ export async function startTechne(accounts: Record<string, Account>) {
         if (typeof input?.collective !== "string" || !input.collective.startsWith("did:") || !post || typeof post.text !== "string" || !post.text.trim() || typeof post.createdAt !== "string") {
           json(400, { error: "InvalidRequest", message: "collective (a DID) and post {text, createdAt}" }); return;
         }
-        const p: Post = { uri: `at://${me.did}/pub.techne.draft.post/${tid()}`, cid: cid(), author: me.did, collection: "pub.techne.draft.post", value: { $type: "pub.techne.draft.post", text: post.text, createdAt: post.createdAt }, time: new Date().toISOString() };
+        const p: Post = { uri: `at://${me.did}/pub.techne.draft.post/${tid()}`, cid: cid(), author: me.did, collection: "pub.techne.draft.post", value: { $type: "pub.techne.draft.post", text: post.text, createdAt: post.createdAt }, time: new Date().toISOString(), collective: input.collective };
         posts.push(p);
         json(200, { uri: p.uri, cid: p.cid });
+        return;
+      }
+      case "social.scenius.listCirclePosts": {
+        if (!want("GET")) return;
+        const c = u.searchParams.get("collective");
+        if (!c) { json(400, { error: "InvalidRequest", message: "collective" }); return; }
+        json(200, { posts: posts.filter((p) => p.collective === c).map((p) => ({ uri: p.uri, cid: p.cid, author: p.author, record: p.value })) });
+        return;
+      }
+      case "social.scenius.deleteCirclePost": {
+        if (!want("POST")) return;
+        if (typeof input?.collective !== "string" || typeof input.rkey !== "string") { json(400, { error: "InvalidRequest", message: "collective and rkey" }); return; }
+        const i = posts.findIndex((p) => p.author === me.did && p.collective === input.collective && p.uri.endsWith(`/${input.rkey}`));
+        if (i >= 0) posts.splice(i, 1);
+        json(200, { deleted: i >= 0 });
         return;
       }
       case "social.scenius.offerConnection": {

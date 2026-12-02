@@ -8,7 +8,7 @@ import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 import ts from "typescript";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkAppletRecord } from "../applet/check";
 import { transpile } from "../applet/code";
@@ -106,6 +106,9 @@ describe("its props are the kit's own types", () => {
 describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
   it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
+  // the site and core hand this page to an AI as one tool result (the site's docs-sync refuses one over 39,000
+  // characters): a part's finer points go in its `detail`, which the guide's table carries, not here
+  it("docs/COMPONENTS.md stays short enough to read in one tool result", () => expect(buildDocs().length).toBeLessThan(39_000));
   it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);
@@ -127,12 +130,23 @@ describe("the examples follow the kit's own rules", () => {
 });
 
 describe("the app can draw it", () => {
+  it("when the person's vaults didn't answer in time, the Parts applet says so rather than \"None yet\"", async () => {
+    const out = await transpile(read(APPLET_PATH), "tsx");
+    if (!out.ok) throw new Error(out.error);
+    const kit = { ...lib, ready: async () => ({ own: [], ownLate: true }), toast: () => {}, useTheme: () => null, useSaved: (_k: string, initial: unknown) => React.useState(initial) };
+    const module = { exports: {} as { default?: React.ComponentType } };
+    new Function("require", "module", "exports", out.js)((n: string) => ({ react: React, "react/jsx-runtime": JSXRuntime, parachute: kit } as Record<string, unknown>)[n], module, module.exports);
+    const Parts = module.exports.default!;
+    const { container } = render(<Parts />);
+    await waitFor(() => expect(container.querySelector('section[id="yours"]')?.textContent).toContain("didn't answer in time"));
+    expect(container.querySelector('section[id="yours"]')?.textContent).not.toContain("None yet");
+  }, 120_000);
   it("the Parts applet draws every part's section and every live example, with the kit's own parts", async () => {
     const out = await transpile(read(APPLET_PATH), "tsx");
     if (!out.ok) throw new Error(out.error);
     const saved = new Map<string, unknown>();
     // "parachute" as the frame gives it: the kit's own parts, and stand-ins only for what asks the shell
-    const kit = { ...lib, toast: () => {}, useTheme: () => ({ scheme: "light", density: "regular", motion: "flowing" }),
+    const kit = { ...lib, ready: async () => ({ own: [{ id: "seed-order", name: "Seed order", glyph: "❀", vault: "garden", props: ["season"] }, { id: "3d-chart", name: "Chart", vault: "garden", props: [] }] }), toast: () => {}, useTheme: () => ({ scheme: "light", density: "regular", motion: "flowing" }),
       useSaved: (key: string, initial: unknown) => { const [v, set] = React.useState(saved.has(key) ? saved.get(key) : initial); return [v, (n: unknown) => { saved.set(key, n); set(n); }]; } };
     const mods: Record<string, unknown> = { react: React, "react/jsx-runtime": JSXRuntime, parachute: kit };
     const module = { exports: {} as { default?: React.ComponentType } };
@@ -146,6 +160,10 @@ describe("the app can draw it", () => {
       else expect(section!.querySelector(".parts-example")?.childElementCount, `${e.name}: its example drew nothing`).toBeGreaterThan(0);
     }
     for (const l of LAYOUT) expect(container.querySelector(`section[id="${l.name}"] .${l.name}`), l.name).toBeTruthy();
+    // the person's own components, with the line that imports each (the shelf)
+    await waitFor(() => expect(container.querySelector('section[id="yours"]')?.textContent).toContain('import SeedOrder from "component:seed-order";'));
+    // an id that starts with a figure still gives a name that compiles
+    expect(container.querySelector('section[id="yours"]')?.textContent).toContain('import Part3dChart from "component:3d-chart";');
     // the kit's own drawing, not a picture of it
     expect(container.querySelectorAll(".pa-button").length).toBeGreaterThan(5);
     expect(container.querySelectorAll(".pa-tab").length).toBeGreaterThan(5);

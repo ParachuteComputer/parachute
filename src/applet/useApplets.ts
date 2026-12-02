@@ -9,7 +9,7 @@ import type { Note, VaultClient } from "@openparachute/surface-client";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { whoseOf } from "../vault/whose";
 import { embedsFrom, readPointers } from "./pointers";
-import { compositeHash, importsOf } from "./imports";
+import { compositeHash, filesOf, importsOf } from "./imports";
 import { readImports } from "./resolveImports";
 import { discoverApplets, type AppletEntry, type Discovery } from "./discovery";
 import { grantKey, grantOf } from "./grant";
@@ -35,7 +35,8 @@ const notify = () => listeners.forEach((f) => f());
 export type Made = { by: string | null; via: string | null; at: string | null };
 /** An applet as read now, with the two keys its status is judged on: the grant's and its code's. */
 /** `shipped`: a copy Make it mine made that is still, byte for byte, Parachute's own (applet/mine.ts shippedCopy). */
-export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true };
+/** `files`: the names of its own files (imports.ts), when it is a folder of records. */
+export type Keyed = AppletEntry & { keys: { scope: string; html: string }; made?: Made; shipped?: true; files?: string[] };
 export type Read = { entries: Keyed[]; skipped: number };
 
 /** The rows of a vault's applets, with their code. From someone else's vault (`notMine`), listed without their code and
@@ -66,11 +67,12 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
     // as the applet screen hashes it: with what it imports, when it imports (an import it can't find leaves the plain
     // hash, and its screen refuses it)
     const kind = kinds.get(e.noteId)!, source = html.get(e.noteId) ?? "";
-    const imp = kind !== "html" && host && importsOf(source).length ? await readImports(host, source).catch(() => null) : null;
+    const imp = kind !== "html" && host && (importsOf(source).length || filesOf(source).length) ? await readImports(host, source, e.path).catch(() => null) : null;
     const code = imp?.ok && imp.imports.length && kind !== "html" ? await compositeHash(kind, source, imp.imports) : await codeHash(kind, source);
     const row = e.copiedFrom ? rows.find((r) => r.id === e.noteId) : undefined;
     const shipped = row && e.copiedFrom && shippedCopy(row as CopyNote, [BUNDLED[e.copiedFrom.applet], await officialNow(e.copiedFrom.applet)]) ? { shipped: true as const } : {};
-    return { ...e, ...shipped, made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
+    const files = imp?.ok ? imp.imports.filter((i) => i.id.startsWith("./")).map((i) => i.id.slice(2)) : [];
+    return { ...e, ...shipped, ...(files.length ? { files } : {}), made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
   }));
   return { entries, skipped: rows.length - found.entries.length };
 }

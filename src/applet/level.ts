@@ -5,7 +5,9 @@
 
 /** This build's level. Raise it by one when the kit gains a part (kits/modules.ts PART_LEVEL) or a record gains a field
  *  older builds can't do without, and give that part or field this number. */
-export const APP_LEVEL = 12;
+export const APP_LEVEL = 13;
+/** The level that runs an applet made of several files (imports.ts, `./name`): an older app can't load them. */
+export const FILES_LEVEL = 13;
 /** What a record without `needs` is taken to need: the kit and records of 11-20 (level 1). Level 2 reads `needs`. */
 export const FLOOR = 1;
 

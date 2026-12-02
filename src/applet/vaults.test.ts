@@ -595,3 +595,77 @@ describe("vaults.folders and the query's outside (T-476: a folder list that does
     await expect(t.call("query", { vault: "home", outside: Array.from({ length: 81 }, (_, i) => `f${i}/`) })).rejects.toThrow();
   });
 });
+
+describe("body_rev and if_body_rev on vaults (core #210)", () => {
+  it("carries body_rev on reads and forwards if_body_rev on update; omits both when absent", async () => {
+    expect("body_rev" in recOf({ id: "a", path: "Books/A" })!).toBe(false);
+    expect(recOf({ id: "a", path: "Books/A", body_rev: "0123456789abcdef" })!.body_rev).toBe("0123456789abcdef");
+
+    const { call, calls } = setup(["vaults"], { a: { ...book, body_rev: "0123456789abcdef" } });
+    const got = await call("get", { vault: "home", id: "a" }) as { body_rev?: string };
+    expect(got.body_rev).toBe("0123456789abcdef");
+
+    await call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: book.updatedAt, if_body_rev: "0123456789abcdef", body: "edited" }) });
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", path: "/records/a", body: { body: "edited", if_updated_at: book.updatedAt, if_body_rev: "0123456789abcdef" } });
+  });
+
+  it("refuses a stale if_body_rev as conflict even when updatedAt did not move, and forces a fresh read after conflict", async () => {
+    const freshReads: string[] = [];
+    const keptReads: string[] = [];
+    let currentBodyRev = "bbbb2222bbbb2222";
+    let includeRevOnGet = true;
+    const deps: VaultsDeps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "https://hub.example/vault/home/mcp", view: "https://hub.example/vault/home/view/", reach: "anyone" }],
+      door: async () => "records",
+      request: async (_v, m, path, body) => {
+        if (m === "GET" && path.startsWith("/types")) return [];
+        if (m === "GET") { freshReads.push(path); return { ...book, body: "transcript arrived", ...(includeRevOnGet ? { body_rev: currentBodyRev } : {}) }; }
+        if (m === "PATCH") {
+          const p = body as { if_body_rev?: string };
+          if (p.if_body_rev && p.if_body_rev !== currentBodyRev) throw new Error("conflict: body changed");
+          return { ...book, body: (body as { body: string }).body, body_rev: "cccc3333cccc3333" };
+        }
+        return {};
+      },
+      read: async (_v, path) => {
+        if (path.startsWith("/types")) return [];
+        keptReads.push(path);
+        return { ...book, body: "_Transcript pending._", body_rev: "aaaa1111aaaa1111" };
+      },
+      watch: () => () => {},
+      access: async () => ({ level: "write", mine: true, home: true, hub: "", connector: "", applets: [] }),
+      applets: async () => [],
+      revoke: async () => {},
+      readOnly: async () => {},
+      confirm: async () => "yes",
+      emit: () => {},
+    };
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const call = (method: string, params: unknown) => router.call("vaults", method, params, {}, { charge() {}, closed: () => false });
+
+    // Initial get reads from kept copy
+    const initial = await call("get", { vault: "home", id: "a" }) as { body: string; body_rev?: string };
+    expect(initial.body_rev).toBe("aaaa1111aaaa1111");
+    expect(keptReads).toHaveLength(1);
+
+    // Update with old body_rev and SAME updatedAt fails with conflict
+    await expect(call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: book.updatedAt, if_body_rev: "aaaa1111aaaa1111", body: "my edit" }) }))
+      .rejects.toThrow(/conflict/);
+
+    // Next get bypasses stale kept copy and fetches fresh from hub
+    const reloaded = await call("get", { vault: "home", id: "a" }) as { body: string; body_rev?: string };
+    expect(reloaded.body).toBe("transcript arrived");
+    expect(reloaded.body_rev).toBe("bbbb2222bbbb2222");
+    expect(freshReads.length).toBeGreaterThanOrEqual(2);
+    expect(keptReads).toHaveLength(1);
+
+    // Even when GET?include_body=false omits body_rev, a 409 conflict from PATCH marks changedMeanwhile too
+    includeRevOnGet = false;
+    await expect(call("update", { vault: "home", id: "a", bytes: enc({ if_updated_at: book.updatedAt, if_body_rev: "aaaa1111aaaa1111", body: "my edit 2" }) }))
+      .rejects.toThrow(/conflict/);
+    includeRevOnGet = true;
+    const reloaded2 = await call("get", { vault: "home", id: "a" }) as { body: string; body_rev?: string };
+    expect(reloaded2.body_rev).toBe("bbbb2222bbbb2222");
+    expect(keptReads).toHaveLength(1);
+  });
+});

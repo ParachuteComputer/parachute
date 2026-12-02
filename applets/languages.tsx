@@ -1273,10 +1273,10 @@ export default function Languages() {
         const res = schedule(schedFromCard(rec.fields ?? {}, rec.body, today()), rating, today(), peeked);
         const fields = schedFields(res.card, at);
         const body = appendReviewLine(rec.body ?? "", formatReviewLine(res, stamp, peeked));
-        const saved = await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", body, fields });
+        const saved = await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", ...(rec.body_rev ? { if_body_rev: rec.body_rev } : {}), body, fields });
         const kept: Record<string, unknown> = { ...rec.fields, ...fields };
         delete kept.ease;
-        return { res, rec: { ...rec, updatedAt: saved.updatedAt, body, fields: kept } };
+        return { res, rec: { ...rec, updatedAt: saved.updatedAt, body_rev: saved.body_rev, body, fields: kept } };
       };
       let done: Awaited<ReturnType<typeof answer>>;
       try {
@@ -1341,6 +1341,7 @@ export default function Languages() {
     if (!fresh?.updatedAt) throw new Error("the word couldn't be read");
     await vault.updateRecord(w.rec.id, {
       if_updated_at: fresh.updatedAt,
+      ...(kind === "picture" && fresh.body_rev ? { if_body_rev: fresh.body_rev } : {}),
       fields: { [kind]: at },
       ...(kind === "picture" ? { body: withPicture(fresh.body ?? "", at, w.data.cue || w.data.gloss || w.data.word) } : {}),
     });
@@ -1370,7 +1371,7 @@ export default function Languages() {
     if (listRec) {
       const fresh = await vault.getRecord(listRec.id);
       if (!fresh?.updatedAt) throw new Error("the list couldn't be read");
-      await vault.updateRecord(listRec.id, { if_updated_at: fresh.updatedAt, body });
+      await vault.updateRecord(listRec.id, { if_updated_at: fresh.updatedAt, ...(fresh.body_rev ? { if_body_rev: fresh.body_rev } : {}), body });
     } else {
       await vault.createRecord({ path: `${LISTS}${langName(todayLang)}`, types: ["word-list"], fields: { language: todayLang }, body });
     }
@@ -1718,7 +1719,7 @@ function AddWord({ open, word: given, onClose, initial, pickPicture, exists, onA
           // read again: attaching may have changed the record since it was made
           const fresh = await vault.getRecord(made.id);
           if (!fresh?.updatedAt) throw new Error("the word couldn't be read");
-          await vault.updateRecord(made.id, { if_updated_at: fresh.updatedAt, fields, ...(body ? { body } : {}) });
+          await vault.updateRecord(made.id, { if_updated_at: fresh.updatedAt, ...(body && fresh.body_rev ? { if_body_rev: fresh.body_rev } : {}), fields, ...(body ? { body } : {}) });
         }
         toast(`${headword} added.`);
       } catch (e) {

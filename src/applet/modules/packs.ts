@@ -70,7 +70,7 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
       if ([...(r.types ?? []), ...(r.tags ?? [])].some((t) => publishing.has(t))) return { refused: "a type of yours would publish it" };
       const raw = await deps.request(vault, "POST", "/records", { path: r.path, body: r.body, types: r.types ?? [], tags: r.tags ?? [], ...(r.fields ? { fields: r.fields } : {}), if_exists: "ignore" });
       if (!plain(raw) || typeof raw.id !== "string") throw new Error(`${r.path} wasn't written`);
-      return { id: raw.id, updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null, existed: raw.existed === true };
+      return { id: raw.id, updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null, ...(typeof raw.body_rev === "string" && raw.body_rev ? { bodyRev: raw.body_rev } : {}), existed: raw.existed === true };
     },
     async receipt(id) {
       try {
@@ -100,9 +100,9 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
         const raw = await deps.request(vault, "POST", `/records/${enc(recordId)}/attachments`, { path, mimeType });
         return { id: plain(raw) && typeof raw.id === "string" ? raw.id : undefined, path: plain(raw) && typeof raw.path === "string" ? raw.path : path, mimeType: plain(raw) && typeof raw.mimeType === "string" ? raw.mimeType : mimeType };
       },
-      async updateBody(recordId: string, body: string, updatedAt: string | null) {
-        const raw = await deps.request(vault, "PATCH", `/records/${enc(recordId)}`, { body, ...(updatedAt ? { if_updated_at: updatedAt } : { force: true }) });
-        return { updatedAt: plain(raw) && typeof raw.updatedAt === "string" ? raw.updatedAt : updatedAt };
+      async updateBody(recordId: string, body: string, updatedAt: string | null, bodyRev?: string | null) {
+        const raw = await deps.request(vault, "PATCH", `/records/${enc(recordId)}`, { body, ...(updatedAt ? { if_updated_at: updatedAt } : { force: true }), ...(bodyRev ? { if_body_rev: bodyRev } : {}) });
+        return { updatedAt: plain(raw) && typeof raw.updatedAt === "string" ? raw.updatedAt : updatedAt, ...(plain(raw) && typeof raw.body_rev === "string" && raw.body_rev ? { bodyRev: raw.body_rev } : {}) };
       },
     } : {}),
   };

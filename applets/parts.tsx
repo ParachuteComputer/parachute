@@ -1,9 +1,10 @@
 // Parts: every part of the kit, drawn live with made-up content, with when to use it, its props and the code.
 // MADE FROM src/kit/catalogue.ts by `npm run catalogue` (src/kit/catalogue.gen.ts). Don't edit this file: change the
 // catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
-// this file is stale. The app shows it at Settings › Your AI › Parts for building applets; it asks for nothing of the vault.
-import { type ReactNode, useState } from "react";
-import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, MailBody, Meter, Note, Page, Problem, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
+// this file is stale. The app shows it at Applets › Parts for building applets; it asks for nothing of the vault (the
+// app hands it the names of the person's own components in `ready`).
+import { type ReactNode, useEffect, useState } from "react";
+import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, MailBody, Meter, Note, Page, Problem, ready, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
@@ -453,7 +454,7 @@ const PARTS: Part[] = [
     Example: stillCallExample },
   { name: "voiceNote", group: "Time and state", level: 1, what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.", use: "In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.", instead: "", detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in.", why: "it writes a record and attaches the recording, so it needs a vault",
     code: "<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />",
-    props: [["voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>",""]],
+    props: [["voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>",""]],
     Example: null },
   { name: "useTranscripts", group: "Time and state", level: 1, what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.", use: "With `voiceNote`, on the list that shows the new note: `say(body)` is the waiting line (or null once the words are in), `strip(body)` the text without the hub's marker.", instead: "", detail: "While a voice note waits for its words: reads again a few times; `say(body)` is the line to show, `strip(body)` the text without the hub's marker, `again()` after a new recording.", why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
     code: "const words = useTranscripts(notes.map((n) => n.body), load);\n\n<List label=\"Notes\" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />",
@@ -466,6 +467,27 @@ const LAYOUT: { name: string; what: string; code: string; Example: () => ReactNo
   { name: "pa-tight", what: "For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself.", code: "<div className=\"pa-tight\"><Button small>Mon</Button><Button small>Tue</Button></div>", Example: paTightCallExample },
 ];
 const GROUPS = ["All","The screen","Showing things","Taking words","Actions","States","Notes and links","Time and state","Layout"];
+
+/** A component of the person's own (a record tagged `component` in a vault of theirs), as the app hands it in `ready`. */
+type Own = { id: string; name: string; glyph?: string; note?: string; vault: string; props: string[] };
+/** A name to import it by: the id in capitals (`seed-order` is SeedOrder), a letter first when it starts with a figure. */
+const importName = (id: string) => { const n = id.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(""); return /^[0-9]/.test(n) ? `Part${n}` : n; };
+
+/** Your own parts: the components in your vaults, each with the line that imports it into an applet (the shelf). */
+function Yours({ own, late }: { own: Own[]; late: boolean }) {
+  return (
+    <section className="parts-part" id="yours" aria-label="Your own">
+      <h2>Your own</h2>
+      {own.length ? <>
+        <p>Components in your vaults. An applet in the same vault imports one by its id, as it imports a part:</p>
+        <List label="Your components" hideLabel rows={own.map((c, i) => ({ key: `${i} ${c.vault} ${c.id}`, title: c.name, glyph: c.glyph || undefined,
+          meta: <>{c.note && <>{c.note}<br /></>}<code>{`import ${importName(c.id)} from "component:${c.id}";`}</code></>,
+          aside: c.vault }))} />
+      </> : late ? <p className="parts-quiet">Your vaults didn't answer in time, so your own components aren't listed. Come back to this page to look again.</p>
+      : <p className="parts-quiet">None yet. A part you draw in one applet and want in another becomes a component: a record tagged <code>component</code>, imported by <code>component:</code> and its id. Ask your AI to make one from an applet's own part.</p>}
+    </section>
+  );
+}
 
 /** A line of the catalogue's words: `code` between backticks drawn as code, a link's words without its address. */
 function Words({ children }: { children: string }) {
@@ -492,6 +514,9 @@ function Shown({ p }: { p: Part }) {
 
 export default function Parts() {
   const [group, setGroup] = useSaved("group", "All");
+  const [own, setOwn] = useState<Own[] | null>(null);
+  const [late, setLate] = useState(false);
+  useEffect(() => { ready().then((r) => { const o = r as { own?: Own[]; ownLate?: boolean }; setOwn(o.own ?? []); setLate(o.ownLate === true); }, () => setOwn([])); }, []);
   const parts = PARTS.filter((p) => group === "All" || p.group === group);
   return (
     <Page title="Parts" kicker="For building applets">
@@ -504,6 +529,7 @@ export default function Parts() {
       `}</style>
       <p>The parts an applet draws with, from <code>"parachute"</code>, drawn by the app in your look. Build from these and an applet looks like the rest of Parachute with no CSS of its own.</p>
       <Tabs label="Kinds of part" current={group} onChange={setGroup} tabs={GROUPS.map((g) => ({ key: g, label: g }))} />
+      {group === "All" && own !== null && <Yours own={own} late={late} />}
       {parts.map((p) => <Shown key={p.name} p={p} />)}
       {(group === "All" || group === "Layout") && LAYOUT.map((l) => (
         <section className="parts-part" id={l.name} key={l.name} aria-label={l.name}>
