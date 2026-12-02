@@ -83,7 +83,7 @@ test("Revoke clears what the applet saved: a draft isn't on the device for whate
     // and Revoke in Settings does the same
     await page.frameLocator("iframe.applet-frame:visible").getByLabel("Write in your journal").fill(draft);
     await expect.poll(onDevice).toBe(true);
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await page.getByRole("list", { name: "Allowed applets" }).getByRole("listitem").filter({ hasText: "Journal" }).getByRole("button", { name: "Revoke" }).click();
     await expect.poll(onDevice).toBe(false);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {}); }

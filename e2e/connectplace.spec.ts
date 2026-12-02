@@ -15,10 +15,9 @@ test("Connect an AI: not in the list of applets; in Settings, where a tap opens 
   // nor on the bar (T-476, 11-30): Settings → Your AI, and a line at the top of Vault until an AI is connected
   await expect(page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: /Connect/ })).toHaveCount(0);
 
-  await page.goto("/settings");
-  const ai = page.getByRole("region", { name: "Your AI" });
-  await expect(ai).toContainText("Claude, ChatGPT and other AIs reach your vaults through one address.");
-  await ai.getByRole("link", { name: "Connect an AI" }).click();
+  await page.goto("/settings/ai");
+  await expect(page.getByText("Claude, ChatGPT and other AIs reach your vaults through one address.")).toBeVisible();
+  await page.getByRole("button", { name: /^Connect an AI/ }).click();
   await expect(page).toHaveURL(/\/connect$|parachute%3Aconnect$/);
   await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Connect an AI" })).toBeVisible();
 });

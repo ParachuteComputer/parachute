@@ -60,9 +60,10 @@ test("a fresh sign-in asks for the list of vaults and the home at write; Journal
   for (const v of MORE_VAULTS) expect(home).not.toContain(v.vault);
   expect(await held(page)).toEqual({ [VAULT]: HOME });
   // the other vaults are one line each in Settings, not read
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await moreVaults(page);
   for (const v of MORE_VAULTS) await expect(page.getByRole("button", { name: `Open ${v.vault}`, exact: true })).toBeVisible();
+  await page.goto("/settings/applets");
   // a new device: applets run once the self-test has passed
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
 
@@ -134,7 +135,7 @@ test("signing in again keeps what the person let the app do: the home stays writ
   expect((await held(page))[VAULT]).toBe(`vault:${VAULT}:read vault:${VAULT}:write`);
   // Settings → Sign in again on the Parachute: the hub's grant covers it, so no page; the home keeps write
   const asks = asksOf(page);
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   const app = new URL(page.url()).origin;
   await page.getByRole("region", { name: "Parachute: your Parachute" }).getByRole("link", { name: "Sign in again" }).click();
   await page.getByRole("radio", { name: "Mine" }).check();
@@ -150,7 +151,7 @@ test("someone else's vault where the person may only read: an applet that writes
   const journal = await record(there, "create", appletRecord("journal"), ORG_VAULT);
   try {
     await signInWithKey(page, org, ORG_VAULT);
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
     await page.goto(`/v/${ORG_VAULT}/a/${journal.id}`);
     const card = page.getByRole("region", { name: /asking for access/ });

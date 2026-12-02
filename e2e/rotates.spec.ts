@@ -7,7 +7,7 @@ import { api, hubState, VAULT } from "./hub";
 
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 async function selfTestDone(page: Page) {
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
 }
 async function allow(page: Page) {

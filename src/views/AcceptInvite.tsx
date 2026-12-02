@@ -111,7 +111,7 @@ export default function AcceptInvite() {
   const can = invite?.can === "read" ? "You can read everything in it." : "You can read and change everything in it.";
   return (
     <main className="screen">
-      <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/settings" />
+      <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/settings/vaults" />
       {!invite ? (fromAddress() ? <section className="card stack" aria-label="The invite">
         {error ? <p className="error" role="alert">{error}</p> : <p>Reading the invite…</p>}
       </section> : <form className="card stack" onSubmit={read}>

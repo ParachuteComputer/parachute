@@ -41,7 +41,7 @@ test("an applet's section of Settings: asks first, then reads what it was allowe
     await page.getByRole("button", { name: "Allow" }).click();
     // not allowed yet: Settings draws nothing of it, not its heading either (anything that writes the vault could
     // otherwise put a heading in Settings)
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(page.getByRole("region", { name: "A glance" }).frameLocator("iframe").locator("#g")).toHaveText("glance");
     await expect(page.getByRole("heading", { name: "How much is used" })).toHaveCount(0);
 
@@ -56,7 +56,7 @@ test("an applet's section of Settings: asks first, then reads what it was allowe
     await expect(own.locator("#wrote")).toHaveText("wrote");
 
     // in Settings: the screen it named, what it read, and no write
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(inSection(page).locator("#where")).toHaveText("In Settings at short");
     await expect(inSection(page).locator("#read")).toHaveText("41% of the week");
     await expect(inSection(page).locator("#wrote")).toHaveText("not written");
@@ -77,7 +77,7 @@ test("an applet's section of Settings: asks first, then reads what it was allowe
     // its code changes (an agent's update): the section goes until it is allowed again
     const cur = await api(hubState(), "GET", `notes?id=${note.id}`);
     await record(hubState(), "update", { id: note.id, body: CODE.replace("On its own screen", "On its own screen, changed"), if_updated_at: cur.updatedAt });
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(page.getByRole("region", { name: "A glance" }).frameLocator("iframe").locator("#g")).toHaveText("glance");
     await expect(section(page)).toHaveCount(0);
   } finally {

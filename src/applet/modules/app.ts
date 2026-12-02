@@ -72,8 +72,8 @@ export type AppDeps = {
 export const notTapped = () => new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
 
 export const RECENT_MAX = 40;
-/** Settings › Your account (views/AccountSettings.tsx scrolls to it): never an address an applet names itself. */
-export const YOUR_ACCOUNT = "/settings#account";
+/** Settings › Your account, its own page (views/Settings.tsx): never an address an applet names itself. */
+export const YOUR_ACCOUNT = "/settings/account";
 /** The most note links one `links` call asks about. */
 export const LINKS_MAX = LINKS_PER_CALL;
 /** What a links call over the frame's read budget hears: wait, then ask again (kit/links.tsx). */

@@ -121,7 +121,7 @@ test("importing instead: refused from Techne until it is trusted on its card, th
     await page.goto(`/v/${VAULT}/a/${agenda.id}`);
     await expect(page.getByRole("alert")).toContainText("it imports «events» from techne, which this device doesn't trust. Embed it instead, or trust techne in Settings");
     // trust techne, on its card in Settings
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await vaultRow(page, ORG_VAULT);
     await page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` }).selectOption("trusted");
     const card = page.getByRole("dialog", { name: "Trust techne?" });
