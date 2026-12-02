@@ -77,7 +77,7 @@ export default function Vault() {
     const n = ++asked.current;
     vaults.list().then((l: Held[]) => {
       if (n !== asked.current) return;
-      if (!(l.length === 1 && !l[0].several)) setAt((a: At) => (a.vault || a.list ? a : { ...a, vault: oneKey }));
+      if (!(l.length === 1 && !l[0].several)) setAt((a: At) => (a.vault ? a : { ...a, vault: oneKey, list: false }));
       setList(l);
     }, () => {});
   }) : undefined), [oneKey]); // eslint-disable-line react-hooks/exhaustive-deps
