@@ -137,7 +137,9 @@ export type Version = { ix: number; at: string; actor: string | null; via: strin
 export type AccessRow = { level: "read" | "write" | null; mine: boolean; home: boolean; hub: string; connector: string; applets: { noteId: string; name: string; glyph: string; since: string | null; changes: boolean }[] };
 export type AppletRow = { id: string; name: string; glyph: string; href: string; allowed: boolean;
   /** a copy of one of Parachute's own kept in the vault (the old Add Capture wrote these): its name, to tell the two apart */
-  copyOf?: string };
+  copyOf?: string;
+  /** its own files, when it is a folder of records (`Applets/Reading/shelf`…): their names */
+  files?: string[] };
 export type WatchEvent = { upsert?: Rec } | { remove?: string };
 /** A person in a vault, as its owner sees them (the hub's `list-access`): their key, what they may do, their name. */
 /** An address as Cloud takes one for an invite; a Cloud account's id (a person on a vault there, T-476). */

@@ -37,8 +37,8 @@ import { readRoleTags } from "../open/roles";
 import { fingerprint, grantExpiry, grantKey, grantOf } from "../applet/grant";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { codeHash, codeKindOf, extensionOf, modulePage, prepare, usesNote, type CodeKind } from "../applet/code";
-import { readImports, type Imported } from "../applet/resolveImports";
-import { compositeHash, importsOf } from "../applet/imports";
+import { newestFile, readImports, type Imported } from "../applet/resolveImports";
+import { compositeHash, filesFolder, filesOf, importsOf } from "../applet/imports";
 import reactKitSource from "virtual:react-kit";
 import reactNoteKitSource from "virtual:react-note-kit";
 import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from "../applet/pointers";
@@ -333,10 +333,10 @@ export default function AppletScreen() {
         // someone else's code is only hashed here; it is transpiled once it is allowed (below)
         // a page that shows things from someone else's vaults says so on its card, and in its key (docs/design/EMBED.md)
         // Parachute's own run with no card, so nothing of a vault's may come into them: no imports, no embeds
-        if ((o || asShipped) && (a.entry.embeds.length || importsOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
+        if ((o || asShipped) && (a.entry.embeds.length || importsOf(source).length || filesOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
         const from = a.entry.embeds.length ? await embedsFrom(rec, a.entry.embeds) : [];
         // what it imports (component:<id>), from the person's own vaults or ones they trust: its hash covers each
-        const imp = kind === "html" ? { ok: true as const, imports: [] } : await readImports(rec, source);
+        const imp = kind === "html" ? { ok: true as const, imports: [] } : await readImports(rec, source, a.entry.path);
         if (!imp.ok) { if (on) setLoaded(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error }); return; }
         const imports = imp.imports;
         // code from someone else's vault, its own or imported, is transpiled only once it is allowed
@@ -384,12 +384,14 @@ export default function AppletScreen() {
     let t: ReturnType<typeof setTimeout> | null = null;
     // the vaults what it imports comes from (a component read by its id there)
     const from = new Set(was.current.loaded.state === "ok" ? was.current.loaded.imports.filter((i) => !i.own).map((i) => listVaults().find((v) => v.vault === i.vault && hostOf(v.issuer) === i.host)?.key).filter(Boolean) : []);
-    const mine = (vault: string, key: string) => (vault === rec.key && (idOf(key) === appletId || (!!askedNote && idOf(key) === askedNote) || /[?&]id=\.parachute%2Fnotes%2Fsettings|[?&]tag=(?:component|parachute-pointer)(?:&|$)/.test(key)))
+    // its own files' folder (imports.ts): a changed file is changed code, and the card asks again
+    const files = was.current.loaded.state === "ok" && was.current.loaded.imports.some((i) => i.id.startsWith("./")) ? `path_prefix=${new URLSearchParams({ p: filesFolder(was.current.loaded.entry.path) }).toString().slice(2)}` : null;
+    const mine = (vault: string, key: string) => (vault === rec.key && (idOf(key) === appletId || (!!askedNote && idOf(key) === askedNote) || (!!files && key.includes(files)) || /[?&]id=\.parachute%2Fnotes%2Fsettings|[?&]tag=(?:component|parachute-pointer)(?:&|$)/.test(key)))
       || (vault === homeVault()?.key && /[?&]tag=parachute-pointer(?:&|$)|Parachute%2FApprovals%2F|[?&]tag=parachute-keys(?:&|$)/.test(key))
       || (from.has(vault) && (idOf(key) !== null || /[?&]tag=component(?:&|$)/.test(key)));
     const off = onFresh((vault, key) => { if (mine(vault, key) && !t) t = setTimeout(() => { t = null; setRecheck((n) => n + 1); }, 30); });
     return () => { off(); if (t) clearTimeout(t); };
-  }, [rec?.key, appletId, askedNote, loaded.state === "ok" ? loaded.imports.map((i) => `${i.host} ${i.vault}`).join() : ""]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rec?.key, appletId, askedNote, loaded.state === "ok" ? loaded.imports.map((i) => `${i.host} ${i.vault} ${i.id}`).join() : ""]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // its code changed while it is open (sims FINDINGS row 12): the rechecks above see only reads this screen makes again,
   // so a write made elsewhere while it runs (its AI changing it) went unseen until the person left and came back. Its
@@ -441,6 +443,19 @@ export default function AppletScreen() {
     } catch { /* no live query on this vault: being shown again still reads it */ }
     return () => off();
   }, [rec?.key, appletId, watchPath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // its own files, while it runs (an applet of several files): a file written now is changed code, as a change to its
+  // record is: its folder is read again from the hub and the screen rechecks (the card asks before the new version runs)
+  const filesWatch = loaded.state === "ok" && loaded.imports.some((i) => i.id.startsWith("./")) ? filesFolder(loaded.entry.path) : null;
+  useEffect(() => {
+    if (!rec || !filesWatch) return;
+    let first = true, off = () => {};
+    const again = () => { askAgain(rec.key, (read) => read.includes(`path_prefix=${new URLSearchParams({ p: filesWatch }).toString().slice(2)}`)); setRecheck((n) => n + 1); };
+    try {
+      off = clientFor(rec).subscribe({ pathPrefix: filesWatch, includeContent: false }, { onSnapshot: () => { if (!first) again(); first = false; }, onUpsert: again, onRemove: again });
+    } catch { /* no live query on this vault: opening it again reads the folder */ }
+    return () => off();
+  }, [rec?.key, filesWatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const entry = loaded.state === "ok" ? loaded.entry : null;
   // Parachute's own: no card, no approval to read, no tap to wait for (docs/design/PARACHUTE-SOURCE.md)
@@ -559,7 +574,12 @@ export default function AppletScreen() {
     return () => { on = false; };
   }, [saysChange, keys?.html, loaded.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const keptNow = kept_ && keys && kept_.for === keys.html && loaded.state === "ok" ? kept_ : null;
-  const changeNow = keptNow && loaded.state === "ok" ? (() => {
+  // a file of its own written after its main record (an applet of several files): the main record's writer isn't who
+  // changed it, so the card names the file, not a writer
+  // (written since the later of its record and this device's Allow: a file written once with the applet isn't a change)
+  const allowedAt = subject ? grants.record(subject)?.grantedAt ?? null : null;
+  const fileChanged = loaded.state === "ok" ? newestFile(loaded.imports, [loaded.now.updatedAt, allowedAt].filter((x): x is string => !!x).map((x) => new Date(x).toISOString()).sort().at(-1) ?? null) : null;
+  const changeNow = fileChanged ? `${fileChanged.names.length > 1 ? `Its files ${fileChanged.names.slice(0, -1).join(", ")} and ${fileChanged.names.at(-1)}` : `Its file ${fileChanged.names[0]}`} changed ${ago(fileChanged.at, Date.now()) ?? "just now"}.` : keptNow && loaded.state === "ok" ? (() => {
     const t = Date.now(), c = lastCodeChange(loaded.now, keptNow.versions, t);
     return changedLine(c.changed, { now: t, version: c.version, own: { key: keptNow.key, account: rec ? userOf(rec.accessToken) : null }, named: lineOptions(keyring).approverName });
   })() : null;

@@ -1,0 +1,2 @@
+/* Applets/Reading/styles: this applet's own CSS, in one place, on the theme's variables only. */
+.rd-byline { margin: 0 0 var(--gap); color: var(--muted); font: italic var(--fs-lead)/var(--leading) var(--serif); }

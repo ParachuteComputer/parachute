@@ -3,8 +3,8 @@
 //   npx vite-node scripts/check-applet.ts applets/starter
 //   npx vite-node scripts/check-applet.ts ../example-applet/fieldbook.json --strict   (warnings fail too)
 // One of this repo's applets/ with {{placeholders}} is read as install-applets.ts reads it, filled from --set k=v.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appletRecord } from "../applets/record.ts";
 import { checkAppletRecord, type AppletRecordInput } from "../src/applet/check.ts";
@@ -47,7 +47,14 @@ function readLocal(jsonPath: string): AppletRecordInput {
     console.error(`No code file for ${jsonPath}: it says "extension": ${JSON.stringify(meta.extension)}, and ${codePath} isn't there`);
     process.exit(2);
   }
-  return { path: meta.path, extension: meta.extension, tags: meta.tags, fields: meta.fields, body: readFileSync(codePath, "utf8") };
+  // its own files: <stem>/<name>.tsx|jsx|css beside it, as the records in its folder hold them
+  const dir = jsonPath.replace(/\.json$/, "");
+  const files = existsSync(dir) ? readdirSync(dir).flatMap((f) => {
+    const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f);
+    if (!m) { console.warn(`  WARN:  ${f} in ${dir} isn't a file an applet can have (lower-case name, .tsx, .jsx or .css): left out`); return []; }
+    return [{ name: m[1], extension: m[2], body: readFileSync(join(dir, f), "utf8") }];
+  }) : [];
+  return { path: meta.path, extension: meta.extension, tags: meta.tags, fields: meta.fields, body: readFileSync(codePath, "utf8"), ...(files.length ? { files } : {}) };
 }
 
 /** One of this repo's applets/, as install-applets.ts puts it in: its {{placeholders}} filled from --set. */
