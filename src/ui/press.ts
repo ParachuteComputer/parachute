@@ -6,14 +6,30 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 
 /** `epoch`: when it changes (what the question shows moved, say), the press settles again from that paint. */
 export function useSettledPress(holdMs: number, epoch: unknown = null) {
-  const paintedAt = useRef(Infinity), downAt = useRef(-Infinity), keyAt = useRef(Infinity);
+  const paintedAt = useRef(Infinity), downAt = useRef(-Infinity), keyAt = useRef(Infinity), settling = useRef(0);
   const [armed, setArmed] = useState(false);
   // before the browser paints what moved: no press is handled against the old paint
-  useLayoutEffect(() => { paintedAt.current = Infinity; setArmed(false); }, [holdMs, epoch]);
+  // (and the last settle's frames and timer, which run until its passive cleanup, stop counting)
+  useLayoutEffect(() => { settling.current++; paintedAt.current = Infinity; setArmed(false); }, [holdMs, epoch]);
   useEffect(() => {
-    let id = requestAnimationFrame(() => { id = requestAnimationFrame(() => { paintedAt.current = performance.now(); }); });
-    const t = window.setTimeout(() => setArmed(true), holdMs + 50);
-    return () => { cancelAnimationFrame(id); window.clearTimeout(t); };
+    const mine = settling.current, on = () => settling.current === mine;
+    let t = 0;
+    // arm only once `holdMs` has actually passed since the second paint frame (not from mount: when WebKit stalls rAF
+    // past 50 ms, arming from mount flips aria-disabled to false while `counts` still rejects the tap)
+    const arm = () => {
+      if (!on()) return;
+      const left = holdMs + 50 - (performance.now() - paintedAt.current);
+      if (left > 0) { t = window.setTimeout(arm, Math.ceil(left)); return; }
+      setArmed(true);
+    };
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => {
+        if (!on()) return;
+        paintedAt.current = performance.now();
+        t = window.setTimeout(arm, holdMs + 50);
+      });
+    });
+    return () => { settling.current++; cancelAnimationFrame(id); window.clearTimeout(t); };
   }, [holdMs, epoch]);
   return {
     armed,
