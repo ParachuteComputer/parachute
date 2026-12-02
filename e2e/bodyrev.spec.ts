@@ -5,6 +5,7 @@
 // Against a real core: one with #210 (core's next); an older hub has nothing to check it with, and the spec skips.
 import { createServer, type Server } from "node:http";
 import { expect, test } from "./test";
+import { appletRecord } from "../applets/record.ts";
 import { api, hubState, mintToken, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -33,7 +34,7 @@ async function transcriber(transcript: string) {
 }
 
 /** A voice note whose transcript is on its way: the hub's trigger has the call and holds it until `land`. */
-async function voiceNote(stamp: string) {
+async function voiceNote(stamp: string, path = `Voice ${stamp}`, tags: string[] = []) {
   const hub = hubState();
   const tag = `voice-${stamp}`;
   const admin = { origin: hub.origin, token: mintToken(`vault:${VAULT}:admin`) };
@@ -51,7 +52,7 @@ async function voiceNote(stamp: string) {
   if (probe) await api(hub, "DELETE", `records/${probe.id}`).catch(() => {});
   if (!lines?.body_rev) { await done(); return null; }
   await api(admin, "POST", "triggers", { name: trigger, when: { tags: [tag] }, action: { webhook: hook.url } });
-  const made = await api(hub, "POST", "notes", { path: `Voice ${stamp}`, content: "_Transcribing…_", tags: [tag] }) as { id: string };
+  const made = await api(hub, "POST", "notes", { path, content: "_Transcribing…_", tags: [tag, ...tags] }) as { id: string };
   id = made.id;
   await hook.came;
   const body = async () => ((await api(hub, "GET", `records/${made.id}`)) as Rec);
@@ -114,4 +115,30 @@ test("Vault's own editor: words typed over a transcript that landed meanwhile ar
     await expect(words).toHaveValue("_Transcribing…_ Mine.");
     expect((await v!.body()).body).toContain(v!.heard);
   } finally { await v!.done(); }
+});
+
+test("an applet's save (Starter, through the vault module) over a transcript that landed meanwhile is refused", async ({ page }) => {
+  test.setTimeout(60_000);
+  const stamp = Date.now().toString(36);
+  const v = await voiceNote(stamp, `Notes/Voice ${stamp}`, ["note"]);
+  test.skip(!v, "this hub has no body_rev (core #210)");
+  const r = appletRecord("starter");
+  const applet = await api(hubState(), "POST", "notes", { path: r.path, extension: r.extension, tags: r.tags, content: r.body, metadata: r.fields }) as { id: string };
+  try {
+    await page.goto(`/v/${VAULT}/a/${applet.id}`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    const f = page.frameLocator("iframe.applet-frame:visible");
+    await f.getByRole("button", { name: new RegExp(`Voice ${stamp}`) }).click();
+    await f.getByRole("button", { name: "Edit" }).click();
+    const box = f.getByRole("textbox", { name: "Note" });
+    await expect(box).toHaveValue("_Transcribing…_");
+    await v!.land();
+    await box.fill(`Mine ${stamp}`);
+    await f.getByRole("button", { name: "Save" }).click();
+    await expect(f.getByText(`Someone else changed Voice ${stamp}.`, { exact: false })).toBeVisible({ timeout: 10_000 });
+    expect((await v!.body()).body).toContain(v!.heard);
+  } finally {
+    await api(hubState(), "DELETE", `notes/${applet.id}`).catch(() => {});
+    await v!.done();
+  }
 });
