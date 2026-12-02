@@ -27,7 +27,8 @@ describe("a recording sent to a vault", () => {
     const h = hub();
     const kept: Sent[] = [];
     const sent = await sendRecording(rec(3), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { kept.push(s); });
-    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)}\n\n${pendingMark(1)}\n\n${pendingMark(2)}`);
+    // one paragraph: the parts' words read as one transcript
+    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
     expect(pendingMark(2)).toBe("_Transcript pending (part 3)._");
     expect(h.log).toEqual(["write", "put Bee course 01.ogg", "attach 0", "put Bee course 02.ogg", "attach 1", "put Bee course 03.ogg", "attach 2"]);
     expect(h.attached.every((a) => a.transcribe)).toBe(true);
@@ -72,6 +73,29 @@ describe("a recording sent to a vault", () => {
     await sendRecording(rec(2, { sent: { vault: "v", note: "other", parts: ["x", "y"], transcribe: true, done: true } }), { vault: "v", note: "n1", transcribe: false }, part, h.io, async () => {});
     expect(h.attached.map((a) => a.index)).toEqual([0, 1]);
     await expect(sendRecording(rec(1, { state: "recording" }), { vault: "v", note: "n1", transcribe: false }, part, h.io, async () => {})).rejects.toThrow("still recording");
+  });
+
+  it("while it records, the parts that are whole go as they come, each place after the last; the rest once it stops", async () => {
+    const h = hub("");
+    const to = { vault: "v", note: "n1", transcribe: true };
+    // ten minutes in: one part whole, the second being recorded
+    let sent = await sendRecording(rec(2, { state: "recording" }), to, part, h.io, async () => {}, () => {}, 1);
+    expect(sent).toMatchObject({ done: false, parts: ["2026/Bee course 01.ogg"] });
+    expect(h.content).toBe(pendingMark(0));
+    // the hub writes the first part's words while it goes on
+    h.content = "Smoke first, then"; h.version++;
+    sent = await sendRecording(rec(3, { state: "recording", sent }), to, part, h.io, async () => {}, () => {}, 2);
+    expect(h.content).toBe(`Smoke first, then ${pendingMark(1)}`);
+    // nothing new is whole: nothing is written or sent
+    h.log.length = 0;
+    sent = await sendRecording(rec(3, { state: "recording", sent }), to, part, h.io, async () => {}, () => {}, 2);
+    expect(h.log).toEqual([]);
+    // stopped: the last part goes, and it is done
+    sent = await sendRecording(rec(3, { sent }), to, part, h.io, async () => {});
+    expect(h.log).toEqual(["write", "put Bee course 03.ogg", "attach 2"]);
+    expect(h.content).toBe(`Smoke first, then ${pendingMark(1)} ${pendingMark(2)}`);
+    expect(sent.done).toBe(true);
+    expect(h.attached.map((a) => a.index)).toEqual([0, 1, 2]);
   });
 
   it("the app closed between a part reaching the record and that being noted: the next send neither sends it again nor asks for its words again", async () => {

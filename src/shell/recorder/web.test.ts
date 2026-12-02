@@ -3,13 +3,13 @@
 // tests kill it mid-recording and look at what a new one finds. The microphone and MediaRecorder are stood in for
 // (they are the browser's); the recorder, its spool's use and its counting are the real ones. The real browser pieces
 // (getUserMedia, MediaRecorder, IndexedDB) run in e2e/recorder.spec.ts.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memorySpool, webRecorder, type Media } from "./web";
-import { PART_S } from "./types";
+import { PART_S, QUIET_S } from "./types";
 
 type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number };
 /** A MediaRecorder the test hands pieces through. */
-function media() {
+function media(loud?: () => number) {
   const made: Fake[] = [];
   let now = 0, tracks = 0, opened = 0, ended: (() => void) | null = null;
   const held = new Set<string>(), elsewhere = new Set<string>();
@@ -30,7 +30,7 @@ function media() {
       return r as unknown as MediaRecorder;
     },
     mime: () => "audio/webm;codecs=opus",
-    meter: () => null,
+    meter: () => (loud ? { level: loud, close: () => {} } : null),
     hold: (id) => { held.add(id); return () => { held.delete(id); }; },
     elsewhere: async (id) => elsewhere.has(id),
     awake: async () => () => {},
@@ -90,6 +90,33 @@ describe("the page's long recorder", () => {
     expect((await r.part("applet-a", live.id, 0)).bytes.byteLength).toBe(PART_S * 100 + 40);
     expect((await r.part("applet-a", live.id, 1)).bytes.byteLength).toBe(340);
     expect(rec!.seconds).toBeCloseTo(PART_S + 3, 0);
+  });
+
+  it("ends a part at a pause in its last half minute, never mid-word, and says when that part is whole", async () => {
+    vi.useFakeTimers();
+    try {
+      let level = 0.5;
+      const spool = memorySpool(), a = media(() => level);
+      const r = webRecorder(spool, a.m);
+      const live = await r.start("applet-a", "");
+      const speak = (n: number) => { for (let i = 0; i < n; i++) { vi.advanceTimersByTime(1000); a.second(); } };
+      // a pause before the last half minute doesn't end it
+      level = 0.01; speak(PART_S - QUIET_S - 2);
+      level = 0.5; speak(10);
+      expect(a.made).toHaveLength(1);
+      // a pause in the last half minute does, at once
+      level = 0.01; speak(1);
+      expect(a.made).toHaveLength(2);
+      await vi.runOnlyPendingTimersAsync();
+      expect((await r.list("applet-a"))[0]).toMatchObject({ id: live.id, state: "recording", parts: 2, sealed: 1 });
+      expect((await r.part("applet-a", live.id, 0)).bytes.byteLength).toBe((PART_S - QUIET_S + 9) * 100 + 40);
+      // talking without a pause, a part still ends at its most
+      level = 0.5; speak(PART_S);
+      expect(a.made).toHaveLength(3);
+      await vi.runOnlyPendingTimersAsync();
+      expect((await r.list("applet-a"))[0].sealed).toBe(2);
+      await r.stop(null);
+    } finally { vi.useRealTimers(); }
   });
 
   it("counts no time while paused, or while the browser had the page frozen", async () => {

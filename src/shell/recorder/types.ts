@@ -1,10 +1,23 @@
 // The long recorder (docs/design/RECORDER.md): what the shell asks of whatever records on this device. Two do:
 // native.ts (Android 10+: a foreground service, files in the app's own folder) and web.ts (everywhere else: the page's
-// MediaRecorder, every second written to IndexedDB). Both keep a recording in parts of ten minutes, each a whole file
-// that plays alone, and both keep what was heard when a recording is cut off (the recorder killed, the page gone).
+// MediaRecorder, every second written to IndexedDB). Both keep a recording in parts of at most ten minutes, each a whole
+// file that plays alone, and both keep what was heard when a recording is cut off (the recorder killed, the page gone).
+// The parts are this device's own detail: nothing a person sees says how long one is.
 
-/** Ten minutes a part: what one transcription call takes (core's `segment_index`). */
+/** At most ten minutes a part: what one transcription call takes (core's `segment_index`). */
 export const PART_S = 600;
+/** A part ends at the first quiet moment in its last half minute (else at PART_S): each part is transcribed by
+ *  itself, so an edge in a pause never cuts a word in two. */
+export const QUIET_S = 30;
+/** How loud (the meter's 0 to 1) a tenth of a second may be and still count as a pause between words. */
+export const QUIET_LEVEL = 0.12;
+
+/** A part's length in seconds: PART_S, or in the end-to-end tests' build a few seconds (`localStorage`
+ *  "parachute.e2e.partSeconds"), so a long recording's parts can be watched in a minute. */
+export function partSeconds(): number {
+  if (import.meta.env?.VITE_E2E_SIGNER !== "1") return PART_S;
+  try { const n = Number(globalThis.localStorage?.getItem("parachute.e2e.partSeconds")); return Number.isInteger(n) && n >= 4 && n <= PART_S ? n : PART_S; } catch { return PART_S; }
+}
 export const NAME_MAX = 100;
 
 /** Where a recording was sent: the record it is on, and which parts are there (their stored paths, in order). */
@@ -24,6 +37,8 @@ export type Rec = {
   /** Each part's type: "audio/ogg" (Android), "audio/webm" or "audio/mp4" (a browser's own). */
   type: string;
   state: "recording" | "paused" | "done";
+  /** While it records: how many parts are whole on the device (each can be read and sent); absent, all but the last. */
+  sealed?: number;
   /** Why it ended, when not by Stop: the storage ran out, the microphone went, or it was cut off (the recorder killed, the page gone) and recovered. */
   stopped?: "storage" | "mic" | "recovered";
   /** Stretches left out because something else had the microphone (a call): where in the recording, in seconds. */
@@ -84,6 +99,7 @@ export function asRec(x: unknown): Rec | null {
     parts: typeof r.parts === "number" && Number.isInteger(r.parts) && r.parts >= 0 ? r.parts : 0,
     bytes: typeof r.bytes === "number" && r.bytes >= 0 ? r.bytes : 0,
     type: typeof r.type === "string" ? r.type : "audio/ogg", state,
+    ...(typeof r.sealed === "number" && Number.isInteger(r.sealed) && r.sealed >= 0 ? { sealed: r.sealed } : {}),
     ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}) } } : {}),
   };
 }

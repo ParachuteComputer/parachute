@@ -1,13 +1,14 @@
 // The long recorder where there is no native one (a browser, the Mac app, iOS, Android 8 and 9; not the Linux app,
 // whose window has media capture turned off, src-tauri/src/lib.rs): the page's own MediaRecorder. Nothing is held in memory: each second of sound it hands over is written to IndexedDB at
 // once (the spool), so a reload, a crash or a closed tab loses at most the last second, and the recording is there on
-// the next open (`recovered`). Every ten minutes a new MediaRecorder takes over on the same microphone, so each part
-// is a whole file that plays alone (a few milliseconds may fall between two parts). Its honest limits: a phone's
+// the next open (`recovered`). At a pause in its last half minute, and at ten minutes at the most, a new MediaRecorder
+// takes over on the same microphone, so each part is a whole file that plays alone (a few milliseconds may fall between
+// two parts, in the pause, not in a word). Its honest limits: a phone's
 // browser stops hearing when the tab goes to the background or the screen locks (the screen is asked to stay on
 // while it records), and it keeps what the browser's storage allows.
 import { mediaType } from "../../applet/files";
 import { levelOf, recorderMime } from "./sound";
-import { NAME_MAX, PART_S, type Rec, type RecorderBackend, type Sent } from "./types";
+import { NAME_MAX, partSeconds, QUIET_LEVEL, QUIET_S, type Rec, type RecorderBackend, type Sent } from "./types";
 
 export type Row = Rec & { subject: string };
 /** Where the sound and what is known of each recording are kept (IndexedDB; a plain map in the tests). */
@@ -95,6 +96,10 @@ export const canRecordHere = () => typeof navigator !== "undefined" && typeof na
 
 type Going = {
   row: Row; stream: MediaStream; recorder: MediaRecorder; part: number;
+  /** A part's most seconds, and from how many it may end at a pause. */
+  partS: number; quietFrom: number;
+  /** The parts whole in the spool: each one's recorder stopped and its last piece written. */
+  sealed: number;
   /** The bytes written of each part: a part counts once it holds sound. */
   partBytes: number[];
   /** The seconds of sound in the pieces handed over so far, and when the last one came (null while paused). */
@@ -114,6 +119,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
   // browser froze for an hour counts nothing it didn't hear
   const since = (g: Going) => (g.pieceAt === null ? 0 : Math.min(1.5, (media.now() - g.pieceAt) / 1000));
   const seconds = (g: Going) => g.acc + since(g);
+  /** The last three tenths of a second were quiet (no meter: never, so a part ends at its most). */
+  const quiet = (g: Going) => !!g.meter && g.levels.length >= 3 && g.levels.slice(-3).every((l) => l < QUIET_LEVEL);
 
   const record = (g: Going, part: number) => {
     const r = media.recorder(g.stream, media.mime());
@@ -134,8 +141,13 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         g.row.bytes += bytes.byteLength;
         g.partBytes[part] = (g.partBytes[part] ?? 0) + bytes.byteLength;
       }).catch(() => { if (!g.failed) { g.failed = "storage"; void finish(g); } });
-      // ten minutes in this part: the next recorder takes over at once, on the same microphone
-      if (whole && cur === g && g.part === part && seq >= PART_S && !g.finishing) { g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part); try { r.stop(); } catch { /* stopped */ } }
+      // the part is long enough and this is a pause (the last few tenths quiet), or it is as long as a part may be: the
+      // next recorder takes over at once, on the same microphone. The part is whole once its last piece is written
+      if (whole && cur === g && g.part === part && !g.finishing && (seq >= g.partS || (seq >= g.quietFrom && quiet(g)))) {
+        g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part);
+        r.addEventListener("stop", () => { g.tail = g.tail.then(() => { g.sealed = Math.max(g.sealed, part + 1); }); }, { once: true });
+        try { r.stop(); } catch { /* stopped */ }
+      }
     };
     r.onerror = () => { if (!g.failed) g.failed = "mic"; void finish(g); };
     r.start(1000);
@@ -199,7 +211,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         const type = mediaType(media.mime()) ?? "audio/webm";
         const row: Row = { id: newId(), subject, name: name.trim().slice(0, NAME_MAX), started: Date.now(), seconds: 0, parts: 1, bytes: 0, type, state: "recording" };
         let end = () => {};
-        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, part: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
+        const partS = partSeconds();
+        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, part: 0, partS, quietFrom: partS - Math.min(QUIET_S, Math.floor(partS / 4)), sealed: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
           tail: Promise.resolve(), failed: null, closed: false, sleep: () => {}, release: () => {}, ended: new Promise<void>((r) => { end = r; }), end: () => end(), finishing: null };
         try {
           await spool.put(row);
@@ -247,7 +260,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       const out: Rec[] = [];
       for (const row of await spool.all()) {
         let r: Row | null = row;
-        if (cur?.row.id === row.id) r = { ...cur.row, seconds: seconds(cur) };
+        if (cur?.row.id === row.id) r = { ...cur.row, seconds: seconds(cur), sealed: cur.sealed };
         // being recorded in another tab of this browser: left alone, and said as it is. Else nobody ended it: recovered
         // (and if its pieces can't be read just now, still listed as kept, to be read again next time)
         else if (row.state !== "done" && !(await media.elsewhere(row.id).catch(() => false))) r = await recover(row).catch((): Row => ({ ...row, state: "done", stopped: "recovered" }));
