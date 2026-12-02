@@ -190,3 +190,189 @@ export default function BatchProbe() {
     for (const id of made) await api(h, "DELETE", `notes/${id}`).catch(() => {});
   }
 });
+
+test("Languages loads cards field-only, lazily backfills legacy reviewed cards once, and preserves body on answer (T-566)", async ({ page }) => {
+  const h = hubState();
+  const made: string[] = [];
+  await page.addInitScript(RECORD_PFR);
+  const applet = await record(h, "create", appletRecord("languages"));
+  made.push(applet.id);
+  const day = (d = 0) => {
+    const t = new Date(Date.now() + d * 86_400_000);
+    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  };
+  const legacyLines = [
+    `- ${day(-20)} 09-10 · Good · new → 1d · ease 2.50 · due ${day(-19)}`,
+    `- ${day(-18)} 09-15 · Good · 1d → 3d · ease 2.50 · due ${day(-15)}`,
+  ];
+  const legacyBody = `My own note about water.\n${legacyLines.join("\n")}\n`;
+
+  try {
+    // Seed 20 Spanish words (60 cards: 1 legacy reviewed card with body-only history + 59 unreviewed new cards)
+    const wordsBatch = Array.from({ length: 20 }, (_, i) => ({
+      path: `Words/Spanish/palabra${String(i).padStart(2, "0")}`,
+      content: "",
+      types: ["word"],
+      metadata: { language: "spanish", gloss: `meaning ${i}`, cue: `cue ${i}` },
+    }));
+    const createdWords = await api(h, "POST", "notes", { notes: wordsBatch }) as Note[];
+    for (const w of createdWords) made.push(w.id);
+
+    const cardsBatch = createdWords.flatMap((w, wi) =>
+      (["picture-to-word", "word-to-meaning", "script"] as const).map((ask, ai) => {
+        const isLegacy = wi === 0 && ai === 0;
+        return {
+          path: `Cards/Spanish/palabra${String(wi).padStart(2, "0")} ${ask}`,
+          content: isLegacy ? legacyBody : "",
+          types: ["card"],
+          metadata: isLegacy
+            ? { word: w.path, ask, language: "spanish", state: "review", due: day(-15), interval: 3, ease: 2.5, reps: 2, lapses: 0, last_reviewed: `${day(-18)}T09:15:00.000Z` }
+            : { word: w.path, ask, language: "spanish", state: "new", due: day(0), interval: 0, reps: 0, lapses: 0 },
+        };
+      }),
+    );
+    const createdCards = await api(h, "POST", "notes", { notes: cardsBatch }) as Note[];
+    for (const c of createdCards) made.push(c.id);
+    const legacyCardId = createdCards[0].id;
+
+    // 1. First load: lists 60 cards in 1 field-only call (limit=500), reads ONLY the 1 legacy card's body, backfills fields.reviews
+    await page.goto(`/v/${VAULT}/a/${applet.id}`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    const f = page.frameLocator("iframe.applet-frame:visible");
+    await expect(f.getByRole("heading", { name: "Spanish today" })).toBeVisible({ timeout: 30_000 });
+    await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("1 review", { timeout: 30_000 });
+
+    // a hub that can't order by created_at (core 0.8) refuses each ordered listing, and the applet lists again unordered:
+    // when any card listing went unordered, the ordered ones were those refusals, not reads
+    const cardReads = (cs: FrameCall[]) => {
+      const lists = cs.filter((c) => c.method === "GET" && c.path.includes("Cards%2F"));
+      return lists.some((c) => !c.path.includes("order_by")) ? lists.filter((c) => !c.path.includes("order_by")) : lists;
+    };
+    const isSingleGet = (c: FrameCall) => c.method === "GET" && (/\/api\/notes\/[^?]+/.test(c.path) || /[?&]id=/.test(c.path));
+    const firstCalls = await page.evaluate(() => (window as unknown as { __pfr: FrameCall[] }).__pfr);
+    const firstCardLists = cardReads(firstCalls);
+    const firstSingleGets = firstCalls.filter(isSingleGet);
+    console.log(`[T-566 e2e] Languages first load (60 cards, 1 legacy): ${firstCardLists.length} card list call(s), ${firstSingleGets.length} single get(s)`);
+    expect(firstCardLists.length).toBeLessThanOrEqual(2);
+    expect(firstCardLists.every((c) => !c.path.includes("include_content=true"))).toBe(true);
+    expect(firstSingleGets).toHaveLength(1);
+
+    // Hub now has fields.reviews on the legacy card, and its body (with personal note) is untouched
+    const backfilled = await api(h, "GET", `notes/${legacyCardId}?include_content=true&include_metadata=true`) as { content: string; metadata: Record<string, unknown> };
+    expect(backfilled.metadata.reviews).toEqual(legacyLines);
+    expect(backfilled.content).toBe(legacyBody);
+
+    // 2. Second load (reload): 1 field-only card list call, ZERO single body fetches, ZERO PATCH writes
+    await page.reload();
+    await page.evaluate(() => { (window as unknown as { __pfr: FrameCall[] }).__pfr = []; });
+    await page.getByRole("button", { name: "Open Languages" }).click().catch(() => {});
+    await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("1 review", { timeout: 30_000 });
+    const reloadCalls = await page.evaluate(() => (window as unknown as { __pfr: FrameCall[] }).__pfr);
+    const reloadCardLists = cardReads(reloadCalls);
+    const reloadSingleGets = reloadCalls.filter(isSingleGet);
+    const reloadPatches = reloadCalls.filter((c) => c.method === "PATCH");
+    console.log(`[T-566 e2e] Languages second load (backfilled): ${reloadCardLists.length} card list call(s), ${reloadSingleGets.length} single get(s), ${reloadPatches.length} patch(es)`);
+    expect(reloadCardLists).toHaveLength(1);
+    expect(reloadCardLists[0].path).not.toContain("include_content=true");
+    expect(reloadSingleGets).toHaveLength(0);
+    expect(reloadPatches).toHaveLength(0);
+
+    // 2b. Card detail Reviews list works from fields.reviews without loading bodies
+    await f.getByRole("button", { name: /^Words · / }).click();
+    await f.getByRole("button", { name: /palabra00/ }).click();
+    await f.getByRole("button", { name: /Picture → word/ }).click();
+    await expect(f.getByRole("dialog", { name: "Picture → word" })).toContainText(legacyLines[1].slice(2));
+    await expect(f.getByRole("dialog", { name: "Picture → word" })).toContainText(legacyLines[0].slice(2));
+    await f.getByRole("button", { name: "Close" }).click();
+    await f.getByRole("button", { name: "← Words" }).click();
+    await f.getByRole("button", { name: /^Today/ }).click();
+
+    // 3. Answer the field-only-loaded card: fetches body first, preserves personal note + prior lines, appends new review to both body and fields.reviews
+    await f.getByRole("button", { name: /^Start · / }).click();
+    await f.getByRole("button", { name: "Show answer" }).click();
+    await f.getByRole("button", { name: /^Good, next in/ }).click();
+    await expect.poll(async () => {
+      const updated = await api(h, "GET", `notes/${legacyCardId}?include_content=true&include_metadata=true`) as { content: string; metadata: Record<string, unknown> };
+      return Array.isArray(updated.metadata.reviews) ? updated.metadata.reviews.length : 0;
+    }, { timeout: 20_000 }).toBe(3);
+
+    const answered = await api(h, "GET", `notes/${legacyCardId}?include_content=true&include_metadata=true`) as { content: string; metadata: Record<string, unknown> };
+    expect(answered.content).toContain("My own note about water.");
+    expect(answered.content).toContain(legacyLines[0]);
+    expect(answered.content).toContain(legacyLines[1]);
+    expect((answered.metadata.reviews as string[]).slice(0, 2)).toEqual(legacyLines);
+    expect((answered.metadata.reviews as string[])[2]).toMatch(new RegExp(`^- ${day()} \\d{2}-\\d{2} · Good · `));
+  } finally {
+    for (const r of [...await listHub("Words/"), ...await listHub("Cards/")]) made.push(r.id);
+    for (const id of new Set(made)) await api(h, "DELETE", `notes/${id}`).catch(() => {});
+  }
+});
+
+test("People imports 65 vCard contacts (with intra-file duplicate) via batch createRecords (T-566)", async ({ page }) => {
+  const h = hubState();
+  const made: string[] = [];
+  await page.addInitScript(RECORD_PFR);
+  const applet = await record(h, "create", appletRecord("people"));
+  made.push(applet.id);
+
+  // Build a .vcf with 65 distinct new contacts + 1 intra-file duplicate of contact #1
+  const entries: string[] = [];
+  for (let i = 1; i <= 65; i++) {
+    const pad = String(i).padStart(3, "0");
+    entries.push([
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      `FN:Batch Person ${pad}`,
+      `EMAIL:batch${pad}@example.test`,
+      `TEL;TYPE=CELL:+1 303-555-${String(1000 + i)}`,
+      "END:VCARD",
+    ].join("\r\n"));
+  }
+  entries.push([
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    "FN:Batch Person 001 Dup",
+    "EMAIL:batch001@example.test",
+    "CATEGORIES:Imported",
+    "END:VCARD",
+  ].join("\r\n"));
+  const vcfText = entries.join("\r\n") + "\r\n";
+
+  try {
+    await page.goto(`/v/${VAULT}/a/${applet.id}`);
+    await page.getByRole("button", { name: "Allow" }).click();
+    const f = page.frameLocator("iframe.applet-frame:visible");
+    await expect(f.getByRole("heading", { name: "People" })).toBeVisible({ timeout: 30_000 });
+
+    await f.getByRole("button", { name: "vCard" }).click();
+    await expect(f.getByRole("dialog", { name: "Contacts in and out" })).toBeVisible();
+    await f.getByRole("button", { name: "Choose .vcf file" }).click();
+    const picker = page.getByRole("dialog", { name: /People asks for (a file|files)/ });
+    await expect(picker).toBeVisible();
+    await picker.locator("input[type=file]").setInputFiles({
+      name: "batch65.vcf",
+      mimeType: "text/vcard",
+      buffer: Buffer.from(vcfText, "utf8"),
+    });
+    await expect(f.getByRole("dialog", { name: "Contacts in and out" }).getByRole("button", { name: /Import 66/ })).toBeVisible({ timeout: 15_000 });
+
+    await page.evaluate(() => { (window as unknown as { __pfr: FrameCall[] }).__pfr = []; });
+    const t0 = Date.now();
+    await f.getByRole("dialog", { name: "Contacts in and out" }).getByRole("button", { name: /Import 66/ }).click();
+    await expect(f.getByText(/65 added, 1 merged/)).toBeVisible({ timeout: 30_000 });
+    const ms = Date.now() - t0;
+
+    const calls = await page.evaluate(() => (window as unknown as { __pfr: FrameCall[] }).__pfr);
+    const postCalls = calls.filter((c) => c.method === "POST");
+    console.log(`[T-566 e2e] People vCard import (65 new + 1 intra-file dup): ${postCalls.length} POST frame call(s), ${ms} ms`);
+    expect(postCalls).toHaveLength(1);
+
+    const people = (await listHub("People/")).filter((n) => n.path.startsWith("People/Batch Person "));
+    expect(people).toHaveLength(65);
+    const first = people.find((n) => n.path === "People/Batch Person 001");
+    expect(first?.metadata?.groups).toEqual(["Imported"]);
+  } finally {
+    for (const r of await listHub("People/")) if (r.path.startsWith("People/Batch Person ")) made.push(r.id);
+    for (const id of new Set(made)) await api(h, "DELETE", `notes/${id}`).catch(() => {});
+  }
+});

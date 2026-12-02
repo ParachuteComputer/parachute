@@ -139,6 +139,10 @@ import never misses a match.
   card's note would merge into, so Same means nothing will change: each alone, or the folder in pages when that is
   fewer reads. Cards are matched through one index of emails, phones and names, so a phone's whole address book
   against thousands of people takes no longer than reading it.
+- **Writing:** new people are made up to 500 in one call (`createRecords`; one by one in an older app), so a whole
+  address book stays inside the frame's call budget. If the hub refuses a batch, what landed of it counts as added, a
+  person whose name someone else took since People was read goes in as `Name 2`, and the rest goes again in halves, so
+  one bad card costs a few calls and drops nothing else.
 - **Export:** vCard 4.0 (CRLF, 75-octet folding, escaped values) for everyone, the filtered list, or one person: phones,
   emails, address, birthday, links, `groups` as `CATEGORIES`, `tags` as `X-PARACHUTE-TAGS`, `summary` as `NOTE`, and
   the photo embedded. Importing an export back changes nothing.

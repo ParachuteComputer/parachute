@@ -7,7 +7,8 @@
 //                                       learner's own recording, kept on Keep), at and form (its place in a text
 //                                       he practises, verse.line.word, and how it stands there); the body carries the picture
 //   card  Cards/<Language>/<word> <ask> word (a link), ask, language, state, due, interval, stability, difficulty,
-//                                       reps, lapses, last_reviewed; the body is one line per review, its history
+//                                       reps, lapses, last_reviewed, reviews (review history lines, oldest first); the
+//                                       body keeps the same review lines (and any notes) as readable markdown
 //   list  Lists/<Language>              a word list, one a line, commonest first: where new words come from
 // A word gets its cards whenever this applet sees it without them: one added here, by Library ("Learn this word", in a
 // text he practises: Texts/, read here for the line on a card's back and to order new words) or by Uni. A review writes the schedule (FSRS-6) to the card and a line to its body. A card SM-2 scheduled before is
@@ -199,15 +200,44 @@ export function appendReviewLine(body: string, line: string): string {
 export type ReviewLine = { day: string; minute: number | null; rating: Rating; peeked: boolean; sm2: boolean };
 const RATING_OF: Record<string, Rating> = { Again: "again", Hard: "hard", Good: "good", Easy: "easy" };
 
-/** A card's reviews, oldest first, from its body's lines: SM-2's ("· ease 2.50 ·") and this scheduler's alike. */
-export function parseReviewLines(body: string | undefined): ReviewLine[] {
-  return [...(body ?? "").matchAll(/^- (\d{4}-\d{2}-\d{2})(?: (\d{2})-(\d{2}))? · (Again|Hard|Good|Easy)\b(.*)$/gm)]
+const REVIEW_LINE_RE = /^- (\d{4}-\d{2}-\d{2})(?: (\d{2})-(\d{2}))? · (Again|Hard|Good|Easy)\b(.*)$/gm;
+
+/** Review lines extracted from a card's markdown body, oldest first. */
+export function extractReviewLines(body: string | undefined): string[] {
+  const out: string[] = [];
+  for (const m of (body ?? "").matchAll(REVIEW_LINE_RE)) {
+    if (validDay(m[1])) out.push(m[0]);
+  }
+  return out;
+}
+
+/** A card's raw review-line strings from `fields.reviews` (or `body` when `fields.reviews` is absent or behind an
+ *  older build's body append). Works with `body: undefined` for field-only listings. */
+export function reviewLineStrings(fields: Record<string, unknown> | undefined, body?: string): string[] {
+  const fromFields = Array.isArray(fields?.reviews)
+    ? (fields.reviews as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : null;
+  if (body == null) return fromFields ?? [];
+  const fromBody = extractReviewLines(body);
+  if (fromFields === null) return fromBody;
+  return fromBody.length > fromFields.length ? fromBody : fromFields;
+}
+
+/** Card detail `Reviews` list rows, newest first, from `fields.reviews` (falling back to `body`). */
+export function reviewListRows(fields: Record<string, unknown> | undefined, body?: string): { key: string; title: string }[] {
+  return reviewLineStrings(fields, body).slice().reverse().map((l, i) => ({ key: String(i), title: l.replace(/^- /, "") }));
+}
+
+/** A card's reviews, oldest first, from its review lines (string body or `fields.reviews` array): SM-2's ("· ease 2.50 ·") and this scheduler's alike. */
+export function parseReviewLines(source: string | readonly string[] | undefined): ReviewLine[] {
+  const text = typeof source === "string" ? source : Array.isArray(source) ? source.join("\n") : "";
+  return [...text.matchAll(REVIEW_LINE_RE)]
     .filter((m) => validDay(m[1]))
     .map((m) => ({ day: m[1], minute: m[2] ? Number(m[2]) * 60 + Number(m[3]) : null, rating: RATING_OF[m[4]], peeked: /· peeked\b/.test(m[5]), sm2: /· ease \d/.test(m[5]) }));
 }
 
 /** The days of a card's reviews, oldest first. */
-export const reviewDays = (body: string | undefined) => parseReviewLines(body).map((l) => l.day);
+export const reviewDays = (source: string | readonly string[] | undefined) => parseReviewLines(source).map((l) => l.day);
 
 /** A card's schedule from its review lines, each in the local day it was written; `upTo`: only those on or before. A peek
  *  counts as this scheduler counts it, on SM-2's lines too: it was never a recall. */
@@ -226,7 +256,7 @@ export function replay(lines: readonly ReviewLine[], upTo?: string): Sched | nul
 export function schedFromCard(fields: Record<string, unknown> | undefined, body: string | undefined, today: string): Sched {
   const f = fields ?? {};
   const num = (k: string) => (typeof f[k] === "number" && Number.isFinite(f[k]) ? (f[k] as number) : typeof f[k] === "string" && (f[k] as string).trim() !== "" && Number.isFinite(Number(f[k])) ? Number(f[k]) : null);
-  const lines = parseReviewLines(body);
+  const lines = parseReviewLines(reviewLineStrings(f, body));
   const day = typeof f.due === "string" ? f.due.trim().slice(0, 10) : "";
   const due = validDay(day) ? day : today;
   const stability = num("stability"), difficulty = num("difficulty");
@@ -881,6 +911,216 @@ export async function typeWords<W extends { rec: AppletRecord }>(ws: W[], v: Pic
   }
   return { typed: out, stale };
 }
+/** Oldest made first (a record with no date last), as the hub's created_at order would give them. */
+export const oldestFirst = (rows: AppletRecord[]) => rows.map((r, i) => ({ r, i })).sort((a, b) =>
+  (a.r.createdAt ?? "\uffff").localeCompare(b.r.createdAt ?? "\uffff") || a.i - b.i).map((x) => x.r);
+
+const conflictErr = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|already exists/i.test(String((e as Error)?.message ?? e));
+
+/** Every record in a folder, oldest first (so new cards come in the order they were made), as far as the kit pages
+ *  (5,000 on): `whole` says it read them all. Field-only listings ask for 500 a page (and still finish cleanly on older
+ *  apps that clamp every page to 50); bodies stay at 50. */
+export async function readAllRecords(
+  v: Pick<AppletVault, "queryRecords">,
+  pathPrefix: string,
+  includeBody: boolean,
+): Promise<{ rows: AppletRecord[]; whole: boolean }> {
+  const all: AppletRecord[] = [];
+  const want = includeBody ? 50 : 500;
+  let ordered = true;
+  let mayClamp = !includeBody;
+  let offset = 0;
+  while (offset <= 5000) {
+    let page: AppletRecord[];
+    try {
+      page = await v.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset, ...(ordered ? { orderBy: "created_at", sort: "asc" } : {}) });
+    } catch (e) {
+      // an older hub (core 0.8) can't order by created_at: read as it lists them, and put in order here
+      if (offset > 0 || !ordered) throw e;
+      ordered = false;
+      page = await v.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset });
+    }
+    all.push(...page);
+    if (page.length > 50) mayClamp = false;
+    if (page.length === 0 || (page.length < want && (!mayClamp || page.length !== 50))) {
+      return { rows: ordered ? all : oldestFirst(all), whole: true };
+    }
+    offset += page.length;
+  }
+  return { rows: ordered ? all : oldestFirst(all), whole: false };
+}
+
+/** True for legacy cards whose review history may live only in `body` (no `fields.reviews` yet, and reviewed or SM-2).
+ *  Unreviewed new cards (`state === "new"`, reps 0, no `last_reviewed`, no `ease`) return false and trigger zero fetches. */
+export function needsReviewBackfill(fields: Record<string, unknown> | undefined): boolean {
+  const f = fields ?? {};
+  if (Array.isArray(f.reviews)) return false;
+  const reps = typeof f.reps === "number" ? f.reps : typeof f.reps === "string" && f.reps.trim() !== "" ? Number(f.reps) : 0;
+  const hasLast = typeof f.last_reviewed === "string" && f.last_reviewed.trim() !== "";
+  const hasEase = f.ease !== undefined && f.ease !== null;
+  const notNew = typeof f.state === "string" && f.state !== "" && f.state !== "new";
+  return (Number.isFinite(reps) && reps > 0) || hasLast || hasEase || notNew;
+}
+
+/** Recover review lines from legacy card bodies once and backfill ONLY `fields: { reviews }` via `updateRecords`
+ *  (falling back to `updateRecord`), never touching `body`. Once backfilled, future loads read zero card bodies. */
+export async function backfillCardReviews(
+  recs: AppletRecord[],
+  v: Pick<AppletVault, "getRecord" | "queryRecords" | "updateRecord" | "updateRecords">,
+): Promise<{ rows: AppletRecord[]; stale: boolean; wrote: number }> {
+  const todo = recs.filter((r) => needsReviewBackfill(r.fields));
+  if (!todo.length) return { rows: recs, stale: false, wrote: 0 };
+
+  const fetched = new Map<string, AppletRecord>();
+  const needFetch = todo.filter((r) => r.body == null);
+  if (needFetch.length > 0) {
+    // Use individual getRecord when fewer calls than a 50-per-page body listing; otherwise page bodies once.
+    if (needFetch.length <= Math.ceil(recs.length / 50)) {
+      for (const r of needFetch) {
+        try {
+          const full = await v.getRecord(r.id);
+          if (full) fetched.set(r.id, full);
+        } catch { /* card gone or unreadable */ }
+      }
+    } else {
+      try {
+        const fullList = await readAllRecords(v, CARDS, true);
+        for (const r of fullList.rows) fetched.set(r.id, r);
+        if (!fullList.whole) {
+          for (const r of needFetch) {
+            if (!fetched.has(r.id)) {
+              try {
+                const full = await v.getRecord(r.id);
+                if (full) fetched.set(r.id, full);
+              } catch { /* card gone or unreadable */ }
+            }
+          }
+        }
+      } catch {
+        for (const r of needFetch) {
+          try {
+            const full = await v.getRecord(r.id);
+            if (full) fetched.set(r.id, full);
+          } catch { /* card gone or unreadable */ }
+        }
+      }
+    }
+  }
+
+  const recovered = new Map<string, AppletRecord>();
+  const writes: { rec: AppletRecord; reviews: string[] }[] = [];
+  for (const r of todo) {
+    const src = fetched.get(r.id) ?? (r.body != null ? r : null);
+    if (!src || src.body == null) continue;
+    if (Array.isArray(src.fields?.reviews)) {
+      recovered.set(r.id, src);
+      continue;
+    }
+    const reviews = extractReviewLines(src.body);
+    recovered.set(r.id, { ...src, fields: { ...(src.fields ?? {}), reviews } });
+    if (src.updatedAt) writes.push({ rec: src, reviews });
+  }
+
+  let stale = false;
+  let wrote = 0;
+  for (let i = 0; i < writes.length; i += BATCH_SIZE) {
+    const chunk = writes.slice(i, i + BATCH_SIZE);
+    if (typeof v.updateRecords === "function") {
+      try {
+        const saved = await v.updateRecords(chunk.map((w) => ({ id: w.rec.id, if_updated_at: w.rec.updatedAt!, fields: { reviews: w.reviews } })));
+        chunk.forEach((w, j) => {
+          if (saved[j]) {
+            wrote++;
+            recovered.set(w.rec.id, {
+              ...w.rec,
+              updatedAt: saved[j].updatedAt ?? w.rec.updatedAt,
+              body_rev: saved[j].body_rev ?? w.rec.body_rev,
+              fields: { ...(w.rec.fields ?? {}), reviews: w.reviews },
+            });
+          }
+        });
+        if (saved.length !== chunk.length) stale = true;
+      } catch {
+        stale = true;
+      }
+    } else {
+      for (const w of chunk) {
+        try {
+          const saved = await v.updateRecord(w.rec.id, { if_updated_at: w.rec.updatedAt!, fields: { reviews: w.reviews } });
+          wrote++;
+          recovered.set(w.rec.id, {
+            ...w.rec,
+            updatedAt: saved.updatedAt ?? w.rec.updatedAt,
+            body_rev: saved.body_rev ?? w.rec.body_rev,
+            fields: { ...(w.rec.fields ?? {}), reviews: w.reviews },
+          });
+        } catch { /* left to retry next load */ }
+      }
+    }
+  }
+
+  return { rows: recs.map((r) => recovered.get(r.id) ?? r), stale, wrote };
+}
+
+/** Load all cards with `includeBody: false` (500/page) and lazily backfill any legacy reviewed cards once. */
+export async function loadCards(
+  v: Pick<AppletVault, "queryRecords" | "getRecord" | "updateRecord" | "updateRecords">,
+): Promise<{ rows: AppletRecord[]; whole: boolean; stale: boolean; wrote: number }> {
+  const cr = await readAllRecords(v, CARDS, false);
+  const bf = await backfillCardReviews(cr.rows, v);
+  return { rows: bf.rows, whole: cr.whole, stale: bf.stale, wrote: bf.wrote };
+}
+
+export type AnswerResult =
+  | { kind: "saved"; res: Review; rec: AppletRecord }
+  | { kind: "answeredElsewhere"; rec: AppletRecord };
+
+/** Record an answer on a card. If the card was loaded without its body (`body === undefined`), fetches the full record
+ *  first so prior markdown lines are never clobbered, checks for concurrent answers from another device, and writes
+ *  both updated `fields` (including `reviews`) and appended `body` with `if_updated_at` and `if_body_rev`. */
+export async function answerCard(
+  currentRec: AppletRecord,
+  rating: Rating,
+  o: { today: string; at: string; stamp: string; peeked: boolean },
+  v: Pick<AppletVault, "getRecord" | "updateRecord">,
+): Promise<AnswerResult> {
+  const write = async (rec: AppletRecord): Promise<AnswerResult> => {
+    let base = rec;
+    if (base.body == null) {
+      const full = await v.getRecord(base.id);
+      if (!full?.updatedAt) throw new Error("the card couldn't be read");
+      if ((full.fields?.last_reviewed ?? null) !== (currentRec.fields?.last_reviewed ?? null)) {
+        return { kind: "answeredElsewhere", rec: full };
+      }
+      base = { ...full, body: full.body ?? "" };
+    }
+    const res = schedule(schedFromCard(base.fields ?? {}, base.body, o.today), rating, o.today, o.peeked);
+    const line = formatReviewLine(res, o.stamp, o.peeked);
+    const reviews = [...reviewLineStrings(base.fields, base.body), line];
+    const fields: Record<string, unknown> = { ...schedFields(res.card, o.at), reviews };
+    const body = appendReviewLine(base.body ?? "", line);
+    const saved = await v.updateRecord(base.id, {
+      if_updated_at: base.updatedAt ?? "",
+      ...(base.body_rev ? { if_body_rev: base.body_rev } : {}),
+      body,
+      fields,
+    });
+    const kept: Record<string, unknown> = { ...base.fields, ...fields };
+    delete kept.ease;
+    return { kind: "saved", res, rec: { ...base, updatedAt: saved.updatedAt, body_rev: saved.body_rev, body, fields: kept } };
+  };
+  try {
+    return await write(currentRec);
+  } catch (e) {
+    if (!conflictErr(e)) throw e;
+    const fresh = await v.getRecord(currentRec.id);
+    if (!fresh?.updatedAt) throw e;
+    if ((fresh.fields?.last_reviewed ?? null) !== (currentRec.fields?.last_reviewed ?? null)) {
+      return { kind: "answeredElsewhere", rec: fresh };
+    }
+    return await write({ ...fresh, body: fresh.body ?? "" });
+  }
+}
 // ── end pure ──
 
 const CSS = `
@@ -949,34 +1189,7 @@ function useMedia(id: string | undefined, path: string | null | undefined, local
   return got.key === key ? got : { url: local ?? null, missing: false };
 }
 
-/** Every record in a folder, oldest first (so new cards come in the order they were made), as far as the kit pages
- *  (5,000 on): `whole` says it read them all. Field-only listings ask for 500 a page (and still finish cleanly on older
- *  apps that clamp every page to 50); bodies stay at 50. */
-async function readAll(pathPrefix: string, includeBody: boolean): Promise<{ rows: AppletRecord[]; whole: boolean }> {
-  const all: AppletRecord[] = [];
-  const want = includeBody ? 50 : 500;
-  let ordered = true;
-  let mayClamp = !includeBody;
-  let offset = 0;
-  while (offset <= 5000) {
-    let page: AppletRecord[];
-    try {
-      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset, ...(ordered ? { orderBy: "created_at", sort: "asc" } : {}) });
-    } catch (e) {
-      // an older hub (core 0.8) can't order by created_at: read as it lists them, and put in order here
-      if (offset > 0 || !ordered) throw e;
-      ordered = false;
-      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset });
-    }
-    all.push(...page);
-    if (page.length > 50) mayClamp = false;
-    if (page.length === 0 || (page.length < want && (!mayClamp || page.length !== 50))) {
-      return { rows: ordered ? all : oldestFirst(all), whole: true };
-    }
-    offset += page.length;
-  }
-  return { rows: ordered ? all : oldestFirst(all), whole: false };
-}
+const readAll = (pathPrefix: string, includeBody: boolean) => readAllRecords(vault, pathPrefix, includeBody);
 type NewRecord = { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> };
 /** Create records in batches of up to 500 when the app has `createRecords`, else one by one. Keeps each item's fields
  *  and body on the returned record so callers can keep created records in state without reloading. */
@@ -1009,13 +1222,9 @@ function cardFromRecord(rec: AppletRecord, t: string): CardRec {
   const f = rec.fields ?? {};
   const ask = ASKS.includes(f.ask as Ask) ? (f.ask as Ask) : "word-to-meaning";
   const word = typeof f.word === "string" ? f.word.normalize("NFC") : "";
-  return { rec, sched: schedFromCard(f, rec.body, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, lines: parseReviewLines(rec.body) };
+  return { rec, sched: schedFromCard(f, rec.body, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, lines: parseReviewLines(reviewLineStrings(f, rec.body)) };
 }
-/** Oldest made first (a record with no date last), as the hub's created_at order would give them. */
-const oldestFirst = (rows: AppletRecord[]) => rows.map((r, i) => ({ r, i })).sort((a, b) =>
-  (a.r.createdAt ?? "￿").localeCompare(b.r.createdAt ?? "￿") || a.i - b.i).map((x) => x.r);
-
-const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|already exists/i.test(String((e as Error)?.message ?? e));
+const conflict = conflictErr;
 
 const today = () => when.stamp(Date.now()).slice(0, 10);
 const storage = (p: string) => (p.startsWith("/api/storage/") ? p : `/api/storage/${p.replace(/^\/+/, "")}`);
@@ -1244,7 +1453,9 @@ export default function Languages() {
   const read = useCallback(async (again: boolean): Promise<void> => {
     try {
       const none = () => ({ rows: [] as AppletRecord[], whole: true });
-      const [wr, cr, lr, tr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true), readAll(LISTS, true).catch(none), readAll(TEXTS, false).catch(none)]);
+      const [wr, cr, lr, tr] = await Promise.all([readAll(WORDS, false), loadCards(vault), readAll(LISTS, true).catch(none), readAll(TEXTS, false).catch(none)]);
+      // Refresh the shell's kept card list after a one-time legacy backfill so the next app open sees fields.reviews immediately.
+      if (cr.wrote > 0 && !cr.stale) await readAll(CARDS, false).catch(() => {});
       const ws = wr.rows.map((rec) => ({ rec, data: wordFromRecord(rec) }));
       const t = today();
       const cs = cr.rows.map((rec) => cardFromRecord(rec, t));
@@ -1256,12 +1467,14 @@ export default function Languages() {
       // with more than the kit reads, a word's cards may be there unread: none are made then
       if (wr.whole && cr.whole) {
         const { cards: added, typed, stale } = await makeCards(ws, cs);
-        if (stale && !again) return await read(true);
+        if ((stale || cr.stale) && !again) return await read(true);
         if (added.length) setCards((prev) => withNew(prev ?? cs, added.map((rec) => cardFromRecord(rec, t))));
         if (typed.length) {
           const byId = new Map(typed.map((w) => [w.rec.id, w]));
           setWords((prev) => (prev ?? ws).map((w) => byId.get(w.rec.id) ?? w));
         }
+      } else if (cr.stale && !again) {
+        return await read(true);
       }
     } catch (e) {
       setLoadError(e);
@@ -1353,38 +1566,18 @@ export default function Languages() {
     setBusy(true);
     try {
       const at = new Date().toISOString(), stamp = when.stamp(Date.now());
-      /** This answer on the card as `rec` has it: its schedule (replayed from its lines if it was SM-2's), its line,
-       *  and the write, which takes SM-2's ease off. */
-      const answer = async (rec: AppletRecord) => {
-        const res = schedule(schedFromCard(rec.fields ?? {}, rec.body, today()), rating, today(), peeked);
-        const fields = schedFields(res.card, at);
-        const body = appendReviewLine(rec.body ?? "", formatReviewLine(res, stamp, peeked));
-        const saved = await vault.updateRecord(rec.id, { if_updated_at: rec.updatedAt ?? "", ...(rec.body_rev ? { if_body_rev: rec.body_rev } : {}), body, fields });
-        const kept: Record<string, unknown> = { ...rec.fields, ...fields };
-        delete kept.ease;
-        return { res, rec: { ...rec, updatedAt: saved.updatedAt, body_rev: saved.body_rev, body, fields: kept } };
-      };
-      let done: Awaited<ReturnType<typeof answer>>;
-      try {
-        done = await answer(current.rec);
-      } catch (e) {
-        // changed since it was read (another device reviewed it, or Vault): this answer goes on the card as it is now
-        if (!conflict(e)) throw e;
-        const fresh = await vault.getRecord(current.rec.id);
-        if (!fresh?.updatedAt) throw e;
-        if ((fresh.fields?.last_reviewed ?? null) !== (current.rec.fields?.last_reviewed ?? null)) {
-          // answered on another device since: that answer stands, and this one isn't added on top of it
-          setCards((cs) => (cs ?? []).map((c) => (c.rec.id === fresh.id ? { ...c, rec: fresh, sched: schedFromCard(fresh.fields ?? {}, fresh.body, today()), lines: parseReviewLines(fresh.body) } : c)));
-          setQueue((q) => (q ?? []).slice(1));
-          setRevealed(false); setPeeked(false);
-          setTyped("");
-          toast("This card was just answered on another device. On to the next.");
-          return;
-        }
-        done = await answer(fresh);
+      const done = await answerCard(current.rec, rating, { today: today(), at, stamp, peeked }, vault);
+      if (done.kind === "answeredElsewhere") {
+        const fresh = done.rec;
+        setCards((cs) => (cs ?? []).map((c) => (c.rec.id === fresh.id ? { ...c, rec: fresh, sched: schedFromCard(fresh.fields ?? {}, fresh.body, today()), lines: parseReviewLines(reviewLineStrings(fresh.fields, fresh.body)) } : c)));
+        setQueue((q) => (q ?? []).slice(1));
+        setRevealed(false); setPeeked(false);
+        setTyped("");
+        toast("This card was just answered on another device. On to the next.");
+        return;
       }
       const res = done.res;
-      const next: CardRec = { ...current, rec: done.rec, sched: res.card, lines: parseReviewLines(done.rec.body) };
+      const next: CardRec = { ...current, rec: done.rec, sched: res.card, lines: parseReviewLines(reviewLineStrings(done.rec.fields, done.rec.body)) };
       setCards((cs) => (cs ?? []).map((c) => (c.rec.id === next.rec.id ? next : c)));
       setReviewed((n) => n + 1);
       // again today (Again, Hard while learning, or a peek): a few cards on, in place of FSRS's minute steps
@@ -1642,7 +1835,7 @@ export default function Languages() {
             <>
               <p className="lang-text">{open.sched.state === "new" ? "Not studied yet." : `${open.sched.state === "review" ? "Due" : open.sched.state === "learning" ? "Learning, due" : "Relearning, due"} ${when.short(open.sched.due)} · ${cardMeta(open)}`}</p>
               <div className="pa-actions lang-gap"><Button kind="primary" onClick={() => { setCardOpen(null); startReview([open.rec.id]); }}>Review this card</Button></div>
-              {open.lines.length > 0 && <List label="Reviews" rows={(open.rec.body ?? "").split("\n").filter((l) => /^- \d{4}-/.test(l)).reverse().map((l, i) => ({ key: String(i), title: l.slice(2) }))} />}
+              {open.lines.length > 0 && <List label="Reviews" rows={reviewListRows(open.rec.fields, open.rec.body)} />}
             </>
           )}
         </Drawer>

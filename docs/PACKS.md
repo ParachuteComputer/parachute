@@ -42,7 +42,8 @@ changed, which the person also changed) is not built.
   coach's or a tutor's), **Reading list** (book), **Library** (book, chapter, quote, summary, job: books you own, read
   chapter by chapter; practice-text and reflection: texts you practise, a prayer or verses, with their words, from
   version 4) and **Languages** (word, card, word-list; `from` and `word` are links; a word's `at` and `form` say where
-  in a text it was met, from version 3). Core types, Clients and Reading list
+  in a text it was met, from version 3; a card's `reviews` array holds its review history lines so cards load without
+  reading bodies, from version 4). Core types, Clients and Reading list
   each have a template per type and a saved view; Library's book shares Reading list's Reading now, so it ships none of
   its own; Languages has neither, since the Languages applet is its view. All five go into one vault together, in any
   order, with every field (`src/kit/packs.test.ts`). Library's `book` is the Reading list's with more fields
