@@ -22,6 +22,13 @@ async function seed() {
     ["Garden/Tomato trellis ideas", "# Tomato trellis ideas\n\nCattle panel arch over the path, or strings from a ridge pole."],
   ]) await api(hub(), "POST", "notes", { path, content });
 }
+/** Back to the vault's notes: the app bar's one Back, which names where it goes (T-476: Vault's screens are steps, with
+ *  no "← kitchen" of their own). */
+async function backToList(page: Page) {
+  const back = page.locator("header.bar .bar-back:visible");
+  await expect(back).toHaveAccessibleName(`Back to ${VAULT}`);
+  await back.click();
+}
 const notes = (page: Page) => vaultUi(page).getByRole("region", { name: "Notes" });
 /** Can this hub group by folder (core's `aggregate[group_by]=folder`)? An older one keeps the notes as one list. */
 let grouped: boolean | null = null;
@@ -71,7 +78,7 @@ test.describe("Vault's notes", () => {
     // one step away: the types and tables, then back to the notes
     await vaultUi(page).getByRole("button", { name: "Types and tables" }).click();
     await expect(vaultUi(page).getByRole("textbox", { name: "New type" })).toBeVisible();
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await expect(rows.first()).toContainText("Tomato trellis ideas");
   });
 
@@ -131,7 +138,7 @@ test.describe("Vault's notes", () => {
     await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeHidden();
     await folder("Archive").getByRole("button", { name: /Warranty/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Warranty" })).toBeVisible();
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await expect(folder("Archive").getByRole("button", { name: /Tax 2019/ })).toBeVisible();
     await expect(folder("House").getByRole("button", { name: /Paint colours/ })).toBeHidden();
     // the desktop layout has no sideways scroll
@@ -175,7 +182,7 @@ test.describe("Vault's notes", () => {
     await vaultUi(page).getByRole("button", { name: "Done" }).click();
     // read as written, named by its first line
     await expect(vaultUi(page).getByRole("article", { name: "Bee course notes" })).toContainText("Smoke first, then lift the lid. Wear the veil.");
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     // a note written here sits outside any folder: first on the list, above the folders (T-476)
     await expect(notes(page).locator("button.pa-row").first()).toContainText("Bee course notes");
     await expect(notes(page).locator("button.pa-row").first()).toContainText("Smoke first");
@@ -194,7 +201,7 @@ test.describe("Vault's notes", () => {
       await expect(vaultUi(page).getByRole("article", { name: "Seed swap" })).toContainText("Mira brings the beans", { timeout: 15_000 });
       await expect(vaultUi(page).getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
       // and from there the vault's notes are one step back
-      await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+      await backToList(page);
       await expect((await garden(page)).getByRole("button", { name: /From Uni/ })).toBeVisible();
     }
   });
@@ -241,7 +248,7 @@ test.describe("Vault's notes", () => {
     // a quick note with no blank line is one paragraph: none of it is drawn as a title
     await api(hub(), "POST", "notes", { path: "Garden/Call the plumber", content: "Call the plumber\nMonday 9am, ask about the boiler" });
     await vaultUi(page).getByRole("button", { name: "Done" }).click();
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await (await garden(page)).getByRole("button", { name: /Call the plumber/ }).click();
     await expect(note).toContainText("Monday 9am");
     expect(await px("p:first-child")).toBe(words);
@@ -298,7 +305,7 @@ test.describe("Vault's notes", () => {
     await expect(box).toHaveCount(0);
     expect((await under("Notes/")).map((n) => n.content)).toEqual(["Frost dates\n\nFirst frost came on the 26th."]);
     // and in a note already there: type, Done at once
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
     await note.getByRole("button", { name: "Edit words" }).click();
@@ -319,7 +326,7 @@ test.describe("Vault's notes", () => {
     await openVault(page);
     await vaultUi(page).getByRole("button", { name: "New note" }).click();
     await vaultUi(page).getByRole("textbox", { name: "The note's words" }).pressSequentially("Hose\n\nFix the leak by the tap.");
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await expect.poll(async () => (await under("Notes/")).map((n) => n.content), { timeout: 10_000 }).toEqual(["Hose\n\nFix the leak by the tap."]);
     // it shows on the list as it lands, and the list is still what shows
     await expect(notes(page).locator("button.pa-row").first()).toContainText("Hose", { timeout: 10_000 });
@@ -332,7 +339,7 @@ test.describe("Vault's notes", () => {
     await search.fill("ridge pole");
     await vaultUi(page).getByRole("region", { name: "Found" }).getByRole("button", { name: /Tomato trellis ideas/ }).click();
     await expect(vaultUi(page).getByRole("article", { name: "Tomato trellis ideas" })).toBeVisible();
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await expect(search).toHaveValue("ridge pole");
     await expect(vaultUi(page).getByRole("region", { name: "Found" }).getByRole("button")).toHaveCount(1);
     await search.fill("");
@@ -355,7 +362,7 @@ test.describe("Vault's notes", () => {
     await note.getByRole("button", { name: "Done" }).click();
     expect((await under("Garden/Compost log"))[0]?.content).toBe("An AI rewrote this meanwhile.");
     // leaving with neither chosen: the other change stands, and mine are a note of their own
-    await vaultUi(page).getByRole("button", { name: `← ${VAULT}` }).click();
+    await backToList(page);
     await expect.poll(async () => (await under("Notes/")).map((n) => n.content), { timeout: 10_000 }).toEqual(["Turned the pile on Sunday. It steams. Mine, from the phone."]);
     expect((await under("Garden/Compost log"))[0]?.content).toBe("An AI rewrote this meanwhile.");
   });
