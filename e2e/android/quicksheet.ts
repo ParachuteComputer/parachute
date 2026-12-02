@@ -225,7 +225,9 @@ try {
   writeFileSync(join(out, "ffprobe.json"), probe);
   seconds = Number(JSON.parse(probe).format?.duration);
   // (ffmpeg says a decode error on stderr, and still exits 0)
-  const errors = spawnSync("ffmpeg", ["-v", "error", "-i", ogg, "-f", "null", "-"], { encoding: "utf8" }).stderr ?? "";
+  const dec = spawnSync("ffmpeg", ["-v", "error", "-i", ogg, "-f", "null", "-"], { encoding: "utf8" });
+  if (dec.error || dec.status !== 0) await fail(`ffmpeg couldn't read the one file: ${dec.error?.message ?? dec.stderr?.slice(0, 200)}`);
+  const errors = dec.stderr ?? "";
   say(`ffprobe: ${seconds.toFixed(1)} s (the sheet said ${secondsOf(said)} s); decode errors: ${errors.trim() ? errors.trim().split("\n").length : 0}`);
   if (errors.trim()) { writeFileSync(join(out, "decode-errors.txt"), errors); await fail(`the one file has decode errors: ${errors.trim().split("\n")[0]}`); }
 } catch (e) { say(`ffprobe failed: ${String((e as Error).message).slice(0, 200)}`); }
