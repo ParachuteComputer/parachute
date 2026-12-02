@@ -125,6 +125,13 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
  *  own upload and attach routes, and a place in the record's words for each part's transcript. Then the one file, and
  *  the parts come off once their words are in. */
 export async function sendRecordingTo(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
+  // one send of a recording at a time: a second (Send again while a slow one still goes) would send it twice
+  if (sending.has(from.rec.id)) throw new Error("it is being sent already");
+  sending.add(from.rec.id);
+  try { return await sendOnce(c, id, from, transcribe, progress, closed); } finally { sending.delete(from.rec.id); }
+}
+const sending = new Set<string>();
+async function sendOnce(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
   const io: SendIo = {
     read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },
     write: async (content, at) => { await c.updateNote(id, { content, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },

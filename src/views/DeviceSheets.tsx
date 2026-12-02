@@ -194,6 +194,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     // answered from the tap: the screen going while it stops (or its parts are read) doesn't also hold it
     answered.current = true;
     const r = await end(null);
+    // answered: no look for what the sheet left (another's failed send asks for one) takes it as left over
+    if (r) handed.add(r.id);
     // the screen went meanwhile: nobody is waiting for it, so it is held for the way back
     const heldNow = () => { if (r && gone.current) { keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts }); return true; } return false; };
     if (!r) { done(null); return; }
