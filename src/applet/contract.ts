@@ -44,6 +44,11 @@ export const LIMITS = {
    *  times in one rooms.spec run, and on CI a draft was lost). The kit's own `saved.*` stays on the shared 60: it puts a
    *  refused save back in line itself. */
   maxDeviceRequests: 60,
+  /** The kit's own word to the shell about its screen (`back.hold`, `editing.now`) has 60 per 10 s of its own: it reaches
+   *  no vault and grants nothing, and Vault's screens as steps send one with each screen, so a person moving quickly
+   *  through Vault spent the shared 60 on them and the next read or write waited in the kit's line for seconds (T-476:
+   *  CI's viewer.spec, Make on Types and tables stayed busy). */
+  maxKitRequests: 60,
   /** Most notes a tag or content request reads; each read is charged to the limiter. */
   maxScan: 20,
   maxRecent: 30,

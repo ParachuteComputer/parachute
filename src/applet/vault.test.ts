@@ -152,6 +152,23 @@ describe("the vault, from inside a frame", () => {
     expect(Array.from({ length: 61 }, (_, i) => hc(`s${i}`)).filter((c) => c === "rate_limited")).toHaveLength(1);
     expect(hc("theme")).toBeUndefined();
   });
+  it("the kit's word about its screen (back.hold, editing.now) has its own 60: a frame stepping through screens still reads and writes (T-476)", async () => {
+    const f = frame();
+    for (let i = 0; i < 50; i++) f.session.handle({ uni: 1, id: `t${i}`, ns: "theme", method: "get" });
+    for (let i = 0; i < 10; i++) f.session.handle({ uni: 1, id: `b${i}`, ns: "back", method: "hold", params: { depth: i % 3 } });
+    for (let i = 0; i < 10; i++) f.session.handle({ uni: 1, id: `e${i}`, ns: "editing", method: "now", params: { editing: i % 2 === 0 } });
+    f.session.handle({ uni: 1, id: "after", ns: "theme", method: "get" });
+    await new Promise((r) => setTimeout(r, 10));
+    const code = (id: string) => (f.out.find((m) => "id" in m && m.id === id) as { error?: { code: string } } | undefined)?.error?.code;
+    expect(code("after")).toBeDefined();
+    expect(code("after")).not.toBe("rate_limited");
+    // and that budget is bounded too: the 61st is refused
+    const g = frame();
+    for (let i = 0; i < 61; i++) g.session.handle({ uni: 1, id: `b${i}`, ns: "back", method: "hold", params: { depth: 0 } });
+    await new Promise((r) => setTimeout(r, 10));
+    const gc = (id: string) => (g.out.find((m) => "id" in m && m.id === id) as { error?: { code: string } } | undefined)?.error?.code;
+    expect(Array.from({ length: 61 }, (_, i) => gc(`b${i}`)).filter((c) => c === "rate_limited")).toHaveLength(1);
+  });
   it("refuses an unknown namespace and a malformed message", async () => {
     const f = frame();
     f.session.handle({ uni: 1, id: "c1", ns: "chat", method: "recent" });
