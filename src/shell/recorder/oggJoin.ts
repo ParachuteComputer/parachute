@@ -59,6 +59,9 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
     if (!pages.length || pages.at(-1)!.end !== b.length) return null;
     const o = pages[0].start + 27 + b[pages[0].start + 26];
     if (k === 0 && new TextDecoder().decode(b.subarray(o, o + 8)) !== "OpusHead") return null;
+    // a packet carried across pages (a page that goes on from the last, or ends mid-packet): its time can't be read
+    // where it ends, so these parts aren't joined (OggOpus.kt never writes one)
+    for (const p of pages) { const n = b[p.start + 26]; if (p.type & 0x01 || (n > 0 && b[p.start + 26 + n] === 255)) return null; }
   }
   const chunks: Uint8Array[] = [];
   let serial = 0, seq = 0, acc = 0n, trim = 0n;
@@ -73,7 +76,7 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
     let own = 0n, ownEnd = 0n;
     pages.forEach((p, i) => {
       const n = b[p.start + 26];
-      // the samples of the packets that end on this page (a packet cut across pages counts where it ends)
+      // the samples of the packets on this page (none is carried across pages: refused above)
       let ended = 0n, size = 0, startOf = p.start + 27 + n;
       for (let x = 0; x < n; x++) {
         const l = b[p.start + 27 + x];

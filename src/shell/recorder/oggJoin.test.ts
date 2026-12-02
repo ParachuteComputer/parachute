@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { joinOgg, oggPages, opusSamples } from "./oggJoin";
+import { joinOgg, oggCrc, oggPages, opusSamples } from "./oggJoin";
 
 const part = (n: number) => new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", `part${n}.ogg`)));
 const serialOf = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at + 14, true);
@@ -48,5 +48,12 @@ describe("a recording's parts as one Ogg file", () => {
     expect(joinOgg([part(0), bad])).toBeNull();
     expect(joinOgg([part(1).slice(200), part(2)])).toBeNull();
     expect(joinOgg([part(1)])).toEqual(part(1));
+    // a page that goes on with a packet begun on the page before: its time can't be counted, so no join
+    const carried = part(2), at = oggPages(carried)[3].start;
+    carried[at + 5] |= 0x01;
+    carried[at + 22] = carried[at + 23] = carried[at + 24] = carried[at + 25] = 0;
+    new DataView(carried.buffer).setUint32(at + 22, oggCrc(carried.slice(at, oggPages(part(2))[3].end)), true);
+    expect(oggPages(carried)).toHaveLength(oggPages(part(2)).length);
+    expect(joinOgg([part(0), carried])).toBeNull();
   });
 });

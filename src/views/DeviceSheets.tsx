@@ -185,7 +185,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
 
   /** Held for the way back; one whose words went to a note already keeps that note, for Send again. */
   const keepHeld = async (r: Rec) => {
-    const to = toldRef.current > 0 ? await keepSent(subject, r.id) : null;
+    const to = toldRef.current > 0 ? await keepSent(subject, r.id).catch(() => null) : null;
     keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? { to: { vault: to.vault, note: to.note }, why: to.parts ? "Part of it reached its note; the rest wasn't sent." : "It wasn't sent to its note." } : {}) });
   };
   const drop = async (r: Rec | null) => { if (r) await (await deviceRecorder()).remove(subject, r.id).catch(() => {}); };
