@@ -106,6 +106,9 @@ describe("its props are the kit's own types", () => {
 describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
   it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
+  // the site and core hand this page to an AI as one tool result (the site's docs-sync refuses one over 39,000
+  // characters): a part's finer points go in its `detail`, which the guide's table carries, not here
+  it("docs/COMPONENTS.md stays short enough to read in one tool result", () => expect(buildDocs().length).toBeLessThan(39_000));
   it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);
