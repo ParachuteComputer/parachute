@@ -61,12 +61,15 @@ test.afterEach(async () => {
   for (const v of [VAULT, "letters", "pantry"]) for (const n of await taggedIn(v, "parachute-approval")) if (n.path.endsWith("/parachute-main-vault")) await api({ origin: hubState().origin, token: mintToken(`vault:${v}:write`) }, "DELETE", `notes/${n.id}`, undefined, v);
 });
 const taggedIn = async (vault: string, tag: string) => { const r = await api({ origin: hubState().origin, token: mintToken(`vault:${vault}:read`) }, "GET", `notes?tag=${tag}&include_metadata=true`, undefined, vault); return (Array.isArray(r) ? r : r.notes ?? []) as { id: string; path: string; metadata?: Record<string, unknown> }[]; };
+/** The main vault's choice, on Settings › You (T-476: Settings is a list of pages). */
 const mainRadio = (page: Page, vault: string) => page.getByRole("group", { name: "Main vault" }).getByRole("radio", { name: vault });
+const toYou = async (page: Page) => { await page.goto("/settings/you"); await expect(page.getByRole("group", { name: "Main vault" })).toBeVisible({ timeout: 20_000 }); };
 
 test("with the person's key: the main vault chosen on one device is signed into every vault of theirs, a second device follows it, and a choice no key signed counts for nothing", async ({ browser }) => {
   test.setTimeout(150_000);
   const key = newKey();
   const a = await device(browser, key);
+  await toYou(a);
   await expect(mainRadio(a, VAULT)).toBeChecked();
   await mainRadio(a, "letters").check();
   // signed after the device unlock, and kept in each of their vaults (a new device finds it in whichever it reads first)
@@ -75,6 +78,7 @@ test("with the person's key: the main vault chosen on one device is signed into 
 
   // a second device with the same key, which starts on the first by name: it follows the signed choice
   const b = await device(browser, key);
+  await toYou(b);
   await expect(mainRadio(b, "letters")).toBeChecked({ timeout: 20_000 });
 
   // a record that only says pantry is main (written with a vault's key, signed by no key the person trusts): ignored
@@ -84,6 +88,7 @@ test("with the person's key: the main vault chosen on one device is signed into 
   forged.content = JSON.stringify({ ...c, n: c.n + 100, vaults: [{ ...c.vaults[0], vault: "pantry" }] });
   await api({ origin: hubState().origin, token: mintToken("vault:pantry:write") }, "PATCH", `notes/${kept.id}`, { metadata: { ...kept.metadata, approval: forged }, force: true }, "pantry");
   const c2 = await device(browser, key);
+  await toYou(c2);
   await expect(mainRadio(c2, "letters")).toBeChecked({ timeout: 20_000 });
   await a.context().close(); await b.context().close(); await c2.context().close();
 });
