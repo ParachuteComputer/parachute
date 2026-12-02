@@ -42,6 +42,8 @@ for (const size of SIZES) {
       relay.events.push(finalizeEvent({ kind: 39000, created_at: at, content: "", tags: [["d", id], ["name", name]] }, host));
     }
     await page.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, Buffer.from(sk).toString("hex"));
+    // a try that timed out (its cleanup cut short) leaves its applet: a retry starts without it
+    for (const n of (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Applets/Pieces")}`)) as Note[]) if (n.path === "Applets/Pieces") await api(hubState(), "DELETE", `notes/${n.id}`);
     const made = await installApplet("pieces", { relay: relay.url, uni });
     const notes: string[] = [];
     try {
@@ -91,7 +93,11 @@ for (const size of SIZES) {
       // a relay that turns the message away: "Not sent", and the piece keeps round 0 and no receipt
       relay.refuse = (e) => (e.kind === 9 ? "blocked: not today" : null);
       await sheet.getByRole("button", { name: "Send as you to #volunteering" }).click();
-      await expect(app.getByText(/Not sent: .*not today/)).toBeVisible({ timeout: 15_000 });
+      const notSent = app.getByText(/Not sent: .*not today/);
+      await expect(notSent).toBeVisible({ timeout: 15_000 });
+      // the toast sits over the sheet's foot on a phone: a tap puts it away, as a person would
+      await notSent.click();
+      await expect(notSent).toBeHidden();
       const refused = (await api(hubState(), "GET", `notes/${piece.id}?include_metadata=true`)) as Note;
       expect(refused.metadata?.round).toBe(0);
       expect(refused.metadata?.sent).toBeUndefined();
