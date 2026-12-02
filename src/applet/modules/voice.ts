@@ -6,8 +6,8 @@
 // still scrolls), recording at once (a running time, its shape, Send, Cancel), and on Send hands over the recording.
 // It records on the device's own recorder (below), so it has no length of its own and on Android goes on with the
 // screen off.
-//   voice.record({max_s?})   → {bytes: ArrayBuffer, type, duration: seconds} on Send, null on Cancel. A long one comes
-//                              in the files the device kept it in: `bytes` the first, `parts` all of them. max_s: the
+//   voice.record({max_s?})   → {bytes: ArrayBuffer, type, duration: seconds} on Send, null on Cancel. `bytes` is the whole
+//                              of it; a long one also `parts`, the pieces it was kept in (for Buzz). max_s: the
 //                              most it may be, if the applet wants one
 //   voice.record({id})       → for a note made of it (the kit's Record with `note`): each time a part of it is whole,
 //                              the event `voice.part` {id, recording, sealed}, so the applet sends it at once
@@ -35,7 +35,7 @@ import type { UniModule } from "../router.ts";
 
 /** The most an applet may ask a recording to be: a day. (None asked: as long as the person records.) */
 export const RECORD_MOST_S = 86_400;
-/** What `voice.record` hands over on Send. `parts`: every file of one longer than a part (`bytes` is the first). */
+/** What `voice.record` hands over on Send: `bytes` the whole of it; `parts`, a longer one's pieces. */
 export type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
 /** A recording made for a note and longer than a part (`voice.record({id})`): kept on this device, for
  *  vault.attachRecording, which sends what wasn't sent while it was heard. */

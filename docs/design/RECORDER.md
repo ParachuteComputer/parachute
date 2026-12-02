@@ -36,6 +36,37 @@ Now the sheet records on this recorder (below), so the constant is gone: no leng
 - **Rooms** sends a long voice message as several, a part each: each is under Buzz's 600 s.
 - **Once its words are going** (a part went to the note), the sheet offers Send only: there is nothing to take back.
 
+## One file (12-01)
+
+Aaron, 12-01: "does it have to mean we store a bunch of different attachments in the parachute?" No: a recording is
+one audio file on its note, and one transcript. The parts are only how its words get there while it records.
+
+- **The device keeps the one file.** Android's parts are Ogg Opus, and Ogg pages join without touching the sound:
+  `oggJoin.ts` takes the first part's headers and every part's pages, renumbered into one stream (one serial, page
+  numbers and time running on, each checksum made again). A browser's parts are WebM or MP4, which can't be joined
+  after, so the page runs one more `MediaRecorder` on the same microphone for the whole recording (spool part
+  `WHOLE`, `web.ts`): twice the storage (about 22 MB an hour), the same crash safety. `RecorderBackend.whole()`.
+- **At the end, the one file goes up** (`send.ts`, after the last part) and onto the record with `transcribe: false`,
+  said, so no hub guesses and transcribes it again. Its stored path is noted before it is attached, as a part's is,
+  so a send cut off there attaches it without sending it twice.
+- **Then the parts come off the record** (`tidy.ts`), once each part's place holds its words (or says they are
+  unavailable). Not before: core transcribes from the attachment's row, and a row taken off before its turn is never
+  transcribed. The wait is on the record's own changes (the vault's live query), and what is waiting is kept on this
+  device, so an app closed meanwhile finishes it on its next open. The hub deletes a part's stored file with its row.
+- **Why on the device, not the hub.** A join in core needs a muxer for WebM and MP4, and core and Cloud releases
+  before anyone has one file; on the device it works with every hub there is (0.8, 0.9, Cloud) today. One thing core
+  could add later makes the tidy simpler: an attach that names the parts it replaces, which core takes off once their
+  words are written. Owner: Uni to schedule with core.
+- **The transcription limits stay where they are.** The 120 s (remote) and 600 s (local) timeouts
+  (`transcription-worker.ts` `DEFAULT_TIMEOUT_MS`, the providers' `600_000`) are core's own, but the parts already
+  keep each call short, and they are what make the words come while it records, so nothing here asks for them to
+  scale. They still matter for one long file sent without parts (`voiceNote` with a recording over ten minutes, as an
+  applet not using `Record`'s `note` does): one call, which a remote transcriber may not finish ("Transcription
+  unavailable", the sound kept). Scaling them with length is core's (owner: Uni with core); Cloud's 25 MiB input is
+  about 2.5 hours at 24 kbit/s.
+- **Rooms** still sends a long voice message a part at a time: Buzz takes a sound of 600 s at most.
+- **Existing notes** with several part attachments (sent before this) keep working: nothing reads them differently.
+
 ## What loses audio
 
 | | What happens | What we do |
@@ -106,7 +137,8 @@ await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sen
 - An applet sees and touches only the recordings it made (named by its grant's subject, on the native side too).
 - `vault.attachRecording` is judged as `vault.attach` is (a note it may change). The shell writes a place for each
   part's transcript into the note (`_Transcript pending (part N)._`, core's own marker), then uploads each part and
-  attaches it with `segment_index`, core's and Cloud's existing contract. No hub change.
+  attaches it with `segment_index`, core's and Cloud's existing contract; then the whole as one file, and the parts
+  come off once their words are in ("One file" above). No hub change.
 - `live.background` says whether this device keeps recording with the screen off, so an applet can say so honestly.
 - An applet that needs these says `needs: 11` (the app's level rose to 11 with them).
 
@@ -161,6 +193,13 @@ others; the folder, the note's shape and what Stop does are all in that one file
   sent or removed there.
 - `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add
   no time; an applet touches only its own; storage refusing a write.
+- `oggJoin.test.ts`: three real Ogg Opus parts (ffmpeg) join into one stream: one serial, pages counted on, one
+  start and one end, every page checks, time ends at the parts' sound together; a part cut mid-page gives its whole
+  pages. `send.test.ts`: the whole goes up last with no words asked, not twice on a resume; tidyRecording takes the
+  parts off only once their words are in. `web.test.ts`: the whole file beside the parts, kept when killed.
+- `e2e/voice.spec.ts` "a long entry" also: the one file (WebM) decodes to the time the sheet said, carries no
+  transcription, and once the parts' words are in (written by the test: the e2e hub has no transcriber) only it is on
+  the note.
 - `src/shell/recorder/send.test.ts`: places first, parts numbered, a send cut off resumes, a lost answer isn't doubled.
 - `src/shell/recorder/web.test.ts` also: a part ends at a pause in its last half minute, never before; talking
   without a pause, at its most; `sealed` says when a part is whole. `send.test.ts`: a recording still going sends its
@@ -180,3 +219,6 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - 12-01: the sheet's own in-memory recorder is gone; the sheet records on this recorder. `RECORD_MAX_S` is gone.
   `voice.record` stays beside `voice.start` because it is the other shape: a sheet that hands the applet its sound
   (or fills its note) on Send, where `voice.start` keeps a recording for the applet to list and send later.
+- 12-01: a recording's part attachments on its note go once its words are in (tidy.ts): the vault keeps one file. The
+  `part` option on `vault.attach` added earlier the same day for a long `voiceNote` is gone again (a long one is one
+  file now). If core takes "an attach that replaces these parts", tidy.ts's wait goes (owner: Uni with core).

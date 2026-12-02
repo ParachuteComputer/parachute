@@ -126,8 +126,9 @@ declare module "parachute" {
      *  uploading it onto the same record goes on from there. Absent in an app before 11-24. */
     upload?(noteId: string, file: PickedFile | string, opts?: { onProgress?(p: { sent: number; size: number }): void }): Promise<UploadManifest>;
     /** One of its long recordings (`voice.recordings`) sent by the app onto a record it may change, part by part. With
-     *  `transcribe` the hub writes each part's words into the record. Sending again goes on from what landed. Absent in
-     *  an app before 12-01. */
+     *  `transcribe` the hub writes each part's words into the record. Once stopped, the record keeps it as one file
+     *  (the parts come off it once their words are in). Sending again goes on from what landed. Absent in an app
+     *  before 12-01. */
     attachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; onProgress?(p: { sent: number; parts: number }): void }): Promise<{ parts: number }>;
     /** The records under one of its read folders as they are, then as they change (the vault's live query): `{ upsert }`
      *  for each there now and each new or changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
@@ -268,7 +269,7 @@ declare module "parachute" {
   export type LiveRecording = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };
   export const voice: {
     /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
-     *  `parts`, every file of it), null on Cancel. With `note`: see the kit's Record, which is built on it. */
+     *  `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time), null on Cancel. `bytes` is the whole of it. With `note`: see the kit's Record, which is built on it. */
     record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
     record<R extends { id: string }>(opts: { max_s?: number; note: (body: string) => Promise<R> }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
@@ -392,7 +393,7 @@ declare module "parachute" {
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body)` makes the record your way, with `body` as its words for now, and the hub writes the words in; a long
-   *  one is sent while it records. Without, `onRecorded` gets the sound (a long one: `parts`, every file of it). */
+   *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place

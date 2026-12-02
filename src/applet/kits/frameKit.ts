@@ -34,7 +34,7 @@
 //                                    with bytes: false, [{name, type, size, file}] (`file` a handle, for vault.upload)
 //                                      or when the shell makes the session again
 //   uni.voice.record({max_s})        → (reach: [voice]) the shell's recorder, during a tap: {bytes, type, duration}
-//                                      on Send (a long one: `parts`, every file of it), null on Cancel or when the
+//                                      on Send, the whole of it (a long one also `parts`, its pieces), null on Cancel or when the
 //                                      shell makes the session again. No length unless max_s says one
 //   uni.voice.record({note})         → the same, made a note: note(body) makes the record (yours: its path, its
 //                                      fields) once a part of it is whole, and each part goes onto it as it is, so its
