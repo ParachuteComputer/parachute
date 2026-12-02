@@ -1215,6 +1215,217 @@ function exportVCard(people: readonly PersonRecord[], photosById?: Map<string, V
   return blocks.join("\r\n") + (blocks.length ? "\r\n" : "");
 }
 
+const VCARD_BATCH_SIZE = 500;
+
+type VCardImportVault = {
+  getRecord: (id: string) => Promise<PersonRecord | null>;
+  createRecord: (rec: { path: string; body: string; fields: Record<string, unknown> }) => Promise<PersonRecord>;
+  createRecords?: (recs: { path: string; body: string; fields: Record<string, unknown> }[]) => Promise<PersonRecord[]>;
+  updateRecord: (id: string, patch: { if_updated_at: string; if_body_rev?: string; fields?: Record<string, unknown>; body?: string }) => Promise<PersonRecord>;
+  updateRecords?: (changes: { id: string; if_updated_at: string; fields: Record<string, unknown> }[]) => Promise<PersonRecord[]>;
+  queryRecords?: (q: Record<string, unknown>) => Promise<PersonRecord[]>;
+  attach: (id: string, bytes: ArrayBuffer, mimeType: string) => Promise<{ path: string }>;
+};
+
+type VCardImportResult = {
+  createdCount: number;
+  mergedCount: number;
+  skippedCount: number;
+  failedCount: number;
+};
+
+/** Import parsed vCard contacts into People: merges matching existing contacts in place, folds intra-file duplicates
+ *  of new contacts before writing, avoids path collisions (`Name`, `Name 2`, ...), and creates new contacts in chunks
+ *  of up to 500 via `createRecords` (one by one on older shells; a refused batch keeps what landed and goes again in
+ *  halves), with best-effort `PHOTO` attachment. */
+async function importVCardContacts(
+  cards: readonly VCardContact[],
+  existingPeople: readonly PersonRecord[],
+  v: VCardImportVault,
+): Promise<VCardImportResult> {
+  let createdCount = 0;
+  let mergedCount = 0;
+  let skippedCount = 0;
+  let failedCount = 0;
+
+  const live = peopleIndex(existingPeople);
+  const paths = new Set(existingPeople.map((x) => x.path.toLowerCase()));
+
+  type PendingNew = {
+    rec: PersonRecord;
+    photo: VCardPhoto | null;
+    mergedRows: number;
+    skippedRows: number;
+  };
+  const pendingById = new Map<string, PendingNew>();
+  const pendingList: PendingNew[] = [];
+
+  const photoBuffer = (photo: VCardPhoto): ArrayBuffer => {
+    const copy = new Uint8Array(photo.bytes.byteLength);
+    copy.set(photo.bytes);
+    return copy.buffer;
+  };
+
+  for (const card of cards) {
+    try {
+      const match = live.match(card);
+      if (match && !pendingById.has(match.person.id)) {
+        const full = (await v.getRecord(match.person.id)) ?? match.person;
+        const merged = mergeVCardIntoPerson(full, card);
+        if (!merged.changed) { skippedCount++; continue; }
+        let target = full;
+        if (Object.keys(merged.fieldsPatch).length > 0 || merged.nextBody !== undefined) {
+          const updated = await v.updateRecord(target.id, {
+            if_updated_at: target.updatedAt ?? "",
+            ...(merged.nextBody !== undefined && target.body_rev ? { if_body_rev: target.body_rev } : {}),
+            ...(Object.keys(merged.fieldsPatch).length ? { fields: merged.fieldsPatch } : {}),
+            ...(merged.nextBody !== undefined ? { body: merged.nextBody } : {}),
+          });
+          target = {
+            ...target,
+            ...updated,
+            ...(merged.nextBody !== undefined ? { body_rev: updated.body_rev } : {}),
+            fields: { ...(target.fields ?? {}), ...merged.fieldsPatch },
+            body: merged.nextBody ?? target.body,
+          };
+        }
+        if (merged.attachPhoto && target.updatedAt) {
+          try {
+            const att = await v.attach(target.id, photoBuffer(merged.attachPhoto), merged.attachPhoto.mimeType);
+            const updatedPhoto = await v.updateRecord(target.id, { if_updated_at: target.updatedAt, fields: { photo: att.path } });
+            target = { ...target, ...updatedPhoto, fields: { ...(target.fields ?? {}), photo: att.path } };
+          } catch { /* keep the merged contact even if photo upload fails */ }
+        }
+        live.put(target);
+        mergedCount++;
+      } else if (match) {
+        // Intra-file duplicate of a pending new contact: fold into the pending record before batch creation
+        const pending = pendingById.get(match.person.id)!;
+        const probeRec = pending.photo
+          ? { ...pending.rec, fields: { ...(pending.rec.fields ?? {}), photo: "__pending__" } }
+          : pending.rec;
+        const merged = mergeVCardIntoPerson(probeRec, card);
+        if (!merged.changed) {
+          pending.skippedRows++;
+          continue;
+        }
+        pending.rec = {
+          ...pending.rec,
+          fields: { ...(pending.rec.fields ?? {}), ...merged.fieldsPatch },
+          body: merged.nextBody ?? pending.rec.body,
+        };
+        if (merged.attachPhoto && !pending.photo) pending.photo = merged.attachPhoto;
+        live.put(pending.rec);
+        pending.mergedRows++;
+      } else {
+        // Avoid path collisions if two distinct people share a sanitized path
+        let path = `${FOLDER}${card.name}`;
+        let suffix = 2;
+        while (paths.has(path.toLowerCase())) path = `${FOLDER}${card.name} ${suffix++}`;
+        paths.add(path.toLowerCase());
+        const fields = fieldsForNewVCard(card);
+        const body = bodyForNewVCard(card);
+        const pending: PendingNew = {
+          rec: { id: `pending:${pendingList.length}`, path, updatedAt: null, fields, body },
+          photo: card.photo,
+          mergedRows: 0,
+          skippedRows: 0,
+        };
+        pendingById.set(pending.rec.id, pending);
+        pendingList.push(pending);
+        live.put(pending.rec);
+      }
+    } catch {
+      failedCount++;
+    }
+  }
+
+  const landed: { made: PersonRecord; item: PendingNew }[] = [];
+  const made = (rec: PersonRecord, item: PendingNew) => {
+    landed.push({ made: rec, item });
+    createdCount++;
+    mergedCount += item.mergedRows;
+    skippedCount += item.skippedRows;
+  };
+  const lost = (item: PendingNew) => { failedCount += 1 + item.mergedRows + item.skippedRows; };
+  const toNew = (item: PendingNew) => ({ path: item.rec.path, body: item.rec.body ?? "", fields: item.rec.fields ?? {} });
+
+  /** After a batch fails, the People paths there now: on an older hub the shell writes a batch one by one, so part of
+   *  it may have landed. One field-only listing (500 a page), not a read per contact. */
+  const pathsNow = async (): Promise<Map<string, PersonRecord> | null> => {
+    if (typeof v.queryRecords !== "function") return null;
+    try {
+      const out = new Map<string, PersonRecord>();
+      for (let offset = 0; offset <= 5_000;) {
+        const page = await v.queryRecords({ pathPrefix: FOLDER, includeFields: true, includeBody: false, limit: VCARD_BATCH_SIZE, offset });
+        for (const r of page) out.set(r.path.toLowerCase(), r);
+        if (page.length === 0) return out;
+        offset += page.length;
+      }
+      return out;
+    } catch { return null; }
+  };
+
+  /** A batch the hub refused: what landed of it counts as made, and the rest goes again in halves, so one bad contact
+   *  costs a few calls rather than a write per contact in its batch. */
+  const createBatch = async (items: PendingNew[], afterFailure: boolean): Promise<void> => {
+    if (!items.length) return;
+    if (typeof v.createRecords !== "function") {
+      for (const item of items) {
+        try { made(await v.createRecord(toNew(item)), item); } catch { lost(item); }
+      }
+      return;
+    }
+    let rest = items;
+    if (afterFailure) {
+      const now = await pathsNow();
+      if (now) {
+        rest = [];
+        for (const item of items) {
+          const there = now.get(item.rec.path.toLowerCase());
+          if (there) made(there, item);
+          else rest.push(item);
+        }
+      }
+    }
+    if (!rest.length) return;
+    try {
+      const res = await v.createRecords(rest.map(toNew));
+      if (!Array.isArray(res) || res.length !== rest.length) throw new Error("the batch came back short");
+      rest.forEach((item, j) => made(res[j], item));
+    } catch {
+      if (rest.length === 1) { lost(rest[0]); return; }
+      const half = Math.ceil(rest.length / 2);
+      await createBatch(rest.slice(0, half), true);
+      await createBatch(rest.slice(half), true);
+    }
+  };
+
+  for (let i = 0; i < pendingList.length; i += VCARD_BATCH_SIZE) {
+    await createBatch(pendingList.slice(i, i + VCARD_BATCH_SIZE), false);
+  }
+
+  // Photos, best effort: each file is one call; the `photo` fields that point at them go in one batch where the app can
+  const photos: { id: string; if_updated_at: string; fields: { photo: string } }[] = [];
+  for (const { made: rec, item } of landed) {
+    if (!item.photo || !rec.updatedAt) continue;
+    try {
+      const att = await v.attach(rec.id, photoBuffer(item.photo), item.photo.mimeType);
+      photos.push({ id: rec.id, if_updated_at: rec.updatedAt, fields: { photo: att.path } });
+    } catch { /* photo attach best-effort */ }
+  }
+  for (let i = 0; i < photos.length; i += VCARD_BATCH_SIZE) {
+    const chunk = photos.slice(i, i + VCARD_BATCH_SIZE);
+    if (typeof v.updateRecords === "function") {
+      try { await v.updateRecords(chunk); continue; } catch { /* one by one below */ }
+    }
+    for (const p of chunk) {
+      try { await v.updateRecord(p.id, { if_updated_at: p.if_updated_at, fields: p.fields }); } catch { /* best effort */ }
+    }
+  }
+  return { createdCount, mergedCount, skippedCount, failedCount };
+}
+
 // ── end pure helpers ──
 
 type Draft = { body: string; base: string | null; baseRev?: string | null };
@@ -1787,71 +1998,24 @@ export default function People() {
   const runVcfImport = async () => {
     if (!vcfPlan || vcfBusy) return;
     setVcfBusy(true);
-    let createdCount = 0;
-    let mergedCount = 0;
-    let skippedCount = 0;
-    let failedCount = 0;
     try {
-      // Live list updated as each contact lands so duplicate entries inside one .vcf never duplicate
-      const live = peopleIndex(people ?? []);
-      const paths = new Set((people ?? []).map((x) => x.path.toLowerCase()));
-      for (const row of vcfPlan.rows) {
-        const card = row.card;
-        try {
-          const match = live.match(card);
-          if (match) {
-            const full = (await vault.getRecord(match.person.id) as PersonRecord | null) ?? match.person;
-            const merged = mergeVCardIntoPerson(full, card);
-            if (!merged.changed) { skippedCount++; continue; }
-            let target = full;
-            if (Object.keys(merged.fieldsPatch).length > 0 || merged.nextBody !== undefined) {
-              const updated = await vault.updateRecord(target.id, {
-                if_updated_at: target.updatedAt ?? "",
-                ...(merged.nextBody !== undefined && target.body_rev ? { if_body_rev: target.body_rev } : {}),
-                ...(Object.keys(merged.fieldsPatch).length ? { fields: merged.fieldsPatch } : {}),
-                ...(merged.nextBody !== undefined ? { body: merged.nextBody } : {}),
-              }) as PersonRecord;
-              target = {
-                ...target,
-                ...updated,
-                ...(merged.nextBody !== undefined ? { body_rev: updated.body_rev } : {}),
-                fields: { ...(target.fields ?? {}), ...merged.fieldsPatch },
-                body: merged.nextBody ?? target.body,
-              };
-            }
-            if (merged.attachPhoto && target.updatedAt) {
-              try {
-                const att = await vault.attach(target.id, merged.attachPhoto.bytes.buffer.slice(merged.attachPhoto.bytes.byteOffset, merged.attachPhoto.bytes.byteOffset + merged.attachPhoto.bytes.byteLength), merged.attachPhoto.mimeType);
-                const updatedPhoto = await vault.updateRecord(target.id, { if_updated_at: target.updatedAt, fields: { photo: att.path } }) as PersonRecord;
-                target = { ...target, ...updatedPhoto, fields: { ...(target.fields ?? {}), photo: att.path } };
-              } catch { /* keep the merged contact even if photo upload fails */ }
-            }
-            live.put(target);
-            mergedCount++;
-          } else {
-            // Avoid path collisions if two distinct people share a sanitized path
-            let path = `${FOLDER}${card.name}`;
-            let suffix = 2;
-            while (paths.has(path.toLowerCase())) path = `${FOLDER}${card.name} ${suffix++}`;
-            const fields = fieldsForNewVCard(card);
-            const body = bodyForNewVCard(card);
-            let made = await vault.createRecord({ path, body, fields }) as PersonRecord;
-            made = { ...made, fields, body };
-            if (card.photo && made.updatedAt) {
-              try {
-                const att = await vault.attach(made.id, card.photo.bytes.buffer.slice(card.photo.bytes.byteOffset, card.photo.bytes.byteOffset + card.photo.bytes.byteLength), card.photo.mimeType);
-                const updatedPhoto = await vault.updateRecord(made.id, { if_updated_at: made.updatedAt, fields: { photo: att.path } }) as PersonRecord;
-                made = { ...made, ...updatedPhoto, fields: { ...fields, photo: att.path } };
-              } catch { /* photo attach best-effort */ }
-            }
-            live.put(made);
-            paths.add(made.path.toLowerCase());
-            createdCount++;
-          }
-        } catch {
-          failedCount++;
-        }
-      }
+      const { createdCount, mergedCount, skippedCount, failedCount } = await importVCardContacts(
+        vcfPlan.rows.map((r) => r.card),
+        people ?? [],
+        {
+          getRecord: (id) => vault.getRecord(id) as Promise<PersonRecord | null>,
+          createRecord: (rec) => vault.createRecord(rec) as Promise<PersonRecord>,
+          createRecords: typeof vault.createRecords === "function"
+            ? (recs) => vault.createRecords!(recs) as Promise<PersonRecord[]>
+            : undefined,
+          updateRecord: (id, patch) => vault.updateRecord(id, patch) as Promise<PersonRecord>,
+          updateRecords: typeof vault.updateRecords === "function"
+            ? (changes) => vault.updateRecords!(changes) as Promise<PersonRecord[]>
+            : undefined,
+          queryRecords: (q) => vault.queryRecords(q) as Promise<PersonRecord[]>,
+          attach: (id, bytes, mimeType) => vault.attach(id, bytes, mimeType),
+        },
+      );
       await load();
       setVcfPlan(null);
       setVcfOpen(false);

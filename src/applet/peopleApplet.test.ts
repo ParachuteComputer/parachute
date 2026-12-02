@@ -46,7 +46,7 @@ type PersonRecord = {
 };
 
 const api = new Function(
-  `${code}; return { parseVCard, exportVCard, mergeVCardIntoPerson, fieldsForNewVCard, upcomingBirthdays, reconnectList, filterPeople, lastConnection, keepInTouch, timelineOf, talksOf, withTalk, withoutTalk, cadenceDays, normalizePhoneKey, initialsOf, letterOf, readPersonFields, peopleIndex, withBodiesForCards, readFolder };`,
+  `${code}; return { parseVCard, exportVCard, mergeVCardIntoPerson, fieldsForNewVCard, upcomingBirthdays, reconnectList, filterPeople, lastConnection, keepInTouch, timelineOf, talksOf, withTalk, withoutTalk, cadenceDays, normalizePhoneKey, initialsOf, letterOf, readPersonFields, peopleIndex, withBodiesForCards, readFolder, importVCardContacts };`,
 )() as {
   parseVCard: (text: string) => VCardContact[];
   exportVCard: (people: readonly PersonRecord[], photos?: Map<string, VCardPhoto>) => string;
@@ -83,6 +83,17 @@ const api = new Function(
     readAll: () => Promise<PersonRecord[]>,
   ) => Promise<PersonRecord[]>;
   readFolder: (query: (q: Record<string, unknown>) => Promise<PersonRecord[]>, base: Record<string, unknown>) => Promise<{ rows: PersonRecord[]; capped: boolean }>;
+  importVCardContacts: (
+    cards: readonly VCardContact[],
+    existingPeople: readonly PersonRecord[],
+    v: {
+      getRecord: (id: string) => Promise<PersonRecord | null>;
+      createRecord: (rec: { path: string; body: string; fields: Record<string, unknown> }) => Promise<PersonRecord>;
+      createRecords?: (recs: { path: string; body: string; fields: Record<string, unknown> }[]) => Promise<PersonRecord[]>;
+      updateRecord: (id: string, patch: { if_updated_at: string; if_body_rev?: string; fields?: Record<string, unknown>; body?: string }) => Promise<PersonRecord>;
+      attach: (id: string, bytes: ArrayBuffer, mimeType: string) => Promise<{ path: string }>;
+    },
+  ) => Promise<{ createdCount: number; mergedCount: number; skippedCount: number; failedCount: number }>;
 };
 
 /** How the import matches a card: through the index it builds over the people. */
@@ -824,5 +835,252 @@ describe("People and the phone (T-476)", () => {
   it("reads an address whose lines an Android export sends as a list in the street part", () => {
     const vcf = ["BEGIN:VCARD", "VERSION:3.0", "FN:Maya Lin", "N:Lin;Maya;;;", "ADR;TYPE=home:;;412 Pine St,Boulder\\, CO 80302;;;;", "END:VCARD", ""].join("\r\n");
     expect(api.parseVCard(vcf)[0].address).toBe("412 Pine St\nBoulder, CO 80302");
+  });
+});
+
+describe("People batch vCard import (T-566)", () => {
+  const card = (over: Partial<VCardContact> & { name: string }): VCardContact => ({
+    phones: [],
+    emails: [],
+    address: "",
+    birthday: "",
+    links: [],
+    groups: [],
+    tags: [],
+    summary: "",
+    note: "",
+    photo: null,
+    ...over,
+  });
+
+  function fakeVault(
+    initial: PersonRecord[] = [],
+    opts: { hasCreateRecords?: boolean; failPath?: string; failAttach?: boolean; oneByOneBatch?: boolean } = {},
+  ) {
+    const byId = new Map<string, PersonRecord>();
+    const byPath = new Map<string, PersonRecord>();
+    for (const p of initial) {
+      const copy = { ...p, fields: p.fields ? { ...p.fields } : {} };
+      byId.set(copy.id, copy);
+      byPath.set(copy.path.toLowerCase(), copy);
+    }
+    let nextId = 1;
+    let ver = 1;
+    const calls = {
+      createRecord: [] as { path: string; body: string; fields: Record<string, unknown> }[],
+      createRecords: [] as { path: string; body: string; fields: Record<string, unknown> }[][],
+      updateRecord: [] as { id: string; patch: Record<string, unknown> }[],
+      attach: [] as { id: string; mimeType: string; bytesLen: number }[],
+      queryRecords: [] as Record<string, unknown>[],
+    };
+    const makeRec = (rec: { path: string; body: string; fields: Record<string, unknown> }): PersonRecord => {
+      if (opts.failPath && rec.path === opts.failPath) throw new Error(`bad record: ${rec.path}`);
+      if (byPath.has(rec.path.toLowerCase())) throw Object.assign(new Error(`path conflict: ${rec.path}`), { status: 409 });
+      const made: PersonRecord = {
+        id: `new-${nextId++}`,
+        path: rec.path,
+        updatedAt: `2026-12-02T00:00:${String(ver++).padStart(2, "0")}Z`,
+        fields: { ...rec.fields },
+        body: rec.body,
+      };
+      byId.set(made.id, made);
+      byPath.set(made.path.toLowerCase(), made);
+      return { ...made, fields: { ...made.fields } };
+    };
+    const v = {
+      getRecord: async (id: string) => {
+        const r = byId.get(id);
+        return r ? { ...r, fields: { ...(r.fields ?? {}) } } : null;
+      },
+      createRecord: async (rec: { path: string; body: string; fields: Record<string, unknown> }) => {
+        calls.createRecord.push(rec);
+        return makeRec(rec);
+      },
+      ...(opts.hasCreateRecords !== false
+        ? {
+            createRecords: async (recs: { path: string; body: string; fields: Record<string, unknown> }[]) => {
+              calls.createRecords.push(recs);
+              // an older hub without batch POST: the shell writes them one by one, so a failure leaves the ones before it
+              if (opts.oneByOneBatch) return recs.map((r) => makeRec(r));
+              // All-or-none like core's batch POST: validate all before writing any
+              const seen = new Set<string>();
+              for (const r of recs) {
+                if (opts.failPath && r.path === opts.failPath) throw new Error(`batch failed at ${r.path}`);
+                const k = r.path.toLowerCase();
+                if (byPath.has(k) || seen.has(k)) throw Object.assign(new Error(`path conflict: ${r.path}`), { status: 409 });
+                seen.add(k);
+              }
+              return recs.map((r) => makeRec(r));
+            },
+          }
+        : {}),
+      updateRecord: async (id: string, patch: { if_updated_at: string; if_body_rev?: string; fields?: Record<string, unknown>; body?: string }) => {
+        calls.updateRecord.push({ id, patch });
+        const cur = byId.get(id);
+        if (!cur) throw new Error("not found");
+        const next: PersonRecord = {
+          ...cur,
+          updatedAt: `2026-12-02T00:00:${String(ver++).padStart(2, "0")}Z`,
+          fields: { ...(cur.fields ?? {}), ...(patch.fields ?? {}) },
+          body: patch.body ?? cur.body,
+        };
+        byId.set(id, next);
+        byPath.set(next.path.toLowerCase(), next);
+        return { ...next, fields: { ...next.fields } };
+      },
+      queryRecords: async (q: Record<string, unknown>) => {
+        calls.queryRecords.push(q);
+        const all = [...byPath.values()].filter((r) => r.path.startsWith(String(q.pathPrefix ?? "")));
+        const offset = Number(q.offset ?? 0), limit = Number(q.limit ?? 50);
+        return all.slice(offset, offset + limit).map((r) => ({ ...r, body: undefined, fields: { ...(r.fields ?? {}) } }));
+      },
+      attach: async (id: string, bytes: ArrayBuffer, mimeType: string) => {
+        calls.attach.push({ id, mimeType, bytesLen: bytes.byteLength });
+        if (opts.failAttach) throw new Error("upload failed");
+        return { path: `/api/storage/2026-12-02/${id}.jpg` };
+      },
+    };
+    return { v, byId, byPath, calls };
+  }
+
+  it("imports 65 new contacts using vault.createRecords in 1 batch call (and chunks >500 into batches of 500)", async () => {
+    const cards65 = Array.from({ length: 65 }, (_, i) =>
+      card({ name: `Contact ${String(i + 1).padStart(3, "0")}`, emails: [`c${i + 1}@example.test`] }),
+    );
+    const h65 = fakeVault();
+    const res65 = await api.importVCardContacts(cards65, [], h65.v);
+    expect(res65).toEqual({ createdCount: 65, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(h65.calls.createRecords).toHaveLength(1);
+    expect(h65.calls.createRecords[0]).toHaveLength(65);
+    expect(h65.calls.createRecord).toHaveLength(0);
+    expect(h65.byId.size).toBe(65);
+
+    const cards620 = Array.from({ length: 620 }, (_, i) =>
+      card({ name: `Bulk ${String(i + 1).padStart(4, "0")}`, emails: [`b${i + 1}@example.test`] }),
+    );
+    const h620 = fakeVault();
+    const res620 = await api.importVCardContacts(cards620, [], h620.v);
+    expect(res620).toEqual({ createdCount: 620, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(h620.calls.createRecords.map((c) => c.length)).toEqual([500, 120]);
+    expect(h620.calls.createRecord).toHaveLength(0);
+  });
+
+  it("merges intra-file duplicates cleanly into one record and preserves counts", async () => {
+    const cards = [
+      card({ name: "Alice Chen", emails: ["alice@example.test"], phones: ["mobile: +1 303-555-0101"] }),
+      // Matches Alice by email, adds a second phone + group + photo
+      card({ name: "Alice C.", emails: ["ALICE@example.test"], phones: ["work: +1 303-555-0102"], groups: ["Design"], photo: { mimeType: "image/jpeg", bytes: TINY_JPG_BYTES } }),
+      // Transitive match by the phone added in entry 2, adds a note
+      card({ name: "A. Chen", phones: ["303.555.0102"], note: "Met at the design workshop." }),
+      // Exact duplicate of entry 1 (nothing new -> skipped)
+      card({ name: "Alice Chen", emails: ["alice@example.test"] }),
+      // Distinct new contact
+      card({ name: "Bob Diaz", emails: ["bob@example.test"] }),
+    ];
+    const h = fakeVault();
+    const res = await api.importVCardContacts(cards, [], h.v);
+    expect(res).toEqual({ createdCount: 2, mergedCount: 2, skippedCount: 1, failedCount: 0 });
+    expect(h.calls.createRecords).toHaveLength(1);
+    expect(h.calls.createRecords[0]).toHaveLength(2);
+    const alice = h.byPath.get("people/alice chen")!;
+    expect(alice).toBeTruthy();
+    expect(alice.fields?.phones).toEqual(["mobile: +1 303-555-0101", "work: +1 303-555-0102"]);
+    expect(alice.fields?.groups).toEqual(["Design"]);
+    expect(alice.body).toContain("Met at the design workshop.");
+    expect(h.calls.attach).toHaveLength(1);
+    expect(alice.fields?.photo).toMatch(/^\/api\/storage\//);
+  });
+
+  it("avoids path collisions across a batch (Name, Name 2, Name 3) for distinct contacts sharing a sanitized path", async () => {
+    // Existing People/Sam.md has personName "Sam" (does not match card named "Sam.md" by name, but occupies path "People/Sam.md")
+    const existing: PersonRecord[] = [
+      { id: "e1", path: "People/Sam.md", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "sam0@example.test" }, body: "" },
+    ];
+    // Card 1 ("Sam.md") collides with People/Sam.md -> gets "People/Sam.md 2"
+    // Card 2 ("Sam.md", different email) doesn't match "Sam.md 2" by name and collides with both -> gets "People/Sam.md 3"
+    const cards = [
+      card({ name: "Sam.md", emails: ["sam1@example.test"] }),
+      card({ name: "Sam.md", emails: ["sam2@example.test"] }),
+    ];
+    const h = fakeVault(existing);
+    const res = await api.importVCardContacts(cards, existing, h.v);
+    expect(res).toEqual({ createdCount: 2, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(h.calls.createRecords).toHaveLength(1);
+    expect(h.calls.createRecords[0].map((r) => r.path)).toEqual(["People/Sam.md 2", "People/Sam.md 3"]);
+  });
+
+  it("attaches embedded photos best-effort and falls back to createRecord on older shells without createRecords", async () => {
+    const cards = [
+      card({ name: "Nadia Okafor", emails: ["nadia@example.test"], photo: { mimeType: "image/jpeg", bytes: TINY_JPG_BYTES } }),
+      card({ name: "Omar Patel", emails: ["omar@example.test"] }),
+    ];
+    // Older shell: no createRecords
+    const hOld = fakeVault([], { hasCreateRecords: false });
+    const resOld = await api.importVCardContacts(cards, [], hOld.v);
+    expect(resOld).toEqual({ createdCount: 2, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(hOld.calls.createRecord).toHaveLength(2);
+    expect(hOld.calls.attach).toHaveLength(1);
+    expect(hOld.byPath.get("people/nadia okafor")!.fields?.photo).toMatch(/^\/api\/storage\//);
+
+    // Failing photo attach still keeps the created contact
+    const hFailPhoto = fakeVault([], { failAttach: true });
+    const resFailPhoto = await api.importVCardContacts(cards, [], hFailPhoto.v);
+    expect(resFailPhoto).toEqual({ createdCount: 2, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(hFailPhoto.byId.size).toBe(2);
+  });
+
+  it("a refused batch goes again in halves, so one bad entry among many costs a few calls and drops nothing else", async () => {
+    const cards = Array.from({ length: 300 }, (_, i) => card({ name: `Person ${String(i).padStart(3, "0")}`, emails: [`p${i}@example.test`] }));
+    const h = fakeVault([], { failPath: "People/Person 137" });
+    const res = await api.importVCardContacts(cards, [], h.v);
+    expect(res).toEqual({ createdCount: 299, mergedCount: 0, skippedCount: 0, failedCount: 1 });
+    expect(h.calls.createRecord).toHaveLength(0);
+    // 1 whole batch, then two halves per level down to the bad one: well under the frame's 60 calls
+    expect(h.calls.createRecords.length).toBeLessThanOrEqual(1 + 2 * Math.ceil(Math.log2(300)));
+    expect(h.byPath.has("people/person 137")).toBe(false);
+    expect(h.byPath.has("people/person 299")).toBe(true);
+  });
+
+  it("when a batch fails partway on an older hub, the contacts that landed count as made and get their photos", async () => {
+    const photo = { bytes: new Uint8Array([1, 2, 3]), mimeType: "image/jpeg" };
+    const cards = [
+      card({ name: "Ann", emails: ["ann@example.test"], photo }),
+      card({ name: "Ben", emails: ["ben@example.test"] }),
+      card({ name: "Bad Entry", emails: ["bad@example.test"] }),
+      card({ name: "Cleo", emails: ["cleo@example.test"] }),
+    ];
+    const h = fakeVault([], { failPath: "People/Bad Entry", oneByOneBatch: true });
+    const res = await api.importVCardContacts(cards, [], h.v);
+    expect(res).toEqual({ createdCount: 3, mergedCount: 0, skippedCount: 0, failedCount: 1 });
+    expect([...h.byPath.keys()].sort()).toEqual(["people/ann", "people/ben", "people/cleo"]);
+    expect(h.calls.queryRecords.length).toBeGreaterThan(0);
+    expect(h.calls.attach).toHaveLength(1);
+    expect(h.byPath.get("people/ann")!.fields!.photo).toMatch(/\.jpg$/);
+  });
+
+  it("handles mixed existing merges, unchanged skips, and batched new contacts together", async () => {
+    const existing: PersonRecord[] = [
+      { id: "e1", path: "People/Devon Park", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "devon@example.test", relation: "collaborator" }, body: "## Memories and moments\n\n" },
+      { id: "e2", path: "People/Tessa Cho", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "tessa@example.test" }, body: "## Memories and moments\n\n" },
+    ];
+    const cards = [
+      // Merges into existing Devon
+      card({ name: "Devon P.", emails: ["devon@example.test"], phones: ["mobile: +1 415-555-0199"] }),
+      // Unchanged existing Tessa
+      card({ name: "Tessa Cho", emails: ["tessa@example.test"] }),
+      // Two brand new contacts (should go in 1 createRecords batch)
+      card({ name: "Nadia Okafor", emails: ["nadia@example.test"] }),
+      card({ name: "Rowan Vale", emails: ["rowan@example.test"] }),
+      // Follow-up card matching Devon by the phone just merged in card 1
+      card({ name: "Devon", phones: ["415.555.0199"], groups: ["Sound"] }),
+    ];
+    const h = fakeVault(existing);
+    const res = await api.importVCardContacts(cards, existing, h.v);
+    expect(res).toEqual({ createdCount: 2, mergedCount: 2, skippedCount: 1, failedCount: 0 });
+    expect(h.calls.createRecords).toHaveLength(1);
+    expect(h.calls.createRecords[0].map((r) => r.path)).toEqual(["People/Nadia Okafor", "People/Rowan Vale"]);
+    expect(h.calls.createRecord).toHaveLength(0);
+    expect(h.byId.get("e1")!.fields?.phones).toEqual(["mobile: +1 415-555-0199"]);
+    expect(h.byId.get("e1")!.fields?.groups).toEqual(["Sound"]);
   });
 });

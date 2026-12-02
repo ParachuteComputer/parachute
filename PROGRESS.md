@@ -1,20 +1,21 @@
-# T-476 progress (batch writes and wide field listings over the frame)
+# T-566 progress (Languages card reads in fields + People vCard batch import)
 
 Done
-- Implementer (Gemini Neon): `vault.createRecords` / `vault.updateRecords` (one frame call each, at most 500, every record judged
-  before any write), field/path-only listings at up to 500 a page (bodies and links keep 50), Languages seeds in 2 batches
-  and keeps what it made in state, docs, unit tests, e2e/batch.spec.ts.
-- Planner review fixes (Claude): a resumed 500-page no longer reads 505 and ends a listing early on a hub capped at 500
-  (test goes red on the old code: 995 of 1,500); the hub page is 500 only when asked past 200; a failed batch forgets every
-  record it named; the speculative REST batch PATCH probe removed (no core has it) with its records.ts special case;
-  batch replies checked for one record per record sent; Languages seeding holds the card-making guard and dedupes by id;
-  docs say updateRecords is not all-or-none.
-- Checks: typecheck, vitest (149 files, 1,992 tests), build, e2e batch + languages on core 0.9.0-pre.2 and 0.8.0.
+- **Part A — Languages (`applets/languages.tsx`, `src/kit/packs/languages.json`, `docs/PACKS.md`, `src/kit/packs.test.ts`, `src/languages/reviews.test.ts`):**
+  - Declared `reviews` (`type: "array"`) on `card` in `src/kit/packs/languages.json` (bumped pack version 3 → 4) and updated `docs/PACKS.md` and `src/kit/packs.test.ts`.
+  - Switched card loading in `applets/languages.tsx` from `readAll(CARDS, true)` (50/page) to `loadCards(vault)` using `includeBody: false` (`limit: 500`, ≤4 list calls for 1,500 cards).
+  - Updated `parseReviewLines`, `reviewDays`, `schedFromCard`, `cardFromRecord`, and the card detail `Reviews` drawer (`reviewListRows`) to read review history from `fields.reviews` (falling back to `body` when absent or behind an older build).
+  - Added lazy legacy backfill (`needsReviewBackfill`, `backfillCardReviews`): unreviewed `new` cards (`state === "new"`, reps 0, no `last_reviewed`, no `ease`) trigger zero body fetches; legacy reviewed/SM-2 cards without `fields.reviews` have bodies read once (via `getRecord` when fewer calls than body paging, else 50/page body listing) and backfilled with ONLY `fields: { reviews }` via `vault.updateRecords` (falling back to `vault.updateRecord`), never overwriting `body`; refreshes the shell's kept card listing once after writing so subsequent opens read `fields.reviews` immediately with zero body fetches.
+  - Updated answering (`answerCard` / `rate`): when `rec.body === undefined`, fetches the full record via `vault.getRecord(rec.id)` before appending, checks for concurrent answers from another device, preserves prior markdown lines, passes `if_updated_at` and `if_body_rev`, and writes both `fields` (including updated `reviews`) and `body`.
+- **Part B — People (`applets/people.tsx`, `src/applet/peopleApplet.test.ts`):**
+  - Extracted `importVCardContacts` and moved new-contact creation in `runVcfImport` from a per-record `vault.createRecord` loop to `vault.createRecords` in chunks of up to 500 (falling back to `vault.createRecord` when `typeof vault.createRecords !== "function"` or if a chunk fails).
+  - Preserved intra-file duplicate matching & folding before batch creation, unique suffixed path collision avoidance across the batch (`Name`, `Name 2`, ...), best-effort `PHOTO` attachment on created contacts, and accurate `added` / `merged` / `unchanged` / `failed` counts.
+- **E2E (`e2e/batch.spec.ts`):**
+  - Added end-to-end tests verifying Languages field-only card reads, one-time legacy backfill, zero-body-fetch reload, `Reviews` drawer rendering from `fields.reviews`, body-preserving answer writes, and People 65-contact (+ intra-file duplicate) batch vCard import in 1 POST frame call.
 
 Next
-- Commit, rebase on origin/next, PR to next, CI, squash merge (`--match-head-commit`).
+- Claude review of uncommitted working tree changes.
+- Commit, open PR to `next`, verify green CI, squash-merge into `next`.
 
 Open
-- Languages still reads cards 50 a page (their review history lives in the body); a learner with 1,500 cards still needs
-  ~30 reads to open it. Fix needs the history in fields or bodies read lazily.
-- People's vCard import and Writing's 50-a-page field listing could use the new calls.
+- Deploy / publish / `apply.sh` on Aaron's vaults (Uni, once merged and live).

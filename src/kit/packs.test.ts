@@ -141,5 +141,8 @@ describe("the starter packs", () => {
       }
       for (const p of STARTERS) for (const [t, def] of Object.entries(p.types)) expect(Object.keys(types.get(t)!.fields)).toEqual(expect.arrayContaining(Object.keys(def.fields)));
     }
+    const lang = STARTERS.find((p) => p.id === "languages")!;
+    expect(lang.version).toBe(4);
+    expect(lang.types.card.fields.reviews).toMatchObject({ type: "array" });
   });
 });
