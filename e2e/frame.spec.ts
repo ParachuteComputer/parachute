@@ -22,7 +22,7 @@ test.afterEach(cleanUp);
 const write = (content: string, path = "Parachute/Frame") => mcp(hubState(), "create-note", { path, extension: "tsx", tags: ["parachute-frame"], content });
 
 test("Make this mine copies the built-in frame into the home vault as one record, and runs it", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await expect(status(page)).toHaveText(/The built-in frame runs/);
   await page.getByRole("button", { name: "Make this mine" }).click();
   await expect(status(page)).toHaveText("Your frame runs: Parachute/Frame.");
@@ -36,7 +36,7 @@ test("Make this mine copies the built-in frame into the home vault as one record
 });
 
 test("a change to the frame (one MCP update) shows the card again; the version allowed runs, and runs offline", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await page.getByRole("button", { name: "Make this mine" }).click();
   await expect(status(page)).toHaveText("Your frame runs: Parachute/Frame.");
   const [rec] = await frameNotes();
@@ -69,7 +69,7 @@ test("a frame an agent writes into the home vault asks first; the built-in one r
   // not asked again for the same code; Settings can look at it again
   await page.reload();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "built-in");
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await expect(status(page)).toHaveText(/you chose it over your frame/);
   await page.getByRole("button", { name: "Look at my frame again" }).click();
   await page.goto("/applets");
@@ -84,7 +84,7 @@ test("a newer built-in frame is offered in Settings, never written over theirs",
   await page.goto("/applets");
   await page.getByRole("button", { name: "Use it" }).click();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "vault");
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await expect(page.getByText("A newer built-in frame is available")).toBeVisible();
   expect((await frameNotes())[0].content).toBe(mine);
   // Keep mine: not offered again for this built-in frame
@@ -109,7 +109,7 @@ test("a frame that stops gives way to the built-in one, and Settings says why", 
   await page.getByRole("button", { name: "Use it" }).click();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "built-in");
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await expect(status(page)).toHaveText("The built-in frame runs: your frame stopped.");
   await expect(page.locator("q[data-untrusted]")).toContainText("boom");
 });
@@ -151,6 +151,7 @@ export default function Leaky() {
   expect(opened).toBe(false);
   // the frame has no way to Settings; the app's own place at the end of the bar does
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^You\b/ }).click();
   await expect(status(page)).toHaveText("Your frame runs: Parachute/Frame.");
   // leaving the frame for Settings and starting again straight away is no sign it hung the app
   await page.reload();

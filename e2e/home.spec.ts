@@ -264,7 +264,7 @@ test("under a frame of the person's own, the app's Settings stays on screen howe
       made.push(n.id);
     }
     await writeBundle({ bar: [{ vault: VAULT, applet: "Applets/Recipes" }, ...Array.from({ length: 11 }, (_, i) => ({ vault: VAULT, applet: `Applets/Extra ${i + 1}` }))] });
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     await page.getByRole("button", { name: "Make this mine" }).click();
     await expect(page.locator(".frame-status")).toHaveText("Your frame runs: Parachute/Frame.");
     await page.goto(`/v/${VAULT}?with=vault`);

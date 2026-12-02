@@ -93,7 +93,7 @@ export async function vaultRow(page: Page, vault: string) {
  *  it. Returns how many times the hub asked (0: its grant already covered it). */
 export async function openVault(page: Page, vault: string, onConsent?: (page: Page) => Promise<void>): Promise<number> {
   const hub = hubState();
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   const app = new URL(page.url()).origin;
   // (a vault that opens as someone else's says so on its line)
   const line = page.getByRole("button", { name: new RegExp(`^Open ${vault}( · (yours|someone else's))?$`) });

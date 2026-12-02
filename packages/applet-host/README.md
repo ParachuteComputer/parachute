@@ -30,7 +30,9 @@ person opens one of their applets from Parachute's connector. One HTML file, ver
   applet that needs them shows without them, as in someone else's vault.
 - **Other vaults** (`app: [vaults]`), **files and uploads** (attachments, `app.pick`), **embeds**, **signals** and
   **settings sections**: not bridged.
-- **Components** (`component:` imports): not offered; their code lives in other records. **Embeds**: an applet whose
+- **Components** (`component:` imports): not offered; their code lives in other records. A **folder applet** (its own
+  files, `./shelf` and `./styles.css`, in its folder) is: the connector carries its files (payload version 2), and the
+  view checks the hash over all of them, as the app does. **Embeds**: an applet whose
   page embeds others doesn't run (its asks name where they come from, which only a device resolves).
 - **Saved state** lasts while the view is open; **offline** isn't possible (every read is a live connector call).
 

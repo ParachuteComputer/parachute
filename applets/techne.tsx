@@ -28,10 +28,10 @@ export default function Techne() {
       const who = await techne.me();
       const [profile, circle] = await Promise.all([
         techne.call<Profile>("social.scenius.getProfile", { params: { did: who.did } }),
-        techne.call<{ posts: Post[] }>("social.scenius.listCirclePosts", { params: { collective: CIRCLE } }),
+        techne.call<{ records: Post[] }>("social.scenius.listCirclePosts", { params: { collective: CIRCLE } }),
       ]);
       setMe(profile);
-      setPosts(circle.posts);
+      setPosts(circle.records);
       setError(null);
     } catch (e) { setError(e); }
   };

@@ -152,7 +152,8 @@ final class Drive: XCTestCase {
         // the bar's link (Vault has an Applets of its own): from Settings, where Vault is hidden; a tap a busy
         // simulator drops is made again
         press("Settings")
-        wait("Your bar", 30)
+        // (Settings is a list of pages since T-476 coherence: its row Vaults says it is drawn)
+        wait("Vaults", 30)
         let tab = app.links.matching(NSPredicate(format: "label == %@", "Applets")).firstMatch
         XCTAssert(tab.waitForExistence(timeout: 20), "no Applets on the bar")
         let list = any("label CONTAINS %@ OR value CONTAINS %@", "write a line, see your days", "write a line, see your days")

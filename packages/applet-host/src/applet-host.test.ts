@@ -4,7 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { fieldsFilter, mcpVaultDeps, noteOf, Refusal } from "./mcpVault";
 import { replyOf } from "./host";
-import { parsePayload, withPayload } from "./payload";
+import { fileModules, parsePayload, withPayload } from "./payload";
+import { compositeHash } from "../../../src/applet/imports";
+import { readFiles } from "../../../src/applet/resolveImports";
+import type { VaultRecord } from "../../../src/vault/store";
 
 describe("the vault module's words, read as the REST door reads them", () => {
   it("a value, an operator, a list, exists", () => {
@@ -90,7 +93,43 @@ describe("the payload a connector puts in the view", () => {
   });
   it("anything else is refused with words", () => {
     expect(parsePayload(null).ok).toBe(false);
+    expect(parsePayload({ ...good, v: 3 }).ok).toBe(false);
+    // version 2 is a folder applet: it needs its files
     expect(parsePayload({ ...good, v: 2 }).ok).toBe(false);
     expect(parsePayload({ ...good, approval: {} }).ok).toBe(false);
+  });
+});
+
+describe("a folder applet's payload (version 2)", () => {
+  const good = { v: 2 as const, vault: "demo", record: { id: "01X", path: "Applets/Reading", extension: "tsx", tags: ["applet"], fields: { applet: {} } }, approval: { code: "tsx:ab", scope: "s", subject: { hub: "https://hub.example", vault: "demo", record: "01X", applet: "reading" } } };
+  const main = `import { Shelf } from "./shelf";\nimport "./styles.css";\nexport default () => <Shelf />;`;
+  const shelf = `import { label } from "./format";\nexport const Shelf = () => <p className="shelf">{label("ok")}</p>;`;
+  const format = `export const label = (s) => s.toUpperCase();`;
+  const css = `.shelf { color: red; }`;
+  const files = [{ id: "./shelf", extension: "tsx" as const, code: shelf }, { id: "./styles.css", extension: "css" as const, code: css }, { id: "./format", extension: "jsx" as const, code: format }];
+  it("its files are read: plain files of its own, CSS by name, at most 24, each once", () => {
+    expect(parsePayload({ ...good, code: main, files })).toMatchObject({ ok: true, payload: { v: 2, files } });
+    for (const bad of [[], [{ ...files[0], id: "../shelf" }], [{ ...files[0], id: "./a/b" }], [{ ...files[1], extension: "tsx" }], [{ ...files[0], extension: "css" }], [files[0], files[0]], [{ ...files[0], code: 1 }],
+      Array.from({ length: 25 }, (_, i) => ({ id: `./f${i}`, extension: "tsx", code: "" }))]) {
+      expect(parsePayload({ ...good, code: main, files: bad }).ok).toBe(false);
+    }
+    // a version 1 payload carries no files
+    expect(parsePayload({ ...good, v: 1, code: main, files }).ok).toBe(false);
+  });
+  it("its hash is the one the app gives the same records when it approves them (resolveImports.ts readFiles)", async () => {
+    const rows = [
+      { path: "Applets/Reading/shelf", extension: "tsx", content: shelf },
+      { path: "Applets/Reading/styles", extension: "css", content: css },
+      { path: "Applets/Reading/format", extension: "jsx", content: format },
+      { path: "Applets/Reading/notes", extension: "md", content: "beside it, not imported" },
+    ];
+    const rec = { key: "demo", vault: "demo", issuer: "https://hub.example", own: true } as unknown as VaultRecord;
+    const app = await readFiles(rec, main, "Applets/Reading", async () => rows);
+    if (!app.ok) throw new Error(app.error);
+    expect(app.imports.map((i) => i.id)).toEqual(files.map((f) => f.id));
+    const view = await fileModules({ files });
+    expect(await compositeHash("tsx", main, view)).toBe(await compositeHash("tsx", main, app.imports));
+    // and a change to any one file is a different hash
+    expect(await compositeHash("tsx", main, await fileModules({ files: [files[0], { ...files[1], code: `${css} ` }, files[2]] }))).not.toBe(await compositeHash("tsx", main, view));
   });
 });

@@ -23,9 +23,9 @@ jobs:
             next: "1"
     name: web (core ${{ matrix.core }})
     runs-on: ubuntu-latest
-    # (about 32 min on 12-02: the specs in Chromium, then the applet frame in WebKit; the 0.9 leg ran past 40 with a
-    # retry or a slow runner)
-    timeout-minutes: 50
+    # (about 36 min on next by 12-02: the specs in Chromium, then the applet frame in WebKit; a slower runner took 40
+    # and was cut off one spec from the end three times on one PR, T-476)
+    timeout-minutes: 55
     env:
       E2E_CORE_NEXT: ${{ matrix.next }}
     steps:

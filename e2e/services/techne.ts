@@ -195,7 +195,8 @@ export async function startTechne(accounts: Record<string, Account>, o: { circle
         if (!want("GET")) return;
         const c = u.searchParams.get("collective");
         if (!c) { json(400, { error: "InvalidRequest", message: "collective" }); return; }
-        json(200, { posts: posts.filter((p) => p.collective === c).map((p) => ({ uri: p.uri, cid: p.cid, author: p.author, record: p.value })) });
+        // the lexicon's shape (social.scenius.listCirclePosts, read 12-02): `records`, each with its space
+        json(200, { records: posts.filter((p) => p.collective === c).map((p) => ({ uri: p.uri, cid: p.cid, author: p.author, spaceUri: `at://${p.author}/pub.techne.draft.space.circle/${c}`, record: p.value })) });
         return;
       }
       case "social.scenius.deleteCirclePost": {

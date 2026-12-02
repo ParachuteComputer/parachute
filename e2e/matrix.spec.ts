@@ -36,7 +36,7 @@ test("matrix: the token is given to the app, never the applet; alice and bob tal
     await expect(app.getByRole("alert")).toContainText("Give this applet one in Settings");
 
     // Settings: give the app the token, on the app's own screen
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await page.getByRole("button", { name: "Give it a token" }).click();
     const tokenField = page.getByLabel(`Token for ${new URL(HS!).host} on this device`);
     await tokenField.fill(token("alice"));

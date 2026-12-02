@@ -194,8 +194,9 @@ test("signing out of a vault ends its applets' grants on this device", async ({ 
   // (the vault tests prove the revoke itself, on a sign-in of their own)
   let revoked = false;
   await page.route((u) => u.pathname === "/oauth/revoke", (r) => { revoked = true; return r.fulfill({ status: 200, body: "" }); });
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("list", { name: "Allowed applets" }).getByRole("listitem")).toHaveCount(1);
+  await page.goto("/settings/vaults");
   await vaultRow(page, "kitchen");
   await page.getByRole("button", { name: "Sign out of kitchen" }).click();
   expect(await page.evaluate(() => localStorage.getItem("parachute.applets.grants.v1"))).toBe("{}");

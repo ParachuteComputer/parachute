@@ -11,8 +11,10 @@ const line = (page: Page, vault: string) => page.locator("details.vault-more").f
 
 test("Settings is a few groups; each vault is one line of what Parachute holds and why, the rest behind a tap", async ({ page }) => {
   await page.goto("/settings");
-  // the groups, in order; one none of whose sections shows (This device, on the web) isn't drawn
-  await expect(page.locator("main.settings h2:visible")).toHaveText(["You", "Your Parachutes", "Updates"]);
+  // the pages, in order; one none of whose sections shows (This device, on the web) isn't listed
+  await expect(page.getByRole("region", { name: "Settings" }).getByRole("button")).toHaveText([/^You/, /^Look/, /^Vaults/, /^Your AI/, /^Applets/, /^About and updates/]);
+  await page.getByRole("region", { name: "Settings" }).getByRole("button", { name: /^Vaults/ }).click();
+  await expect(page).toHaveURL(/\/settings\/vaults$/);
   await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
   await expect(page.locator(".settings-parachute").first()).toContainText("Parachute reaches 3 vaults here.");
   // the home, and a vault held for a change of the person's own (the sign-in the tests share wrote a note in each)
@@ -33,10 +35,13 @@ test("Settings is a few groups; each vault is one line of what Parachute holds a
   await page.goto(`/v/letters/a/${rec.id}`);
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: post.applet })).toBeVisible();
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await expect(line(page, "letters")).toHaveText(`reads and changes notes · for ${post.applet}`);
   await expect(await vaultRow(page, "letters")).toContainText(`${post.applet} reaches it, as you allowed on its card.`);
-  // revoked in Applets, on this screen: the line says so at once
+  // revoked on the Applets page: the vaults' line says so on coming back
+  await page.goto("/settings/applets");
   await page.getByRole("list", { name: "Allowed applets" }).getByRole("listitem").filter({ hasText: post.applet }).getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByRole("list", { name: "Allowed applets" }).getByRole("listitem").filter({ hasText: post.applet })).toHaveCount(0);
+  await page.goto("/settings/vaults");
   await expect(line(page, "letters")).toHaveText("reads and changes notes · for your own changes");
 });
