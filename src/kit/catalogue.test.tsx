@@ -14,7 +14,7 @@ import { checkAppletRecord } from "../applet/check";
 import { transpile } from "../applet/code";
 import { PART_NAMES } from "../applet/kits/modules";
 import { CATALOGUE, GROUPS, LAYOUT } from "./catalogue";
-import { APPLET_PATH, DOCS_PATH, buildApplet, buildDocs, buildTypeProbe, kitShapes, shownCode } from "./catalogue.gen";
+import { APPLET_PATH, DOCS_PATH, GUIDE_PATH, buildApplet, buildDocs, buildTypeProbe, kitShapes, shownCode, withGuideTable } from "./catalogue.gen";
 import { check } from "./conformance";
 import * as lib from "../frame/lib";
 
@@ -106,6 +106,7 @@ describe("its props are the kit's own types", () => {
 describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
   it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
+  it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);
     for (const e of CATALOGUE) { expect(docs, e.name).toContain(`### ${e.name}\n`); expect(docs, e.name).toContain(shownCode(e)); }

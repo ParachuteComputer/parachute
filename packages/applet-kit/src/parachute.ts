@@ -1,7 +1,8 @@
 // `import … from "parachute"` on a website (vite.ts points the name here): the kit's parts, as the frame's React kit
 // gives them (src/applet/kits/reactNoteEntry.ts), and the calls a folder applet uses (web.ts).
 import "../../../src/kit/base.css";
-export { Card, Days, Empty, Field, List, useSaved } from "../../../src/kit/parts.tsx";
+export { Card, Choice, Days, Empty, Field, List, Said, useSaved } from "../../../src/kit/parts.tsx";
+export { Figure, Meter, Row, Tag } from "../../../src/kit/parts-figures.tsx";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../../../src/kit/screen.tsx";
 export { when } from "../../../src/kit/when.ts";
 export { Fields, Table } from "../../../src/kit/parts-data.tsx";

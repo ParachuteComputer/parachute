@@ -252,7 +252,7 @@ export default function Settings({ children }: { children?: ReactNode }) {
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
           )) : <p className="quiet">None yet.</p>}
-          <p className="small"><Link to="/add">Add a Parachute</Link>{" · "}<Link to="/accept">Accept an invite</Link></p>
+          <p className="small"><Link to="/vaults/new">New vault</Link>{" · "}<Link to="/add">Add a Parachute</Link>{" · "}<Link to="/accept">Accept an invite</Link></p>
         </section>
         <section className="card" aria-labelledby="s-ai">
           <h3 id="s-ai">Your AI</h3>

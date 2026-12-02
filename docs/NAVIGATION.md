@@ -62,7 +62,7 @@ Three layers, from what no record can touch to what is most yours.
 1. **The bar is your pins.** Its places are a mark and a name each ([LOOK.md](LOOK.md)), along the foot of the page on a
    phone, a sidebar down the left edge on a Mac (960 px and up), on the page's own paper, with the page beside it; the place
    you are in is the tab the colour of the page, joined to it on a phone, a quiet wash on a Mac (on the Daylight, the black
-   one), and a place opened from its tab rises from it. It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
+   one); switching place doesn't move, and a page a row opens slides in a short way ([LOOK.md](LOOK.md), Motion). It sits at the bottom of the list, a vault, a note and an applet. On it: the applets
    pinned in the open bundle (its record's `bar`), in that order (up to 12), then **Applets**, the one way to the list,
    and last **Settings**: nothing else of the app's. The starting layout's bar is Vault alone, so the bar reads Vault, Applets, Settings. Settings is the app's own place, on the bar at every address, held
    at the right edge however full the bar is (at the foot of the sidebar on a Mac); no record names, moves or hides it,

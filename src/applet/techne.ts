@@ -1,6 +1,7 @@
 // Techne in applets (docs/design/TECHNE.md): an applet acts on Techne as the person, with the key the app holds, one
-// permission at a time. It names Techne in `fields.techne` ({at, can}); the shell talks to the AppView for it, signing
-// each request with the person's key (the services broker's NIP-98, in Rust); the applet never sees the key or a token.
+// permission at a time. It names Techne in `fields.techne` ({at, can}); the shell signs in to the person's Techne
+// account for it with their key (Techne's program sign-in, services/programSignIn.ts: a challenge the key signs, for a
+// token held to that capability's methods) and makes each call; the applet never sees the key or a token.
 // `read` is granted on the card; each write capability is asked the first time it is used, and the person's yes is a
 // signed approval naming exactly that capability (techneGrants.ts). Every method belongs to one capability in the table
 // below, in the shell: a method that isn't in it is never signed, for any applet. Pure.
@@ -30,7 +31,7 @@ export const METHODS: Readonly<Record<string, { cap: TechneCap; http: "GET" | "P
   "social.scenius.createCirclePost": { cap: "post", http: "POST" },
   "social.scenius.offerConnection": { cap: "follow", http: "POST" },
 });
-/** Who the shell signs in as (`techne.me()`): the shell's own call, not the applet's. Assumed (TECHNE.md). */
+/** Who the shell signs in as (`techne.me()`): the shell's own call to the PDS, not the applet's. */
 export const WHO_AM_I = "com.atproto.server.getSession";
 
 /** Techne's own hosts: never an applet's plain service (it would get every call signed, past the capabilities). */
@@ -116,10 +117,30 @@ export const heldLine = (cap: Exclude<TechneCap, "read">) => ASK_WORDS[cap].line
 /** Its part of the grant's key: only when declared, so every other key stays as it was. */
 export const techneKeyPart = (t: Techne | null | undefined) => (t ? { at: t.at, can: [...t.can].sort() } : undefined);
 
-/** The AppView as the broker reaches it: an http service whose every request is signed (NIP-98). Its id isn't one an
- *  applet can name: the shell opens it on a broker of its own, and only the techne module calls it. */
-export const TECHNE_SERVICE_ID = "techne-appview";
-export const techneService = (t: Techne): HttpService => ({ id: TECHNE_SERVICE_ID, kind: "http", url: `${t.at}xrpc/`, auth: "nip98" });
+/** Parachute as an app on Techne: its hosted client metadata (the `client_id` every sign-in names). Not served yet:
+ *  it has to be before an applet reaches the real Techne (TECHNE.md, Next). */
+export const PARACHUTE_CLIENT_ID = "https://parachute.computer/techne/client-metadata.json";
+/** Where accounts on a known AppView sign in. Any other `at` (a test's stand-in) is its own PDS. */
+const PDS_OF: Readonly<Record<string, string>> = { "https://techne.computer/": "https://pds.techne.town/" };
+export const pdsOf = (t: Techne) => PDS_OF[t.at] ?? t.at;
+export const clientIdOf = (t: Techne) => (PDS_OF[t.at] ? PARACHUTE_CLIENT_ID : `${t.at}client-metadata.json`);
+/** The AppView's DID (did:web of its host; a port is written %3A). */
+export const platformDid = (t: Techne) => `did:web:${new URL(t.at).host.replace(":", "%3A")}`;
+/** What one capability's token may do on Techne: sign in, and that capability's methods on this AppView, nothing more.
+ *  Techne holds the token to it, so the shell's own check (`checkCall`) is the first gate of two. */
+export const scopeOf = (t: Techne, cap: TechneCap) =>
+  ["atproto", ...Object.entries(METHODS).filter(([, m]) => m.cap === cap).map(([nsid]) => `rpc:${nsid}?aud=${platformDid(t)}%23atproto_appview`)].join(" ");
+
+/** Techne as the broker reaches it: one service per capability the card names, each signed in as a program with its
+ *  own token (asked for only when a call of that capability goes), and one for who am I, whose token can only say who
+ *  it is (`atproto`: no platform method). Their ids aren't ones an applet can name: the shell opens them on a broker
+ *  of its own, and only the techne module calls them. */
+export const TECHNE_ME_ID = "techne-me";
+export const techneServiceId = (cap: TechneCap) => `techne-${cap}`;
+export const techneServices = (t: Techne): HttpService[] => {
+  const service = (id: string, scope: string): HttpService => ({ id, kind: "http", url: `${pdsOf(t)}xrpc/`, auth: "program", program: { client: clientIdOf(t), scope, proxy: `${platformDid(t)}#atproto_appview` } });
+  return [service(TECHNE_ME_ID, "atproto"), ...t.can.map((cap) => service(techneServiceId(cap), scopeOf(t, cap)))];
+};
 
 const NSID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+\.[a-zA-Z][a-zA-Z0-9]{0,62}$/;
 
