@@ -185,9 +185,17 @@ others; the folder, the note's shape and what Stop does are all in that one file
   process while the screen is off (the recorder's own process goes on), the sheet is gone when the app opens again:
   the recording is kept on the device as that applet's, and the shell's line offers Stop, but nothing yet sends it to
   the note. Owner: Uni to schedule.
-- **Android's pause rule and the sheet on Android's recorder were not run on a phone in this change** (12-01): the
-  sandbox it was made in has no Android tools. CI's Play build compiles the service; the walk of a 25-minute sheet
-  recording with the screen off is still to do (owner: Uni, on the test phone).
+- **On the test phone** (12-02, `e2e/android/quicksheet.ts`, Cuttlefish, Android 17): Capture's sheet recorded 25 min
+  32 s with the screen off under forced Doze; both whole parts reached the note while it recorded (each about ten
+  minutes, cut at a pause), 3,906 words were in before Stop; Send left one file of 1,535.2 s for 1,534 s on the sheet,
+  no decode errors, 5,236 words in one paragraph, the seams' words as spoken. One earlier 25-minute run held the
+  sheet's clock at 0:09 and sent no part while the recording itself went on: most likely one status answer lost
+  between the recorder and the page (not seen again in three runs; the shell now lets an unanswered ask go after four
+  seconds, and the walk counts any it lets go).
+- **A stop whose answer is lost** (not late: lost between the recorder and the page) still leaves Send waiting:
+  `end()` in `DeviceSheets.tsx` waits on it with no limit. Kotlin's start and pause still take a recorder slower than a
+  second as nothing going. A line whose every answer is lost keeps saying Recording, its clock held (the recording goes on, and Android's
+  notification stops it). Not seen on the phone. Owner: Uni to schedule.
 - **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
 - **Power lost** (not a kill): up to the last five seconds may be missing.
 - **A microphone blocked for all apps** (GrapheneOS's switch) gives silence, not an error: the shape stays flat.
@@ -200,7 +208,12 @@ others; the folder, the note's shape and what Stop does are all in that one file
   the capture thread's `tryLocked` doesn't wait; a kept recording stays done; a call whose arguments can't be read is
   nobody's. (These test the helpers; `note()` and `list()` themselves run on the phone walk.)
 - `src/shell/recorder/index.test.ts`: one status ask at a time, five failures and it is gone, the clock asked through a
-  failed ask. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
+  failed ask, an ask never answered let go after four seconds and asked again (not taken as gone); `RecorderPlugin.kt`
+  `status`, `list`, `stop`, `rename` and `remove` refuse ("The recorder didn't answer.") when the recorder is slower
+  than a second, rather than say nothing is going (which ended the sheet's recording, could recover a paused one, and
+  let a stop say "stopped" while it recorded on); the shell asks again and never takes that as gone. `DeviceSheets.test.tsx`
+  also: Send while the recorder answers late hands over the recording, not nothing. `DeviceSheets.test.tsx`: a
+  look for whole parts that is never answered doesn't stop the next part being told. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
 - `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be
   sent or removed there.
 - `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add
@@ -225,6 +238,11 @@ others; the folder, the note's shape and what Stop does are all in that one file
   notification's buttons where the walk's tap lands on them), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
   storage filled, sent to the vault. It checks the files the
   service wrote, not the screen.
+- `e2e/android/quicksheet.ts` (`scripts/android-drive.sh <apk> quicksheet`): the quick sheet on the phone, Capture's
+  Say it, with the screen off under forced Doze for `RECORDER_MINUTES`: the note's parts and words polled while it
+  records (each poll kept in `during/`), every whole part on the note before Stop, Send, then one file on the note,
+  ffprobed and decoded against the time the sheet said, and the words in. The app's console is kept (`console.log`).
+  The seams (each part's last words and the next one's first, from the polls) were read against the spoken script.
 
 ## Subtract
 

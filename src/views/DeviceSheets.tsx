@@ -24,7 +24,7 @@ import { saveFileOut } from "../shell/device";
 import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
 import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
-import { deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, unmarkSheet, useLive, type Rec } from "../shell/recorder";
+import { answerWithin, askedAgain, deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, UNANSWERED, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
 
 /** `tell(sealed, recording)`: the applet makes a note of it (`voice.record({id})`), and is told each time a part is
@@ -121,9 +121,10 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   const kept = async (): Promise<Rec | null> => (id.current ? (await (await deviceRecorder()).list(subject)).find((r) => r.id === id.current) ?? null : null);
   const end = (reason: Stopped | null) => (ended.current ??= (async () => {
     if (reason) setStopped(reason);
-    const r = await stopRecording(subject).catch(() => null);
+    // (a recorder that answers late is asked again: a late answer isn't "nothing kept")
+    const r = await askedAgain(() => stopRecording(subject)).catch(() => null);
     // (stopped by itself already: the microphone went, the storage ran out)
-    return r && r.id === id.current ? r : (await kept().catch(() => null));
+    return r && r.id === id.current ? r : (await askedAgain(kept).catch(() => null));
   })().then((r) => { unmarkSheet(mark.current); if (!gone.current) { setPhase("stopped"); if (r) setSecs(r.seconds); } return r; }));
 
   // it records from the moment the sheet opens: the tap that opened it was the person's, in the applet (tappingIn)
@@ -161,7 +162,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   // by itself (the microphone went, the storage ran out), said with what was kept
   useEffect(() => {
     if (phase !== "recording") return;
-    if (!mine) { if (!ended.current) void kept().then((r) => end(r?.stopped === "storage" ? "storage" : "mic")); return; }
+    if (!mine) { if (!ended.current) void answerWithin(kept()).then((r) => end(r !== UNANSWERED && r?.stopped === "storage" ? "storage" : "mic"), () => end("mic")); return; }
     setSecs(mine.seconds);
     if (max !== null && mine.seconds >= max) { void end("max"); return; }
     // a part ends in a pause within its last half minute: from then on, looked for every three seconds
@@ -169,7 +170,9 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     const l = looking.current;
     if (!tellRef.current || mine.seconds < from || l.busy || mine.seconds - l.at < 3) return;
     l.busy = true; l.at = mine.seconds;
-    void kept().then((r) => {
+    // (let go after a few seconds without an answer, so one lost answer doesn't stop the parts going: the next look asks again)
+    void answerWithin(kept()).then((r) => {
+      if (r === UNANSWERED) return;
       const whole = r && r.state !== "done" ? r.sealed ?? Math.max(0, r.parts - 1) : 0;
       if (r && whole > toldRef.current && !ended.current) { toldRef.current = whole; toldAt.current = l.at; setTold(whole); tellRef.current?.(whole, r.id); }
     }, () => {}).finally(() => { l.busy = false; });
