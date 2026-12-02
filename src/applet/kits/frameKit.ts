@@ -96,7 +96,7 @@ export const FRAME_KIT = String.raw`(function () {
   // a note as the record words have it (its text the body, its data the fields)
   var asRecord = function (n) { if (!n || typeof n !== "object") return n; var r = {}; Object.keys(n).forEach(function (k) { r[k === "content" ? "body" : k === "metadata" ? "fields" : k] = n[k]; }); return r; };
   var readied = false;
-  // the person may take a while: a recording of up to 10 minutes and then Send, a file being chosen; and the shell may:
+  // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
   var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
@@ -182,7 +182,7 @@ export const FRAME_KIT = String.raw`(function () {
     return new Promise(function (res, rej) {
       var id = "k" + (++n);
       // a server can take a while (an upload, a relay's history): services calls wait longer; so do the person (a
-      // recording of up to 10 minutes, a file being chosen) and a file going out
+      // recording for as long as the person speaks, a file being chosen) and a file going out
       send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ns === "services" ? 120000 : WAITS[ns + "." + method] || 20000, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
     });
   }

@@ -227,8 +227,14 @@ class RecorderService : Service() {
     const val LEVELS = 600
     /** Speech: Opus at 24 kbit/s, about 11 MB an hour. */
     const val BIT_RATE = 24000
-    /** A new file every ten minutes: what one transcription call takes (core's `segment_index` parts). */
+    /** A new file every ten minutes at the most: what one transcription call takes (core's `segment_index` parts). */
     const val PART_SAMPLES = 600L * OggOpus.RATE
+    /** A part ends at the first pause in its last half minute, so no word is cut at an edge (each part is transcribed
+     *  by itself): three tenths of a second quieter than QUIET_LEVEL (the meter's 0 to 1). The same as the page's
+     *  recorder (src/shell/recorder/types.ts QUIET_S, QUIET_LEVEL). */
+    const val QUIET_FROM_SAMPLES = 570L * OggOpus.RATE
+    const val QUIET_LEVEL = 0.12
+    const val QUIET_TENTHS = 3
     /** A debug build mixes this file's sound (16-bit mono PCM at the recording rate) into the microphone's, when it is
      *  there: the test phone's microphone hears nothing, and a transcript needs words. Never in a release build. */
     const val TEST_VOICE = "test-voice.pcm"
@@ -541,6 +547,7 @@ class RecorderService : Service() {
       var fed = 0L
       var levelSum = 0.0
       var levelN = 0
+      var quietTenths = 0 // the tenths of a second in a row quieter than QUIET_LEVEL
       var wasHeld = false
       var tries = 0 // at opening the microphone again, since it last gave sound
       val serial = (System.nanoTime() and 0x7fffffff).toInt()
@@ -579,13 +586,14 @@ class RecorderService : Service() {
             codec.getOutputBuffer(i)!!.apply { position(info.offset); get(packet) }
             if (head == null) head = OggOpus.head(312, rate)
             val w = writer ?: open().also { writer = it; l.parts++ }
-            // the packet that fills ten minutes ends this file, on a page of its own sound; the next one opens the
-            // next file: nothing is lost between them
-            val last = w.samples + OggOpus.samplesIn(packet) >= PART_SAMPLES
+            // the packet that fills ten minutes, or one in a pause in the last half minute, ends this file, on a page
+            // of its own sound; the next one opens the next file: nothing is lost between them
+            val last = w.samples + OggOpus.samplesIn(packet) >= PART_SAMPLES || (w.samples >= QUIET_FROM_SAMPLES && quietTenths >= QUIET_TENTHS)
             w.write(packet, end = last)
             l.samples = doneBefore + w.samples
             l.bytes = bytesBefore + w.bytes
             if (last) {
+              quietTenths = 0
               doneBefore += w.samples; bytesBefore += w.bytes
               writer = null
               stream = null
@@ -671,7 +679,12 @@ class RecorderService : Service() {
         if (voice != null) for (k in 0 until n) { pcm[k] = (pcm[k] + voice[voiceAt]).coerceIn(-32768, 32767).toShort(); voiceAt = (voiceAt + 1) % voice.size }
         for (k in 0 until n) { val s = pcm[k] / 32768.0; levelSum += s * s }
         levelN += n
-        if (levelN >= rate / 10) { l.level(min(1.0, sqrt(sqrt(levelSum / levelN) * 4)).toFloat()); levelSum = 0.0; levelN = 0 }
+        if (levelN >= rate / 10) {
+          val level = min(1.0, sqrt(sqrt(levelSum / levelN) * 4))
+          l.level(level.toFloat())
+          quietTenths = if (level < QUIET_LEVEL) quietTenths + 1 else 0
+          levelSum = 0.0; levelN = 0
+        }
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, 0, n)
         // every sample goes in: wait for room in the encoder, taking what it has finished meanwhile. An encoder that
         // takes nothing for five seconds has stopped: the recording ends with what it has

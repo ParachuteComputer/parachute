@@ -1,6 +1,6 @@
 // Recorder: a voice recorder for long recordings (docs/design/RECORDER.md). One big button; while it records, the
 // time, the shape of what it hears, Pause and Stop. The app keeps the recording on this device as it is heard (voice.start), in parts
-// of ten minutes, so its length is only the storage, and one that was cut off is still here (Recovered). On an Android
+// (each ends in a pause), so its length is only the storage, and one that was cut off is still here (Recovered). On an Android
 // phone it goes on with the screen off; in a browser the page has to stay in front, and it says so.
 // Stop opens the recording: name it and send it to this vault. Sending makes a note in Recordings/ (typed `recording`:
 // the type this applet's record names in `opens`, so Vault lists them as a table) and the app carries the sound onto it
