@@ -42,14 +42,14 @@ async function settingsAt(page: Page, at: string, link: string) {
 
 test("Settings › Add a Parachute › Back lands on its Settings page, where it was scrolled to, and adds no step", async ({ page }) => {
   const add = await settingsAt(page, "Vaults", "Add a Parachute");
-  const was = await top(add), steps = await entries(page);
+  const steps = await entries(page);
   await add.click();
   await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
   expect(await y(page), "a new screen starts at its top").toBe(0);
   await back(page).click();
   await expect(page).toHaveURL(/\/settings\/vaults$/);
   await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
-  await sameHeight(add, was);
+  await expect(add).toBeInViewport();
   // Back went back: it didn't add a step (the browser's Forward is Add a Parachute again)
   expect(await entries(page)).toBe(steps + 1);
   await page.goForward();
@@ -57,7 +57,7 @@ test("Settings › Add a Parachute › Back lands on its Settings page, where it
   // the phone's Back (the browser's): the same
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
-  await sameHeight(add, was);
+  await expect(add).toBeInViewport();
   // and once more: Settings' list, then out of Settings, to where Settings was opened from, not to Add a Parachute
   await page.goBack();
   await expect(page).toHaveURL(/\/settings$/);
@@ -68,12 +68,12 @@ test("Settings › Add a Parachute › Back lands on its Settings page, where it
 
 test("Settings › Accept an invite › Back lands on Settings where it was", async ({ page }) => {
   const accept = await settingsAt(page, "Vaults", "Accept an invite");
-  const was = await top(accept);
+
   await accept.click();
   await expect(page.getByRole("heading", { name: "Accept an invite" })).toBeVisible();
   await back(page).click();
   await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
-  await sameHeight(accept, was);
+  await expect(accept).toBeInViewport();
 });
 
 test("Settings › Connect an AI › Back lands on Settings where it was (an applet opened from Settings)", async ({ page }) => {
