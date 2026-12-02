@@ -60,8 +60,6 @@ export function createSession(opts: SessionOptions) {
       const errorReply = (id: string, code: ErrorCode, words?: string) => post(isPfr || env.kind === "pfr"
         ? errorToFrameFetchReply({ id, channel: "vault" }, code)
         : { uni: 1, id, error: { code, message: words ?? code } });
-      // DIAG (T-476, to be reverted): what the frame sent, and what was refused
-      { const g = globalThis as unknown as { __msgs?: [number, string, string][] }; const m = raw as { ns?: unknown; method?: unknown; pfr?: unknown }; (g.__msgs ??= []).push([Date.now(), typeof m.ns === "string" ? `${m.ns}.${String(m.method)}` : "pfr", limited ? "LIMITED" : kitOwn ? "kit" : onDevice ? "device" : "shared"]); if (g.__msgs.length > 2000) g.__msgs.splice(0, 500); }
       if (limited) { if (env.id) errorReply(env.id, ERROR_CODES.rateLimited); return; }
       if (env.kind === "bad") { if (env.id) errorReply(env.id, env.error); return; }
       if (pending >= LIMITS.maxPending) { errorReply(env.id, ERROR_CODES.tooManyPending); return; }
