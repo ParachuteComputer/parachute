@@ -1065,7 +1065,11 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   // a read that fails once the record shows says so and keeps it (the next change reads it again)
   // the latest read or save wins: a read that lands after a later one (reads can land out of order) changes nothing
   const seq = useRef(0);
-  const load = () => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; return vaults.get(v.key, idRef.current).then((x: Rec) => { if (n !== seq.current) return; shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
+  const load = () => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
+    // while words are being written, the body's revision stays the one they were written over (a read after a field's
+    // change has the hub's body now, a transcript's words in it maybe, which the next save would write over)
+    const x = editingRef.current !== null && rRef.current ? { ...y, body_rev: rRef.current.body_rev } : y;
+    shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)

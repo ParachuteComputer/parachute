@@ -233,8 +233,9 @@ const linksIn = (n: VaultNote, prefixes: readonly string[]) => (n.links ?? []).f
     ...(l.sourceId === n.id ? { targetNote: linkEnd(out), ...(here ? { sourceNote: linkEnd({ ...here, path: n.path }) } : {}) } : { sourceNote: linkEnd(out), ...(here ? { targetNote: linkEnd({ ...here, path: n.path }) } : {}) }) }];
 });
 /** `links`: the folders its links are judged on (asked with include_links); null leaves links out. */
-const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null) => {
-  const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, ...(typeof n.body_rev === "string" && n.body_rev ? { body_rev: n.body_rev } : {}), tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
+/** `rev`: with the body's revision, for a save to send as if_body_rev: where the body comes too, or a body was just saved. */
+const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content) => {
+  const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, ...(rev && typeof n.body_rev === "string" && n.body_rev ? { body_rev: n.body_rev } : {}), tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
   if (content) out.content = n.content ?? "";
   if (links) out.links = linksIn(n, links);
   return out;
@@ -592,9 +593,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       forget(ref, note.id, note.path, saved.id, saved.path);
       // a change without a body answers without a body_rev: the hub's is of the body as it is now (a transcript's words
       // in it, maybe), not of the words the applet holds, and a save with it would write over them
-      const out = publicNote({ ...saved, path: saved.path ?? note.path }, false);
-      if (b.content === undefined) delete out.body_rev;
-      return json(200, "OK", out);
+      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false, null, b.content !== undefined));
     } catch (e) {
       if (e instanceof ContractError) throw e;
       return /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");

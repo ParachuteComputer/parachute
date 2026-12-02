@@ -888,7 +888,10 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const door = await deps.door(vault);
           try {
             const raw = await deps.request(vault, "PATCH", `/${door}/${encodeURIComponent(now.id)}`, bodyFor(door, change));
-            return recOf(raw, await namesFor(vault));
+            const out = recOf(raw, await namesFor(vault));
+            // a change without a body hands back no body_rev: it is of the hub's body now, not of the words the applet holds
+            if (out && change.body === undefined) delete out.body_rev;
+            return out;
           } catch (e) {
             const f = failed(e);
             if (/^conflict:/i.test(f.message)) changedMeanwhile.add(`${vault} ${id}`);
