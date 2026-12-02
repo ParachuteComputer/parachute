@@ -50,7 +50,7 @@ export async function recordingSource(subject: string, id: string, vault: string
   if (!found) return null;
   const going = found.state !== "done";
   const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
-  return { vault, rec, part: (n) => r.part(subject, id, n),
+  return { vault, rec, part: (n) => r.part(subject, id, n), whole: () => r.whole(subject, id),
     keep: async (sent) => { if (going) { sentWhileGoing.set(id, sent); return; } await r.note(subject, id, sent); if (sent.done) sentWhileGoing.delete(id); } };
 }
 

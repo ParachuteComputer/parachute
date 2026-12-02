@@ -3,7 +3,7 @@
 // the background stops it and keeps what was recorded; Cancel throws it away and lets the microphone go. Journal's
 // voice entry on the hub alone, with Chromium's fake microphone (docs/design/KEYRING.md "Voice, files, links, storage").
 import { expect, test } from "./test";
-import { api, hubState, record } from "./hub";
+import { api, hubState, record, VAULT } from "./hub";
 import { appletRecord } from "../applets/record.ts";
 
 test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
@@ -77,17 +77,35 @@ test("a long entry: no ten-minute stop; its parts reach its note while it record
   await sheet.getByRole("button", { name: "Send" }).click();
   await expect(sheet).toBeHidden({ timeout: 20_000 });
   expect(await micOpen(page)).toBe(false);
-  // the last part goes as Send is pressed: one entry, every part on it in order, and its words one paragraph, each
-  // part's place after the last, a space apart
-  await expect.poll(async () => (await atts()).length, { timeout: 20_000, message: said }).toBeGreaterThanOrEqual(3);
-  const notes = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&include_metadata=true&limit=100`) as { id: string; content?: string; metadata?: Record<string, unknown> }[]).filter((r) => r.metadata?.transcribe_stub === true);
-  expect(notes).toHaveLength(1);
-  const parts = await atts();
+  // the last part goes as Send is pressed, then the whole of it as one file (no segment, no words asked of it): one
+  // entry, every part's place in order on one line
+  type Att = { id: string; path: string; mimeType: string; metadata?: Record<string, unknown> };
+  const all = async (): Promise<Att[]> => { const [n] = await voiced(); return n ? await api(hubState(), "GET", `notes/${n.id}/attachments`) as Att[] : []; };
+  const oneFile = async () => (await all()).filter((a) => a.metadata?.segment_index === undefined);
+  await expect.poll(async () => (await oneFile()).length, { timeout: 30_000, message: said }).toBe(1);
+  const [whole] = await oneFile();
+  expect(whole.mimeType).toBe("audio/webm");
+  expect(whole.metadata?.transcribe_status).toBeUndefined();
+  const parts = (await atts()).filter((i) => !Number.isNaN(i));
+  expect(parts.length, said).toBeGreaterThanOrEqual(3);
   expect(parts).toEqual(parts.map((_p, i) => i));
-  const body = notes[0].content ?? "";
+  const [note] = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&include_metadata=true&limit=100`) as { id: string; content?: string; updatedAt?: string; metadata?: Record<string, unknown> }[]).filter((r) => r.metadata?.transcribe_stub === true);
+  const body = note.content ?? "";
   const place = /_Transcri(?:pt pending|ption unavailable) \(part (\d+)\)\._/g;
   expect([...body.matchAll(place)].map((m) => Number(m[1]))).toEqual(parts.map((i) => i + 1));
   expect(body.trim()).not.toContain("\n");
+  // the one file is the whole recording: it decodes to as long as the time the sheet said
+  const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${whole.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
+  const bytes = [...new Uint8Array(await r.arrayBuffer())];
+  const decoded = await page.evaluate(async (b) => (await new AudioContext().decodeAudioData(new Uint8Array(b).buffer)).duration, bytes);
+  const clock = said.match(/(\d+):(\d+)/)!;
+  expect(Math.abs(decoded - (Number(clock[1]) * 60 + Number(clock[2])))).toBeLessThan(3);
+  // the words come in (the hub's transcriber, stood in for here: this hub has none): then the parts come off the
+  // record, and the note keeps one file and its words in one paragraph
+  await api(hubState(), "PATCH", `notes/${note.id}`, { content: body.replace(place, (_m, n) => `words of part ${n}`), if_updated_at: note.updatedAt });
+  await expect.poll(async () => (await all()).map((a) => a.path), { timeout: 20_000 }).toEqual([whole.path]);
+  const [after] = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&include_metadata=true&limit=100`) as { content?: string; metadata?: Record<string, unknown> }[]).filter((x) => x.metadata?.transcribe_stub === true);
+  expect(after.content).toBe(parts.map((i) => `words of part ${i + 1}`).join(" "));
   // nothing left on the device: it is in the vault
   expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
 });

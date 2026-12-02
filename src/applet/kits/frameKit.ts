@@ -846,8 +846,6 @@ export const FRAME_KIT = String.raw`(function () {
       if (!b) return Promise.reject(new TypeError("attach takes bytes (an ArrayBuffer)"));
       var p = { noteId: noteId, bytes: b, type: type };
       if (o && o.transcribe !== undefined) p.transcribe = o.transcribe === true;
-      // which part of a longer recording (voice.record's parts): its words fill that part's own place
-      if (o && o.part !== undefined) p.part = o.part;
       return call("vault", "attach", p);
     };
     // a picture attached to a record in its folders, as a Blob (to draw its pictures: the kit's Note asks it by itself)

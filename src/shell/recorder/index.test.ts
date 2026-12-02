@@ -9,7 +9,7 @@ import type { Live, RecorderBackend } from "./types";
 const going = (seq: number, levels: number[]): Live => ({ id: "r1abcdefg", subject: "a", name: "", state: "recording", held: "", seconds: seq / 10, bytes: 0, levels, seq });
 function backend(status: RecorderBackend["status"], start: RecorderBackend["start"] = async () => going(0, [])): RecorderBackend {
   return { background: true, start, pause: async () => {}, resume: async () => {}, stop: async () => null, status, list: async () => [],
-    part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), rename: async () => {}, note: async () => {}, remove: async () => {} };
+    part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), whole: async () => null, rename: async () => {}, note: async () => {}, remove: async () => {} };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 afterEach(() => { setRecorderBackend(null); vi.useRealTimers(); });

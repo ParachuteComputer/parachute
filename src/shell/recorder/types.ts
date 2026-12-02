@@ -23,7 +23,10 @@ export const NAME_MAX = 100;
 /** Where a recording was sent: the record it is on, and which parts are there (their stored paths, in order). */
 export type Sent = { vault: string; note: string; parts: string[]; transcribe: boolean; done: boolean;
   /** The next part's stored path, noted once it was uploaded and before it was attached to the record. */
-  stored?: string };
+  stored?: string;
+  /** The whole recording as one file, once stored (its path), and whether it is on the record. The parts are only how
+   *  its words came while it was recorded: once they are in, the parts are taken off the record (tidy.ts). */
+  whole?: string; wholeOn?: boolean };
 
 /** A recording kept on this device. */
 export type Rec = {
@@ -76,6 +79,8 @@ export type RecorderBackend = {
   /** This applet's recordings, newest first. One that was cut off comes back here as `recovered`. */
   list(subject: string): Promise<Rec[]>;
   part(subject: string, id: string, n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
+  /** The whole recording as one file (null: none was kept whole, as before 12-01 in a browser). */
+  whole(subject: string, id: string): Promise<{ bytes: ArrayBuffer; type: string } | null>;
   rename(subject: string, id: string, name: string): Promise<void>;
   /** Where it was sent, kept beside it. */
   note(subject: string, id: string, sent: Sent): Promise<void>;
@@ -100,7 +105,8 @@ export function asRec(x: unknown): Rec | null {
     bytes: typeof r.bytes === "number" && r.bytes >= 0 ? r.bytes : 0,
     type: typeof r.type === "string" ? r.type : "audio/ogg", state,
     ...(typeof r.sealed === "number" && Number.isInteger(r.sealed) && r.sealed >= 0 ? { sealed: r.sealed } : {}),
-    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}) } } : {}),
+    ...(stopped ? { stopped } : {}), ...(gaps.length ? { gaps } : {}), ...(isSent(r.sent) ? { sent: { vault: r.sent.vault, note: r.sent.note, parts: r.sent.parts, transcribe: r.sent.transcribe === true, done: r.sent.done === true, ...(typeof r.sent.stored === "string" ? { stored: r.sent.stored } : {}),
+      ...(typeof r.sent.whole === "string" ? { whole: r.sent.whole, wholeOn: r.sent.wholeOn === true } : {}) } } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ import type { VaultDeps, VaultNote } from "./modules/vault";
 import { mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
 import { sendRecording, type SendIo } from "../shell/recorder/send";
+import { tidyAfter, tidyIo } from "../shell/recorder/tidy";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
 const STALL_MS = 60_000;
@@ -60,13 +61,13 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     },
     // the hub's own two steps: the file into the vault's storage (multipart), then onto the note; `transcribe` asks the
     // hub to transcribe audio (core 0.8 and 0.9 alike; on 0.9 the attach goes to the record door, vault/records.ts)
-    attach: async (id, bytes, type, transcribe, part) => {
+    attach: async (id, bytes, type, transcribe) => {
       // the hub types a stored file by its name: audio/mp4 named .mp4 would be served as a video, audio/mpeg as .mpeg
       // as nothing at all, so a sound recorded on a Mac or iPhone (audio/mp4) wouldn't play back (vault.file)
       const base = mediaType(type) ?? "";
       const ext = EXTENSION[base] ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
       const up = await c.uploadStorageFile(new File([bytes], `${type.startsWith("audio/") ? "voice" : "file"}.${ext}`, { type }));
-      const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}), ...(part !== undefined ? { segment_index: part } : {}) } as Parameters<VaultClient["addAttachment"]>[1]);
+      const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}) });
       return { id: a.id, path: a.path ?? up.path, mimeType: a.mimeType ?? type };
     },
     // a note's pictures (vault.ts `file` asks only for one the note's list names), with this device's sign-in
@@ -121,7 +122,9 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },
         write: async (content, at) => { await c.updateNote(id, { content, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
         put: async (bytes, name, type) => ({ path: (await c.uploadStorageFile(new File([bytes], name, { type }))).path }),
-        attach: async (path, mimeType, transcribe, index) => { await c.addAttachment(id, { path, mimeType, ...(transcribe ? { transcribe: true } : {}), segment_index: index } as Parameters<VaultClient["addAttachment"]>[1]); },
+        // a part with its number, its words asked; the whole of it with none asked (said, so no hub guesses and
+        // transcribes it again: its words came by the parts)
+        attach: async (path, mimeType, transcribe, index) => { await c.addAttachment(id, { path, mimeType, ...(index === null ? { transcribe: false } : { ...(transcribe ? { transcribe: true } : {}), segment_index: index }) } as Parameters<VaultClient["addAttachment"]>[1]); },
         attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
         online: () => typeof navigator === "undefined" || navigator.onLine !== false,
         whenOnline: () => new Promise<void>((r) => {
@@ -134,7 +137,10 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
       };
       // (one still going: the parts that are whole; the rest when it is sent again after it stops)
       const going = from.rec.state !== "done";
-      const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep, progress, going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined);
+      const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep,
+        { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole });
+      // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
+      if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
       return { parts: sent.parts.length, ...(going ? { done: false } : {}) };
     },
   };

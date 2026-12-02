@@ -7,22 +7,17 @@ import { useTranscripts, voiceNote } from "./screen";
 afterEach(() => { delete (globalThis as { parachute?: unknown }).parachute; });
 
 describe("a voice note", () => {
-  it("a long one (in parts) gets a place for each part's words on one line, and every part attached with its number", async () => {
+  it("is one file on its note, however long: a long one's parts aren't attached apart", async () => {
     const attached: { bytes: number; part?: number }[] = [];
     (globalThis as { parachute?: unknown }).parachute = { vault: {
       attach: async (_id: string, bytes: ArrayBuffer, _t: string, o?: { part?: number }) => { attached.push({ bytes: bytes.byteLength, part: o?.part }); },
       updateRecord: async () => {},
     } };
     let body = "";
-    const parts = [new ArrayBuffer(3), new ArrayBuffer(2), new ArrayBuffer(1)];
-    await voiceNote({ bytes: parts[0], parts, type: "audio/webm", duration: 1500 }, async (b) => { body = b; return { id: "n1" }; });
-    expect(body).toBe("_Transcript pending (part 1)._ _Transcript pending (part 2)._ _Transcript pending (part 3)._");
-    expect(attached).toEqual([{ bytes: 3, part: 0 }, { bytes: 2, part: 1 }, { bytes: 1, part: 2 }]);
-    // one part: as ever, the bare place and no number
-    attached.length = 0;
-    await voiceNote({ bytes: parts[0], type: "audio/webm", duration: 30 }, async (b) => { body = b; return { id: "n2" }; });
+    const parts = [new ArrayBuffer(3), new ArrayBuffer(2)];
+    await voiceNote({ bytes: new ArrayBuffer(5), parts, type: "audio/webm", duration: 1500 }, async (b) => { body = b; return { id: "n1" }; });
     expect(body).toBe("_Transcript pending._");
-    expect(attached).toEqual([{ bytes: 3, part: undefined }]);
+    expect(attached).toEqual([{ bytes: 5, part: undefined }]);
   });
 
   it("while its words come, it says so, and shows the words so far without the places, leaving the rest as written", () => {

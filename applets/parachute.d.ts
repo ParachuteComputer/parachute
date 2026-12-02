@@ -113,8 +113,7 @@ declare module "parachute" {
     getNote(idOrPath: string): Promise<AppletRecord | null>;
     createNote(rec: { path: string; content: string; types?: string[]; tags?: string[]; metadata?: Record<string, unknown> }): Promise<AppletRecord>;
     updateNote(id: string, change: { if_updated_at?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
-    /** `part`: which part of a longer recording this is (voice.record's `parts`), so its words fill that part's place. */
-    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean; part?: number }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
+    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
     /** A picture attached to a record in its folders, as its words link it (`/api/storage/…`), or a short sound (audio/mpeg,
      *  ogg, webm or mp4 by its first bytes, 1 MB at most; 512 KB before 11-29). The Note asks for pictures by itself when given the record's id.
      *  Absent in an app before 11-23. */

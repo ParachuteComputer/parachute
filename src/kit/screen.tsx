@@ -28,7 +28,7 @@ type Kit = {
   onShown?(cb: (on: boolean) => void): () => void;
   voice?: { record(o?: { max_s?: number; note?: (body: string) => Promise<Rec> }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
-    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; part?: number }): Promise<unknown>;
+    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null }): Promise<unknown>;
   };
 };
@@ -407,14 +407,10 @@ const PENDING_ANY = /_Transcript pending(?: \(part \d+\))?\._/;
 export async function voiceNote<R extends Rec>(recording: Recording, create: (body: string) => Promise<R>): Promise<R> {
   const v = kit()?.vault;
   if (!v) throw new Error("no vault here");
-  // a long one (its `parts`): a place for each part's words, a space apart so they read as one, and each part
-  // attached with its number
-  const parts = recording.parts && recording.parts.length > 1 ? recording.parts : null;
-  const made = await create(parts ? parts.map((_p, i) => `_Transcript pending (part ${i + 1})._`).join(" ") : PENDING);
-  try {
-    if (!parts) await v.attach(made.id, recording.bytes, recording.type, { transcribe: true });
-    else for (const [i, bytes] of parts.entries()) await v.attach(made.id, bytes, recording.type, { transcribe: true, part: i });
-  } catch (e) {
+  // one file, however long (`bytes`: a long one's parts are for a place that takes sound a part at a time). A long one
+  // made a note is better given to Record's `note`, whose words come while it records
+  const made = await create(PENDING);
+  try { await v.attach(made.id, recording.bytes, recording.type, { transcribe: true }); } catch (e) {
     await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined }).catch(() => {});
     throw e;
   }

@@ -4,6 +4,7 @@
 // native side takes every applet's (services/shellNative.ts).
 import { plainSubject } from "../../services/shellNative";
 import { asLive, asRec, type Rec, type RecorderBackend } from "./types";
+import { joinOgg } from "./oggJoin";
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 const tauri: Invoke = async (cmd, args) => { const { invoke } = await import("@tauri-apps/api/core"); return invoke(cmd, args); };
@@ -29,6 +30,15 @@ export const nativeRecorder = (invoke: Invoke = tauri): RecorderBackend => ({
   async part(subject, id, n) {
     const bytes = await invoke<ArrayBuffer | number[]>("rec_part", { subject: plainSubject(subject), id, part: n });
     return { bytes: bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer, type: "audio/ogg" };
+  },
+  // the service keeps a recording as Ogg parts, which join into one file without touching the sound (oggJoin.ts)
+  async whole(subject, id) {
+    const rec = (await this.list(subject)).find((r) => r.id === id);
+    if (!rec || rec.state !== "done" || !rec.parts) return null;
+    const parts: Uint8Array[] = [];
+    for (let n = 0; n < rec.parts; n++) parts.push(new Uint8Array((await this.part(subject, id, n)).bytes));
+    const one = joinOgg(parts);
+    return { bytes: one.buffer.slice(one.byteOffset, one.byteOffset + one.byteLength) as ArrayBuffer, type: "audio/ogg" };
   },
   rename: (subject, id, name) => invoke("rec_rename", { subject: plainSubject(subject), id, name }),
   note: (subject, id, sent) => invoke("rec_note", { subject: plainSubject(subject), id, json: JSON.stringify(sent) }),

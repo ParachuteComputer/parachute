@@ -197,11 +197,13 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     if (tellRef.current && (r.parts > 1 || toldRef.current > 0)) { handed.add(r.id); done({ recording: r.id, type: r.type, duration: Math.round(r.seconds * 10) / 10, parts: r.parts }); return; }
     try {
       const dev = await deviceRecorder();
+      // the one file; and for a longer one its parts too, for a place that takes sound a part at a time (Buzz)
+      const one = await dev.whole(subject, r.id);
       const parts: ArrayBuffer[] = [];
-      for (let n = 0; n < r.parts; n++) parts.push((await dev.part(subject, r.id, n)).bytes);
+      if (r.parts > 1) for (let n = 0; n < r.parts; n++) parts.push((await dev.part(subject, r.id, n)).bytes);
       if (heldNow()) return;
       await drop(r);
-      done({ bytes: parts[0], type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
+      done({ bytes: one?.bytes ?? parts[0], type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
     } catch {
       answered.current = false; setSending(false);
       if (heldNow()) return;
