@@ -9,7 +9,8 @@ import { endUnheld, holdManage } from "./manage";
 import { canCreate, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
 import { isVaultName, MAX_VAULTS } from "./address";
-import { keyFor, listVaults, originOf, saveVault, vaultUrlOf, type VaultRecord } from "./store";
+import { findVault, keyFor, listVaults, originOf, saveVault, vaultUrlOf, type VaultRecord } from "./store";
+import { doorOf, moveFolder, shellReq } from "./move";
 import { readHosted } from "./hosted";
 import { carriedOf } from "../applet/carried";
 import { setWhose, whoseOf, whoseSaid } from "./whose";
@@ -195,8 +196,10 @@ const vaultAt = (issuer: string, vault: string) => `/vault?${new URLSearchParams
 /** Open a vault the person just made: for writing, as theirs, landing in Vault on it; its line is told to its door
  *  once the hub gives the vault (finishStep). Through the key door when the shell has a key, else the hub's page
  *  (Parachute Cloud's own web app shows no page here: its grant already reaches every vault of the person's). */
-async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch): Promise<string> {
-  const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back: vaultAt(parachute.issuer, vault), ...(line ? { say: line } : {}) };
+async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch, move?: Pending["move"]): Promise<string> {
+  // Share this folder: it opens on the new vault's Sharing, to invite the people it is for
+  const back = move ? `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), parachute.issuer, vault), show: "sharing" })}` : vaultAt(parachute.issuer, vault);
+  const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back, ...(line ? { say: line } : {}), ...(move ? { move } : {}) };
   if (keysHere()) {
     try { return await keySignIn(parachute.hub, await beginSignIn({ ...b, how: "key" }, f)); } catch { dropPending(); }
   }
@@ -208,7 +211,7 @@ async function openMade(parachute: Parachute, vault: string, line: string | null
  *  the hub's `create-vault`, signed by the key, and no page. Anywhere else: one listing sign-in that carries the name,
  *  whose token makes it (finishStep), and is ended at once; Parachute Cloud's own web app shows no page for it.
  *  Throws HubRefused in the hub's words when it refuses the name. */
-export async function startNewVault(hub: string, name: string, line: string | null): Promise<string> {
+export async function startNewVault(hub: string, name: string, line: string | null, move?: { from: string; folder: string }): Promise<string> {
   const h = originOf(hub);
   const f = fetchFor("mine");
   await readHosted();
@@ -229,12 +232,12 @@ export async function startNewVault(hub: string, name: string, line: string | nu
     }
     // only the vault asked for opens as theirs (never another name the hub answers with)
     const n = (made as { name?: unknown } | null)?.name;
-    if (n === name) return openMade(parachute, n, line, f);
+    if (n === name) return openMade(parachute, n, line, f, move);
     if (made !== null) throw new Error(`Your Parachute's answer named another vault. Nothing was opened: if ${name} was made, it shows in Vault.`);
   }
   // a box's sign-in can list vaults, never make one: its own page does (and the vault shows here when the person is back)
   if (parachute.door !== "cloud") throw new HubRefused("Make it on your Parachute's own page. It shows here when you're back.");
-  return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: "/vaults/new", make: { name, ...(line ? { line } : {}) } }, f);
+  return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: "/vaults/new", make: { name, ...(line ? { line } : {}), ...(move ? { move } : {}) } }, f);
 }
 
 /** Ask a Parachute for one vault's admin, to manage who reaches it (vault/manage.ts): through the key door when this
@@ -296,7 +299,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     } finally { await end(); }
     // only the vault asked for opens as theirs (never another name the hub answers with)
     if (made !== pending.make.name) throw new Error(`Parachute Cloud's answer named another vault. Nothing was opened: if ${pending.make.name} was made, it shows in Vault.`);
-    return { go: await openMade(p, made, pending.make.line ?? null, f) };
+    return { go: await openMade(p, made, pending.make.line ?? null, f, pending.make.move) };
   }
   if (pending.step === "list") {
     let listed: Listed;
@@ -363,6 +366,15 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   if (pending.why === "signin" && pending.home && whoseOf(rec) === "mine") setHome(rec.key);
   // a vault the person just made (New vault): their line for it, told to its door now that it is open; quiet either way
   if (pending.say && level === "write") void sayLine(rec, pending.say).catch(() => undefined);
+  // Share this folder: the folder's notes move into the vault just made, now that it is open for writing (vault/move.ts)
+  // (only from a vault of the person's own this device may change, and never into itself)
+  const moveFrom = pending.move ? findVault(pending.move.from) : null;
+  if (pending.move && level === "write" && moveFrom && whoseOf(moveFrom) === "mine" && levelIn(moveFrom.scope, moveFrom.vault) === "write" && moveFrom.key !== rec.key) {
+    const from = pending.move.from;
+    const doors = { from: await doorOf(shellReq, from), to: await doorOf(shellReq, rec.key) };
+    const r = await moveFolder(shellReq, doors, from, pending.move.folder, rec.key);
+    if (r.error) throw new Error(`${vault} is made. ${r.moved} of ${r.moved + r.left} notes moved into it before one couldn't (${r.error}); the rest are still in ${pending.move.folder}.`);
+  } else if (pending.move) throw new Error(`${vault} is made, and nothing moved into it: this device may not change the vault ${pending.move.folder} is in. Move its notes on a device that may.`);
   // the person's own change needed write, and the hub gave it: kept as theirs (vault/reach.ts)
   if (pending.why === "write" && level === "write") noteOwnWrite(rec);
   // the hub gave read where the person asked to change notes: they hold read only there, and asking again won't help

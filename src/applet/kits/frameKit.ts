@@ -675,7 +675,8 @@ export const FRAME_KIT = String.raw`(function () {
       settled: function () { return call("vaults", "settled", {}).then(function (r) { return !!r.changed; }); },
       hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
       openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
-      newVault: function () { return call("vaults", "newVault", {}); },
+      newVault: function (share) { return call("vaults", "newVault", share && share.vault ? { vault: share.vault, folder: String(share.folder || "") } : {}); },
+      move: function (vault, id, ifUpdatedAt, to, folder) { return call("vaults", "move", { vault: vault, id: id, if_updated_at: ifUpdatedAt, to: to, folder: folder || "" }); },
       // T-476, Parachute's own Vault only: the person's line on what a vault is for, told to their AI by its door
       words: function (vault) { return call("vaults", "words", { vault: vault }).then(function (r) { return r.words; }); },
       say: function (vault, line) { return call("vaults", "say", { vault: vault, line: line }).then(function (r) { return r.words; }); },
