@@ -52,7 +52,11 @@ changed, which the person also changed) is not built.
   it prepares; not `for`, which names the person a thing is for), `used_in` (the pieces a quote went into) and `state`
   (`asked | ready | kept | let go`). `piece` keeps its fields and their meaning (`stage`: `seed | draft | ready |
   published`, `slug`, `url`, `published_at`): unforced.org is made from them. WRITING.md has the pack it would ship,
-  checked against the starter packs in `src/applet/writingApplet.test.tsx`.
+  checked against the starter packs in `src/applet/writingApplet.test.tsx`. Version 2 (T-562) is shared with the
+  **Pieces** applet ([design/PIECES.md](design/PIECES.md)): `piece` gains `kind` (`work | writing`), `in` and `in_name`
+  (where it is attached), `round` and `sent` (the rounds sent and their receipts), and a new type, `artifact` (`piece`,
+  `round`, `by`, `kind`, `on`, `to`, `choice`), for what Uni and the reader add to a piece in a round. Work pieces live in
+  `Pieces/` and never carry `stage`, so the site never publishes them.
 - `vaults.packs(vault)`: Parachute's starter packs and the vault's receipts (`installed`, with `newer` when the app
   ships a newer version). `vaults.addPack(vault, id)`: apply a starter pack; `{ added, kept, notes, changed }`.
   Shell side: `src/applet/modules/packs.ts`. An applet can't hand the app a pack of its own to apply: only the packs
