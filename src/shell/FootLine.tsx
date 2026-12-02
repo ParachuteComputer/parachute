@@ -6,16 +6,20 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
-import { useLive } from "./recorder";
+import { useLive, useSheetRecording } from "./recorder";
+import { plainSubject } from "../services/shellNative";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
  *  build. */
 export default function FootLine() {
   useRecordingWatch();
-  const recording = useLive();
+  const going = useLive();
+  // (the quick sheet's own recording: the sheet says it, with its own Send)
+  const sheet = useSheetRecording();
+  const recording = going && !(sheet && plainSubject(going.subject) === plainSubject(sheet)) ? going : null;
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
-  return recording || kept ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <UpdateLine />;
+  return recording || (kept && !going) ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <UpdateLine />;
 }
 
 function UpdateLine() {
@@ -37,7 +41,7 @@ function UpdateLine() {
         : missed ? <span role="status">The update didn't install</span>
         : <span>A newer Parachute is ready <span className="quiet">(built {builtOn(s.offer.at)})</span></span>}
       {(install.kind === "idle" || install.kind === "failed") && (missed
-        ? <button type="button" className="quiet-button" onClick={() => void navigate("/settings#s-updates")}>Why</button>
+        ? <button type="button" className="quiet-button" onClick={() => void navigate("/settings/about")}>Why</button>
         : <button type="button" className="quiet-button" onClick={go}>Download</button>)}
       {/* Later even while Android asks: its question can go away without an answer (Settings has Download again) */}
       {install.kind !== "downloading" && install.kind !== "installed" && <button type="button" className="quiet-button" onClick={() => putOff(s.offer.at)}>Later</button>}

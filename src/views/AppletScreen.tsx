@@ -64,7 +64,7 @@ import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
 import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
-import { liveNow } from "../shell/recorder";
+import { liveNow, sheetOf, sheetRecording } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
 import { vaultsDeps } from "../shell/vaultsDeps";
@@ -640,7 +640,10 @@ export default function AppletScreen() {
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
   // the recorder and the file picker (docs/design/KEYRING.md "Voice, files, links, storage"): stable, as the router keeps them
-  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject);
+  // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
+  const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
+  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
+    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))));
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());
@@ -726,7 +729,10 @@ export default function AppletScreen() {
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)
-      record: (max) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())),
+      // (for a note: told of each part as it is whole, so the applet sends it while the recording goes on)
+      // (a second mic while its own sheet records: the sheet's one-at-a-time answers it, with nothing)
+      record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
+        ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
       long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
@@ -754,6 +760,7 @@ export default function AppletScreen() {
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
   const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;
@@ -980,11 +987,11 @@ export default function AppletScreen() {
     return shell(<div className="card" role="alert">
       {loaded.failure === "offline"
         ? <><p>Parachute can't reach {rec.vault}{isHome ? ", your main vault," : ""} just now.{runs}</p>
-          <p className="small quiet">Its Parachute is {siteOf(rec.issuer)}.{isHome ? <> In <Link to="/settings">Settings</Link> you can choose another main vault.</> : null}</p>
+          <p className="small quiet">Its Parachute is {siteOf(rec.issuer)}.{isHome ? <> In <Link to="/settings/vaults">Settings</Link> you can choose another main vault.</> : null}</p>
           {/* the person's other vaults, one tap to make one home: one of Parachute's own then opens there */}
           {isHome && which && <OtherHomes onChosen={() => setRecheck((n) => n + 1)} />}</>
         : <><p>{rec.vault} on {siteOf(rec.issuer)} wants you to sign in again.{runs}</p>
-          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings">Settings</Link></> : null}.</p></>}
+          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings/you">Settings</Link></> : null}.</p></>}
       <p><button type="button" className="quiet-button" onClick={() => void tryAgain(loaded.failure)}>Try again</button></p>
     </div>);
   }

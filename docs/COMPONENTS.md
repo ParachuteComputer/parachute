@@ -469,13 +469,13 @@ const [found, setFound] = useState("");
 
 The microphone button: the app's own recorder.
 
-**When.** A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.
+**When.** A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began) and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.
 
 **Instead.** Never the browser's microphone: the frame has none.
 
 ```tsx
 <Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
-  <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
+  <Record note={(body, at) => vault.createRecord({ path: `Journal/${when.path(at)}`, body })} />
 </Write>
 ```
 
@@ -483,7 +483,8 @@ Not drawn in the app's Parts page, because it opens the app's recorder, which an
 
 | Prop | Type |
 |---|---|
-| `onRecorded` | `(r: { bytes: ArrayBuffer; type: string; duration: number }) => unknown` |
+| `note` | `(body: string, at: Date) => Promise<R>` |
+| `onRecorded?` | `(r: { note: R; type: string; duration: number }) => unknown` |
 | `label?` | `string` |
 | `max_s?` | `number` |
 | `disabled?` | `boolean` |
@@ -831,7 +832,7 @@ Level 7: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A recording made a note: the record is created, the sound attached, the hub asked for its words.
 
-**When.** In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.
+**When.** For sound you have as bytes. A Record with `note` does this itself. `create(body)` makes the record at a path of yours.
 
 ```tsx
 <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
@@ -840,7 +841,7 @@ A recording made a note: the record is created, the sound attached, the hub aske
 Not drawn in the app's Parts page, because it writes a record and attaches the recording, so it needs a vault.
 
 ```ts
-voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>
+voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>
 ```
 
 ### useTranscripts

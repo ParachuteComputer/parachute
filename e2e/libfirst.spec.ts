@@ -147,7 +147,7 @@ test("a vault this device already opened as someone else's: Mine in Settings, Li
   await shot(page, "before-not-granted");
 
   // what Aaron does once: Settings, the vault, Whose: Mine, and its card's own button
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   const row = await vaultRow(page, ALREADY);
   await row.getByRole("combobox", { name: `Whose ${ALREADY} is` }).selectOption("mine");
   const sheet = page.getByRole("dialog", { name: `Is ${ALREADY} yours?` });

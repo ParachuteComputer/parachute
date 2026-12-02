@@ -1366,10 +1366,12 @@ function Composer({ st, relay, room, thread, members, queue, typing, setErr, sen
   };
   // a voice note, recorded on the shell's own sheet: sent as the Uni app sends one, an empty message with an audio imeta
   // (no `duration`: Buzz takes one on video/mp4 only, and refuses the message otherwise). Kept on this device from here
-  // until the relay has it: a recording is never lost to a dropped connection
-  const voiceMessage = async (r: { bytes: ArrayBuffer; type: string; duration: number }) => {
+  // until the relay has it: a recording is never lost to a dropped connection. A long one comes in the files the device
+  // kept it in, each at most what Buzz takes as one voice note: each is sent as one, in order
+  const voiceMessage = async (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => {
     const base = (r.type || "").split(";")[0];
-    try { await queue("", [{ name: `voice.${base === "audio/mp4" ? "m4a" : base === "audio/ogg" ? "ogg" : "webm"}`, type: r.type, bytes: r.bytes }], []); }
+    const name = `voice.${base === "audio/mp4" ? "m4a" : base === "audio/ogg" ? "ogg" : "webm"}`;
+    try { for (const bytes of r.parts ?? [r.bytes]) await queue("", [{ name, type: r.type, bytes }], []); }
     catch (e: any) { setErr(`Voice note not kept: ${e?.message ?? e}`); }
   };
   return <div className="composer">

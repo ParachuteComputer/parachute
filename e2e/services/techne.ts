@@ -195,7 +195,10 @@ export async function startTechne(accounts: Record<string, Account>, o: { circle
         if (!want("GET")) return;
         const c = u.searchParams.get("collective");
         if (!c) { json(400, { error: "InvalidRequest", message: "collective" }); return; }
-        json(200, { posts: posts.filter((p) => p.collective === c).map((p) => ({ uri: p.uri, cid: p.cid, author: p.author, record: p.value })) });
+        // the lexicon's shape (social.scenius.listCirclePosts, read 12-02): `records`, each with its space
+        // as staging answered it (12-02): the same author and rkey as the create's uri, under another collection
+        // (coop.lexicon.post here, pub.techne.draft.post there), so a post is matched by author and rkey, never by uri
+        json(200, { records: posts.filter((p) => p.collective === c).map((p) => ({ uri: p.uri.replace("/pub.techne.draft.post/", "/coop.lexicon.post/"), cid: p.cid, author: p.author, spaceUri: `at://${p.author}/pub.techne.draft.space.circle/${c}`, record: p.value })) });
         return;
       }
       case "social.scenius.deleteCirclePost": {

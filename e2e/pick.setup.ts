@@ -12,7 +12,7 @@ setup("the pick walks' own sign-in, with the person's key", async ({ page }) => 
   await signInWithKey(page, hubState(), VAULT, "Mine");
   for (const v of MORE_VAULTS) await openVault(page, v.vault);
   for (const v of MORE_VAULTS.map((m) => m.vault)) await letWrite(page, v);
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
   await page.context().storageState({ path: PICK_SIGNED_IN });
 });

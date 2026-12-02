@@ -118,7 +118,7 @@ test("a long-press offers Open with: Vault with Always opens plain from then on,
   await tapNote(page, "Tomato toast");
   await expectInVault(page, VAULT, await noteId("Recipes/Tomato toast"), "Tomato toast");
   await expect(page.locator('iframe.applet-frame[title="Recipe box"]')).toHaveCount(0);
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await page.getByRole("list", { name: "Defaults" }).getByRole("button", { name: "Clear" }).click();
   await tapNote(page, "Tomato toast");
   await expect(frame(page).locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");

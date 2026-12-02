@@ -235,7 +235,7 @@ const STOPS: Stop[] = [
   { name: "sharing", go: async (p) => { await p.goto(official("vault", `?vault=${VAULT}&show=sharing`)); await see(p, "Sharing"); await p.waitForTimeout(2500); } },
   { name: "the app's vault view", go: async (p) => { await p.goto(`/v/${VAULT}?with=vault`); await see(p, "Applets"); } },
   { name: "the app's record", go: async (p) => { await p.goto(`/v/${VAULT}/n/${world.ids.untitled}?with=vault`); await see(p, "roofer"); } },
-  { name: "settings", go: async (p) => { await p.goto("/settings"); await see(p, /approved code only|run sealed/); } },
+  { name: "settings", go: async (p) => { await p.goto("/settings/applets"); await see(p, /approved code only|run sealed/); } },
   { name: "journal", go: async (p) => { await p.goto(official("journal")); await see(p, "gate latch"); } },
   { name: "rooms", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.rooms}`); await see(p, "Reading group"); } },
   { name: "a room", go: async (p) => { await p.frameLocator("iframe.applet-frame:visible").getByRole("button", { name: /Garden/ }).first().click(); await see(p, "cover the kale"); } },
@@ -251,7 +251,7 @@ const SIZES = { phone: { width: 390, height: 844 }, computer: { width: 1440, hei
 async function walk(page: Page, size: keyof typeof SIZES, look: "light" | "dark" | "daylight", found: string[]) {
   await page.setViewportSize(SIZES[size]);
   await page.emulateMedia({ colorScheme: look === "dark" ? "dark" : "light" });
-  await page.goto("/settings");
+  await page.goto("/settings/look");
   await page.getByRole("radio", { name: look === "daylight" ? /^Daylight/ : "As the theme" }).check();
   for (const s of STOPS) {
     try { await s.go(page); } catch (e) { found.push(`${size} · ${s.name}: didn't open (${String(e).split("\n")[0].slice(0, 160)})`); }

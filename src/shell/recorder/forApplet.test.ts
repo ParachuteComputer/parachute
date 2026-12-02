@@ -10,7 +10,7 @@ const asked: string[] = [];
 function backend(live: () => Live | null): RecorderBackend {
   return { background: true, start: async () => live()!, pause: async (s) => { asked.push(`pause ${s}`); }, resume: async (s) => { asked.push(`resume ${s}`); },
     stop: async (s) => { asked.push(`stop ${s}`); return { id: "r1abcdefg", name: "", started: 1, seconds: 3, parts: 1, bytes: 9, type: "audio/ogg", state: "done" }; }, status: async () => live(), list: async () => [],
-    part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), rename: async () => {}, note: async () => {}, remove: async () => {} };
+    part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), whole: async () => null, rename: async () => {}, note: async () => {}, remove: async () => {} };
 }
 const going = (subject: string, seq: number, levels: number[]): Live => ({ id: "r1abcdefg", subject, name: "", state: "recording", held: "", seconds: seq / 10, bytes: 0, levels, seq });
 afterEach(() => { setRecorderBackend(null); asked.length = 0; });

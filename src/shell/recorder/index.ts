@@ -62,6 +62,17 @@ export function watchLive(f: () => void): () => void { subs.add(f); return () =>
 /** The recording going now, for the shell's own screens. */
 export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNow, liveNow);
 
+/** The applet whose quick sheet (views/DeviceSheets.tsx) is recording, marked before it starts: the sheet shows its
+ *  own time, Send and Cancel, so the shell's line doesn't say it twice (nor offer a Stop behind the sheet). */
+let sheet: string | null = null, token = 0;
+/** The subject the quick sheet records under for an applet: its own, apart from the applet's long recordings. */
+export const sheetOf = (subject: string) => `${subject}\u0000sheet`;
+/** Marks `subject`'s sheet as recording; the token clears only that mark (a sheet opened after it keeps its own). */
+export function markSheet(subject: string): number { sheet = subject; for (const f of [...subs]) f(); return ++token; }
+export function unmarkSheet(t: number) { if (t !== token || sheet === null) return; sheet = null; for (const f of [...subs]) f(); }
+export const sheetRecording = () => sheet;
+export const useSheetRecording = (): string | null => useSyncExternalStore(watchLive, sheetRecording, sheetRecording);
+
 /** Whether a recording here goes on with the screen off and the app in the background. */
 export const recordsInBackground = async () => (await deviceRecorder()).background;
 

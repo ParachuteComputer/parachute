@@ -234,15 +234,16 @@ describe("the calls, refused without their word", () => {
     const failing = createRouter([createVoiceModule(true, { record, long: { ...long, start: async () => { throw new Error("A recording is going already."); } } })]);
     await expect(failing.call("voice", "start", {}, {})).rejects.toMatchObject({ code: "failed", message: "A recording is going already." });
   });
-  it("voice: not_granted without reach voice; at most 10 minutes", async () => {
-    const asked: number[] = [];
-    const deps = { record: async (max: number) => { asked.push(max); return null; } };
+  it("voice: not_granted without reach voice; no length unless the applet asks for one; a note's id passed on", async () => {
+    const asked: unknown[] = [];
+    const deps = { record: async (max: number | null, id: string | null) => { asked.push([max, id]); return null; } };
     expect(await code(createRouter([createVoiceModule(false, deps)]).call("voice", "record", {}, {}))).toBe("not_granted");
     const r = createRouter([createVoiceModule(true, deps)]);
     expect(await r.call("voice", "record", {}, {})).toBeNull();
     await r.call("voice", "record", { max_s: 30 }, {});
-    expect(await code(r.call("voice", "record", { max_s: 601 }, {}))).toBe("bad_params");
-    expect(asked).toEqual([600, 30]);
+    await r.call("voice", "record", { max_s: 3600, id: "v1abc" }, {});
+    for (const p of [{ max_s: 0 }, { max_s: 86_401 }, { max_s: 1.5 }, { id: "a b" }, { id: 3 }, { other: 1 }]) expect(await code(r.call("voice", "record", p, {})), JSON.stringify(p)).toBe("bad_params");
+    expect(asked).toEqual([[null, null], [30, null], [3600, "v1abc"]]);
   });
 });
 

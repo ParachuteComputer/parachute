@@ -3,19 +3,21 @@
 // tests kill it mid-recording and look at what a new one finds. The microphone and MediaRecorder are stood in for
 // (they are the browser's); the recorder, its spool's use and its counting are the real ones. The real browser pieces
 // (getUserMedia, MediaRecorder, IndexedDB) run in e2e/recorder.spec.ts.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memorySpool, webRecorder, type Media } from "./web";
-import { PART_S } from "./types";
+import { PART_S, QUIET_S } from "./types";
 
-type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number };
+type Fake = { state: "inactive" | "recording" | "paused"; give(bytes?: number): void; stops: number; fail(): void; muted: boolean };
 /** A MediaRecorder the test hands pieces through. */
-function media() {
-  const made: Fake[] = [];
+function media(loud?: () => number) {
+  // the parts' recorders; and the whole file's, the first one each start makes (web.ts recordWhole)
+  const made: Fake[] = [], wholes: Fake[] = [];
+  let whole = false;
   let now = 0, tracks = 0, opened = 0, ended: (() => void) | null = null;
   const held = new Set<string>(), elsewhere = new Set<string>();
   const m: Media = {
     can: () => true,
-    open: async () => (opened++, { getTracks: () => [{ stop: () => { tracks++; } }], getAudioTracks: () => [{ addEventListener: (_: string, f: () => void) => { ended = f; } }] }) as unknown as MediaStream,
+    open: async () => (opened++, whole = true, { getTracks: () => [{ stop: () => { tracks++; } }], getAudioTracks: () => [{ addEventListener: (_: string, f: () => void) => { ended = f; } }] }) as unknown as MediaStream,
     recorder: () => {
       const listeners: (() => void)[] = [];
       const r = {
@@ -25,20 +27,21 @@ function media() {
         stop() { if (r.state === "inactive") return; r.state = "inactive"; fake.stops++; r.ondataavailable?.({ data: new Blob([new Uint8Array(40)]) }); listeners.splice(0).forEach((f) => f()); },
         addEventListener(_: string, f: () => void) { listeners.push(f); },
       };
-      const fake: Fake = { get state() { return r.state; }, give: (bytes = 100) => r.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) }), stops: 0 };
-      made.push(fake);
+      const fake: Fake = { get state() { return r.state; }, give: (bytes = 100) => r.ondataavailable?.({ data: new Blob([new Uint8Array(bytes)]) }), stops: 0,
+        fail: () => (r.onerror as unknown as (() => void) | null)?.(), muted: false };
+      if (whole) { whole = false; wholes.push(fake); } else made.push(fake);
       return r as unknown as MediaRecorder;
     },
     mime: () => "audio/webm;codecs=opus",
-    meter: () => null,
+    meter: () => (loud ? { level: loud, close: () => {} } : null),
     hold: (id) => { held.add(id); return () => { held.delete(id); }; },
     elsewhere: async (id) => elsewhere.has(id),
     awake: async () => () => {},
     now: () => now,
   };
   /** A second passes and the recorder hands over a piece. */
-  const second = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000; made[made.length - 1].give(); } };
-  return { m, made, second, pass: (ms: number) => { now += ms; }, tracks: () => tracks, opened: () => opened, held, elsewhere, unplug: () => ended?.() };
+  const second = (n = 1) => { for (let i = 0; i < n; i++) { now += 1000; const w = wholes[wholes.length - 1]; if (w?.state === "recording" && !w.muted) w.give(); made[made.length - 1].give(); } };
+  return { m, made, wholes, second, pass: (ms: number) => { now += ms; }, tracks: () => tracks, opened: () => opened, held, elsewhere, unplug: () => ended?.() };
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -50,13 +53,62 @@ describe("the page's long recorder", () => {
     a.second(3);
     await settle();
     // no stop: the page is gone. Only what is in the spool is left
-    expect(spool.pieces.size).toBe(3);
+    // three seconds, in the part and in the whole file beside it
+    expect(spool.pieces.size).toBe(6);
     const again = webRecorder(spool, media().m);
     const found = await again.list("applet-a");
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ id: live.id, name: "Bee course", state: "done", stopped: "recovered", parts: 1, bytes: 300 });
     expect(found[0].seconds).toBeCloseTo(3, 1);
     expect((await again.part("applet-a", live.id, 0)).bytes.byteLength).toBe(300);
+  });
+
+  it("keeps the whole recording as one file beside its parts, from a recorder of its own; killed, the file is kept too", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    const live = await r.start("applet-a", "");
+    a.second(PART_S + 3);
+    const rec = await r.stop(null);
+    expect(rec!.parts).toBe(2);
+    expect(a.wholes).toHaveLength(1);
+    // all the whole recorder handed over, in order: its pieces and its last
+    expect((await r.whole("applet-a", live.id))!.bytes.byteLength).toBe((PART_S + 3) * 100 + 40);
+    await expect(r.whole("applet-b", live.id)).rejects.toThrow("no such recording");
+    // cut off: what the whole recorder had written is the file
+    const b = media();
+    const again = webRecorder(spool, b.m);
+    const cut = await again.start("applet-a", "");
+    b.second(4);
+    await settle();
+    const found = (await webRecorder(spool, media().m).list("applet-a")).find((x) => x.id === cut.id)!;
+    expect(found).toMatchObject({ stopped: "recovered", parts: 1, bytes: 400 });
+    expect((await webRecorder(spool, media().m).whole("applet-a", cut.id))!.bytes.byteLength).toBe(400);
+  });
+
+  it("a whole file that failed, or holds less than the parts (its recorder went quiet, then the page died), isn't given as the recording", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    const failed = await r.start("applet-a", "");
+    a.second(100);
+    a.wholes[0].fail();
+    a.second(PART_S);
+    await r.stop(null);
+    expect(await r.whole("applet-a", failed.id)).toBeNull();
+    // the parts are all there
+    expect((await r.part("applet-a", failed.id, 1)).bytes.byteLength).toBeGreaterThan(0);
+    const b = media();
+    const cut = await webRecorder(spool, b.m).start("applet-a", "");
+    b.second(20);
+    b.wholes[0].muted = true;
+    b.second(20);
+    await settle();
+    const again = webRecorder(spool, media().m);
+    await again.list("applet-a");
+    // one part: that part is the whole of it, all forty seconds (the short file isn't)
+    expect((await again.whole("applet-a", cut.id))!.bytes.byteLength).toBe(4000);
+    // and no part past the last, nor the whole file's own place, is a part
+    await expect(again.part("applet-a", cut.id, 1)).rejects.toThrow("no such part");
+    await expect(again.part("applet-a", cut.id, 999)).rejects.toThrow("no such part");
   });
 
   it("stops into a recording with its time and size, and lets the microphone go", async () => {
@@ -90,6 +142,33 @@ describe("the page's long recorder", () => {
     expect((await r.part("applet-a", live.id, 0)).bytes.byteLength).toBe(PART_S * 100 + 40);
     expect((await r.part("applet-a", live.id, 1)).bytes.byteLength).toBe(340);
     expect(rec!.seconds).toBeCloseTo(PART_S + 3, 0);
+  });
+
+  it("ends a part at a pause in its last half minute, never mid-word, and says when that part is whole", async () => {
+    vi.useFakeTimers();
+    try {
+      let level = 0.5;
+      const spool = memorySpool(), a = media(() => level);
+      const r = webRecorder(spool, a.m);
+      const live = await r.start("applet-a", "");
+      const speak = (n: number) => { for (let i = 0; i < n; i++) { vi.advanceTimersByTime(1000); a.second(); } };
+      // a pause before the last half minute doesn't end it
+      level = 0.01; speak(PART_S - QUIET_S - 2);
+      level = 0.5; speak(10);
+      expect(a.made).toHaveLength(1);
+      // a pause in the last half minute does, at once
+      level = 0.01; speak(1);
+      expect(a.made).toHaveLength(2);
+      await vi.runOnlyPendingTimersAsync();
+      expect((await r.list("applet-a"))[0]).toMatchObject({ id: live.id, state: "recording", parts: 2, sealed: 1 });
+      expect((await r.part("applet-a", live.id, 0)).bytes.byteLength).toBe((PART_S - QUIET_S + 9) * 100 + 40);
+      // talking without a pause, a part still ends at its most
+      level = 0.5; speak(PART_S);
+      expect(a.made).toHaveLength(3);
+      await vi.runOnlyPendingTimersAsync();
+      expect((await r.list("applet-a"))[0].sealed).toBe(2);
+      await r.stop(null);
+    } finally { vi.useRealTimers(); }
   });
 
   it("counts no time while paused, or while the browser had the page frozen", async () => {
@@ -213,7 +292,8 @@ describe("the page's long recorder", () => {
     expect((await spool.get(live.id))!.state).toBe("recording");
     // nor can the other tab remove it: its pieces stay, and the first tab's Stop keeps the whole of it
     await expect(second.remove("applet-a", live.id)).rejects.toThrow("It is still recording.");
-    expect(spool.pieces.size).toBe(3);
+    // three seconds, in the part and in the whole file beside it
+    expect(spool.pieces.size).toBe(6);
     b.elsewhere.delete(live.id);
     expect((await second.list("applet-a"))[0]).toMatchObject({ state: "done", stopped: "recovered" });
   });

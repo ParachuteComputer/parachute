@@ -58,9 +58,12 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   // the person's key on this page (e2eNative): the hub makes the vault on their key's word, as it does in the app
   await page.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, hubState().key);
   await signIn(page);
-  // Settings has it beside Add a Parachute
+  // Settings › Vaults has it, the first of the other ways in (T-476 coherence: a row that opens its page)
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("link", { name: "New vault", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
+  await page.getByRole("button", { name: /^New vault/ }).click();
+  await page.waitForURL((u) => u.pathname === "/vaults/new");
+  await expect(page.getByRole("group", { name: "Who is it for?" })).toBeVisible();
   // Vault's list has it too, and it opens the same screen
   await toList(page);
   await vaultUi(page).getByRole("button", { name: "New vault" }).click();
@@ -102,6 +105,7 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
 test("Journal and Capture each say on their own row which vault they work in, with Change; no 'home'", async ({ page }) => {
   await signIn(page);
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Applets/ }).click();
   const own = page.getByRole("list", { name: "Parachute's applets" });
   for (const name of ["Journal", "Capture"]) {
     const line = own.locator(".own-applet").filter({ hasText: name });

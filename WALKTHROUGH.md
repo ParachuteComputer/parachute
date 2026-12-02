@@ -1,23 +1,20 @@
-# Walkthrough: Library reads an imported book cleanly (T-531)
+# A long voice entry, with no ten minutes (T-476)
 
-**What is being judged:** whether an imported book now reads like a book: clean Contents links, plain headings, no
-ornaments, even spacing, and the long first part cut at its verses. Screens are from the real build against a local
-hub, with a made-up sūtra book (no real book's text).
+**What is judged:** the quick recorder has no length of its own; a long entry's words go into the note while you
+speak, so they are mostly there by Send; and the note keeps the recording as one file.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> LIBRARY_SHOTS=<dir> npx playwright test e2e/libraryreading.spec.ts --project phone`
-(the book: `python3 -I tools/library-import/make_test_epub.py sutras.epub --sutras`, imported with `import_book.py`).
+Run: the web build against the e2e hub (`PARACHUTE_CORE=… npx playwright test --project=setup --project=voice --no-deps -g "long entry"`).
+The capture uses six-second parts (the test build's `parachute.e2e.partSeconds`) so half a minute shows what an hour
+does in the app, where a part is up to ten minutes and ends at a pause. Silent capture: `walkthrough/long-entry.mp4`
+(26 s, real build, Chromium's fake microphone). The voiced film is still to render (no house voice in this sandbox).
 
-1. **The book's contents** (`docs/design/library-reading/before-01-book-phone.png` → `after-01-book-phone.png`).
-   "Dedication and Books by were chapters of their own. Now they sit in Front matter, and the long first book is cut
-   into pieces of a few verses each."
-2. **The printed Contents** (`before-02-contents-phone.png` → `after-02-contents-phone.png`).
-   "Before, each entry was raw link code with asterisks. Now each is one clean link; Index, with no page behind it,
-   is plain words."
-3. **A verse page** (`before-03-verse-phone.png` → `after-03-verse-phone.png`).
-   "No more headings repeating the title or an ornament before every verse: the verse, its words, its meaning, the
-   commentary, evenly spaced."
-4. **Further in, with the one real picture** (`after-04-long-desktop.png`).
-   "The book's own diagram stays, with the same space around it as around a paragraph."
-5. **A book imported before the fix** (`after-05-old-import-phone.png`).
-   "Until a book is imported again, the reader cleans it as it draws: plain headings, close together, and a link to a
-   missing chapter is just words."
+1. `walkthrough/01-journal.png`: Journal, Record.
+   "Journal's Record button. One tap and it records, for as long as you talk."
+2. `walkthrough/02-recording.png`: the sheet, "Recording 0:03", no "of 10:00".
+   "The time is the only number it shows. There is no stop at ten minutes."
+3. `walkthrough/03-words-going.png`: "Its words are going to Journal as you speak." Cancel is gone; Send stays.
+   "Each part goes to the note as soon as it is whole, so the hub is writing the words while you speak."
+4. `walkthrough/04-sent.png`: the entry, Transcribing….
+   "Press Send: only the last part is left to go. The note fills in as one transcript, not ten-minute pieces."
+5. (In the vault, the note's attachments, e.g. Vault → the entry.) One audio file.
+   "And the vault keeps one recording: the parts only carried the words. Once they are in, the parts are gone."

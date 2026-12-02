@@ -22,7 +22,7 @@ test("a sign-in of its own, saved as the shared start is", async ({ page }) => {
     localStorage.setItem("parachute.picks.v1", JSON.stringify({ [`${hub}|${vault}|parachute:vault`]: [{ hub, vault }] }));
   }, { hub: new URL(hubState().origin).origin, vault: VAULT });
   // the self-test, as every saved start has passed it (auth.setup.ts)
-  await page.goto("/settings");
+  await page.goto("/settings/applets");
   await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
   await page.context().storageState({ path: SAVED });
 });

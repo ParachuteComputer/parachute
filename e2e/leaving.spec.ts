@@ -29,7 +29,7 @@ test("leaving by Back, a tab or the phone's Back, while it records or after it s
     await signIn(first);
     // as the shared start has it (e2e/auth.setup.ts): the settings note the sign-in wrote taken away, the self-test passed
     for (const n of await api(hubState(), "GET", "notes?tag=parachute-settings")) await api(hubState(), "DELETE", `notes/${n.id}`);
-    await first.goto("/settings");
+    await first.goto("/settings/applets");
     await expect(first.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
     await context.storageState({ path: signedIn });
     // closed: a page of the first that refreshed would retire the sign-in the phone holds

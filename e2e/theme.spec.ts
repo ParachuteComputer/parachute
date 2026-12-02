@@ -67,7 +67,7 @@ test("a running applet restyles too", async ({ page }) => {
 });
 
 test("the first change in Settings copies the built-in theme into the home vault, and it is the theme from then on", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/look");
   const look = page.getByRole("region", { name: "Look" });
   await expect(look.getByRole("status")).toHaveText("The built-in theme.");
   await look.getByRole("radio", { name: "Roomy" }).click();
@@ -114,7 +114,7 @@ test("the sky at a place's head follows the part of the day, looked at on each m
 // says what it does, says what the tap changed, and shows it in a small preview whose sheet comes up again on the
 // theme's own times: it rises when Flowing and is simply there when Still.
 test("Look says what each choice does, says what a tap changed, and shows it in a preview", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/look");
   const look = page.getByRole("region", { name: "Look" });
   const preview = look.getByRole("group", { name: "Preview" });
   const sheet = preview.locator(".look-preview-sheet");

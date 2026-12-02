@@ -23,7 +23,7 @@ test("at 390 px, Parachute Simplified with a pin and a New applet: every place o
   try {
     made = (await api(ai, "POST", "notes", { path: `Applets/Clients board ${stamp}`, extension: "html", tags: ["applet"], content: "<h1>Clients</h1>",
       metadata: { applet: { contract: 2, id: `clients-${stamp}`, name: "Clients board", glyph: "☷" } } }) as Row).id;
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     const onBar = page.getByRole("group", { name: "On the bar" });
     await onBar.getByText("Pin another applet").click();
     await onBar.getByRole("button", { name: "Pin Recipe box" }).click();
