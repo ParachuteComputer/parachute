@@ -71,7 +71,7 @@ Three layers, from what no record can touch to what is most yours.
    **A place is where you left it; a second tap goes to its top.** A tap on another place shows it as you left it (the
    note you were reading). A tap on the place you are in goes to its top and adds no step: an applet's own screens
    close (in Vault, back to the vault's notes), and the page scrolls to its top. On a page of Settings, Settings' top is
-   its list: a tap on Settings goes there. An applet opened from the list lights
+   its list: a tap on Settings opens it, a step like any link. An applet opened from the list lights
    **Applets** while it is in front; a pinned one lights its own place.
 2. **Applets is your bundle.** Every applet the open bundle offers ([Bundles](#bundles)), in one plain list. In the starting layout, that
    is every applet in every vault this device opens, with Parachute's own under **From Parachute**. Vaults are not on it, save one kind: a vault of yours that the bundle draws applets
@@ -94,7 +94,7 @@ Three layers, from what no record can touch to what is most yours.
    what you did, and the app's ‹ is followed by the name of the screen it goes to: *‹ Settings*, *‹ Applets*,
    *‹ Kitchen* (each entry of the tab's history keeps what its screen was called, `src/ui/history.ts`; an entry whose
    screen said nothing is named by its place; on a narrow screen the name gives way and the arrow stays).
-   Settings › Add a Parachute › Back is Settings. Back never adds a step: no screen's Back is a link to a fixed place
+   Settings › Vaults › Add a Parachute › Back is Vaults. Back never adds a step: no screen's Back is a link to a fixed place
    (until 12-01 Add a Parachute's was, to the list). On the first screen of a start, or a screen a link from outside
    opened, there is no step back: the app's Back goes to the place that screen names (the list, or Settings for a
    screen of Settings'), in its place, and says so, and the phone's Back leaves the app. A dead end ("Not here", a
