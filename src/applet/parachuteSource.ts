@@ -1,4 +1,4 @@
-// Parachute's own applets (docs/design/PARACHUTE-SOURCE.md): Notes, Journal, Capture, Vault, Connect and Home. They load
+// Parachute's own applets (docs/design/PARACHUTE-SOURCE.md): Notes, Journal, Capture, Recorder, Vault, Connect and Home. They load
 // from the Parachute source and never from a vault: the copy built into the app, or a newer one published on
 // parachute.computer, signed with a key on PARACHUTE_KEYS, checked here when it is taken and again each time it loads.
 // The applet screen decides by the address alone (`parachute:<name>`) before anything is read from a vault, so nothing a
@@ -8,6 +8,8 @@ import captureRecord from "../../applets/capture.json";
 import captureBody from "../../applets/capture.tsx?raw";
 import journalRecord from "../../applets/journal.json";
 import journalBody from "../../applets/journal.tsx?raw";
+import recorderRecord from "../../applets/recorder.json";
+import recorderBody from "../../applets/recorder.tsx?raw";
 import vaultRecord from "../../applets/vault.json";
 import vaultBody from "../../applets/vault.tsx?raw";
 import homeRecord from "../../applets/home.json";
@@ -36,7 +38,7 @@ export const PARACHUTE_PUBLISHER = "https://parachute.computer/applets/";
 export const INDEX_KIND = 30481;
 export const INDEX_D = "parachute-applets";
 
-export const OFFICIAL_NAMES = ["notes", "journal", "capture", "vault", "connect", "home"] as const;
+export const OFFICIAL_NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"] as const;
 export type OfficialName = (typeof OFFICIAL_NAMES)[number];
 export type OfficialRecord = { path: string; extension: "tsx" | "jsx" | "html"; tags: string[]; fields: Record<string, unknown> };
 export type Official = { name: OfficialName; version: number; record: OfficialRecord; body: string; from: "app" | "update" };
@@ -67,6 +69,7 @@ const own = (name: OfficialName, r: Shipped, body: string): Official => ({
 export const BUNDLED: Record<OfficialName, Official> = {
   capture: own("capture", captureRecord as Shipped, captureBody),
   journal: own("journal", journalRecord as Shipped, journalBody),
+  recorder: own("recorder", recorderRecord as Shipped, recorderBody),
   vault: own("vault", vaultRecord as Shipped, vaultBody),
   home: own("home", homeRecord as Shipped, homeBody),
   notes: own("notes", notesRecord as Shipped, notesBody),

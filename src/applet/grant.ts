@@ -87,7 +87,7 @@ export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOpti
   }
   out.push(...appLines(g.app));
   if (g.pickOne) out.push({ text: "Work in one of your vaults at a time: the one you pick", stress: false });
-  if (g.reach?.includes("voice")) out.push({ text: "Record from your microphone when you press record (the app shows its own recorder)", stress: false });
+  if (g.reach?.includes("voice")) out.push({ text: "Record from your microphone when you press record, until you stop it (the app shows that it is recording)", stress: false });
   out.push(...serviceLines(g.services ?? [], keyring));
   if (g.techne) out.push(...techneLines(g.techne));
   // what it reads as the person on Techne could leave through a server it declares: said, as for its notes

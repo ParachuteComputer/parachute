@@ -24,6 +24,17 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   await expect(frame.getByRole("dialog")).toContainText("Richard Powers");
   await frame.getByRole("dialog").getByRole("button", { name: "Finished" }).click();
   await expect(frame.getByRole("dialog")).toHaveCount(0);
+  // Choice says what the chosen one does, and changes with a tap; Said says what a tap did (T-476 coherence)
+  const choice = frame.locator("section#Choice");
+  await expect(choice.getByRole("radio", { name: "Flowing" })).toHaveAttribute("aria-checked", "true");
+  await expect(choice).toContainText("Sheets rise and pages ease in, briefly.");
+  await choice.getByRole("radio", { name: "Still" }).click();
+  await expect(choice.getByRole("radio", { name: "Still" })).toHaveAttribute("aria-checked", "true");
+  await expect(choice).toContainText("Nothing moves.");
+  const said = frame.locator("section#Said");
+  await expect(said.getByRole("status")).toHaveText("");
+  await said.getByRole("button", { name: "Keep it" }).click();
+  await expect(said.getByRole("status")).toHaveText("Saved to Inbox. It shows in Vault.");
   // what useSaved keeps is there on coming back
   const count = frame.locator("section#useSaved");
   await count.getByRole("button", { name: "Count one more" }).click();
@@ -34,4 +45,22 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole("link", { name: "Parts for building applets" }).click();
   await expect(page.frameLocator("iframe.applet-frame").locator("section#useSaved")).toContainText("1 so far");
+});
+
+// Daylight (an e-paper screen's choice, kept on the device): the look's mark reaches the applet's frame, so the kit's
+// Daylight rules apply there: the Meter's track has an edge (its tint is transparent in Daylight) and the Tag that
+// wants the person is inverted, not a near-black on black.
+test("in Daylight, the parts drawn in an applet's frame follow Daylight's own rules", async ({ page }) => {
+  await page.goto("/applets");
+  await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));
+  await page.goto("/parts");
+  const frame = page.frameLocator("iframe.applet-frame");
+  await expect(frame.locator("html")).toHaveAttribute("data-look", "daylight");
+  const track = frame.locator("section#Meter .pa-meter").first();
+  await expect.poll(() => track.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("inset");
+  const wants = frame.locator("section#Tag .pa-tag-wants").first();
+  const [bg, ink] = await wants.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(bg).not.toBe(ink);
+  await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
 });

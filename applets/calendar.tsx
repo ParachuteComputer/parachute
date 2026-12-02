@@ -234,7 +234,7 @@ const CSS = `
 .cal-desc { white-space: pre-wrap; }
 .cal-form { display: grid; gap: 12px; max-width: 26rem; }
 .cal-form label { display: grid; gap: 4px; font-size: var(--fs-small); color: var(--muted); }
-.cal-form input { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.cal-form input { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 8px; }
 .cal-form .cal-check { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .cal-times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .quiet { color: var(--muted); }

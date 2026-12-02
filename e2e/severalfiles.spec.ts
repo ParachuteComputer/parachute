@@ -22,7 +22,7 @@ test("an applet of several files: the card lists them, it runs with its own part
     const files: Record<string, string> = {};
     for (const [name, ext] of [["books", "tsx"], ["shelf", "tsx"], ["book-drawer", "tsx"], ["styles", "css"]]) files[name] = (await put({ path: `${base}/${name}`, extension: ext, body: src(`${name}.${ext}`) })).id;
     const main = await put({ path: base, extension: "tsx", tags: ["applet"], body: src("main.tsx"), fields: { applet: { contract: 2, id: `reading-${stamp}`, name: `Reading ${stamp}`, glyph: "❧",
-      access: [{ vault: "here", allow: [{ path: "Books/", verbs: ["read", "create", "update"] }] }] }, needs: 10 } });
+      access: [{ vault: "here", allow: [{ path: "Books/", verbs: ["read", "create", "update"] }] }] }, needs: 13 } });
 
     await page.goto(`/v/kitchen/a/${main.id}`);
     await page.getByRole("button", { name: "Show details" }).click();

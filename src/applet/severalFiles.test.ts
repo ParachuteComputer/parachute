@@ -111,7 +111,7 @@ describe("the frame's loader", () => {
 });
 
 describe("the checker, as an AI or a person runs it before writing", () => {
-  const record = (files: { name: string; extension: string; body: string }[], needs = 10) => ({ path: "Applets/Reading", extension: "tsx", tags: ["applet"],
+  const record = (files: { name: string; extension: string; body: string }[], needs = 13) => ({ path: "Applets/Reading", extension: "tsx", tags: ["applet"],
     fields: { applet: { contract: 2, id: "reading", name: "Reading", access: [{ vault: "here", allow: [{ path: "Books/", verbs: ["read"] }] }] }, needs }, body: MAIN, files });
   const ALL = [{ name: "shelf", extension: "tsx", body: SHELF }, { name: "books", extension: "tsx", body: BOOKS }, { name: "styles", extension: "css", body: CSS }];
   it("a whole folder passes", async () => {
@@ -119,12 +119,12 @@ describe("the checker, as an AI or a person runs it before writing", () => {
     expect([...r.errors, ...r.warnings, ...r.conformance.map((c) => c.what)]).toEqual([]);
   });
   it("says what is missing, what doesn't compile, what goes around the kit, and an older app", async () => {
-    const said = async (files: typeof ALL, needs = 10) => { const r = await checkAppletRecord(record(files, needs)); return [...r.errors, ...r.warnings, ...r.conformance.map((c) => `${c.rule}: ${c.text}`)].join(" | "); };
+    const said = async (files: typeof ALL, needs = 13) => { const r = await checkAppletRecord(record(files, needs)); return [...r.errors, ...r.warnings, ...r.conformance.map((c) => `${c.rule}: ${c.text}`)].join(" | "); };
     expect(await said(ALL.filter((f) => f.name !== "books"))).toMatch(/imports "\.\/books", and there is no file "books"/);
     expect(await said([...ALL.filter((f) => f.name !== "shelf"), { name: "shelf", extension: "tsx", body: "export function Shelf( {" }])).toMatch(/file "shelf" does not compile/);
     expect(await said([...ALL.filter((f) => f.name !== "styles"), { name: "styles", extension: "css", body: ".x { color: #c33; }" }])).toMatch(/colors: styles: /);
     expect(await said([...ALL, { name: "spare", extension: "tsx", body: "export {};" }])).toMatch(/file "spare" is in its folder, and nothing imports it/);
-    expect(await said(ALL, 9)).toMatch(/needs app level 10/);
+    expect(await said(ALL, 12)).toMatch(/needs app level 13/);
     expect(await said([...ALL.filter((f) => f.name !== "books"), { name: "books", extension: "tsx", body: `export const titleOf = (p: string) => require("./other")(p);\n` }])).toMatch(/requires "\.\/other" without importing it/);
     expect(await said([...ALL.filter((f) => f.name !== "books"), { name: "books", extension: "tsx", body: `import x from "lodash";\nexport const titleOf = (p: string) => x(p);\n` }])).toMatch(/file "books" imports "lodash"/);
   });

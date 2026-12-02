@@ -13,6 +13,11 @@
 //                                              Parachute's own Vault only (T-476): the vaults the person reaches that this
 //                                              device doesn't hold; hide one from its list or show it again, and open one
 //                                              for reading (both during a tap); refused to any other applet
+//     newVault({vault?, folder?})              Parachute's own Vault only: the shell's New vault screen, during a tap;
+//                                              with a folder of a vault: Share this folder (its notes move to the new vault)
+//     move({vault, id, if_updated_at, to, folder})
+//                                              Parachute's own Vault only, during a tap: a note to another folder, or to
+//                                              another vault (a copy there, the original deleted): {id, vault, path}
 //     types({vault})                           its types and tags, with counts and declared fields
 //     query({vault, type?, tag?, search?, path?, where?, sort?, limit?, offset?})
 //                                              a page of records (no body): {records, more}
@@ -77,6 +82,7 @@ export { storagePath };
 import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import { packMethods } from "./packs.ts";
+import { cleanFolder, moveRecord, pathIn } from "../../vault/move.ts";
 import { importName, isSelf, namesOf as peopleNamesOf, readChanges, readImports, readWriters, writer, writerKey, type Imports, type PeopleNames, type Writers } from "../changes.ts";
 import { keptWriters } from "../../vault/writersKept.ts";
 import { isAppOwn, titleOf } from "../../vault/notes.ts";
@@ -179,6 +185,10 @@ export type VaultsDeps = {
   /** Parachute's own Vault: open a vault this device doesn't hold, for reading (the hub's consent); during a tap. The
    *  page leaves for the hub. */
   openOther?(ref: string): Promise<void>;
+  /** Parachute's own Vault: the shell's New vault screen (T-476), during a tap; `folder`: Share this folder, from `vault`. */
+  newVault?(share?: { vault: string; folder: string }): Promise<void>;
+  /** Parachute's own Vault (T-476): it may move notes, during a tap of the person's. */
+  moves?: { tapped(): boolean };
   /** Parachute's own Vault: what the person says of a vault for their AI (its line, whether it is their main vault),
    *  kept by the vault's door; null when the door keeps none. `say` sets the line, during a tap. */
   words?(key: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
@@ -565,6 +575,48 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         run: async (p) => { if (!deps.words) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.words(p.vault) }; } },
       say: { cap: null, validate: one((p) => (hasOnly(p, ["vault", "line"]) && str(p.vault, 500) && typeof p.line === "string" && p.line.length <= 640 ? p as { vault: string; line: string } : null)),
         run: async (p) => { if (!deps.say) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.say(p.vault, p.line) }; } },
+      // T-476: Move, Parachute's own Vault only, during a tap: a note to another folder (a new path, the same note) or
+      // to another vault (a copy there, then the original deleted: vault/move.ts). Never the app's own or code, never a
+      // published note to another vault (its link would break: unpublish it first). `folder`: "" is no folder
+      move: { cap: null,
+        validate: one((p) => (hasOnly(p, ["vault", "id", "if_updated_at", "to", "folder"]) && str(p.vault, 500) && typeof p.id === "string" && ID.test(p.id) && str(p.if_updated_at, 64)
+          && str(p.to, 500) && typeof p.folder === "string" && p.folder.length <= 200 ? p as { vault: string; id: string; if_updated_at: string; to: string; folder: string } : null)),
+        async run(p: { vault: string; id: string; if_updated_at: string; to: string; folder: string }, _s, ctx) {
+          if (!deps.moves) throw new ContractError(ERROR_CODES.notGranted);
+          if (!deps.moves.tapped()) throw new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
+          held(p.vault); held(p.to); ctx.charge(6);
+          // both vaults held for writing: a move out of (or into) one held for reading is refused before anything is copied
+          const lv = (k: string) => deps.list().find((x) => x.key === k)?.level ?? null;
+          for (const k of [p.vault, p.to]) if (lv(k) !== "write") throw refuse(`you can only read ${deps.list().find((x) => x.key === k)?.name ?? "that vault"} here`);
+          const folder = p.folder.trim() ? cleanFolder(p.folder) : "";
+          if (folder === null) throw refuse("that isn't a folder a note can move into");
+          let now: Rec & { extension?: unknown };
+          try { now = await getRec(p.vault, p.id, false); } catch (e) { throw failed(e); }
+          if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: it stays where it is");
+          // the version the person saw, as for any change
+          if (p.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${p.vault} ${p.id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
+          const toPath = pathIn(folder, now.path);
+          if (!writablePath(toPath)) throw refuse("that isn't a place a note can move to");
+          const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
+          if (p.to !== p.vault) {
+            if (isPublic(now)) throw refuse("it is published: unpublish it first, then move it");
+            // as create: never into a type that publishes what it is given there
+            const pub = await publishingTypes(p.to);
+            if ([...now.types, ...now.tags].some((t) => pub.has(t))) throw refuse("its type publishes what it is given in that vault: publishing is sharing's");
+            // as remove: its deletion here must be one that can be put back
+            try { await deps.request(p.vault, "GET", `/${doors.from}/${encodeURIComponent(now.id)}/versions?limit=1`); }
+            catch { throw refuse("this vault keeps no history, so a note moved out of it couldn't be put back here"); }
+          }
+          try {
+            const r = await moveRecord((v, m, path, body) => deps.request(v, m, path, body), doors, p.vault, now.id, p.to, toPath, p.if_updated_at);
+            return { id: r.id, vault: p.to, path: toPath };
+          } catch (e) {
+            if ((e as { status?: number })?.status === 403) throw refuse(`you can only read ${deps.list().find((x) => x.key === p.to)?.name ?? "that vault"}`);
+            throw failed(e);
+          }
+        } },
+      newVault: { cap: null, validate: one((p) => (hasOnly(p, ["vault", "folder"]) && (p.vault === undefined || (str(p.vault, 500) && typeof p.folder === "string" && p.folder.length <= 200)) ? p as { vault?: string; folder?: string } : null)),
+        run: async (p: { vault?: string; folder?: string }) => { if (!deps.newVault) throw new ContractError(ERROR_CODES.notGranted); if (p.vault) held(p.vault); await deps.newVault(p.vault ? { vault: p.vault, folder: p.folder ?? "" } : undefined); return { ok: true }; } },
       openOther: { cap: null, validate: one((p) => (hasOnly(p, ["ref"]) && str(p.ref, 500) ? p as { ref: string } : null)),
         run: async (p) => { if (!deps.openOther) throw new ContractError(ERROR_CODES.notGranted); await deps.openOther(p.ref); return { ok: true }; } },
       types: {
@@ -953,7 +1005,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         async run({ vault }: { vault: string }, _s, ctx) {
           const v = held(vault); ctx.charge(1);
           if (!deps.manage) throw refuse("this Parachute can't manage who reaches a vault");
-          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your hub (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing.`, act: "Continue" });
+          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your hub (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing. On your hub's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
           await deps.manage(vault);
           return null;
         },

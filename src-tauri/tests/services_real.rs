@@ -44,21 +44,24 @@ async fn the_relay_takes_a_file_and_gives_it_back() {
     let (Some(k), Ok(relay)) = (keys(), std::env::var("BUZZ_RELAY")) else { eprintln!("skipped: BUZZ_RELAY/BUZZ_KEYS unset"); return };
     let b = broker("relay", &k, &[json!({ "id": "rooms", "kind": "nostr-relay", "url": relay, "media": true, "publish": [9] })]);
     let png = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../e2e/fixtures/seedlings.png")).unwrap();
-    let d = b.upload(&k, "s", "rooms", &B64.encode(&png), "image/png").await.unwrap();
+    let d = b.upload(&k, "s", "rooms", &B64.encode(&png), "image/png", false).await.unwrap();
     let sha = d["sha256"].as_str().unwrap().to_string();
     let got = b.media(&k, "s", "rooms", &sha, "png").await.unwrap();
     assert_eq!(B64.decode(got.body).unwrap(), png);
 
-    // a screenshot as a Mac saves it (iCCP, pHYs, iDOT, eXIf, iTXt, tIME), which the relay refuses as it is: it goes
-    // cleaned, and comes back by the hash of the cleaned bytes. Its pixels are new each run, so it is a real upload.
+    // a screenshot as a Mac saves it (iCCP, pHYs, iDOT, eXIf, iTXt, tIME), which the relay refuses as it is: Rooms'
+    // path (applets/room.tsx `forTheRoom`) cleans it (services.cleanImage) and uploads that, read back by the hash of the
+    // cleaned bytes. Its pixels are new each run, so it is a real upload.
     let mut img = images::gradient(64, 40, 0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_le_bytes();
     img.put_pixel(0, 0, image::Rgba([t[0], t[1], t[2], 255]));
     img.put_pixel(1, 0, image::Rgba([t[3], t[4], t[5], 255]));
     let raw = images::macos_png_of(&img);
-    let clean = parachute_lib::media::clean(raw.clone()).unwrap();
+    let refused = b.upload(&k, "s", "rooms", &B64.encode(&raw), "image/png", false).await.unwrap_err();
+    eprintln!("as made: {}", refused.message);
+    let clean = B64.decode(parachute_lib::services::clean_image(&B64.encode(&raw)).await.unwrap()).unwrap();
     assert_ne!(clean, raw);
-    let d = b.upload(&k, "s", "rooms", &B64.encode(&raw), "image/png").await.unwrap();
+    let d = b.upload(&k, "s", "rooms", &B64.encode(&clean), "image/png", false).await.unwrap();
     let sha = d["sha256"].as_str().unwrap().to_string();
     assert_eq!(sha, parachute_lib::services::sha256_hex(&clean), "named by the cleaned bytes: {d}");
     let got = B64.decode(b.media(&k, "s", "rooms", &sha, "png").await.unwrap().body).unwrap();

@@ -249,9 +249,9 @@ const lasted = (r: Run) => { const ms = (time(r.ended) ?? Date.now()) - Date.par
 const metaOf = (r: Run) => [r.now ?? (r.state === "working" ? "starting" : r.summary), r.state === "working" ? `${lasted(r)} so far` : agoText(r.ended ?? r.started), money(r.cost), r.task].filter(Boolean).join(" · ");
 
 const CSS = `
-.facts { color: var(--muted); font-size: var(--fs-small); margin: 0 0 14px; }
-.now { margin: 0 0 14px; }
-.part { margin: 14px 0 0; }
+.facts { color: var(--muted); font-size: var(--fs-small); margin: 0 0 12px; }
+.now { margin: 0 0 12px; }
+.part { margin: 12px 0 0; }
 .part h2 { font-size: var(--fs-label); color: var(--muted); margin: 0 0 4px; font-weight: 600; }
 .part p { margin: 0 0 4px; white-space: pre-wrap; }
 .step { color: var(--muted); }

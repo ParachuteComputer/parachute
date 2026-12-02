@@ -62,7 +62,7 @@ test("rooms on a real relay: a voice note, a link, a saved file, an attached fil
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();
     const card = page.getByRole("region", { name: /asking for access/ });
-    await expect(card).toContainText("Record from your microphone when you press record (the app shows its own recorder)");
+    await expect(card).toContainText("Record from your microphone when you press record, until you stop it (the app shows that it is recording)");
     await expect(card).toContainText("Open web addresses in your browser: what it reads could leave in an address it opens");
     await expect(card).toContainText("Save files to your device's Downloads");
     await expect(card).toContainText("Ask you to pick a file or picture to give it");
@@ -128,8 +128,17 @@ test("rooms on a real relay: a voice note, a link, a saved file, an attached fil
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();
     await frame(page).getByRole("region", { name: "Your rooms" }).getByRole("button", { name: new RegExp(`Shed ${stamp}`) }).click({ timeout: 30_000 });
     await expect(frame(page).getByLabel(`Message Shed ${stamp}`)).toHaveValue(`half a thought ${stamp}`);
-    const kept = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("parachute.applet-storage.v1:")));
-    expect(kept).toHaveLength(1);
+    // kept once: Rooms has one store on this device (its draft and what it last showed in it), under its own subject
+    // (src/shell/saved.ts SAVED_PREFIX, src/applet/grants.ts subjectOf). The Vault applet keeps its own, beside it: where
+    // you were, which folders were open, saved views (applets/vault.tsx useSaved), so the count is of Rooms' key, not all
+    const store = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith("parachute.applet-storage.v1:")).map((k) => [k, localStorage.getItem(k) ?? ""])));
+    const mineKey = `parachute.applet-storage.v1:${encodeURIComponent(`${VAULT}\u0000${made.id}`)}`;
+    const vaultKey = `parachute.applet-storage.v1:${encodeURIComponent(`${VAULT}\u0000parachute:vault`)}`;
+    expect(Object.keys(store).filter((k) => k.startsWith(`parachute.applet-storage.v1:${encodeURIComponent(VAULT)}%00${made.id}`))).toEqual([mineKey]);
+    expect(store[mineKey]).toContain(`half a thought ${stamp}`);
+    // and what is kept beside it is the Vault applet's view state and nothing else (no key, token or note text)
+    expect(Object.keys(store).filter((k) => k !== mineKey && k !== vaultKey)).toEqual([]);
+    if (store[vaultKey]) expect(Object.keys(JSON.parse(store[vaultKey]) as object).filter((k) => !/^(at|open:.+|view:.+|puts:.+)$/.test(k))).toEqual([]);
   } finally {
     bob.close();
     await made.remove();

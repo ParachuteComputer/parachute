@@ -30,7 +30,7 @@ const shipped = defaults.map((b) => b.id);
 // Parachute's own applets and where they are published: as src/applet/parachuteSource.ts has them (it imports the
 // app's build, so it can't be read from here; src/shell/bundleTrust.test.ts holds the two in step)
 const PARACHUTE_PUBLISHER = "https://parachute.computer/applets/";
-const OFFICIAL_NAMES = ["notes", "journal", "capture", "vault", "connect", "home"];
+const OFFICIAL_NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"];
 
 type Args = { hub: string; vault: string; token: string; applets: string[]; vars: Record<string, string>; bar: string[] | null; start: string | null; services: { name: string; kind: string; url: string }[]; apply: boolean; bundle: string | null; bundleName: string | null; sources: string[]; parachute: string[] | "all" | null };
 
