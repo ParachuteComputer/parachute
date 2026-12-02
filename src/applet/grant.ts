@@ -52,7 +52,7 @@ export const grantExpiry = (from: Date): Date => new Date(from.getTime() + GRANT
 
 export const grantOf = (m: Manifest, vault: string, opens: readonly Opens[], app: readonly AppWord[] = [], services: readonly Service[] = [], signals: readonly Signal[] = [], settings?: SettingsSection | null, techne?: Techne | null, pickOne = false): Grant =>
   ({ applet: { id: m.id, name: m.name }, vault, allow: m.allow.map((r) => ({ path: r.path, verbs: [...r.verbs] })), opens: opens.map((o) => ({ ...o })), app: [...app], ...(services.length ? { services: services.map((s) => ({ ...s })) } : {}), ...(m.reach?.length ? { reach: [...m.reach] } : {}),
-    ...(signals.length ? { signals: signals.map((s) => ({ ...s })) } : {}), ...(settings ? { settings: { ...settings } } : {}), ...(techne ? { techne: { at: techne.at, can: [...techne.can] } } : {}), ...(pickOne ? { pickOne: true } : {}) });
+    ...(signals.length ? { signals: signals.map((s) => ({ ...s })) } : {}), ...(settings ? { settings: { ...settings } } : {}), ...(techne ? { techne: { at: techne.at, can: [...techne.can], ...(techne.circles ? { circles: techne.circles.map((c) => ({ ...c })) } : {}) } } : {}), ...(pickOne ? { pickOne: true } : {}) });
 
 /** A note's path as a rule may judge it: plain segments only, no percent-encoded dot, slash, backslash or percent. */
 const plainPath = (path: unknown): path is string => typeof path === "string" && !/%(?:2e|2f|5c|25)/i.test(path) && inScope([""], path);

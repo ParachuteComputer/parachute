@@ -3,7 +3,7 @@
 // request to Techne through a broker of its own (services signed in as a program, which the applet's `services` never
 // reach). The check itself is the module's (applet/modules/techne.ts).
 import type { TechneDeps } from "../applet/modules/techne";
-import { askOf, capRecord, capScope, isWrite, METHODS, TECHNE_ME_ID, techneServiceId, techneServices, WHO_AM_I, type Techne, type TechneCap } from "../applet/techne";
+import { askOf, capRecord, capScope, isWrite, serviceOf, techneServices, WHO_AM_I, type Techne, type TechneCap } from "../applet/techne";
 import { deviceTechne, type Signed } from "../applet/techneGrants";
 import { approvalFor, floorOf, raiseFloor, signApproval, signsHere } from "../applet/approvalStore";
 import { revokeFloor, type Subject } from "../applet/approvals";
@@ -17,7 +17,7 @@ export type TechneShell = {
   /** this device's grants subject for the applet (grants.ts subjectOf) */
   subject: string;
   /** the grant's key and code now, and the applet's approval subject and asks' hash (for its capabilities' approvals) */
-  now: () => { grantKey: string; code: string; asks: string; approval: Subject; under: number | null } | null;
+  now: () => { grantKey: string; code: string; asks: string; approval: Subject; under: number | null; circles: readonly string[] } | null;
   confirm: (q: { title: string; body: string; act: string }) => Promise<"yes" | "no" | "untapped">;
   shell: () => Shell;
 };
@@ -60,16 +60,26 @@ export async function takeBackTechne(o: Pick<TechneShell, "subject" | "name"> & 
 export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
   const writes = o.techne.can.filter(isWrite);
   let broker: Promise<Broker | null> | null = null;
-  const open = () => (broker ??= nativeNow().then((native) => native
-    ? createBroker({ native, session: `t${Math.random().toString(36).slice(2)}`, applet: { name: o.name, subject: o.subject }, services: techneServices(o.techne), hubs: knownHubs(), emit: () => {}, shell: o.shell() })
-    : null));
+  // the circles ticked now (in the applet's signed approval): a new pick opens a new broker with them
+  const picked = () => [...(o.now()?.circles ?? [])].sort();
+  let openedFor = "";
+  const open = () => {
+    const circles = picked();
+    // the old one is closed before the new one opens: no call goes out on circles no longer ticked once they changed
+    const closing = broker && openedFor !== circles.join(" ") ? broker.then((b) => b?.close()).catch(() => {}) : null;
+    if (closing) broker = null;
+    openedFor = circles.join(" ");
+    return (broker ??= Promise.resolve(closing).then(() => nativeNow()).then((native) => native
+      ? createBroker({ native, session: `t${Math.random().toString(36).slice(2)}`, applet: { name: o.name, subject: o.subject }, services: techneServices(o.techne, circles), hubs: knownHubs(), emit: () => {}, shell: o.shell() })
+      : null));
+  };
   const send = async (http: "GET" | "POST", nsid: string, params: Record<string, string>, input: unknown) => {
     const b = await open();
     if (!b) throw new Error("Techne needs the Parachute app on a device, which holds your key");
     const q = new URLSearchParams(params).toString();
-    // each capability has its own token; who am I has one that can do nothing else (never a write's, which would be
-    // asked for before the person allowed that write)
-    const service = Object.prototype.hasOwnProperty.call(METHODS, nsid) ? techneServiceId(METHODS[nsid].cap) : TECHNE_ME_ID;
+    // each capability has its own token (its circle methods another, reaching circles); who am I has one that can do
+    // nothing else (never a write's, which would be asked for before the person allowed that write)
+    const service = serviceOf(nsid);
     const r = await b.fetch({ service, path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
       ...(http === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(input ?? {}) } : {}) });
     return { status: r.status, body: r.body };
@@ -79,6 +89,7 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
     ask: (cap) => o.confirm(askOf(o.name, o.techne, cap)),
     grant: async (cap) => { const n = o.now(); if (!n) throw new Error("it isn't allowed"); await deviceTechne().grant(o.subject, n.grantKey, cap, await signedFor(o)); },
     send,
+    circles: async () => picked(),
     me: async () => {
       const r = await send("GET", WHO_AM_I, {}, undefined);
       const b = (r.body ?? {}) as { did?: unknown; handle?: unknown };

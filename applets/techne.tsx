@@ -1,33 +1,37 @@
-// Techne (docs/design/TECHNE.md): your profile and your recent posts on Techne, read as you with your key, and a line to
-// post in one of your circles. Reading is on its card; the first post asks you, on Parachute's own sheet, and your yes
-// is signed for this one thing. Install: scripts/install-applets.ts techne --set techne=<the AppView's origin>
-// --set circle=<a circle's DID>.
+// Techne (docs/design/TECHNE.md): your profile on Techne and one circle's posts, read as you with your key, a line to
+// post there, and Delete on what this applet posted. Reading is on its card, where you tick the circle; the first post
+// asks you, on Parachute's own sheet, and your yes is signed for this one thing. It can delete only what it posted.
+// Install: scripts/install-applets.ts techne --set techne=<the AppView's origin> --set circle=<a circle's DID>
+// --set circleName=<what to call it>.
 import { useEffect, useState } from "react";
 import { Empty, List, Loading, Page, Problem, ready, techne, toast, when, Write } from "parachute";
 
 type Profile = { did: string; handle?: string; displayName?: string; bio?: string };
-type Rec = { uri: string; value: { text?: string; createdAt?: string }; time: string };
+type Post = { uri: string; author: string; record: { text?: string; createdAt?: string } };
 
-// the circle a post goes to (createCirclePost's `collective`), filled in when it is installed
+// the circle it works in (its card names it, and you tick it there), filled in when it is installed
 const CIRCLE = "{{circle}}";
-const POSTS = (limit: number) => ({ query: JSON.stringify({ where: { all: [{ type: { is: "pub.techne.draft.post" } }, { author: { is: "$viewer" } }] } }), limit });
+const CIRCLE_NAME = "{{circleName}}";
+const rkeyOf = (uri: string) => uri.split("/").pop() ?? "";
 
 export default function Techne() {
   const [me, setMe] = useState<Profile | null>(null);
-  const [posts, setPosts] = useState<Rec[] | null>(null);
+  const [posts, setPosts] = useState<Post[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  // what it posted while open: the only posts it offers to delete (the shell lets it delete no other)
+  const [mine, setMine] = useState<string[]>([]);
 
   const load = async () => {
     try {
       const who = await techne.me();
-      const [profile, recent] = await Promise.all([
+      const [profile, circle] = await Promise.all([
         techne.call<Profile>("social.scenius.getProfile", { params: { did: who.did } }),
-        techne.call<{ records: Rec[] }>("pub.techne.draft.query.listRecords", { params: POSTS(10) }),
+        techne.call<{ posts: Post[] }>("social.scenius.listCirclePosts", { params: { collective: CIRCLE } }),
       ]);
       setMe(profile);
-      setPosts(recent.records);
+      setPosts(circle.posts);
       setError(null);
     } catch (e) { setError(e); }
   };
@@ -39,13 +43,22 @@ export default function Techne() {
     setBusy(true);
     try {
       // the first time, Parachute asks you whether it may post as you; Not now leaves it unsent
-      await techne.call("social.scenius.createCirclePost", { input: { collective: CIRCLE, post: { text: t, createdAt: new Date().toISOString() } } });
+      const made = await techne.call<{ uri: string }>("social.scenius.createCirclePost", { input: { collective: CIRCLE, post: { text: t, createdAt: new Date().toISOString() } } });
+      setMine((m) => [...m, made.uri]);
       setText("");
       toast("Posted");
       await load();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Not posted");
     } finally { setBusy(false); }
+  };
+  const remove = async (uri: string) => {
+    try {
+      await techne.call("social.scenius.deleteCirclePost", { input: { collective: CIRCLE, rkey: rkeyOf(uri) } });
+      setMine((m) => m.filter((x) => x !== uri));
+      toast("Deleted");
+      await load();
+    } catch (e) { toast(e instanceof Error ? e.message : "Not deleted"); }
   };
 
   const name = me?.displayName || me?.handle || "You";
@@ -54,10 +67,11 @@ export default function Techne() {
       {error ? <Problem error={error} onRetry={load} /> : me === null ? <Loading /> : <>
         {me.handle && <p className="quiet">@{me.handle}</p>}
         {me.bio && <p>{me.bio}</p>}
-        <Write label="Post in your circle" labelled value={text} onChange={setText} onSend={post} send="Post" canSend={!!text.trim()} busy={busy} maxLength={2000} />
+        <Write label={`Post in ${CIRCLE_NAME}`} labelled value={text} onChange={setText} onSend={post} send="Post" canSend={!!text.trim()} busy={busy} maxLength={2000} />
         {posts && posts.length
-          ? <List label="Your recent posts" rows={posts.map((p) => ({ key: p.uri, title: p.value.text ?? "", meta: when.day(p.value.createdAt ?? p.time) }))} />
-          : <Empty>Nothing posted yet.</Empty>}
+          ? <List label={`In ${CIRCLE_NAME}`} rows={posts.map((p) => ({ key: p.uri, title: p.record.text ?? "", meta: when.day(p.record.createdAt ?? ""),
+              ...(mine.includes(p.uri) ? { aside: "Delete", label: `Delete “${(p.record.text ?? "").slice(0, 40)}”`, onPress: () => void remove(p.uri) } : {}) }))} />
+          : <Empty>Nothing posted in {CIRCLE_NAME} yet.</Empty>}
       </>}
     </Page>
   );

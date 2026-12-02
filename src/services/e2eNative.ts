@@ -235,8 +235,9 @@ export function e2eNative(secretHex: string): Native {
         if (passcode === null) throw { code: "passcode_unset", message: "This asks your passcode, and this device has none yet: set one in Settings → Security." };
         if (code !== passcode) throw { code: "passcode", message: code === null ? "Your passcode is needed for this." : "That passcode isn't it." };
       }
-      const hook = window as unknown as { __parachuteE2EApprove?: string; __parachuteE2EApprovals?: string[] };
+      const hook = window as unknown as { __parachuteE2EApprove?: string; __parachuteE2EApprovals?: string[]; __parachuteE2EApprovalContents?: string[] };
       (hook.__parachuteE2EApprovals ??= []).push(name);
+      (hook.__parachuteE2EApprovalContents ??= []).push(content);
       if (hook.__parachuteE2EApprove === "cancel") throw { code: "unlock", message: "The device unlock was cancelled or failed." };
       const c = JSON.parse(content) as { subject?: { hub?: string; vault?: string; record?: string } };
       if (d !== `${c.subject?.hub}|${c.subject?.vault}|${c.subject?.record}`) throw { code: "bad_request", message: "The approval names another applet than it says." };

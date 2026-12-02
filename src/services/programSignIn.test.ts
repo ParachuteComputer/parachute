@@ -4,7 +4,8 @@
 // event is never taken, and the person's switch ends it.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { startTechne, rpcScope, METHODS as APP_METHODS, type Account } from "../../e2e/services/techne";
+import { startTechne, rpcScope, CIRCLE_SPACE, METHODS as APP_METHODS, type Account } from "../../e2e/services/techne";
+const CIRCLE = "did:plc:garden2circle2aaaaaaaaaa";
 import { METHODS, parseTechne, scopeOf, TECHNE_ME_ID, techneServices } from "../applet/techne";
 import { makeDpopKey, programSession, programSignIn, ProgramRefused, type Fetch, type ProofTemplate, type SignedProof } from "./programSignIn";
 
@@ -84,13 +85,26 @@ describe("program sign-in", () => {
     const t = parseTechne({ at: `${ap.origin}/`, can: ["read", "post", "follow"] });
     if (!t.ok || !t.techne) throw new Error("not parsed");
     expect(Object.keys(METHODS).filter((m) => !APP_METHODS.includes(m))).toEqual([]);
-    expect(scopeOf(t.techne, "post")).toBe(`atproto ${rpcScope("social.scenius.createCirclePost", ap.did)}`);
+    expect(scopeOf(t.techne, "post", true)).toBe(`atproto ${rpcScope("social.scenius.createCirclePost", ap.did)} ${rpcScope("social.scenius.deleteCirclePost", ap.did)} ${CIRCLE_SPACE}`);
     const services = techneServices(t.techne);
     // the shell's own services, as the web build's signer runs them: read signs in and reads; it can't post
     const read = services.find((x) => x.id === "techne-read")!.program!;
     const s = programSession({ ...base(), clientId: read.client, scope: read.scope });
     expect((await s.request("GET", `${ap.origin}/xrpc/social.scenius.getProfile?did=${maya.did}`, { "atproto-proxy": read.proxy })).status).toBe(200);
     expect((await s.request("POST", `${ap.origin}/xrpc/social.scenius.offerConnection`, { "atproto-proxy": read.proxy }, new TextEncoder().encode(JSON.stringify({ subject: "did:plc:someone" })))).status).toBe(403);
+  });
+
+  it("a circle is reached only with the circles' space: the public read token is refused there; the circles token reads it", async () => {
+    const t = parseTechne({ at: `${ap.origin}/`, can: ["read"], circles: [{ id: CIRCLE, name: "Garden" }] });
+    if (!t.ok || !t.techne) throw new Error("not parsed");
+    const services = techneServices(t.techne, [CIRCLE]);
+    const plainRead = services.find((x) => x.id === "techne-read")!.program!, circles = services.find((x) => x.id === "techne-read-circles")!.program!;
+    const url = `${ap.origin}/xrpc/social.scenius.listCirclePosts?collective=${CIRCLE}`;
+    // the public token doesn't list the method at all; a token with the method but no space is refused by the door too
+    const noSpace = programSession({ ...base(), scope: `atproto ${rpcScope("social.scenius.listCirclePosts", ap.did)}` });
+    expect((await noSpace.request("GET", url, { "atproto-proxy": plainRead.proxy })).status).toBe(403);
+    const s = programSession({ ...base(), clientId: circles.client, scope: circles.scope });
+    expect((await s.request("GET", url, { "atproto-proxy": circles.proxy })).status).toBe(200);
   });
 
   it("signs in with the key and reads its own profile", async () => {

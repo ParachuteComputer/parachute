@@ -53,16 +53,39 @@ call goes through the shell.
 3. **Each call:** to the PDS with the token and a new DPoP proof; a platform method carries `atproto-proxy`, and the
    PDS sends it on to the AppView. The applet sees neither key nor token.
 4. **Who am I:** `techne.me()` answers `{did, handle}` from the PDS's `com.atproto.server.getSession`.
-5. **Parachute is one app on Techne.** Every applet signs in under Parachute's `client_id`,
-   `https://parachute.computer/techne/client-metadata.json` (`PARACHUTE_CLIENT_ID`; the site's PR
-   ParachuteComputer/parachute.computer#200, Aaron merges), listing every method in the table below. It names the app
-   and grants nothing: each token is still bound to the person's key and their switch. Techne sees
-   "Parachute", not each applet; which applet may do what is the shell's to hold, and the token's scope backs it.
+5. **Parachute is one app on Techne.** Every applet signs in under Parachute's `client_id` for that Techne instance:
+   `https://parachute.computer/techne/client-metadata.json` for techne.computer, `…/techne/staging/client-metadata.json`
+   for its staging (`instanceOf`; the site's PR ParachuteComputer/parachute.computer#200, Aaron merges). Each lists
+   every method in the table below with that instance's AppView DID, and the circles' space; the app's
+   `tools/techne-client-metadata.ts` makes both. It names the app and grants nothing: each token is still bound to the
+   person's key and their switch. Techne sees "Parachute", not each applet; which applet may do what is the shell's
+   to hold, and the token's scope backs it.
+6. **The shell is the only gate on which app the key signs in to.** Techne has no way to hold a key to some apps or
+   scopes (Lucian, 12-01: "if you're using nostr login it's up to you to only log into the right apps with that key").
+   So the key never leaves the native side, and Rust signs a proof only for a program service the shell declared, with
+   Parachute's client_id. **Ending one applet** is the shell's too: Rust keeps an applet's tokens only while it has a
+   session open, and drops them (and their DPoP keys) when its last one closes: Revoke here does at once, a Revoke on
+   another device once this device has read it and every frame of that applet here has closed;
+   it never signs in for it again unless it runs again, allowed. A token already given lasts at most its hour on
+   Techne, unusable without its DPoP key (there is no refresh: a new sign-in is the only way on). Test:
+   `techne_program.rs` "a new sign-in after its last session closed". The person's switch on Techne ends every applet at once.
+
+### Techne instances
+
+| `at` | PDS | AppView DID (`atproto-proxy`, each `rpc:` scope's `aud`) | client_id |
+|---|---|---|---|
+| `https://techne.computer/` | pds.techne.town | `did:web:techne.computer` | `…/techne/client-metadata.json` |
+| `https://beacon-staging.gitcoin.co/` | pds.beacon-staging.gitcoin.co | `did:plc:3kq2zbktb5riq7mof3noi5n7` (on its own PLC, plc.beacon-staging.gitcoin.co) | `…/techne/staging/client-metadata.json` |
+| any other (a test's stand-in) | itself | `did:web:<its host>` | `<at>client-metadata.json` |
+
+Read from each AppView's own DID document (12-01): staging's `/.well-known/did.json` names a did:plc, not a did:web,
+so the DID can't be made from the host. A new instance is a row here and a file on the site.
 
 ## The declaration (`fields.techne`)
 
 ```json
-"techne": { "at": "https://techne.computer/", "can": ["read", "post", "follow"] }
+"techne": { "at": "https://techne.computer/", "can": ["read", "post", "follow"],
+            "circles": [{ "id": "did:plc:…", "name": "Garden" }] }
 ```
 
 - `at`: the AppView's origin (https; http only to `localhost`/`127.0.0.1`, for building and tests). Accounts on
@@ -70,6 +93,8 @@ call goes through the shell.
   hub (the same check as services). Normalised as a service's url.
 - `can`: the capabilities it may ask for, each once, from the table below. Unknown words refuse the whole declaration
   (the applet opens, reaches nothing on Techne, and its settings page says why).
+- `circles` (with `read` or `post`): the circles it works in, 1 to 8, each its collective's DID and the applet's name
+  for it (shown quoted, as its own word). The person ticks which of them it may use, on its card; see Circles.
 - An applet in someone else's vault gets no Techne, as it gets no services.
 - **Techne is not a service.** A `services` entry whose origin is the applet's `at`, or a Techne origin the shell knows
   (`techne.computer`, `techne.town`, `pds.techne.town`), is refused at parse. Otherwise an applet could declare the
@@ -83,10 +108,9 @@ signed, for any applet: default deny.
 
 | Capability | The card says | Methods (spike in bold) | Granted |
 |---|---|---|---|
-| `read` | **Read what you see on Techne at techne.computer, your private circles included, as you** | **`social.scenius.getProfile`**, **`pub.techne.draft.query.listRecords`**, `query.getRecords`, `query.countRecords`, **`social.scenius.listCirclePosts`**, `getCircleThread`, `listCircleProfiles` | on the card (Allow) |
-| `post` | Post as you in your circles | **`social.scenius.createCirclePost`** | asked the first time |
+| `read` | **Read what you see on Techne at techne.computer as you, and the circles you tick** | **`social.scenius.getProfile`**, `pub.techne.draft.query.listRecords`, `query.getRecords`, `query.countRecords`; in a circle ticked: **`social.scenius.listCirclePosts`**, `getCircleThread`, `listCircleProfiles` | on the card (Allow), circles ticked there |
+| `post` | Post as you in the circles you tick (and delete what it posted) | **`social.scenius.createCirclePost`**, **`social.scenius.deleteCirclePost`** (only a post this applet made: see Circles) | asked the first time |
 | `follow` | Follow people as you (anyone can see who you follow) | **`social.scenius.offerConnection`** | asked the first time |
-| `delete` | Delete any of your posts in your circles | `social.scenius.deleteCirclePost` (it deletes any post of the person's there, not only this applet's) | asked the first time |
 | `profile` | Change your Techne profile | `social.scenius.putProfile`, `putCircleProfile`, `deleteCircleProfile` | asked the first time; passcode each time, if set |
 | `ask` | Post asks for help as you | `social.scenius.createAsk`, `deleteAsk` | asked the first time |
 | `private` | Keep its own private notes on Techne (its app space) | `permissioned.*` in its own space only | asked the first time |
@@ -100,17 +124,47 @@ program; the shell refuses all of them first.
 Only `read`, `post` and `follow` are in the spike. The rest are the plan; each needs its card words tested and, for
 `profile`'s passcode, a Rust gate keyed on the method (as `join` ops are keyed on a body field today).
 
+## Circles
+
+A circle's posts are private: in Techne's spaces, a token reaches a circle only with a `space:` scope for it (an OAuth
+grant that names none reaches no space: techne.computer/docs/private-space). Lucian (12-01): an app asks for "a subset
+of what an app registers in its client json … to have access to two circles specifically you'd use
+`space:pub.techne.draft.space.circle?skey=did:plc:circleA`". The program door, tried on staging (12-01), takes a scope
+word only as the client metadata lists it: `…circle?skey=<one circle>` is refused (400 `invalid_scope`) under
+`…circle?authority=*`, `…circle`, `…?skey=*` and `space:*?authority=*`, and taken only when listed itself. A public
+file can't list each person's circles. So:
+
+- Parachute's file lists every circle (`space:pub.techne.draft.space.circle?authority=*`), and **the shell narrows**.
+- The applet names its circles (`circles`); **the person ticks them on its card** (*Which of your Techne circles may it
+  use?*, «Garden»); Allow needs one (an applet that names circles is about them; one that reads only public things
+  names none). The card starts from the circles its last approval held. The ticked set is signed into the applet's own approval (`circles`, beside
+  `vaults`, and in the asks' hash), so only the person's key can widen it and every device reads the same.
+- **Circle methods have a token of their own** (`techne-read-circles`, `techne-post-circles`), asked for only when
+  something was ticked; the token for public reads (`techne-read`) has no `space:` scope and reaches no circle.
+- **Rust holds every call on a circles token to the circles the shell declared** from the signed approval
+  (`program.rs circle_ok`: the GET's `collective`, or the POST body's, once, one of the service's `circles`), whatever
+  the applet sends. Rust doesn't read the approval itself: the shell's web side declares the services, as for every
+  service (Left). The web side checks first, with the
+  applet's words: a circle its card doesn't name is `out_of_scope`, one not ticked `not_granted`.
+- **Delete what it posted, nothing else.** Techne's `deleteCirclePost` deletes any of the person's posts in a circle,
+  and there is no session-held delete upstream (Lucian: "it's lexicon based and that has no concept of sessions").
+  Rust keeps each post an applet made (`collective rkey`, per applet and key, on disk) and sends a delete only for one
+  of those; once deleted it is forgotten. Test: `techne_program.rs` "deletes only what it posted" (another applet, a
+  post it didn't make, a second delete: all refused before Techne hears of them).
+- Changing which circles: Revoke, then Allow with other ticks (a Change line like a vault pick's is Next).
+
 ## Read on the card, each write at first use
 
 - **The card** says, under *Act as you on Techne*: *As you on Techne at techne.computer (your key): reads what you see
-  there, your private circles included.* and, under *Ask before it acts as you*: *Asks you first, once, before it can
-  post as you in your circles, or follow people as you (anyone can see who you follow) at techne.computer.* Allow grants what the card says: read. When
-  the applet also declares a server, a stressed line says *What it reads on Techne, your private circles too, could
-  reach mail.example*. The declaration is part of the grant's key (`grantKey`) and the asks' hash, only when declared,
+  there, and the circles you tick.* (no circles declared: *no private circles*) and, under *Ask before it acts as you*:
+  *Asks you first, once, before it can post as you in the circles you tick (and delete what it posted), or follow
+  people as you (anyone can see who you follow) at techne.computer.* Then the circle ticks. Allow grants what the card
+  says: read, in the circles ticked. When the applet also declares a server, a stressed line says *What it reads on
+  Techne, the circles you tick too, could reach mail.example*. The declaration is part of the grant's key (`grantKey`) and the asks' hash, only when declared,
   so every grant and approval made before holds.
 - **The first write** of a capability needs a **tap in the applet** (as an approval does, `useTapOnce`), then the
-  shell's own sheet: *«Techne» wants to post as you on Techne. In your circles at techne.computer, using your Techne
-  account. Once you allow it, it does this without asking again. Take it back any time in Settings → Applets.*
+  shell's own sheet: *«Techne» wants to post as you on Techne. In the circles you ticked at techne.computer, using your
+  Techne account. It can delete only what it posted. Once you allow it, it does this without asking again. Take it back any time in Settings → Applets.*
   **Cancel** / **Allow from now on**. Without a tap the call is refused, so an applet can't raise the sheet on its own.
   Cancel refuses this call and asks again at the next tapped one.
 - **Allow signs an approval naming exactly that capability.** It is the same signed approval as an applet's
@@ -159,24 +213,28 @@ other applets, a vault writer (an AI with a key to the home), someone holding th
 | A vault writer (an AI with write on the home) grants a capability | It has no key, so it can't sign an approval; a forged one fails `decide`. It can delete one: the applet asks again (the narrow side). |
 | Changed code keeps the grants | The capability approval names the code hash and the asks hash: changed code asks again for each write. |
 | A signed request is replayed or lifted to another call | The sign-in proof names the challenge (used once), the server, the app and the DPoP key; each request's DPoP proof names its method and URL, the token and the server's nonce. |
-| An applet reads private circles and sends them to a server it declared | It can, as it can with its notes: that is what a server is. The card says so on a stressed line naming each host (`techneOutLine`). Test: "the card". |
+| An applet reads the circles ticked and sends them to a server it declared | It can, as it can with its notes: that is what a server is. The card says so on a stressed line naming each host (`techneOutLine`). Test: "the card". |
 | An applet names a server of its own as `at`, to get signatures | It gets a sign-in proof for its own server only: the proof names that server's URL and host, the challenge and a DPoP key, so it can't be used at Techne. The card names the host. |
 | Revoke, then Allow the same version, revives the old writes | The capability approval names the applet approval it was given under (`n`); a new Allow is a new one, so each write asks again. Test: "Revoke the applet, then Allow the same version again". |
-| `post` used to delete the person's other posts | `post` is creating only; `deleteCirclePost` deletes any of their posts, so deleting is its own capability (`delete`). Test: "post creates only". |
+| `post` used to delete the person's other posts | Rust sends `deleteCirclePost` only for a post that applet made with that key (kept on disk); anything else is refused before it leaves. Test: `techne_program.rs` "deletes only what it posted". |
+| An applet reads or posts in a circle the person didn't tick | Its circle calls go on a token of their own, and Rust sends one only naming a ticked circle (`circle_ok`). The token itself reaches every circle (Techne's program door takes no narrower word), so this is the shell's gate alone. Tests: `techne_program.rs` "a token does only its capability's methods", `techne.test.ts` "a circle call goes only to a circle … ticked". |
 | The AppView, or something between, lies or listens | https only (http to this device for building); no redirect followed; no cookies; the token is asked for only at the server the challenge was asked of. A forged `getSession` misleads only what the applet shows. |
 | Someone with the unlocked phone grants a capability | The device unlock (or passcode) to sign it, as approving code. For `profile`, the passcode each time (planned). |
 | Every applet on a lost phone keeps acting on Techne | Turn *Programs can sign in with this key* off on Techne, from any device: one switch ends it. |
 | A compromised web side of the shell | Out of scope, as in SERVICES.md: it already holds vault tokens. Rust holds what it can: a program service's scope is sign-in and named platform methods of one AppView, and each request goes only to who am I or a method its token's scope names (`program.rs`; test: `techne_program.rs` "a token does only its capability's methods"). Which capabilities an applet has is still the web side's. |
 
-**Left, said plainly.** `read` reads what the person can see on Techne, private circles included, because a program's
-token isn't narrowed by space today (Techne's "tokens with no scope claim" reach the whole store); the card says so. A
-narrower read waits on Techne letting a program ask for scopes. The capability check runs in the shell's web side; Rust
+**Left, said plainly.** A token for circles reaches every circle the person is in, on Techne's side: the program door
+takes no narrower `space:` word than the public file lists (Circles). Which circles an applet may use is the shell's
+gate alone, in Rust; a narrower token waits on Techne's program door matching scopes as a subset (Lucian's words), or
+on the person's own token minted per circle. The token for public reads names no `space:` scope, so on Techne's
+side it reaches no space at all. The capability check runs in the shell's web side; Rust
 signs in for the scope the web side declares, if it is sign-in and platform methods only, and sends each request only
 for a method in it (Techne refuses any scope beyond Parachute's own metadata). An applet's own `services` can't declare
 `auth: "program"` (the web side's parse refuses it); Rust can't tell the shell's Techne broker from an applet's, as it
 can't tell any service's origin from the web side's word. Techne's hosts are a fixed list, so a
 staging host or an alias of the AppView declared as a plain service isn't caught until Rust can probe an origin for an
-AppView. After Allow a write goes without asking (that is the grant); each signed request is in the applet's signing
+AppView. Ending one applet's sign-ins is the shell's (it drops the tokens and never signs in again for it); a token
+already handed out lives until its hour ends, as Techne offers no revoke of one program sign-in. After Allow a write goes without asking (that is the grant); each signed request is in the applet's signing
 log. A device that never saw a taking back takes an older approval put back in its place, as with every approval
 today; deleting one only makes the applet ask again. Before each write the capability's approval is read from the home
 vault itself, not the copy kept of it, so a taking back on another device counts at once; offline, no write goes.
@@ -192,14 +250,15 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
    token never crossing to the web side). Left: the capability table itself in Rust (which capability the person
    allowed is the web side's word); a probe that refuses an AppView origin as a plain service; the approval prompt in
    words of the capability; the passcode gate for `profile`.
-2. **Parachute's client metadata:** written and in review (parachute.computer#200, `/techne/client-metadata.json`);
-   live once Aaron merges it. Until then a real sign-in's challenge answers 400 `invalid_client`.
-3. **From the Techne team:** an account on staging to run the applet against the real thing (the stand-in answers
-   401 once a token has ended or the switch is off, and the shell signs in again on that; what the real PDS answers
-   there isn't documented); whether a program can
-   be held to `space:` scopes so `read` needn't see every private circle; ending one applet's token without turning
-   programs off; whether `deleteCirclePost` can be held to what one session wrote.
-4. **Settings → Techne:** the key's ID (npub), whether Techne lets programs sign in with it (a signed `getSession`),
+2. **Parachute's client metadata:** written and in review (parachute.computer#200, one file per instance); live once
+   Aaron merges it. Until then a real sign-in's challenge answers 400 `invalid_client`.
+3. **Change which circles** from Settings and over the applet (a Change line, as a vault pick has), not only by Revoke
+   and Allow again; and the person's own circles offered by name, once a program can list them.
+4. **From the Techne team (answered 12-01, Lucian):** space scoping is the 0016 shape and an app asks a subset of its
+   client metadata; no platform way to hold a key's sign-ins to some apps; no session-held delete. Still to ask: whether
+   the *program* door will match `space:` words as a subset (today it matches them as written), so a token can be one
+   circle's.
+5. **Settings → Techne:** the key's ID (npub), whether Techne lets programs sign in with it (a signed `getSession`),
    and the link to the account page.
 
 ## The spike (PR to next)

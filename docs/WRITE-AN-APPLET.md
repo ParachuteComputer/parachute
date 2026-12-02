@@ -145,6 +145,11 @@ person's yes is signed for that one thing. Call `techne.me()` for who it acts as
 input })` for a method in TECHNE.md's table; any other method is refused. Techne's AppView can't be one of its
 `services`. Level 8. A worked one: `applets/techne.tsx`.
 
+A circle's posts need `circles`: `"circles": [{ "id": "did:plc:…", "name": "Garden" }]`, each circle's collective DID
+and your name for it. The person ticks which ones it may use, on its card. A circle method (`listCirclePosts`,
+`createCirclePost`, …) names its circle in `collective`. A circle not ticked is `not_granted`; one your card doesn't
+name is `out_of_scope`. `deleteCirclePost` deletes only a post your applet made itself.
+
 ## The code
 
 For `tsx` or `jsx`: one module. Its **default export is a React component** (a function, or what `memo` returns), and
