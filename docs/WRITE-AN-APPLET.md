@@ -227,7 +227,7 @@ The kit is the standard library: for each thing an applet needs, there is one pa
 all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
 [COMPONENTS.md](COMPONENTS.md): every part with when to use it, what to use instead, its props and an example. It is
 made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
-at Settings › Your AI › Parts for building applets. Reach for the part before writing your own:
+at Applets › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
@@ -505,7 +505,7 @@ An applet looks like the rest of Parachute without any CSS of its own. Three ste
    `Drawer` holds a detail or a short form, and `toast` says what an action did. Each part follows the person's
    theme and their look (paper, almanac, book, daylight), light and dark, on a phone and a computer. Every part,
    with when to use it and the code that draws it: [COMPONENTS.md](COMPONENTS.md); drawn live in the app at
-   Settings › Your AI › Parts for building applets.
+   Applets › Parts for building applets.
 2. **Plain HTML is drawn too.** `<h1>`, `<p>`, `<ul>`, `<table>`, `<blockquote>`, `<button>`, `<input>` and
    `<select>` come out in the theme. That is for an applet written as an HTML page, where the parts' classes give
    the same look as the parts (`<button class="pa-button pa-primary">`, `<div class="pa-card">`), and for text in
