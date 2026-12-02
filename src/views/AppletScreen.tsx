@@ -477,10 +477,14 @@ export default function AppletScreen() {
     if (!signedFor || !entry || !rec || loaded.state !== "ok" || !keys) return;
     let on = true;
     // the asks' hash is taken with the pick the newest approval holds, read before it (docs/ACCESS.md proposal 5)
-    void approvalFor(approvalSubject(rec, entry.noteId, entry.manifest.id), keys.html, loaded.asksFor).then((d) => { if (on) setSigned({ for: signedFor, d }); }, () => { if (on) setSigned({ for: signedFor, d: null }); });
+    void approvalFor(approvalSubject(rec, entry.noteId, entry.manifest.id), keys.html, (p) => loaded.asksFor(p.vaults, p.circles)).then((d) => { if (on) setSigned({ for: signedFor, d }); }, () => { if (on) setSigned({ for: signedFor, d: null }); });
     return () => { on = false; };
   }, [signedFor, recheck]); // eslint-disable-line react-hooks/exhaustive-deps
   const signedNow = signed && signed.for === signedFor ? signed.d : undefined;
+  // a card's circles start from the ones its newest approval held, once that is read: approving changed code doesn't
+  // ask them again from nothing
+  const signedRead = signedNow !== undefined;
+  useEffect(() => { setCirclesTicked(signedNow ? [...((signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? [])] : []); }, [signedFor, signedRead]); // eslint-disable-line react-hooks/exhaustive-deps
   // a device that allowed it waits for that read before starting it, up to APPROVALS_WAIT_MS: a taking back on another
   // device stops it before it runs. Slower than that (or offline), it starts on what this device allowed, and the answer
   // stops it when it comes (below). Review finding 16 (T-476); docs/design/APP-RECORD.md.
@@ -1023,10 +1027,11 @@ export default function AppletScreen() {
           const h = homeVault();
           const cardTicked = ticked ?? cardTicks();
           if (pickNow.asks && !approvedElsewhere && pickNow.canPick && !cardTicked.length) { setSigning("Tick at least one vault it may reach."); return; }
-          const cardCircles = entry.techne?.circles && !approvedElsewhere ? entry.techne.circles.map((c) => c.id).filter((id) => circlesTicked.includes(id)).sort() : null;
-          if (cardCircles && !cardCircles.length) { setSigning("Tick at least one circle it may use."); return; }
           const cardPick = pickNow.asks && !approvedElsewhere && pickNow.canPick ? pickToSign(cardTicked, h ? refOf(h) : null, refOf(rec), pickNow.one) : null;
           const signsNow = !approvedElsewhere && await signsHere();
+          // circles are kept only in a signed approval (Techne runs only where the key is): asked for only where Allow signs
+          const cardCircles = entry.techne?.circles && signsNow ? entry.techne.circles.map((c) => c.id).filter((id) => circlesTicked.includes(id)).sort() : null;
+          if (cardCircles && !cardCircles.length) { setSigning("Tick at least one circle it may use."); return; }
           // kept on this device only where approvals aren't checked: a device with an anchor alone reads signed picks only
           if (pickNow.asks && !approvedElsewhere && !signsNow && pickNow.canPick && approvalAt) setDevicePick(dOf(approvalAt), cardPick);
           if (signsNow) {

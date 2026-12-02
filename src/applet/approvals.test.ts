@@ -253,3 +253,32 @@ describe("a record's pick: \"one\" (proposal 5)", () => {
     expect(await asksHash(subject, "Applets/Rooms", { ...fields, pick: "one" })).not.toBe(before);
   });
 });
+
+describe("Techne circles in an approval (docs/design/TECHNE.md Circles)", () => {
+  const C = "did:plc:garden2circle2aaaaaaaaaa", C2 = "did:plc:bikes22circle2aaaaaaaaaa";
+  const fields = { applet: { contract: 2, id: "rooms", name: "Rooms" } };
+  it("none hashes exactly as before; ticked ones are in the hash, in any order alike", async () => {
+    const before = await asksHash(subject, "Applets/Rooms", fields, {}, null);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, null)).toBe(before);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [])).toBe(before);
+    const both = await asksHash(subject, "Applets/Rooms", fields, {}, null, [C, C2]);
+    expect(both).not.toBe(before);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [C2, C])).toBe(both);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [C])).not.toBe(both);
+  });
+  it("signed with the approval and read back by decide; none written when none ticked, or when it is a taking back", () => {
+    const c = approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null, circles: [C2, C] });
+    expect(c.circles).toEqual([C2, C].sort());
+    expect("circles" in approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null, circles: [] })).toBe(false);
+    expect("circles" in approvalContent({ subject, approved: false, code: "c", scope: "s", now: T0, seen: null, circles: [C] })).toBe(false);
+    const d = decide([sign(me, c)], subject, "c", "s", mine, T0, null);
+    expect(d.run && d.content.circles).toEqual([C, C2].sort());
+  });
+  it("circles that can't be read make the approval unreadable, never 'no circles' nor some of them", () => {
+    const base = approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null });
+    for (const circles of [[], ["did:plc:short"], [C, C], "x", [C, 1], Array.from({ length: 9 }, (_, i) => `did:web:c${i}.example`)]) {
+      const d = decide([sign(me, { ...base, circles })], subject, "c", "s", mine, T0, null);
+      expect(d.run, JSON.stringify(circles)).toBe(false);
+    }
+  });
+});

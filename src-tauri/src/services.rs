@@ -1370,11 +1370,15 @@ impl Broker {
                 if (200..300).contains(&res.status) {
                     if nsid == crate::program::CREATE_POST {
                         let made = B64.decode(&res.body).ok().and_then(|a| crate::program::created_key(body.as_deref(), &a));
+                        // the post is made either way: a list that can't be written costs only its later delete, said in
+                        // the log, never an answer that it failed (a retry would post it twice)
                         if let Some(k) = made {
-                            self.keep_post(&call.subject, &pubkey, &k, true)?;
+                            if self.keep_post(&call.subject, &pubkey, &k, true).is_err() {
+                                let _ = self.log(call, "posted, but kept no note of it: it can't delete this post".into(), None, false);
+                            }
                         }
                     } else if let Some(k) = deleting {
-                        self.keep_post(&call.subject, &pubkey, &k, false)?;
+                        let _ = self.keep_post(&call.subject, &pubkey, &k, false);
                     }
                 }
                 Ok(res)

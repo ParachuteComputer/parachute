@@ -64,7 +64,8 @@ call goes through the shell.
    scopes (Lucian, 12-01: "if you're using nostr login it's up to you to only log into the right apps with that key").
    So the key never leaves the native side, and Rust signs a proof only for a program service the shell declared, with
    Parachute's client_id. **Ending one applet** is the shell's too: Rust keeps an applet's tokens only while it has a
-   session open, and drops them (and their DPoP keys) when its last one closes, which Revoke does, from any device;
+   session open, and drops them (and their DPoP keys) when its last one closes: Revoke here does at once, a Revoke on
+   another device once this device has read it and every frame of that applet here has closed;
    it never signs in for it again unless it runs again, allowed. A token already given lasts at most its hour on
    Techne, unusable without its DPoP key (there is no refresh: a new sign-in is the only way on). Test:
    `techne_program.rs` "a new sign-in after its last session closed". The person's switch on Techne ends every applet at once.
@@ -135,12 +136,15 @@ file can't list each person's circles. So:
 
 - Parachute's file lists every circle (`space:pub.techne.draft.space.circle?authority=*`), and **the shell narrows**.
 - The applet names its circles (`circles`); **the person ticks them on its card** (*Which of your Techne circles may it
-  use?*, «Garden»); Allow needs one. The ticked set is signed into the applet's own approval (`circles`, beside
+  use?*, «Garden»); Allow needs one (an applet that names circles is about them; one that reads only public things
+  names none). The card starts from the circles its last approval held. The ticked set is signed into the applet's own approval (`circles`, beside
   `vaults`, and in the asks' hash), so only the person's key can widen it and every device reads the same.
 - **Circle methods have a token of their own** (`techne-read-circles`, `techne-post-circles`), asked for only when
   something was ticked; the token for public reads (`techne-read`) has no `space:` scope and reaches no circle.
-- **Rust holds every call on a circles token to a circle ticked** (`program.rs circle_ok`: the GET's `collective`, or the
-  POST body's, once, one of the declared `circles`), whatever the web side sends. The web side checks first, with the
+- **Rust holds every call on a circles token to the circles the shell declared** from the signed approval
+  (`program.rs circle_ok`: the GET's `collective`, or the POST body's, once, one of the service's `circles`), whatever
+  the applet sends. Rust doesn't read the approval itself: the shell's web side declares the services, as for every
+  service (Left). The web side checks first, with the
   applet's words: a circle its card doesn't name is `out_of_scope`, one not ticked `not_granted`.
 - **Delete what it posted, nothing else.** Techne's `deleteCirclePost` deletes any of the person's posts in a circle,
   and there is no session-held delete upstream (Lucian: "it's lexicon based and that has no concept of sessions").

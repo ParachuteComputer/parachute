@@ -65,9 +65,11 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
   let openedFor = "";
   const open = () => {
     const circles = picked();
-    if (broker && openedFor !== circles.join(" ")) { void broker.then((b) => b?.close()); broker = null; }
+    // the old one is closed before the new one opens: no call goes out on circles no longer ticked once they changed
+    const closing = broker && openedFor !== circles.join(" ") ? broker.then((b) => b?.close()).catch(() => {}) : null;
+    if (closing) broker = null;
     openedFor = circles.join(" ");
-    return (broker ??= nativeNow().then((native) => native
+    return (broker ??= Promise.resolve(closing).then(() => nativeNow()).then((native) => native
       ? createBroker({ native, session: `t${Math.random().toString(36).slice(2)}`, applet: { name: o.name, subject: o.subject }, services: techneServices(o.techne, circles), hubs: knownHubs(), emit: () => {}, shell: o.shell() })
       : null));
   };
