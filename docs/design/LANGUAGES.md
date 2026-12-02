@@ -33,6 +33,10 @@ Spanish with English sounds today. The rest is four more pull requests.
 - **Moving over.** A card SM-2 scheduled is replayed from its review lines, each in the local day it was written.
   Nothing is lost: the lines stay, and the next review adds one. A card whose fields don't account for every line (an
   older build answered it) is replayed too.
+- **History in fields too (T-566).** A card's `reviews` field holds its review lines, oldest first, the same lines its
+  body keeps, so Languages lists cards without their bodies, 500 a read (about 4 reads at 1,500 cards). A card reviewed
+  before that has its lines copied from its body into `reviews` once, on the first open; answering a card reads its
+  body first, so the body's lines and notes stay.
 - **A peek counts as Again for the schedule, not as a lapse.** FSRS models whether the word was retrieved, and after a
   peek it wasn't. Hard would still grow the interval (3 days to about 8). The answer side then offers only Again, and
   the card comes back a few cards on; its line says `peeked`. Peeks on lines SM-2 wrote count the same way when a card
