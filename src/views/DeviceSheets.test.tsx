@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heldFor, useDeviceSheets } from "./DeviceSheets";
 import { setRecorderBackend, sheetOf } from "../shell/recorder";
+import type { Live, Rec, RecorderBackend } from "../shell/recorder/types";
 import { memorySpool, webRecorder, type Media } from "../shell/recorder/web";
 
 // One sheet at a time (T-476): a second ask while one is open is a tap on another mic or attach control, and it is
@@ -137,4 +138,30 @@ describe("a screen that goes while it records", () => {
     await waitFor(() => expect(heldFor(id)).toHaveLength(0));
     vi.restoreAllMocks();
   });
+});
+
+// The quick sheet hands each whole part to its applet (`tell`), after asking the recorder which parts are whole. One
+// answer lost there (the phone, 12-02: evidence/quicksheet25) must not stop the parts going: the look is let go after a
+// few seconds and made again.
+describe("a recording for a note, while it records", () => {
+  afterEach(() => { cleanup(); setRecorderBackend(null); localStorage.removeItem("parachute.e2e.partSeconds"); vi.unstubAllEnvs(); });
+  it("a look at the recording that is never answered doesn't stop the next whole part being told", async () => {
+    // (the test build's short parts: a part is looked for from 3 s)
+    vi.stubEnv("VITE_E2E_SIGNER", "1");
+    localStorage.setItem("parachute.e2e.partSeconds", "4");
+    const t0 = Date.now();
+    const live = (): Live => ({ id: "r1abcdefg", subject: "s", name: "", state: "recording", held: "", seconds: (Date.now() - t0) / 1000, bytes: 0, levels: [], seq: Date.now() - t0 });
+    // the sheet's first look (from 3 s) is never answered; the shell's look for kept recordings, on opening, is
+    let looks = 0;
+    const list = vi.fn((): Promise<Rec[]> => (Date.now() - t0 > 2000 && ++looks === 1 ? new Promise<Rec[]>(() => {})
+      : Promise.resolve([{ ...live(), state: "recording", parts: 2, sealed: 1, type: "audio/ogg", started: t0 } as unknown as Rec])));
+    setRecorderBackend({ background: true, start: async () => live(), pause: async () => {}, resume: async () => {}, stop: async () => null, status: async () => live(), list,
+      part: async () => ({ bytes: new ArrayBuffer(0), type: "audio/ogg" }), whole: async () => null, rename: async () => {}, note: async () => {}, remove: async () => {} } as RecorderBackend);
+    const tell = vi.fn();
+    function Sheet() { const d = useDeviceSheets("Capture", true, "kitchen|capture"); return createElement("div", null, createElement("button", { onClick: () => void d.record(null, tell) }, "Say it"), d.ui); }
+    render(createElement(Sheet));
+    screen.getByText("Say it").click();
+    await waitFor(() => expect(tell).toHaveBeenCalledWith(1, "r1abcdefg"), { timeout: 12_000 });
+    expect(looks).toBeGreaterThan(1);
+  }, 15_000);
 });

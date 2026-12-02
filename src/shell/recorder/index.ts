@@ -40,16 +40,19 @@ function set(next: Live | null) {
 let asking: Promise<Live | null> | null = null;
 let failures = 0;
 const UNANSWERED_MS = 4000;
-const UNANSWERED = Symbol("unanswered");
+export const UNANSWERED = Symbol("unanswered");
+/** What `p` answers, or UNANSWERED after `ms` (an answer lost between the recorder and the page never comes). */
+export function answerWithin<T>(p: Promise<T>, ms = UNANSWERED_MS): Promise<T | typeof UNANSWERED> {
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<typeof UNANSWERED>((res) => { wait = setTimeout(() => res(UNANSWERED), ms); })]).finally(() => clearTimeout(wait));
+}
 export function refreshLive(): Promise<Live | null> {
   return (asking ??= (async () => {
     try {
       const r = await deviceRecorder();
       let now: Live | null;
-      let wait: ReturnType<typeof setTimeout> | undefined;
-      const lost = new Promise<typeof UNANSWERED>((res) => { wait = setTimeout(() => res(UNANSWERED), UNANSWERED_MS); });
       try {
-        const said = await Promise.race([r.status(live ? seq : 0), lost]);
+        const said = await answerWithin(r.status(live ? seq : 0));
         if (said === UNANSWERED) {
           console.warn(`recorder: a status ask had no answer in ${UNANSWERED_MS} ms; asked again`);
           if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
@@ -64,7 +67,7 @@ export function refreshLive(): Promise<Live | null> {
           return live;
         }
         now = null;
-      } finally { clearTimeout(wait); }
+      }
       set(now);
       if (now && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
       if (!now) stopTicking();

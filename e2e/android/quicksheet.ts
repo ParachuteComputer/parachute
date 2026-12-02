@@ -9,7 +9,7 @@
 // at the most, so 25 makes at least three).
 // RECORDER_WORDS_MINUTES: how long to wait after Send for the hub to write every part's words and the parts to come off.
 // RECORDER_VOICE: a 16-bit mono 48 kHz PCM file the debug build mixes into the microphone (RecorderService.kt TEST_VOICE).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FrameLocator, Page } from "@playwright/test";
@@ -24,7 +24,7 @@ const ph = await phone(process.argv[2]);
 const { hub, nsec } = ph.world;
 const log: string[] = [];
 const say = (line: string) => { const l = `${new Date().toISOString().slice(11, 19)} ${line}`; console.log(l); log.push(l); writeFileSync(join(out, "walk.log"), `${log.join("\n")}\n`); };
-const fail = async (why: string): Promise<never> => { await ph.shot("stopped").catch(() => {}); say(`FAILED: ${why}`); process.exit(1); };
+const fail = async (why: string): Promise<never> => { await ph.shot("stopped").catch(() => {}); say(`FAILED: ${why}`); await sh("dumpsys deviceidle unforce; dumpsys battery reset").catch(() => {}); process.exit(1); };
 const visible = (l: ReturnType<Page["locator"]>) => l.first().isVisible().catch(() => false);
 async function until(why: string, test: () => Promise<boolean>, s = 60) {
   for (let i = 0; i < s; i++) { if (await test().catch(() => false)) return; await wait(1000); }
@@ -182,7 +182,7 @@ const midWords = wordsIn(mid?.content ?? "");
 writeFileSync(join(out, "before-send.md"), mid?.content ?? "");
 writeFileSync(join(out, "before-send-attachments.json"), JSON.stringify(midAtts, null, 1));
 say(`before Stop: ${mid ? `${mid.path}: ${midParts} part(s) on the note, ${midWords} words written` : "no note yet (one part: it goes at Send)"}; the sheet says "${(await sheet().innerText()).replace(/\s+/g, " ").slice(0, 160)}"`);
-if (MINUTES >= 11 && midParts < 1) await fail("no part reached the note while it recorded");
+if (MINUTES >= 11 && midParts < whole) await fail(`${midParts} of the ${whole} whole part(s) reached the note while it recorded`);
 if (MINUTES >= 11 && process.env.RECORDER_VOICE && midWords === 0) say("NOTE: no words yet before Stop (the transcriber is slower than the parts)");
 if (midParts > 0 && await visible(sheet().getByRole("button", { name: "Cancel" }))) say("NOTE: Cancel is still offered though words are going");
 await ph.shot("words-while-recording");
@@ -194,6 +194,8 @@ await sheet().getByRole("button", { name: "Send", exact: true }).click();
 await until("the sheet didn't close after Send", async () => !(await visible(sheet())), 180);
 say(`sent at ${said}`);
 await ph.shot("sent");
+// (a one-part recording's note is made only now, by the applet, after the sheet closed)
+await until("no note after Send", async () => (await theNote()) !== null, 60);
 const note = (await theNote())!;
 const oneFile = async () => (await attachments(note.id)).filter((a) => a.metadata?.segment_index === undefined);
 await until("the one file didn't reach the note", async () => (await oneFile()).length === 1, 300);
@@ -222,8 +224,10 @@ try {
   const probe = execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_name,sample_rate", "-of", "json", ogg], { encoding: "utf8" });
   writeFileSync(join(out, "ffprobe.json"), probe);
   seconds = Number(JSON.parse(probe).format?.duration);
-  const errors = execFileSync("ffmpeg", ["-v", "error", "-i", ogg, "-f", "null", "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // (ffmpeg says a decode error on stderr, and still exits 0)
+  const errors = spawnSync("ffmpeg", ["-v", "error", "-i", ogg, "-f", "null", "-"], { encoding: "utf8" }).stderr ?? "";
   say(`ffprobe: ${seconds.toFixed(1)} s (the sheet said ${secondsOf(said)} s); decode errors: ${errors.trim() ? errors.trim().split("\n").length : 0}`);
+  if (errors.trim()) { writeFileSync(join(out, "decode-errors.txt"), errors); await fail(`the one file has decode errors: ${errors.trim().split("\n")[0]}`); }
 } catch (e) { say(`ffprobe failed: ${String((e as Error).message).slice(0, 200)}`); }
 const onPhone = await onDisk();
 say(`status asks let go unanswered (and asked again): ${unanswered()}`);
@@ -240,6 +244,6 @@ try {
   await captured.getByRole("button").first().click();
   await wait(6000);
   await ph.shot("note-with-words");
-} catch (e) { say(`(no note screen: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)})`); }
+} catch (e) { await fail(`Capture doesn't list the note, or it didn't open: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)}`); }
 say("WALK OK");
 process.exit(0);

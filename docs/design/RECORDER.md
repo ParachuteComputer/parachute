@@ -200,7 +200,7 @@ others; the folder, the note's shape and what Stop does are all in that one file
   the capture thread's `tryLocked` doesn't wait; a kept recording stays done; a call whose arguments can't be read is
   nobody's. (These test the helpers; `note()` and `list()` themselves run on the phone walk.)
 - `src/shell/recorder/index.test.ts`: one status ask at a time, five failures and it is gone, the clock asked through a
-  failed ask. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
+  failed ask, an ask never answered let go after four seconds and asked again (not taken as gone). `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
 - `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be
   sent or removed there.
 - `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add

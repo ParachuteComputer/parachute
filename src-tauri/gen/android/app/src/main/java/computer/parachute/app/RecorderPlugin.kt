@@ -92,13 +92,15 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   /** What the service says is going now, with the levels after `since`; null when its process isn't running (or
-   *  doesn't answer within a second: it died with the question). On the main thread. */
-  private fun state(since: Long, then: (Bundle?) -> Unit) {
+   *  doesn't answer within a second: it died with the question). On the main thread. `unanswered`: called instead of
+   *  `then(null)` when the service is linked but slow to answer, so the shell's clock doesn't take a slow recorder (the
+   *  screen just off, Doze) as one that ended. */
+  private fun state(since: Long, unanswered: (() -> Unit)? = null, then: (Bundle?) -> Unit) {
     val r = remote
     if (r == null) { main.post { then(null) }; return }
     var answered = false
     val once = { b: Bundle? -> if (!answered) { answered = true; then(b) } }
-    val late = Runnable { once(null) }
+    val late = Runnable { if (unanswered == null) once(null) else if (!answered) { answered = true; unanswered() } }
     val to = Messenger(Handler(Looper.getMainLooper()) { m -> main.removeCallbacks(late); once(m.data?.takeIf { it.getBoolean("live") }); true })
     try {
       r.send(Message.obtain(null, RecorderService.MSG_STATUS).apply { data = Bundle().apply { putLong("since", since) }; replyTo = to })
@@ -192,7 +194,8 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun status(invoke: Invoke) {
     val args = try { invoke.parseArgs(RecStatusArgs::class.java) } catch (e: Exception) { RecStatusArgs() }
-    state(args.since) { invoke.resolve(said(it)) }
+    // (no answer in a second: said as a failed ask, which the shell asks again, and takes as gone only five times running)
+    state(args.since, unanswered = { invoke.reject("The recorder didn't answer.") }) { invoke.resolve(said(it)) }
   }
 
   /** The applet a call is for; none said (Rust says so: `subject: null`) is the shell's own line, for whichever
