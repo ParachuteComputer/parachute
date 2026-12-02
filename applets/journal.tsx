@@ -59,9 +59,9 @@ function dayOf(path: string): Date | null {
 }
 
 const CSS = `
-.day { margin: calc(var(--gap) * 1.8) 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font: italic var(--fs-body) var(--serif); color: var(--muted); }
+.day { margin: calc(var(--gap) * 1.8) 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font: italic var(--fs-body) var(--serif); color: var(--muted); }
 /* an entry holds together: its time right over its words, a hairline to the next */
-.entry { padding: 10px 0 12px; }
+.entry { padding: 8px 0 12px; }
 .entry + .entry { border-top: var(--line-row); }
 .entry .when { margin-bottom: 2px; }
 .entry .when, .opened .when { font: 600 var(--fs-label) var(--sans); color: var(--muted); letter-spacing: .03em; }
@@ -69,7 +69,7 @@ const CSS = `
 .day, .entry .when { break-after: avoid; }
 .entry .voice { margin-left: 8px; font-size: var(--fs-label); color: var(--muted); }
 .entry .wait { font-style: italic; color: var(--muted); }
-.opened { margin: 0 0 18px; padding: 10px 14px; background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+.opened { margin: 0 0 16px; padding: 8px 12px; background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .opened .when { display: flex; justify-content: space-between; align-items: center; }
 .more { display: flex; justify-content: center; margin-top: var(--gap); }
 `;

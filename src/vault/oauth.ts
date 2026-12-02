@@ -94,6 +94,12 @@ export type Pending = {
   startedAt: number;
   /** whose the person said it is, on Add a Parachute (vault/whose.ts): kept when the sign-in comes back */
   whose?: "mine" | "theirs";
+  /** step "list" for New vault (T-476): the vault to make with the listing's token, and the person's line for it */
+  make?: { name: string; line?: string; move?: { from: string; folder: string } };
+  /** step "open" of a vault just made: the person's line for it, told to its door once it is open (vault/words.ts) */
+  say?: string;
+  /** step "open" of a vault just made by Share this folder: move this folder of that vault (its key) into it */
+  move?: { from: string; folder: string };
   /** how the person signs in at the hub: with this device's key (its key door) or on the hub's own page */
   how: "key" | "page";
   /** the hub says who sent each return (RFC 9207 `iss`): a return without its issuer is refused */
@@ -159,6 +165,8 @@ export function forgetClient(issuer: string) {
 }
 
 export type Begin = { parachute: Parachute; step: "list" | "open" | "manage"; vault?: string; level?: Level; why?: Why; back?: string; allow?: AllowAfter; home?: boolean; marks?: Pending["marks"]; whose?: "mine" | "theirs"; how: "key" | "page"; applet?: string;
+  /** New vault: make this vault with the listing's token (step "list"); then say its line once it is open (step "open") */
+  make?: Pending["make"]; say?: string; move?: Pending["move"];
   /** a new sign-in (not the next step of one): a registration a sign-in that never came back used is dropped */
   fresh?: boolean };
 
@@ -211,6 +219,7 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   const revocation = (meta as { revocation_endpoint?: unknown }).revocation_endpoint;
   const pending: Pending = { parachute, step: b.step, ...(b.step === "open" ? { vault: b.vault, level: b.level ?? "read" } : b.step === "manage" ? { vault: b.vault } : {}), why: b.why ?? "signin",
     ...(b.back ? { back: b.back } : {}), ...(b.allow ? { allow: b.allow } : {}), ...(b.step === "manage" && b.applet ? { applet: b.applet } : {}), ...(b.home ? { home: true } : {}), ...(b.marks ? { marks: b.marks } : {}),
+    ...(b.step === "list" && b.make ? { make: b.make } : {}), ...(b.step === "open" && b.say ? { say: b.say } : {}), ...(b.step === "open" && b.move ? { move: b.move } : {}),
     issuer: parachute.issuer, tokenEndpoint: meta.token_endpoint, ...(onOrigin(revocation, parachute.issuer) ? { revocationEndpoint: revocation } : {}),
     clientId, codeVerifier, state, redirectUri: redirect, startedAt: Date.now(), how: b.how, ...(b.whose ? { whose: b.whose } : {}), ...(iss ? { iss: true as const } : {}), ...(reserved ? { reserved: true as const } : {}) };
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending));

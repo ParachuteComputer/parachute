@@ -30,6 +30,8 @@ are in the applet guide, linked below.)
 | The microphone button: the app's own recorder | [`Record`](#record) |
 | A button in the app's look | [`Button`](#button) |
 | A short word after an action, rising at the foot of the screen and gone by itself | [`toast`](#toast) |
+| One of two to four, side by side, with a line under it saying what the chosen one does | [`Choice`](#choice) |
+| The one line that says what a tap just did, under the thing tapped | [`Said`](#said) |
 | What shows when there is nothing yet: a sprig and a line | [`Empty`](#empty) |
 | The quiet line while something is read | [`Loading`](#loading) |
 | What went wrong, said once, with Try again | [`Problem`](#problem) |
@@ -162,7 +164,7 @@ Level 7: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 Things of a kind, as rows under a label.
 
-**When.** Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.
+**When.** Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button; one that opens a page of its own says so with `go` (a ›), and its `aside` says what is set there now.
 
 **Instead.** Never a list element of your own, and never one `Card` per row. A status is a word in `aside` or `meta`, not a coloured pill.
 
@@ -193,6 +195,7 @@ Things of a kind, as rows under a label.
 | `rows[].under?` | `ReactNode` |
 | `rows[].label?` | `string` |
 | `rows[].data?` | `Record<string, string>` |
+| `rows[].go?` | `boolean` |
 
 ### Card
 
@@ -437,6 +440,57 @@ A short word after an action, rising at the foot of the screen and gone by itsel
 ```ts
 toast(text: string, opts?: { error?: boolean }): void
 ```
+
+### Choice
+
+One of two to four, side by side, with a line under it saying what the chosen one does.
+
+**When.** A setting: light or dark, how often, which view. Each option may say what it does (`says`), so the choice explains itself before and after the tap.
+
+**Instead.** More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.
+
+```tsx
+const [motion, setMotion] = useState<"flowing" | "still">("flowing");
+
+<Choice label="Motion" value={motion} onChange={setMotion} options={[
+  { value: "flowing", label: "Flowing", says: "Sheets rise and pages ease in, briefly." },
+  { value: "still", label: "Still", says: "Nothing moves." },
+]} />
+```
+
+| Prop | Type |
+|---|---|
+| `label` | `string` |
+| `options` | `readonly { value: T; label: string; says?: ReactNode }[]` |
+| `value` | `T` |
+| `onChange` | `(value: T) => void` |
+| `disabled?` | `boolean` |
+
+Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+
+### Said
+
+The one line that says what a tap just did, under the thing tapped.
+
+**When.** After a change that stays on the screen: a setting, a form you keep using. In ink with a tick; `then` says what follows, quieter.
+
+**Instead.** After an action that leaves the screen or finishes a task, `toast`. While reading, `Loading`. Never a status line of your own.
+
+```tsx
+const [said, setSaid] = useState("");
+
+<div>
+  <Button onClick={() => setSaid("Saved to Inbox.")}>Keep it</Button>
+  <Said then="It shows in Vault.">{said}</Said>
+</div>
+```
+
+| Prop | Type |
+|---|---|
+| `children?` | `ReactNode` |
+| `then?` | `ReactNode` |
+
+Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ## States
 

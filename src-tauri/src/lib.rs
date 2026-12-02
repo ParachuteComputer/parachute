@@ -9,6 +9,7 @@ mod cards;
 pub mod door;
 mod files;
 pub mod pictures;
+pub mod program;
 mod updates;
 pub mod key;
 pub mod keyring;
@@ -186,6 +187,7 @@ pub fn run() {
             services::svc_sign_event,
             services::svc_http,
             services::svc_upload,
+            services::svc_clean_image,
             services::svc_media,
             services::svc_private_open,
             services::svc_private_save,

@@ -379,36 +379,36 @@ function useClock(on: boolean) {
 const CSS = `
 .room { display: flex; flex-direction: column; height: var(--room-h, 100dvh); min-height: 0; color: var(--text); background: var(--bg); font: var(--fs-body)/var(--leading) var(--sans); }
 .room .quiet { color: var(--muted); }
-.room .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px var(--pad, 16px) 8px; background: linear-gradient(to bottom, var(--sky-top), var(--sky-mid)); }
+.room .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 8px var(--pad, 16px) 8px; background: linear-gradient(to bottom, var(--sky-top), var(--sky-mid)); }
 .room .top h2 { flex: 1; margin: 0; font: var(--title-weight) var(--fs-title)/1.1 var(--display, var(--serif)); letter-spacing: -.015em; }
 /* the rooms, a row at the head: the one you are in in bold and underlined, a diamond where something wants you */
-.room .rooms-row { flex-basis: 100%; display: flex; gap: 2px 14px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 0; }
-.room .to-room { flex: none; gap: 5px; min-height: 36px; padding: 0; color: var(--muted); font: var(--fs-small) var(--sans); text-decoration: none; }
+.room .rooms-row { flex-basis: 100%; display: flex; gap: 2px 12px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 0; }
+.room .to-room { flex: none; gap: 4px; min-height: 36px; padding: 0; color: var(--muted); font: var(--fs-small) var(--sans); text-decoration: none; }
 .room .to-room[aria-current="page"] { color: var(--text); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
 .room .to-room .wants { color: var(--primary); }
 .room .back { padding-left: 0; font-family: var(--serif); font-style: italic; text-decoration: none; }
 .room .scroll { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; }
 .room .page { max-width: 760px; margin: 0 auto; padding: 0 var(--pad, 16px) 12px; }
-.room .log { margin-top: 6px; }
-.room .day { text-align: center; font: italic var(--fs-small) var(--serif); color: var(--muted); margin: 18px 0 6px; }
+.room .log { margin-top: 8px; }
+.room .day { text-align: center; font: italic var(--fs-small) var(--serif); color: var(--muted); margin: 16px 0 8px; }
 .room .new { border-top: 1.5px solid var(--accent); margin: 12px 0 4px; font: 600 var(--fs-label) var(--sans); }
 .room .msg { padding: 8px 0 4px; }
 .room .msg.grouped { padding-top: 0; }
-.room .msg.at { border-left: 3px double var(--text); padding-left: 10px; margin-left: -13px; }
+.room .msg.at { border-left: 3px double var(--text); padding-left: 8px; margin-left: -11px; }
 .room .msg .who { font-weight: 600; margin-right: 8px; }
 .room .msg .when { color: var(--muted); font-size: var(--fs-label); }
-.room .msg.mine .body { background: var(--surface); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 6px 12px; display: inline-block; max-width: 100%; }
-.room .msg.me-named .body { border-left: 3px solid var(--text); padding-left: 10px; }
-.room .ping { margin: 6px 0; color: var(--muted); font: italic var(--fs-small) var(--serif); }
+.room .msg.mine .body { background: var(--surface); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 8px 12px; display: inline-block; max-width: 100%; }
+.room .msg.me-named .body { border-left: 3px solid var(--text); padding-left: 8px; }
+.room .ping { margin: 8px 0; color: var(--muted); font: italic var(--fs-small) var(--serif); }
 .room .ping summary { cursor: pointer; }
 .room .md p { margin: 2px 0; overflow-wrap: anywhere; }
 .room .md pre { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-field); padding: 8px; overflow-x: auto; font: var(--fs-small) var(--mono); }
 .room .md code { font-family: var(--mono); font-size: var(--fs-small); }
-.room .md blockquote { margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--line); color: var(--muted); }
+.room .md blockquote { margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--muted); }
 .room .md .pa-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .room .md .mention { font-weight: 600; }
 .room .md .table { overflow-x: auto; } .room .md table { border-collapse: collapse; } .room .md td, .room .md th { border: 1px solid var(--line); padding: 2px 8px; }
-.room .edited { color: var(--muted); font-size: var(--fs-label); margin-left: 6px; }
+.room .edited { color: var(--muted); font-size: var(--fs-label); margin-left: 8px; }
 /* a wrapped row of actions keeps a finger's room between its lines, so each keeps its whole tap area */
 .room .acts { display: flex; gap: 4px 16px; flex-wrap: wrap; margin-top: 2px; }
 @media (pointer: coarse) { .room .acts { row-gap: 20px; } }
@@ -416,20 +416,20 @@ const CSS = `
 .room .msg.unsent .when { color: var(--muted); }
 .room .msg.unsent .retry { color: var(--danger); }
 .room .msg.unsent .why { color: var(--muted); font-size: var(--fs-small); overflow-wrap: anywhere; }
-.room .file-chip { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 1px 4px 1px 9px; font-size: var(--fs-small); }
-.room .pic { max-width: min(100%, 420px); max-height: 420px; height: auto; border-radius: 6px; display: block; margin: 6px 0; }
+.room .file-chip { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 1px 4px 1px 8px; font-size: var(--fs-small); }
+.room .pic { max-width: min(100%, 420px); max-height: 420px; height: auto; border-radius: 6px; display: block; margin: 8px 0; }
 .room .pic-wait { background: var(--surface); border: 1px solid var(--line); box-sizing: border-box; }
-.room .vid { max-width: 100%; max-height: 420px; display: block; margin: 6px 0; }
-.room .aud { display: block; margin: 6px 0; width: min(100%, 360px); }
-.room .file { border: 1px solid var(--line); padding: 6px 10px; border-radius: var(--radius-field); margin: 6px 0; display: inline-block; }
-.room .card { border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); padding: 10px 14px; margin: 6px 0; background: var(--card-fill); box-shadow: var(--shadow-card); }
+.room .vid { max-width: 100%; max-height: 420px; display: block; margin: 8px 0; }
+.room .aud { display: block; margin: 8px 0; width: min(100%, 360px); }
+.room .file { border: 1px solid var(--line); padding: 8px 8px; border-radius: var(--radius-field); margin: 8px 0; display: inline-block; }
+.room .card { border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); padding: 8px 12px; margin: 8px 0; background: var(--card-fill); box-shadow: var(--shadow-card); }
 .room .card .head { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); }
 .room .card .head .want { color: var(--primary); }
 .room .card .what { font: var(--fs-lead)/1.35 var(--serif); margin: 4px 0; }
 .room .card .why { color: var(--muted); }
 .room .card .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .room .card.ended { border-style: dashed; box-shadow: none; color: var(--muted); }
-.room .card pre { white-space: pre-wrap; font: var(--fs-small) var(--mono); margin: 6px 0; }
+.room .card pre { white-space: pre-wrap; font: var(--fs-small) var(--mono); margin: 8px 0; }
 .room .sealed-row .what, .room .sealed-row .why { overflow-wrap: anywhere; }
 .room .sealed-row .scope { white-space: pre-line; }
 .room .card .ids { color: var(--muted); font-size: var(--fs-small); margin: 2px 0; }
@@ -438,13 +438,13 @@ const CSS = `
 @media (pointer: coarse) {
   .room .card .ids summary::after { content: ""; position: absolute; left: -10px; right: -10px; top: calc(100% - 44px); bottom: 0; }
   /* the buttons' own grown targets start below it: a tap meant for Details never approves */
-  .room .card .btns { margin-top: 13px; }
+  .room .card .btns { margin-top: 12px; }
 }
 .room .card .ids p { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
-.room .root { border-left: 3px solid var(--text); padding-left: 10px; margin-bottom: 8px; }
+.room .root { border-left: 3px solid var(--text); padding-left: 8px; margin-bottom: 8px; }
 .room .older { display: flex; justify-content: center; margin: 8px 0; }
-.room .quick { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 2px; }
-.room .turn { display: flex; gap: 10px; align-items: baseline; margin: 10px 0 2px; font: italic var(--fs-small) var(--serif); color: var(--muted); }
+.room .quick { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
+.room .turn { display: flex; gap: 8px; align-items: baseline; margin: 8px 0 2px; font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .room .turn time { font-style: normal; font-variant-numeric: tabular-nums; }
 .room .turn .pa-button { margin-left: auto; font-style: normal; }
 .room .typing { color: var(--muted); font: italic var(--fs-small) var(--serif); min-height: 1.4em; }
@@ -455,8 +455,8 @@ const CSS = `
 .room .composer .attach, .room .composer .pa-record { width: 2.4em; height: 2.4em; padding: 0; }
 .room .composer .note { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: var(--fs-small); color: var(--muted); }
 .room .composer .listen { order: 10; margin-left: auto; color: var(--muted); }
-.room .pick { list-style: none; margin: 0 0 6px; padding: 0; border: 1px solid var(--line); background: var(--surface); }
-.room .pick li .pa-button { display: block; width: 100%; text-align: left; padding: 6px 10px; color: var(--text); text-decoration: none; border-radius: 0; }
+.room .pick { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); background: var(--surface); }
+.room .pick li .pa-button { display: block; width: 100%; text-align: left; padding: 8px 8px; color: var(--text); text-decoration: none; border-radius: 0; }
 .room .pick li[aria-selected="true"] .pa-button { background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
 .room .msg.fresh { animation: in var(--t-state) var(--ease-out); } @keyframes in { from { opacity: 0; transform: translateY(4px); } }
 `;
@@ -661,7 +661,7 @@ const outbox = (() => {
           if (f.imeta) continue;
           const bytes = await fileOf(f.file);
           if (!bytes) throw new Error("its file is no longer on this device");
-          const d: any = await services.upload(svc, bytes, f.type);
+          const d: any = await forTheRoom(services, svc, bytes, f.type);
           const type = d.type || f.type;
           const imeta = ["imeta", `url ${d.url}`, `m ${type}`, `x ${d.sha256}`, `size ${d.size}`, ...(d.dim ? [`dim ${d.dim}`] : []), `filename ${f.name}`, ...(type.startsWith("image/") ? [`alt ${f.name}`] : [])];
           // a voice note is the Uni app's: an empty message with an audio imeta, no line of its own
@@ -1271,9 +1271,18 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell takes every
- *  picture's hidden metadata off itself (src-tauri/src/media.rs). A GIF or an animated WebP stays as it is, so it
- *  keeps its frames. */
+/** A file going up for a message. A room is other people, so a picture loses its hidden metadata first (where and when
+ *  it was taken, the phone, its colour profile): Rooms' choice, since the shell sends the bytes it is given. Every file
+ *  is handed over (one that isn't a picture comes back as it is), so a picture under another type is cleaned too. An
+ *  app without cleanImage sends what it is given (12-01's own builds cleaned every upload in the shell). A picture the
+ *  server says is too large is sent smaller, only as far as it needs (fitToServer), so it isn't left unsent. */
+export async function forTheRoom(svcs: { upload(id: string, bytes: ArrayBuffer, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> }, svc: string, bytes: ArrayBuffer, type: string): Promise<unknown> {
+  return svcs.upload(svc, svcs.cleanImage ? await svcs.cleanImage(bytes) : bytes, type, { fitToServer: true });
+}
+
+/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). Every picture has its
+ *  hidden metadata taken off as it goes up (forTheRoom). A GIF or an animated WebP stays as it is, so it keeps its
+ *  frames. */
 async function plainImage(f: File): Promise<{ bytes: ArrayBuffer; type: string; w?: number; h?: number }> {
   if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
   if (f.type === "image/webp") {
@@ -1366,7 +1375,8 @@ function Composer({ st, relay, room, thread, members, queue, typing, setErr, sen
     } catch (e: any) { setErr(`Not sent: ${e?.message ?? e}`); }
     setBusy(false);
   };
-  // files from the shell's own picker (still pictures are drawn again on the way out, plainImage; all are cleaned in the shell)
+  // files from the shell's own picker (still pictures are drawn again on the way out, plainImage; every file is cleaned of
+  // its metadata as it goes up, forTheRoom)
   const attach = async () => {
     try {
       const picked: { name: string; type: string; bytes: ArrayBuffer }[] = await app.pick({ multiple: true });

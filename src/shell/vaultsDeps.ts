@@ -34,6 +34,7 @@ import { hiddenNow, readHidden, setHidden, hiddenSettled, shownHidden } from "..
 import { notTapped } from "../applet/modules/app";
 import { frontOf, mayIn, toWriteIn } from "../vault/newVaults";
 import { aiPageFor, openOtherVault, otherVaults } from "./vaultList";
+import { relistVaults, SOON_MS } from "../vault/newVaults";
 
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
 const doors = new Map<string, Promise<"records" | "notes">>();
@@ -122,7 +123,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   /** The shell's sheet to change which vaults it reaches, during a tap (`vaults.ask`). */ ask?: VaultsDeps["ask"];
   /** Parachute's own Vault (T-476): every vault the person reaches, with the ones they hid marked, and during a tap of
    *  theirs (`tapped`) a vault hidden or shown, or one not held opened for reading. */
-  lists?: { tapped: () => boolean };
+  lists?: { tapped: () => boolean; /** to a shell screen (New vault) */ go?: (path: string) => void };
   /** Parachute's own Connect (T-476): every hub the device holds a vault on, for its one address. */
   everyHub?: boolean }): VaultsDeps {
   // a vault it wasn't given is refused as one this device doesn't hold: here too, under the module's own check
@@ -142,7 +143,8 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, shownHidden(await readHidden().catch(() => hiddenNow()))); },
       // the list was shown at once with what this device kept: true when the read under way then changed what is hidden
       settled: () => hiddenSettled(),
-      others: async () => otherVaults(await readHidden().catch(() => hiddenNow())),
+      // (asked as the list shows: a vault made elsewhere a moment ago is found then, and told to the list: AppletScreen)
+      others: async () => { void relistVaults(Date.now(), SOON_MS); return otherVaults(await readHidden().catch(() => hiddenNow())); },
       hide: async (ref: string, hidden: boolean) => {
         if (!l.tapped()) throw notTapped();
         const i = ref.indexOf(" ");
@@ -155,6 +157,12 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
         if (!l.tapped()) throw notTapped();
         return sayLine(rec(key), line);
       },
+      newVault: async (share?: { vault: string; folder: string }) => {
+        if (!l.tapped()) throw notTapped();
+        const to = share ? `/vaults/new?${new URLSearchParams({ share: share.vault, folder: share.folder })}` : "/vaults/new";
+        if (l.go) l.go(to); else window.location.assign(to);
+      },
+      moves: { tapped: l.tapped },
       openOther: async (ref: string) => {
         if (!l.tapped()) throw notTapped();
         window.location.assign(await openOtherVault(ref, opts.back()));

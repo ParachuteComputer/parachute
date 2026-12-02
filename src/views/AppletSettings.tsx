@@ -22,7 +22,7 @@ import { BUNDLED, OFFICIAL_NAMES, officialId, officialPath } from "../applet/par
 import { parseApp } from "../applet/app";
 import { homeVault } from "../shell/frameSource";
 import { refOf } from "./useVaultPick";
-import { reachLine, unconfirmedLine } from "./VaultPick";
+import { reachLine, unconfirmedLine, worksIn } from "./VaultPick";
 import { deviceTechne } from "../applet/techneGrants";
 import { heldLine, isWrite, type TechneCap } from "../applet/techne";
 import { takeBackTechne } from "../shell/techneDeps";
@@ -107,18 +107,24 @@ function ReachLine({ subject, name, own, href, one = false }: { subject: Subject
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   if (read === undefined) return null;
   const h = homeVault();
+  const change = <Link className="link-button" to={`${href}?vaults=change`} aria-label={one ? `Change where ${name} works` : undefined}>Change</Link>;
+  // Journal and Capture: one of Parachute's own applets, and the vault it works in as its own setting (T-476)
+  if (one) return (
+    <span className="reach-line own-applet"><strong>{name}</strong> <span className="quiet small">Parachute's applet</span><br />
+      <span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : worksIn(reachOf(read.pick, h ? refOf(h) : null, own, true))}</span> · {change}</span>
+  );
   return (
-    <span className="reach-line"><span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : reachLine(name, reachOf(read.pick, h ? refOf(h) : null, own, one), undefined, one)}</span> · <Link className="link-button" to={`${href}?vaults=change`}>Change</Link></span>
+    <span className="reach-line"><span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : reachLine(name, reachOf(read.pick, h ? refOf(h) : null, own, one), undefined, one)}</span> · {change}</span>
   );
 }
 
-/** Parachute's own that reach across vaults (Vault, Notes, Connect, Home): what each reaches; and where Journal and
- *  Capture keep their notes. Their picks are kept in the home. */
-function OwnReaches() {
+/** Parachute's own that reach across vaults (Notes, Connect): what each reaches (`keeps`: false); or Journal and
+ *  Capture, each with the vault it works in (`keeps`: true). Their picks are kept in the main vault. */
+function OwnReaches({ keeps }: { keeps: boolean }) {
   const h = homeVault();
   if (!h) return null;
   // (Vault lists every vault the person holds: it has no pick, T-476)
-  const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); return n !== LISTS_ALL && ((p.ok && asksVaults(p.app)) || (KEEPS_NOTES as readonly string[]).includes(n)); });
+  const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); const k = (KEEPS_NOTES as readonly string[]).includes(n); return n !== LISTS_ALL && k === keeps && ((p.ok && asksVaults(p.app)) || k); });
   return <>{own.map((n) => {
     const m = BUNDLED[n].record.fields.applet as { id: string; name: string };
     return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} one={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
@@ -161,8 +167,10 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
       <button type="button" className="quiet-button" disabled={run.running} onClick={runSelfTest}>Run again</button>
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
-      {several && <><h4 className="settings-sub">Vaults they reach</h4>
-      <ul className="plain" aria-label="Vaults they reach"><OwnReaches /></ul></>}
+      {several && <><h4 className="settings-sub">Parachute's applets</h4>
+      <ul className="plain" aria-label="Parachute's applets"><OwnReaches keeps /></ul>
+      <h4 className="settings-sub">Vaults they reach</h4>
+      <ul className="plain" aria-label="Vaults they reach"><OwnReaches keeps={false} /></ul></>}
       <h4 className="settings-sub">Allowed</h4>
       <ul className="plain" aria-label="Allowed applets">{vaults.map((v) => <AllowedIn key={v.key} rec={v} onChange={() => setN((n) => n + 1)} />)}</ul>
       <h4 className="settings-sub">On your pages</h4>

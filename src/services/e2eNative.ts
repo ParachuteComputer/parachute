@@ -10,6 +10,7 @@ import { checkCard, deliveryWrap, forgetWrap, replyWrap, secretRequest, sealPub 
 import { originOf, RESPONSE_HEADERS, type Service } from "../applet/services";
 import { personName } from "../applet/modules/vaults";
 import { fromB64, toB64 } from "./broker";
+import { programSession, ProgramRefused, type SignedProof } from "./programSignIn";
 import { DEFAULTS, codeOf, floored, raise, type Level, type Levels, type LevelsStatus } from "../shell/levelRules";
 
 export const E2E_SIGNER_MARK = "parachute-e2e-test-signer";
@@ -30,6 +31,7 @@ export function e2eNative(secretHex: string): Native {
   const sk = Uint8Array.from(secretHex.match(/../g)!.map((h) => parseInt(h, 16)));
   const pubkey = getPublicKey(sk);
   const sessions = new Map<string, Sess>();
+  const programs = new Map<string, ReturnType<typeof programSession>>();
   // kept for the tab (a test goes to Settings and back, which reloads the page)
   const KEPT = "parachute.e2e.tokens";
   const tokens = new Map<string, string>(Object.entries((() => { try { return JSON.parse(sessionStorage.getItem(KEPT) ?? "{}") as Record<string, string>; } catch { return {}; } })()));
@@ -87,7 +89,7 @@ export function e2eNative(secretHex: string): Native {
   const trusted = (session: string, service: string) => { const s = svc(session, service); return s.kind === "nostr-relay" ? (s.approvals?.from ?? []).filter((k) => approvers().some((a) => a.pubkey === k)) : []; };
   return {
     async open(session, applet, services) { sessions.set(session, { applet, services: new Map(services.map((s) => [s.id, s])) }); return { pubkey }; },
-    async close(session) { sessions.delete(session); },
+    async close(session) { sessions.delete(session); for (const k of [...programs.keys()]) if (k.startsWith(`${session}\n`)) programs.delete(k); },
     async relayAuth(session, service, challenge) { const s = svc(session, service); const ev = sign(22242, "", [["relay", s.url], ["challenge", challenge]]); log(session, service, "sign-in", ev.id); return ev; },
     async signEvent(session, service, t) { svc(session, service); const ev = sign(t.kind, t.content, t.tags); log(session, service, `kind ${t.kind}`, ev.id); return ev; },
     async http(session, service, req, typed) {
@@ -110,6 +112,22 @@ export function e2eNative(secretHex: string): Native {
         // a join op's carries the join mark (services.rs JOIN_MARK)
         if (s.join && body?.length) { try { const j = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>; const op = j[s.join.field]; if (typeof op === "string" && s.join.ops.includes(op)) tags.push(["parachute", "join", op]); } catch { /* not JSON */ } }
         const ev = sign(27235, "", tags); headers.authorization = authHeader(ev); log(session, service, `${req.method} ${new URL(url).pathname}`, ev.id);
+      } else if (s.kind === "http" && s.auth === "program" && s.program) {
+        // Techne's program sign-in: a token for this applet and this scope, kept for the session, then the request
+        // with it (services/programSignIn.ts). A platform method is sent on to the AppView by the PDS.
+        const p = s.program, key = `${session}\n${s.id}`;
+        let ps = programs.get(key);
+        if (!ps) programs.set(key, ps = programSession({ pds: new URL(s.url).origin + "/", clientId: p.client, scope: p.scope, pubkey,
+          sign: async (t) => { const ev = finalizeEvent(t, sk) as unknown as SignedProof; log(session, service, "sign-in to Techne", ev.id); return ev; },
+          fetch: (u, init) => fetch(u, { ...init, body: init.body as BodyInit | undefined, redirect: "manual", credentials: "omit" }) }));
+        if (!/^com\.atproto\./.test(req.path.replace(/^\//, ""))) headers["atproto-proxy"] = p.proxy;
+        log(session, service, `${req.method} ${new URL(url).pathname}`);
+        let res;
+        try { res = await ps.request(req.method, url, headers, body); }
+        catch (e) { if (e instanceof ProgramRefused) return { status: e.status === 200 ? 502 : e.status, headers: { "content-type": "application/json" }, body: toB64(new TextEncoder().encode(JSON.stringify({ error: e.code, message: e.detail }))) }; throw e; }
+        const keep: Record<string, string> = {};
+        for (const k of RESPONSE_HEADERS) { const v = res.headers.get(k); if (v) keep[k] = v; }
+        return { status: res.status, headers: keep, body: toB64(new Uint8Array(await res.arrayBuffer())) };
       } else if (s.kind === "http" && s.auth === "token") {
         const sealed = tokens.get(tokenKey(sess(session).applet.subject, s));
         if (sealed) headers.authorization = `Bearer ${nip44.decrypt(sealed, selfKey())}`;
@@ -119,6 +137,9 @@ export function e2eNative(secretHex: string): Native {
       for (const k of RESPONSE_HEADERS) { const v = res.headers.get(k); if (v) keep[k] = v; }
       return { status: res.status, headers: keep, body: toB64(new Uint8Array(await res.arrayBuffer())) };
     },
+    // the picture as it is: the cleaning itself is Rust's (media.rs), with its own tests (src-tauri/tests/media_relay.rs)
+    async cleanImage(b64) { return b64; },
+    // `fit` isn't followed here: the relays these tests use answer no preflight (BUD-06), so the file goes as it is
     async upload(session, service, b64, type) {
       const s = svc(session, service); const bytes = fromB64(b64); const x = await sha256(bytes);
       const ev = sign(24242, "Upload", [["t", "upload"], ["x", x], ["server", new URL(relayOrigin(s)).host], ["expiration", String(now() + 300)]]);
@@ -252,12 +273,13 @@ export function e2eNative(secretHex: string): Native {
     // sharing a vault (src-tauri/src/door.rs `hub_sharing_tool`, `hub_accept_invite`): the same four tools and fields,
     // signed NIP-98 here
     async sharingTool(hub, tool, args) {
-      const fields: Record<string, string[]> = { "list-access": ["vault"], "invite-to-vault": ["vault", "name", "from"], "take-back-invite": ["vault", "id"], "revoke-access": ["vault", "pubkey"] };
+      const fields: Record<string, string[]> = { "list-access": ["vault"], "invite-to-vault": ["vault", "name", "from"], "take-back-invite": ["vault", "id"], "revoke-access": ["vault", "pubkey"], "create-vault": ["name"] };
       // the same checks as door.rs `sharing_tool_body`: the fields each tool takes, and each value's shape
-      const ok = (k: string, v: unknown) => typeof v === "string" && (k === "vault" ? /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)
+      const vaultName = (v: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v);
+      const ok = (k: string, v: unknown) => typeof v === "string" && (k === "vault" || (k === "name" && tool === "create-vault") ? vaultName(v)
         : k === "name" || k === "from" ? personName(v)
         : /^[0-9a-f]{64}$/.test(v));
-      if (!fields[tool] || !Object.entries(args).every(([k, v]) => fields[tool].includes(k) && ok(k, v)) || !args.vault) throw { code: "refused", message: "Parachute doesn't sign that request." };
+      if (!fields[tool] || !Object.entries(args).every(([k, v]) => fields[tool].includes(k) && ok(k, v)) || !(tool === "create-vault" ? args.name : args.vault)) throw { code: "refused", message: "Parachute doesn't sign that request." };
       const origin = new URL(hub).origin;
       const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } });
       const res = await signedPost(`${origin}/account/mcp`, body, { accept: "application/json, text/event-stream" });

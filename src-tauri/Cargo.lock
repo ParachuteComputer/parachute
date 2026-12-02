@@ -3517,6 +3517,7 @@ dependencies = [
  "objc2-local-authentication",
  "objc2-web-kit",
  "reqwest 0.13.5",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
