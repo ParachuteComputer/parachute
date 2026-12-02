@@ -112,8 +112,9 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
     const on = sent.whole;
     if (on && await step("reading the record", () => io.attached(on))) sent.wholeOn = true;
     else {
-      // (it can't be read: no one file, and the parts stay the recording on the record)
-      const w = on ? null : await whole().catch(() => null);
+      // (none kept whole: the parts stay the recording on the record. One that can't be read just now fails the
+      // send, and sending again tries it again: the parts are on the record meanwhile, and the sound on the device)
+      const w = on ? null : await whole();
       const path = on ?? (w ? (await step("the whole recording", () => io.put(w.bytes, `${base}.${EXT[w.type] ?? "ogg"}`, w.type))).path : null);
       if (path) {
         sent.whole = path;

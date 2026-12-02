@@ -321,7 +321,13 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       const named = name.trim().slice(0, NAME_MAX);
       if (cur?.row.id === id) { cur.row.name = named; await spool.put(cur.row); } else await spool.put({ ...row, name: named });
     },
-    async note(subject, id, sent: Sent) { await spool.put({ ...(await owned(subject, id)), sent }); },
+    async note(subject, id, sent: Sent) {
+      const row = await owned(subject, id);
+      // the one going: onto its own row, which every later write of it keeps (a write of the row as read here could
+      // undo its Stop)
+      if (cur?.row.id === id) { cur.row.sent = sent; await spool.put({ ...cur.row }); return; }
+      await spool.put({ ...row, sent });
+    },
     async remove(subject, id) {
       if (cur?.row.id === id) throw new Error("It is still recording.");
       const row = await spool.get(id);

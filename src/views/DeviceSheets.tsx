@@ -141,9 +141,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
       if (answered.current) return;
       void begun.current?.then(async (rid) => {
         if (!rid || answered.current) return;
-        const r = await end(null);
-        if (r) await keepHeld(r);
-        openNow.delete(rid);
+        try { const r = await end(null); if (r) await keepHeld(r); } finally { openNow.delete(rid); }
       });
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -188,7 +186,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   /** Held for the way back; one whose words went to a note already keeps that note, for Send again. */
   const keepHeld = async (r: Rec) => {
     const to = toldRef.current > 0 ? await keepSent(subject, r.id) : null;
-    keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? { to, why: "Part of it reached its note; the rest wasn't sent." } : {}) });
+    keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? { to: { vault: to.vault, note: to.note }, why: to.parts ? "Part of it reached its note; the rest wasn't sent." : "It wasn't sent to its note." } : {}) });
   };
   const drop = async (r: Rec | null) => { if (r) await (await deviceRecorder()).remove(subject, r.id).catch(() => {}); };
   const cancel = () => {

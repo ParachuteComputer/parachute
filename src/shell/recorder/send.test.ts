@@ -149,12 +149,16 @@ describe("a recording sent to a vault", () => {
     expect(h1.log).toEqual(["write", "put Bee course 01.ogg", "attach 0"]);
   });
 
-  it("a whole file that can't be read doesn't stop the send: the parts stay the recording on the record", async () => {
+  it("no whole file kept: the parts are the recording; one that can't be read just now fails the send, to be tried again", async () => {
     const h = hub();
-    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { whole: async () => { throw new Error("unreadable"); } });
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { whole: async () => null });
     expect(sent).toMatchObject({ done: true });
     expect(sent.wholeOn).toBeUndefined();
-    expect(h.attached.map((a) => a.index)).toEqual([0, 1]);
+    const h2 = hub();
+    let last: Sent | null = null;
+    await expect(sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h2.io, async (s) => { last = s; }, { whole: async () => { throw new Error("unreadable"); } })).rejects.toThrow("unreadable");
+    expect(last!.done).toBe(false);
+    expect(h2.attached.map((a) => a.index)).toEqual([0, 1]);
   });
 
   it("the parts come off the record once all their words are in; the one file stays", async () => {

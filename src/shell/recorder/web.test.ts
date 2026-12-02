@@ -111,6 +111,21 @@ describe("the page's long recorder", () => {
     await expect(again.part("applet-a", cut.id, 999)).rejects.toThrow("no such part");
   });
 
+  it("where it was sent, noted while it records, stays beside it through Stop and Pause, and never undoes the Stop", async () => {
+    const spool = memorySpool(), a = media();
+    const r = webRecorder(spool, a.m);
+    const live = await r.start("applet-a", "");
+    a.second(3);
+    const sent = { vault: "v", note: "n1", parts: ["p1"], transcribe: true, done: false };
+    // noted, and the row written again by a pause, a rename, a resume
+    await r.note("applet-a", live.id, sent);
+    await r.pause(null); await r.rename("applet-a", live.id, "Bee"); await r.resume(null);
+    a.second(2);
+    const rec = await r.stop(null);
+    expect(rec).toMatchObject({ state: "done", sent: { note: "n1" } });
+    expect(spool.rows.get(live.id)).toMatchObject({ state: "done", sent: { note: "n1" }, name: "Bee" });
+  });
+
   it("stops into a recording with its time and size, and lets the microphone go", async () => {
     const spool = memorySpool(), a = media();
     const r = webRecorder(spool, a.m);
