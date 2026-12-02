@@ -46,9 +46,9 @@ export interface PackTarget {
    *  not written, and why (it would publish). */
   create(r: PackRecord): Promise<{ id: string; updatedAt: string | null; bodyRev?: string | null; existed: boolean } | { refused: string }>;
   /** This pack's receipt in the vault, if any. */
-  receipt(id: string): Promise<{ receipt: Receipt; id: string; updatedAt: string | null; bodyRev?: string | null } | null>;
+  receipt(id: string): Promise<{ receipt: Receipt; id: string; updatedAt: string | null } | null>;
   /** Write the receipt: a new record, or a change to the one read (`was`). */
-  writeReceipt(r: Receipt, was: { id: string; updatedAt: string | null; bodyRev?: string | null } | null): Promise<void>;
+  writeReceipt(r: Receipt, was: { id: string; updatedAt: string | null } | null): Promise<void>;
 }
 
 export type Applied = {

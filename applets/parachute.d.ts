@@ -38,7 +38,7 @@ declare module "parachute" {
     path: string;
     createdAt?: string | null;
     updatedAt: string | null;
-    /** First 16 hex of the body's SHA-256 (core #210): pass as `if_body_rev` on whole-body saves. Absent on older hubs. */
+    /** The body's revision (core #210), on a record read with its body: pass it as `if_body_rev` when saving a new body. An app from before 12-01 gives none. */
     body_rev?: string | null;
     tags?: string[];
     types?: string[];
@@ -68,7 +68,7 @@ declare module "parachute" {
     title: string;
     createdAt: string | null;
     updatedAt: string | null;
-    /** First 16 hex of the body's SHA-256 (core #210): pass as `if_body_rev` on whole-body saves. Absent on older hubs. */
+    /** The body's revision (core #210), on a record read with its body: pass it as `if_body_rev` when saving a new body. An app from before 12-01 gives none. */
     body_rev?: string;
     types: string[];
     tags: string[];

@@ -77,7 +77,7 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
         const raw = await deps.request(vault, "GET", `/records/${enc(receiptAt(id))}?include_body=false`);
         if (!plain(raw) || typeof raw.id !== "string" || !plain(raw.fields)) return null;
         const tags = Array.isArray(raw.tags) ? raw.tags : [];
-        const at = { id: raw.id, updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null, ...(typeof raw.body_rev === "string" && raw.body_rev ? { bodyRev: raw.body_rev } : {}) };
+        const at = { id: raw.id, updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null };
         // a record of the person's at the receipt's path: theirs, and nothing is written over it
         if (!tags.includes(RECEIPT_TAG)) throw new Error(`${receiptAt(id)} is a record of yours, so the pack wasn't added. Nothing was changed.`);
         const r = receiptOf(raw.fields);
@@ -91,7 +91,7 @@ export function packTarget(deps: VaultsDeps, vault: string): NotionTarget {
     },
     async writeReceipt(r, was) {
       const rec = receiptRecord(r);
-      if (was) await deps.request(vault, "PATCH", `/records/${enc(was.id)}`, { fields: rec.fields, body: rec.body, if_updated_at: was.updatedAt, ...(was.bodyRev ? { if_body_rev: was.bodyRev } : {}) });
+      if (was) await deps.request(vault, "PATCH", `/records/${enc(was.id)}`, { fields: rec.fields, body: rec.body, if_updated_at: was.updatedAt });
       else await deps.request(vault, "POST", "/records", rec);
     },
     ...(deps.upload ? {

@@ -190,9 +190,7 @@ async function writeApproval(home: VaultRecord, s: Subject, name: string, ev: Si
   const c = clientFor(home);
   const [was] = await rowsFor(home, s);
   const body = `${name}: ${JSON.parse(ev.content).approved ? "approved" : "taken back"} (signed). See docs/design/APP-RECORD.md.`;
-  const rawRev = (was as { body_rev?: unknown } | undefined)?.body_rev;
-  const wasRev = typeof rawRev === "string" && rawRev ? rawRev : "";
-  if (was) await c.updateNote(was.id, { content: body, metadata: { ...(was.metadata ?? {}), approval: ev }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}), ...(wasRev ? { if_body_rev: wasRev } : {}) } as Parameters<typeof c.updateNote>[1]);
+  if (was) await c.updateNote(was.id, { content: body, metadata: { ...(was.metadata ?? {}), approval: ev }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   else await c.createNote({ path: approvalPath(s), content: body, tags: [APPROVAL_TAG], metadata: { approval: ev } } as Parameters<typeof c.createNote>[0]);
 }
 
