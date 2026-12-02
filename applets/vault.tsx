@@ -115,10 +115,10 @@ const CSS = `
 @media (min-width: 1000px) { .vlt .cols.two { grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); align-items: start; } .vlt .cols.peek { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; } .vlt .side { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; padding-left: 24px; border-left: 1px solid var(--line); } }
 /* a phone: an open record takes the table's place, its search and buttons too */
 @media (max-width: 999px) { .vlt .cols.peek > section, .vlt:has(.cols.peek) .bar, .vlt:has(.cols.peek) .pa-tabs, .vlt:has(.cols.peek) .pa-fields[aria-label="Show only records where"], .vlt:has(.cols.peek) .chips.group { display: none; } }
-.vlt .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 var(--gap); }
+.vlt .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin: 0 0 var(--gap); }
 .vlt .bar .grow { flex: 1; min-width: 12em; }
 .vlt .bar .pa-search { margin: 0; }
-.vlt .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 var(--gap); }
+.vlt .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 var(--gap); }
 .vlt .chips:empty { display: none; }
 /* a note's way back to the list, drawn as a page's own (.pa-back) */
 .vlt .wayback { display: block; margin: 0 0 2px; }
@@ -126,7 +126,7 @@ const CSS = `
 .vlt .chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: var(--fs-small) var(--sans); }
 .vlt .chip.type { border-left-color: var(--accent); font-weight: 600; }
 .vlt .note-meta { margin: 0 0 var(--gap); font: italic var(--fs-small) var(--serif); color: var(--muted); }
-.vlt .sect { margin: calc(var(--gap) * 1.5) 0 6px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
+.vlt .sect { margin: calc(var(--gap) * 1.5) 0 8px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
 .vlt .old { padding: 8px 12px; border-left: 3px solid var(--line); }
 .vlt .addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .vlt .give { margin: 0 0 var(--gap); padding: 8px 12px; border-left: 3px solid var(--accent); }
@@ -136,7 +136,7 @@ const CSS = `
 .vlt .run .done { font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .vlt .run .when { flex: 1 1 11rem; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .vlt .lede { margin: 0 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--muted); }
-.vlt .warn { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--danger); font: var(--fs-small) var(--sans); }
+.vlt .warn { margin: 8px 0; padding: 8px 8px; border-left: 3px solid var(--danger); font: var(--fs-small) var(--sans); }
 .vlt .fdiff { display: grid; grid-template-columns: minmax(6em, max-content) 1fr 1fr; gap: 2px 12px; margin: 0 0 var(--gap); font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; }
 .vlt .fdiff .h { color: var(--muted); font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); }
 .vlt .fdiff .was { color: var(--muted); text-decoration: line-through; overflow-wrap: anywhere; }
@@ -156,13 +156,13 @@ const CSS = `
 /* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
    which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
 /* (the list's column only: the lists inside the open note beside it keep the kit's own, and its paper never scrolls sideways) */
-.vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
-.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
-.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+.vlt .np > :not(.paper) .pa-list ul { margin-inline: -8px; }
+.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 8px; }
+.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 8px; border-radius: var(--radius); }
 /* folders (what the vault holds of notes of no type, by their top folder): collapsible sections on the theme's own rules and type */
 .vlt .folder { margin: 0 0 calc(var(--gap) * 1.25); }
 .vlt .folder:not([open]) { margin-bottom: 0; }
-.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -10px; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
+.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -8px; padding: 8px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
 .vlt .folder > summary::-webkit-details-marker { display: none; }
 .vlt .folder:not([open]) > summary { border-bottom: var(--line-head); border-radius: 0; }
 .vlt .folder > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -174,12 +174,12 @@ const CSS = `
 .vlt .folder-count { flex: none; font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); }
 .vlt .folder > .pa-list { margin-bottom: 0; }
 /* the folders in a folder: set in under its name */
-.vlt .folders-in { margin: 2px 0 8px 14px; }
+.vlt .folders-in { margin: 2px 0 8px 12px; }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
 .vlt .doors > * { flex: none; }
-.vlt .doors .pa-button { padding-inline: 9px; }
+.vlt .doors .pa-button { padding-inline: 8px; }
 /* beside the open note on a computer the list's column is narrow, and nothing scrolls sideways under a pointer: they wrap */
 @media (min-width: 900px) { .vlt .doors { flex-wrap: wrap; overflow: visible; } }
 .vlt .whosees { margin: -4px 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--muted); }

@@ -479,18 +479,18 @@ const CSS = `
 .wr-editor-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); margin-top: 4px; }
 .wr-save-note { font: italic var(--fs-small) var(--serif); color: var(--muted); font-variant-numeric: tabular-nums; }
 .wr-published { margin-top: var(--gap); }
-.wr-beside-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap); margin: 0 0 var(--gap); padding-bottom: 6px; border-bottom: var(--line-head); }
+.wr-beside-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap); margin: 0 0 var(--gap); padding-bottom: 8px; border-bottom: var(--line-head); }
 .wr-beside-title { margin: 0; font: italic 400 var(--fs-head) var(--serif); color: var(--text); }
 .wr-beside-count { font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .wr-ref { padding: calc(var(--gap) * .75) 0; border-bottom: var(--line-row); }
 .wr-ref-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .wr-ref-state { font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); }
 .wr-ref-time { font: italic var(--fs-small) var(--serif); color: var(--muted); font-variant-numeric: tabular-nums; }
-.wr-ref-quote { margin: 4px 0 6px; padding-left: 12px; border-left: var(--line-quote); font: var(--fs-body)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
-.wr-ref-ask { margin: 4px 0 6px; font: italic var(--fs-body)/1.45 var(--serif); color: var(--muted); overflow-wrap: anywhere; }
+.wr-ref-quote { margin: 4px 0 8px; padding-left: 12px; border-left: var(--line-quote); font: var(--fs-body)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.wr-ref-ask { margin: 4px 0 8px; font: italic var(--fs-body)/1.45 var(--serif); color: var(--muted); overflow-wrap: anywhere; }
 .wr-ref-why { margin: 0 0 8px; font: var(--fs-small)/1.45 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
 .wr-ref-src { margin: 0 0 8px; font: italic var(--fs-small) var(--serif); color: var(--muted); }
-.wr-quote-card { margin: 0 0 var(--gap); padding-left: 14px; border-left: var(--line-quote); font: var(--fs-lead)/1.6 var(--serif); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wr-quote-card { margin: 0 0 var(--gap); padding-left: 12px; border-left: var(--line-quote); font: var(--fs-lead)/1.6 var(--serif); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .wr-why-block { margin: 0 0 var(--gap); }
 .wr-why-label { margin: 0 0 4px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); }
 .wr-why-text { margin: 0; font: var(--fs-body)/1.55 var(--serif); color: var(--text); }
