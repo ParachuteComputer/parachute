@@ -1058,6 +1058,39 @@ describe("People batch vCard import (T-566)", () => {
     expect(h.byPath.get("people/ann")!.fields!.photo).toMatch(/\.jpg$/);
   });
 
+  it("on an older hub, a later batch that lands partway is listed again instead of split down to every contact", async () => {
+    // 600 contacts: two batches; the first refused at its first contact (a path taken elsewhere), the second, on a hub
+    // that writes one by one, refused at its 300th after 299 landed
+    const theirs: PersonRecord = { id: "other", path: "People/Person 000", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "x@example.test" }, body: "" };
+    const cards = Array.from({ length: 600 }, (_, i) => card({ name: `Person ${String(i).padStart(3, "0")}`, emails: [`p${i}@example.test`] }));
+    const h = fakeVault([theirs], { failPath: "People/Person 599", oneByOneBatch: true });
+    const res = await api.importVCardContacts(cards, [], h.v);
+    expect(res).toEqual({ createdCount: 599, mergedCount: 0, skippedCount: 0, failedCount: 1 });
+    expect(h.byPath.get("people/person 000")!.id).toBe("other");
+    expect(h.byPath.has("people/person 000 2")).toBe(true);
+    // well under the frame's 60 calls a burst
+    expect(h.calls.createRecords.length + h.calls.queryRecords.length).toBeLessThan(40);
+  });
+
+  it("a path someone else took since People was read: the new contact goes to Name 2, theirs is untouched and gets no photo", async () => {
+    const photo = { bytes: new Uint8Array([1, 2, 3]), mimeType: "image/jpeg" };
+    const theirs: PersonRecord = { id: "other", path: "People/Ann", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "other-ann@example.test" }, body: "theirs" };
+    const cards = [
+      card({ name: "Ann", emails: ["ann@example.test"], photo }),
+      ...Array.from({ length: 40 }, (_, i) => card({ name: `Person ${i}`, emails: [`p${i}@example.test`] })),
+    ];
+    // People as the import saw it doesn't have Ann (read before another device added her)
+    const h = fakeVault([theirs]);
+    const res = await api.importVCardContacts(cards, [], h.v);
+    expect(res).toEqual({ createdCount: 41, mergedCount: 0, skippedCount: 0, failedCount: 0 });
+    expect(h.byId.get("other")).toMatchObject({ fields: { email: "other-ann@example.test" }, body: "theirs" });
+    expect(h.byPath.get("people/ann 2")!.fields).toMatchObject({ email: "ann@example.test", photo: expect.stringMatching(/\.jpg$/) });
+    expect(h.calls.attach.map((a) => a.id)).not.toContain("other");
+    // the whole batch, one listing, the batch again
+    expect(h.calls.createRecords).toHaveLength(2);
+    expect(h.calls.queryRecords.length).toBe(2);
+  });
+
   it("handles mixed existing merges, unchanged skips, and batched new contacts together", async () => {
     const existing: PersonRecord[] = [
       { id: "e1", path: "People/Devon Park", updatedAt: "2026-11-01T00:00:00Z", fields: { email: "devon@example.test", relation: "collaborator" }, body: "## Memories and moments\n\n" },

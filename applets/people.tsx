@@ -1256,6 +1256,8 @@ async function importVCardContacts(
     photo: VCardPhoto | null;
     mergedRows: number;
     skippedRows: number;
+    /** The path it was first given, when someone else's record took it and it moved to `Name N`. */
+    base?: string;
   };
   const pendingById = new Map<string, PendingNew>();
   const pendingList: PendingNew[] = [];
@@ -1350,59 +1352,105 @@ async function importVCardContacts(
   const lost = (item: PendingNew) => { failedCount += 1 + item.mergedRows + item.skippedRows; };
   const toNew = (item: PendingNew) => ({ path: item.rec.path, body: item.rec.body ?? "", fields: item.rec.fields ?? {} });
 
-  /** After a batch fails, the People paths there now: on an older hub the shell writes a batch one by one, so part of
-   *  it may have landed. One field-only listing (500 a page), not a read per contact. */
-  const pathsNow = async (): Promise<Map<string, PersonRecord> | null> => {
+  /** True when a record at the path holds what this import sent: it landed (an older hub's shell writes a batch one
+   *  by one, so part of a refused batch may be there). A record with other fields is someone else's at that path. */
+  const ours = (there: PersonRecord, item: PendingNew) => {
+    const f = there.fields ?? {};
+    return Object.entries(item.rec.fields ?? {}).every(([k, x]) => JSON.stringify(f[k]) === JSON.stringify(x));
+  };
+  /** The People folder as it is after the first refused batch: one field-only listing (500 a page) for the whole
+   *  import, kept up to date as contacts land, not a read per contact. */
+  let listed: Map<string, PersonRecord> | null | undefined;
+  const listOnce = async (): Promise<Map<string, PersonRecord> | null> => {
+    if (listed !== undefined) return listed;
+    listed = null;
     if (typeof v.queryRecords !== "function") return null;
     try {
       const out = new Map<string, PersonRecord>();
       for (let offset = 0; offset <= 5_000;) {
         const page = await v.queryRecords({ pathPrefix: FOLDER, includeFields: true, includeBody: false, limit: VCARD_BATCH_SIZE, offset });
         for (const r of page) out.set(r.path.toLowerCase(), r);
-        if (page.length === 0) return out;
+        if (page.length === 0) break;
         offset += page.length;
       }
-      return out;
+      for (const l of landed) out.set(l.made.path.toLowerCase(), l.made);
+      listed = out;
+    } catch { /* retried in halves without it */ }
+    return listed;
+  };
+  /** The record at exactly this path, if any: one small read, for a single contact the hub refused. */
+  const atPath = async (path: string, fresh = false): Promise<PersonRecord | null> => {
+    const known = fresh ? undefined : listed?.get(path.toLowerCase());
+    if (known || typeof v.queryRecords !== "function") return known ?? null;
+    try {
+      const rows = await v.queryRecords({ pathPrefix: path, includeFields: true, includeBody: false, limit: VCARD_BATCH_SIZE, offset: 0 });
+      return rows.find((r) => r.path.toLowerCase() === path.toLowerCase()) ?? null;
     } catch { return null; }
   };
+  /** Someone else's record took this path since People was read: the next free `Name N` instead. */
+  const repath = (item: PendingNew) => {
+    const base = (item.base ??= item.rec.path);
+    let suffix = 2, path = `${base} ${suffix}`;
+    while (paths.has(path.toLowerCase()) || listed?.has(path.toLowerCase())) path = `${base} ${++suffix}`;
+    paths.add(path.toLowerCase());
+    item.rec = { ...item.rec, path };
+  };
+  const landedHere = (rec: PersonRecord, item: PendingNew) => {
+    made(rec, item);
+    listed?.set(rec.path.toLowerCase(), rec);
+  };
 
-  /** A batch the hub refused: what landed of it counts as made, and the rest goes again in halves, so one bad contact
-   *  costs a few calls rather than a write per contact in its batch. */
-  const createBatch = async (items: PendingNew[], afterFailure: boolean): Promise<void> => {
+  /** A batch the hub refused: what landed of it counts as made, a contact whose path someone else took moves to the
+   *  next free path, and the rest goes again in halves, so one bad contact costs a few calls rather than a write per
+   *  contact in its batch. */
+  const createBatch = async (items: PendingNew[], tries = 0): Promise<void> => {
     if (!items.length) return;
     if (typeof v.createRecords !== "function") {
       for (const item of items) {
-        try { made(await v.createRecord(toNew(item)), item); } catch { lost(item); }
+        try { landedHere(await v.createRecord(toNew(item)), item); } catch { lost(item); }
       }
       return;
     }
-    let rest = items;
-    if (afterFailure) {
-      const now = await pathsNow();
-      if (now) {
-        rest = [];
-        for (const item of items) {
-          const there = now.get(item.rec.path.toLowerCase());
-          if (there) made(there, item);
-          else rest.push(item);
+    try {
+      const res = await v.createRecords(items.map(toNew));
+      if (!Array.isArray(res) || res.length !== items.length) throw new Error("the batch came back short");
+      items.forEach((item, j) => landedHere(res[j], item));
+      return;
+    } catch { /* sorted out below */ }
+    // an older hub writes a batch one by one, so a refused one may have landed from its front: one read of its first
+    // path says so, and then People is listed again rather than splitting down to every contact that landed
+    if (listed !== undefined && items.length > 1) {
+      const head = await atPath(items[0].rec.path, true);
+      if (head && ours(head, items[0])) listed = undefined;
+    }
+    const first = listed === undefined;
+    if (first) await listOnce();
+    const tried = items.map((x) => x.rec.path);
+    if (first || items.length === 1) {
+      const rest: PendingNew[] = [];
+      for (const item of items) {
+        const there = first ? listed?.get(item.rec.path.toLowerCase()) ?? null : await atPath(item.rec.path);
+        if (there && ours(there, item)) landedHere(there, item);
+        else {
+          if (there) repath(item);
+          rest.push(item);
         }
       }
+      if (items.length === 1) {
+        if (rest.length && tries < 2 && rest[0].rec.path !== tried[0]) return createBatch(rest, tries + 1);
+        if (rest.length) lost(rest[0]);
+        return;
+      }
+      items = rest;
+      if (first && items.length) return createBatch(items, tries);
     }
-    if (!rest.length) return;
-    try {
-      const res = await v.createRecords(rest.map(toNew));
-      if (!Array.isArray(res) || res.length !== rest.length) throw new Error("the batch came back short");
-      rest.forEach((item, j) => made(res[j], item));
-    } catch {
-      if (rest.length === 1) { lost(rest[0]); return; }
-      const half = Math.ceil(rest.length / 2);
-      await createBatch(rest.slice(0, half), true);
-      await createBatch(rest.slice(half), true);
-    }
+    if (items.length <= 1) { if (items.length) lost(items[0]); return; }
+    const half = Math.ceil(items.length / 2);
+    await createBatch(items.slice(0, half), tries);
+    await createBatch(items.slice(half), tries);
   };
-
   for (let i = 0; i < pendingList.length; i += VCARD_BATCH_SIZE) {
-    await createBatch(pendingList.slice(i, i + VCARD_BATCH_SIZE), false);
+    await createBatch(pendingList.slice(i, i + VCARD_BATCH_SIZE));
   }
 
   // Photos, best effort: each file is one call; the `photo` fields that point at them go in one batch where the app can
