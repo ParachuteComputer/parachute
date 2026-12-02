@@ -69,7 +69,8 @@ export function useVaultPick(o: { rec: VaultRecord | null; entry: AppletEntry | 
   const keeps = !!name && (KEEPS_NOTES as readonly string[]).includes(name);
   // Vault lists every vault the person holds: no pick, every vault given (LISTS_ALL)
   const asks = !!o.entry && name !== LISTS_ALL && (asksVaults(o.entry.app) || keeps);
-  const one = keeps || !!o.entry?.pickOne;
+  // Journal works in one vault; Capture may work in several of the person's own (T-476: its "to" line), so ticks
+  const one = name === "journal" || (!keeps && !!o.entry?.pickOne);
   const [n, setN] = useState(0);
   const again = () => setN((x) => x + 1);
   useEffect(() => onDevicePick(again), []);
@@ -142,10 +143,25 @@ export async function keptIn(name: OfficialName): Promise<{ held: true; rec: Vau
   const p = await signedPick(s).catch((): PickRead => ({ unconfirmed: true }));
   const read: PickRead = p === undefined ? { pick: devicePick(dOf(s)) } : p;
   if ("unconfirmed" in read) return { unconfirmed: true };
-  const r = read.pick?.[0];
+  // it starts on the main vault when that is among them, every time (Capture's "to" line: a private thought never
+  // follows yesterday's choice into a shared vault); else the first picked
+  const r = read.pick?.find((x) => x.hub === originOf(home.issuer) && x.vault === home.vault) ?? read.pick?.[0];
   if (!r) return { held: true, rec: home };
   const v = listVaults().find((x) => originOf(x.issuer) === r.hub && x.vault === r.vault);
   return v && isMine(v) ? { held: true, rec: v } : { held: false, ref: r };
+}
+
+/** Where Capture may work now (T-476): the person's own vaults in its pick that this device holds, the main vault
+ *  first. One vault (no pick, or one picked): that one alone. */
+export async function keptAll(name: OfficialName): Promise<VaultRecord[]> {
+  const home = homeVault();
+  if (!home) return [];
+  const p = await signedPick(ownSubject(name, home)).catch((): PickRead => ({ unconfirmed: true }));
+  const read: PickRead = p === undefined ? { pick: devicePick(dOf(ownSubject(name, home))) } : p;
+  if ("unconfirmed" in read) return [];
+  if (!read.pick?.length) return [home];
+  const held = heldIn(listVaults(), read.pick, originOf).filter((v) => isMine(v));
+  return [...held.filter((v) => v.key === home.key), ...held.filter((v) => v.key !== home.key)];
 }
 
 /** For Settings (docs/ACCESS.md proposal 5, "1 gets exact"): by this device's key, the applets that reach each vault
@@ -159,7 +175,7 @@ export async function reachersNow(): Promise<Map<string, string[]>> {
   for (const n of OFFICIAL_NAMES) {
     const r = BUNDLED[n].record.fields, p = parseApp(r.app), keeps = (KEEPS_NOTES as readonly string[]).includes(n);
     if (n === LISTS_ALL) continue;
-    if ((p.ok && asksVaults(p.app)) || keeps) items.push({ name: (r.applet as { name: string }).name, subject: ownSubject(n, home), own: null, one: keeps });
+    if ((p.ok && asksVaults(p.app)) || keeps) items.push({ name: (r.applet as { name: string }).name, subject: ownSubject(n, home), own: null, one: n === "journal" });
   }
   const g = deviceGrants();
   for (const v of listVaults()) {

@@ -74,3 +74,21 @@ test("in Daylight, the parts drawn in an applet's frame follow Daylight's own ru
   expect(bg).not.toBe(ink);
   await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
 });
+
+// Daylight (an e-paper screen's choice, kept on the device): the look's mark reaches the applet's frame, so the kit's
+// Daylight rules apply there: the Meter's track has an edge (its tint is transparent in Daylight) and the Tag that
+// wants the person is inverted, not a near-black on black.
+test("in Daylight, the parts drawn in an applet's frame follow Daylight's own rules", async ({ page }) => {
+  await page.goto("/applets");
+  await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));
+  await page.goto("/parts");
+  const frame = page.frameLocator("iframe.applet-frame");
+  await expect(frame.locator("html")).toHaveAttribute("data-look", "daylight");
+  const track = frame.locator("section#Meter .pa-meter").first();
+  await expect.poll(() => track.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("inset");
+  const wants = frame.locator("section#Tag .pa-tag-wants").first();
+  const [bg, ink] = await wants.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(bg).not.toBe(ink);
+  await page.evaluate(() => localStorage.removeItem("parachute.screen.v1"));
+});
