@@ -26,6 +26,8 @@ const list = async (prefix: string): Promise<Note[]> => {
 const get = (path: string) => api(hubState(), "GET", `notes?id=${encodeURIComponent(path)}&include_links=true`) as Promise<Note>;
 const day = (d = 0) => { const t = new Date(Date.now() + d * 86_400_000); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
 
+/** How long an answer may take to show: its write can wait in the kit's line while the frame's 60 calls in 10 s are spent. */
+const ANSWERED = { timeout: 15_000 };
 test("Languages: starter words, today's cards, a review written to the card, a picture and a sound, a word added in IAST", async ({ page }) => {
   const h = hubState();
   const made: string[] = [];
@@ -84,7 +86,10 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await expect(f.getByRole("link", { name: "YS 1.1" })).toBeVisible({ timeout: 15_000 });
     await shot(page, "03-review-answer");
     await f.getByRole("button", { name: /^Good, next in 2d/ }).click();
-    await expect(f.getByText("4 left")).toBeVisible();
+    // (an answer is a write, and the frame has 60 calls in 10 s: Languages reads its lists a page at a time on each
+    // screen, so right after the starter words a write can wait in the kit's line a few seconds before it goes, as on
+    // CI's 0.9 leg, where the Good answer was refused twice and went 3 s on. It waits; it isn't lost)
+    await expect(f.getByText("4 left")).toBeVisible(ANSWERED);
     const atha = await get("Cards/Sanskrit/अथ picture-to-word");
     expect(atha.metadata).toMatchObject({ state: "review", interval: 2, stability: 2.3065, reps: 1, lapses: 0, due: day(2) });
     expect(atha.metadata).not.toHaveProperty("ease");
@@ -94,14 +99,14 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await f.getByRole("button", { name: "Show answer" }).click();
     await f.getByRole("button", { name: /^Again, next in now/ }).click();
     await expect.poll(async () => (await get("Cards/Sanskrit/योग picture-to-word")).metadata?.state, { timeout: 15_000 }).toBe("learning");
-    await expect(f.getByText("4 left")).toBeVisible();
+    await expect(f.getByText("4 left")).toBeVisible(ANSWERED);
     // a double tap on an answer: one answer, one card off the queue, one line on the card
     await f.getByRole("button", { name: "Show answer" }).click();
     await expect(f.getByText(/^4 left · /)).toBeVisible();
     await f.getByRole("button", { name: /^Good, next in/ }).dblclick();
     await expect(f.getByText(/^3 left · /)).toBeVisible({ timeout: 20_000 });
     await page.waitForTimeout(2_000);
-    await expect(f.getByText(/^3 left · /)).toBeVisible();
+    await expect(f.getByText(/^3 left · /)).toBeVisible(ANSWERED);
     expect((await list("Cards/")).filter((c) => c.metadata?.last_reviewed).map((c) => (c.content ?? "").trim().split("\n").length)).toEqual([1, 1, 1]);
     await f.getByRole("button", { name: "← Today" }).click();
     await expect(f.getByRole("region", { name: "Today's plan" })).toContainText(/\d+ reviews?/);
@@ -155,7 +160,7 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await f.getByRole("button", { name: "Show answer" }).click();
     await expect(f.locator("audio.lang-audio")).toHaveAttribute("src", /^blob:/, { timeout: 30_000 });
     await f.getByRole("button", { name: /^Good, next in 2d/ }).click();
-    await expect(f.getByRole("heading", { name: "Done for now" })).toBeVisible();
+    await expect(f.getByRole("heading", { name: "Done for now" })).toBeVisible(ANSWERED);
     await f.getByRole("button", { name: "Back to Today" }).click();
 
     // a word typed in IAST: saved in Devanagari, with its cards
