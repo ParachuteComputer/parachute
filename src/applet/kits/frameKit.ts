@@ -36,7 +36,7 @@
 //   uni.voice.record({max_s})        → (reach: [voice]) the shell's recorder, during a tap: {bytes, type, duration}
 //                                      on Send, the whole of it (a long one also `parts`, its pieces), null on Cancel or when the
 //                                      shell makes the session again. No length unless max_s says one
-//   uni.voice.record({note})         → the same, made a note: note(body) makes the record (yours: its path, its
+//   uni.voice.record({note})         → the same, made a note: note(body, at) makes the record (yours: its path, its
 //                                      fields) once a part of it is whole, and each part goes onto it as it is, so its
 //                                      words come while it records. On Send: one part, {bytes, type, duration} (make
 //                                      the note yourself: the kit's voiceNote); longer, {note, type, duration, parts}
@@ -590,8 +590,10 @@ export const FRAME_KIT = String.raw`(function () {
       record: function (o) {
         o = o || {};
         if (typeof o.note !== "function") return call("voice", "record", o);
+        if (!noteSend) return Promise.reject(new TypeError("a voice note needs the vault: this applet has none"));
         var vid = "v" + Math.random().toString(36).slice(2, 12);
-        var st = { make: o.note, rec: null, note: null, chain: Promise.resolve() };
+        // (the note is made when a part of it is whole, or on Send: it is named for when the recording began)
+        var st = { make: o.note, at: new Date(), rec: null, note: null, chain: Promise.resolve() };
         voiceNotes[vid] = st;
         var p = { id: vid };
         if (o.max_s !== undefined) p.max_s = o.max_s;
@@ -600,9 +602,9 @@ export const FRAME_KIT = String.raw`(function () {
           // one part (or nothing): as ever, the bytes. Longer: what wasn't sent while it was heard goes now
           if (!r || typeof r.recording !== "string") { done(); return r; }
           st.rec = r.recording;
+          // (once sent, the app lets the recording go from the device itself)
           return noteSend(st).then(function (rec) {
             done();
-            call("voice", "remove", { id: r.recording }).catch(function () {});
             return { note: rec, type: r.type, duration: r.duration, parts: r.parts };
           }, function (e) { done(); throw e; });
         }, function (e) { done(); throw e; });
@@ -891,7 +893,7 @@ export const FRAME_KIT = String.raw`(function () {
     // one, and the last (after Send) carries the rest
     noteSend = function (st) {
       st.chain = st.chain.catch(function () {}).then(function () {
-        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make("_Transcript pending (part 1)._"); }); st.note.catch(function () { st.note = null; }); }
+        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make("_Transcript pending (part 1)._", st.at); }); st.note.catch(function () { st.note = null; }); }
         return st.note.then(function (rec) {
           if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
           return vc.attachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return rec; });

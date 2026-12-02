@@ -183,11 +183,11 @@ export const CATALOGUE: readonly Entry[] = [
 <p>{found ? \`Looking for “\${found}”\` : "Nothing typed yet."}</p>` },
   { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card",
     what: "The microphone button: the app's own recorder.",
-    use: "A voice note: `note(body)` makes the record at a path of yours and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.",
+    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began) and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.",
     instead: "Never the browser's microphone: the frame has none.",
-    detail: "The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body)`, a voice note: the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (the whole of it; a long one also `parts`, its pieces). Held pressed while it records; another tap on it changes nothing.",
+    detail: "The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body, at)`, a voice note (`at`: when the recording began): the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (the whole of it; a long one also `parts`, its pieces). Held pressed while it records; another tap on it changes nothing.",
     code: `<Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
-  <Record note={(body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body })} />
+  <Record note={(body, at) => vault.createRecord({ path: \`Journal/\${when.path(at)}\`, body })} />
 </Write>` },
 
   // ── actions ──

@@ -60,7 +60,7 @@ export default function Capture() {
     setBusy(false);
   };
   // a voice note: made when there is something to put in it (a long one while it records, its words coming meanwhile)
-  const voiced = (body: string) => { const at = new Date(); return make(voicePath(at), body, at, true); };
+  const voiced = (body: string, at: Date) => make(voicePath(at), body, at, true);
   const recorded = async (r: { duration: number }) => {
     words.again(); toast(`Saved ${long(r.duration)} of voice. The words follow in a moment.`);
     await load().catch(() => {});

@@ -24,7 +24,7 @@ export type Spool = {
   add(id: string, part: number, seq: number, bytes: ArrayBuffer, at: number): Promise<void>;
   part(id: string, part: number): Promise<ArrayBuffer[]>;
   /** What the pieces themselves say (for a recording nobody ended). */
-  ends(id: string): Promise<{ parts: number; seconds: number; bytes: number; whole: boolean }>;
+  ends(id: string): Promise<{ parts: number; seconds: number; bytes: number; whole: boolean; wholeSeconds: number }>;
   drop(id: string): Promise<void>;
 };
 
@@ -49,7 +49,7 @@ export type Media = {
 const LEVELS = 600;
 export const BIT_RATE = 24000;
 const newId = () => `r${Date.now().toString(36)}${Math.floor(1000 + Math.random() * 9000)}`;
-const pub = ({ subject: _s, ...rec }: Row): Rec => rec;
+const pub = ({ subject: _s, whole: _w, ...rec }: Row): Rec => rec;
 
 export const pageMedia = (): Media => ({
   can: canRecordHere,
@@ -173,6 +173,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         await spool.add(g.row.id, WHOLE, mine, await blob.arrayBuffer(), at);
       }).catch(() => { g.whole = null; g.row.whole = false; });
     };
+    // it failed: the parts are what is kept (the vault gets them as they are)
+    r.onerror = () => { g.whole = null; g.row.whole = false; void spool.put({ ...g.row }).catch(() => {}); };
     r.start(1000);
     return r;
   };
@@ -298,8 +300,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     },
     async part(subject, id, n) {
       const row = await owned(subject, id);
-      const pieces = await spool.part(id, n);
-      if (!pieces.length) throw new Error("no such part");
+      const pieces = n < row.parts || row.state !== "done" ? await spool.part(id, n) : [];
+      if (!pieces.length || n >= WHOLE) throw new Error("no such part");
       return { bytes: await new Blob(pieces).arrayBuffer(), type: row.type };
     },
     async whole(subject, id) {
@@ -308,6 +310,9 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       // one part is the whole of it; else the whole file kept beside the parts, when it was kept whole
       if (row.parts === 1 && !row.whole) { const p = await spool.part(id, 0); return p.length ? { bytes: await new Blob(p).arrayBuffer(), type: row.type } : null; }
       if (!row.whole) return null;
+      // trusted only if it holds as much as the parts do (a recorder that stopped early leaves it short)
+      const e = await spool.ends(id);
+      if (e.wholeSeconds < e.seconds - 3) return null;
       const pieces = await spool.part(id, WHOLE);
       return pieces.length ? { bytes: await new Blob(pieces).arrayBuffer(), type: row.type } : null;
     },
@@ -340,7 +345,7 @@ export function memorySpool(): Spool & { rows: Map<string, Row>; pieces: Map<str
     all: async () => [...rows.values()],
     add: async (id, part, seq, bytes, at) => { pieces.set(`${id}|${part}|${seq}`, { bytes, at }); },
     part: async (id, part) => of(id).filter((p) => p.part === part).sort((a, b) => a.seq - b.seq).map((p) => p.bytes),
-    ends: async (id) => { const all = of(id).filter((p) => p.part !== WHOLE); return { parts: all.reduce((m, p) => Math.max(m, p.part + 1), 0), seconds: all.reduce((m, p) => Math.max(m, p.at), 0), bytes: all.reduce((n, p) => n + p.bytes.byteLength, 0), whole: of(id).some((p) => p.part === WHOLE) }; },
+    ends: async (id) => { const all = of(id).filter((p) => p.part !== WHOLE); return { parts: all.reduce((m, p) => Math.max(m, p.part + 1), 0), seconds: all.reduce((m, p) => Math.max(m, p.at), 0), bytes: all.reduce((n, p) => n + p.bytes.byteLength, 0), whole: of(id).some((p) => p.part === WHOLE), wholeSeconds: of(id).filter((p) => p.part === WHOLE).reduce((m, p) => Math.max(m, p.at), 0) }; },
     drop: async (id) => { rows.delete(id); for (const k of [...pieces.keys()]) if (k.startsWith(`${id}|`)) pieces.delete(k); },
   };
 }
@@ -383,14 +388,14 @@ export function idbSpool(idb: IDBFactory | null = typeof indexedDB === "undefine
     // a piece at a time (a cursor), never the whole recording in memory: two hours are some 20 MB
     ends: async (id) => {
       const tx = (await open()).transaction(["pieces"], "readonly");
-      const out = { parts: 0, seconds: 0, bytes: 0, whole: false };
+      const out = { parts: 0, seconds: 0, bytes: 0, whole: false, wholeSeconds: 0 };
       return new Promise<typeof out>((res, rej) => {
         const req = tx.objectStore("pieces").openCursor(range(id));
         req.onsuccess = () => {
           const c = req.result;
           if (!c) return;
           const p = c.value as Piece;
-          if (p.part === WHOLE) { out.whole = true; c.continue(); return; }
+          if (p.part === WHOLE) { out.whole = true; out.wholeSeconds = Math.max(out.wholeSeconds, p.at); c.continue(); return; }
           out.parts = Math.max(out.parts, p.part + 1); out.seconds = Math.max(out.seconds, p.at); out.bytes += p.bytes.byteLength;
           c.continue();
         };

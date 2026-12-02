@@ -2,7 +2,7 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { heldFor, useDeviceSheets } from "./DeviceSheets";
-import { setRecorderBackend } from "../shell/recorder";
+import { setRecorderBackend, sheetOf } from "../shell/recorder";
 import { memorySpool, webRecorder, type Media } from "../shell/recorder/web";
 
 // One sheet at a time (T-476): a second ask while one is open is a tap on another mic or attach control, and it is
@@ -111,9 +111,10 @@ describe("a screen that goes while it records", () => {
 
   it("one the sheet left on the device before the app closed is found again on that applet's screen; another applet's own recordings aren't", async () => {
     const id = "kitchen|journal-6";
-    const row = { subject: id, name: "Voice", started: 1, seconds: 42, parts: 1, bytes: 5, type: "audio/webm", state: "done" as const };
+    const row = { subject: sheetOf(id), name: "", started: 1, seconds: 42, parts: 1, bytes: 5, type: "audio/webm", state: "done" as const };
     await spool.put({ ...row, id: "rabc12345" });
-    await spool.put({ ...row, id: "rdef12345", name: "Bee course" });
+    // the applet's own long recording, whatever it is named, is never the sheet's
+    await spool.put({ ...row, id: "rdef12345", subject: id, name: "Voice" });
     render(createElement(Screen, { id }));
     await waitFor(() => expect(heldFor(id).map((h) => h.id)).toEqual(["rabc12345"]));
     expect(screen.getByRole("dialog", { name: "Kept recording for Journal" }).textContent).toContain("0:42");

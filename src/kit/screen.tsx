@@ -23,10 +23,12 @@ type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: A
 type Rec = { id: string; updatedAt?: string | null };
 /** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. */
 type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
+/** Makes a voice note's record: `body` its words for now, `at` when the recording began. */
+type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 type Kit = {
   onFresh?(cb: () => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
-  voice?: { record(o?: { max_s?: number; note?: (body: string) => Promise<Rec> }): Promise<Recording | (Noted & { parts: number }) | null> };
+  voice?: { record(o?: { max_s?: number; note?: MakeNote }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
     attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null }): Promise<unknown>;
@@ -359,11 +361,11 @@ export function Write({ label, labelled, value, onChange, placeholder, onSend, s
  *  the recorder is up the applet still takes taps (it scrolls beside it): this button shows it is on, and another tap on
  *  it changes nothing. It records for as long as the person does.
  *
- *  With `note` it is a voice note: `note(body)` makes the record your way (its path is yours) with `body` as its words
- *  for now, and the hub writes the words into it. A long one is sent while it records, so its words are mostly there
+ *  With `note` it is a voice note: `note(body, at)` makes the record your way (its path is yours) with `body` as its
+ *  words for now and `at` when the recording began, and the hub writes the words into it. A long one is sent while it records, so its words are mostly there
  *  by Send; `onRecorded` then gets `{ note, type, duration }`. */
 export function Record<R extends Rec = Rec>(props: {
-  note: (body: string) => Promise<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
+  note: MakeNote<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
   kind?: ButtonProps["kind"]; small?: boolean; label?: string;
 } | {
   note?: undefined; onRecorded: (r: Recording) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
@@ -379,6 +381,7 @@ export function Record<R extends Rec = Rec>(props: {
     if (!v) { toast("This Parachute can't record here.", { error: true }); return; }
     let r: Recording | (Noted & { parts: number }) | null;
     const note = props.note;
+    const began = new Date();
     open.current = true; setOn(true);
     try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
     if (!r) return;
@@ -387,7 +390,7 @@ export function Record<R extends Rec = Rec>(props: {
       if (!note) await props.onRecorded(r as Recording);
       else {
         // one part: made a note here, as ever; longer: made and sent while it recorded
-        const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, note), type: r.type, duration: r.duration };
+        const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, (body) => note(body, began)), type: r.type, duration: r.duration };
         await props.onRecorded?.(made);
       }
     } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }

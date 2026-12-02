@@ -3,7 +3,7 @@
 // recording it began.
 import type { Going, Kept, LongDeps } from "../../applet/modules/voice";
 import type { RecordingSource } from "../../applet/modules/vault";
-import { deviceRecorder, liveNow, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
+import { deviceRecorder, liveNow, sheetOf, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
 import type { Live, Rec, Sent } from "./types";
 import { plainSubject } from "../../services/shellNative";
 
@@ -11,7 +11,8 @@ import { plainSubject } from "../../services/shellNative";
 const isOf = (l: Live | null, subject: string): l is Live => !!l && plainSubject(l.subject) === plainSubject(subject);
 
 export const toKept = (r: Rec): Kept => {
-  const { sent, ...rest } = r;
+  // (`sealed` is the shell's own: how far a send may go while it records)
+  const { sent, sealed: _s, ...rest } = r;
   // (sent only when every part it has now is there: one recovered late may hold more than was sent)
   return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe } } : {}) };
 };
@@ -46,12 +47,20 @@ const sentWhileGoing = new Map<string, Sent>();
  *  too: the parts that are whole (vault.attachRecording, as a note made with the quick recorder fills while it goes). */
 export async function recordingSource(subject: string, id: string, vault: string): Promise<RecordingSource | null> {
   const r = await deviceRecorder();
-  const found = (await r.list(subject)).find((x) => x.id === id);
+  // its own, or one its quick sheet made for a note (the sheet's own subject: never in its list, and let go here once
+  // it is sent)
+  let of = subject;
+  let found = (await r.list(subject)).find((x) => x.id === id);
+  if (!found) { of = sheetOf(subject); found = (await r.list(of)).find((x) => x.id === id); }
   if (!found) return null;
-  const going = found.state !== "done";
+  const going = found.state !== "done", sheet = of !== subject;
   const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
-  return { vault, rec, part: (n) => r.part(subject, id, n), whole: () => r.whole(subject, id),
-    keep: async (sent) => { if (going) { sentWhileGoing.set(id, sent); return; } await r.note(subject, id, sent); if (sent.done) sentWhileGoing.delete(id); } };
+  return { vault, rec, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
+    keep: async (sent) => {
+      if (going) { sentWhileGoing.set(id, sent); return; }
+      await r.note(of, id, sent);
+      if (sent.done) { sentWhileGoing.delete(id); if (sheet) await r.remove(of, id).catch(() => {}); }
+    } };
 }
 
 /** Tells an applet of its own recording as it goes (`voice.live`): each change with the levels since the last one

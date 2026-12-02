@@ -108,7 +108,7 @@ export default function Journal() {
   // a voice entry: recorded on the app's own sheet, written as the Uni app writes one (the time-only path), its words
   // put in by the hub
   // (made when there is something to put in it: a long entry while it is recorded, its words coming meanwhile)
-  const voiced = (body: string) => { const at = new Date(); return vault.createRecord({ path: voicePath(at), body }).catch(() => vault.createRecord({ path: voicePath(at, true), body })); };
+  const voiced = (body: string, at: Date) => { return vault.createRecord({ path: voicePath(at), body }).catch(() => vault.createRecord({ path: voicePath(at, true), body })); };
   const recorded = async () => { words.again(); await load().catch(() => {}); };
   // lines written while the vault couldn't be reached, oldest first, each with the moment it was written
   // `tried`: the paths its writes went to when they got no answer (they may have landed there)

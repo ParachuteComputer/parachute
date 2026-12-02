@@ -199,6 +199,8 @@ class RecorderService : Service() {
     @Volatile var samples = 0L
     @Volatile var bytes = 0L
     @Volatile var parts = 0
+    /** The parts whose files are closed: each can be read and sent while the recording goes on. */
+    @Volatile var sealed = 0
     @Volatile var failed = ""
     @Volatile var began = false
     // how loud each tenth of a second was (0 to 1), the last minute of them; `seq` counts every one ever added
@@ -458,7 +460,7 @@ class RecorderService : Service() {
         // (any note from this service means it wasn't cut off: a list's guess of "recovered" goes)
         if (m.optString("stopped") == "recovered") m.remove("stopped")
         m.put("id", l.id).put("subject", l.subject).put("name", l.name).put("state", now)
-          .put("seconds", l.seconds()).put("parts", l.parts).put("bytes", l.bytes).put("type", "audio/ogg")
+          .put("seconds", l.seconds()).put("parts", l.parts).put("sealed", l.sealed).put("bytes", l.bytes).put("type", "audio/ogg")
         if (!m.has("started")) m.put("started", System.currentTimeMillis())
         if (stopped.isNotEmpty()) m.put("stopped", stopped)
         if (gaps != null && gaps.length() > 0) m.put("gaps", gaps)
@@ -595,6 +597,7 @@ class RecorderService : Service() {
             if (last) {
               quietTenths = 0
               doneBefore += w.samples; bytesBefore += w.bytes
+              l.sealed = l.parts
               writer = null
               stream = null
               note(l, l.state, gaps = gaps)
