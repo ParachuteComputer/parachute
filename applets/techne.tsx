@@ -13,6 +13,9 @@ type Post = { uri: string; author: string; record: { text?: string; createdAt?: 
 const CIRCLE = "{{circle}}";
 const CIRCLE_NAME = "{{circleName}}";
 const rkeyOf = (uri: string) => uri.split("/").pop() ?? "";
+// a post is known by its author and rkey: Techne's list names it under another collection than the create answered
+// (staging, 12-02: pub.techne.draft.post on create, coop.lexicon.post in the list)
+const keyOf = (uri: string) => { const [did = "", , rkey = ""] = uri.replace(/^at:\/\//, "").split("/"); return `${did} ${rkey}`; };
 
 export default function Techne() {
   const [me, setMe] = useState<Profile | null>(null);
@@ -44,7 +47,7 @@ export default function Techne() {
     try {
       // the first time, Parachute asks you whether it may post as you; Not now leaves it unsent
       const made = await techne.call<{ uri: string }>("social.scenius.createCirclePost", { input: { collective: CIRCLE, post: { text: t, createdAt: new Date().toISOString() } } });
-      setMine((m) => [...m, made.uri]);
+      setMine((m) => [...m, keyOf(made.uri)]);
       setText("");
       toast("Posted");
       await load();
@@ -55,7 +58,7 @@ export default function Techne() {
   const remove = async (uri: string) => {
     try {
       await techne.call("social.scenius.deleteCirclePost", { input: { collective: CIRCLE, rkey: rkeyOf(uri) } });
-      setMine((m) => m.filter((x) => x !== uri));
+      setMine((m) => m.filter((x) => x !== keyOf(uri)));
       toast("Deleted");
       await load();
     } catch (e) { toast(e instanceof Error ? e.message : "Not deleted"); }
@@ -70,7 +73,7 @@ export default function Techne() {
         <Write label={`Post in ${CIRCLE_NAME}`} labelled value={text} onChange={setText} onSend={post} send="Post" canSend={!!text.trim()} busy={busy} maxLength={2000} />
         {posts && posts.length
           ? <List label={`In ${CIRCLE_NAME}`} rows={posts.map((p) => ({ key: p.uri, title: p.record.text ?? "", meta: when.day(p.record.createdAt ?? ""),
-              ...(mine.includes(p.uri) ? { aside: "Delete", label: `Delete “${(p.record.text ?? "").slice(0, 40)}”`, onPress: () => void remove(p.uri) } : {}) }))} />
+              ...(mine.includes(keyOf(p.uri)) ? { aside: "Delete", label: `Delete “${(p.record.text ?? "").slice(0, 40)}”`, onPress: () => void remove(p.uri) } : {}) }))} />
           : <Empty>Nothing posted in {CIRCLE_NAME} yet.</Empty>}
       </>}
     </Page>
