@@ -1206,8 +1206,8 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>
       <div className="chips">
-        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`)}>×</Button>}</span>)}
-        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } })}>×</Button>}</span>)}
+        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
         ? (auto
