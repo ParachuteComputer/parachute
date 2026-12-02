@@ -33,22 +33,38 @@ function set(next: Live | null) {
 /** Asks the recorder what is going now. While something is, it is asked again four times a second (the time and the
  *  meter are read, not pushed: the native recorder is another process, and keeps no listener of the page's). One ask
  *  at a time: a tick that comes while the last is unanswered gets that same answer, so no level is counted twice and
- *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone. */
+ *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone.
+ *  An ask with no answer in UNANSWERED_MS is let go and asked again (its answer, if it comes, is dropped): one answer
+ *  lost between the recorder and the page (the quick sheet on the phone, 12-02, as the screen went off) held the clock,
+ *  and every part's hand-off to the applet, for 25 minutes. Not counted as a failure: the recorder may only be slow. */
 let asking: Promise<Live | null> | null = null;
 let failures = 0;
+const UNANSWERED_MS = 4000;
+const UNANSWERED = Symbol("unanswered");
 export function refreshLive(): Promise<Live | null> {
   return (asking ??= (async () => {
     try {
       const r = await deviceRecorder();
       let now: Live | null;
-      try { now = await r.status(live ? seq : 0); failures = 0; } catch {
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      const lost = new Promise<typeof UNANSWERED>((res) => { wait = setTimeout(() => res(UNANSWERED), UNANSWERED_MS); });
+      try {
+        const said = await Promise.race([r.status(live ? seq : 0), lost]);
+        if (said === UNANSWERED) {
+          console.warn(`recorder: a status ask had no answer in ${UNANSWERED_MS} ms; asked again`);
+          if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
+          return live;
+        }
+        now = said;
+        failures = 0;
+      } catch {
         if (++failures < 5) {
           // (asked again all the same: a line that says Recording is never left without its clock)
           if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
           return live;
         }
         now = null;
-      }
+      } finally { clearTimeout(wait); }
       set(now);
       if (now && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
       if (!now) stopTicking();

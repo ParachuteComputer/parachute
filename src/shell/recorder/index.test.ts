@@ -50,6 +50,21 @@ describe("the device's recorder, as the app reads it", () => {
     expect(liveNow()!.seconds).toBe(0.5);
   });
 
+  it("an ask never answered doesn't stop the clock: it is asked again, and the recording is not taken as gone", async () => {
+    // (the quick sheet on the phone, 12-02: one answer lost as the screen went off held the sheet at 0:09 for 25 minutes,
+    // and no part went to the note: evidence/quicksheet25)
+    vi.useFakeTimers();
+    let n = 0;
+    const status = vi.fn(() => (++n === 2 ? new Promise<Live | null>(() => {}) : Promise.resolve(going(n * 10, []))));
+    setRecorderBackend(backend(status));
+    await startRecording("a", "");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(status).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(status.mock.calls.length).toBeGreaterThan(3);
+    expect(liveNow()!.seconds).toBeGreaterThan(2);
+  });
+
   it("an ask sent before a start and answered after it doesn't hide the recording", async () => {
     let answer: (l: Live | null) => void = () => {};
     let first = true;

@@ -10,7 +10,7 @@
 // RECORDER_WORDS_MINUTES: how long to wait after Send for the hub to write every part's words and the parts to come off.
 // RECORDER_VOICE: a 16-bit mono 48 kHz PCM file the debug build mixes into the microphone (RecorderService.kt TEST_VOICE).
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FrameLocator, Page } from "@playwright/test";
 import { api, hubState, VAULT } from "../hub";
@@ -80,6 +80,9 @@ say(`app at ${p().url()}; ${MINUTES} min with the screen off; then up to ${WORDS
 for (const c of ph.browser.contexts()) { c.setDefaultTimeout(30_000); for (const pg of c.pages()) pg.setDefaultTimeout(30_000); }
 setTimeout(() => { console.error("FAILED: the walk ran past its time"); process.exit(1); }, (MINUTES + WORDS_MINUTES + 30) * 60_000).unref();
 mkdirSync(join(out, "during"), { recursive: true });
+// the app's own console, kept (a status ask the shell let go says so here: src/shell/recorder/index.ts)
+p().on("console", (m) => appendFileSync(join(out, "console.log"), `${new Date().toISOString().slice(11, 19)} ${m.type()} ${m.text().slice(0, 300)}\n`));
+const unanswered = () => (existsSync(join(out, "console.log")) ? readFileSync(join(out, "console.log"), "utf8").match(/status ask had no answer/g)?.length ?? 0 : 0);
 
 // the debug build's test voice, where the service looks for it
 if (process.env.RECORDER_VOICE && existsSync(process.env.RECORDER_VOICE)) {
@@ -137,6 +140,9 @@ await wait(3000);
 say(`screen off: ${(await sh("dumpsys power | grep -E 'mWakefulness=|Display Power: state'")).replace(/\s+/g, " ").trim()}`);
 say(`doze: ${(await sh("dumpsys deviceidle enable")).trim().split("\n").join("; ")}; ${(await sh("dumpsys deviceidle force-idle")).trim()}`);
 const every = Math.max(30, Math.min(120, MINUTES * 6));
+/** The app's main process (the screens, the sheet, the applet's page) as Android holds it: its state, and frozen or not
+ *  (the cached-apps freezer). The recorder itself is another process (:recorder). */
+const mainProc = async () => (await sh(`dumpsys activity processes ${PKG} | grep -E 'ProcessRecord\\{|mCurProcState|curProcState|mFrozen|isFrozen|frozen' | head -12`)).replace(/\s+/g, " ").trim().slice(0, 400);
 let poll = 0, lastParts = -1;
 for (let s = 0; s < MINUTES * 60; s += every) {
   await wait(Math.min(every, MINUTES * 60 - s) * 1000);
@@ -147,17 +153,27 @@ for (let s = 0; s < MINUTES * 60; s += every) {
   const body = note?.content ?? "";
   if (parts.length !== lastParts || body) writeFileSync(join(out, "during", `${String(++poll).padStart(3, "0")}-${Math.round((Date.now() - t0) / 1000)}s.md`), body);
   lastParts = parts.length;
-  say(`+${Math.round((Date.now() - t0) / 1000)} s off: on the phone ${d?.parts.length ?? 0} part(s), ${d?.parts.reduce((n, x) => n + x.bytes, 0) ?? 0} bytes; on the note ${note ? `${parts.length} part(s) [${parts.join(",")}], ${wordsIn(body)} words, ${(body.match(PLACE) ?? []).length} waiting` : "none yet"}; idle ${(await sh("dumpsys deviceidle get deep")).trim()}`);
+  say(`+${Math.round((Date.now() - t0) / 1000)} s off: on the phone ${d?.parts.length ?? 0} part(s), ${d?.parts.reduce((n, x) => n + x.bytes, 0) ?? 0} bytes; on the note ${note ? `${parts.length} part(s) [${parts.join(",")}], ${wordsIn(body)} words, ${(body.match(PLACE) ?? []).length} waiting` : "none yet"}; idle ${(await sh("dumpsys deviceidle get deep")).trim()}; procs: ${await mainProc()}`);
 }
 await sh("dumpsys deviceidle unforce"); await sh("dumpsys battery reset");
 await unlock();
 const elapsed = (Date.now() - t0) / 1000;
 await until("the sheet isn't there with the screen on again", () => visible(sheet()), 30);
-const after = secondsOf(await timer());
-say(`screen on after ${Math.round(elapsed)} s: the sheet says ${await timer()} (it said ${before} s before)`);
+say(`screen on after ${Math.round(elapsed)} s: the sheet says ${await timer()} at once (it said ${before} s before); procs: ${await mainProc()}`);
+// how long the sheet takes to catch up with the recorder, if it was held while the screen was off
+const on = Date.now();
+for (let i = 0; i < 60 && Math.abs(secondsOf(await timer()) - before - (Date.now() - t0) / 1000) > 8; i++) await wait(1000);
+const after = secondsOf(await timer()) - Math.round((Date.now() - on) / 1000);
+say(`the sheet says ${await timer()} ${Math.round((Date.now() - on) / 1000)} s after the screen came on`);
 if (Math.abs(after - before - elapsed) > 8) await fail(`with the screen off for ${Math.round(elapsed)} s it gained ${after - before} s`);
 
-// 4. before Stop: the note is there, parts on it, words in it
+// 4. before Stop: the note is there, parts on it, words in it. What reached the note with the screen off is in the polls
+// above; here, how long the parts whole on the phone take to reach it once the screen is on (none, if they went while off)
+const whole = ((await onDisk()).at(-1)?.parts.length ?? 1) - 1;
+const seen = Date.now();
+const noteParts = async () => { const n = await theNote(); return n ? (await attachments(n.id)).filter((a) => a.metadata?.segment_index !== undefined).length : 0; };
+for (let i = 0; i < 90 && (await noteParts()) < whole; i++) await wait(1000);
+say(`${whole} part(s) whole on the phone; on the note ${await noteParts()}, ${Math.round((Date.now() - seen) / 1000)} s after the sheet caught up`);
 const mid = await theNote();
 if (!mid && MINUTES >= 11) await fail("no note while it recorded");
 const midAtts = mid ? await attachments(mid.id) : [];
@@ -179,9 +195,9 @@ await until("the sheet didn't close after Send", async () => !(await visible(she
 say(`sent at ${said}`);
 await ph.shot("sent");
 const note = (await theNote())!;
-const whole = async () => (await attachments(note.id)).filter((a) => a.metadata?.segment_index === undefined);
-await until("the one file didn't reach the note", async () => (await whole()).length === 1, 300);
-const [file] = await whole();
+const oneFile = async () => (await attachments(note.id)).filter((a) => a.metadata?.segment_index === undefined);
+await until("the one file didn't reach the note", async () => (await oneFile()).length === 1, 300);
+const [file] = await oneFile();
 say(`the one file: ${file.path} ${file.mimeType}; transcribe ${String(file.metadata?.transcribe_status ?? "not asked")}`);
 
 // 6. the words of every part, then the parts come off: one attachment, one transcript
@@ -210,6 +226,7 @@ try {
   say(`ffprobe: ${seconds.toFixed(1)} s (the sheet said ${secondsOf(said)} s); decode errors: ${errors.trim() ? errors.trim().split("\n").length : 0}`);
 } catch (e) { say(`ffprobe failed: ${String((e as Error).message).slice(0, 200)}`); }
 const onPhone = await onDisk();
+say(`status asks let go unanswered (and asked again): ${unanswered()}`);
 say(`left on the phone: ${onPhone.length} recording(s) ${JSON.stringify(onPhone.map((x) => x.parts.length))}`);
 if (!(Math.abs(seconds - secondsOf(said)) <= 3)) await fail(`the one file is ${seconds} s; the sheet said ${secondsOf(said)} s`);
 if (WORDS_MINUTES > 0 && atts.length !== 1) await fail(`${atts.length} attachments on the note after ${WORDS_MINUTES} min, not one`);
