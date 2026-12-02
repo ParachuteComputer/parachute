@@ -1055,3 +1055,38 @@ describe("vault.watch: the changes under one of its read folders, as they land (
     expect(w.stopped()).toBe(1);
   });
 });
+
+describe("body_rev and if_body_rev (core #210)", () => {
+  it("surfaces body_rev on reads and edit replies when present, and omits it when absent", async () => {
+    const pre = await frame().fetch("GET", "/api/notes/r1");
+    expect(pre.status).toBe(200);
+    expect("body_rev" in pre.body).toBe(false);
+
+    notes[0].body_rev = "0123456789abcdef";
+    const got = await frame().fetch("GET", "/api/notes/r1");
+    expect(got.status).toBe(200);
+    expect(got.body.body_rev).toBe("0123456789abcdef");
+
+    const edited = await frame().fetch("PATCH", "/api/notes/r1", { content: "buttered toast", if_updated_at: "2026-11-02", if_body_rev: "0123456789abcdef" });
+    expect(edited.status).toBe(200);
+    expect(edited.body.body_rev).toBe("0123456789abcdef");
+    expect(saved).toEqual([{ id: "r1", content: "buttered toast", if_body_rev: "0123456789abcdef" }]);
+  });
+
+  it("rejects invalid if_body_rev and empty updates with only guards, and maps body_rev conflict to 409", async () => {
+    const f = frame();
+    expect((await f.fetch("PATCH", "/api/notes/r1", { content: "x", if_updated_at: "2026-11-02", if_body_rev: "" })).status).toBe(400);
+    expect((await f.fetch("PATCH", "/api/notes/r1", { content: "x", if_updated_at: "2026-11-02", if_body_rev: "a".repeat(65) })).status).toBe(400);
+    expect((await f.fetch("PATCH", "/api/notes/r1", { if_updated_at: "2026-11-02", if_body_rev: "0123456789abcdef" })).status).toBe(400);
+
+    const origSave = vault.save!;
+    vault.save = async () => { throw new Error("conflict: body_rev mismatch"); };
+    try {
+      const r = await f.fetch("PATCH", "/api/notes/r1", { content: "mine", if_updated_at: "2026-11-02", if_body_rev: "0123456789abcdef" });
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ error: "conflict" });
+    } finally {
+      vault.save = origSave;
+    }
+  });
+});

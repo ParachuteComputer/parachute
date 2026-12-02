@@ -93,4 +93,58 @@ describe("Vault's words on a record", () => {
     expect(said).toMatch(/Parachute's sign-in to this vault has ended, or its owner ended your access/);
     expect(said).not.toMatch(/no_reach/);
   });
+
+  it("sends if_body_rev on a whole-body save, keeps words on a transcript conflict, and reloads on Keep mine", async () => {
+    let rev = "aaaa1111aaaa1111";
+    let body = "_Transcript pending._";
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_updated_at?: string; if_body_rev?: string; body?: string }) => {
+      if (c.if_body_rev && c.if_body_rev !== rev) throw new Error("conflict: it changed since it was read");
+      body = c.body ?? body;
+      rev = "cccc3333cccc3333";
+      return { ...INVOICE, body, body_rev: rev };
+    });
+
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+
+    // A transcript arrives without moving updatedAt
+    body = "Transcribed voice entry.";
+    rev = "bbbb2222bbbb2222";
+
+    fireEvent.change(box, { target: { value: "My typed words." } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    // Conflict message appears, transcript was not overwritten, and person's words stay in box
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(updateFn).toHaveBeenCalledWith("home", "r-inv", expect.objectContaining({
+      if_updated_at: at,
+      if_body_rev: "aaaa1111aaaa1111",
+      body: "My typed words.",
+    }));
+    expect(body).toBe("Transcribed voice entry.");
+    expect(box.value).toBe("My typed words.");
+
+    // Keep mine reloads the new body_rev and saves against it
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(2));
+    expect(updateFn.mock.calls[1][2]).toMatchObject({
+      if_updated_at: at,
+      if_body_rev: "bbbb2222bbbb2222",
+      body: "My typed words.",
+    });
+    expect(body).toBe("My typed words.");
+  });
+
+  it("omits if_body_rev on a pre-#210 hub that returned no body_rev", async () => {
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Updated without rev." } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(1));
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ if_updated_at: at, body: "Updated without rev." });
+    expect("if_body_rev" in updateFn.mock.calls[0][2]).toBe(false);
+  });
 });

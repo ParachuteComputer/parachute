@@ -744,7 +744,7 @@ A recording made a note: the record is created, the sound attached, the hub aske
 Not drawn in the app's Parts page, because it writes a record and attaches the recording, so it needs a vault.
 
 ```ts
-voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>
+voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>
 ```
 
 ### useTranscripts

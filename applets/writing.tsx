@@ -44,6 +44,7 @@ export type VaultRec = {
   path: string;
   createdAt?: string | null;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   types?: string[];
   fields?: Record<string, unknown>;
@@ -523,7 +524,7 @@ export type EditorHandle = {
   getBody(): string;
 };
 
-type SavedDraft = { body: string; base: string | null };
+type SavedDraft = { body: string; base: string | null; baseRev?: string | null };
 
 const draftKey = (id: string) => `draft:${id}`;
 /** Where the caret was in each piece when its box last lost focus, so a quote inserted from the Reference page (where
@@ -532,11 +533,12 @@ const caretOf = new Map<string, [number, number]>();
 /** The last version of each piece this applet saved. A save can land after its editor is gone (Details, Back): the
  *  next editor on the piece knows that version as its own, not as someone else's change. */
 const ownVersion = new Map<string, string>();
+const ownBodyRev = new Map<string, string | null>();
 /** Each piece's save still out, from whichever editor made it, and what the last one made (the version it was built
  *  on, the version it made, its words). An editor made again while a save is out (Details, then back) waits for it
  *  and builds on it, rather than saving on the older version and meeting a false conflict. */
 const pendingSave = new Map<string, Promise<void>>();
-const landedSave = new Map<string, { from: string; version: string; body: string }>();
+const landedSave = new Map<string, { from: string; version: string; bodyRev?: string | null; body: string }>();
 const readSavedDraft = (id: string): SavedDraft | null => {
   try {
     const raw = saved?.get?.(draftKey(id)) as SavedDraft | null | undefined;
@@ -557,6 +559,7 @@ type PieceEditorProps = {
   pieceId: string;
   initialBody: string;
   baseUpdatedAt: string | null;
+  baseBodyRev?: string | null;
   onSaved: (updated: VaultRec, body: string) => void;
   onReloadPiece: () => void;
   editorRef: Ref<EditorHandle | null>;
@@ -566,6 +569,7 @@ const PieceEditor = memo(function PieceEditor({
   pieceId,
   initialBody,
   baseUpdatedAt,
+  baseBodyRev = null,
   onSaved,
   onReloadPiece,
   editorRef,
@@ -575,7 +579,8 @@ const PieceEditor = memo(function PieceEditor({
     if (kept && kept.body === initialBody) writeSavedDraft(pieceId, null); // it reached the hub: nothing to keep
     if (!kept || kept.body === initialBody) return null;
     // a draft written while this applet's own save was out: that save is its version now
-    return baseUpdatedAt && ownVersion.get(pieceId) === baseUpdatedAt ? { ...kept, base: baseUpdatedAt } : kept;
+    const sameOwn = !!baseUpdatedAt && ownVersion.get(pieceId) === baseUpdatedAt && (!baseBodyRev || ownBodyRev.get(pieceId) === baseBodyRev);
+    return sameOwn ? { ...kept, base: baseUpdatedAt, baseRev: baseBodyRev } : kept;
   });
 
   const [body, setBody] = useState<string>(() => initialDraft?.body ?? initialBody);
@@ -588,6 +593,7 @@ const PieceEditor = memo(function PieceEditor({
   bodyRef.current = body;
   const savedBodyRef = useRef(initialBody);
   const baseRef = useRef<string | null>(initialDraft?.base ?? baseUpdatedAt);
+  const baseRevRef = useRef<string | null>(initialDraft?.baseRev ?? baseBodyRev ?? null);
   const statusRef = useRef(status);
   statusRef.current = status;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -601,32 +607,37 @@ const PieceEditor = memo(function PieceEditor({
   // landed after it was made again). Taken only where nothing unsaved is lost; with unsaved words here, the next save
   // is refused (409) and Reload piece is offered. Not on mount: a kept draft keeps the version it was written against.
   // (One editor per piece: the page keys it by the piece's id.)
-  const lastProps = useRef({ initialBody, baseUpdatedAt });
+  const lastProps = useRef({ initialBody, baseUpdatedAt, baseBodyRev });
   useEffect(() => {
     const was = lastProps.current;
-    if (was.initialBody === initialBody && was.baseUpdatedAt === baseUpdatedAt) return;
-    lastProps.current = { initialBody, baseUpdatedAt };
+    if (was.initialBody === initialBody && was.baseUpdatedAt === baseUpdatedAt && was.baseBodyRev === baseBodyRev) return;
+    lastProps.current = { initialBody, baseUpdatedAt, baseBodyRev };
     if (!baseUpdatedAt || statusRef.current === "conflict") return; // after a conflict, Reload piece makes a new editor
-    if (baseRef.current && baseUpdatedAt <= baseRef.current) return; // this editor has it already
-    if (ownVersion.get(pieceId) === baseUpdatedAt) {
+    const revMoved = !!baseBodyRev && baseBodyRev !== baseRevRef.current;
+    if (baseRef.current && baseUpdatedAt <= baseRef.current && !revMoved) return; // this editor has it already
+    const sameOwn = ownVersion.get(pieceId) === baseUpdatedAt && (!baseBodyRev || ownBodyRev.get(pieceId) === baseBodyRev);
+    if (sameOwn) {
       // this applet's own save, landed after the editor that made it was gone: the words here build on it
       baseRef.current = baseUpdatedAt;
+      baseRevRef.current = baseBodyRev ?? null;
       savedBodyRef.current = initialBody;
       if (bodyRef.current === initialBody) writeSavedDraft(pieceId, null);
     } else if (bodyRef.current === initialBody) {
       // the hub has what this editor shows
       baseRef.current = baseUpdatedAt;
+      baseRevRef.current = baseBodyRev ?? null;
       savedBodyRef.current = initialBody;
       writeSavedDraft(pieceId, null);
       if (statusRef.current === "dirty") setStatusOnce("saved");
     } else if (bodyRef.current === savedBodyRef.current) {
       // nothing unsaved here: show the piece as the hub has it now
       baseRef.current = baseUpdatedAt;
+      baseRevRef.current = baseBodyRev ?? null;
       savedBodyRef.current = initialBody;
       bodyRef.current = initialBody;
       setBody(initialBody);
     }
-  }, [initialBody, baseUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [initialBody, baseUpdatedAt, baseBodyRev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setStatusOnce = (next: typeof status) => {
     if (statusRef.current !== next) {
@@ -648,6 +659,7 @@ const PieceEditor = memo(function PieceEditor({
       const landed = landedSave.get(pieceId);
       if (landed && landed.from === baseRef.current) {
         baseRef.current = landed.version;
+        baseRevRef.current = landed.bodyRev ?? null;
         savedBodyRef.current = landed.body;
       }
       return persistNow();
@@ -669,13 +681,20 @@ const PieceEditor = memo(function PieceEditor({
       return baseRef.current;
     }
     setStatusOnce("saving");
+    const baseRev = baseRevRef.current;
     const run = (async () => {
       try {
-        const updated: VaultRec = await vault.updateRecord(pieceId, { body: text, if_updated_at: base });
+        const updated: VaultRec = await vault.updateRecord(pieceId, {
+          body: text,
+          if_updated_at: base,
+          ...(baseRev ? { if_body_rev: baseRev } : {}),
+        });
         baseRef.current = updated.updatedAt ?? base;
+        baseRevRef.current = updated.body_rev ?? null;
         if (updated.updatedAt) {
           ownVersion.set(pieceId, updated.updatedAt);
-          landedSave.set(pieceId, { from: base, version: updated.updatedAt, body: text });
+          ownBodyRev.set(pieceId, updated.body_rev ?? null);
+          landedSave.set(pieceId, { from: base, version: updated.updatedAt, bodyRev: updated.body_rev ?? null, body: text });
         }
         savedBodyRef.current = text;
         if (bodyRef.current === text) {
@@ -688,7 +707,7 @@ const PieceEditor = memo(function PieceEditor({
         }
         onSavedRef.current(updated, text);
       } catch (e: unknown) {
-        writeSavedDraft(pieceId, { body: bodyRef.current, base });
+        writeSavedDraft(pieceId, { body: bodyRef.current, base, ...(baseRev ? { baseRev } : {}) });
         const conflict = (e as { status?: number })?.status === 409;
         if (conflict) {
           setStatusOnce("conflict");
@@ -718,9 +737,11 @@ const PieceEditor = memo(function PieceEditor({
       if (!base) throw new Error("This piece has no version to change. Reload it first.");
       const run = vault.updateRecord(pieceId, { if_updated_at: base, fields }).then((updated: VaultRec) => {
         baseRef.current = updated.updatedAt ?? base;
+        if (updated.body_rev !== undefined) baseRevRef.current = updated.body_rev ?? null;
         if (updated.updatedAt) {
           ownVersion.set(pieceId, updated.updatedAt);
-          landedSave.set(pieceId, { from: base, version: updated.updatedAt, body: savedBodyRef.current });
+          ownBodyRev.set(pieceId, baseRevRef.current);
+          landedSave.set(pieceId, { from: base, version: updated.updatedAt, bodyRev: baseRevRef.current, body: savedBodyRef.current });
         }
         return updated;
       });
@@ -776,7 +797,7 @@ const PieceEditor = memo(function PieceEditor({
       typeof onShown === "function"
         ? onShown((visible: boolean) => {
             if (visible) return;
-            if (bodyRef.current !== savedBodyRef.current) writeSavedDraft(pieceId, { body: bodyRef.current, base: baseRef.current });
+            if (bodyRef.current !== savedBodyRef.current) writeSavedDraft(pieceId, { body: bodyRef.current, base: baseRef.current, ...(baseRevRef.current ? { baseRev: baseRevRef.current } : {}) });
             void persistNow();
           })
         : undefined;
@@ -787,7 +808,7 @@ const PieceEditor = memo(function PieceEditor({
         timerRef.current = null;
       }
       if (!discarded.current && bodyRef.current !== savedBodyRef.current) {
-        writeSavedDraft(pieceId, { body: bodyRef.current, base: baseRef.current });
+        writeSavedDraft(pieceId, { body: bodyRef.current, base: baseRef.current, ...(baseRevRef.current ? { baseRev: baseRevRef.current } : {}) });
       }
     };
   }, [pieceId, persistNow]);
@@ -1311,9 +1332,9 @@ export default function Writing() {
   );
 
   const handlePieceSaved = useCallback((updated: VaultRec, body: string) => {
-    setSelectedPiece((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated, body } : prev));
+    setSelectedPiece((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated, body_rev: updated.body_rev, body } : prev));
     setPieces((prev) =>
-      prev ? prev.map((p) => (p.id === updated.id ? { ...p, updatedAt: updated.updatedAt ?? p.updatedAt } : p)) : prev,
+      prev ? prev.map((p) => (p.id === updated.id ? { ...p, updatedAt: updated.updatedAt ?? p.updatedAt, body_rev: updated.body_rev } : p)) : prev,
     );
   }, []);
 
@@ -1540,6 +1561,7 @@ export default function Writing() {
               pieceId={selectedPiece.id}
               initialBody={selectedPiece.body ?? ""}
               baseUpdatedAt={selectedPiece.updatedAt}
+              baseBodyRev={selectedPiece.body_rev ?? null}
               onSaved={handlePieceSaved}
               onReloadPiece={handleReloadPiece}
               editorRef={editorRef}

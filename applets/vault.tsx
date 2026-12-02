@@ -40,7 +40,7 @@ type Rec = { id: string; path: string; title: string; createdAt: string | null; 
   own?: boolean;
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
-  body?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
+  body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 type Where = { field: string; op: string; value: unknown };
 type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
@@ -1081,9 +1081,9 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   const change = async (c: Record<string, unknown>, done?: string) => {
     if (!r) return;
     try {
-      const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...c });
+      const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       // what the save hands back shows at once (its links come with the read after)
-      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
+      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, ...(c.body !== undefined ? { body_rev: x.body_rev } : {}), links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
       await load(); if (done) toast(done); return x;
     }
     catch (e: any) {
@@ -1119,9 +1119,9 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
         // here opens it again
         if (!gone.current) { setR(n); setMadeId(x.id); onMade?.(x.id); } else onSaved?.(n);
       } else {
-        const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, body: text });
+        const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, ...(rRef.current?.body_rev ? { if_body_rev: rRef.current.body_rev } : {}), body: text });
         kept.current = text;
-        const cur = rRef.current, n = cur ? { ...cur, ...(x?.id ? x : {}), body: text, links: cur.links } : x;
+        const cur = rRef.current, n = cur ? { ...cur, ...(x?.id ? x : {}), body: text, body_rev: x?.body_rev, links: cur.links } : x;
         ++seq.current; shownRef.current = n; rRef.current = n;
         if (!gone.current) setR(n);
         onSaved?.(n);

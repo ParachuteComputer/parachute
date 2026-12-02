@@ -35,7 +35,7 @@
 //     remove({vault, id, if_updated_at})       take away a record another app or AI made, or one a put back re-made
 //                                              (putting it back): a plain delete, its tombstone kept; nothing else
 //     update({vault, id, bytes})               a change, as JSON text in bytes (past the 8 KB a call carries):
-//                                              {if_updated_at, body?, fields?, types?: {add?, remove?}, tags?: {add?, remove?}}
+//                                              {if_updated_at, if_body_rev?, body?, fields?, types?: {add?, remove?}, tags?: {add?, remove?}}
 //     create({vault, bytes})                   a new record: {path, body, types?, fields?, tags?}
 //     watch({vault, type?}) / unwatch({id})    changes as they land: events `vaults.events` {id, upsert?: record, remove?: id}
 //     packs({vault}) / addPack({vault, id})    Parachute's starter packs and the vault's own; apply one (packs.ts)
@@ -126,7 +126,7 @@ export type Rec = {
   own: boolean;
   /** its first words on one line, as the hub's lists carry them (a list has no body): for a line under its title */
   preview?: string;
-  body?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
+  body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
 };
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> };
@@ -326,6 +326,8 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
     own: isAppOwn({ path, tags: [...types, ...tagsIn], extension: typeof raw.extension === "string" ? raw.extension : null }),
   };
   if (body !== undefined) out.body = body;
+  const bodyRev = strOr(raw.body_rev);
+  if (bodyRev) out.body_rev = bodyRev;
   const preview = strOr(raw.preview);
   if (preview) out.preview = preview.slice(0, 300);
   if ("createdBy" in raw) { out.createdBy = strOr(raw.createdBy); out.createdVia = strOr(raw.createdVia); out.updatedBy = strOr(raw.lastUpdatedBy); out.updatedVia = strOr(raw.lastUpdatedVia); }
@@ -426,10 +428,11 @@ const jsonOf = (bytes: unknown): Record<string, unknown> | null => {
   if (Object.prototype.toString.call(bytes) !== "[object ArrayBuffer]" || (bytes as ArrayBuffer).byteLength > BODY_MAX + 100_000) return null;
   try { const v = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes as ArrayBuffer))); return plain(v) ? v : null; } catch { return null; }
 };
-type Change = { if_updated_at: string; body?: string; fields?: Record<string, unknown>; types?: NameChange; tags?: NameChange };
+type Change = { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: NameChange; tags?: NameChange };
 function changeIn(v: Record<string, unknown>): Change | null {
-  if (!hasOnly(v, ["if_updated_at", "body", "fields", "types", "tags"]) || !str(v.if_updated_at, 64)) return null;
+  if (!hasOnly(v, ["if_updated_at", "if_body_rev", "body", "fields", "types", "tags"]) || !str(v.if_updated_at, 64)) return null;
   const c: Change = { if_updated_at: v.if_updated_at };
+  if (v.if_body_rev !== undefined) { if (!str(v.if_body_rev, 64)) return null; c.if_body_rev = v.if_body_rev; }
   if (v.body !== undefined) { if (typeof v.body !== "string" || v.body.length > BODY_MAX) return null; c.body = v.body; }
   if (v.fields !== undefined) { const f = fieldsOf(v.fields); if (!f) return null; c.fields = f; }
   for (const k of ["types", "tags"] as const) if (v[k] !== undefined) { const n = changeOf(v[k]); if (!n) return null; c[k] = n; }
@@ -549,6 +552,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     if (c.body !== undefined) out[door === "records" ? "body" : "content"] = c.body;
     if (c.fields !== undefined) out[door === "records" ? "fields" : "metadata"] = c.fields;
     if (c.if_updated_at !== undefined) out.if_updated_at = c.if_updated_at;
+    if (c.if_body_rev !== undefined) out.if_body_rev = c.if_body_rev;
     if (door === "records") { if (c.types !== undefined) out.types = c.types; if (c.tags !== undefined) out.tags = c.tags; return out; }
     // notes words: one list of tags
     const t = c.types as NameChange | string[] | undefined, g = c.tags as NameChange | string[] | undefined;
@@ -878,14 +882,18 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (guarded(now) || (!now.path.startsWith(VIEWS) && /^(?:applets|parachute|\.parachute)\//i.test(now.path))) throw refuse("this record is the app's own: no applet changes it");
           if (now.path.startsWith(VIEWS) && change.types?.remove?.length) throw refuse("a saved view keeps its names");
           // the change is to the version judged above, or none
-          if (change.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
+          if (change.if_updated_at !== now.updatedAt || (change.if_body_rev !== undefined && now.body_rev !== undefined && change.if_body_rev !== now.body_rev)) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           // what is written into a published record anyone with its link reads: the person says yes first
           if (isPublic(now)) await askFirst(deps, { title: `Change “${sheetText(now.path)}”?`, body: `It is published from ${sheetText(v.name)} (${sheetText(v.host)}): anyone with its link reads what is written there.`, act: "Change it" });
           const door = await deps.door(vault);
           try {
             const raw = await deps.request(vault, "PATCH", `/${door}/${encodeURIComponent(now.id)}`, bodyFor(door, change));
             return recOf(raw, await namesFor(vault));
-          } catch (e) { throw failed(e); }
+          } catch (e) {
+            const f = failed(e);
+            if (/^conflict:/i.test(f.message)) changedMeanwhile.add(`${vault} ${id}`);
+            throw f;
+          }
         },
       },
       create: {

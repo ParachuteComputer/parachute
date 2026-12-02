@@ -63,6 +63,7 @@ type PersonRecord = {
   path: string;
   createdAt?: string | null;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   types?: string[];
   fields?: Record<string, unknown>;
@@ -1216,7 +1217,7 @@ function exportVCard(people: readonly PersonRecord[], photosById?: Map<string, V
 
 // ── end pure helpers ──
 
-type Draft = { body: string; base: string | null };
+type Draft = { body: string; base: string | null; baseRev?: string | null };
 type ViewTab = "all" | "birthdays" | "reconnect";
 
 type VcfPlanRow = {
@@ -1647,14 +1648,15 @@ export default function People() {
       await fieldSaves.current;
       let base = draft.base;
       for (let i = 0, next = ownSaves.current.get(`${id}|${base}`); next && i < 100; i++, next = ownSaves.current.get(`${id}|${base}`)) base = next;
-      const updated = await vault.updateRecord(id, { body, if_updated_at: base }) as PersonRecord;
+      const updated = await vault.updateRecord(id, { body, if_updated_at: base, ...(draft.baseRev ? { if_body_rev: draft.baseRev } : {}) }) as PersonRecord;
       if (updated.updatedAt) versions.current.set(id, updated.updatedAt);
-      setSelected((s) => (s?.id === id ? { ...s, ...updated, body } : s));
-      setDraft(id, (d) => (!d || d.body === body ? null : { ...d, base: updated.updatedAt }));
+      setSelected((s) => (s?.id === id ? { ...s, ...updated, body_rev: updated.body_rev, body } : s));
+      setDraft(id, (d) => (!d || d.body === body ? null : { ...d, base: updated.updatedAt, baseRev: updated.body_rev ?? null }));
       toast(`Saved ${title}.`);
       void load();
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
+      if (conflict && shown.current === id) void openPerson(id);
       toast(conflict ? `Someone else changed ${title}. Copy your text, Cancel, and edit again.` : `Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       setSavingBody((x) => (x === id ? null : x));
@@ -1806,12 +1808,14 @@ export default function People() {
             if (Object.keys(merged.fieldsPatch).length > 0 || merged.nextBody !== undefined) {
               const updated = await vault.updateRecord(target.id, {
                 if_updated_at: target.updatedAt ?? "",
+                ...(merged.nextBody !== undefined && target.body_rev ? { if_body_rev: target.body_rev } : {}),
                 ...(Object.keys(merged.fieldsPatch).length ? { fields: merged.fieldsPatch } : {}),
                 ...(merged.nextBody !== undefined ? { body: merged.nextBody } : {}),
               }) as PersonRecord;
               target = {
                 ...target,
                 ...updated,
+                ...(merged.nextBody !== undefined ? { body_rev: updated.body_rev } : {}),
                 fields: { ...(target.fields ?? {}), ...merged.fieldsPatch },
                 body: merged.nextBody ?? target.body,
               };
@@ -2130,7 +2134,7 @@ export default function People() {
           <div className="pe-section-head">
             <h2 className="pe-h2">Notes & memories</h2>
             {!editingBody && (
-              <Button small onClick={() => setDraft(selected.id, { body: selected.body ?? "", base: selected.updatedAt })}>
+              <Button small onClick={() => setDraft(selected.id, { body: selected.body ?? "", base: selected.updatedAt, ...(selected.body_rev ? { baseRev: selected.body_rev } : {}) })}>
                 Edit notes
               </Button>
             )}

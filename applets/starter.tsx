@@ -8,6 +8,7 @@ type Item = {
   id: string;
   path: string;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   fields?: Record<string, unknown>;
   body?: string;
@@ -17,7 +18,7 @@ type Item = {
 const NAME = "Starter";
 const FOLDER = "Notes/";
 /** An edit in progress: the text, and the version of the note it started from. */
-type Draft = { body: string; base: string | null };
+type Draft = { body: string; base: string | null; baseRev?: string | null };
 const titleOf = (r: Item) => r.path.replace(FOLDER, "").replace(/\.md$/i, "");
 const cleanName = (s: string) => s.replace(/[\\/:*?"<>|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 
@@ -135,15 +136,16 @@ export default function Starter() {
     const id = selected.id, title = titleOf(selected), { body } = draft;
     setSaving(id);
     try {
-      const updated: Item = await vault.updateRecord(id, { body, if_updated_at: draft.base });
+      const updated: Item = await vault.updateRecord(id, { body, if_updated_at: draft.base, ...(draft.baseRev ? { if_body_rev: draft.baseRev } : {}) });
       // the person may have gone back or opened another note while it saved: change only what is still this note
-      setSelected((s) => (s?.id === id ? { ...s, ...updated, body } : s));
+      setSelected((s) => (s?.id === id ? { ...s, ...updated, body_rev: updated.body_rev, body } : s));
       // done, unless more was typed while it saved: then that stays a draft, against the version just saved
-      setDraft(id, (d) => (!d || d.body === body ? null : { ...d, base: updated.updatedAt }));
+      setDraft(id, (d) => (!d || d.body === body ? null : { ...d, base: updated.updatedAt, baseRev: updated.body_rev ?? null }));
       toast(`Saved ${title}.`);
       await load();
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
+      if (conflict && shown.current === id) void openItem(id);
       toast(conflict ? `Someone else changed ${title}. Copy your text, Cancel, and edit it again.` : `${title} not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       setSaving((x) => (x === id ? null : x));
@@ -164,7 +166,7 @@ export default function Starter() {
         title={titleOf(selected)}
         kicker={selected.updatedAt ? `Updated ${when.short(selected.updatedAt)}` : undefined}
         back={{ label: NAME, onPress: close }}
-        aside={!editing ? <Button small onClick={() => setDraft(selected.id, { body: selected.body ?? "", base: selected.updatedAt })}>Edit</Button> : undefined}
+        aside={!editing ? <Button small onClick={() => setDraft(selected.id, { body: selected.body ?? "", base: selected.updatedAt, ...(selected.body_rev ? { baseRev: selected.body_rev } : {}) })}>Edit</Button> : undefined}
         onRefresh={editing ? undefined : () => openItem(selected.id)}
       >
         {editing ? (

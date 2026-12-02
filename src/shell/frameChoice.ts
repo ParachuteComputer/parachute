@@ -3,7 +3,7 @@
 /** The record as last read from a vault (`vault`: which one; a read of another vault than home is not used). */
 export type Read = { vault: string } & (
   | { state: "none" }
-  | { state: "found"; noteId: string; path: string; kind: "tsx" | "jsx"; source: string; hash: string; basedOn: string | null; updatedAt: string | null }
+  | { state: "found"; noteId: string; path: string; kind: "tsx" | "jsx"; source: string; hash: string; basedOn: string | null; updatedAt: string | null; bodyRev?: string | null }
   | { state: "many"; paths: string[] }
   | { state: "bad"; error: string }
   | { state: "unreachable" });

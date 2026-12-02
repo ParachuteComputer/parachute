@@ -31,6 +31,7 @@ type LibraryRecord = {
   path: string;
   createdAt?: string | null;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   types?: string[];
   fields?: Record<string, unknown>;
@@ -2748,13 +2749,14 @@ export default function Library() {
     setSavingQuoteEdit(true);
     try {
       const nextBody = formatQuoteBody(q.text, editingQuoteNote);
-      const updated = await vault.updateRecord(q.record.id, { if_updated_at: base, body: nextBody }) as LibraryRecord;
+      const updated = await vault.updateRecord(q.record.id, { if_updated_at: base, ...(q.record.body_rev ? { if_body_rev: q.record.body_rev } : {}), body: nextBody }) as LibraryRecord;
       if (!mounted.current) return;
-      setRecords((prev) => (prev ? prev.map((r) => (r.id === q.record.id ? { ...r, ...updated, body: nextBody } : r)) : prev));
+      setRecords((prev) => (prev ? prev.map((r) => (r.id === q.record.id ? { ...r, ...updated, body_rev: updated.body_rev, body: nextBody } : r)) : prev));
       setEditingQuoteNote(null);
       toast("Quote note saved.");
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
+      if (conflict) void load();
       toast(conflict ? "Someone else changed this quote. Close and open it again." : `Could not save note: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       if (mounted.current) setSavingQuoteEdit(false);

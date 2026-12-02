@@ -789,7 +789,7 @@ export type NotionTarget = PackTarget & {
   /** Attach an uploaded storage path to a record. */
   attach?(recordId: string, path: string, mimeType: string): Promise<{ id?: string; path: string; mimeType?: string }>;
   /** Patch a newly created record's body with rewritten `/api/storage/...` links. */
-  updateBody?(recordId: string, body: string, updatedAt: string | null): Promise<{ updatedAt: string | null }>;
+  updateBody?(recordId: string, body: string, updatedAt: string | null, bodyRev?: string | null): Promise<{ updatedAt: string | null; bodyRev?: string | null }>;
 };
 
 export type AppliedNotion = Applied & {
@@ -860,8 +860,8 @@ export async function applyNotion(imported: Imported, target: NotionTarget): Pro
         let nextBody = tmpl;
         for (const [tok, rep] of replacements) nextBody = nextBody.replace(tok, () => rep);
         try {
-          const patched = await target.updateBody!(created.id, nextBody, created.updatedAt);
-          return { ...created, updatedAt: patched.updatedAt ?? created.updatedAt };
+          const patched = await target.updateBody!(created.id, nextBody, created.updatedAt, created.bodyRev);
+          return { ...created, updatedAt: patched.updatedAt ?? created.updatedAt, ...(patched.bodyRev !== undefined ? { bodyRev: patched.bodyRev } : {}) };
         } catch (e) {
           attachNotes.push(`${rec.path}'s attachment links weren't updated: ${e instanceof Error ? e.message.slice(0, 120) : "update failed"}`);
         }
