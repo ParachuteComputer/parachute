@@ -5,7 +5,7 @@
 import { keepWanted, wantedVault } from "../links/wanted";
 import UpdateLine from "./UpdateLine";
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
 import AcceptInvite from "../views/AcceptInvite";
 import OAuthCallback from "../views/OAuthCallback";
@@ -65,7 +65,10 @@ function Taps() {
     });
     return () => { gone = true; off(); };
   }, []);
-  useEffect(() => { arrived(location.pathname); lookAtTheHour(); arrivePlace(); }, [location.pathname]);
+  // (the first screen of a start lands at once: no step led to it)
+  const how = useNavigationType();
+  const first = useRef(true);
+  useEffect(() => { arrived(location.pathname); lookAtTheHour(); if (first.current) first.current = false; else arrivePlace(how); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it

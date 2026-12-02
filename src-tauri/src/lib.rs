@@ -9,6 +9,7 @@ mod cards;
 pub mod door;
 mod files;
 pub mod pictures;
+pub mod program;
 mod updates;
 pub mod key;
 pub mod keyring;

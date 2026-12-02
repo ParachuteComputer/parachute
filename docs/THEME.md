@@ -114,11 +114,16 @@ for every hour. `theme.get()` says the part of the day as `hour`.
 A case is `none`, `uppercase`, `lowercase` or `capitalize`; capitals `normal`, `small-caps` or `all-small-caps`; a
 letter spacing between `-0.3em` and `0.3em`; a weight `100` to `900`.
 
+Space comes in steps of 4 (T-476 coherence): `--s1` 4, `--s2` 8, `--s3` 12, `--s4` 16, `--s5` 24, `--s6` 32 px, beside
+the density's `--pad` and `--gap`; `--row` is the least height of a row someone taps (52 px at the regular size, with
+the density). The kit's check (`src/kit/conformance.ts`, "spacing") fails a padding, margin or gap in px off those steps.
+
 Motion comes from three curves and five times (and `--t-turn`, 240 ms, kept for applets written when places turned like pages): `--ease-out` (arriving or leaving), `--ease-in-out` (moving across
 the screen), `--ease-drawer` (a sheet rising), and `--t-press` (160 ms, a press), `--t-state` (200 ms, a
 part arriving or changing), `--t-sheet` (300 ms, a sheet or a toast), `--t-step` (40 ms, a step between parts you move
 yourself; the kit's parts arrive together, with no delay) and `--t-swap`
-(150 ms, one room giving way to another). Move only `transform` and `opacity`, on these: with reduce-motion on the
+(150 ms, one room giving way to another), and `--t-page` (220 ms, a page arriving: it slides `--shift`, 18 px, the
+way you are going; both are 0 when still). Move only `transform` and `opacity`, on these: with reduce-motion on the
 device, an e-paper screen, Daylight on the screen or a still theme every time is 0, and your applet is still with the
 rest ([DESIGN-RULES.md](DESIGN-RULES.md)); motion your own code makes asks the kit's `still()` first.
 
