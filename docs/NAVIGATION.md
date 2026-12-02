@@ -70,8 +70,9 @@ Three layers, from what no record can touch to what is most yours.
    An applet that declares signals shows its count beside its glyph unless it is the screen in front ([design/APP-RECORD.md](design/APP-RECORD.md), "Signals").
    **A place is where you left it; a second tap goes to its top.** A tap on another place shows it as you left it (the
    note you were reading). A tap on the place you are in goes to its top and adds no step: an applet's own screens
-   close (in Vault, back to the vault's notes), and the page scrolls to its top. On a page of Settings, Settings' top is
-   its list: a tap on Settings opens it, a step like any link. An applet opened from the list lights
+   close (in Vault, back to the vault's notes), and the page scrolls to its top. Applets and Settings, the app's own places, are
+   at their top only at their own address (`/applets`, `/settings`): from a page of Settings, or while Applets is lit for
+   something else, a tap opens them, a step like any link. An applet opened from the list lights
    **Applets** while it is in front; a pinned one lights its own place.
 2. **Applets is your bundle.** Every applet the open bundle offers ([Bundles](#bundles)), in one plain list. In the starting layout, that
    is every applet in every vault this device opens, with Parachute's own under **From Parachute**. Vaults are not on it, save one kind: a vault of yours that the bundle draws applets
