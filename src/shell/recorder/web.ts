@@ -1,15 +1,20 @@
 // The long recorder where there is no native one (a browser, the Mac app, iOS, Android 8 and 9; not the Linux app,
 // whose window has media capture turned off, src-tauri/src/lib.rs): the page's own MediaRecorder. Nothing is held in memory: each second of sound it hands over is written to IndexedDB at
 // once (the spool), so a reload, a crash or a closed tab loses at most the last second, and the recording is there on
-// the next open (`recovered`). Every ten minutes a new MediaRecorder takes over on the same microphone, so each part
-// is a whole file that plays alone (a few milliseconds may fall between two parts). Its honest limits: a phone's
+// the next open (`recovered`). At a pause in its last half minute, and at ten minutes at the most, a new MediaRecorder
+// takes over on the same microphone, so each part is a whole file that plays alone (a few milliseconds may fall between
+// two parts, in the pause, not in a word). Beside the parts, one more MediaRecorder on the same microphone records the
+// whole recording as one file (`WHOLE`): the parts go to the vault while it records, so the words come meanwhile, and
+// the one file is what the vault keeps (a browser's WebM or MP4 parts can't be joined after). Its honest limits: a phone's
 // browser stops hearing when the tab goes to the background or the screen locks (the screen is asked to stay on
 // while it records), and it keeps what the browser's storage allows.
 import { mediaType } from "../../applet/files";
 import { levelOf, recorderMime } from "./sound";
-import { NAME_MAX, PART_S, type Rec, type RecorderBackend, type Sent } from "./types";
+import { NAME_MAX, partSeconds, QUIET_LEVEL, QUIET_S, type Rec, type RecorderBackend, type Sent } from "./types";
 
-export type Row = Rec & { subject: string };
+export type Row = Rec & { subject: string; /** The whole recording is kept as one file too (spool part WHOLE). */ whole?: boolean };
+/** Where the spool keeps the whole recording as one file: a part number no part reaches. */
+export const WHOLE = 999;
 /** Where the sound and what is known of each recording are kept (IndexedDB; a plain map in the tests). */
 export type Spool = {
   put(row: Row): Promise<void>;
@@ -19,7 +24,7 @@ export type Spool = {
   add(id: string, part: number, seq: number, bytes: ArrayBuffer, at: number): Promise<void>;
   part(id: string, part: number): Promise<ArrayBuffer[]>;
   /** What the pieces themselves say (for a recording nobody ended). */
-  ends(id: string): Promise<{ parts: number; seconds: number; bytes: number }>;
+  ends(id: string): Promise<{ parts: number; seconds: number; bytes: number; whole: boolean; wholeSeconds: number }>;
   drop(id: string): Promise<void>;
 };
 
@@ -44,7 +49,7 @@ export type Media = {
 const LEVELS = 600;
 export const BIT_RATE = 24000;
 const newId = () => `r${Date.now().toString(36)}${Math.floor(1000 + Math.random() * 9000)}`;
-const pub = ({ subject: _s, ...rec }: Row): Rec => rec;
+const pub = ({ subject: _s, whole: _w, ...rec }: Row): Rec => rec;
 
 export const pageMedia = (): Media => ({
   can: canRecordHere,
@@ -95,6 +100,12 @@ export const canRecordHere = () => typeof navigator !== "undefined" && typeof na
 
 type Going = {
   row: Row; stream: MediaStream; recorder: MediaRecorder; part: number;
+  /** The recorder of the whole file (null: none here, or a piece of it couldn't be written). */
+  whole: MediaRecorder | null;
+  /** A part's most seconds, and from how many it may end at a pause. */
+  partS: number; quietFrom: number;
+  /** The parts whole in the spool: each one's recorder stopped and its last piece written. */
+  sealed: number;
   /** The bytes written of each part: a part counts once it holds sound. */
   partBytes: number[];
   /** The seconds of sound in the pieces handed over so far, and when the last one came (null while paused). */
@@ -114,6 +125,8 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
   // browser froze for an hour counts nothing it didn't hear
   const since = (g: Going) => (g.pieceAt === null ? 0 : Math.min(1.5, (media.now() - g.pieceAt) / 1000));
   const seconds = (g: Going) => g.acc + since(g);
+  /** The last three tenths of a second were quiet (no meter: never, so a part ends at its most). */
+  const quiet = (g: Going) => !!g.meter && g.levels.length >= 3 && g.levels.slice(-3).every((l) => l < QUIET_LEVEL);
 
   const record = (g: Going, part: number) => {
     const r = media.recorder(g.stream, media.mime());
@@ -134,21 +147,45 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         g.row.bytes += bytes.byteLength;
         g.partBytes[part] = (g.partBytes[part] ?? 0) + bytes.byteLength;
       }).catch(() => { if (!g.failed) { g.failed = "storage"; void finish(g); } });
-      // ten minutes in this part: the next recorder takes over at once, on the same microphone
-      if (whole && cur === g && g.part === part && seq >= PART_S && !g.finishing) { g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part); try { r.stop(); } catch { /* stopped */ } }
+      // the part is long enough and this is a pause (the last few tenths quiet), or it is as long as a part may be: the
+      // next recorder takes over at once, on the same microphone. The part is whole once its last piece is written
+      if (whole && cur === g && g.part === part && !g.finishing && (seq >= g.partS || (seq >= g.quietFrom && quiet(g)))) {
+        g.part++; g.row.parts = g.part + 1; g.recorder = record(g, g.part);
+        r.addEventListener("stop", () => { g.tail = g.tail.then(() => { g.sealed = Math.max(g.sealed, part + 1); }); }, { once: true });
+        try { r.stop(); } catch { /* stopped */ }
+      }
     };
     r.onerror = () => { if (!g.failed) g.failed = "mic"; void finish(g); };
     r.start(1000);
     return r;
   };
 
+  /** The whole recording as one file, beside the parts: each piece written as it comes, as theirs are. */
+  const recordWhole = (g: Going) => {
+    let r: MediaRecorder;
+    try { r = media.recorder(g.stream, media.mime()); } catch { return null; }
+    let seq = 0;
+    r.ondataavailable = (e) => {
+      if (!e.data.size || g.closed || !g.whole) return;
+      const mine = seq++, blob = e.data, at = seconds(g);
+      g.tail = g.tail.then(async () => {
+        if (!g.whole) return;
+        await spool.add(g.row.id, WHOLE, mine, await blob.arrayBuffer(), at);
+      }).catch(() => { g.whole = null; g.row.whole = false; });
+    };
+    // it failed: the parts are what is kept (the vault gets them as they are)
+    r.onerror = () => { g.whole = null; g.row.whole = false; void spool.put({ ...g.row }).catch(() => {}); };
+    r.start(1000);
+    return r;
+  };
+  const stopped = (r: MediaRecorder | null) => new Promise<void>((res) => { if (!r || r.state === "inactive") res(); else { r.addEventListener("stop", () => res(), { once: true }); try { r.stop(); } catch { res(); } } });
+
   const finish = (g: Going): Promise<Rec | null> => (g.finishing ??= (async () => {
     const total = seconds(g);
     if (g.ticker) clearInterval(g.ticker);
     g.sleep();
-    const r = g.recorder;
-    // its last piece comes before `stop` is said
-    await new Promise<void>((res) => { if (r.state === "inactive") res(); else { r.addEventListener("stop", () => res(), { once: true }); try { r.stop(); } catch { res(); } } });
+    // their last pieces come before `stop` is said
+    await Promise.all([stopped(g.recorder), stopped(g.whole)]);
     g.stream.getTracks().forEach((t) => t.stop());
     g.meter?.close();
     await g.tail;
@@ -173,7 +210,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     if (row.state === "done") return row;
     const e = await spool.ends(row.id);
     if (!e.bytes) { await spool.drop(row.id); return null; }
-    const fixed: Row = { ...row, state: "done", seconds: e.seconds, parts: e.parts, bytes: e.bytes, stopped: row.stopped ?? "recovered" };
+    const fixed: Row = { ...row, state: "done", seconds: e.seconds, parts: e.parts, bytes: e.bytes, whole: row.whole !== false && e.whole, stopped: row.stopped ?? "recovered" };
     await spool.put(fixed);
     return fixed;
   };
@@ -199,10 +236,14 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         const type = mediaType(media.mime()) ?? "audio/webm";
         const row: Row = { id: newId(), subject, name: name.trim().slice(0, NAME_MAX), started: Date.now(), seconds: 0, parts: 1, bytes: 0, type, state: "recording" };
         let end = () => {};
-        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, part: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
+        const partS = partSeconds();
+        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, whole: null, part: 0, partS, quietFrom: partS - Math.min(QUIET_S, Math.floor(partS / 4)), sealed: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
           tail: Promise.resolve(), failed: null, closed: false, sleep: () => {}, release: () => {}, ended: new Promise<void>((r) => { end = r; }), end: () => end(), finishing: null };
         try {
+          row.whole = true;
           await spool.put(row);
+          g.whole = recordWhole(g);
+          if (!g.whole) row.whole = false;
           g.recorder = record(g, 0);
         } catch (e) {
           stream.getTracks().forEach((t) => t.stop());
@@ -224,6 +265,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       if (!g || g.recorder.state !== "recording") return;
       g.acc = seconds(g); g.pieceAt = null;
       g.recorder.pause();
+      try { g.whole?.pause(); } catch { /* stopped */ }
       g.row.state = "paused";
       await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
     },
@@ -231,6 +273,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       const g = mine(subject);
       if (!g || g.recorder.state !== "paused") return;
       g.recorder.resume();
+      try { g.whole?.resume(); } catch { /* stopped */ }
       g.pieceAt = media.now();
       g.row.state = "recording";
       await spool.put({ ...g.row, seconds: g.acc }).catch(() => {});
@@ -247,7 +290,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       const out: Rec[] = [];
       for (const row of await spool.all()) {
         let r: Row | null = row;
-        if (cur?.row.id === row.id) r = { ...cur.row, seconds: seconds(cur) };
+        if (cur?.row.id === row.id) r = { ...cur.row, seconds: seconds(cur), sealed: cur.sealed };
         // being recorded in another tab of this browser: left alone, and said as it is. Else nobody ended it: recovered
         // (and if its pieces can't be read just now, still listed as kept, to be read again next time)
         else if (row.state !== "done" && !(await media.elsewhere(row.id).catch(() => false))) r = await recover(row).catch((): Row => ({ ...row, state: "done", stopped: "recovered" }));
@@ -257,9 +300,21 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     },
     async part(subject, id, n) {
       const row = await owned(subject, id);
-      const pieces = await spool.part(id, n);
-      if (!pieces.length) throw new Error("no such part");
+      const pieces = n < row.parts || row.state !== "done" ? await spool.part(id, n) : [];
+      if (!pieces.length || n >= WHOLE) throw new Error("no such part");
       return { bytes: await new Blob(pieces).arrayBuffer(), type: row.type };
+    },
+    async whole(subject, id) {
+      const row = await owned(subject, id);
+      if (row.state !== "done") throw new Error("It is still recording.");
+      // the whole file kept beside the parts, trusted only if it holds as much as they do (a recorder that stopped
+      // early leaves it short); else one part is the whole of it, and more have none
+      const e = row.whole ? await spool.ends(id) : null;
+      const pieces = e && e.wholeSeconds >= e.seconds - 3 ? await spool.part(id, WHOLE) : [];
+      if (pieces.length) return { bytes: await new Blob(pieces).arrayBuffer(), type: row.type };
+      if (row.parts !== 1) return null;
+      const p = await spool.part(id, 0);
+      return p.length ? { bytes: await new Blob(p).arrayBuffer(), type: row.type } : null;
     },
     async rename(subject, id, name) {
       const row = await owned(subject, id);
@@ -290,7 +345,7 @@ export function memorySpool(): Spool & { rows: Map<string, Row>; pieces: Map<str
     all: async () => [...rows.values()],
     add: async (id, part, seq, bytes, at) => { pieces.set(`${id}|${part}|${seq}`, { bytes, at }); },
     part: async (id, part) => of(id).filter((p) => p.part === part).sort((a, b) => a.seq - b.seq).map((p) => p.bytes),
-    ends: async (id) => { const all = of(id); return { parts: all.reduce((m, p) => Math.max(m, p.part + 1), 0), seconds: all.reduce((m, p) => Math.max(m, p.at), 0), bytes: all.reduce((n, p) => n + p.bytes.byteLength, 0) }; },
+    ends: async (id) => { const all = of(id).filter((p) => p.part !== WHOLE); return { parts: all.reduce((m, p) => Math.max(m, p.part + 1), 0), seconds: all.reduce((m, p) => Math.max(m, p.at), 0), bytes: all.reduce((n, p) => n + p.bytes.byteLength, 0), whole: of(id).some((p) => p.part === WHOLE), wholeSeconds: of(id).filter((p) => p.part === WHOLE).reduce((m, p) => Math.max(m, p.at), 0) }; },
     drop: async (id) => { rows.delete(id); for (const k of [...pieces.keys()]) if (k.startsWith(`${id}|`)) pieces.delete(k); },
   };
 }
@@ -333,13 +388,14 @@ export function idbSpool(idb: IDBFactory | null = typeof indexedDB === "undefine
     // a piece at a time (a cursor), never the whole recording in memory: two hours are some 20 MB
     ends: async (id) => {
       const tx = (await open()).transaction(["pieces"], "readonly");
-      const out = { parts: 0, seconds: 0, bytes: 0 };
+      const out = { parts: 0, seconds: 0, bytes: 0, whole: false, wholeSeconds: 0 };
       return new Promise<typeof out>((res, rej) => {
         const req = tx.objectStore("pieces").openCursor(range(id));
         req.onsuccess = () => {
           const c = req.result;
           if (!c) return;
           const p = c.value as Piece;
+          if (p.part === WHOLE) { out.whole = true; out.wholeSeconds = Math.max(out.wholeSeconds, p.at); c.continue(); return; }
           out.parts = Math.max(out.parts, p.part + 1); out.seconds = Math.max(out.seconds, p.at); out.bytes += p.bytes.byteLength;
           c.continue();
         };

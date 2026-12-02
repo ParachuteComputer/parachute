@@ -36,7 +36,12 @@
 //                                    with bytes: false, [{name, type, size, file}] (`file` a handle, for vault.upload)
 //                                      or when the shell makes the session again
 //   uni.voice.record({max_s})        → (reach: [voice]) the shell's recorder, during a tap: {bytes, type, duration}
-//                                      on Send, null on Cancel or when the shell makes the session again
+//                                      on Send, the whole of it (a long one also `parts`, its pieces), null on Cancel or when the
+//                                      shell makes the session again. No length unless max_s says one
+//   uni.voice.record({note})         → the same, made a note: note(body, at) makes the record (yours: its path, its
+//                                      fields) once a part of it is whole, and each part goes onto it as it is, so its
+//                                      words come while it records. On Send: one part, {bytes, type, duration} (make
+//                                      the note yourself: the kit's voiceNote); longer, {note, type, duration, parts}
 //                                      (docs/design/KEYRING.md "Voice, files, links, storage")
 //   uni.voice.start({name}) / pause() / resume() / stop() / now() / recordings() / part(id, n) / rename(id, name) /
 //   remove(id) / onLive(cb)          → the long recorder (modules/voice.ts): kept on the device as it is heard
@@ -68,7 +73,7 @@
 
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
-  var uploadCbs = {}, recordingCbs = {}, liveCbs = [];
+  var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   // how many it holds Back for (onBack): the shell is told each change (modules/back.ts), once a tick, so letting go
   // and holding again in one go (an effect run again) says nothing; "again", after a new session, says it anyway
@@ -93,9 +98,9 @@ export const FRAME_KIT = String.raw`(function () {
   // a note as the record words have it (its text the body, its data the fields)
   var asRecord = function (n) { if (!n || typeof n !== "object") return n; var r = {}; Object.keys(n).forEach(function (k) { r[k === "content" ? "body" : k === "metadata" ? "fields" : k] = n[k]; }); return r; };
   var readied = false;
-  // the person may take a while: a recording of up to 10 minutes and then Send, a file being chosen; and the shell may:
+  // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
-  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
+  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
     // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read
@@ -179,7 +184,7 @@ export const FRAME_KIT = String.raw`(function () {
     return new Promise(function (res, rej) {
       var id = "k" + (++n);
       // a server can take a while (an upload, a relay's history): services calls wait longer; so do the person (a
-      // recording of up to 10 minutes, a file being chosen) and a file going out
+      // recording for as long as the person speaks, a file being chosen) and a file going out
       send(pending, id, { uni: 1, id: id, ns: ns, method: method, params: params || {} }, ns === "services" ? 120000 : WAITS[ns + "." + method] || 20000, res, rej, FIRST[ns + "." + method] === 1, loose ? null : LANE[ns + "." + method]);
     });
   }
@@ -378,6 +383,11 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "services.events") {
       var d = m.data || {}, h = svcSubs[d.service + "|" + d.sub];
       if (h) { if (d.events && d.events.length) { h.tries = 0; try { h.onEvents(d.events); } catch (e) {} } if (d.eose && h.onEose) { try { h.onEose(); } catch (e) {} } }
+      return;
+    }
+    if (m.event === "voice.part") {
+      var vp = m.data || {}, vn = voiceNotes[vp.id];
+      if (vn && noteSend && typeof vp.recording === "string") { vn.rec = vp.recording; noteSend(vn).catch(function () {}); }
       return;
     }
     if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
@@ -582,7 +592,31 @@ export const FRAME_KIT = String.raw`(function () {
       pick: function (o) { return call("app", "pick", o || {}); }
     }),
     voice: Object.freeze({
-      record: function (o) { return call("voice", "record", o || {}); },
+      record: function (o) {
+        o = o || {};
+        if (typeof o.note !== "function") return call("voice", "record", o);
+        if (!noteSend) return Promise.reject(new TypeError("a voice note needs the vault: this applet has none"));
+        var vid = "v" + Math.random().toString(36).slice(2, 12);
+        // (the note is made when a part of it is whole, or on Send: it is named for when the recording began)
+        var st = { make: o.note, at: new Date(), rec: null, note: null, chain: Promise.resolve() };
+        voiceNotes[vid] = st;
+        var p = { id: vid };
+        if (o.max_s !== undefined) p.max_s = o.max_s;
+        var done = function () { delete voiceNotes[vid]; };
+        return call("voice", "record", p).then(function (r) {
+          // one part (or nothing): as ever, the bytes. Longer: what wasn't sent while it was heard goes now
+          if (!r || typeof r.recording !== "string") { done(); return r; }
+          st.rec = r.recording;
+          // (once sent, the app lets the recording go from the device itself)
+          return noteSend(st).then(function (rec) {
+            done();
+            return { note: rec, type: r.type, duration: r.duration, parts: r.parts };
+          }, function (e) {
+            // not sent: the app keeps it for this screen again (Send again, or save a copy)
+            done(); call("voice", "unsent", { id: r.recording }).catch(function () {}); throw e;
+          });
+        }, function (e) { done(); throw e; });
+      },
       // the long recorder (docs/design/RECORDER.md): kept on this device as it is heard, any length; the app shows its
       // own line with the time and Stop meanwhile. start needs the person's tap
       start: function (o) { return call("voice", "start", o || {}); },
@@ -861,6 +895,20 @@ export const FRAME_KIT = String.raw`(function () {
       return function () { stopped = true; if (id) { delete folderWatches[id]; call("vault", "unwatch", { id: id }).catch(function () {}); } };
     };
     uni.vault = vc;
+    // a note made of a recording on the shell's sheet (voice.record with note): made the first time a part of it is
+    // whole (or on Send), with the hub's place for the first part's words; then each send carries the parts whole by
+    // now (vault.attachRecording on one still going), one send at a time. A send that fails is tried with the next
+    // one, and the last (after Send) carries the rest
+    noteSend = function (st) {
+      st.chain = st.chain.catch(function () {}).then(function () {
+        if (!st.note) { st.note = Promise.resolve().then(function () { return st.make("_Transcript pending (part 1)._", st.at); }); st.note.catch(function () { st.note = null; }); }
+        return st.note.then(function (rec) {
+          if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
+          return vc.attachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return rec; });
+        });
+      });
+      return st.chain;
+    };
     // Jobs (docs/design/JOBS.md): work left as a record for a helper the owner runs (a word's sound, a book's summary).
     //   jobs.leave({kind, target, input, name, do, folder}) -> the job record, waiting, in its Jobs/ folder (the first its
     //     card lets it add to, or folder): "target" the id of the record the result goes on, "input" text

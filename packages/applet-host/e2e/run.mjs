@@ -96,7 +96,10 @@ try {
   ok(after.updatedAt > before.updatedAt && after.fields.email === "maya@example.org", "the write merged: her other fields kept");
   if (shots) await page.screenshot({ path: `${shots}/02-person.png` });
 
-  // 2. Library
+  // 2. Library: a folder applet (its main module and four files), so its view carries them (payload v2)
+  const libView = (await mcp(state, "resources/read", { uri: "ui://parachute/applet/library" })).result?.contents?.[0]?.text ?? "";
+  const libPayload = JSON.parse(/<script type="application\/json" id="parachute-applet">(.*?)<\/script>/s.exec(libView)?.[1] ?? "{}");
+  ok(libPayload.v === 2 && (libPayload.files ?? []).map((f) => f.id).sort().join(" ") === "./dom ./helpers ./parts ./styles.css", `Library's view carries its own files (v${libPayload.v}: ${(libPayload.files ?? []).map((f) => f.id).join(", ")})`);
   await open("open-library");
   ok(await until(async () => /Seed Keepers/.test(await text(applet())) && /Slow Tools/.test(await text(applet()))), "Library opens on the vault's books");
   if (shots) await page.screenshot({ path: `${shots}/03-library.png` });

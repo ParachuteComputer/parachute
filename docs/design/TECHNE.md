@@ -151,6 +151,10 @@ file can't list each person's circles. So:
   Rust keeps each post an applet made (`collective rkey`, per applet and key, on disk) and sends a delete only for one
   of those; once deleted it is forgotten. Test: `techne_program.rs` "deletes only what it posted" (another applet, a
   post it didn't make, a second delete: all refused before Techne hears of them).
+- **A post is known by its author and rkey, never its uri.** On staging (12-02) `createCirclePost` answered
+  `at://<did>/pub.techne.draft.post/<rkey>` and `listCirclePosts` named the same post `at://<did>/coop.lexicon.post/<rkey>`.
+  The applet, the staging run and Rust's delete check (collective and rkey) match that way; the stand-in lists posts
+  under the other collection so a test catches a uri match.
 - Changing which circles: Revoke, then Allow with other ticks (a Change line like a vault pick's is Next).
 
 ## Read on the card, each write at first use

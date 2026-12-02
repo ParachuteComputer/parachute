@@ -7,7 +7,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord, filesOfApplet } from "../applets/record.ts";
 import { api, hubState, VAULT } from "./hub";
 import {
   FIXTURE_PATHS,
@@ -74,6 +74,8 @@ test("Library applet: Shelf, Book, Read (pictures, summary, select->Quote, marks
   };
 
   try {
+    // Library is a folder: its own files first (Applets/Library/helpers, …/styles), then the applet that imports them
+    for (const f of filesOfApplet("library", r)) await seed(f.path, f.body, [], {}, f.extension);
     const applet = await seed(r.path, r.body, r.tags, r.fields, r.extension);
 
     // Upload public-domain fixture cover art and chapter illustration

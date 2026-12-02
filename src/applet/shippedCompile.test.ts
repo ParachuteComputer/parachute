@@ -7,7 +7,9 @@ import { expect, test } from "vitest";
 import { transpile } from "./code";
 
 const dir = join(__dirname, "../../applets");
-const files = readdirSync(dir).filter((f) => /\.(tsx|jsx)$/.test(f));
+// and each applet's own files (applets/<name>/: an applet of several files)
+const files = [...readdirSync(dir).filter((f) => /\.(tsx|jsx)$/.test(f)),
+  ...readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).flatMap((d) => readdirSync(join(dir, d.name)).filter((f) => /\.(tsx|jsx)$/.test(f)).map((f) => `${d.name}/${f}`))];
 
 test.each(files)("applets/%s compiles", async (f) => {
   const r = await transpile(readFileSync(join(dir, f), "utf8"), f.endsWith(".tsx") ? "tsx" : "jsx");

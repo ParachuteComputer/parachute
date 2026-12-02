@@ -1,7 +1,7 @@
 // A recording sent to a vault (send.ts): the hub is stood in for (it is the network's side); the order of what is
 // asked of it, what is tried again, and what a second send skips are the real thing.
 import { describe, expect, it } from "vitest";
-import { pendingMark, sendRecording, type SendIo } from "./send";
+import { pendingMark, sendRecording, tidyRecording, unavailableMark, type SendIo } from "./send";
 import type { Rec, Sent } from "./types";
 
 const rec = (parts: number, more: Partial<Rec> = {}): Rec => ({ id: "r1abcdefg", name: "Bee course", started: 1, seconds: parts * 600, parts, bytes: parts * 10, type: "audio/ogg", state: "done", ...more });
@@ -14,7 +14,7 @@ function hub(start = "# Bee course") {
     read: async () => ({ content: h.content, updatedAt: String(h.version) }),
     write: async (content, at) => { if (at !== String(h.version)) throw Object.assign(new Error("conflict"), { status: 409 }); h.content = content; h.version++; h.log.push("write"); },
     put: async (_bytes, name) => { if (h.failPut > 0) { h.failPut--; throw Object.assign(new Error("offline"), { status: 0 }); } h.puts.push(name); h.log.push(`put ${name}`); return { path: `2026/${name}` }; },
-    attach: async (path, _type, transcribe, index) => { h.attached.push({ path, index, transcribe }); h.log.push(`attach ${index}`); if (h.failAttachAfter) { h.failAttachAfter = false; throw Object.assign(new Error("lost"), { status: 0 }); } },
+    attach: async (path, _type, transcribe, index) => { h.attached.push({ path, index: index ?? -1, transcribe }); h.log.push(`attach ${index}`); if (h.failAttachAfter) { h.failAttachAfter = false; throw Object.assign(new Error("lost"), { status: 0 }); } },
     attached: async (path) => h.attached.some((a) => a.path === path),
     online: () => true, whenOnline: async () => {}, sleep: async () => {}, closed: () => false,
   };
@@ -27,7 +27,8 @@ describe("a recording sent to a vault", () => {
     const h = hub();
     const kept: Sent[] = [];
     const sent = await sendRecording(rec(3), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { kept.push(s); });
-    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)}\n\n${pendingMark(1)}\n\n${pendingMark(2)}`);
+    // one paragraph: the parts' words read as one transcript
+    expect(h.content).toBe(`# Bee course\n\n${pendingMark(0)} ${pendingMark(1)} ${pendingMark(2)}`);
     expect(pendingMark(2)).toBe("_Transcript pending (part 3)._");
     expect(h.log).toEqual(["write", "put Bee course 01.ogg", "attach 0", "put Bee course 02.ogg", "attach 1", "put Bee course 03.ogg", "attach 2"]);
     expect(h.attached.every((a) => a.transcribe)).toBe(true);
@@ -74,6 +75,29 @@ describe("a recording sent to a vault", () => {
     await expect(sendRecording(rec(1, { state: "recording" }), { vault: "v", note: "n1", transcribe: false }, part, h.io, async () => {})).rejects.toThrow("still recording");
   });
 
+  it("while it records, the parts that are whole go as they come, each place after the last; the rest once it stops", async () => {
+    const h = hub("");
+    const to = { vault: "v", note: "n1", transcribe: true };
+    // ten minutes in: one part whole, the second being recorded
+    let sent = await sendRecording(rec(2, { state: "recording" }), to, part, h.io, async () => {}, { upTo: 1 });
+    expect(sent).toMatchObject({ done: false, parts: ["2026/Bee course 01.ogg"] });
+    expect(h.content).toBe(pendingMark(0));
+    // the hub writes the first part's words while it goes on
+    h.content = "Smoke first, then"; h.version++;
+    sent = await sendRecording(rec(3, { state: "recording", sent }), to, part, h.io, async () => {}, { upTo: 2 });
+    expect(h.content).toBe(`Smoke first, then ${pendingMark(1)}`);
+    // nothing new is whole: nothing is written or sent
+    h.log.length = 0;
+    sent = await sendRecording(rec(3, { state: "recording", sent }), to, part, h.io, async () => {}, { upTo: 2 });
+    expect(h.log).toEqual([]);
+    // stopped: the last part goes, and it is done
+    sent = await sendRecording(rec(3, { sent }), to, part, h.io, async () => {});
+    expect(h.log).toEqual(["write", "put Bee course 03.ogg", "attach 2"]);
+    expect(h.content).toBe(`Smoke first, then ${pendingMark(1)} ${pendingMark(2)}`);
+    expect(sent.done).toBe(true);
+    expect(h.attached.map((a) => a.index)).toEqual([0, 1, 2]);
+  });
+
   it("the app closed between a part reaching the record and that being noted: the next send neither sends it again nor asks for its words again", async () => {
     const h = hub(`# Bee course\n\nSmoke first.\n\nThen lift the lid.\n\n${pendingMark(2)}`);
     // parts 1 and 2 are on the record (their words written already); only part 1 was noted, part 2 as stored
@@ -104,5 +128,54 @@ describe("a recording sent to a vault", () => {
     const h2 = hub();
     await expect(sendRecording(rec(1), { vault: "v", note: "n1", transcribe: false }, part, h2.io, async () => { throw new Error("the device is full"); })).rejects.toThrow("the device is full");
     expect(h2.log).toEqual([]);
+  });
+
+  it("stopped, the whole of it goes up as one file onto the record, no words asked of it; sent again, it isn't sent twice", async () => {
+    const h = hub();
+    const whole = async () => ({ bytes: new Uint8Array([9, 9]).buffer, type: "audio/ogg" });
+    const kept: Sent[] = [];
+    const sent = await sendRecording(rec(2), { vault: "v", note: "n1", transcribe: true }, part, h.io, async (s) => { kept.push(s); }, { whole });
+    expect(h.log.slice(-2)).toEqual(["put Bee course.ogg", "attach null"]);
+    expect(h.attached.at(-1)).toMatchObject({ path: "2026/Bee course.ogg", transcribe: false });
+    expect(sent).toMatchObject({ done: true, whole: "2026/Bee course.ogg", wholeOn: true });
+    // its path noted before it was attached, so a send cut off there attaches it without sending it again
+    expect(kept.some((k) => k.whole && !k.wholeOn)).toBe(true);
+    h.log.length = 0;
+    await sendRecording(rec(2, { sent: { ...kept.find((k) => k.whole && !k.wholeOn)! } }), { vault: "v", note: "n1", transcribe: true }, part, h.io, async () => {}, { whole });
+    expect(h.log).toEqual([]);
+    // one part is the whole of it: nothing more goes up
+    const h1 = hub();
+    await sendRecording(rec(1), { vault: "v", note: "n1", transcribe: true }, part, h1.io, async () => {}, { whole });
+    expect(h1.log).toEqual(["write", "put Bee course 01.ogg", "attach 0"]);
+  });
+
+  it("the parts come off the record once all their words are in; the one file stays", async () => {
+    let settle = () => {};
+    let words = "Smoke first, then lift the lid.";
+    const asked: string[][] = [], gone: string[] = [];
+    const io = {
+      settled: (marks: string[]) => { asked.push(marks); return new Promise<string>((r) => { settle = () => r(words); }); },
+      list: async () => [{ id: "a1", path: "p1" }, { id: "a2", path: "p2" }, { id: "w", path: "whole" }, { id: "x", path: "a picture" }],
+      detach: async (id: string) => { gone.push(id); },
+    };
+    const done = tidyRecording(io, { parts: ["p1", "p2"], whole: "whole", wholeOn: true });
+    await Promise.resolve();
+    expect(asked).toEqual([[pendingMark(0), pendingMark(1)]]);
+    expect(gone).toEqual([]);
+    settle();
+    await done;
+    expect(gone).toEqual(["a1", "a2"]);
+    // a part whose words couldn't be made stays on the record, for the hub's retry
+    gone.length = 0;
+    words = `Smoke first, ${unavailableMark(1)}`;
+    const again = tidyRecording(io, { parts: ["p1", "p2"], whole: "whole", wholeOn: true });
+    await Promise.resolve();
+    settle();
+    await again;
+    expect(gone).toEqual(["a1"]);
+    // no one file on the record: the parts stay
+    gone.length = 0;
+    await tidyRecording(io, { parts: ["p1"], whole: "whole", wholeOn: false });
+    expect(gone).toEqual([]);
   });
 });

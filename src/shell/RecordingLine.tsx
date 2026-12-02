@@ -3,13 +3,15 @@
 // that applet shows; Stop here keeps the recording, for the applet that began it to list.
 import { useEffect, useState } from "react";
 import { pauseRecording, refreshLive, resumeRecording, stopRecording, type Live } from "./recorder";
+import { resumeTidies } from "./recorder/tidy";
 
 export const clock = (s: number) => { const t = Math.floor(s); return t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 
 /** Looks for a recording already going (the app opened again while the phone records), now and on each return. */
 export function useRecordingWatch() {
   useEffect(() => {
-    const look = () => { if (document.visibilityState === "visible") void refreshLive(); };
+    // (and a sent recording whose parts are still on its record from an earlier run comes down to its one file)
+    const look = () => { if (document.visibilityState === "visible") { void refreshLive(); resumeTidies(); } };
     look();
     document.addEventListener("visibilitychange", look);
     return () => document.removeEventListener("visibilitychange", look);

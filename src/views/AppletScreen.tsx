@@ -66,7 +66,7 @@ import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
 import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
-import { liveNow } from "../shell/recorder";
+import { liveNow, sheetOf, sheetRecording } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
 import { vaultsDeps } from "../shell/vaultsDeps";
@@ -637,7 +637,10 @@ export default function AppletScreen() {
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
   // the recorder and the file picker (docs/design/KEYRING.md "Voice, files, links, storage"): stable, as the router keeps them
-  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject);
+  // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
+  const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
+  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
+    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))));
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());
@@ -727,7 +730,10 @@ export default function AppletScreen() {
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)
-      record: (max) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())),
+      // (for a note: told of each part as it is whole, so the applet sends it while the recording goes on)
+      // (a second mic while its own sheet records: the sheet's one-at-a-time answers it, with nothing)
+      record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
+        ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
       long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
@@ -768,6 +774,7 @@ export default function AppletScreen() {
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
   const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;

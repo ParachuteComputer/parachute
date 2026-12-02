@@ -8,7 +8,8 @@ import { transform } from "sucrase";
 import { describe, expect, it } from "vitest";
 import { L } from "../languages/applet";
 
-const src = readFileSync(`${process.cwd()}/applets/library.tsx`, "utf8");
+// Library is a folder: its pure block is in its helpers file, as written (imports and `export` taken off)
+const src = readFileSync(`${process.cwd()}/applets/library/helpers.tsx`, "utf8").replace(/^import[^;]*;\n/gm, "").replace(/^export /gm, "");
 const block = src.slice(src.indexOf("// ── pure helpers (tested in src/applet/libraryApplet.test.ts) ──"), src.indexOf("// ── end pure helpers ──"));
 const code = transform(block, { transforms: ["typescript"] }).code;
 const NAMES = ["readPracticeText", "isPracticeText", "occurrences", "alignTokens", "lineTokens", "fadeLine", "firstLetter", "lineSlice", "lineAt", "chantPlan",

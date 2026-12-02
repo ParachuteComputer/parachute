@@ -914,7 +914,7 @@ describe("vault.attachRecording: one of its long recordings, carried onto a reco
     };
     // this applet made two recordings on this device; any other id is not its own
     const mine = (id: string) => ({ vault: "v", rec: { id, name: "", started: 1, seconds: 700, parts: 2, bytes: 9, type: "audio/ogg", state: "done" as const,
-      ...(o.sentTo ? { sent: { vault: "v", note: o.sentTo, parts: ["Recordings/a 01.ogg"], transcribe: true, done: false } } : {}) }, part: async () => ({ bytes: new ArrayBuffer(1), type: "audio/ogg" }), keep: async () => {} });
+      ...(o.sentTo ? { sent: { vault: "v", note: o.sentTo, parts: ["Recordings/a 01.ogg"], transcribe: true, done: false } } : {}) }, part: async () => ({ bytes: new ArrayBuffer(1), type: "audio/ogg" }), whole: async () => null, keep: async () => {} });
     const router = createRouter([createVaultModule(deps, { ...(o.recordings === false ? {} : { recordings: async (id: string) => (id === "r1abcdefg" || id === "rfails000" ? mine(id) : null) }), emit: (e, d) => events.push([e, d]) })]);
     const grant = { "vault.read": ["Recipes/"], "vault.update": ["Recipes/"] };
     const ctx = { charge() {}, closed: o.closed ?? (() => false) };

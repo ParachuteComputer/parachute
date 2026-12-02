@@ -1,15 +1,20 @@
-# Walkthrough: an empty vault welcomes you (T-476)
+# A long voice entry, with no ten minutes (T-476)
 
-**What is being judged:** the empty state of a new vault, now that vaults start with no notes. Look at the words (short,
-plain?) and whether each line is a real way on. Screens are from the real web build against a throwaway local hub
-(`e2e/hub.ts`), with a made-up vault, `attic`.
+**What is judged:** the quick recorder has no length of its own; a long entry's words go into the note while you
+speak, so they are mostly there by Send; and the note keeps the recording as one file.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core> WELCOME_SHOTS=walkthrough npx playwright test --project=phone e2e/welcome.spec.ts`
+Run: the web build against the e2e hub (`PARACHUTE_CORE=… npx playwright test --project=setup --project=voice --no-deps -g "long entry"`).
+The capture uses six-second parts (the test build's `parachute.e2e.partSeconds`) so half a minute shows what an hour
+does in the app, where a part is up to ten minutes and ends at a pause. Silent capture: `walkthrough/long-entry.mp4`
+(26 s, real build, Chromium's fake microphone). The voiced film is still to render (no house voice in this sandbox).
 
-1. **Before** (`walkthrough/01-before-empty-vault.png`). "Nothing written here yet. New note starts one." An empty
-   vault said that and nothing more.
-2. **After** (`walkthrough/02-empty-vault.png`). One line on what a vault is for, then *Start here*: Write a note,
-   Connect your AI, Open Applets, each a tap. Under them, the five-minute guide on parachute.computer. In your main
-   vault there is a Capture line too.
-3. **One note** (`walkthrough/03-one-note.png`). The welcome is gone; the note is listed.
-4. **The plain view** (`walkthrough/04-plain-view.png`). With Vault set aside, the app's own view says the same, as links.
+1. `walkthrough/01-journal.png`: Journal, Record.
+   "Journal's Record button. One tap and it records, for as long as you talk."
+2. `walkthrough/02-recording.png`: the sheet, "Recording 0:03", no "of 10:00".
+   "The time is the only number it shows. There is no stop at ten minutes."
+3. `walkthrough/03-words-going.png`: "Its words are going to Journal as you speak." Cancel is gone; Send stays.
+   "Each part goes to the note as soon as it is whole, so the hub is writing the words while you speak."
+4. `walkthrough/04-sent.png`: the entry, Transcribing….
+   "Press Send: only the last part is left to go. The note fills in as one transcript, not ten-minute pieces."
+5. (In the vault, the note's attachments, e.g. Vault → the entry.) One audio file.
+   "And the vault keeps one recording: the parts only carried the words. Once they are in, the parts are gone."

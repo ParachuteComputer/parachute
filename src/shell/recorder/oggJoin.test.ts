@@ -1,0 +1,42 @@
+// @vitest-environment node
+// Android's parts joined into one file (oggJoin.ts). The fixtures are three real Ogg Opus files (ffmpeg, libopus, two
+// seconds each; a 300, 500 and 700 Hz tone): what is checked is what a player needs of one stream.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { joinOgg, oggPages } from "./oggJoin";
+
+const part = (n: number) => new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", `part${n}.ogg`)));
+const serialOf = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at + 14, true);
+const seqOf = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset).getUint32(at + 18, true);
+
+describe("a recording's parts as one Ogg file", () => {
+  it("is one stream: one serial, pages counted on, one start and one end, every page whole, time running on", () => {
+    const parts = [0, 1, 2].map(part);
+    const one = joinOgg(parts)!;
+    const pages = oggPages(one);
+    // every byte is in a page that checks
+    expect(pages.at(-1)!.end).toBe(one.length);
+    expect(new Set(pages.map((p) => serialOf(one, p.start))).size).toBe(1);
+    expect(pages.map((p) => seqOf(one, p.start))).toEqual(pages.map((_p, i) => i));
+    expect(pages.filter((p) => p.type & 0x02)).toHaveLength(1);
+    expect(pages.filter((p) => p.type & 0x04).map((p) => p.end)).toEqual([one.length]);
+    // the headers once: the later parts' own two are left out
+    const headers = (b: Uint8Array) => (new TextDecoder().decode(b).match(/OpusHead|OpusTags/g) ?? []).length;
+    expect(headers(one)).toBe(2);
+    // time only goes forward, and ends at the three parts' sound together
+    const times = pages.map((p) => p.granule).filter((g) => g >= 0n);
+    expect([...times].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(times);
+    const sound = (b: Uint8Array) => { const ps = oggPages(b); const o = ps[0].start + 27 + b[ps[0].start + 26]; return Number(ps.at(-1)!.granule) - (b[o + 10] | (b[o + 11] << 8)); };
+    expect(sound(one)).toBe(parts.reduce((n, b) => n + sound(b), 0));
+    expect(sound(one) / 48000).toBeCloseTo(6, 1);
+  });
+
+  it("a part that isn't whole (cut mid-page, a page damaged) makes no file, so the parts stay; one part comes back as it is", () => {
+    expect(joinOgg([part(0), part(2).slice(0, 5000)])).toBeNull();
+    const bad = part(1); bad[bad.length - 10] ^= 0xff;
+    expect(joinOgg([part(0), bad])).toBeNull();
+    expect(joinOgg([part(1).slice(200), part(2)])).toBeNull();
+    expect(joinOgg([part(1)])).toEqual(part(1));
+  });
+});

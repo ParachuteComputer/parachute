@@ -183,11 +183,11 @@ export const CATALOGUE: readonly Entry[] = [
 <p>{found ? \`Looking for “\${found}”\` : "Nothing typed yet."}</p>` },
   { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card",
     what: "The microphone button: the app's own recorder.",
-    use: "A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.",
+    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began) and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.",
     instead: "Never the browser's microphone: the frame has none.",
-    detail: "The microphone button: the app's own recorder (needs `reach: [voice]`); `onRecorded({ bytes, type, duration })` on Send. Held pressed while it records; another tap on it changes nothing.",
+    detail: "The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body, at)`, a voice note (`at`: when the recording began): the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (the whole of it; a long one also `parts`, its pieces). Held pressed while it records; another tap on it changes nothing.",
     code: `<Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
-  <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body }))} />
+  <Record note={(body, at) => vault.createRecord({ path: \`Journal/\${when.path(at)}\`, body })} />
 </Write>` },
 
   // ── actions ──
@@ -319,8 +319,8 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>` },
   { name: "voiceNote", group: "Time and state", live: false, why: "it writes a record and attaches the recording, so it needs a vault",
     what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.",
-    use: "In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.",
-    detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in.",
+    use: "For sound you have as bytes. A Record with `note` does this itself. `create(body)` makes the record at a path of yours.",
+    detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in. A Record given `note` does this itself, and sends a long one while it records.",
     code: `<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body }))} />` },
   { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
     what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.",

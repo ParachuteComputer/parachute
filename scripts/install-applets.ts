@@ -7,7 +7,8 @@
 //     --bar rooms,mail,journal --start rooms --service "Rooms=nostr-relay:wss://relay.example" \
 //     --service "Mail=http:https://mail.example/mail/" [--apply]
 //
-// A component an applet imports (`import Room from "component:room"`, applets/room.json) goes in with it, before it.
+// A component an applet imports (`import Room from "component:room"`, applets/room.json) goes in with it, before it; so do the applet's own files
+// (applets/<name>/, `Applets/<Name>/<file>`). A file later removed from that folder stays in the vault, unused.
 // --bar and --start go in a bundle record (docs/design/APP-RECORD.md): --bundle's, else the one the settings note names,
 // else Everything. --bundle uni [--bundle-name Uni] makes Parachute/Bundles/uni if it isn't there: every applet in the
 // vault (and each --source: "*" for every vault on the hub, a vault, or vault/applet path), and makes it the bundle a

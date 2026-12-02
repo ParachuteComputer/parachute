@@ -236,7 +236,12 @@ async fn it_reads_and_posts_in_the_circle_ticked_and_deletes_only_what_it_posted
     assert_eq!(made.status, 200, "{}", body(&made));
     let rkey = body(&made)["uri"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
     let list = b.http(&k, &Role::Everyday, "s", "techne-read-circles", &get(&format!("social.scenius.listCirclePosts?collective={GARDEN}"))).await.unwrap();
-    assert_eq!(body(&list)["posts"].as_array().map(Vec::len), Some(1), "{}", body(&list));
+    assert_eq!(body(&list)["records"].as_array().map(Vec::len), Some(1), "{}", body(&list));
+    // listed under another collection than the create answered (as staging does, 12-02): the same author and rkey, so
+    // the delete below, keyed on collective and rkey, still finds it
+    let listed = body(&list)["records"][0]["uri"].as_str().unwrap().to_string();
+    assert_ne!(listed, body(&made)["uri"].as_str().unwrap());
+    assert!(listed.ends_with(&format!("/{rkey}")), "{listed}");
     // the circles' tokens asked for the circles' space; the public one didn't
     let scopes: Vec<String> = t.seen().iter().filter(|s| s["nsid"] == "/oauth/program/challenge").map(|s| serde_json::from_str::<Value>(s["body"].as_str().unwrap()).unwrap()["scope"].as_str().unwrap().to_string()).collect();
     assert!(scopes.iter().all(|x| x.ends_with(CIRCLE_SPACE)), "{scopes:?}");
@@ -254,5 +259,5 @@ async fn it_reads_and_posts_in_the_circle_ticked_and_deletes_only_what_it_posted
     assert_eq!((r.status, body(&r)["deleted"].as_bool()), (200, Some(true)), "{}", body(&r));
     assert_eq!(b.http(&k, &Role::Everyday, "s", "techne-post-circles", &del).await.unwrap_err().code, "out_of_scope", "forgotten once deleted");
     let list = b.http(&k, &Role::Everyday, "s", "techne-read-circles", &get(&format!("social.scenius.listCirclePosts?collective={GARDEN}"))).await.unwrap();
-    assert_eq!(body(&list)["posts"].as_array().map(Vec::len), Some(0));
+    assert_eq!(body(&list)["records"].as_array().map(Vec::len), Some(0));
 }
