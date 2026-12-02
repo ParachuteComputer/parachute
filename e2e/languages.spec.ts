@@ -83,7 +83,12 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     // where he met it: the verse, a link that opens it
     await expect(f.getByRole("link", { name: "YS 1.1" })).toBeVisible({ timeout: 15_000 });
     await shot(page, "03-review-answer");
+    const diag = async (when: string) => { const ms = await page.evaluate(() => (globalThis as unknown as { __msgs?: [number, string, string][] }).__msgs ?? []); const now = Date.now();
+      const w = ms.filter(([t]) => t > now - 10_000); const by: Record<string, number> = {}; for (const [, n, k] of w) by[`${k}:${n}`] = (by[`${k}:${n}`] ?? 0) + 1;
+      console.log(`DIAG ${when} total=${ms.length} last10s=${w.length} ${JSON.stringify(by)} tail=${JSON.stringify(ms.slice(-12).map(([t, n, k]) => [t - now, n, k]))}`); };
+    await diag("before-good");
     await f.getByRole("button", { name: /^Good, next in 2d/ }).click();
+    await page.waitForTimeout(3000); await diag("after-good-3s");
     await expect(f.getByText("4 left")).toBeVisible();
     const atha = await get("Cards/Sanskrit/अथ picture-to-word");
     expect(atha.metadata).toMatchObject({ state: "review", interval: 2, stability: 2.3065, reps: 1, lapses: 0, due: day(2) });
