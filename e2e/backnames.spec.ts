@@ -13,12 +13,19 @@ const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 const back = (page: Page) => page.locator("header.bar .bar-back:visible");
 const vault = (page: Page) => page.frameLocator('iframe.applet-frame[title="Vault"]:visible');
 
-test("Settings › Add a Parachute: Back reads ‹ Settings, and goes there", async ({ page }) => {
+test("Settings › Vaults › Add a Parachute: each Back names the screen it goes to, and goes there", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await page.getByRole("link", { name: "Add a Parachute", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
+  await expect(page.getByRole("heading", { name: "Vaults", level: 1 })).toBeVisible();
   await expect(back(page)).toHaveText("‹Settings");
+  await expect(back(page)).toHaveAccessibleName("Back to Settings");
+  await page.getByRole("button", { name: /^Add a Parachute/ }).click();
+  await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
+  await expect(back(page)).toHaveText("‹Vaults");
+  await expect(back(page)).toHaveAccessibleName("Back to Vaults");
+  await back(page).click();
+  await expect(page).toHaveURL(/\/settings\/vaults$/);
   await expect(back(page)).toHaveAccessibleName("Back to Settings");
   await back(page).click();
   await expect(page).toHaveURL(/\/settings$/);
@@ -93,7 +100,7 @@ test.describe("Vault's own screens", () => {
 test("an applet sits under the one bar: ‹ Applets · its name · ⋯, the Applets tab lit; Escape closes its menu only", async ({ page }) => {
   // (a page loaded before, at another address: its first entry's name is not the list's)
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   await page.goto("/applets");
   await ui(page).getByRole("link", { name: /Journal/ }).first().click();
   await expect(page).toHaveURL(/\/a\/parachute%3Ajournal$/);
