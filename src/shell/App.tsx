@@ -3,7 +3,7 @@
 // Everything else (the vault list, a vault, a note, open-with) is the frame (src/frame), which runs sealed in
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
 import { keepWanted, wantedVault } from "../links/wanted";
-import UpdateLine from "./UpdateLine";
+import FootLine from "./FootLine";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
@@ -36,6 +36,7 @@ import { homeFace as homeFaceOf, offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { BACK_MS, relistVaults } from "../vault/newVaults";
+import { followMain } from "../vault/mainChoice";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
 import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
@@ -104,6 +105,19 @@ function Taps() {
 }
 
 /** The person's look: their theme record, read once and then followed live while the app runs (src/theme/store.ts). */
+/** The main vault the person chose on another device (signed, kept in every vault of theirs: vault/mainChoice.ts): followed
+ *  when the app opens, when the vaults held change, and when the app comes back into view. */
+function MainWatch() {
+  const keys = useVaults().map((v) => v.key).join("|");
+  useEffect(() => { void followMain(); }, [keys]);
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === "visible") void followMain(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
+  return null;
+}
+
 function ThemeWatch() {
   useFrameSource(); // a change of home vault (Settings) is told there
   const home = homeVault(useVaults())?.key ?? null;
@@ -304,7 +318,7 @@ function ShellRoutes() {
       <KeptFrame shown={!shell} />
       {/* applets at their own address, and the ones kept running while hidden (kept.tsx), whatever is shown */}
       {vaults.length > 0 && <KeptApplets active={own} />}
-      <UpdateLine />
+      <FootLine />
       {bar && <BottomBar />}
     </div>
   );
@@ -315,6 +329,7 @@ export function AppRoutes() {
     <>
       <Taps />
       <ThemeWatch />
+      <MainWatch />
       <SelfTestRunner />
       <LinksIn />
       <HostedLinks />

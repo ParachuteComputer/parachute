@@ -312,6 +312,10 @@ describe("Writing applet record & pack checks", () => {
     expect(writingPack.id).toBe("writing");
     expect(Object.keys(writingPack.types.reference.fields)).toEqual(expect.arrayContaining(["piece", "used_in", "state"]));
     expect(Object.keys(writingPack.types.piece.fields)).toEqual(expect.arrayContaining(["stage", "slug", "url", "published_at"]));
+    // version 2 (T-562 Pieces): a piece's kind, place and rounds, and the artifacts on it
+    expect(writingPack.version).toBe(2);
+    expect(Object.keys(writingPack.types.piece.fields)).toEqual(expect.arrayContaining(["kind", "in", "in_name", "round", "sent"]));
+    expect(Object.keys(writingPack.types.artifact.fields)).toEqual(["piece", "round", "by", "kind", "on", "to", "choice"]);
 
     const all = [...STARTERS, writingPack];
     for (const order of [all, [...all].reverse()]) {
@@ -559,6 +563,17 @@ describe("Writing applet UI flows", { timeout: 20_000 }, () => {
     });
     return { pieces, refs };
   }
+
+  it("a piece started here is a writing piece (kind: writing, T-562 Pieces) at seed, never ready or published", async () => {
+    const { pieces } = setupMockVault();
+    render(<Writing />);
+    await screen.findByText("Tools that stay quiet");
+    const field = screen.getByLabelText("New piece") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Low tide notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(pieces.some((p) => p.path === "Writing/Pieces/Low tide notes")).toBe(true));
+    expect(pieces.find((p) => p.path === "Writing/Pieces/Low tide notes")!.fields).toEqual({ stage: "seed", kind: "writing" });
+  });
 
   it("opens a piece, inserts a reference quote, asks Uni without modifying piece body, and keeps/lets go on Reference page", async () => {
     const { refs } = setupMockVault();

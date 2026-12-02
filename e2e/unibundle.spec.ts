@@ -39,7 +39,7 @@ test("install-applets --parachute vault: the person's own bundle offers Vault al
   expect(install("--bundle", "uni", "--parachute", "connect", "--parachute", "vault", "--apply")).toContain(`"applets":["vault","connect"]`);
   expect(install("--bundle", "uni", "--parachute", "connect", "--parachute", "none", "--apply")).toContain(`"publishers":[]`);
   expect(install(...uni, "--apply")).toContain(`"applets":["vault"]`);
-  expect(() => install("--bundle", "uni", "--parachute", "prism")).toThrow(/--parachute is all, none, or names from notes, journal, capture, vault, connect, home \(not prism\)/);
+  expect(() => install("--bundle", "uni", "--parachute", "prism")).toThrow(/--parachute is all, none, or names from notes, journal, capture, recorder, vault, connect, home \(not prism\)/);
 
   const welcome = (await api(hubState(), "GET", `notes?id=Welcome`)).id as string;
   const origin = hubState().origin;

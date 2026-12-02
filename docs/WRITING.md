@@ -28,6 +28,7 @@ A vault that already defines `piece` (for example under parent `writing`, genera
 | `slug` | `string` | Publication slug; shown read-only when published. |
 | `url` | `string` | Published URL; shown read-only (as a link) when published. |
 | `published_at` | `date` | Publication date; shown read-only when published. |
+| `kind` | `string` (`work \| writing`) | Added by Pieces (T-562, [design/PIECES.md](design/PIECES.md)). A piece started here is `writing`; one without `kind` is read as writing. Work pieces live in `Pieces/`, never here, and have no `stage`. |
 
 ### `reference` (additive fields)
 
@@ -53,13 +54,33 @@ Not shipped: Writing needs no pack, since `piece` and `reference` are already in
   "parachute_pack": 1,
   "id": "writing",
   "name": "Writing and references",
-  "version": 1,
+  "version": 2,
   "source": "https://parachute.computer/docs/build/packs/writing",
-  "summary": "Pieces by stage (seed, draft, ready, published) alongside references and quotes prepared for each piece.",
+  "summary": "Pieces of work and writing, with their rounds and Uni's artifacts beside them; writing pieces by stage (seed, draft, ready, published) alongside references and quotes prepared for each.",
   "types": {
     "piece": {
-      "description": "A piece of writing tracked from seed to draft to ready to published.",
+      "description": "One page per idea: a work piece (Pieces/) or a piece of writing tracked from seed to draft to ready to published (Writing/Pieces/).",
       "fields": {
+        "kind": {
+          "type": "string",
+          "description": "work (it ends in a plan; lives in Pieces/, never published) or writing (it ends in a published text; Writing/Pieces/). Absent on older pieces: writing."
+        },
+        "in": {
+          "type": "string",
+          "description": "Where it is attached: room:<relay room id>, area:<name> or project:<name>; absent or empty, it is loose."
+        },
+        "in_name": {
+          "type": "string",
+          "description": "The room's name when `in` is a room, as the reader saw it."
+        },
+        "round": {
+          "type": "number",
+          "description": "The last round the reader sent (0: never sent)."
+        },
+        "sent": {
+          "type": "array",
+          "description": "One receipt per round sent, each a JSON line: {round, room, name, at, event}."
+        },
         "stage": {
           "type": "string",
           "enum": ["seed", "draft", "ready", "published"],
@@ -117,6 +138,18 @@ Not shipped: Writing needs no pack, since `piece` and `reference` are already in
           "type": "string",
           "description": "Why this reference fits the piece."
         }
+      }
+    },
+    "artifact": {
+      "description": "One thing added to a piece in a round (Pieces/<piece>/<round>-<kind>-<n>): Uni's strand or question, the reader's response. One writer each.",
+      "fields": {
+        "piece": { "type": "string", "description": "The piece's record id." },
+        "round": { "type": "number", "description": "The round it belongs to." },
+        "by": { "type": "string", "description": "Its one writer: uni, or person (the reader, through the Pieces applet)." },
+        "kind": { "type": "string", "description": "strand, question or response (slice 1); explore, mock, proposal, plan, result, deviation and lesson later." },
+        "on": { "type": "string", "description": "What it is attached to: p1, p2, … (a paragraph of the piece); empty, the piece as a whole." },
+        "to": { "type": "string", "description": "On a response: the id of the question it answers." },
+        "choice": { "type": "string", "description": "On a response: the option chosen (its value), when one was." }
       }
     },
     "template": {

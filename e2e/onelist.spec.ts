@@ -68,11 +68,13 @@ async function boSignsIn(secret: string): Promise<string | null> {
 }
 
 /** The hub's Approve, until the app is back (on any of its own pages). */
-async function approveBack(page: Page, appOrigin: string) {
+async function approveBack(page: Page, appOrigin: string, tick: string[] = []) {
   const approve = page.getByRole("button", { name: "Approve" });
   for (let i = 0; i < 4; i++) {
     await expect.poll(async () => new URL(page.url()).origin === appOrigin && !/\/oauth\/callback/.test(page.url()) ? "back" : (await approve.isVisible().catch(() => false)) ? "asked" : "wait", { timeout: 30_000 }).not.toBe("wait");
     if (new URL(page.url()).origin === appOrigin) return;
+    // core 0.9.0-pre.3 draws admin unticked for every app (core #166): the person ticks what they came to grant
+    for (const w of tick) { const box = page.locator(`input[name="granted_scope"][value="${w}"]`); if (await box.count() && !(await box.isChecked())) await box.check(); }
     const before = page.url();
     await approve.click();
     await page.waitForURL((u) => u.href !== before);
@@ -144,7 +146,7 @@ test("one list: AIs, then people, then apps; each once, each ended, each refused
   await page.waitForTimeout(800);
   await page.getByRole("dialog", { name: `Manage who reaches ${VAULT}?` }).getByRole("button", { name: "Continue" }).click();
   await page.waitForURL((u) => u.origin === hub.origin || u.pathname === "/oauth/callback");
-  await approveBack(page, app);
+  await approveBack(page, app, [`vault:${VAULT}:admin`]);
   await expect(page).toHaveURL(/show=sharing/);
   const ais = who.getByRole("region", { name: "AIs and agents" });
   await expect(ais.getByRole("listitem").filter({ hasText: claude })).toBeVisible({ timeout: 30_000 });

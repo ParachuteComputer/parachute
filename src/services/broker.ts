@@ -303,12 +303,22 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       return conn(s).publish(ev);
     },
 
-    async upload(p: { service: string; bytes: ArrayBuffer; type: string }) {
+    /** The bytes as given. `fit`: ask the server first and shrink a picture only as far as it says (services.rs). */
+    async upload(p: { service: string; bytes: ArrayBuffer; type: string; fit?: boolean }) {
       const s = relayOf(p.service);
       if (!s.media) throw new BrokerError("not_granted", "it didn't declare media there");
       if (typeof p.type !== "string" || !/^[a-z]+\/[a-z0-9.+-]{1,80}$/i.test(p.type)) throw new BrokerError("bad_params", "a type is like image/png");
       const release = bytesIn(p.bytes.byteLength);
-      try { await opened; return await native.upload(session, s.id, toB64(new Uint8Array(p.bytes)), p.type); } finally { release(); }
+      try { await opened; return await native.upload(session, s.id, toB64(new Uint8Array(p.bytes)), p.type, p.fit === true); } finally { release(); }
+    },
+
+    /** A picture without its hidden metadata, for an applet about to share it: its own choice (media.rs). */
+    async cleanImage(p: { bytes: ArrayBuffer }) {
+      const release = bytesIn(p.bytes.byteLength);
+      try {
+        const b = fromB64(await native.cleanImage(toB64(new Uint8Array(p.bytes))));
+        return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+      } finally { release(); }
     },
 
     async media(p: { service: string; sha256: string; ext: string }) {

@@ -28,3 +28,27 @@ describe("attach", () => {
     expect(names).toEqual([name]);
   });
 });
+
+describe("a vault keeps every byte (T-476)", () => {
+  // the person's own vault: a photo attached there keeps its EXIF (where, when, which phone). Only an applet sharing a
+  // file with other people cleans it (services.cleanImage); the vault path never does
+  it("attaches a photo through the vault module with its EXIF, byte for byte", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const photo = readFileSync(join(__dirname, "../../e2e/fixtures/exif-photo.jpg"));
+    expect(photo.includes("Exif\0\0")).toBe(true);
+    const stored: Buffer[] = [];
+    const c = {
+      getNote: async (id: string) => ({ id, path: "Trips/Lake", content: "", tags: [], createdAt: "1", updatedAt: "1" }),
+      uploadStorageFile: async (f: File) => { stored.push(Buffer.from(await new Promise<ArrayBuffer>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.readAsArrayBuffer(f); }))); return { path: `2026-12-01/1-${f.name}` }; },
+      addAttachment: async (_id: string, a: { path: string; mimeType: string }) => ({ id: "a1", ...a }),
+    } as unknown as VaultClient;
+    const router = createRouter([createVaultModule(vaultDeps(c))]);
+    const bytes = new Uint8Array(photo).buffer;
+    await router.call("vault", "attach", { noteId: "n1", bytes, type: "image/jpeg" }, { "vault.update": ["Trips/"] }, { charge() {}, closed: () => false });
+    expect(stored).toHaveLength(1);
+    expect(stored[0].equals(photo), "the vault got the photo as it was").toBe(true);
+  });
+});

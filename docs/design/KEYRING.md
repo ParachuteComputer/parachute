@@ -120,7 +120,7 @@ to read the room's own name (signing in there is part of what the card asks).
 http `approve`: "**High risk. With your key:** sign its send.approve requests to mail.example with your approval key";
 each one's unlock prompt says "Approve this request to mail.example (send.approve), signed with your approval key." With `approvals`,
 a note under it: "It sees what each card asks (the job, never a key), and that could reach the servers it uses".
-`reach: voice`: "Record from your microphone when you press record (the app shows its own recorder)". `links`: "Open
+`reach: voice`: "Record from your microphone when you press record, until you stop it (the app shows that it is recording)". `links`: "Open
 web addresses in your browser: what it reads could leave in an address it opens" (stressed). `save`: "Save files to
 your device's Downloads". `attach`: "Ask you to pick a file or picture to give it". `storage`: "Keep up to 256 KB on
 this device for itself (drafts, what it last showed), and files it holds until they are sent (up to 100 MB)".
@@ -143,7 +143,8 @@ that but still inside the cancel's cooldown reads Rust's "That was just cancelle
    service's `rooms` when it has them, every field, expiry, digests, the box opens with this device's sealing key, the
    class and caps, replay against the answers ledger. It answers with a view: rows (action, credential, class, scope,
    window, uses, payload, request digest, expires, `always_unlock`), or the one-line refusal. Never the data key.
-3. The applet draws it and its buttons (a hold for `needsHold`: powerful and `always_unlock`, as the Uni app).
+3. The applet draws it and its buttons: Approve is a plain tap on every row (no hold since 12-01, PERMISSIONS.md "Allow
+   is a tap"); a powerful row (`always_unlock`) is confirmed by the device unlock that follows, outside the frame.
 4. `services.answer(id, event, decision, rids)`: Rust checks the card again; for an approve, **the device unlock**
    unless a grace covers it (routine only); records each answer in the ledger (on disk before anything goes out), builds
    the gift wrap (rumor 46042 `[["e", card]]` `{dek?, v, rid, request_digest, decision}`, seal signed by the approval
@@ -234,6 +235,8 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
 
 ## Voice, files, links, storage
 
+- **Voice, long** (`reach: voice`): `voice.start()` and the calls beside it record for any length, kept on the device
+  as it is heard, with the shell's own line saying so on every screen: [RECORDER.md](RECORDER.md).
 - **Voice** (`reach: voice`): `voice.record()`, during the person's tap in the applet, opens the shell's recorder at
   the foot of its screen, already recording, as the Uni app's microphone button does: a running time, Send and Cancel on
   one row, the shape of what it hears; nothing pulses. It rests beside the applet, never over it: the frame above gets

@@ -85,6 +85,9 @@ export async function startRelay() {
     }
     res.writeHead(404).end();
   });
+  // `refuse`: a spec's rule for events to turn away (its words go back in the OK), as a relay refuses one
+  const out = { url: "", origin: "", events, signIns, media, blobs, refuse: null as ((e: Event) => string | null) | null,
+    close: () => new Promise<void>((r) => { for (const c of live) c.ws.terminate(); wss.close(); server.close(() => r()); }) };
   const wss = new WebSocketServer({ server });
   const live = new Set<{ ws: WebSocket; subs: Map<string, Record<string, unknown>[]>; who: string | null }>();
   wss.on("connection", (ws) => {
@@ -121,6 +124,8 @@ export async function startRelay() {
         if (!c.who) { ws.send(JSON.stringify(["OK", e?.id, false, "auth-required: not authenticated"])); return; }
         if (!verifyEvent(e)) { ws.send(JSON.stringify(["OK", e?.id, false, "invalid: bad signature"])); return; }
         if (e.pubkey !== c.who) { ws.send(JSON.stringify(["OK", e.id, false, "restricted: not the signed-in key"])); return; }
+        const refused = out.refuse?.(e);
+        if (refused) { ws.send(JSON.stringify(["OK", e.id, false, refused])); return; }
         if (e.kind === 30078) { const d = tag(e, "d"); const i = events.findIndex((x) => x.kind === 30078 && x.pubkey === e.pubkey && tag(x, "d") === d); if (i >= 0) events.splice(i, 1); }
         if (e.kind !== 20002) events.push(e);
         ws.send(JSON.stringify(["OK", e.id, true, ""]));
@@ -130,7 +135,8 @@ export async function startRelay() {
   });
   const port = await listen(server);
   origin = `http://127.0.0.1:${port}`;
-  return { url: `ws://127.0.0.1:${port}`, origin, events, signIns, media, blobs, close: () => new Promise<void>((r) => { for (const c of live) c.ws.terminate(); wss.close(); server.close(() => r()); }) };
+  out.url = `ws://127.0.0.1:${port}`; out.origin = origin;
+  return out;
 }
 
 export async function startHttp() {

@@ -1298,7 +1298,7 @@ export default function Writing() {
       const path = `${foldersRef.current.pieces}${name}`;
       try {
         // no `types`: the app gives it the `piece` the applet opens here, as the vault has it (buildAskRecord)
-        const made: VaultRec = await vault.createRecord({ path, body: "", fields: { stage: "seed" } });
+        const made: VaultRec = await vault.createRecord({ path, body: "", fields: { stage: "seed", kind: "writing" } });
         toast(`Started ${name}.`);
         await loadPieces();
         await openPiece(made.id);

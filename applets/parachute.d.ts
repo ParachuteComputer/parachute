@@ -127,6 +127,10 @@ declare module "parachute" {
      *  with `onProgress` as they land. The record's `upload` field says what landed, so picking the same file again and
      *  uploading it onto the same record goes on from there. Absent in an app before 11-24. */
     upload?(noteId: string, file: PickedFile | string, opts?: { onProgress?(p: { sent: number; size: number }): void }): Promise<UploadManifest>;
+    /** One of its long recordings (`voice.recordings`) sent by the app onto a record it may change, part by part. With
+     *  `transcribe` the hub writes each part's words into the record. Sending again goes on from what landed. Absent in
+     *  an app before 12-01. */
+    attachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; onProgress?(p: { sent: number; parts: number }): void }): Promise<{ parts: number }>;
     /** The records under one of its read folders as they are, then as they change (the vault's live query): `{ upsert }`
      *  for each there now and each new or changed (without its body), `{ remove }` for one gone or moved out. Returns the function that stops it. Eight at
      *  a time. Absent in an app before 11-29. */
@@ -251,7 +255,34 @@ declare module "parachute" {
     /** With `bytes: false`: no bytes, a handle (`file`) for `vault.upload`, which the app carries; up to 2 GB a file. */
     pick(opts: { accept?: string; multiple?: boolean; bytes: false }): Promise<PickedFile[]>;
   };
-  export const voice: { record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | null> };
+  /** A long recording kept on this device (`voice.recordings`). `parts`: ten minutes each. `stopped`: why it ended when
+   *  not by Stop (`recovered`: it was cut off while recording; what was heard is kept). `sent`: the record it was sent
+   *  to and how many parts are there. `state` other than "done": still being made in another tab of this browser (it
+   *  can be played, not sent or removed from here). */
+  export type KeptRecording = {
+    id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
+    state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];
+    sent?: { note: string; parts: number; done: boolean; transcribe: boolean };
+  };
+  /** The recording going now. `levels`: how loud each tenth of a second was, 0 to 1. `held`: "call" while something
+   *  else has the microphone. `background`: it goes on with the screen off (Android); else only while the app is in front. */
+  export type LiveRecording = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };
+  export const voice: {
+    record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | null>;
+    /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
+     *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
+    start?(opts?: { name?: string }): Promise<LiveRecording>;
+    pause?(): Promise<LiveRecording | null>;
+    resume?(): Promise<LiveRecording | null>;
+    stop?(): Promise<KeptRecording | null>;
+    now?(): Promise<LiveRecording | null>;
+    recordings?(): Promise<KeptRecording[]>;
+    part?(id: string, n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
+    rename?(id: string, name: string): Promise<null>;
+    remove?(id: string): Promise<null>;
+    /** `cb(live)` as its own recording goes (`levels`: only the new ones), `cb(null)` when it ends. Returns the way to stop. */
+    onLive?(cb: (live: LiveRecording | null) => void): () => void;
+  };
   export const saved: {
     get(key: string): unknown;
     set(key: string, value: unknown): void;
@@ -289,7 +320,14 @@ declare module "parachute" {
       savePrivate(d: string, text: string): Promise<unknown>;
       onStatus(cb: (s: unknown) => void): () => void;
     };
-    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string): Promise<unknown>;
+    /** A file to the relay's media server, the bytes as given: the server's descriptor `{ url, sha256, size, type, … }`.
+     *  `fitToServer`: ask the server first and, if it says too large, shrink a still picture only as far as it needs
+     *  (a remade picture keeps no metadata). Without it a refusal comes back in the server's own words. */
+    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>;
+    /** A picture without its hidden metadata (place, time, camera or phone, colour profile), upright, at its own size;
+     *  anything that isn't a PNG, JPEG, GIF or WebP comes back as it is. For a file about to go to other people: the
+     *  shell never cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01. */
+    cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
     card(id: string, event: unknown): Promise<unknown>;
     answer(id: string, event: unknown, decision: "approve" | "deny", rids?: string[]): Promise<unknown>;
@@ -304,6 +342,7 @@ declare module "parachute" {
   };
 
   // ── Kit UI parts & helpers (matches PART_NAMES in src/applet/kits/modules.ts) ──
+  /** A List's row (the `rows` of `List`). Not the `Row` part, which lays things on one line: one import gives both. */
   export interface Row {
     key?: string;
     title: ReactNode;
@@ -325,6 +364,14 @@ declare module "parachute" {
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
+  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 12). */
+  export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode }): ReactNode;
+  /** A status as a word in a quiet box; `wants` for the one that wants the person. Never colour alone (level 12). */
+  export function Tag(props: { wants?: boolean; children?: ReactNode }): ReactNode;
+  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 12). */
+  export function Meter(props: { value: number; of: number; label: string }): ReactNode;
+  /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 12). */
+  export function Row(props: { quiet?: boolean; children?: ReactNode }): ReactNode;
   /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10). */
   export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;
   /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */

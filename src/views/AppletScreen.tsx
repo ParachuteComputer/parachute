@@ -55,7 +55,7 @@ import { MAX_CODE_CHARS } from "../vault/limited";
 import { findVault, hostOf, listVaults, originOf } from "../vault/store";
 import { covers } from "../vault/parachute";
 import { appletLevel, canWrite, giveBack, heldLevel } from "../vault/reach";
-import { homeVault } from "../shell/frameSource";
+import { homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
 import { onLevels } from "../shell/levels";
 import { askVault } from "../vault/signInFlow";
 import { screenOf } from "../applet/manifest";
@@ -65,6 +65,8 @@ import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
+import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
+import { liveNow } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
 import { vaultsDeps } from "../shell/vaultsDeps";
@@ -88,10 +90,10 @@ import { useDeviceSheets } from "./DeviceSheets";
 import { createServicesModule } from "../applet/modules/services";
 import { createBroker, type Broker } from "../services/broker";
 import { useShellSheets } from "./ShellSheets";
-import { keepOwnPick, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
+import { keepOwnPick, keptAll, keptIn, ownSubject, useVaultPick, refOf } from "./useVaultPick";
 import { useSeveral } from "../vault/several";
-import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
-import { KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
+import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, ToLine, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
+import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
 import { techneDeps } from "../shell/techneDeps";
@@ -117,7 +119,7 @@ import { BUNDLED, inParachuteSpace, officialFace, officialNow, officialOf, offic
 import { copiedDay, copiedFromOf, MINE_NAMES, shippedCopy, type CopyNote } from "../applet/mine";
 import MineSheet from "./MineSheet";
 import { hideConnectLine, useConnectLine } from "../shell/newApplets";
-import { plain } from "../applet/contract";
+import { ContractError, ERROR_CODES, plain } from "../applet/contract";
 import { failureNow, settled, type Failure } from "../vault/failure";
 import { OtherHomes } from "./HomeChoice";
 import { siteOf } from "../vault/site";
@@ -300,7 +302,11 @@ export default function AppletScreen() {
           const at = keeps && !there ? await keptIn(which) : null;
           if (!on) return;
           if (at && !("held" in at && at.held)) { setLoaded({ state: "away", name: (BUNDLED[which].record.fields.applet as { name: string }).name, ref: "ref" in at ? at.ref : null }); return; }
-          const to = at && "rec" in at ? at.rec : there ? rec : h;
+          // Capture's "to" line (T-476): asked for one of the vaults it works in, it runs there this once (`?to=1`); opened
+          // anew it starts on the main vault again
+          const toHere = which === "capture" && new URLSearchParams(location.search).get("to") === "1" && (await keptAll("capture")).some((v) => v.key === rec.key);
+          if (!on) return;
+          const to = toHere ? rec : at && "rec" in at ? at.rec : there ? rec : h;
           if (to.key !== rec.key) { setLoaded({ state: "home", to: `/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(appletId)}${location.search}` }); return; }
           if (which === "home") { const k = await keptIn("capture"); if (!on) return; if (k && "rec" in k) { if (k.rec.key !== rec.key) here = k.rec.key; } else if (k) here = null; }
         }
@@ -679,14 +685,19 @@ export default function AppletScreen() {
   const router = useMemo(() => (rec && entry && reader ? createRouter([
     // its `here`: this vault, or for Home's Inbox/ line Capture's (none to add to while that isn't here: no create)
     ((h, add) => (vaultModRef.current = createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
-      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data) })))(
+      { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
+        // its own long recordings (voice.recordings), for attachRecording
+        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key) } : {}) })))(
       loaded.state === "ok" && loaded.here ? findVault(loaded.here) ?? rec : rec, !(loaded.state === "ok" && loaded.here === null)),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
-    createVoiceModule(!!entry.manifest.reach?.includes("voice"), { record: (max) => (tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())) }),
+    createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)
+      record: (max) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())),
+      // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
+      long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind
@@ -726,6 +737,9 @@ export default function AppletScreen() {
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
+  // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
+  const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;
+  useEffect(() => (voiceSubject ? tellLive(voiceSubject, (going) => sessionNow.current?.sendEvent("voice.live", going)) : undefined), [voiceSubject]);
 
   // the note it is handed: one it claims, never its own note, and only to the code that was allowed
   const note = loaded.state === "ok" ? loaded.note : null;
@@ -1014,7 +1028,7 @@ export default function AppletScreen() {
       <GrantCard name={name} glyph={entry.manifest.glyph} vault={rec.vault} whose={whoseOf(rec)} host={hostOf(rec.issuer)} runs={mode === "approved-code" ? "approved-code" : "sealed"}
         grant={{ ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] }} ownFolder={ownFolder(entry.path)} keyring={lineOptions(keyring)}
         imports={loaded.state === "ok" ? loaded.imports : []} scope={keys.scope} code={keys.html} status={status} was={grants.record(subject)}
-        broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())}
+        broughtChanged={pinMoved} fingerprint={fingerprint(keys.scope)} expires={grantExpiry(new Date())} settle={LINK_OUT_HOLD_MS}
         hubAsk={covers(heldLevel(rec), appletLevel(entry.manifest)) ? null : { host: hostOf(rec.issuer), level: appletLevel(entry.manifest) }}
         approvedElsewhere={approvedElsewhere ? signedNow && signedNow.run ? signedNow.content.device ?? "another device" : null : null}
         signing={signing} history={{ changed: changeNow, other: otherApproved }}
@@ -1106,10 +1120,16 @@ export default function AppletScreen() {
       return <PickLine text={`${namesOf([ref])[0]} isn't one of ${name}'s vaults`} act="Add" onChange={() => setPicking({ add: ref })} />;
     }
     if (pickNow.unconfirmed) return <PickLine text={unconfirmedLine(name)} onChange={() => setPicking({ add: null })} />;
+    // Capture working in more than one vault: one small line, "to ari ▾", where it writes (T-476)
+    if (official && officialOf(entry.noteId) === "capture" && rec && appletId) {
+      const into = heldIn(listVaults(), pickNow.reach, originOf).filter((v) => isMine(v));
+      if (into.length > 1) return <ToLine here={rec.vault} hereKey={rec.key} vaults={into.map((v) => ({ key: v.key, name: v.vault }))}
+        onPick={(k) => navigate(`/v/${encodeURIComponent(k)}/a/${encodeURIComponent(appletId)}?to=1`)} />;
+    }
     if (pickNow.missing.length) return <MissingLine refs={pickNow.missing} onOpen={openPicked} />;
     const d = dOf(approvalAt);
     // Journal and Capture: a choice among the person's own vaults only
-    const choices = pickChoices().filter((c) => !(ownName && pickNow.one) || !c.theirs);
+    const choices = pickChoices().filter((c) => !(ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)) || !c.theirs);
     if (!quiet && official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
       return <PickLine text={reachLine(name, pickNow.reach, undefined, pickNow.one)} onChange={() => setPicking({ add: null })} onDismiss={() => { hideLine(d); setLineGone((x) => x + 1); }} />;
     return null;
@@ -1135,7 +1155,7 @@ export default function AppletScreen() {
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}
-      one={pickNow.one} mineOnly={!!ownName && pickNow.one} />}
+      one={pickNow.one} mineOnly={!!ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)} />}
     {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} />}
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}

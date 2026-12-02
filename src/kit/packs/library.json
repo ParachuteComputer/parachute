@@ -2,9 +2,9 @@
   "parachute_pack": 1,
   "id": "library",
   "name": "Library",
-  "version": 3,
+  "version": 4,
   "source": "https://parachute.computer/docs/build/packs/library",
-  "summary": "Books you own, chapter by chapter, with the words you mark in them and summaries beside each chapter, and the jobs that add a book from a file. Its book is the Reading list's, with every field it has.",
+  "summary": "Books you own, chapter by chapter, with the words you mark in them and summaries beside each chapter, the jobs that add a book from a file, and texts you practise (a prayer, a chant) word by word. Its book is the Reading list's, with every field it has.",
   "types": {
     "book": {
       "description": "A book you want to read, are reading, or have read. One you own can hold its chapters in its folder.",
@@ -66,6 +66,32 @@
         "after": { "type": "date", "description": "Not to be tried again before this, after a failed try." },
         "result": { "type": "reference", "cardinality": "one", "description": "What it made." },
         "note": { "type": "string", "description": "What happened: why it failed, or what was left out." }
+      }
+    },
+    "practice-text": {
+      "description": "A text you practise: a prayer, a chant, verses to learn by heart. Its verses hold lines, and its lines the words, each with its meaning, so the text itself is the curriculum.",
+      "fields": {
+        "language": { "type": "string", "description": "sa, hi, awa, he: the text's own language" },
+        "script": { "type": "string", "description": "deva, hebr, latn: the script its lines are written in" },
+        "dir": { "type": "string", "enum": ["ltr", "rtl"], "description": "rtl for Hebrew and Arabic" },
+        "tradition": { "type": "string", "description": "how and when it is said" },
+        "passages": { "type": "array", "description": "where its verses come from, e.g. Bhagavad Gita 4.24" },
+        "links": { "type": "array", "description": "pages about it: label and url" },
+        "recording": { "type": "string", "description": "one recording of the whole text (attached), if there is one" },
+        "recording_by": { "type": "string" },
+        "recording_sha": { "type": "string", "description": "the recording's SHA-256, so loading again doesn't upload it twice" },
+        "verses": { "type": "array", "description": "ref, plain, book, recording, and lines: text, translit, start, end, words" },
+        "sit_verse": { "type": "string", "description": "the verse being sat with" },
+        "sit_since": { "type": "date" },
+        "sit_days": { "type": "integer" },
+        "loaded": { "type": "string", "description": "what the loader last wrote (a hash): an edit since makes it yours" }
+      }
+    },
+    "reflection": {
+      "description": "Your own words on a verse you sat with. It links back to the verse.",
+      "fields": {
+        "of": { "type": "reference", "cardinality": "one", "description": "the text" },
+        "verse": { "type": "string", "description": "the verse's ref" }
       }
     }
   },

@@ -8,7 +8,7 @@ import { npubDecode } from "../services/npub";
 import { homeVault } from "../shell/frameSource";
 import { clientFor, keptClientFor } from "../vault/client";
 import { isMine } from "../vault/whose";
-import { originOf, type VaultRecord } from "../vault/store";
+import { listVaults, originOf, type VaultRecord } from "../vault/store";
 import { stripExt } from "./contract";
 import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
 import type { VaultRef } from "./vaultPick";
@@ -225,3 +225,46 @@ export function deviceName(ua: string = deviceAgent()): string {
 
 /** Whether approving code here asks the passcode (this device's level for it, src-tauri/src/levels.rs). */
 export async function passcodeHere(): Promise<boolean> { const n = await nativeNow(); return n ? n.levelsStatus().then((s) => s.levels.code === "passcode", () => false) : false; }
+
+// ── the main vault, signed (T-476, several vaults: DESIGN §2 "Your devices agree") ──
+// The person's choice of main vault is one signed approval, written into every vault of theirs this device may change:
+// a new device finds it in whichever of their vaults it signs in to first, before it knows which is main (approvals
+// otherwise live in the main vault). The newest that counts wins; one written by an AI or a door counts for nothing
+// (it isn't signed by a key the person trusts). Its pick names the main vault.
+
+/** The one subject of the choice: the same on every device and in every vault. */
+export const MAIN_SUBJECT: Subject = { hub: "parachute", vault: "main", record: "parachute-main-vault", applet: "parachute-main" };
+const MAIN_NAME = "Main vault";
+/** The person's own vaults this device may change: where the choice is kept. */
+const ownWritable = () => listVaults().filter((v) => isMine(v) && (` ${v.scope} `.includes(` vault:${v.vault}:write `) || ` ${v.scope} `.includes(" vault:write ")));
+
+/** Sign the choice of `main` (after the device's unlock) and keep it in every vault of the person's this device may
+ *  change. Resolves to how many it reached. Throws when it can't be signed (no key, the unlock cancelled). */
+export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, passcode?: string | null): Promise<number> {
+  const native = await nativeNow();
+  if (!native || !(await ownKey())) throw new Error("Your other devices follow this choice once it is signed with your key, which this device doesn't hold.");
+  // (no device name: the record sits in every vault of theirs, shared ones too, and says only which vault is main)
+  const content = approvalContent({ subject: MAIN_SUBJECT, approved: true, code: PICK_CODE, scope: PICK_CODE, now: Date.now(), seen: floorOf(MAIN_SUBJECT), vaults: [{ hub: originOf(main.issuer), vault: main.vault }] });
+  const ev = await native.approvalSign(JSON.stringify(content), dOf(MAIN_SUBJECT), MAIN_NAME, passcode ?? null) as SignedEvent;
+  raiseFloor(MAIN_SUBJECT, content.n);
+  writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(MAIN_SUBJECT)]: ev });
+  const wrote = await Promise.all(ownWritable().map((v) => writeApproval(v, MAIN_SUBJECT, MAIN_NAME, ev).then(() => 1, () => 0)));
+  return wrote.reduce((a, b) => a + b, 0);
+}
+
+/** The newest signed choice of main vault found in any vault of the person's this device holds (and the one it signed
+ *  last), by the keys trusted here, with its number. Null on a device without the person's key (one with an anchor only
+ *  keeps its own choice: its trust is read from its main vault, which following would move), or when none counts. */
+export async function signedMain(now = Date.now()): Promise<{ ref: VaultRef; n: number } | null> {
+  if (!(await ownKey())) return null;
+  const own = listVaults().filter((v) => isMine(v));
+  const rows = (await Promise.all(own.map((v) => rowsFor(v, MAIN_SUBJECT).catch((): ApprovalRow[] => [])))).flat();
+  const mine = readMap(MINE_KEY)[dOf(MAIN_SUBJECT)];
+  const events = [...rows.map((r) => r.metadata?.approval), ...(mine ? [mine] : [])];
+  const { newest } = newestOf(events, MAIN_SUBJECT, await trustedNow(), now);
+  if (!newest?.approved) return null;
+  if (floorOf(MAIN_SUBJECT) === null || newest.n >= (floorOf(MAIN_SUBJECT) ?? 0)) raiseFloor(MAIN_SUBJECT, newest.n);
+  else return null;
+  const ref = newest.vaults?.[0];
+  return ref ? { ref, n: newest.n } : null;
+}
