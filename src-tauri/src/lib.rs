@@ -123,6 +123,10 @@ pub fn run() {
         .plugin(updates::plugin());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    // the Mac's update in place (updates.rs): the key it checks a build against is tauri.conf.json's; Rust calls it, the
+    // web side has no permission for it
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     // the native OK/Cancel before an approval where there is no device unlock to ask (keyring.rs); Rust calls it, the
     // web side has no permission for it
     #[cfg(all(desktop, not(target_os = "macos")))]

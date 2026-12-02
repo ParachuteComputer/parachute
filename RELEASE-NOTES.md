@@ -8,8 +8,8 @@ Expect rough edges and say what you find in [issues](https://github.com/Parachut
 | File | For |
 |---|---|
 | `Parachute_0.1.0_arm64.apk` | Android 8 or newer, 64-bit ARM. Install it by opening the file (allow installs from your browser or file manager). |
-| `Parachute_0.1.0_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. See [docs/INSTALL-MAC.md](docs/INSTALL-MAC.md): it isn't notarised, so macOS asks once. |
-| `Parachute_0.1.0_aarch64.app.tar.gz` | The same Mac app, without the dmg. |
+| `Parachute_0.1.<build>_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. See [docs/INSTALL-MAC.md](docs/INSTALL-MAC.md): it isn't notarised, so macOS asks once. (A Mac build's version ends in its build number, the commit count.) |
+| `Parachute_0.1.<build>_aarch64.app.tar.gz` | The same Mac app, without the dmg. |
 | `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing`. |
 
 ## What works
@@ -80,7 +80,8 @@ Expect rough edges and say what you find in [issues](https://github.com/Parachut
 
 - **Editing notes in the app.** The plain view reads; applets can write. Write from your agent or another client.
 - **Stores and updates.** Not on Google Play or the App Store. The APK is signed with a play-test key, and the Mac app
-  is ad-hoc signed and not notarised. There is no update channel: download the next release by hand. After a Mac
+  is ad-hoc signed and not notarised. A release has no update channel: download the next release by hand. (Builds of
+  next have one, and there the Mac app updates itself in place: docs/LAUNCH.md §3.) After a Mac
   update, macOS asks once whether Parachute may use the key in your Keychain.
 - **Other platforms.** No iPhone, iPad, Windows or Linux download. Linux builds from source (`npm run tauri build`);
   Windows is untested.

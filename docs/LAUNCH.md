@@ -43,16 +43,25 @@ then before each update, and installs it only when it is signed with the same ke
 in words (a different signer, an older file, blocked by the system, cancelled), and each try is remembered, so after a
 restart Settings says whether the update took or this is still the old build. A feed written before `sha256` still
 works; the app says it couldn't check the file. When the download itself fails, Settings also offers the browser's
-download. On the Mac, Download opens the file in the browser and the person installs it. The feed names files on its own
+download. On the Mac (T-476) the same offer updates in place: the line says **Restart**, and one tap downloads the
+build, checks its signature, puts it in place of the app and restarts it, with no dmg and nothing to drag. That is
+Tauri's updater plugin (`tauri-plugin-updater`, Mac only) reading the same feed: `scripts/update-feed.sh --mac-update`
+adds Tauri's keys to it (`version`, `pub_date`, `platforms.darwin-aarch64`: the signed `.app.tar.gz` and its
+signature). The trust is the updater key: `mac.yml` signs each build of next with it (`TAURI_SIGNING_PRIVATE_KEY` and
+`_PASSWORD`, repository secrets), and the app checks the signature against the public half in `tauri.conf.json`
+(`plugins.updater.pubkey`, `requireSignedVersion`), bound to the version the feed announces, so an older build's
+signature can't be passed off as a newer one. The updater takes only a higher version, so each Mac build's version is
+0.1.<commit count> (`scripts/mac-version.sh`). A feed without the Mac's entry (an older publish, or a run without the
+key) still opens the dmg in the browser. The feed names files on its own
 origin only, and nothing from a vault or an applet can change where a build looks (src-tauri/src/updates.rs,
 src/shell/updates.ts). `scripts/update-feed.sh` writes the feed with each file's sha256, last, after the files are in
 place. A build's identity is its commit and that commit's time; the time is also the APK's Android version code, so each build
 of next installs over the one before (the Play bundle counts commits instead: docs/STORES.md). Mac builds of next get the feed from the repository secret `PARACHUTE_UPDATE_FEED`
 (none: no updates offered). Builds without a feed offer nothing.
 
-**Recommendation for launch:** on the Mac (and later Windows and Linux), Tauri's updater plugin, reading a signed
-`latest.json` that the release workflow attaches to each GitHub release; its signing key is one more secret
-(`TAURI_SIGNING_PRIVATE_KEY`). It should wait for notarisation, so an update doesn't bring back the Gatekeeper step. On
+**Recommendation for launch:** on the Mac, the updater above (done for builds of next; a release would need its own
+feed: GitHub's release downloads answer with a redirect). It waits for notarisation: `mac.yml` checks the app inside
+the signed update is stapled and passes Gatekeeper, so an update doesn't bring back the Gatekeeper step. On
 Android, Google Play once the app is there; its build drops `REQUEST_INSTALL_PACKAGES` and has no feed
 ([STORES.md](STORES.md)). The feed above is for builds made by
 hand or from next (the release workflow passes none, and GitHub's release downloads answer with a redirect, which the

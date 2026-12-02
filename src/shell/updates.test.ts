@@ -63,6 +63,19 @@ describe("checkUpdates", () => {
     await checkUpdates(true, async () => ({ feed: FEED, body: feed({ at: OWN.at, commit: OWN.commit }), platform: "android" }));
     expect(updateNow()).toEqual({ kind: "current" });
   });
+  it("installs in place where the shell says it can: Android always, the Mac when the feed signs a build for it", async () => {
+    const later = feed({ at: OWN.at + 60, commit: "fedcba9" });
+    await checkUpdates(true, async () => ({ feed: FEED, body: later, platform: "mac", in_place: true }));
+    expect(updateNow()).toMatchObject({ kind: "offer", platform: "mac", inPlace: true });
+    // a feed without the Mac's signed build: the dmg, in the browser
+    await checkUpdates(true, async () => ({ feed: FEED, body: later, platform: "mac", in_place: false }));
+    expect(updateNow()).toMatchObject({ kind: "offer", platform: "mac", inPlace: false });
+    // a shell from before it said: Android's own installer, the Mac's browser
+    await checkUpdates(true, async () => ({ feed: FEED, body: later, platform: "android" }));
+    expect(updateNow()).toMatchObject({ inPlace: true });
+    await checkUpdates(true, async () => ({ feed: FEED, body: later, platform: "mac" }));
+    expect(updateNow()).toMatchObject({ inPlace: false });
+  });
   it("keeps an offer when a later read fails", async () => {
     await checkUpdates(true, async () => ({ feed: FEED, body: feed({ at: OWN.at + 60, commit: "fedcba9" }), platform: "android" }));
     await checkUpdates(true, async () => { throw new Error("Couldn't reach the update address."); });
@@ -103,7 +116,7 @@ describe("download on Android", () => {
   beforeEach(() => { resetUpdates(); localStorage.clear(); });
   it("shows the download, then Android's installer, and remembers the build the shell handed it", async () => {
     const seen: string[] = [];
-    await download(offer, "android", async (step) => {
+    await download(offer, true, async (step) => {
       step({ stage: "download", got: 5, total: 10 });
       seen.push(JSON.stringify(installState().install));
       // the feed read by the shell names a later build than the offer on screen: that is the one tried
@@ -116,24 +129,24 @@ describe("download on Android", () => {
     expect(installState().after).toEqual({ kind: "stuck", to: "0123456", at: offer.at + 60, why: "" });
   });
   it("keeps Android's refusal with the try", async () => {
-    await download(offer, "android", async (step) => { step({ stage: "install", checked: false, commit: "fedcba9", at: offer.at }); throw new Error("Not installed: you cancelled it."); });
+    await download(offer, true, async (step) => { step({ stage: "install", checked: false, commit: "fedcba9", at: offer.at }); throw new Error("Not installed: you cancelled it."); });
     expect(installState().install).toEqual({ kind: "failed", message: "Not installed: you cancelled it.", browser: false, to: "fedcba9" });
     expect(installState().after).toEqual({ kind: "stuck", to: "fedcba9", at: offer.at, why: "Not installed: you cancelled it." });
   });
   it("a download that fails is no try; the browser is offered when the shell says the way to the file failed", async () => {
-    await download(offer, "android", async (step) => { step({ stage: "download", got: 3, total: 10 }); throw { message: "The download broke off. Try again.", browser: true }; });
+    await download(offer, true, async (step) => { step({ stage: "download", got: 3, total: 10 }); throw { message: "The download broke off. Try again.", browser: true }; });
     expect(installState().install).toEqual({ kind: "failed", message: "The download broke off. Try again.", browser: true });
-    await download(offer, "android", async (step) => { step({ stage: "download", got: 10, total: 10 }); throw { message: "The downloaded file isn't the one the update list names.", browser: false }; });
+    await download(offer, true, async (step) => { step({ stage: "download", got: 10, total: 10 }); throw { message: "The downloaded file isn't the one the update list names.", browser: false }; });
     expect(installState().install).toEqual({ kind: "failed", message: "The downloaded file isn't the one the update list names.", browser: false });
     expect(localStorage.getItem("parachute.update.tried")).toBeNull();
     expect(installState().after).toEqual({ kind: "none" });
   });
   it("a second Download while Android is asking replaces the first, which then says nothing", async () => {
     let refuse: (e: Error) => void = () => {};
-    const first = download(offer, "android", (step) => new Promise<void>((_, no) => { step({ stage: "install", checked: true, commit: "fedcba9", at: offer.at }); refuse = no; }));
+    const first = download(offer, true, (step) => new Promise<void>((_, no) => { step({ stage: "install", checked: true, commit: "fedcba9", at: offer.at }); refuse = no; }));
     await Promise.resolve();
     expect(installState().install).toEqual({ kind: "installing", checked: true });
-    const second = download(offer, "android", async (step) => { step({ stage: "download", got: 1, total: 10 }); refuse(new Error("Not installed: a newer try replaced this one.")); await Promise.resolve(); step({ stage: "download", got: 2, total: 10 }); });
+    const second = download(offer, true, async (step) => { step({ stage: "download", got: 1, total: 10 }); refuse(new Error("Not installed: a newer try replaced this one.")); await Promise.resolve(); step({ stage: "download", got: 2, total: 10 }); });
     await Promise.all([first, second]);
     expect(installState().install).toEqual({ kind: "installed" });
     expect(installState().after).toMatchObject({ kind: "stuck", why: "" });
@@ -145,7 +158,7 @@ describe("what a try leaves", () => {
   const offer = { at: OWN.at + 60, commit: "fedcba9", url: "https://builds.example.org/parachute/p.apk" };
   it("a step that arrives after the shell's answer changes nothing", async () => {
     let late: (s: Step) => void = () => {};
-    await download(offer, "android", async (step) => { late = step; throw { message: "The download broke off. Try again.", browser: true }; });
+    await download(offer, true, async (step) => { late = step; throw { message: "The download broke off. Try again.", browser: true }; });
     late({ stage: "download", got: 10, total: 10 });
     expect(installState().install).toMatchObject({ kind: "failed" });
   });
@@ -165,7 +178,7 @@ describe("a refusal belongs to its build", () => {
     await checkUpdates(true, one);
     const o = updateNow();
     if (o.kind !== "offer") throw new Error("no offer");
-    await download(o.offer, "android", async () => { throw new Error("Not installed: the file is an older build than this one."); });
+    await download(o.offer, true, async () => { throw new Error("Not installed: the file is an older build than this one."); });
     expect(installState().install.kind).toBe("failed");
     await checkUpdates(true, one);
     expect(installState().install.kind).toBe("failed");
@@ -179,7 +192,7 @@ describe("a refusal belongs to its build", () => {
     const o = updateNow();
     if (o.kind !== "offer") throw new Error("no offer");
     // the shell read the feed after it moved on: it tried 0123456, and Android refused it
-    await download(o.offer, "android", async (step) => { step({ stage: "install", checked: true, commit: "0123456", at: OWN.at + 120 }); throw { message: "Not installed: the file isn't signed by the same maker as this Parachute.", browser: false }; });
+    await download(o.offer, true, async (step) => { step({ stage: "install", checked: true, commit: "0123456", at: OWN.at + 120 }); throw { message: "Not installed: the file isn't signed by the same maker as this Parachute.", browser: false }; });
     await checkUpdates(true, two);
     expect(installState().install).toMatchObject({ kind: "failed", to: "0123456" });
   });
