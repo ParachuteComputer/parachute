@@ -62,6 +62,7 @@ describe("Vault's words on a record", () => {
   beforeEach(() => {
     saved.clear(); toasts.length = 0; watchers.length = 0;
     getFn.mockReset().mockImplementation(async () => INVOICE);
+    kit.vaults.create.mockReset();
     updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { types?: { remove?: string[] } }) => ({ ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)) }));
   });
   afterEach(() => { cleanup(); });
@@ -160,6 +161,28 @@ describe("Vault's words on a record", () => {
     await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
     expect(updateFn.mock.calls.find((c) => c[2].body !== undefined)?.[2]).toMatchObject({ if_body_rev: "aaaa1111aaaa1111" });
     expect(body).toBe("Heard: buy kale.");
+  });
+
+  it("a type taken off while words are written, refused because the record moved: the words' revision stays too", async () => {
+    let body = "_Transcribing…_", rev = "aaaa1111aaaa1111", updated = at;
+    kit.vaults.create.mockImplementation(async () => ({ ...INVOICE, id: "r-kept", path: "Notes/kept" }));
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, updatedAt: updated, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_updated_at?: string; if_body_rev?: string; body?: string }) => {
+      if (c.if_updated_at !== updated || (c.if_body_rev && c.if_body_rev !== rev)) throw new Error("conflict: it changed since it was read");
+      if (c.body !== undefined) body = c.body;
+      return { ...INVOICE, updatedAt: updated, body };
+    });
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    await screen.findByLabelText("The note's words");
+    // another device changed the words meanwhile: the body and updatedAt both moved, so taking the type off is refused
+    body = "Theirs."; rev = "bbbb2222bbbb2222"; updated = new Date().toISOString();
+    const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
+    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
+    fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(body).toBe("Theirs.");
   });
 
   it("omits if_body_rev on a pre-#210 hub that returned no body_rev", async () => {

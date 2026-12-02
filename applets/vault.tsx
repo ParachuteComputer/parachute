@@ -1094,7 +1094,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
     catch (e: any) {
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
       toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${said(e)}`, { error: true });
-      if (/conflict/.test(said(e))) void load();
+      if (/conflict/.test(said(e))) void load(c.body === undefined && editingRef.current !== null);
       throw e;
     }
   };
