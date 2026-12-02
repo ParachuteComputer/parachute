@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 // Table, Fields and the vaults calls are level 3, Changes' calls (vaults.changes, compare, restore, remove) level 5, and
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6: its record says `needs: 6`, so an
 // older app says to update
-import { app, Button, Empty, Field, Fields, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
+import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
 
 type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** the person reaches more than this one vault (T-476); absent from an older app */
@@ -736,7 +736,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
-            : !rows.length && !folders?.length ? <Empty>{canWrite ? "Nothing written here yet. New note starts one." : "Nothing written here yet."}</Empty>
+            : !rows.length && !folders?.length ? (canWrite ? <Welcome v={v} write={() => write(freshKey())} /> : <Empty>Nothing written here yet.</Empty>)
             : <section aria-label="Notes">
                 {(folders ?? []).map((g) => folderView(g, ""))}
                 {days.length > 0 && !!folders?.length && <p className="sect">Not in a folder</p>}
@@ -747,6 +747,30 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
         {wide && (note ? <div className="paper">{note}</div> : <p className="hint">{found ? "Pick a note to read it here." : ""}</p>)}
       </div>
     </Page>
+  );
+}
+
+/** Parachute's guide to starting, the docs that replaced a new vault's starter notes. */
+const GUIDE = "https://parachute.computer/docs/use/start/";
+
+/** An empty vault the person may write in (T-476): new vaults start with no notes, so the welcome is here. What a vault
+ *  is for, the first things to do, each a tap (Capture where it adds: the main vault), and the guide. A note, and it
+ *  goes. The app's plain view says the same (src/frame/views/EmptyVault.tsx). */
+function Welcome({ v, write }: { v: Held; write: () => void }) {
+  // Parachute's own applets run where they belong whatever vault names them (Capture in its vault, Connect for every one)
+  const own = (name: string) => `/v/${encodeURIComponent(v.key)}/a/${encodeURIComponent(`parachute:${name}`)}`;
+  const go = (href: string) => { app.open(href).catch((e: unknown) => quiet(e, "That didn't open")); };
+  return (
+    <>
+      <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
+      <List label="Start here" rows={[
+        { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
+        ...(v.home && v.mine ? [{ key: "capture", glyph: "◉", title: "Capture", meta: "Say it or jot it down; it lands in Inbox", onPress: () => go(own("capture")) }] : []),
+        { key: "connect", glyph: "⌁", title: "Connect your AI", meta: "Claude or ChatGPT reads and writes here with you", onPress: () => go(own("connect")) },
+        { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
+      ]} />
+      <p><Link to={GUIDE}>Read the five-minute guide</Link></p>
+    </>
   );
 }
 

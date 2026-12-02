@@ -1,23 +1,15 @@
-# Walkthrough: Library reads an imported book cleanly (T-531)
+# Walkthrough: an empty vault welcomes you (T-476)
 
-**What is being judged:** whether an imported book now reads like a book: clean Contents links, plain headings, no
-ornaments, even spacing, and the long first part cut at its verses. Screens are from the real build against a local
-hub, with a made-up sūtra book (no real book's text).
+**What is being judged:** the empty state of a new vault, now that vaults start with no notes. Look at the words (short,
+plain?) and whether each line is a real way on. Screens are from the real web build against a throwaway local hub
+(`e2e/hub.ts`), with a made-up vault, `attic`.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> LIBRARY_SHOTS=<dir> npx playwright test e2e/libraryreading.spec.ts --project phone`
-(the book: `python3 -I tools/library-import/make_test_epub.py sutras.epub --sutras`, imported with `import_book.py`).
+**Run it:** `PARACHUTE_CORE=<parachute-core> WELCOME_SHOTS=walkthrough npx playwright test --project=phone e2e/welcome.spec.ts`
 
-1. **The book's contents** (`docs/design/library-reading/before-01-book-phone.png` → `after-01-book-phone.png`).
-   "Dedication and Books by were chapters of their own. Now they sit in Front matter, and the long first book is cut
-   into pieces of a few verses each."
-2. **The printed Contents** (`before-02-contents-phone.png` → `after-02-contents-phone.png`).
-   "Before, each entry was raw link code with asterisks. Now each is one clean link; Index, with no page behind it,
-   is plain words."
-3. **A verse page** (`before-03-verse-phone.png` → `after-03-verse-phone.png`).
-   "No more headings repeating the title or an ornament before every verse: the verse, its words, its meaning, the
-   commentary, evenly spaced."
-4. **Further in, with the one real picture** (`after-04-long-desktop.png`).
-   "The book's own diagram stays, with the same space around it as around a paragraph."
-5. **A book imported before the fix** (`after-05-old-import-phone.png`).
-   "Until a book is imported again, the reader cleans it as it draws: plain headings, close together, and a link to a
-   missing chapter is just words."
+1. **Before** (`walkthrough/01-before-empty-vault.png`). "Nothing written here yet. New note starts one." An empty
+   vault said that and nothing more.
+2. **After** (`walkthrough/02-empty-vault.png`). One line on what a vault is for, then *Start here*: Write a note,
+   Connect your AI, Open Applets, each a tap. Under them, the five-minute guide on parachute.computer. In your main
+   vault there is a Capture line too.
+3. **One note** (`walkthrough/03-one-note.png`). The welcome is gone; the note is listed.
+4. **The plain view** (`walkthrough/04-plain-view.png`). With Vault set aside, the app's own view says the same, as links.

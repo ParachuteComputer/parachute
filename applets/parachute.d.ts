@@ -244,6 +244,7 @@ declare module "parachute" {
     recent(opts?: { limit?: number }): Promise<{ vaultName: string; title: string; updatedAt: string | null; href: string }[]>;
     pins(): Promise<{ name: string; glyph: string; href: string; home: boolean }[]>;
     changes(): Promise<{ count: number; names: string[]; more: boolean; href: string | null }>;
+    /** (open) During a tap: go to a note, an applet, a vault, the list (`/`) or Applets (`/applets`): whether it went. */
     open(href: string): Promise<boolean>;
     /** (open) During a tap: go to Settings › Your account (on Parachute Cloud: export, connected AIs, deleting it). */
     yourAccount(): Promise<boolean>;
