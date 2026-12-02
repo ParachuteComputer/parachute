@@ -23,7 +23,7 @@ const changedLine = (c: Changed) => {
 const hello = () => { const h = +when.path(Date.now()).slice(-5, -3); return h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening."; };
 
 const CSS = `
-.home .pa-list { margin-top: 14px; }
+.home .pa-list { margin-top: 12px; }
 .home .changed { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 12px 0 0; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 `;
 

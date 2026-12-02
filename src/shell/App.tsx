@@ -5,7 +5,7 @@
 import { keepWanted, wantedVault } from "../links/wanted";
 import UpdateLine from "./UpdateLine";
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
 import AcceptInvite from "../views/AcceptInvite";
 import OAuthCallback from "../views/OAuthCallback";
@@ -20,6 +20,7 @@ import { listVaults } from "../vault/store";
 import { KeptFrame } from "./FrameArea";
 import KeyStart from "../key/KeyStart";
 import OfficialRoute from "../views/OfficialRoute";
+import NewVault from "../views/NewVault";
 import Parts from "../views/Parts";
 import NoteEdit from "../views/NoteEdit";
 import Pair from "../key/Pair";
@@ -34,7 +35,7 @@ import { startNow, startPlace } from "./start";
 import { homeFace as homeFaceOf, offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
-import { relistVaults } from "../vault/newVaults";
+import { BACK_MS, relistVaults } from "../vault/newVaults";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
 import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
@@ -66,7 +67,10 @@ function Taps() {
     });
     return () => { gone = true; off(); };
   }, []);
-  useEffect(() => { arrived(location.pathname); lookAtTheHour(); arrivePlace(); }, [location.pathname]);
+  // (the first screen of a start lands at once: no step led to it)
+  const how = useNavigationType();
+  const first = useRef(true);
+  useEffect(() => { arrived(location.pathname); lookAtTheHour(); if (first.current) first.current = false; else arrivePlace(how); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // which entry of the tab's history is where, so a ‹ can name the screen behind it (ui/history.ts)
   useEffect(() => { noteEntry(location.key, location.pathname); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
@@ -89,6 +93,13 @@ function Taps() {
     opened.current = true;
     void relistVaults();
   }, [location.pathname]);
+  // back in the app (another tab, the console, another app): asked again soon, so a vault made there shows (T-476).
+  // Only when the app comes back into view (focus also moves between the shell and an applet's frame)
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === "visible") void relistVaults(Date.now(), BACK_MS); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
   return null;
 }
 
@@ -222,7 +233,7 @@ function useStart(): boolean {
 }
 
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */
-const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || path === "/parts" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
+const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || path === "/vaults/new" || path === "/parts" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
 const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
 
@@ -246,7 +257,7 @@ function ShellRoutes() {
   // an address in a vault opened where no vault is held yet (a link copied to a new phone, 11-29 walk: a blank page,
   // forever): the first screen, to sign in. The address is kept (links/wanted.ts, below), so the sign-in comes back to it
   const signedOut = vaults.length === 0 && /^\/v\//.test(location.pathname);
-  const shell = signedOut || /^\/(add|accept|invite|oauth\/callback|settings|parts|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
+  const shell = signedOut || /^\/(add|accept|invite|oauth\/callback|settings|vaults\/new|parts|open-link|key|key\/pair|connect|capture|journal|vault)$/.test(location.pathname) || /^\/v\/[^/]+\/a\/[^/]+$/.test(location.pathname) || isEditor(location.pathname)
     || (location.pathname === "/" && !vaults.length);
   // a record's or an applet's address in a vault this device doesn't hold (a link an AI handed over, opened in a
   // browser that isn't signed in): kept, so the sign-in the screen offers comes back to it (links/wanted.ts)
@@ -277,6 +288,7 @@ function ShellRoutes() {
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route path="/v/:vault/a/:applet" element={own ? null : <AppletRoute />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/vaults/new" element={<NewVault />} />
         <Route path="/parts" element={<Parts />} />
         <Route path="/connect" element={<OfficialRoute key="connect" which="connect" />} />
         <Route path="/capture" element={<OfficialRoute key="capture" which="capture" />} />

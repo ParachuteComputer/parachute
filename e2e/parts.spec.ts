@@ -24,6 +24,17 @@ test("Settings leads to the parts, drawn live by the kit in the applet frame; Ba
   await expect(frame.getByRole("dialog")).toContainText("Richard Powers");
   await frame.getByRole("dialog").getByRole("button", { name: "Finished" }).click();
   await expect(frame.getByRole("dialog")).toHaveCount(0);
+  // Choice says what the chosen one does, and changes with a tap; Said says what a tap did (T-476 coherence)
+  const choice = frame.locator("section#Choice");
+  await expect(choice.getByRole("radio", { name: "Flowing" })).toHaveAttribute("aria-checked", "true");
+  await expect(choice).toContainText("Sheets rise and pages ease in, briefly.");
+  await choice.getByRole("radio", { name: "Still" }).click();
+  await expect(choice.getByRole("radio", { name: "Still" })).toHaveAttribute("aria-checked", "true");
+  await expect(choice).toContainText("Nothing moves.");
+  const said = frame.locator("section#Said");
+  await expect(said.getByRole("status")).toHaveText("");
+  await said.getByRole("button", { name: "Keep it" }).click();
+  await expect(said.getByRole("status")).toHaveText("Saved to Inbox. It shows in Vault.");
   // what useSaved keeps is there on coming back
   const count = frame.locator("section#useSaved");
   await count.getByRole("button", { name: "Count one more" }).click();

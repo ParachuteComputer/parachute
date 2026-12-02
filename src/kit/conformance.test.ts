@@ -63,6 +63,7 @@ const PLANTED: Record<string, string> = {
   storage: `localStorage.setItem("draft", text);`,
   motion: `.card { transition: transform .3s cubic-bezier(.2,.8,.2,1); }`,
   layout: `<img src={url} alt={name} />`,
+  spacing: `.row { padding: 10px 14px; }`,
 };
 // More each rule must catch: what slipped past the first version of the check (review of #68).
 const SLIPPED: [string, string][] = [
@@ -92,6 +93,8 @@ const SLIPPED: [string, string][] = [
   ["layout", `.x { transition: height var(--t-state) var(--ease-out); }`],
   ["layout", `.x { transition: opacity var(--t-state) var(--ease-out), margin-top var(--t-state) var(--ease-out); }`],
   ["layout", `<img src={url} onError={() => setBad(true)} alt="" />`],
+  ["spacing", `.x { padding: 10px 14px; }`],
+  ["spacing", `<div style={{ gap: "6px" }} />`],
   ["layout", `<img src={u} alt="" />; const width = 400;`],
 ];
 const CLEAN = `import { List, Page, when } from "parachute";
@@ -151,4 +154,14 @@ describe("the check", () => {
   });
   it.each(SLIPPED)("catches %s: %s", (rule, code) => expect(check(code).map((x) => x.rule)).toContain(rule));
   it("passes code written on the kit, comments, regular expressions and relay tags included", () => expect(check(CLEAN)).toEqual([]));
+});
+
+// the rhythm (T-476 coherence): space in steps of 4; a hairline and an offset back are not spacing
+
+const spacing = RULES.find((x) => x.id === "spacing")!.test;
+describe("the spacing rule", () => {
+  for (const ok of ["padding: 8px 12px;", "gap: 2px 16px;", "margin: 0 0 24px;", "margin-left: -11px;", "padding: 1px;", "margin-top: 56px;", "gap: var(--s2);", "padding: calc(var(--pad) * .6) 0;", 'style={{ padding: "8px" }}', "--gap: 10px;", "--my-margin: 6px;", "style={{ marginTop: 12 }}", "style={{ marginTop: 0 }}"])
+    it(`lets ${ok}`, () => expect(spacing.test(ok)).toBe(false));
+  for (const bad of ["padding: 10px 14px;", "gap: 6px;", "margin: 0 0 18px;", "padding: 3px;", "margin-top: 110px;", "gap: 2.5px;", 'style={{ padding: "10px" }}', "row-gap: 14px;", "padding-inline-start: 6px;", "margin-block-end: 10px;", "style={{ marginTop: 10 }}", "style={{ paddingInlineStart: \"6px\" }}"])
+    it(`catches ${bad}`, () => expect(spacing.test(bad)).toBe(true));
 });

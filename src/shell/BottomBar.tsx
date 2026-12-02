@@ -86,12 +86,12 @@ export default function BottomBar() {
     <>
       <nav ref={nav} className="home-bar" aria-label="Bar" onClickCapture={(e) => {
         const tab = (e.target as Element).closest(".home-bar-place");
-        if (!tab || e.detail <= 0) return;
+        if (!tab) return;
         // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
         const m = e as React.MouseEvent;
         // (Applets lit for an applet opened from it: a tap there is the list, its top)
         if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
-        fromTab(tab);
+        fromTab();
       }}>
         {bar.entries.map((e) => ("href" in e
           ? <Place key={e.href} item={item(e)} current={here(e.href)} onHold={() => setAsked(item(e))} />

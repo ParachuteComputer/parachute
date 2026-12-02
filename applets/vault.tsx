@@ -115,16 +115,16 @@ const CSS = `
 @media (min-width: 1000px) { .vlt .cols.two { grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); align-items: start; } .vlt .cols.peek { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); align-items: start; } .vlt .side { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow: auto; padding-left: 24px; border-left: 1px solid var(--line); } }
 /* a phone: an open record takes the table's place, its search and buttons too */
 @media (max-width: 999px) { .vlt .cols.peek > section, .vlt:has(.cols.peek) .bar, .vlt:has(.cols.peek) .pa-tabs, .vlt:has(.cols.peek) .pa-fields[aria-label="Show only records where"], .vlt:has(.cols.peek) .chips.group { display: none; } }
-.vlt .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 var(--gap); }
+.vlt .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 8px; margin: 0 0 var(--gap); }
 .vlt .bar .grow { flex: 1; min-width: 12em; }
 .vlt .bar .pa-search { margin: 0; }
-.vlt .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 var(--gap); }
+.vlt .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 var(--gap); }
 .vlt .chips:empty { display: none; }
 /* a note's way back to the list, drawn as a page's own (.pa-back) */
 .vlt .chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: var(--fs-small) var(--sans); }
 .vlt .chip.type { border-left-color: var(--accent); font-weight: 600; }
 .vlt .note-meta { margin: 0 0 var(--gap); font: italic var(--fs-small) var(--serif); color: var(--muted); }
-.vlt .sect { margin: calc(var(--gap) * 1.5) 0 6px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
+.vlt .sect { margin: calc(var(--gap) * 1.5) 0 8px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
 .vlt .old { padding: 8px 12px; border-left: 3px solid var(--line); }
 .vlt .addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .vlt .give { margin: 0 0 var(--gap); padding: 8px 12px; border-left: 3px solid var(--accent); }
@@ -134,7 +134,7 @@ const CSS = `
 .vlt .run .done { font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .vlt .run .when { flex: 1 1 11rem; font: var(--fs-small) var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .vlt .lede { margin: 0 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--muted); }
-.vlt .warn { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--danger); font: var(--fs-small) var(--sans); }
+.vlt .warn { margin: 8px 0; padding: 8px 8px; border-left: 3px solid var(--danger); font: var(--fs-small) var(--sans); }
 .vlt .fdiff { display: grid; grid-template-columns: minmax(6em, max-content) 1fr 1fr; gap: 2px 12px; margin: 0 0 var(--gap); font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; }
 .vlt .fdiff .h { color: var(--muted); font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); }
 .vlt .fdiff .was { color: var(--muted); text-decoration: line-through; overflow-wrap: anywhere; }
@@ -154,13 +154,13 @@ const CSS = `
 /* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
    which the kit contains), so the row that is open is a quiet fill, its mark and focus ring whole, and its words don't move */
 /* (the list's column only: the lists inside the open note beside it keep the kit's own, and its paper never scrolls sideways) */
-.vlt .np > :not(.paper) .pa-list ul { margin-inline: -10px; }
-.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 10px; }
-.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 10px; border-radius: var(--radius); }
+.vlt .np > :not(.paper) .pa-list ul { margin-inline: -8px; }
+.vlt .np > :not(.paper) .pa-row { box-sizing: border-box; padding-inline: 8px; }
+.vlt .np > :not(.paper) .pa-row[aria-current="true"] { padding-left: 8px; border-radius: var(--radius); }
 /* folders (what the vault holds of notes of no type, by their top folder): collapsible sections on the theme's own rules and type */
 .vlt .folder { margin: 0 0 calc(var(--gap) * 1.25); }
 .vlt .folder:not([open]) { margin-bottom: 0; }
-.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -10px; padding: 8px 10px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
+.vlt .folder > summary { display: flex; align-items: center; gap: 8px; list-style: none; margin: 0 -8px; padding: 8px 8px; border-radius: var(--radius); cursor: pointer; color: var(--text); user-select: none; -webkit-user-select: none; }
 .vlt .folder > summary::-webkit-details-marker { display: none; }
 .vlt .folder:not([open]) > summary { border-bottom: var(--line-head); border-radius: 0; }
 .vlt .folder > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -172,12 +172,12 @@ const CSS = `
 .vlt .folder-count { flex: none; font: var(--fs-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--muted); }
 .vlt .folder > .pa-list { margin-bottom: 0; }
 /* the folders in a folder: set in under its name */
-.vlt .folders-in { margin: 2px 0 8px 14px; }
+.vlt .folders-in { margin: 2px 0 8px 12px; }
 /* the vault's other doors: one line, which scrolls sideways on a phone and never wraps to a second (room above and below for a finger's 44 px) */
 .vlt .doors { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) * 1.25 - 8px); padding: 8px 4px; }
 .vlt .doors::-webkit-scrollbar { display: none; }
 .vlt .doors > * { flex: none; }
-.vlt .doors .pa-button { padding-inline: 9px; }
+.vlt .doors .pa-button { padding-inline: 8px; }
 /* beside the open note on a computer the list's column is narrow, and nothing scrolls sideways under a pointer: they wrap */
 @media (min-width: 900px) { .vlt .doors { flex-wrap: wrap; overflow: visible; } }
 .vlt .whosees { margin: -4px 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--muted); }
@@ -292,7 +292,9 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
     const x = vaults as { others?: () => Promise<Other[]>; settled?: () => Promise<boolean> };
     if (typeof x.others === "function") x.others().then((o) => { if (on) setOthers(o); }, () => {});
     if (typeof x.settled === "function") x.settled().then((changed) => { if (on && changed) again(); }, () => {});
-    return () => { on = false; };
+    // a vault found since (made in the console, on another device, by an AI): the app says so, and it shows (T-476)
+    const off = typeof onFresh === "function" && typeof x.others === "function" ? onFresh(() => { x.others!().then((o) => { if (on) setOthers(o); }, () => {}); }) : undefined;
+    return () => { on = false; off?.(); };
   }, [list]);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<{ v: Held; r: Rec }[] | null>(null);
@@ -311,6 +313,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   // Parachute's own Vault marks what the person hid on every row; a copy of it (Make it mine) keeps a pick instead
   const canHide = list.some((v) => typeof v.hidden === "boolean");
   const hide = (ref: string, hidden: boolean) => { setBusy(ref); (vaults as any).hide(ref, hidden).then(again, (e: unknown) => quiet(e, hidden ? "Not hidden" : "Not shown")).finally(() => setBusy(null)); };
+  const newVault = () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New vault didn't open")); };
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
   type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null };
   const ownShared = useOwnShared(list);
@@ -340,9 +343,11 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
           {yours.some((l) => !l.hidden) && <List label="Yours" rows={rows(yours)} />}
           {theirs.some((l) => !l.hidden) && <List label="Shared with you" rows={rows(theirs)} />}
           {main && <p className="lede">New note goes to {main.name}, your main vault.</p>}
-          {canHide && <div className="acts">
-            <Button small kind="quiet" aria-pressed={hiding} onClick={() => setHiding((x) => !x)}>{hiding ? "Done" : "Hide a vault"}</Button>
-            {hidden.length > 0 && <Button small kind="quiet" aria-expanded={showHidden} onClick={() => setShowHidden((x) => !x)}>{`Hidden · ${hidden.length}`}</Button>}
+          {/* a new vault: the shell's own screen, which asks who it is for (T-476) */}
+          {(canHide || typeof (vaults as any).newVault === "function") && <div className="acts">
+            {typeof (vaults as any).newVault === "function" && <Button small onClick={newVault}>New vault</Button>}
+            {canHide && <Button small kind="quiet" aria-pressed={hiding} onClick={() => setHiding((x) => !x)}>{hiding ? "Done" : "Hide a vault"}</Button>}
+            {canHide && hidden.length > 0 && <Button small kind="quiet" aria-expanded={showHidden} onClick={() => setShowHidden((x) => !x)}>{`Hidden · ${hidden.length}`}</Button>}
           </div>}
           {/* a copy of Vault keeps a pick: the shell's own sheet changes it */}
           {!canHide && typeof vaults.ask === "function" && <div className="acts"><Button small onClick={() => { vaults.ask().catch(() => {}); }}>Choose which vaults Vault reaches</Button></div>}
@@ -723,7 +728,9 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       <div className={`np${wide ? " pair" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
-          <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}</div>
+          <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
+            {/* one vault: the list of vaults isn't shown, so a second one starts here (T-476) */}
+            {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}</div>
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
