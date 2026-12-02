@@ -89,8 +89,10 @@ export default function BottomBar() {
         if (!tab) return;
         // the place you are in: its top, not another step (a plain tap; a modifier opens a new tab, as any link)
         const m = e as React.MouseEvent;
-        // (Applets lit for an applet opened from it: a tap there is the list, its top)
-        if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
+        // (Applets lit for an applet opened from it: a tap there is the list, its top; Settings lit on one of its pages:
+        // its top is its list, so the tap goes there)
+        const settingsPage = tab.classList.contains("home-bar-settings") && pathname !== "/settings";
+        if (tab.getAttribute("aria-current") === "page" && !(tab as HTMLElement).dataset.forApplet && !settingsPage && m.button === 0 && !m.metaKey && !m.ctrlKey && !m.shiftKey && !m.altKey) { e.preventDefault(); toTop(); return; }
         fromTab();
       }}>
         {bar.entries.map((e) => ("href" in e

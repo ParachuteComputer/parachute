@@ -31,6 +31,14 @@ test("Settings › Vaults › Add a Parachute: each Back names the screen it goe
   await expect(page).toHaveURL(/\/settings$/);
 });
 
+test("on a page of Settings, a tap on Settings goes to its list, its top", async ({ page }) => {
+  await page.goto("/settings/applets");
+  await expect(page.getByRole("heading", { name: "Applets", level: 1 })).toBeVisible();
+  await bar(page).getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+});
+
 test.describe("Vault's own screens", () => {
   const made: string[] = [];
   const stamp = Date.now().toString(36);
