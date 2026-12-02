@@ -944,7 +944,7 @@ export default function AppletScreen() {
           {/* the person's other vaults, one tap to make one home: one of Parachute's own then opens there */}
           {isHome && which && <OtherHomes onChosen={() => setRecheck((n) => n + 1)} />}</>
         : <><p>{rec.vault} on {siteOf(rec.issuer)} wants you to sign in again.{runs}</p>
-          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings/vaults">Settings</Link></> : null}.</p></>}
+          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings/you">Settings</Link></> : null}.</p></>}
       <p><button type="button" className="quiet-button" onClick={() => void tryAgain(loaded.failure)}>Try again</button></p>
     </div>);
   }
