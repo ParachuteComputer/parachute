@@ -60,7 +60,11 @@ one audio file on its note, and one transcript. The parts are only how its words
   the parts then stay on the record as they are; for the quick sheet without a note, the recording is kept on the
   device to save or discard rather than handed over short.
 - **A send that fails after Send** (the hub refusing, the network gone past its retries) comes back on that applet's
-  screen as a kept recording with **Send again**, which goes on onto the same note from where it stopped.
+  screen as a kept recording with **Send again**, which goes on onto the same note from where it stopped. So does one whose
+  screen or page went while it recorded, once part of it reached the note: the note it went to is kept beside the
+  recording on the device as each part goes (in a browser; Android's recorder keeps it once stopped).
+- **A hub that never writes the words** (transcription off) leaves the parts on the record: the tidy waits for
+  their words, and the one file is there beside them.
 - **Why on the device, not the hub.** A join in core needs a muxer for WebM and MP4, and core and Cloud releases
   before anyone has one file; on the device it works with every hub there is (0.8, 0.9, Cloud) today. One thing core
   could add later makes the tidy simpler: an attach that names the parts it replaces, which core takes off once their

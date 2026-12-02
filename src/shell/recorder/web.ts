@@ -100,8 +100,8 @@ export const canRecordHere = () => typeof navigator !== "undefined" && typeof na
 
 type Going = {
   row: Row; stream: MediaStream; recorder: MediaRecorder; part: number;
-  /** The recorder of the whole file (null: none here, or a piece of it couldn't be written). */
-  whole: MediaRecorder | null;
+  /** The recorder of the whole file (null: none here, or a piece of it couldn't be written), and the one made, to stop. */
+  whole: MediaRecorder | null; wholeRec: MediaRecorder | null;
   /** A part's most seconds, and from how many it may end at a pause. */
   partS: number; quietFrom: number;
   /** The parts whole in the spool: each one's recorder stopped and its last piece written. */
@@ -171,7 +171,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       g.tail = g.tail.then(async () => {
         if (!g.whole) return;
         await spool.add(g.row.id, WHOLE, mine, await blob.arrayBuffer(), at);
-      }).catch(() => { g.whole = null; g.row.whole = false; });
+      }).catch(() => { g.whole = null; g.row.whole = false; try { r.stop(); } catch { /* stopped */ } });
     };
     // it failed: the parts are what is kept (the vault gets them as they are)
     r.onerror = () => { g.whole = null; g.row.whole = false; void spool.put({ ...g.row }).catch(() => {}); };
@@ -185,7 +185,7 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     if (g.ticker) clearInterval(g.ticker);
     g.sleep();
     // their last pieces come before `stop` is said
-    await Promise.all([stopped(g.recorder), stopped(g.whole)]);
+    await Promise.all([stopped(g.recorder), stopped(g.wholeRec)]);
     g.stream.getTracks().forEach((t) => t.stop());
     g.meter?.close();
     await g.tail;
@@ -237,12 +237,12 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
         const row: Row = { id: newId(), subject, name: name.trim().slice(0, NAME_MAX), started: Date.now(), seconds: 0, parts: 1, bytes: 0, type, state: "recording" };
         let end = () => {};
         const partS = partSeconds();
-        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, whole: null, part: 0, partS, quietFrom: partS - Math.min(QUIET_S, Math.floor(partS / 4)), sealed: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
+        const g: Going = { row, stream, recorder: null as unknown as MediaRecorder, whole: null, wholeRec: null, part: 0, partS, quietFrom: partS - Math.min(QUIET_S, Math.floor(partS / 4)), sealed: 0, partBytes: [], acc: 0, pieceAt: media.now(), levels: [], levelSeq: 0, meter: null, ticker: null,
           tail: Promise.resolve(), failed: null, closed: false, sleep: () => {}, release: () => {}, ended: new Promise<void>((r) => { end = r; }), end: () => end(), finishing: null };
         try {
           row.whole = true;
           await spool.put(row);
-          g.whole = recordWhole(g);
+          g.whole = g.wholeRec = recordWhole(g);
           if (!g.whole) row.whole = false;
           g.recorder = record(g, 0);
         } catch (e) {
@@ -321,7 +321,18 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       const named = name.trim().slice(0, NAME_MAX);
       if (cur?.row.id === id) { cur.row.name = named; await spool.put(cur.row); } else await spool.put({ ...row, name: named });
     },
-    async note(subject, id, sent: Sent) { await spool.put({ ...(await owned(subject, id)), sent }); },
+    async note(subject, id, sent: Sent) {
+      // the one going (asked before anything is awaited): onto its own row, which every later write of it keeps. A
+      // row read and written back could undo its Stop
+      if (cur?.row.id === id) {
+        if (cur.row.subject !== subject) throw new Error("no such recording");
+        cur.row.sent = sent; await spool.put({ ...cur.row }); return;
+      }
+      const row = await owned(subject, id);
+      // (stopped meanwhile by this page: the one going now writes it)
+      if (cur?.row.id === id) { cur.row.sent = sent; await spool.put({ ...cur.row }); return; }
+      await spool.put({ ...row, sent });
+    },
     async remove(subject, id) {
       if (cur?.row.id === id) throw new Error("It is still recording.");
       const row = await spool.get(id);

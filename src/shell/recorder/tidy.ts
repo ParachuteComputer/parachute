@@ -26,11 +26,14 @@ export function tidyIo(c: VaultClient, note: string): TidyIo {
       void c.getNote(note).then((n) => {
         if (!n) { reject(Object.assign(new Error("the record is gone"), { status: 404 })); return; }
         if (done(n.content)) { resolve(n.content ?? ""); return; }
-        let off = () => {};
-        const seen = (x: { id?: string; content?: string } | undefined) => { if (x?.id === note && done(x.content)) { off(); resolve(x.content ?? ""); } };
+        // (an answer that comes inside subscribe itself is let go of once subscribe has returned)
+        let off: (() => void) | null = null, over = false;
+        const end = () => { over = true; off?.(); };
+        const seen = (x: { id?: string; content?: string } | undefined) => { if (!over && x?.id === note && done(x.content)) { end(); resolve(x.content ?? ""); } };
         try {
           off = c.subscribe({ path: n.path, includeContent: true }, { onSnapshot: (ns) => seen(ns.find((x) => x.id === note)), onUpsert: seen,
-            onRemove: (id) => { if (id === note) { off(); reject(Object.assign(new Error("the record is gone"), { status: 404 })); } } });
+            onRemove: (id) => { if (!over && id === note) { end(); reject(Object.assign(new Error("the record is gone"), { status: 404 })); } } });
+          if (over) off();
         } catch (e) { reject(e); }
       }, reject);
     }),
