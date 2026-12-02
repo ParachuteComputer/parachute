@@ -46,8 +46,8 @@ func says(_ e: AXUIElement) -> [String] {
   return s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 }
 
-func find(_ text: String, roles: Set<String>? = nil) -> AXUIElement? {
-  all().first { e in (roles == nil || roles!.contains(str(e, kAXRoleAttribute))) && says(e).contains(text) }
+func find(_ text: String, roles: Set<String>? = nil, starts: Bool = false) -> AXUIElement? {
+  all().first { e in (roles == nil || roles!.contains(str(e, kAXRoleAttribute))) && (starts ? says(e).contains { $0.hasPrefix(text) } : says(e).contains(text)) }
 }
 
 /// Look again until `secs` have passed.
@@ -84,10 +84,11 @@ case "wait":
   let secs = args.count > 4 ? (Double(args[4]) ?? 20) : 20
   if soon(within: secs, { find(args[3]) }) != nil { exit(0) }
   fputs("nothing shows \"\(args[3])\" after \(Int(secs)) s\n", stderr); exit(1)
-case "press", "press-link":
-  // press-link: a link only (the bar's Applets, where a section of the same name comes first)
-  let roles: Set<String> = args[2] == "press-link" ? ["AXLink"] : ["AXButton", "AXLink", "AXDisclosureTriangle", "AXGroup", "AXCheckBox"]
-  guard let e = soon({ find(args[3], roles: roles) }) else {
+case "press", "press-link", "press-row":
+  // press-link: a link only (the bar's Applets, where a section of the same name comes first); press-row: a button
+  // whose words start with these (a row of a list that also says what is set there: "Vaults recipes, work")
+  let roles: Set<String> = args[2] == "press-link" ? ["AXLink"] : args[2] == "press-row" ? ["AXButton"] : ["AXButton", "AXLink", "AXDisclosureTriangle", "AXGroup", "AXCheckBox"]
+  guard let e = soon({ find(args[3], roles: roles, starts: args[2] == "press-row") }) else {
     fputs("no button or link says \"\(args[3])\"\n", stderr); exit(1)
   }
   let r = AXUIElementPerformAction(e, kAXPressAction as CFString)

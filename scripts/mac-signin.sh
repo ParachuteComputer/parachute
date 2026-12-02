@@ -24,7 +24,7 @@ keychain() { security find-generic-password -s computer.parachute.app -a nostr-k
 remove_key() {
   ax press "Settings" || fail "no Settings"
   # (Settings is a list; the key is on its page You, the first row: T-476 coherence)
-  ax press "You" || fail "no You in Settings"
+  ax press-row "You" || fail "no You in Settings"
   ax press "Remove from this device" || fail "no Remove from this device"
   ax press "Remove" || fail "no Remove"
   ax wait "Add your key" 10 || fail "the key wasn't removed"
@@ -97,7 +97,7 @@ sleep 2
 shot 14a-vault
 ax press "Settings" || fail "no Settings on the bar"
 # (Settings is a list; the vaults are on its page Vaults: T-476 coherence)
-ax press "Vaults" || fail "no Vaults in Settings"
+ax press-row "Vaults" || fail "no Vaults in Settings"
 ax wait "Open recipes" 20 || fail "the home isn't in Settings"
 # the vaults it doesn't read are counted on one line; a tap shows them (src/views/Settings.tsx VaultsToAdd)
 ax press "1 more vault there, not open here" || fail "no line counting the vault it doesn't read"
