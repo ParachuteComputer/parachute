@@ -129,6 +129,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      # Techne's program sign-in is tested against the web specs' stand-in (src-tauri/tests/techne_program.rs runs
+      # e2e/services/techne.ts with bun, which the core step below installs): it needs the app's node_modules
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       # The key door and sharing tests (src-tauri/tests/door_hub.rs, sharing_hub.rs) sign in to a real hub, as the web
       # tests do.
       - uses: ./.github/actions/core

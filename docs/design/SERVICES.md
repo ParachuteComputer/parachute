@@ -39,6 +39,9 @@ services:
     auth: nip98                  # http: none | nip98 (each request signed as you) | token (a token the shell keeps)
 ```
 
+(The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
+[TECHNE.md](TECHNE.md)). An applet can't declare it.)
+
 Rules, strict like the manifest. An unknown key, a hidden character or an over-long value refuses the whole list (the
 applet still opens, and reaches no service; its settings page says why):
 
