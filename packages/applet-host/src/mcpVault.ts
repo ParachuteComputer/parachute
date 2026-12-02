@@ -33,6 +33,12 @@ export function noteOf(r: Rec): VaultNote {
   };
 }
 /** A list answers an array, or `{records, next_cursor}` when the vault pages it. */
+/** A batch's answer: one record per record sent, or the write is treated as failed (its records may be there). */
+const batchRows = (r: unknown, n: number): Rec[] => {
+  const out = rows(r);
+  if (out.length !== n) throw new Error(`failed: the hub answered a batch of ${n} with ${out.length}`);
+  return out;
+};
 const rows = (r: unknown): Rec[] => (Array.isArray(r) ? (r as Rec[]) : Array.isArray((r as Rec | null)?.records) ? ((r as Rec).records as Rec[]) : []);
 
 const META = /^meta\[([^\]]+)\](?:\[([^\]]+)\](\[\])?)?$/;
@@ -122,12 +128,26 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
         ...(filter ?? {}) }).catch(badQuery);
     },
     create: async (path, content, tags, more) => {
+      const declared = new Set(more?.types ?? []);
       const r = await asTypes(call, tags, (moved) => {
-        const asTags = tags.filter((t) => !moved.has(t));
+        const asTags = tags.filter((t) => !moved.has(t) && !declared.has(t));
         const types = [...new Set([...(more?.types ?? []), ...moved])];
         return call("create-record", { path, body: content, ...(asTags.length ? { tags: asTags } : {}), ...(types.length ? { types } : {}), ...(more?.metadata ? { fields: more.metadata } : {}) });
       });
       return noteOf((Array.isArray(r) ? r[0] : r) as Rec);
+    },
+    createMany: async (items) => {
+      if (!items.length) return [];
+      const allTags = [...new Set(items.flatMap((it) => it.tags))];
+      const r = await asTypes(call, allTags, (moved) => call("create-record", {
+        records: items.map((it) => {
+          const declared = new Set(it.more?.types ?? []);
+          const asTags = it.tags.filter((t) => !moved.has(t) && !declared.has(t));
+          const types = [...new Set([...(it.more?.types ?? []), ...it.tags.filter((t) => moved.has(t))])];
+          return { path: it.path, body: it.content, ...(asTags.length ? { tags: asTags } : {}), ...(types.length ? { types } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}) };
+        }),
+      }));
+      return batchRows(r, items.length).map(noteOf);
     },
     save: async (id, content, ifUpdatedAt, more) => {
       try {
@@ -143,6 +163,27 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
         })) as Rec);
       } catch (e) {
         // the module reads a conflict by these words (vault.ts save)
+        if (e instanceof Refusal && e.error_type === "conflict") throw new Error("conflict: the record changed since it was read");
+        throw e;
+      }
+    },
+    saveMany: async (items) => {
+      if (!items.length) return [];
+      try {
+        const allTags = [...new Set(items.flatMap((it) => [...(it.more?.tags?.add ?? []), ...(it.more?.tags?.remove ?? [])]))];
+        const r = await asTypes(call, allTags, (moved) => call("update-record", {
+          records: items.map((it) => {
+            const split = (l?: string[]) => ({ tags: (l ?? []).filter((t) => !moved.has(t)), types: (l ?? []).filter((t) => moved.has(t)) });
+            const add = split(it.more?.tags?.add), remove = split(it.more?.tags?.remove);
+            const types = { add: [...new Set([...(it.more?.types?.add ?? []), ...add.types])], remove: [...new Set([...(it.more?.types?.remove ?? []), ...remove.types])] };
+            const tags = { add: add.tags, remove: remove.tags };
+            return { id: it.id, ...(it.content !== undefined ? { body: it.content } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}),
+              ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}), if_updated_at: it.ifUpdatedAt,
+              ...(it.more?.if_body_rev ? { if_body_rev: it.more.if_body_rev } : {}) };
+          }),
+        }));
+        return batchRows(r, items.length).map(noteOf);
+      } catch (e) {
         if (e instanceof Refusal && e.error_type === "conflict") throw new Error("conflict: the record changed since it was read");
         throw e;
       }

@@ -921,24 +921,89 @@ function useMedia(id: string | undefined, path: string | null | undefined, local
 }
 
 /** Every record in a folder, oldest first (so new cards come in the order they were made), as far as the kit pages
- *  (5,000 on): `whole` says it read them all. */
+ *  (5,000 on): `whole` says it read them all. Field-only listings ask for 500 a page (and still finish cleanly on older
+ *  apps that clamp every page to 50); bodies stay at 50. */
 async function readAll(pathPrefix: string, includeBody: boolean): Promise<{ rows: AppletRecord[]; whole: boolean }> {
   const all: AppletRecord[] = [];
+  const want = includeBody ? 50 : 500;
   let ordered = true;
-  for (let offset = 0; offset <= 5000; offset += 50) {
+  let mayClamp = !includeBody;
+  let offset = 0;
+  while (offset <= 5000) {
     let page: AppletRecord[];
     try {
-      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: 50, offset, ...(ordered ? { orderBy: "created_at", sort: "asc" } : {}) });
+      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset, ...(ordered ? { orderBy: "created_at", sort: "asc" } : {}) });
     } catch (e) {
       // an older hub (core 0.8) can't order by created_at: read as it lists them, and put in order here
       if (offset > 0 || !ordered) throw e;
       ordered = false;
-      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: 50, offset });
+      page = await vault.queryRecords({ pathPrefix, includeFields: true, includeBody, limit: want, offset });
     }
     all.push(...page);
-    if (page.length < 50) return { rows: ordered ? all : oldestFirst(all), whole: true };
+    if (page.length > 50) mayClamp = false;
+    if (page.length === 0 || (page.length < want && (!mayClamp || page.length !== 50))) {
+      return { rows: ordered ? all : oldestFirst(all), whole: true };
+    }
+    offset += page.length;
   }
   return { rows: ordered ? all : oldestFirst(all), whole: false };
+}
+type NewRecord = { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> };
+const BATCH_SIZE = 500;
+/** Create records in batches of up to 500 when the app has `createRecords`, else one by one. Keeps each item's fields
+ *  and body on the returned record so callers can keep created records in state without reloading. */
+async function createBatch(recs: readonly NewRecord[]): Promise<AppletRecord[]> {
+  if (!recs.length) return [];
+  const merge = (made: AppletRecord, src: NewRecord): AppletRecord => ({
+    ...made,
+    path: made.path ?? src.path,
+    fields: made.fields && Object.keys(made.fields).length ? made.fields : src.fields,
+    body: made.body ?? src.body,
+  });
+  const out: AppletRecord[] = [];
+  if (typeof vault.createRecords === "function") {
+    for (let i = 0; i < recs.length; i += BATCH_SIZE) {
+      const chunk = recs.slice(i, i + BATCH_SIZE);
+      const made = await vault.createRecords(chunk);
+      for (let j = 0; j < made.length; j++) out.push(merge(made[j], chunk[j]));
+    }
+    return out;
+  }
+  for (const r of recs) out.push(merge(await vault.createRecord(r), r));
+  return out;
+}
+/** The records made here added to what is shown, each once (a load may have read them meanwhile). */
+function withNew<T extends { rec: AppletRecord }>(prev: T[] | null | undefined, made: T[]): T[] {
+  const have = new Set((prev ?? []).map((x) => x.rec.id));
+  return [...(prev ?? []), ...made.filter((x) => !have.has(x.rec.id))];
+}
+/** A word Library wrote from a text (it may not give the type): typed a word here, once, in one batch where the app
+ *  has `updateRecords`. Returns the words as typed (a failed one is left untyped: its cards are made all the same). */
+async function typeWords(ws: WordRec[]): Promise<{ typed: WordRec[]; partial: boolean }> {
+  const untyped = ws.filter((w) => typeof w.rec.fields?.at === "string" && ![...(w.rec.types ?? []), ...(w.rec.tags ?? [])].includes("word") && w.rec.updatedAt);
+  const typed = (w: WordRec, saved: AppletRecord): WordRec => ({ ...w, rec: { ...w.rec, types: [...(w.rec.types ?? []), "word"], updatedAt: saved.updatedAt ?? w.rec.updatedAt } });
+  const out: WordRec[] = [];
+  let partial = false;
+  for (let i = 0; i < untyped.length; i += BATCH_SIZE) {
+    const chunk = untyped.slice(i, i + BATCH_SIZE);
+    if (typeof vault.updateRecords === "function") {
+      try {
+        const saved = await vault.updateRecords(chunk.map((w) => ({ id: w.rec.id, if_updated_at: w.rec.updatedAt!, types: { add: ["word"] } })));
+        chunk.forEach((w, j) => { if (saved[j]) out.push(typed(w, saved[j])); });
+      } catch { partial = true; /* some may be typed before the one refused: read again */ }
+    } else {
+      for (const w of chunk) {
+        try { out.push(typed(w, await vault.updateRecord(w.rec.id, { if_updated_at: w.rec.updatedAt!, types: { add: ["word"] } }))); } catch { /* left untyped */ }
+      }
+    }
+  }
+  return { typed: out, partial };
+}
+function cardFromRecord(rec: AppletRecord, t: string): CardRec {
+  const f = rec.fields ?? {};
+  const ask = ASKS.includes(f.ask as Ask) ? (f.ask as Ask) : "word-to-meaning";
+  const word = typeof f.word === "string" ? f.word.normalize("NFC") : "";
+  return { rec, sched: schedFromCard(f, rec.body, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, lines: parseReviewLines(rec.body) };
 }
 /** Oldest made first (a record with no date last), as the hub's created_at order would give them. */
 const oldestFirst = (rows: AppletRecord[]) => rows.map((r, i) => ({ r, i })).sort((a, b) =>
@@ -1127,36 +1192,47 @@ export default function Languages() {
   const day = today();
 
   const making = useRef(false);
-  /** Each word's missing cards, made: for a word added here, by Library or by Uni. */
-  const makeCards = useCallback(async (ws: WordRec[], cs: CardRec[]): Promise<number> => {
-    if (making.current) return 0;
+  const rereading = useRef(false);
+  /** Each word's missing cards, made in one batch: for a word added here, by Library or by Uni; and the words typed. */
+  const makeCards = useCallback(async (ws: WordRec[], cs: CardRec[]): Promise<{ cards: AppletRecord[]; typed: WordRec[]; partial: boolean }> => {
+    if (making.current) return { cards: [], typed: [], partial: false };
     making.current = true;
-    let made = 0;
     try {
+      const { typed, partial } = await typeWords(ws);
       const have = new Set(cs.map((c) => c.rec.path.normalize("NFC")));
+      const t = today();
+      const todo: { word: string; rec: NewRecord }[] = [];
       for (const w of ws) {
-        // a word Library wrote from a text (it may not give the type): typed a word here, once
-        const kinds = [...(w.rec.types ?? []), ...(w.rec.tags ?? [])];
-        if (typeof w.rec.fields?.at === "string" && !kinds.includes("word") && w.rec.updatedAt) {
-          try { await vault.updateRecord(w.rec.id, { if_updated_at: w.rec.updatedAt, types: { add: ["word"] } }); made++; }
-          catch { /* left untyped: its cards are made all the same */ }
+        for (const c of missingCards(w.data, w.rec.path.normalize("NFC"), t, have)) {
+          have.add(c.path.normalize("NFC"));
+          todo.push({ word: w.data.word, rec: { path: c.path, types: ["card"], fields: c.fields, body: c.body } });
         }
-        for (const c of missingCards(w.data, w.rec.path.normalize("NFC"), today(), have)) {
+      }
+      if (!todo.length) return { cards: [], typed, partial };
+      try {
+        return { cards: await createBatch(todo.map((x) => x.rec)), typed, partial };
+      } catch (e) {
+        if (!conflict(e)) {
+          toast(`Cards couldn't be made: ${errText(e)}`, { error: true });
+          return { cards: [], typed, partial };
+        }
+        // another device made one of them meanwhile (the batch wrote none): the rest one by one, skipping those there
+        const made: AppletRecord[] = [];
+        for (const x of todo) {
           try {
-            await vault.createRecord({ path: c.path, types: ["card"], fields: c.fields, body: c.body });
-            made++;
-          } catch (e) {
-            // there already (another device made it): read on the next load. Anything else stops here, said once.
-            if (conflict(e)) continue;
-            toast(`Cards for ${w.data.word} couldn't be made: ${errText(e)}`, { error: true });
-            return made;
+            const m = await vault.createRecord(x.rec);
+            made.push({ ...m, path: m.path ?? x.rec.path, fields: m.fields && Object.keys(m.fields).length ? m.fields : x.rec.fields, body: m.body ?? x.rec.body });
+          } catch (err) {
+            if (conflict(err)) continue;
+            toast(`Cards for ${x.word} couldn't be made: ${errText(err)}`, { error: true });
+            return { cards: made, typed, partial };
           }
         }
+        return { cards: made, typed, partial };
       }
     } finally {
       making.current = false;
     }
-    return made;
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
@@ -1165,19 +1241,26 @@ export default function Languages() {
       const [wr, cr, lr, tr] = await Promise.all([readAll(WORDS, false), readAll(CARDS, true), readAll(LISTS, true).catch(none), readAll(TEXTS, false).catch(none)]);
       const ws = wr.rows.map((rec) => ({ rec, data: wordFromRecord(rec) }));
       const t = today();
-      const cs = cr.rows.map((rec): CardRec => {
-        const f = rec.fields ?? {};
-        const ask = ASKS.includes(f.ask as Ask) ? (f.ask as Ask) : "word-to-meaning";
-        const word = typeof f.word === "string" ? f.word.normalize("NFC") : "";
-        return { rec, sched: schedFromCard(f, rec.body, t), word, language: langKey(typeof f.language === "string" ? f.language : rec.path.slice(CARDS.length).split("/")[0] ?? ""), ask, lines: parseReviewLines(rec.body) };
-      });
+      const cs = cr.rows.map((rec) => cardFromRecord(rec, t));
       setWords(ws);
       setCards(cs);
       setLists(lr.rows);
       setTexts(tr.rows.filter((r) => Array.isArray(r.fields?.verses)));
       setLoadError(null);
       // with more than the kit reads, a word's cards may be there unread: none are made then
-      if (wr.whole && cr.whole && await makeCards(ws, cs)) return load();
+      if (wr.whole && cr.whole) {
+        const { cards: added, typed, partial } = await makeCards(ws, cs);
+        // a typing batch refused partway saved those before it: what is shown of them is older now, so read again once
+        if (partial && !rereading.current) {
+          rereading.current = true;
+          try { return await load(); } finally { rereading.current = false; }
+        }
+        if (added.length) setCards((prev) => withNew(prev ?? cs, added.map((rec) => cardFromRecord(rec, t))));
+        if (typed.length) {
+          const byId = new Map(typed.map((w) => [w.rec.id, w]));
+          setWords((prev) => (prev ?? ws).map((w) => byId.get(w.rec.id) ?? w));
+        }
+      }
     } catch (e) {
       setLoadError(e);
     }
@@ -1380,20 +1463,36 @@ export default function Languages() {
 
   const seed = async () => {
     if (seeding) return;
+    if (making.current) { toast("Still making cards. Try again in a moment."); return; }
     setSeeding(true);
+    // a load between the two batches (pull to refresh) must not make these words' cards too: the card batch would conflict
+    making.current = true;
     try {
-      let n = 0;
-      for (const r of starterWords()) {
-        if (wordByPath.has(r.path) || wordByKey.has(wordKey(wordFromRecord(r)))) continue;
-        await vault.createRecord(r);
-        n++;
+      const toAdd = starterWords().filter((r) => !wordByPath.has(r.path) && !wordByKey.has(wordKey(wordFromRecord(r))));
+      if (!toAdd.length) { toast("0 words added."); return; }
+      const t = today();
+      // Batch 1: starter words; Batch 2: their cards (words exist first so typed `word` references link cleanly).
+      const madeWords = await createBatch(toAdd);
+      const newWords: WordRec[] = madeWords.map((rec) => ({ rec, data: wordFromRecord(rec) }));
+      const have = new Set((cards ?? []).map((c) => c.rec.path.normalize("NFC")));
+      const cardDefs: NewRecord[] = [];
+      for (const w of newWords) {
+        for (const c of missingCards(w.data, w.rec.path.normalize("NFC"), t, have)) {
+          have.add(c.path.normalize("NFC"));
+          cardDefs.push({ path: c.path, types: ["card"], fields: c.fields, body: c.body });
+        }
       }
-      await load();
-      toast(`${plural(n, "word")} added, with their cards.`);
+      const madeCards = await createBatch(cardDefs);
+      const newCards: CardRec[] = madeCards.map((rec) => cardFromRecord(rec, t));
+      setWords((prev) => withNew(prev, newWords));
+      setCards((prev) => withNew(prev, newCards));
+      toast(`${plural(newWords.length, "word")} added, with their cards.`);
     } catch (e) {
+      making.current = false;
       toast(`The starter words weren't all added: ${errText(e)}`, { error: true });
       await load();
     } finally {
+      making.current = false;
       setSeeding(false);
     }
   };

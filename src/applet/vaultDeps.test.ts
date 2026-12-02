@@ -73,3 +73,52 @@ describe("save with if_body_rev", () => {
     expect(bodies[1]).toEqual({ content: "hello 2", if_updated_at: "t2" });
   });
 });
+
+describe("batch writes (createMany)", () => {
+  it("createMany sends one POST /api/notes with {notes:[...]}, and falls back sequentially on 405", async () => {
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    const c = new VaultClient({
+      vaultUrl: "https://hub.example/vault/techne", accessToken: "t",
+      fetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        calls.push({ method: init?.method ?? "GET", url: String(u), body });
+        return new Response(JSON.stringify((body.notes ?? [body]).map((x: { path: string }, i: number) => ({ id: `n${i}`, path: x.path, updatedAt: "2026-12-01" }))), { status: 201, headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+    });
+    const made = await vaultDeps(c).createMany!([
+      { path: "Words/A", content: "a", tags: ["word"], more: { types: ["word"], metadata: { language: "spanish" } } },
+      { path: "Words/B", content: "b", tags: ["word"] },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].body).toEqual({ notes: [
+      { path: "Words/A", content: "a", tags: ["word"], types: ["word"], metadata: { language: "spanish" } },
+      { path: "Words/B", content: "b", tags: ["word"] },
+    ] });
+    expect(made.map((n) => n.path)).toEqual(["Words/A", "Words/B"]);
+
+    // 405 fallback to sequential single creates
+    const seq: string[] = [];
+    const old = new VaultClient({
+      vaultUrl: "https://hub.example/vault/old", accessToken: "t",
+      fetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.notes) return new Response(JSON.stringify({ error: "method_not_allowed" }), { status: 405, headers: { "content-type": "application/json" } });
+        seq.push(body.path);
+        return new Response(JSON.stringify({ id: `s-${seq.length}`, path: body.path, updatedAt: "2026-12-01" }), { status: 201, headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+    });
+    const depsOld = vaultDeps(old);
+    const madeOld = await depsOld.createMany!([{ path: "Words/A", content: "a", tags: [] }, { path: "Words/B", content: "b", tags: [] }]);
+    expect(seq).toEqual(["Words/A", "Words/B"]);
+    expect(madeOld.map((n) => n.path)).toEqual(["Words/A", "Words/B"]);
+  });
+
+  it("createMany refuses a reply that isn't one record per record sent", async () => {
+    const c = new VaultClient({
+      vaultUrl: "https://hub.example/vault/short", accessToken: "t",
+      fetchImpl: (async () => new Response(JSON.stringify({ created: 2 }), { status: 201, headers: { "content-type": "application/json" } })) as typeof fetch,
+    });
+    await expect(vaultDeps(c).createMany!([{ path: "Words/A", content: "a", tags: [] }, { path: "Words/B", content: "b", tags: [] }])).rejects.toThrow(/batch of 2/);
+  });
+});

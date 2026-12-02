@@ -19,7 +19,7 @@
 //                                      before, and ask the hub behind it (T-476). The React kit's Page listens with its
 //                                      onRefresh, so a page drawn from that copy is drawn again from the hub's answer.
 //   uni.VaultClient / uni.vault      → surface-client's VaultClient on frameFetch, with the record-worded calls
-//                                      queryRecords/getRecord/createRecord/updateRecord (body, fields) beside its own
+//                                      queryRecords/getRecord/createRecord/createRecords/updateRecord/updateRecords (body, fields) beside its own
 //   uni.vault.watch(folder, cb)      → cb({upsert} | {remove}) as records under one of its read folders change
 //   uni.jobs.leave(o) / .watch(job, cb) → a job record for a helper the owner runs, and its progress (docs/design/JOBS.md)
 //   uni.theme.get() / .on(cb)        → the app's look (src/theme): every token is also a CSS var --<key> on <html>
@@ -445,10 +445,11 @@ export const FRAME_KIT = String.raw`(function () {
       if (freshCbs.length && String(init.method || "GET").toUpperCase() === "GET") headers["x-parachute-redraws"] = "1";
       var id = "f" + (++n);
       var msg = { pfr: 1, channel: "vault", id: id, method: String(init.method || "GET"), path: u.pathname + u.search, headers: headers, body: typeof init.body === "string" ? init.body : null };
-      // a long body (a long note written) goes as bytes beside the request, past the 8 KB a request carries (its path and
-      // headers take some of those)
+      // a long body (a long note written or a batch) goes as bytes beside the request, past the 8 KB a request carries (its path and
+      // headers take some of those); batch writes get a longer timeout in case the shell falls back to sequential hub writes
       if (msg.body !== null && msg.body.length > 4000) { msg.bytes = new TextEncoder().encode(msg.body).buffer; msg.body = null; }
-      send(fetches, id, msg, 20000, res, rej, false);
+      var wait = (msg.method === "POST" || msg.method === "PATCH") && u.pathname === "/api/notes" ? 120000 : 20000;
+      send(fetches, id, msg, wait, res, rej, false);
     });
   }
   // In a srcdoc frame a bare "#section" link resolves against the *host's* URL, so the browser would navigate the
@@ -848,7 +849,19 @@ export const FRAME_KIT = String.raw`(function () {
     vc.queryRecords = function (o) { return vc.queryNotes(renamed(o || {}, IN)).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; }); };
     vc.getRecord = function (id, o) { return vc.getNote(id, o && o.includeLinks ? { includeLinks: true } : {}).then(rec); };
     vc.createRecord = function (o) { return vc.createNote(renamed(o || {}, IN)).then(rec); };
+    vc.createRecords = function (list) {
+      if (!Array.isArray(list)) return Promise.reject(new TypeError("createRecords takes an array"));
+      return vc.createNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
+    };
     vc.updateRecord = function (id, o) { return vc.updateNote(id, renamed(o || {}, IN)).then(rec); };
+    vc.updateNotes = function (changes) {
+      if (!Array.isArray(changes)) return Promise.reject(new TypeError("updateNotes takes an array"));
+      return vc.request("/api/notes", { method: "PATCH", body: JSON.stringify({ notes: changes }) }).then(null, said);
+    };
+    vc.updateRecords = function (list) {
+      if (!Array.isArray(list)) return Promise.reject(new TypeError("updateRecords takes an array"));
+      return vc.updateNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
+    };
     // a file onto a note it may change (the hub's upload and attach routes, through the shell); transcribe asks the
     // hub to transcribe audio
     vc.attach = function (noteId, bytes, type, o) {

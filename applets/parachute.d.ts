@@ -85,7 +85,8 @@ declare module "parachute" {
     updatedVia?: string | null;
     links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
   }
-  /** A folder's records (docs/WRITE-AN-APPLET.md "vault.queryRecords"): 50 at most a page, newest changed first. */
+  /** A folder's records (docs/WRITE-AN-APPLET.md "vault.queryRecords"): 50 at most a page with bodies or links (and by
+   *  default), or up to 500 when asking for fields/paths only (no bodies or links); newest changed first. */
   export interface RecordQuery {
     pathPrefix?: string;
     tag?: string;
@@ -112,9 +113,16 @@ declare module "parachute" {
     getRecord(idOrPath: string, opts?: { includeLinks?: boolean }): Promise<AppletRecord | null>;
     /** The tags (and types) on the records in its folders, each with how many there carry it. */
     listTags(): Promise<{ name: string; count: number }[]>;
-    /** A body up to 500 KB (before 11-23, 7 KB). */
+    /** A body up to 2 MB (before T-476, 500 KB; before 11-23, 7 KB). */
     createRecord(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<AppletRecord>;
+    /** Batch-create up to 500 records in one frame call (core's batch create: all or none).
+     *  Same grant and type checks per record as `createRecord`; counts once against the 60/10s budget. Absent in older apps (`typeof vault.createRecords`). */
+    createRecords?(recs: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }[]): Promise<AppletRecord[]>;
     updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
+    /** Batch-update up to 500 records in one frame call: every record is checked (grant, scope, types) before any is
+     *  written, then the shell saves them in order. Not all-or-none: a conflict partway rejects (409) with the earlier
+     *  ones saved. Counts once per 50 records against the 60/10s budget. Absent in older apps (`typeof vault.updateRecords`). */
+    updateRecords?(changes: { id: string; if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }[]): Promise<AppletRecord[]>;
     queryNotes(q?: Record<string, unknown>): Promise<AppletRecord[]>;
     getNote(idOrPath: string): Promise<AppletRecord | null>;
     createNote(rec: { path: string; content: string; types?: string[]; tags?: string[]; metadata?: Record<string, unknown> }): Promise<AppletRecord>;

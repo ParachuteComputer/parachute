@@ -48,17 +48,51 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
 /** `kept`: the same vault's client that answers a read from the copy kept of it (vault/client.ts keptClientFor), for a
  *  frame that draws itself again when the hub's answer differs. */
 export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
+  const createOne = async (path: string, content: string, tags: string[], more?: { types?: string[]; metadata?: Record<string, unknown> }) =>
+    (await c.createNote({ path, content, ...(tags.length ? { tags } : {}), ...(more?.types?.length ? { types: more.types } : {}), ...(more?.metadata ? { metadata: more.metadata } : {}) } as CreateNotePayload)) as VaultNote;
+  const saveOne = async (id: string, content: string | undefined, ifUpdatedAt: string, more?: Record<string, unknown>) => {
+    try { return (await c.updateNote(id, { ...(content !== undefined ? { content } : {}), ...more, if_updated_at: ifUpdatedAt } as UpdateNotePayload)) as VaultNote; } catch (e) {
+      if (e instanceof VaultConflictError) throw new Error("conflict: the note changed since it was read");
+      throw e;
+    }
+  };
+  /** Whether this hub takes a batch POST /api/notes {notes: [...]}; remembered once a 405/501 says no. */
+  let batchCreate: boolean | null = null;
+  const noBatch = (e: unknown) => {
+    const st = (e as { status?: number })?.status;
+    return st === 405 || st === 501 || /\bfailed \((?:405|501)\)/.test(String((e as Error)?.message ?? e));
+  };
   return {
     ...reads(c),
     ...(kept ? { kept: reads(kept) } : {}),
     // types and fields ride the same call (T-476): on core 0.9's record door they land as `types` and `fields`
-    create: async (path, content, tags, more) => (await c.createNote({ path, content, ...(tags.length ? { tags } : {}), ...(more?.types?.length ? { types: more.types } : {}), ...(more?.metadata ? { metadata: more.metadata } : {}) } as CreateNotePayload)) as VaultNote,
-    save: async (id, content, ifUpdatedAt, more) => {
-      try { return (await c.updateNote(id, { ...(content !== undefined ? { content } : {}), ...more, if_updated_at: ifUpdatedAt } as UpdateNotePayload)) as VaultNote; } catch (e) {
-        if (e instanceof VaultConflictError) throw new Error("conflict: the note changed since it was read");
-        throw e;
+    create: createOne,
+    createMany: async (items) => {
+      if (!items.length) return [];
+      const payloads = items.map((it) => ({
+        path: it.path,
+        content: it.content,
+        ...(it.tags.length ? { tags: it.tags } : {}),
+        ...(it.more?.types?.length ? { types: it.more.types } : {}),
+        ...(it.more?.metadata ? { metadata: it.more.metadata } : {}),
+      })) as CreateNotePayload[];
+      if (batchCreate !== false) {
+        try {
+          const made = (await c.createNotes(payloads)) as unknown;
+          if (!Array.isArray(made) || made.length !== items.length) throw new Error(`failed: the hub answered a batch of ${items.length} with ${Array.isArray(made) ? made.length : "no list"}`);
+          batchCreate = true;
+          return made as VaultNote[];
+        } catch (e) {
+          if (!noBatch(e)) throw e;
+          batchCreate = false;
+        }
       }
+      const out: VaultNote[] = [];
+      for (const it of items) out.push(await createOne(it.path, it.content, it.tags, it.more));
+      return out;
     },
+    // core's REST has no batch PATCH (0.8, 0.9): the vault module saves a batch one by one, each judged first
+    save: saveOne,
     // the hub's own two steps: the file into the vault's storage (multipart), then onto the note; `transcribe` asks the
     // hub to transcribe audio (core 0.8 and 0.9 alike; on 0.9 the attach goes to the record door, vault/records.ts)
     attach: async (id, bytes, type, transcribe) => {

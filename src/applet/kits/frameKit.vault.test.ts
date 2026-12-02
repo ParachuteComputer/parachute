@@ -13,7 +13,12 @@ import { parseManifest } from "../manifest";
 import { resolvedOf } from "../discovery";
 import { RECIPES } from "../fixtures";
 
-type Vc = { createRecord(o: unknown): Promise<{ id: string; path: string }>; updateRecord(id: string, o: unknown): Promise<unknown> };
+type Vc = {
+  createRecord(o: unknown): Promise<{ id: string; path: string }>;
+  createRecords(list: unknown[]): Promise<{ id: string; path: string; fields?: Record<string, unknown> }[]>;
+  updateRecord(id: string, o: unknown): Promise<unknown>;
+  updateRecords(list: unknown[]): Promise<{ id: string; path: string; fields?: Record<string, unknown> }[]>;
+};
 
 function frame() {
   const manifest = (() => { const r = parseManifest(RECIPES); if (!r.ok) throw new Error(r.error); return r.manifest; })();
@@ -64,5 +69,24 @@ describe("a refused write says why, in the guide's words", () => {
     const { vc, created } = frame();
     expect(await vc.createRecord({ path: "Recipes/Soup", body: "x", types: ["recipe"] })).toMatchObject({ path: "Recipes/Soup" });
     expect(created).toEqual(["Recipes/Soup"]);
+  });
+  it("createRecords and updateRecords cross in one frame call and surface 403 refusals in the guide's words", async () => {
+    const { vc, created } = frame();
+    const made = await vc.createRecords([
+      { path: "Recipes/A", body: "one", types: ["recipe"], fields: { n: 1 } },
+      { path: "Recipes/B", body: "two", types: ["recipe"], fields: { n: 2 } },
+    ]);
+    expect(made.map((r) => r.path)).toEqual(["Recipes/A", "Recipes/B"]);
+    expect(created).toEqual(["Recipes/A", "Recipes/B"]);
+    const updated = await vc.updateRecords([
+      { id: "r1", if_updated_at: "2026-11-02", fields: { rating: 5 } },
+    ]);
+    expect(updated).toHaveLength(1);
+    const badCreate = await vc.createRecords([{ path: "Recipes/Kiln", body: "x", types: ["firing"] }]).then(() => null, (x: unknown) => x as { message: string; status: number; code: string });
+    expect(badCreate?.message).toMatch(/name it in fields\.opens/);
+    expect(badCreate).toMatchObject({ status: 403, code: "not_granted" });
+    const badUpdate = await vc.updateRecords([{ id: "r1", if_updated_at: "2026-11-02", types: { add: ["firing"] } }]).then(() => null, (x: unknown) => x as { message: string; status: number; code: string });
+    expect(badUpdate?.message).toMatch(/name it in fields\.opens/);
+    expect(badUpdate).toMatchObject({ status: 403, code: "not_granted" });
   });
 });

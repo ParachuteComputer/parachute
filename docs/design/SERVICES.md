@@ -233,7 +233,11 @@ second applet declaring the same server asks for its own token.
 
 **The frame transport.** Requests stay at 8 KB, but `services.fetch` and `services.upload` may carry bytes (an
 `ArrayBuffer`, at most 25 MB, at most 50 MB in flight per frame) outside that budget; replies carry bytes the same way
-(transferred). The frame's limits stand: 60 requests per 10 s, 8 pending; past the 60, a call only a fresh tap can make (record, pick, save, a link, a card's answer) has 10 of its own, so a room busy with its reads never makes a tap wait until it is stale; and what an applet keeps on the device itself
+(transferred). Vault frame-fetch writes (`POST`/`PATCH` `/api/notes`, single or batch) may carry up to 2 MB of UTF-8 JSON
+bytes beside the envelope (matching the 2 MB vault reply cap), and batch writes (`vault.createRecords` / `vault.updateRecords`)
+accept up to 500 records per call (matching core's `MAX_BATCH_SIZE`). A batch create counts **once** against the 60-reads/10 s budget (it is one hub call); a batch update counts once per 50 records (each is read and saved on its own).
+Field- or path-only vault listings (`includeBody` and `includeLinks` off) may page at up to 500 records per call; listings with
+bodies or links stay capped at 50 (and 50 remains the default when `limit` is omitted). The frame's limits stand: 60 requests per 10 s, 8 pending; past the 60, a call only a fresh tap can make (record, pick, save, a link, a card's answer) has 10 of its own, so a room busy with its reads never makes a tap wait until it is stale; and what an applet keeps on the device itself
 (`storage.*`: drafts, unsent messages) has 60 per 10 s of its own, so its reads never starve its drafts (T-476). The kit's own word about its screen (`back.hold`, `editing.now`: no vault, no grant) has 60 per 10 s of its own too, so stepping through Vault's screens never starves the reads and writes after it (T-476). `FRAME_CSP` gains `media-src blob: data:`,
 so a voice note or a video plays from a `blob:` URL; the self-test checks it plays and that a network `src` doesn't.
 

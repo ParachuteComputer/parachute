@@ -1115,3 +1115,194 @@ describe("body_rev and if_body_rev (core #210)", () => {
     }
   });
 });
+
+describe("batch writes (POST /api/notes and PATCH /api/notes) and large field-only listings (T-476)", () => {
+  function frameWith(deps: VaultDeps, grant = resolvedOf(manifest), now?: () => number) {
+    const out: HostMessage[] = [];
+    const router = createRouter([createVaultModule(deps, { opens: [{ type: "recipe", path: "Recipes/" }], now })]);
+    const s = createSession({ post: (m) => out.push(m), router, grant, now });
+    let n = 0;
+    const send = async (method: string, path: string, body: unknown = null) => {
+      const id = `b${++n}`;
+      const raw = body === null ? null : JSON.stringify(body);
+      const msg = raw !== null && raw.length > 4000
+        ? { pfr: 1, channel: "vault", id, method, path, headers: {}, body: null, bytes: new TextEncoder().encode(raw).buffer }
+        : { pfr: 1, channel: "vault", id, method, path, headers: {}, body: raw };
+      s.handle(msg);
+      for (let i = 0; i < 100 && !out.some((m) => "id" in m && m.id === id); i++) await new Promise((r) => setTimeout(r, 1));
+      const m = out.find((x) => "id" in x && x.id === id) as { status: number; body: string };
+      return { status: m.status, body: JSON.parse(m.body) };
+    };
+    return { send, out, session: s };
+  }
+
+  it("batch create uses createMany in one call when present, or falls back to sequential create in one frame call", async () => {
+    let batchCalls = 0;
+    const batchDeps: VaultDeps = {
+      ...vault,
+      async createMany(items) {
+        batchCalls++;
+        const res: VaultNote[] = [];
+        for (const it of items) res.push(await vault.create!(it.path, it.content, it.tags, it.more));
+        return res;
+      },
+    };
+    const f = frameWith(batchDeps);
+    const items = Array.from({ length: 12 }, (_, i) => ({ path: `Recipes/Dish ${i}`, content: `step ${i}`, types: ["recipe"], metadata: { num: i } }));
+    const r = await f.send("POST", "/api/notes", { notes: items });
+    expect(r.status).toBe(201);
+    expect(r.body).toHaveLength(12);
+    expect(r.body[0]).toMatchObject({ path: "Recipes/Dish 0", metadata: { num: 0 } });
+    expect(batchCalls).toBe(1);
+
+    // fallback when host has no createMany: still one frame call
+    const f2 = frameWith(vault);
+    const r2 = await f2.send("POST", "/api/notes", { notes: [{ path: "Recipes/Fallback A", content: "a" }, { path: "Recipes/Fallback B", content: "b" }] });
+    expect(r2.status).toBe(201);
+    expect(r2.body.map((x: { path: string }) => x.path)).toEqual(["Recipes/Fallback A", "Recipes/Fallback B"]);
+  });
+
+  it("batch create checks grants, scope, app names and fields on every item before writing anything, and caps at 500", async () => {
+    const f = frameWith(vault);
+    expect((await f.send("POST", "/api/notes", { notes: [{ path: "Recipes/Ok", content: "x" }, { path: "Journal/No", content: "x" }] })).status).toBe(403);
+    expect((await f.send("POST", "/api/notes", { notes: [{ path: "Recipes/Ok", content: "x" }, { path: "Recipes/Bad", content: "x", types: ["other"] }] })).status).toBe(403);
+    expect((await f.send("POST", "/api/notes", { notes: [{ path: "Recipes/Ok", content: "x" }, { path: "Recipes/App", content: "x", tags: ["applet"] }] })).status).toBe(403);
+    expect((await f.send("POST", "/api/notes", { notes: [{ path: "Recipes/Ok", content: "x" }, { path: "Recipes/Pub", content: "x", metadata: { published: true } }] })).status).toBe(400);
+    expect((await f.send("POST", "/api/notes", { notes: Array.from({ length: 501 }, (_, i) => ({ path: `Recipes/TooMany ${i}`, content: "" })) })).status).toBe(413);
+    expect(created).toEqual([]);
+    // no create grant: even empty batch is 403
+    expect((await frameWith(vault, { "vault.read": ["Recipes/"] }).send("POST", "/api/notes", { notes: [] })).status).toBe(403);
+    // with grant, empty batch is 201 []
+    expect(await f.send("POST", "/api/notes", { notes: [] })).toEqual({ status: 201, body: [] });
+  });
+
+  it("batch create counts once against the 60/10s budget even for 164 records", async () => {
+    const f = frameWith(vault);
+    const items = Array.from({ length: 164 }, (_, i) => ({ path: `Recipes/Card ${i}`, content: "", metadata: { n: i } }));
+    const r = await f.send("POST", "/api/notes", { notes: items });
+    expect(r.status).toBe(201);
+    expect(r.body).toHaveLength(164);
+    // still has plenty of budget left in the same 10 s window
+    expect((await f.send("GET", "/api/notes")).status).toBe(200);
+  });
+
+  it("batch update uses saveMany when present, falls back to sequential save, and checks every record before writing any", async () => {
+    notes.push({ id: "r2", path: "Recipes/Soup", content: "soup", tags: ["recipe"], metadata: { serves: 2 }, updatedAt: "2026-11-04" });
+    let batchSaves = 0;
+    const batchDeps: VaultDeps = {
+      ...vault,
+      async saveMany(items) {
+        batchSaves++;
+        const res: VaultNote[] = [];
+        for (const it of items) res.push(await vault.save!(it.id, it.content, it.ifUpdatedAt, it.more));
+        return res;
+      },
+    };
+    const f = frameWith(batchDeps);
+    const r = await f.send("PATCH", "/api/notes", { notes: [
+      { id: "r1", if_updated_at: "2026-11-02", metadata: { serves: 1 } },
+      { id: "r2", if_updated_at: "2026-11-04", content: "hot soup", metadata: { serves: 4 } },
+    ] });
+    expect(r.status).toBe(200);
+    expect(r.body).toHaveLength(2);
+    expect(r.body[1]).toMatchObject({ id: "r2", metadata: { serves: 4 } });
+    expect(batchSaves).toBe(1);
+
+    // fallback when host has no saveMany
+    saved = [];
+    const f2 = frameWith(vault);
+    const r2 = await f2.send("PATCH", "/api/notes", { notes: [
+      { id: "r1", if_updated_at: "2026-11-02", content: "crispy toast" },
+      { id: "r2", if_updated_at: "2026-11-04", metadata: { serves: 6 } },
+    ] });
+    expect(r2.status).toBe(200);
+    expect(saved).toHaveLength(2);
+
+    // all-or-none grant & scope checks: bad second item stops the first from being written
+    saved = [];
+    expect((await f2.send("PATCH", "/api/notes", { notes: [
+      { id: "r1", if_updated_at: "2026-11-02", content: "ok" },
+      { id: "j1", if_updated_at: "2026-11-03", content: "outside" },
+    ] })).status).toBe(404);
+    expect((await f2.send("PATCH", "/api/notes", { notes: [
+      { id: "r1", if_updated_at: "2026-11-02", content: "ok" },
+      { id: "a2", if_updated_at: "2026-11-01", content: "code" },
+    ] })).status).toBe(403);
+    expect((await f2.send("PATCH", "/api/notes", { notes: [
+      { id: "r1", if_updated_at: "2026-11-02", content: "ok" },
+      { id: "r2", if_updated_at: "2026-11-04", types: { add: ["other"] } },
+    ] })).status).toBe(403);
+    expect((await f2.send("PATCH", "/api/notes", { notes: Array.from({ length: 501 }, () => ({ id: "r1", if_updated_at: "2026-11-02", content: "x" })) })).status).toBe(413);
+    expect(saved).toEqual([]);
+  });
+
+  it("a batch update carries each change's if_body_rev to the save, and refuses a bad one before any write", async () => {
+    const seen: (Record<string, unknown> | undefined)[] = [];
+    const f = frameWith({ ...vault, async save(id, content, at, more) { seen.push(more as Record<string, unknown> | undefined); return vault.save!(id, content, at, more); } });
+    const r = await f.send("PATCH", "/api/notes", { notes: [{ id: "r1", if_updated_at: "2026-11-02", if_body_rev: "0123456789abcdef", content: "mine" }] });
+    expect(r.status).toBe(200);
+    expect(seen).toEqual([{ if_body_rev: "0123456789abcdef" }]);
+    expect((await f.send("PATCH", "/api/notes", { notes: [{ id: "r1", if_updated_at: "2026-11-02", content: "x" }, { id: "r1", if_updated_at: "2026-11-02", if_body_rev: "", content: "y" }] })).status).toBe(400);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("a batch update counts once per 50 records against the reads budget (each is read and saved on its own)", async () => {
+    const f = frameWith(vault);
+    const batch = { notes: Array.from({ length: 500 }, () => ({ id: "r1", if_updated_at: "2026-11-02", content: "x" })) };
+    // 500 records: 10 tokens each, so the 60 a window gives six such batches, and the seventh is refused before any read
+    for (let i = 0; i < 6; i++) expect((await f.send("PATCH", "/api/notes", batch)).status).not.toBe(429);
+    expect((await f.send("PATCH", "/api/notes", batch)).status).toBe(429);
+  });
+
+  it("field-only listings page up to 500 per call (1,500 records in <= 4 calls), while bodies and links keep 50", async () => {
+    const bulk: VaultNote[] = Array.from({ length: 1500 }, (_, i) => ({
+      id: `n${String(i).padStart(4, "0")}`,
+      path: `Recipes/R ${String(i).padStart(4, "0")}`,
+      content: `body ${i}`,
+      tags: ["recipe"],
+      metadata: { idx: i },
+      createdAt: `2026-10-01T${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}:00Z`,
+      updatedAt: "2026-11-01",
+    }));
+    let hubReads = 0;
+    const hubDeps: VaultDeps = {
+      ...vault,
+      async listFields(prefix, limit) { return bulk.filter((n) => n.path!.startsWith(prefix)).slice(0, limit); },
+      // a hub that gives at most 500 a page (core's own cap): a page the module asks past that comes back short
+      async query(prefix, q) { hubReads++; return bulk.filter((n) => n.path!.startsWith(prefix)).slice(q.offset, q.offset + Math.min(q.limit, 500)); },
+      async list(prefix, o) { return bulk.filter((n) => n.path!.startsWith(prefix)).slice(0, o.limit); },
+    };
+    const f = frameWith(hubDeps);
+    // 1,500 records with fields only: 3 full pages of 500 + 1 empty page = 4 calls
+    const got: string[] = [];
+    let calls = 0;
+    for (let offset = 0; offset <= 5000; offset += 500) {
+      calls++;
+      const r = await f.send("GET", `/api/notes?path_prefix=Recipes/&include_metadata=true&limit=500&offset=${offset}&order_by=created_at&sort=asc`);
+      expect(r.status).toBe(200);
+      got.push(...r.body.map((x: { id: string }) => x.id));
+      if (r.body.length < 500) break;
+    }
+    expect(got).toHaveLength(1500);
+    expect(new Set(got).size).toBe(1500);
+    expect(calls).toBeLessThanOrEqual(4);
+    // each page going on reads the hub once or twice (it starts a few rows back), never a page per 50
+    expect(hubReads).toBeLessThanOrEqual(8);
+    // listFields without offset also honors limit up to 500
+    const lf = await f.send("GET", "/api/notes?path_prefix=Recipes/&include_metadata=true&limit=500");
+    expect(lf.status).toBe(200);
+    expect(lf.body).toHaveLength(500);
+    // bodies still cap at 50
+    const bodies = await f.send("GET", "/api/notes?path_prefix=Recipes/&include_content=true&limit=500&offset=0");
+    expect(bodies.status).toBe(200);
+    expect(bodies.body).toHaveLength(50);
+    // links still cap at 50
+    const linked = await f.send("GET", "/api/notes?path_prefix=Recipes/&include_links=true&limit=500&offset=0");
+    expect(linked.status).toBe(200);
+    expect(linked.body).toHaveLength(50);
+    // omitted limit still defaults to 50
+    const def = await f.send("GET", "/api/notes?path_prefix=Recipes/&include_metadata=true");
+    expect(def.status).toBe(200);
+    expect(def.body).toHaveLength(50);
+  });
+});
