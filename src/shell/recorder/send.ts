@@ -26,6 +26,8 @@ export type SendIo = Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep"
 
 /** Where part `n`'s transcript goes in the record's words (the hub's own marker, byte for byte). */
 export const pendingMark = (n: number) => `_Transcript pending (part ${n + 1})._`;
+/** What the hub writes there when a part's words couldn't be made (its retry needs the part on the record). */
+export const unavailableMark = (n: number) => `_Transcription unavailable (part ${n + 1})._`;
 const EXT: Record<string, string> = { "audio/ogg": "ogg", "audio/webm": "webm", "audio/mp4": "m4a" };
 
 export type SendOpts = {
@@ -123,16 +125,17 @@ export async function sendRecording(rec: Rec, to: { vault: string; note: string;
 }
 
 export type TidyIo = {
-  /** Resolves once the record's words hold none of `marks` (each part's words are in, or said unavailable). */
-  settled(marks: string[]): Promise<void>;
+  /** Resolves, with the record's words, once they hold none of `marks` (each part's words are in, or said unavailable). */
+  settled(marks: string[]): Promise<string>;
   /** The record's attachments. */
   list(): Promise<{ id: string; path: string }[]>;
   detach(id: string): Promise<void>;
 };
-/** Once a sent recording's words are all in, its parts come off the record: the one file stays. */
+/** Once a sent recording's words are all in, its parts come off the record: the one file stays. A part whose words
+ *  the hub couldn't make stays, so they can be asked for again (the hub's retry works on the part). */
 export async function tidyRecording(io: TidyIo, sent: Pick<Sent, "parts" | "whole" | "wholeOn">): Promise<void> {
   if (!sent.whole || !sent.wholeOn || !sent.parts.length) return;
-  await io.settled(sent.parts.map((_p, n) => pendingMark(n)));
-  const parts = new Set(sent.parts);
+  const words = await io.settled(sent.parts.map((_p, n) => pendingMark(n)));
+  const parts = new Set(sent.parts.filter((_p, n) => !words.includes(unavailableMark(n))));
   for (const a of await io.list()) if (parts.has(a.path) && a.path !== sent.whole) await io.detach(a.id);
 }

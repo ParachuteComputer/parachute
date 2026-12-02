@@ -38,6 +38,7 @@ export const nativeRecorder = (invoke: Invoke = tauri): RecorderBackend => ({
     const parts: Uint8Array[] = [];
     for (let n = 0; n < rec.parts; n++) parts.push(new Uint8Array((await this.part(subject, id, n)).bytes));
     const one = joinOgg(parts);
+    if (!one) return null;
     return { bytes: one.buffer.slice(one.byteOffset, one.byteOffset + one.byteLength) as ArrayBuffer, type: "audio/ogg" };
   },
   rename: (subject, id, name) => invoke("rec_rename", { subject: plainSubject(subject), id, name }),

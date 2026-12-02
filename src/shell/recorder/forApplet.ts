@@ -39,6 +39,11 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
   };
 }
 
+/** Told when a quick sheet's recording, stopped, couldn't be sent to its note (DeviceSheets keeps it, with Send
+ *  again): its sheet subject and id. */
+const sheetFailed = new Set<(sheet: string, id: string) => void>();
+export function onSheetSendFailed(f: (sheet: string, id: string) => void): () => void { sheetFailed.add(f); return () => { sheetFailed.delete(f); }; }
+
 /** What was sent of a recording still going (the device keeps a `sent` only beside one that is done): here, in this
  *  page, until it is done and noted on the device. */
 const sentWhileGoing = new Map<string, Sent>();
@@ -56,6 +61,7 @@ export async function recordingSource(subject: string, id: string, vault: string
   const going = found.state !== "done", sheet = of !== subject;
   const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
   return { vault, rec, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
+    ...(sheet ? { failed: () => { for (const f of [...sheetFailed]) f(of, id); } } : {}),
     keep: async (sent) => {
       if (going) { sentWhileGoing.set(id, sent); return; }
       await r.note(of, id, sent);

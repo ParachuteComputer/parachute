@@ -21,13 +21,13 @@ const running = new Map<string, Promise<void>>();
 /** The record's side of a tidy, through this vault's client. */
 export function tidyIo(c: VaultClient, note: string): TidyIo {
   return {
-    settled: (marks) => new Promise<void>((resolve, reject) => {
+    settled: (marks) => new Promise<string>((resolve, reject) => {
       const done = (content: string | undefined) => !marks.some((m) => (content ?? "").includes(m));
       void c.getNote(note).then((n) => {
         if (!n) { reject(Object.assign(new Error("the record is gone"), { status: 404 })); return; }
-        if (done(n.content)) { resolve(); return; }
+        if (done(n.content)) { resolve(n.content ?? ""); return; }
         let off = () => {};
-        const seen = (x: { id?: string; content?: string } | undefined) => { if (x?.id === note && done(x.content)) { off(); resolve(); } };
+        const seen = (x: { id?: string; content?: string } | undefined) => { if (x?.id === note && done(x.content)) { off(); resolve(x.content ?? ""); } };
         try {
           off = c.subscribe({ path: n.path, includeContent: true }, { onSnapshot: (ns) => seen(ns.find((x) => x.id === note)), onUpsert: seen,
             onRemove: (id) => { if (id === note) { off(); reject(Object.assign(new Error("the record is gone"), { status: 404 })); } } });

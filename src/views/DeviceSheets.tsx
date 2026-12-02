@@ -21,6 +21,10 @@ import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
 import { saveFileOut } from "../shell/device";
+import { onSheetSendFailed, recordingSource } from "../shell/recorder/forApplet";
+import { sendRecordingTo } from "../applet/vaultDeps";
+import { clientFor } from "../vault/client";
+import { findVault } from "../vault/store";
 import { clock } from "../shell/RecordingLine";
 import { deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
@@ -53,7 +57,8 @@ const STOPPED: Record<Stopped, string> = {
 
 /** A recording whose screen went before it was sent, with no frame left to send it to: kept on this device by the
  *  device's recorder (shell/recorder) and listed here per applet's screen until it is saved or let go. */
-type Held = { subject: string; id: string; seconds: number; type: string; parts: number; /** Why it wasn't sent, when not because its screen went. */ why?: string };
+type Held = { subject: string; id: string; seconds: number; type: string; parts: number; /** Why it wasn't sent, when not because its screen went. */ why?: string;
+  /** The note part of it reached (a note's recording whose send after Send failed): Send again goes on there. */ to?: { vault: string; note: string } };
 const held = new Map<string, Held[]>();
 const NONE: Held[] = [];
 const heldWatchers = new Set<() => void>();
@@ -64,6 +69,11 @@ const useHeld = (key: string): Held[] => useSyncExternalStore((f) => { heldWatch
 /** Recordings handed to the applet to send from the device (`RecordingKept`): it removes each once sent. And those
  *  let go here (their removal from the device may still be on its way). Neither is held again. */
 const handed = new Set<string>();
+// a note's recording whose send after Send failed is no longer the applet's to send: its screen keeps it again
+let rescan = 0;
+const rescanWatchers = new Set<() => void>();
+onSheetSendFailed((_of, id) => { handed.delete(id); rescan++; rescanWatchers.forEach((f) => f()); });
+const useRescan = () => useSyncExternalStore((f) => { rescanWatchers.add(f); return () => { rescanWatchers.delete(f); }; }, () => rescan);
 /** Test hook: what is held for a screen. */
 export const heldFor = (key: string): Held[] => held.get(key) ?? NONE;
 /** How long after the sheet opens Send waits: a quick second tap on the applet's button can't send a blink of sound. */
@@ -198,12 +208,12 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
       // the one file; and for a longer one its parts too, for a place that takes sound a part at a time (Buzz)
       const one = await dev.whole(subject, r.id);
       // longer than a part and not kept as one file (its whole recorder failed): not sent as less than it is
-      if (!one && r.parts > 1) { keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, why: "It couldn't be kept as one file, so it wasn't sent." }); done(null); return; }
+      if (!one) { keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, why: "It couldn't be kept as one file, so it wasn't sent." }); done(null); return; }
       const parts: ArrayBuffer[] = [];
       if (r.parts > 1) for (let n = 0; n < r.parts; n++) parts.push((await dev.part(subject, r.id, n)).bytes);
       if (heldNow()) return;
       await drop(r);
-      done({ bytes: one!.bytes, type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
+      done({ bytes: one.bytes, type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
     } catch {
       answered.current = false; setSending(false);
       if (heldNow()) return;
@@ -266,6 +276,18 @@ function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; 
     })().then(setSaved, () => setWhy("It couldn't be saved. It is still kept here.")).finally(() => setBusy(false));
   };
   const gone = () => { handed.add(h.id); void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {}); onGone(); };
+  // onto the note part of it reached, from where it stopped (the note's words go on in the same paragraph)
+  const sendAgain = () => {
+    const to = h.to;
+    if (!to) return;
+    setBusy(true); setWhy("");
+    void (async () => {
+      const v = findVault(to.vault);
+      const from = v ? await recordingSource(h.subject.replace(/\u0000sheet$/, ""), h.id, to.vault) : null;
+      if (!v || !from) throw new Error("gone");
+      await sendRecordingTo(clientFor(v), to.note, from, true, () => {}, () => false);
+    })().then(() => { handed.add(h.id); onGone(); }, () => setWhy("It couldn't be sent just now. It is still kept here.")).finally(() => setBusy(false));
+  };
   return (
     <div className="recorder-dock">
       <section className="sheet device-sheet recorder" role="dialog" aria-modal="false" aria-label={`Kept recording for ${name}`}>
@@ -274,13 +296,14 @@ function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; 
           <div className="grant-actions">
             {saved === null ? <>
               <button type="button" className="quiet-button" onClick={gone}>Discard</button>
-              <button type="button" className="primary" disabled={busy} onClick={save}>Save a copy</button>
+              <button type="button" className={h.to ? "quiet-button" : "primary"} disabled={busy} onClick={save}>Save a copy</button>
+              {h.to && <button type="button" className="primary" disabled={busy} onClick={sendAgain}>Send again</button>}
             </> : <button type="button" className="primary" onClick={gone}>Done</button>}
           </div>
         </div>
         {why && <p role="alert">{why}</p>}
         <p className="quiet small" role="status">{saved === null
-          ? `Your recording is kept. ${h.why ?? `${name} had closed before you sent it.`} Save a copy, or discard it.${more ? ` ${more} more kept after it.` : ""}`
+          ? `Your recording is kept. ${h.why ?? `${name} had closed before you sent it.`} ${h.to ? "Send it again, save a copy, or discard it." : "Save a copy, or discard it."}${more ? ` ${more} more kept after it.` : ""}`
           : `Saved as ${saved}.`}</p>
       </section>
     </div>
@@ -340,6 +363,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
   const keptHere = useHeld(key);
   const open = useRef<Asking | null>(null);
   useEffect(() => () => api.current?.cancel(), []);
+  const again = useRescan();
   // what the sheet left on this device for this applet and nobody is holding (the app was closed or its page died
   // while it recorded or before it was sent, or the send after Send failed): held here, to save or let go
   useEffect(() => {
@@ -347,10 +371,11 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     const of = sheetOf(key);
     void deviceRecorder().then((d) => d.list(of)).then((recs) => {
       if (!on) return;
-      for (const r of recs) if (r.state === "done" && !handed.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts });
+      for (const r of recs) if (r.state === "done" && !handed.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
+        ...(r.sent ? { to: { vault: r.sent.vault, note: r.sent.note }, why: "Part of it reached its note; the rest couldn't be sent." } : {}) });
     }, () => {});
     return () => { on = false; };
-  }, [key]);
+  }, [key, again]);
   const api = useRef<{ record(max: number | null, tell?: Tell): Promise<Recording | RecordingKept | null>; pick(accept: string[], multiple: boolean, max?: number, note?: string): Promise<PickedFile[]>; choose(accept: string[], multiple: boolean): Promise<ChosenFile[]>; cancel(): void; leave(): void } | null>(null);
   if (!api.current) {
     // one sheet at a time. A tap on another mic or attach control while one is open changes nothing: it answers "none"

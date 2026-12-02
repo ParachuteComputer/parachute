@@ -104,7 +104,8 @@ describe("the page's long recorder", () => {
     await settle();
     const again = webRecorder(spool, media().m);
     await again.list("applet-a");
-    expect(await again.whole("applet-a", cut.id)).toBeNull();
+    // one part: that part is the whole of it, all forty seconds (the short file isn't)
+    expect((await again.whole("applet-a", cut.id))!.bytes.byteLength).toBe(4000);
     // and no part past the last, nor the whole file's own place, is a part
     await expect(again.part("applet-a", cut.id, 1)).rejects.toThrow("no such part");
     await expect(again.part("applet-a", cut.id, 999)).rejects.toThrow("no such part");

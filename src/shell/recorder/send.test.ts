@@ -1,7 +1,7 @@
 // A recording sent to a vault (send.ts): the hub is stood in for (it is the network's side); the order of what is
 // asked of it, what is tried again, and what a second send skips are the real thing.
 import { describe, expect, it } from "vitest";
-import { pendingMark, sendRecording, tidyRecording, type SendIo } from "./send";
+import { pendingMark, sendRecording, tidyRecording, unavailableMark, type SendIo } from "./send";
 import type { Rec, Sent } from "./types";
 
 const rec = (parts: number, more: Partial<Rec> = {}): Rec => ({ id: "r1abcdefg", name: "Bee course", started: 1, seconds: parts * 600, parts, bytes: parts * 10, type: "audio/ogg", state: "done", ...more });
@@ -151,9 +151,10 @@ describe("a recording sent to a vault", () => {
 
   it("the parts come off the record once all their words are in; the one file stays", async () => {
     let settle = () => {};
+    let words = "Smoke first, then lift the lid.";
     const asked: string[][] = [], gone: string[] = [];
     const io = {
-      settled: (marks: string[]) => { asked.push(marks); return new Promise<void>((r) => { settle = r; }); },
+      settled: (marks: string[]) => { asked.push(marks); return new Promise<string>((r) => { settle = () => r(words); }); },
       list: async () => [{ id: "a1", path: "p1" }, { id: "a2", path: "p2" }, { id: "w", path: "whole" }, { id: "x", path: "a picture" }],
       detach: async (id: string) => { gone.push(id); },
     };
@@ -164,6 +165,14 @@ describe("a recording sent to a vault", () => {
     settle();
     await done;
     expect(gone).toEqual(["a1", "a2"]);
+    // a part whose words couldn't be made stays on the record, for the hub's retry
+    gone.length = 0;
+    words = `Smoke first, ${unavailableMark(1)}`;
+    const again = tidyRecording(io, { parts: ["p1", "p2"], whole: "whole", wholeOn: true });
+    await Promise.resolve();
+    settle();
+    await again;
+    expect(gone).toEqual(["a1"]);
     // no one file on the record: the parts stay
     gone.length = 0;
     await tidyRecording(io, { parts: ["p1"], whole: "whole", wholeOn: false });

@@ -13,7 +13,7 @@ const seqOf = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset
 describe("a recording's parts as one Ogg file", () => {
   it("is one stream: one serial, pages counted on, one start and one end, every page whole, time running on", () => {
     const parts = [0, 1, 2].map(part);
-    const one = joinOgg(parts);
+    const one = joinOgg(parts)!;
     const pages = oggPages(one);
     // every byte is in a page that checks
     expect(pages.at(-1)!.end).toBe(one.length);
@@ -32,10 +32,11 @@ describe("a recording's parts as one Ogg file", () => {
     expect(sound(one) / 48000).toBeCloseTo(6, 1);
   });
 
-  it("a part cut off mid-page (the recorder killed) gives its whole pages; one part comes back as it is", () => {
-    const cut = part(2).slice(0, 5000);
-    const one = joinOgg([part(0), cut]);
-    expect(oggPages(one).at(-1)!.end).toBe(one.length);
+  it("a part that isn't whole (cut mid-page, a page damaged) makes no file, so the parts stay; one part comes back as it is", () => {
+    expect(joinOgg([part(0), part(2).slice(0, 5000)])).toBeNull();
+    const bad = part(1); bad[bad.length - 10] ^= 0xff;
+    expect(joinOgg([part(0), bad])).toBeNull();
+    expect(joinOgg([part(1).slice(200), part(2)])).toBeNull();
     expect(joinOgg([part(1)])).toEqual(part(1));
   });
 });

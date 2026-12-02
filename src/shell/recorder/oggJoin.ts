@@ -2,7 +2,8 @@
 // Opus files (OggOpus.kt), each a stream of its own, so a part can be sent and transcribed alone. Ogg pages join
 // without touching the sound: the first part's two headers, then every part's audio pages, renumbered into the first
 // stream (its serial, a page count that runs on, time that runs on) with each page's checksum made again.
-// Nothing is decoded; a page cut off at the end of a part (the recorder killed) ends that part's pages.
+// Nothing is decoded. A part that isn't whole pages to its end, or a first part with no headers, makes no file
+// (null): the one file must hold all of it, else the parts stay as they are.
 
 const CRC = (() => {
   const t = new Uint32Array(256);
@@ -43,9 +44,15 @@ export function oggPages(b: Uint8Array): Page[] {
 /** What an Opus stream's decoder skips at its start (OpusHead), from its first page. */
 const preSkip = (b: Uint8Array, p: Page) => { const o = p.start + 27 + b[p.start + 26]; return b[o + 10] | (b[o + 11] << 8); };
 
-/** The parts of one recording as one Ogg Opus file. One part comes back as it is. */
-export function joinOgg(parts: Uint8Array[]): Uint8Array {
+/** The parts of one recording as one Ogg Opus file (null: one of them isn't whole). One part comes back as it is. */
+export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
   if (parts.length === 1) return parts[0];
+  for (const [k, b] of parts.entries()) {
+    const pages = oggPages(b);
+    if (!pages.length || pages.at(-1)!.end !== b.length) return null;
+    const o = pages[0].start + 27 + b[pages[0].start + 26];
+    if (k === 0 && new TextDecoder().decode(b.subarray(o, o + 8)) !== "OpusHead") return null;
+  }
   const chunks: Uint8Array[] = [];
   let serial = 0, seq = 0, total = 0n;
   const last: { chunk: Uint8Array } = { chunk: new Uint8Array() };

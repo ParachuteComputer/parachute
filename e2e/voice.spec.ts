@@ -110,6 +110,35 @@ test("a long entry: no ten-minute stop; its parts reach its note while it record
   expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
 });
 
+// A long entry whose last send fails (the hub refuses the upload once, after Send): nothing is lost. The sheet gives it
+// back with Send again, which goes on onto the same note from where it stopped, and ends as one file.
+test("a long entry whose send fails after Send comes back with Send again, which finishes it on the same note", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => localStorage.setItem("parachute.e2e.partSeconds", "6"));
+  const rec = await journal(page);
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  await expect(sheet).toContainText("Its words are going to Journal as you speak.", { timeout: 40_000 });
+  await expect(sheet.getByRole("timer")).toContainText(/0:1[3-9]/, { timeout: 20_000 });
+  // from now on the hub refuses what is uploaded
+  await page.route("**/api/storage/upload", (r) => r.fulfill({ status: 403, body: JSON.stringify({ error: "refused" }) }));
+  await sheet.getByRole("button", { name: "Send" }).click();
+  const kept = page.getByRole("dialog", { name: "Kept recording for Journal" });
+  await expect(kept).toContainText("Part of it reached its note; the rest couldn't be sent.", { timeout: 30_000 });
+  const [note] = await voiced();
+  const before = (await api(hubState(), "GET", `notes/${note.id}/attachments`) as unknown[]).length;
+  await page.unroute("**/api/storage/upload");
+  await kept.getByRole("button", { name: "Send again" }).click();
+  await expect(kept).toBeHidden({ timeout: 30_000 });
+  // the same note, the rest of its parts and then the one file on it
+  expect(await voiced()).toHaveLength(1);
+  type Att = { path: string; metadata?: Record<string, unknown> };
+  const atts = await api(hubState(), "GET", `notes/${note.id}/attachments`) as Att[];
+  expect(atts.length).toBeGreaterThan(before);
+  expect(atts.filter((x) => x.metadata?.segment_index === undefined)).toHaveLength(1);
+  expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
+});
+
 test("Cancel throws it away and lets the microphone go; nothing reaches the applet", async ({ page }) => {
   const rec = await journal(page);
   await rec.click();

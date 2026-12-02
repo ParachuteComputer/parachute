@@ -307,14 +307,14 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
     async whole(subject, id) {
       const row = await owned(subject, id);
       if (row.state !== "done") throw new Error("It is still recording.");
-      // one part is the whole of it; else the whole file kept beside the parts, when it was kept whole
-      if (row.parts === 1 && !row.whole) { const p = await spool.part(id, 0); return p.length ? { bytes: await new Blob(p).arrayBuffer(), type: row.type } : null; }
-      if (!row.whole) return null;
-      // trusted only if it holds as much as the parts do (a recorder that stopped early leaves it short)
-      const e = await spool.ends(id);
-      if (e.wholeSeconds < e.seconds - 3) return null;
-      const pieces = await spool.part(id, WHOLE);
-      return pieces.length ? { bytes: await new Blob(pieces).arrayBuffer(), type: row.type } : null;
+      // the whole file kept beside the parts, trusted only if it holds as much as they do (a recorder that stopped
+      // early leaves it short); else one part is the whole of it, and more have none
+      const e = row.whole ? await spool.ends(id) : null;
+      const pieces = e && e.wholeSeconds >= e.seconds - 3 ? await spool.part(id, WHOLE) : [];
+      if (pieces.length) return { bytes: await new Blob(pieces).arrayBuffer(), type: row.type };
+      if (row.parts !== 1) return null;
+      const p = await spool.part(id, 0);
+      return p.length ? { bytes: await new Blob(p).arrayBuffer(), type: row.type } : null;
     },
     async rename(subject, id, name) {
       const row = await owned(subject, id);

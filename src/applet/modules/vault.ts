@@ -110,7 +110,8 @@ export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { r
 export const RECORD_GONE = "gone: the record it was being sent to isn't there any more (removed, or moved out of its folders)";
 /** One of an applet's long recordings, as the send needs it: what it is, its parts' bytes, and where to note what landed. */
 export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
-  /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void> };
+  /** The whole of it as one file (null: none kept whole). */ whole(): Promise<{ bytes: ArrayBuffer; type: string } | null>; keep(sent: Sent): Promise<void>;
+  /** Its send after it stopped failed (a quick sheet's: kept for its screen, with Send again). */ failed?(): void };
 type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
 type FileParams = { id: string; path: string };
 type AttachFromParams = { noteId: string; from: string; path: string };
