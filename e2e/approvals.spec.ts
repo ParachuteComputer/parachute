@@ -77,7 +77,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     // the forged card shows no buttons
     await expect(log.getByRole("group", { name: "Uni's card" }).filter({ hasText: "Not signed by Uni." })).toBeVisible({ timeout: 20_000 });
 
-    // the powerful card: a plain tap does nothing; a hold asks for the unlock; a failed unlock sends nothing
+    // the powerful card: a tap asks for the unlock; a failed unlock sends nothing
     const sealed = log.getByRole("group", { name: "Uni asks to use a credential" });
     await expect(sealed).toContainText(`Change one DNS record ${stamp}`);
     // it leads with the key's true reach (once), Uni's words under it (never as the lead), the read key once, the
@@ -93,21 +93,18 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     await expect(sealed.getByText(/^cloudflare-dns · job\.cloudflare, 10 min, once · asked/)).toBeVisible();
     await sealed.getByText("Details", { exact: true }).click();
     await expect(ids).toBeVisible();
-    const hold = sealed.getByRole("button", { name: "Hold to approve" });
-    await hold.click();
-    expect(await page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ?? [])).toEqual([]);
-    const holdIt = async () => { const b = await hold.boundingBox(); await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2); await page.mouse.down(); await page.waitForTimeout(1200);
-      await page.mouse.up(); };
-    await holdIt();
+    // Approve is a plain tap (no hold since 12-01): the device unlock that follows confirms it, outside the frame
+    const approve = sealed.getByRole("button", { name: "Approve", exact: true });
+    await approve.click();
     await expect(sealed.getByRole("alert")).toContainText(/unlock was cancelled or failed/);
     expect(await page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks)).toEqual(["powerful cloudflare-dns"]);
-    // held again at once: that tap paid a moment ago, and the card says so in the shell's words (asking nothing)
-    await holdIt();
+    // tapped again at once: that tap paid a moment ago, and the card says so in the shell's words (asking nothing)
+    await approve.click();
     await expect(sealed.getByRole("alert")).toContainText("Tap again in a moment: one tap pays for one approval.");
     expect(await page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks: string[] }).__parachuteE2EUnlocks)).toEqual(["powerful cloudflare-dns"]);
     await page.evaluate(() => { (window as unknown as { __parachuteE2EUnlock: string }).__parachuteE2EUnlock = "pass"; });
     await page.waitForTimeout(5100); // a tap pays for one answer, and the same card waits out the cancel's cooldown
-    await holdIt();
+    await approve.click();
     await expect(sealed).toContainText(/Approved · open until/, { timeout: 20_000 });
     await expect(sealed).not.toContainText("not sent yet");
 
