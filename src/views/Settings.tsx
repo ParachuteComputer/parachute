@@ -320,7 +320,6 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
         </section>
         <List label="Your AI" hideLabel rows={[
           { key: "connect", title: "Connect an AI", meta: "The address to give it, and how", go: true, onPress: () => goTo("/connect") },
-          { key: "parts", title: "Parts for building applets", meta: "What applets are built from, drawn in your look", go: true, onPress: () => goTo("/parts") },
         ]} />
       </Group>}
       {page === "applets" && <>

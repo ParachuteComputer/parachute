@@ -13,6 +13,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/v/<vault>/n/<note>` | A note. It opens in the applet that opens its kind (open-with), else in Vault, else as plain text. |
 | `/v/<vault>/a/<applet>` | An applet. |
 | `/settings` | Settings: always the bar's last place. |
+| `/parts` | **Parts for building applets**: every part of the kit drawn live, and the person's own components. Its way in is a line on Applets; Back goes there. |
 | `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). `?mine=back` is **Go back** to Parachute's. |
 | `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Recorder, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
@@ -108,7 +109,7 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 | You | `/settings/you` | Your key, approvals, the keyring, Your bar (Opens on, On the bar), your frame |
 | Look | `/settings/look` | The look, with its preview |
 | Vaults | `/settings/vaults` | Your Parachutes and their vaults; **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
-| Your AI | `/settings/ai` | **Connect an AI**, **Parts for building applets** |
+| Your AI | `/settings/ai` | **Connect an AI** (Parts for building applets is on Applets) |
 | Applets | `/settings/applets` | What each applet reaches, Revoke, services, the sections your applets draw |
 | Your account | `/settings/account` | On Parachute Cloud only: Download, and what opens Cloud's own page |
 | This device | `/settings/device` | Unlock and notifications, where the device has them |

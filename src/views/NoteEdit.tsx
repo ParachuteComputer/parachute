@@ -24,21 +24,30 @@ export function pathFromText(text: string, at = new Date()): string {
   return words || `Note ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}-${pad(at.getMinutes())}`;
 }
 const updatedOf = (n: Note | null) => (n as { updatedAt?: string } | null)?.updatedAt ?? null;
+const bodyRevOf = (n: Note | null) => { const r = (n as { body_rev?: unknown } | null)?.body_rev; return typeof r === "string" && r ? r : null; };
+const conflictRevOf = (e: VaultConflictError) => {
+  if (typeof e.body !== "string") return null;
+  try { const r = (JSON.parse(e.body) as { current_body_rev?: unknown }).current_body_rev; return typeof r === "string" && r ? r : null; } catch { return null; }
+};
 /** May this device write in the vault? Its sign-in's scope says (a vault given to read only can't be changed here). */
 
 /** The words typed before the app left for the hub's write ask, if this opening is the way back from it. */
-function takeDraft(k: string): { text: string; base: string | null; into: string | null } | null {
+function takeDraft(k: string): { text: string; base: string | null; baseRev: string | null; into: string | null } | null {
   try {
     const back = sessionStorage.getItem(DRAFT_RETURN) === k;
     sessionStorage.removeItem(DRAFT_RETURN);
     const raw = sessionStorage.getItem(k);
     sessionStorage.removeItem(k);
     if (!back || !raw) return null;
-    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; into?: unknown };
-    return typeof d.text === "string" ? { text: d.text, base: typeof d.base === "string" ? d.base : null, into: typeof d.into === "string" ? d.into : null } : null;
+    const d = JSON.parse(raw) as { text?: unknown; base?: unknown; baseRev?: unknown; into?: unknown };
+    return typeof d.text === "string"
+      ? { text: d.text, base: typeof d.base === "string" ? d.base : null, baseRev: typeof d.baseRev === "string" && d.baseRev ? d.baseRev : null, into: typeof d.into === "string" ? d.into : null }
+      : null;
   } catch { return null; }
 }
-function keepDraft(k: string, text: string, base: string | null, into: string) { try { sessionStorage.setItem(k, JSON.stringify({ text, base, into })); sessionStorage.setItem(DRAFT_LATEST, k); } catch { /* this screen only */ } }
+function keepDraft(k: string, text: string, base: string | null, baseRev: string | null, into: string) {
+  try { sessionStorage.setItem(k, JSON.stringify({ text, base, ...(baseRev ? { baseRev } : {}), into })); sessionStorage.setItem(DRAFT_LATEST, k); } catch { /* this screen only */ }
+}
 const leavingForHub = () => { try { return !!sessionStorage.getItem(DRAFT_RETURN); } catch { return false; } };
 
 export default function NoteEdit() {
@@ -59,19 +68,21 @@ export default function NoteEdit() {
   const [text, setTextNow] = useState(draft?.text ?? "");
   // the version the person's words were written against: the conflict check is against it, not a later read
   const base = useRef<string | null>(draft?.base ?? null);
+  const baseRev = useRef<string | null>(draft?.baseRev ?? null);
   const intoRef = useRef<string>(draft?.into ?? key ?? "");
-  const setText = (t: string) => { setTextNow(t); keepDraft(draftKey, t, base.current, intoRef.current); };
+  const setText = (t: string) => { setTextNow(t); keepDraft(draftKey, t, base.current, baseRev.current, intoRef.current); };
   const dropDraft = () => { try { sessionStorage.removeItem(draftKey); } catch { /* nothing kept */ } };
   useEffect(() => () => { if (!leavingForHub()) dropDraft(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the vault a new note goes into, kept with the draft: back from the hub, it is the one the person chose
   const [into, setIntoNow] = useState(draft?.into ?? key ?? "");
-  const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, v); };
+  const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, baseRev.current, v); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
-  // the note changed elsewhere (an AI, another device) since it was opened: the person's text stays, and they choose.
-  // `conflictAt`: when it last changed, as the hub said (Keep mine works with it even if their version can't be read)
+  // the note changed elsewhere (an AI, another device, a transcript) since it was opened: the person's text stays, and they choose.
+  // `conflictAt` / `conflictRev`: as the hub said (Keep mine works with them even if their version can't be read)
   const [theirs, setTheirs] = useState<Note | null>(null);
   const [conflictAt, setConflictAt] = useState<string | null>(null);
+  const [conflictRev, setConflictRev] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   // the record's fields: the inputs (from its types' definitions and what it holds) and what the person typed
   const [fields, setFields] = useState<FieldInput[]>([]);
@@ -86,7 +97,7 @@ export default function NoteEdit() {
       if (!live) return;
       if (!n) { setState("error"); setError("There's no such note."); return; }
       if (isCodeNote(n) || isAppOwn(n)) { setState("error"); setError("This note is the app's own, or code: it isn't changed here."); return; }
-      if (!draft) base.current = updatedOf(n);
+      if (!draft) { base.current = updatedOf(n); baseRev.current = bodyRevOf(n); }
       setNote(n); setTextNow(draft?.text ?? n.content ?? ""); setState("ready");
       // its types' field definitions (the vault's own), so each field gets the right input; a type that can't be read
       // leaves its fields as plain text
@@ -125,15 +136,23 @@ export default function NoteEdit() {
           } catch (e) { if (!(e instanceof VaultConflictError) || n >= 20) throw e; }
         }
       }
-      const at = force ? (updatedOf(theirs) ?? conflictAt) : base.current ?? updatedOf(note);
+      const at = force ? (updatedOf(theirs) ?? conflictAt ?? base.current ?? updatedOf(note)) : base.current ?? updatedOf(note);
+      const rev = force ? (bodyRevOf(theirs) ?? conflictRev) : baseRev.current;
       const changed = fieldChanges(fields, values);
-      await c.updateNote(note!.id, { content: text, ...(Object.keys(changed).length ? { metadata: changed } : {}), ...(at ? { if_updated_at: at } : {}) });
+      await c.updateNote(note!.id, {
+        content: text,
+        ...(Object.keys(changed).length ? { metadata: changed } : {}),
+        ...(at ? { if_updated_at: at } : {}),
+        ...(rev ? { if_body_rev: rev } : {}),
+      } as Parameters<typeof c.updateNote>[1]);
       dropDraft();
       // back to the note the person came from (it reads itself again), so Back after it doesn't show it twice
       if (atFirstEntry()) nav(noteHref(target.key, note!.id), { replace: true }); else nav(-1);
     } catch (e) {
       if (e instanceof VaultConflictError && !isNew) {
         setConflictAt(e.currentUpdatedAt);
+        setConflictRev(conflictRevOf(e));
+        setTheirs(null);
         try { setTheirs(await c.getNote(note!.id)); } catch { /* Keep mine still works, from when the hub said it changed */ }
         setState("ready"); setError("This note changed since you opened it (an AI or another device wrote to it).");
         return;
@@ -161,11 +180,11 @@ export default function NoteEdit() {
         <textarea ref={box} className="note-text" aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
           value={text} onChange={(e) => setText(e.target.value)} />
         {error && <div className="error" role="alert"><p>{error}</p>
-          {(theirs || conflictAt) && <>
+          {(theirs || conflictAt || conflictRev) && <>
             <p className="small">Keep mine saves your words over theirs. Use theirs drops your changes.</p>
             <div className="row-buttons">
               <button type="button" className="secondary" onClick={() => void save(true)}>Keep mine</button>
-              {theirs && <button type="button" className="secondary" onClick={() => { base.current = updatedOf(theirs); setNote(theirs); setText(theirs.content ?? ""); setFields(fieldInputs(theirs.metadata, declaredRef.current)); setValues({}); setTheirs(null); setConflictAt(null); setError(""); }}>Use theirs</button>}
+              {theirs && <button type="button" className="secondary" onClick={() => { base.current = updatedOf(theirs); baseRev.current = bodyRevOf(theirs); setNote(theirs); setText(theirs.content ?? ""); setFields(fieldInputs(theirs.metadata, declaredRef.current)); setValues({}); setTheirs(null); setConflictAt(null); setConflictRev(null); setError(""); }}>Use theirs</button>}
             </div>
           </>}
         </div>}

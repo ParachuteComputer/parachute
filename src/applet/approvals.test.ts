@@ -3,7 +3,7 @@
 // what a vault writer, a stranger's key or an old approval put back can and can't make run.
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
+import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, circlesIn, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
 import { sortPick } from "./vaultPick";
 import { appletRecord } from "../../applets/record";
 import { readApplet } from "./discovery";
@@ -251,5 +251,47 @@ describe("a record's pick: \"one\" (proposal 5)", () => {
     const before = await asksHash(subject, "Applets/Rooms", fields);
     expect(await asksHash(subject, "Applets/Rooms", { ...fields, pick: undefined })).toBe(before);
     expect(await asksHash(subject, "Applets/Rooms", { ...fields, pick: "one" })).not.toBe(before);
+  });
+});
+
+describe("Techne circles in an approval (docs/design/TECHNE.md Circles)", () => {
+  const C = "did:plc:garden2circle2aaaaaaaaaa", C2 = "did:plc:bikes22circle2aaaaaaaaaa";
+  const fields = { applet: { contract: 2, id: "rooms", name: "Rooms" } };
+  it("none hashes exactly as before; ticked ones are in the hash, in any order alike", async () => {
+    const before = await asksHash(subject, "Applets/Rooms", fields, {}, null);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, null)).toBe(before);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [])).toBe(before);
+    const both = await asksHash(subject, "Applets/Rooms", fields, {}, null, [C, C2]);
+    expect(both).not.toBe(before);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [C2, C])).toBe(both);
+    expect(await asksHash(subject, "Applets/Rooms", fields, {}, null, [C])).not.toBe(both);
+  });
+  it("signed with the approval and read back by decide; none written when none ticked, or when it is a taking back", () => {
+    const c = approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null, circles: [C2, C] });
+    expect(c.circles).toEqual([C2, C].sort());
+    expect("circles" in approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null, circles: [] })).toBe(false);
+    expect("circles" in approvalContent({ subject, approved: false, code: "c", scope: "s", now: T0, seen: null, circles: [C] })).toBe(false);
+    const d = decide([sign(me, c)], subject, "c", "s", mine, T0, null);
+    expect(d.run && d.content.circles).toEqual([C, C2].sort());
+  });
+  it("circles that can't be read make the approval unreadable, never 'no circles' nor some of them", () => {
+    const base = approvalContent({ subject, approved: true, code: "c", scope: "s", now: T0, seen: null });
+    for (const circles of [[], ["did:plc:short"], [C, C], "x", [C, 1], Array.from({ length: 9 }, (_, i) => `did:web:c${i}.example`)]) {
+      const d = decide([sign(me, { ...base, circles })], subject, "c", "s", mine, T0, null);
+      expect(d.run, JSON.stringify(circles)).toBe(false);
+    }
+  });
+});
+
+describe("Techne circles: read, hashed, decided, as approvalFor runs it", () => {
+  it("the circles the newest approval holds make its asks: it runs; the hash without them doesn't", async () => {
+    const C = "did:plc:garden2circle2aaaaaaaaaa";
+    const fields = { applet: { contract: 2, id: "rooms", name: "Rooms" } };
+    const asks = await asksHash(subject, "Applets/Rooms", fields, {}, null, [C]);
+    const events = [sign(me, approvalContent({ subject, approved: true, code: "c", scope: asks, now: T0, seen: null, circles: [C] }))];
+    const read = circlesIn(events, subject, mine, T0, null);
+    expect(read).toEqual([C]);
+    expect(decide(events, subject, "c", await asksHash(subject, "Applets/Rooms", fields, {}, pickIn(events, subject, mine, T0, null), read), mine, T0, null).run).toBe(true);
+    expect(decide(events, subject, "c", await asksHash(subject, "Applets/Rooms", fields, {}, null, null), mine, T0, null)).toMatchObject({ run: false, why: "other" });
   });
 });

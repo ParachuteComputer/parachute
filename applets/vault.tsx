@@ -40,7 +40,7 @@ type Rec = { id: string; path: string; title: string; createdAt: string | null; 
   own?: boolean;
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
-  body?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
+  body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 type Where = { field: string; op: string; value: unknown };
 type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
@@ -771,7 +771,7 @@ function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: strin
 /** The applets kept in a vault (the person's own, an AI's), one step from its notes: each a tap away, where its card
  *  asks before it runs. (Parachute Simplified's home was Notes, which listed them; its home is Vault now.) */
 function AppletsScreen({ v, back }: { v: Held; back: { label: string; onPress: () => void } }) {
-  type Kept = { id: string; name: string; glyph: string; href: string; allowed: boolean; copyOf?: string };
+  type Kept = { id: string; name: string; glyph: string; href: string; allowed: boolean; copyOf?: string; files?: string[] };
   const [list, setList] = useState<Kept[] | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const load = () => vaults.applets(v.key).then((a: Kept[]) => { setList(a); setFailed(null); }, setFailed);
@@ -784,7 +784,7 @@ function AppletsScreen({ v, back }: { v: Held; back: { label: string; onPress: (
       {failed ? <Problem error={failed} onRetry={load}>{`${v.name}'s applets couldn't be read`}</Problem>
         : !list ? <Loading />
         : list.length ? <List label={`Applets in ${v.name}`} hideLabel rows={list.map((a) => ({ key: a.id, glyph: a.glyph, title: a.name,
-            meta: [a.copyOf ? `your copy of Parachute's ${a.copyOf}` : "", a.allowed ? "" : "asks before it runs"].filter(Boolean).join(" · "), onPress: () => void app.open(a.href) }))} />
+            meta: [a.copyOf ? `your copy of Parachute's ${a.copyOf}` : "", a.files?.length ? `${a.files.length} files of its own: ${a.files.join(", ")}` : "", a.allowed ? "" : "asks before it runs"].filter(Boolean).join(" · "), onPress: () => void app.open(a.href) }))} />
         : <Empty>No applets in {v.name} yet. Ask your AI for one: it writes it here, and it asks you before it runs.</Empty>}
     </Page>
   );
@@ -1065,7 +1065,12 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   // a read that fails once the record shows says so and keeps it (the next change reads it again)
   // the latest read or save wins: a read that lands after a later one (reads can land out of order) changes nothing
   const seq = useRef(0);
-  const load = () => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; return vaults.get(v.key, idRef.current).then((x: Rec) => { if (n !== seq.current) return; shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
+  // `keep`: the body and its revision stay as they are (the read after a change without a body, while words are written:
+  // the hub's body now may hold a transcript's words, which the next save would write over)
+  const load = (keep = false) => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; const had = keep ? rRef.current : null;
+    return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
+    const x = had ? { ...y, body: had.body, body_rev: had.body_rev } : y;
+    shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
@@ -1081,15 +1086,15 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   const change = async (c: Record<string, unknown>, done?: string) => {
     if (!r) return;
     try {
-      const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...c });
+      const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       // what the save hands back shows at once (its links come with the read after)
-      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
-      await load(); if (done) toast(done); return x;
+      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, body_rev: c.body !== undefined ? x.body_rev : cur.body_rev, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
+      await load(c.body === undefined && editingRef.current !== null); if (done) toast(done); return x;
     }
     catch (e: any) {
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
       toast(/conflict/.test(said(e)) ? "It changed meanwhile. It's read again: try once more." : `Not saved: ${said(e)}`, { error: true });
-      if (/conflict/.test(said(e))) void load();
+      if (/conflict/.test(said(e))) void load(c.body === undefined && editingRef.current !== null);
       throw e;
     }
   };
@@ -1119,9 +1124,9 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
         // here opens it again
         if (!gone.current) { setR(n); setMadeId(x.id); onMade?.(x.id); } else onSaved?.(n);
       } else {
-        const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, body: text });
+        const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, ...(rRef.current?.body_rev ? { if_body_rev: rRef.current.body_rev } : {}), body: text });
         kept.current = text;
-        const cur = rRef.current, n = cur ? { ...cur, ...(x?.id ? x : {}), body: text, links: cur.links } : x;
+        const cur = rRef.current, n = cur ? { ...cur, ...(x?.id ? x : {}), body: text, body_rev: x?.body_rev, links: cur.links } : x;
         ++seq.current; shownRef.current = n; rRef.current = n;
         if (!gone.current) setR(n);
         onSaved?.(n);
@@ -1183,7 +1188,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
     if (ok) { setEditing(null); setState(""); void load(); }
   };
-  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<ReadProblem error={failed} v={v} onRetry={load}>This record couldn't be read</ReadProblem></>;
+  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
@@ -1201,8 +1206,8 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>
       <div className="chips">
-        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`)}>×</Button>}</span>)}
-        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } })}>×</Button>}</span>)}
+        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
         ? (auto

@@ -31,8 +31,7 @@ import { createThemeModule } from "../applet/modules/theme";
 import { createPageModule } from "../applet/modules/page";
 import { vaultDeps } from "../applet/vaultDeps";
 import { asksOf } from "../applet/approvals";
-import type { VaultRef } from "../applet/vaultPick";
-import { approvalFor, subjectOf as approvalSubject } from "../applet/approvalStore";
+import { approvalFor, subjectOf as approvalSubject, type Picked } from "../applet/approvalStore";
 import { SECTION_MAX, SECTION_MIN } from "../applet/settingsSection";
 import { useApplets, type Keyed } from "../applet/useApplets";
 import type { Manifest } from "../applet/manifest";
@@ -120,7 +119,8 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
       // to APPROVALS_WAIT_MS before it starts, and heard whenever it comes after
       // the asks' hash with the pick the newest approval holds (docs/ACCESS.md proposal 5), as the applet's own screen
       // takes it: without it, an applet allowed with a pick would read as other asks here, and be revoked
-      const asks = (vaults: VaultRef[] | null) => asksOf(approvalSubject(rec, a.noteId, a.manifest.id), a, (n.metadata ?? {}) as Record<string, unknown>, [], vaults);
+      // (and the Techne circles it holds, likewise)
+      const asks = (p: Picked) => asksOf(approvalSubject(rec, a.noteId, a.manifest.id), a, (n.metadata ?? {}) as Record<string, unknown>, [], p.vaults, p.circles);
       // judged on the grant as it is when the answer comes (an Allow made meanwhile is newer than an old taking back),
       // also when the answer comes after Settings was left: the grant is this device's either way
       const takenBack = (d: Awaited<ReturnType<typeof approvalFor>>) => !!d && !d.run && (d.why === "withdrawn" || d.why === "other") && !!d.newest

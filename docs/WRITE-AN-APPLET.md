@@ -28,7 +28,7 @@ nothing new: then the new version runs with a quiet line naming you, and the per
 | `fields.pick` | Optional: `"one"` for an applet that reaches across vaults one vault at a time (a whole-vault applet held to one vault): the card asks which one, its own vault chosen. Absent: as many as the person ticks. |
 | `fields.services` | Optional: the servers it talks to, through the app (below). |
 | `fields.settings` | Optional: a section of Settings it draws, under a heading: `{ name, screen }` (below). |
-| `body` | The code: one self-contained file. |
+| `body` | The code: one module. A big applet may also have files of its own beside it (below). |
 
 ### The manifest (`fields.applet`)
 
@@ -145,6 +145,11 @@ person's yes is signed for that one thing. Call `techne.me()` for who it acts as
 input })` for a method in TECHNE.md's table; any other method is refused. Techne's AppView can't be one of its
 `services`. Level 8. A worked one: `applets/techne.tsx`.
 
+A circle's posts need `circles`: `"circles": [{ "id": "did:plc:…", "name": "Garden" }]`, each circle's collective DID
+and your name for it. The person ticks which ones it may use, on its card. A circle method (`listCirclePosts`,
+`createCirclePost`, …) names its circle in `collective`. A circle not ticked is `not_granted`; one your card doesn't
+name is `out_of_scope`. `deleteCirclePost` deletes only a post your applet made itself.
+
 ## The code
 
 For `tsx` or `jsx`: one module. Its **default export is a React component** (a function, or what `memo` returns), and
@@ -156,7 +161,7 @@ the app renders it. It may `await` at its top level. It may import only these:
 | `react-dom`, `react-dom/client` | ReactDOM, if you need it (the app already renders your default export) |
 | `parachute` | The app's kit, below |
 
-Nothing else: no npm packages, no other files, no network, no storage. Put CSS in a `<style>` element inside your
+Nothing else: no npm packages, no files but its own (below), no network, no storage. Put CSS in a `<style>` element inside your
 component, or in `style={…}`. Write plain, working code: types are stripped, not checked.
 
 For `html`: a page, run as written, with the same kit on `window.parachute`.
@@ -227,7 +232,7 @@ The kit is the standard library: for each thing an applet needs, there is one pa
 all look and behave as one app and follow the person's theme. The one place to look is the catalogue,
 [COMPONENTS.md](COMPONENTS.md): every part with when to use it, what to use instead, its props and an example. It is
 made from the kit itself (`src/kit/catalogue.ts`, `npm run catalogue`), and the app draws it live in the person's look
-at Settings › Your AI › Parts for building applets. Reach for the part before writing your own:
+at Applets › Parts for building applets. Reach for the part before writing your own:
 
 | To | Use |
 |---|---|
@@ -269,10 +274,10 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `onBack(cb)` | While held, the app's Back (its bar's ‹, and Android's Back) calls `cb` instead of leaving: close a screen of your own there (a record opened from a list), and the person stays in the applet. Hold it only while such a screen is open: `useEffect(() => (open ? onBack(() => setOpen(null)) : undefined), [open])`. The newest held is called first; it returns the function that lets go. Hold it in the tap's own handler or the effect that tap's render runs, not after a read: the app gives one Back each time it holds more during the person's tap in it (at most 8 waiting), and a hold made without a tap, or any Back past those, leaves as before. An app from before 11-23 doesn't have it (`typeof onBack`). |
 | `onOpen(cb)` | `cb({ note: { id, path }, screen })` when the person opened a note in it (now, and each time after). |
 | `vault.queryRecords({ pathPrefix, tag, search, limit, includeBody, includeFields, orderBy, sort, offset, fields, includeLinks })` | Records in folders it may read: `{ id, path, updatedAt }`, and with `tag`, `includeBody` or `includeFields` also `tags` and `fields` (and with `includeBody` the `body`). 50 at most a page, newest changed first; `offset` (up to 5,000) gives the next: asked within a minute at the offset the last page ended at, with the same words, it goes on from there, one read, not a read of every page before it. With nothing changed it hands back what reading from the start would; if more than five records before where it reads are removed meanwhile (records it can't see too; and in an order by when changed or by a field, ones changed, which move), one is missed for each past five: read again from `offset: 0` to be sure. The hub's own words, the folder kept: `orderBy` (`updated_at`, `created_at`, or a field's name; not `link_count`), `sort` (`asc`, `desc`), `fields` to filter by a field (a value, `{ course: "soup" }` or `{ done: true }`, or operators, `{ serves: { gte: 2 } }`, with eq, ne, gt, gte, lt, lte, in, not_in, exists, for text and numbers), `includeLinks` (below). Ordering by a field takes one folder (`pathPrefix`, when it may read more than one). A `search` is one page, ranked by the hub: no `offset`, `orderBy` or `sort` with it, and with `includeBody` or `includeLinks` at most 20. On a 0.8 hub, `created_at` and a field the vault doesn't index can't order, nor take an operator (a 400). An app from before 11-23 refuses these words (a 400). |
-| `vault.getRecord(idOrPath, { includeLinks? })` | One record it may read, with its body and its fields and tags. With `includeLinks`, its `links` both ways (`{ sourceId, targetId, relationship, fields, createdAt, sourceNote, targetNote }`, each end `{ id, path, tags, fields, createdAt, updatedAt }`), only those whose other end is in a folder it may read. |
+| `vault.getRecord(idOrPath, { includeLinks? })` | One record it may read, with its body and its `body_rev` (the body's revision, for `updateRecord`'s `if_body_rev`), and its fields and tags. With `includeLinks`, its `links` both ways (`{ sourceId, targetId, relationship, fields, createdAt, sourceNote, targetNote }`, each end `{ id, path, tags, fields, createdAt, updatedAt }`), only those whose other end is in a folder it may read. |
 | `vault.listTags()` | The tags (and types) on the records in its folders, each with how many there carry it: `[{ name, count }]`, from the first 5,000 records of each folder. Never a tag only on records outside them. |
 | `vault.createRecord({ path, body, types?, tags?, fields? })` | A new record, in a folder it may `create` in, with its types, tags and fields: `{ id, path, types, tags, fields, updatedAt }` (`getRecord` for its body). Its types and tags are only those its card's `fields.opens` names for that folder: another is refused (403, `not_granted`), as is a path outside its folders (`out_of_scope`), the error's message saying which. A body may be up to 500 KB, here and in `updateRecord` (before 11-23, 7 KB). |
-| `vault.updateRecord(id, { if_updated_at, body?, fields?, types?, tags? })` | A change to a record it may `update`, in one call: a new body, fields merged (`null` removes one), and `types` / `tags` as `{ add, remove }`. `if_updated_at` is required: the record's `updatedAt` as you read it. Resolves the record as saved (`{ id, path, updatedAt, … }`: keep its `updatedAt` for the next change). If someone changed it since, it rejects with an error whose `status` is `409` (`name`: `VaultConflictError`): read it again, and change that. |
+| `vault.updateRecord(id, { if_updated_at, if_body_rev?, body?, fields?, types?, tags? })` | A change to a record it may `update`, in one call: a new body, fields merged (`null` removes one), and `types` / `tags` as `{ add, remove }`. `if_updated_at` is required: the record's `updatedAt` as you read it. A new `body` over one you read: pass `if_body_rev`, the read's `body_rev` (a record with its body has one; an app from before 12-01 gives none, so send it only when you have it). A transcript or a trigger writes the body without moving `updatedAt`; with `if_body_rev` the save is refused rather than written over it. Resolves the record as saved (`{ id, path, updatedAt, body_rev, … }`: keep its `updatedAt` and `body_rev` for the next change). If someone changed it since, it rejects with an error whose `status` is `409` (`name`: `VaultConflictError`): read it again, keep the person's words, and change that. |
 | `app.recent({ limit })` | With `recent`: the newest notes across the vaults the person gave the applet (its pick: [ACCESS.md](ACCESS.md) proposal 5), newest first: `{ vaultName, title, updatedAt, href }`. Titles only: no folder, never content. `limit` up to 40. |
 | `app.pins()` | With `pins`: what is on the person's bar: `{ name, glyph, href, home }`. |
 | `app.copy(text)` | With `copy`: puts text on the clipboard while the person taps in the applet (up to 2,000 characters). Resolves to whether it went. |
@@ -306,7 +311,7 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `services.card(id, event)` | With `approvals`: Uni's card in that signed message, as the app checked it: `{ kind, refused, rows: [{ rid, credential, action, class, scope, ttl_s, uses, expires, always_unlock, answer, … }] }`. Never a key. |
 | `services.answer(id, event, "approve" \| "deny", rids)` | On a tap: the app asks for the unlock when it must, seals the answer with the approval key and sends it. Resolves `{ view, sent, failed? }`. A tap answers once. |
 | `services.secret(id, event)`, `services.forgetSecret(id, event)` | On a tap: the app's own sheet takes the secret (`{ sent }`); or asks the requester to forget it. |
-| `vaults.list()`, `vaults.hubs()`, `vaults.types(vault)`, `vaults.folders(vault, under?)` (the top folders that hold notes of no type, `[{ name, count }]`, from one read; `under` a folder, `"Notion/"`, the folders in it by their full names; an older app or vault has none), `vaults.query(vault, { type, tag, search, path, outside, where, sort, limit, offset })`, `vaults.get(vault, id)`, `vaults.file(vault, id, path)`, `vaults.history(vault, id)`, `vaults.version(vault, id, ix)`, `vaults.update(vault, id, { if_updated_at, body?, fields?, types?, tags? })`, `vaults.create(vault, { path, body, types?, tags?, fields? })`, `vaults.watch(vault, type, cb)`, `vaults.packs(vault)`, `vaults.addPack(vault, id)`, `vaults.importNotion(vault)` | With `vaults` (Vault's, [VAULT.md](VAULT.md); its card says it, stressed): the vaults the person gave it, and no other (its pick, [ACCESS.md](ACCESS.md) proposal 5: a call naming another fails with "not one of the vaults you gave it") (`{ key, name, host, mine, home, level, connector, view, reach }`: `connector` where an AI connects, `view` where a published record is read (add its id; null where the hub has no such page, as on Parachute Cloud for now), `reach` who can open the vault's address: `this-device`, `network` or `anyone`), each hub they are on with its one address for an AI (`{ host, address, vaults }`: `<hub>/mcp`, every vault the person gives the AI; `null` where each vault keeps its own; an app from before 11-21 has no `hubs`), each one's types with counts and fields, a page of records (`{ records, more }`, 200 at most; a record says `own: true` when it is the app's own (its settings, approvals, receipts, saved views and theme, what sits in `Parachute/` or `.parachute/`, or an applet's or a component's record), which a list of what the person wrote leaves out; a record with no name of its own has a `title` made of its type and first words, or its date; `where` is `[{ field, op, value }]`, `op` one of eq, ne, gt, gte, lt, lte, in, not_in, exists; `sort` is `{ by, dir }`), one record with its links both ways, a picture attached to it as a `Blob` (`path` as its words link it, `/api/storage/…`; only a file the hub lists as that record's, 25 MB at most: give it to `Note` as `fetchBlob` to draw its pictures; an app from before 11-22 doesn't have it), its kept versions, a change (to the version read: `if_updated_at` must be the record's) or a new record in one call, and `cb({ upsert } \| { remove })` as changes land (it returns the function that stops it). `packs` lists Parachute's starter packs and the vault's installed ones; `addPack` applies one of Parachute's own ([PACKS.md](PACKS.md)); `importNotion`, during a tap, opens the app's own picker for a Notion export and brings it in as a pack; an app from before 11-21 doesn't have them (check `typeof vaults.addPack`, `typeof vaults.importNotion`). Never code, an applet's, a component's or the app's own records, nor publishing (the `publish`/`published` tag or field: that is `sharing`'s), and a change to a published record asks the person first; nor `Applets/`, `Parachute/` (but saved views in `Parachute/Views/`) or `.parachute/`. A change to a vault Parachute only reads asks the person first. |
+| `vaults.list()`, `vaults.hubs()`, `vaults.types(vault)`, `vaults.folders(vault, under?)` (the top folders that hold notes of no type, `[{ name, count }]`, from one read; `under` a folder, `"Notion/"`, the folders in it by their full names; an older app or vault has none), `vaults.query(vault, { type, tag, search, path, outside, where, sort, limit, offset })`, `vaults.get(vault, id)`, `vaults.file(vault, id, path)`, `vaults.history(vault, id)`, `vaults.version(vault, id, ix)`, `vaults.update(vault, id, { if_updated_at, if_body_rev?, body?, fields?, types?, tags? })`, `vaults.create(vault, { path, body, types?, tags?, fields? })`, `vaults.watch(vault, type, cb)`, `vaults.packs(vault)`, `vaults.addPack(vault, id)`, `vaults.importNotion(vault)` | With `vaults` (Vault's, [VAULT.md](VAULT.md); its card says it, stressed): the vaults the person gave it, and no other (its pick, [ACCESS.md](ACCESS.md) proposal 5: a call naming another fails with "not one of the vaults you gave it") (`{ key, name, host, mine, home, level, connector, view, reach }`: `connector` where an AI connects, `view` where a published record is read (add its id; null where the hub has no such page, as on Parachute Cloud for now), `reach` who can open the vault's address: `this-device`, `network` or `anyone`), each hub they are on with its one address for an AI (`{ host, address, vaults }`: `<hub>/mcp`, every vault the person gives the AI; `null` where each vault keeps its own; an app from before 11-21 has no `hubs`), each one's types with counts and fields, a page of records (`{ records, more }`, 200 at most; a record says `own: true` when it is the app's own (its settings, approvals, receipts, saved views and theme, what sits in `Parachute/` or `.parachute/`, or an applet's or a component's record), which a list of what the person wrote leaves out; a record with no name of its own has a `title` made of its type and first words, or its date; `where` is `[{ field, op, value }]`, `op` one of eq, ne, gt, gte, lt, lte, in, not_in, exists; `sort` is `{ by, dir }`), one record with its links both ways, a picture attached to it as a `Blob` (`path` as its words link it, `/api/storage/…`; only a file the hub lists as that record's, 25 MB at most: give it to `Note` as `fetchBlob` to draw its pictures; an app from before 11-22 doesn't have it), its kept versions, a change (to the version read: `if_updated_at` must be the record's; a new body passes `if_body_rev`, the read's `body_rev`) or a new record in one call, and `cb({ upsert } \| { remove })` as changes land (it returns the function that stops it). `packs` lists Parachute's starter packs and the vault's installed ones; `addPack` applies one of Parachute's own ([PACKS.md](PACKS.md)); `importNotion`, during a tap, opens the app's own picker for a Notion export and brings it in as a pack; an app from before 11-21 doesn't have them (check `typeof vaults.addPack`, `typeof vaults.importNotion`). Never code, an applet's, a component's or the app's own records, nor publishing (the `publish`/`published` tag or field: that is `sharing`'s), and a change to a published record asks the person first; nor `Applets/`, `Parachute/` (but saved views in `Parachute/Views/`) or `.parachute/`. A change to a vault Parachute only reads asks the person first. |
 | `vaults.changes(vault, since, offset?)`, `vaults.compare(vault, id, before, after)`, `vaults.restore(vault, id, ix, ifUpdatedAt?)`, `vaults.remove(vault, id, ifUpdatedAt)` | With `vaults`, level 5 (Vault's Changes, [VAULT.md](VAULT.md)): what changed since an ISO time, newest first (`{ changes, deletes, more }`; each change `{ key, id, path, title, op: created \| changed \| deleted \| restored, at, via, kind, by, mine, before, after, gone, own }`, `before`/`after` the versions holding each side, null for none or for as it is now; `deletes: "hidden"` when the hub won't list deleted records to this app); a change's two sides (`{ before, after }`, each `{ path, body, fields, types?, tags? }` or null); putting a record back as a version holds it, a deleted one too (to the version read: `ifUpdatedAt` must be the record's, and none for a deleted one), which is a change of its own in history; and taking away a record an AI made (its tombstone is kept). The same refusals as `update`: never code, an applet's, a component's or the app's own records; what comes back published, or a change to one that is, asks the person first. |
 | `vaults.others()`, `vaults.hide(ref, hidden)`, `vaults.openOther(ref)` | Parachute's own Vault only (T-476); refused to any other applet. The vaults the person reaches that this device doesn't hold (`{ ref, name, host, mine, may, hidden, elsewhere, page }`), a vault hidden from its list or shown again, and one opened for reading (both during a tap). Its `vaults.list()` rows also carry `ref`, `may` (someone else's: what the person may do there, where its door said), `hidden` and `aiPage`. |
 | `vaults.words(vault)`, `vaults.say(vault, line)` | Parachute's own Vault only (T-476); refused to any other applet. What the person says of a vault for their AI, kept by the vault's door and repeated to an AI connected to every vault: `{ for, main, shared }`, or `null` from a door that keeps none. `say` sets the one line (empty clears it), during a tap; it throws the door's own words when the sign-in may not say it. |
@@ -402,7 +407,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12. A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
@@ -505,7 +510,7 @@ An applet looks like the rest of Parachute without any CSS of its own. Three ste
    `Drawer` holds a detail or a short form, and `toast` says what an action did. Each part follows the person's
    theme and their look (paper, almanac, book, daylight), light and dark, on a phone and a computer. Every part,
    with when to use it and the code that draws it: [COMPONENTS.md](COMPONENTS.md); drawn live in the app at
-   Settings › Your AI › Parts for building applets.
+   Applets › Parts for building applets.
 2. **Plain HTML is drawn too.** `<h1>`, `<p>`, `<ul>`, `<table>`, `<blockquote>`, `<button>`, `<input>` and
    `<select>` come out in the theme. That is for an applet written as an HTML page, where the parts' classes give
    the same look as the parts (`<button class="pa-button pa-primary">`, `<div class="pa-card">`), and for text in
@@ -546,6 +551,43 @@ With this repo checked out, the shortest way in is to copy the starter and check
   each field it may leave out), compiles the code with the app's compiler, refuses what the frame won't load (an npm
   package, a relative file), and says which parts need a higher `needs` and what the kit would draw instead.
   `--strict` fails on a warning too.
+
+## An applet of several files
+
+A small applet is one record. A big one (a few hundred lines and up) can be a folder: its main record, and files of
+its own beside it, each a record in the folder named after it. The main record imports them by path:
+
+```
+Applets/Reading                 the applet: tagged applet, its manifest in fields, its main module in body
+Applets/Reading/books           extension tsx: what a book is, the one read the screens share
+Applets/Reading/shelf           extension tsx: a part of its own
+Applets/Reading/styles          extension css: its own CSS, on the theme's variables
+```
+
+```tsx
+import { Shelf } from "./shelf";
+import { useBooks } from "./books";
+import "./styles.css";
+```
+
+- A file is `./name` (a TSX or JSX module) or `./name.css` (CSS); `name` is lower-case letters, digits and dashes, 40
+  at most. Only its own folder, one level: no `../`, no `./a/b`. 24 files at most, and keep nothing else in the folder.
+  A file carries no tags (a record there tagged `applet` or `component` is that, not a file).
+- A file may import what the main record may (`react`, `parachute`) and the applet's other files; only the main record
+  imports a component (`component:<id>`).
+- The files are the applet's code. Its hash covers every file, so a change to any one is a change to the applet: the
+  card asks again before the new version runs (always: the quiet line for a change your AI made is for applets of one
+  record), lists the files ("Has 4 files of its own in its folder") and names the file that changed. A file written
+  while the applet is open is seen at once, as a change to its record is. Vault's list of applets says the same.
+- They are the app's own records, as the applet's is: no applet writes one, and they don't show among a vault's notes.
+  That holds for every record with the extension `css`: a vault keeps CSS only as an applet's.
+- Give the record `"needs": 13`: an older app can't load the files, and says "Update Parachute" instead.
+- Write each file with `create-record` (`path: "Applets/Reading/shelf"`, `extension: "tsx"`, no tags), and change one
+  with `update-record`, as for the main record. Check the whole folder first: `npx vite-node scripts/check-applet.ts
+  <stem> --strict` reads the files from a folder named `<stem>` beside `<stem>.json`.
+
+Parachute's own applets are one record each, and bring in nothing from a vault: a copy made with Make it mine is one
+record too, until Parachute's own are folders.
 
 ## A project of many files
 

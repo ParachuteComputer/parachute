@@ -97,7 +97,9 @@ async function writeCarried(given: Carried, o: { keepHeld?: boolean }): Promise<
     // a record that holds more than the app writes (another tag, another field, a second row at the path: someone else's
     // doing) is deleted and made again, so it reads as the app's
     const clean = was && rows.length === 1 && appsShape(was);
-    if (was && clean) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) } as never);
+    const rawRev = (was as { body_rev?: unknown } | undefined)?.body_rev;
+    const wasRev = typeof rawRev === "string" && rawRev ? rawRev : "";
+    if (was && clean) await client.updateNote(was.id, { content: body, metadata: { allowed: c }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}), ...(wasRev ? { if_body_rev: wasRev } : {}) } as never);
     else {
       for (const r of rows) await client.deleteNote(r.id);
       await client.createNote({ path, content: body, tags: [CARRIED_TAG], metadata: { allowed: c } } as never);

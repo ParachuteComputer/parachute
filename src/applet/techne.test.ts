@@ -6,19 +6,21 @@ import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { createTechneModule, type TechneDeps } from "./modules/techne";
 import { createTechneGrants, type Signed } from "./techneGrants";
-import { capRecord, capScope, checkCall, isTechneOrigin, parseTechne, techneLines, type Techne, type TechneCap } from "./techne";
+import { CIRCLE_SPACE, capRecord, techneServices, capScope, checkCall, isTechneOrigin, parseTechne, techneLines, type Techne, type TechneCap } from "./techne";
 import { APPROVAL_KIND, approvalContent, decide, dOf, revokeFloor, type SignedEvent, type Subject } from "./approvals";
 import { readApplet } from "./discovery";
 import { grantKey, grantLines, grantOf } from "./grant";
 import { faceOf, faceTexts } from "./face";
 import { parseManifest } from "./manifest";
 
-const T: Techne = { at: "https://techne.example/", can: ["read", "post", "follow"] };
+// made up: two circles the applet names, the first ticked
+const C = "did:plc:garden2circle2aaaaaaaaaa", C2 = "did:plc:bikes22circle2aaaaaaaaaa";
+const T: Techne = { at: "https://techne.example/", can: ["read", "post", "follow"], circles: [{ id: C, name: "Garden" }, { id: C2, name: "Bikes" }] };
 const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };
 
 /** An applet's techne module over the real grant store, a person who answers `answer` on the sheet, and an AppView
  *  that records each request it is sent. */
-function applet(o: { techne?: Techne; answer?: "yes" | "no" | "untapped"; signed?: Signed | null; grants?: ReturnType<typeof createTechneGrants>; key?: string } = {}) {
+function applet(o: { techne?: Techne; answer?: "yes" | "no" | "untapped"; signed?: Signed | null; grants?: ReturnType<typeof createTechneGrants>; key?: string; circles?: string[] } = {}) {
   const grants = o.grants ?? createTechneGrants(mem());
   const sent: string[] = [], asked: string[] = [];
   const t = o.techne ?? T, key = o.key ?? "grant-1", subject = "vault\u0000NOTE";
@@ -28,6 +30,7 @@ function applet(o: { techne?: Techne; answer?: "yes" | "no" | "untapped"; signed
     grant: (cap) => grants.grant(subject, key, cap, o.signed ?? null),
     send: async (http, nsid) => { sent.push(`${http} ${nsid}`); return { status: 200, body: { ok: nsid } }; },
     me: async () => ({ did: "did:plc:test" }),
+    circles: async () => o.circles ?? [C],
   };
   const m = createTechneModule(t, deps);
   const call = (method: string, extra: Record<string, unknown> = {}) => {
@@ -48,18 +51,18 @@ describe("no write without the grant", () => {
   });
   it("a write asks first; Not now sends nothing", async () => {
     const a = applet({ answer: "no" });
-    await expect(a.call(POST, { input: { collective: "did:plc:c", post: { text: "hi", createdAt: "2026-11-23T00:00:00Z" } } })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(a.call(POST, { input: { collective: C, post: { text: "hi", createdAt: "2026-11-23T00:00:00Z" } } })).rejects.toMatchObject({ code: "not_granted" });
     expect(a.asked).toEqual(["post"]);
     expect(a.sent).toEqual([]);
   });
   it("without a tap in the applet there is no sheet and nothing is sent", async () => {
     const a = applet({ answer: "untapped" });
-    await expect(a.call(POST, { input: {} })).rejects.toThrow(/while you tap/);
+    await expect(a.call(POST, { input: { collective: C } })).rejects.toThrow(/while you tap/);
     expect(a.sent).toEqual([]);
   });
   it("a write its card doesn't name is refused without asking", async () => {
     const a = applet({ techne: { at: T.at, can: ["read"] } });
-    await expect(a.call(POST, { input: {} })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(a.call(POST, { input: { collective: C } })).rejects.toMatchObject({ code: "out_of_scope" });
     expect([a.asked, a.sent]).toEqual([[], []]);
   });
   it("a method no capability lists is never sent, whatever the card says: the account, sign-in methods, a collective", async () => {
@@ -70,8 +73,8 @@ describe("no write without the grant", () => {
   });
   it("Allow holds it: the post goes, and the next one doesn't ask", async () => {
     const a = applet();
-    await a.call(POST, { input: {} });
-    await a.call(POST, { input: {} });
+    await a.call(POST, { input: { collective: C } });
+    await a.call(POST, { input: { collective: C } });
     expect(a.asked).toEqual(["post"]);
     expect(a.sent).toEqual([`POST ${POST}`, `POST ${POST}`]);
   });
@@ -80,18 +83,18 @@ describe("no write without the grant", () => {
 describe("a grant is scoped to one capability", () => {
   it("post held, follow still asks (and Not now leaves it unsent)", async () => {
     const grants = createTechneGrants(mem());
-    await applet({ grants }).call(POST, { input: {} });
+    await applet({ grants }).call(POST, { input: { collective: C } });
     const b = applet({ grants, answer: "no" });
-    await b.call(POST, { input: {} });
+    await b.call(POST, { input: { collective: C } });
     await expect(b.call(FOLLOW, { input: { subject: "did:plc:y" } })).rejects.toMatchObject({ code: "not_granted" });
     expect(b.asked).toEqual(["follow"]);
     expect(b.sent).toEqual([`POST ${POST}`]);
   });
   it("is bound to the card it was given under: a changed card asks again", async () => {
     const grants = createTechneGrants(mem());
-    await applet({ grants }).call(POST, { input: {} });
+    await applet({ grants }).call(POST, { input: { collective: C } });
     const changed = applet({ grants, key: "grant-2", answer: "no" });
-    await expect(changed.call(POST, { input: {} })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(changed.call(POST, { input: { collective: C } })).rejects.toMatchObject({ code: "not_granted" });
     expect(changed.sent).toEqual([]);
   });
   it("checkCall: each method needs its own capability", () => {
@@ -106,17 +109,17 @@ describe("review findings", () => {
     const grants = createTechneGrants(mem());
     const notWritten: Signed = { holds: async () => false, sign: async () => false };
     const a = applet({ grants, signed: notWritten });
-    await a.call(POST, { input: {} });
-    await a.call(POST, { input: {} });
+    await a.call(POST, { input: { collective: C } });
+    await a.call(POST, { input: { collective: C } });
     expect(a.asked).toEqual(["post"]);
     expect(a.sent).toEqual([`POST ${POST}`, `POST ${POST}`]);
     await grants.takeBack(a.subject, "post", notWritten);
     const after = applet({ grants, signed: notWritten, answer: "no" });
-    await expect(after.call(POST, { input: {} })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(after.call(POST, { input: { collective: C } })).rejects.toMatchObject({ code: "not_granted" });
   });
   it("a Revoke anywhere forgets what the applet held (Settings lists only allowed applets' lines)", async () => {
     const grants = createTechneGrants(mem());
-    await applet({ grants }).call(POST, { input: {} });
+    await applet({ grants }).call(POST, { input: { collective: C } });
     expect(grants.listed("vault\u0000NOTE").map(([c]) => c)).toEqual(["post"]);
     grants.keepOnly(new Set(["vault\u0000OTHER"]));
     expect(grants.listed("vault\u0000NOTE")).toEqual([]);
@@ -137,11 +140,11 @@ describe("review findings", () => {
 describe("revocation", () => {
   it("Take back: the next write asks again, in the same running applet", async () => {
     const a = applet();
-    await a.call(POST, { input: {} });
+    await a.call(POST, { input: { collective: C } });
     await a.grants.takeBack(a.subject, "post", null);
     expect(a.grants.listed(a.subject)).toEqual([]);
     const after = applet({ grants: a.grants, answer: "no" });
-    await expect(after.call(POST, { input: {} })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(after.call(POST, { input: { collective: C } })).rejects.toMatchObject({ code: "not_granted" });
     expect(after.sent).toEqual([]);
   });
 });
@@ -180,11 +183,11 @@ function signedDevice(events: SignedEvent[] = [], clock = { now: T0 }, under = 1
 describe("signed: one capability, one approval", () => {
   it("Allow signs an approval of exactly that capability; a second device reads it and doesn't ask", async () => {
     const dev = signedDevice();
-    await applet({ signed: dev.signed }).call(POST, { input: {} });
+    await applet({ signed: dev.signed }).call(POST, { input: { collective: C } });
     expect(dev.events).toHaveLength(1);
     expect(JSON.parse(dev.events[0].content)).toMatchObject({ subject: { record: "01TECHNE/Posting on Techne" }, scope: "techne:post:1:asks1", approved: true });
     const other = applet({ signed: signedDevice(dev.events).signed, answer: "no" });
-    await other.call(POST, { input: {} });
+    await other.call(POST, { input: { collective: C } });
     expect(other.asked).toEqual([]);
   });
   it("a post approval doesn't count for follow, and an edited one counts for nothing", async () => {
@@ -255,8 +258,8 @@ describe("the declaration and the card", () => {
   });
   it("the card: read stressed, the writes it may ask for on one line; part of the grant's key only when declared", async () => {
     expect(techneLines(T).map((l) => l.text)).toEqual([
-      "Read what you see on Techne at techne.example, your private circles included, as you (with your key)",
-      "Will ask you once before it can post as you in your circles, or follow people as you (anyone can see who you follow) at techne.example",
+      "Read what you see on Techne at techne.example as you (with your key), and the circles you tick below",
+      "Will ask you once before it can post as you in the circles you tick (and delete what it posted), or follow people as you (anyone can see who you follow) at techne.example",
     ]);
     const m = parseManifest({ contract: 2, id: "t", name: "T" });
     if (!m.ok) throw new Error(m.error);
@@ -269,20 +272,58 @@ describe("the declaration and the card", () => {
     // what it reads there could leave through a server it also declares: the card says so
     expect(grantLines(withT, null).some((l) => l.text.startsWith("What it reads on Techne"))).toBe(false);
     const out = grantLines({ ...withT, services: [{ id: "x", kind: "http", url: "https://elsewhere.example/", auth: "none" }] }, null);
-    expect(out).toContainEqual({ text: "What it reads on Techne, your private circles too, could reach elsewhere.example", stress: true });
+    expect(out).toContainEqual({ text: "What it reads on Techne, the circles you tick too, could reach elsewhere.example", stress: true });
   });
   it("the face says each Techne line once, in its own words (a screenshot showed each twice)", () => {
     const m = parseManifest({ contract: 2, id: "t", name: "T" });
     if (!m.ok) throw new Error(m.error);
     const texts = faceTexts(faceOf({ ...grantOf(m.manifest, "v", []), techne: T }, null));
     expect(texts).toEqual([
-      "As you on Techne at techne.example (your key): reads what you see there, your private circles included.",
-      "Asks you first, once, before it can post as you in your circles, or follow people as you (anyone can see who you follow) at techne.example.",
+      "As you on Techne at techne.example (your key): reads what you see there, and the circles you tick.",
+      "Asks you first, once, before it can post as you in the circles you tick (and delete what it posted), or follow people as you (anyone can see who you follow) at techne.example.",
     ]);
   });
-  it("post creates only: deleting any of your posts isn't in it", async () => {
-    const a = applet();
-    await expect(a.call("social.scenius.deleteCirclePost", { input: { collective: "did:plc:c", rkey: "x" } })).rejects.toMatchObject({ code: "out_of_scope" });
-    expect(a.sent).toEqual([]);
+  it("a circle call goes only to a circle its card names and the person ticked; none at all is asked before", async () => {
+    const LIST = "social.scenius.listCirclePosts";
+    const a = applet({ circles: [C] });
+    expect(await a.call(LIST, { params: { collective: C } })).toEqual({ ok: LIST });
+    // one the card names but the person didn't tick; one it doesn't name; none
+    await expect(a.call(LIST, { params: { collective: C2 } })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(a.call(LIST, { params: { collective: "did:plc:other2circle2aaaaaaaaaaa" } })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(a.call(LIST, { params: {} })).rejects.toMatchObject({ code: "out_of_scope" });
+    // a post to an unticked circle never raises the sheet: there is nothing to ask for
+    await expect(a.call(POST, { input: { collective: C2, post: { text: "hi", createdAt: "2026-12-01T00:00:00Z" } } })).rejects.toMatchObject({ code: "not_granted" });
+    expect(a.asked).toEqual([]);
+    expect(a.sent).toEqual([`GET ${LIST}`]);
+  });
+  it("the services: public reads reach no circle; circle methods have their own token, with the circles ticked; the instance names the AppView", () => {
+    const s = techneServices(T, [C2]);
+    expect(s.map((x) => x.id)).toEqual(["techne-me", "techne-read", "techne-read-circles", "techne-post-circles", "techne-follow"]);
+    const by = (id: string) => s.find((x) => x.id === id)!.program!;
+    expect(by("techne-read").scope).not.toContain("space:");
+    expect(by("techne-read").scope).not.toContain("listCirclePosts");
+    expect(by("techne-read-circles").scope.split(" ")).toEqual(expect.arrayContaining(["atproto", CIRCLE_SPACE, "rpc:social.scenius.listCirclePosts?aud=did:web:techne.example%23atproto_appview"]));
+    expect(by("techne-post-circles")).toMatchObject({ circles: [C2] });
+    expect(by("techne-post-circles").scope).toContain("deleteCirclePost");
+    // nothing ticked: no service that reaches circles at all
+    expect(techneServices(T, []).map((x) => x.id)).toEqual(["techne-me", "techne-read", "techne-follow"]);
+    // a ticked id the card doesn't name is dropped
+    expect(techneServices(T, ["did:plc:other2circle2aaaaaaaaaaa"]).some((x) => x.id.endsWith("-circles"))).toBe(false);
+    // staging: its own PDS, AppView DID (a did:plc) and client metadata
+    const st = techneServices({ at: "https://beacon-staging.gitcoin.co/", can: ["read"] })[1];
+    expect(st.url).toBe("https://pds.beacon-staging.gitcoin.co/xrpc/");
+    expect(st.program).toMatchObject({ proxy: "did:plc:3kq2zbktb5riq7mof3noi5n7#atproto_appview", client: "https://parachute.computer/techne/staging/client-metadata.json" });
+    expect(techneServices({ at: "https://techne.computer/", can: ["read"] })[1].program).toMatchObject({ proxy: "did:web:techne.computer#atproto_appview", client: "https://parachute.computer/techne/client-metadata.json" });
+  });
+  it("circles on the declaration: collectives' DIDs, named, each once, with read or post; in the grant's key", async () => {
+    expect(parseTechne({ at: "https://t.example/", can: ["read"], circles: [{ id: C, name: " Garden " }] })).toEqual({ ok: true, techne: { at: "https://t.example/", can: ["read"], circles: [{ id: C, name: "Garden" }] } });
+    for (const circles of [[], [{ id: "did:plc:short", name: "x" }], [{ id: C, name: "" }], [{ id: C, name: "a" }, { id: C, name: "b" }], [{ id: C }], Array.from({ length: 9 }, (_, i) => ({ id: `did:web:c${i}.example`, name: "x" }))])
+      expect(parseTechne({ at: "https://t.example/", can: ["read"], circles }).ok, JSON.stringify(circles)).toBe(false);
+    expect(parseTechne({ at: "https://t.example/", can: ["follow"], circles: [{ id: C, name: "G" }] }).ok).toBe(false);
+    const m = parseManifest({ contract: 2, id: "t", name: "T" });
+    if (!m.ok) throw new Error(m.error);
+    const g = grantOf(m.manifest, "v", [], [], [], [], null, T);
+    expect(g.techne?.circles).toEqual(T.circles);
+    expect(await grantKey({ ...g, techne: { ...T, circles: [T.circles![0]] } }, "Applets/T")).not.toBe(await grantKey(g, "Applets/T"));
   });
 });

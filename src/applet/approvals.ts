@@ -46,7 +46,17 @@ export type Content = {
    *  and only when the person picked other than the default. Signed with the rest, so only the person's key can widen
    *  it; also in the asks' hash (`asksHash`), so a build that doesn't know picks takes this approval for other asks. */
   vaults?: VaultRef[];
+  /** The Techne circles it may use (docs/design/TECHNE.md): their collectives' DIDs, ticked on its card from the ones it
+   *  names. Signed with the rest, and in the asks' hash as `vaults` is. Absent: none. */
+  circles?: string[];
 };
+
+/** A circles pick as written: a sorted list of collectives' DIDs, each once, at most 8. Anything else is null. */
+export function parseCircles(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > 8 || raw.some((c) => typeof c !== "string" || !CIRCLE_DID.test(c)) || new Set(raw).size !== raw.length) return null;
+  return [...raw as string[]].sort();
+}
+const CIRCLE_DID = /^did:(?:plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253}(?:%3A[0-9]{1,5})?)$/;
 
 export const dOf = (s: Subject) => `${s.hub}|${s.vault}|${s.record}`;
 const hostOf = (hub: string) => { try { return new URL(hub).host; } catch { return hub; } };
@@ -57,7 +67,7 @@ const hub = (s: Subject) => s.hub;
  *  its embeds), its note's path, and the subject; and what those resolve to from other notes: what it opens once the
  *  vault's role tags are taken out, and which Parachutes its page's embeds come from. The same on every device,
  *  whatever it calls the vault. */
-export function asksHash(subject: Subject, notePath: string, fields: Record<string, unknown>, resolved: { opens?: unknown; from?: readonly string[]; left?: readonly string[] } = {}, vaults: readonly VaultRef[] | null = null): Promise<string> {
+export function asksHash(subject: Subject, notePath: string, fields: Record<string, unknown>, resolved: { opens?: unknown; from?: readonly string[]; left?: readonly string[] } = {}, vaults: readonly VaultRef[] | null = null, circles: readonly string[] | null = null): Promise<string> {
   const pick = (k: string) => (fields[k] === undefined ? null : fields[k]);
   // signals only when declared: an approval made before them holds. Not `settings` (a section of Settings, which only
   // reads what the applet may read): a build from before it would hash the same record without it and take a newer
@@ -74,21 +84,23 @@ export function asksHash(subject: Subject, notePath: string, fields: Record<stri
     // `pick` (the record's "one": vaultPick.ts) only when declared, as signals
     pick: fields.pick,
     ...(vaults ? { vaults: sortPick(vaults) } : {}),
+    // `circles`: the Techne circles picked, only when there are some, so every other approval hashes as before
+    ...(circles?.length ? { circles: [...circles].sort() } : {}),
     resolved: { opens: resolved.opens ?? null, from: resolved.from ? [...resolved.from].sort() : [], ...(resolved.left?.length ? { left: [...resolved.left].sort() } : {}) } }));
 }
 
 /** The asks' hash of an applet as this device read it (discovery.ts `readApplet`): its fields as written, what it opens
  *  without the vault's role tags, where its embeds point, and what this device left out. */
-export const asksOf = (subject: Subject, entry: { path: string; opens: readonly { type: string; path: string; screen?: string }[]; left?: readonly string[] }, fields: Record<string, unknown>, from: readonly string[], vaults: readonly VaultRef[] | null = null): Promise<string> =>
-  asksHash(subject, entry.path, fields, { opens: entry.opens.map((o) => ({ type: o.type, path: o.path, screen: o.screen ?? null })), from, left: entry.left }, vaults);
+export const asksOf = (subject: Subject, entry: { path: string; opens: readonly { type: string; path: string; screen?: string }[]; left?: readonly string[] }, fields: Record<string, unknown>, from: readonly string[], vaults: readonly VaultRef[] | null = null, circles: readonly string[] | null = null): Promise<string> =>
+  asksHash(subject, entry.path, fields, { opens: entry.opens.map((o) => ({ type: o.type, path: o.path, screen: o.screen ?? null })), from, left: entry.left }, vaults, circles);
 
 /** The content a device signs: the next number is the time, or one more than the newest it has seen. */
-export function approvalContent(o: { subject: Subject; approved: boolean; code: string; scope: string; now: number; seen: number | null; face?: string[]; device?: string; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null }): Content {
+export function approvalContent(o: { subject: Subject; approved: boolean; code: string; scope: string; now: number; seen: number | null; face?: string[]; device?: string; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null; circles?: readonly string[] | null }): Content {
   const nowS = Math.floor(o.now / 1000);
   const at = new Date(o.now);
   return { v: 1, subject: o.subject, n: Math.max(nowS, Math.floor(o.seen ?? 0) + 1), ...(o.runs ? { runs: o.runs } : {}), approved: o.approved, code: o.approved ? o.code : "", scope: o.approved ? o.scope : "",
     at: at.toISOString(), expires: new Date(o.now + APPROVAL_DAYS * 86_400_000).toISOString(), ...(o.face ? { face: o.face.slice(0, 60) } : {}), ...(o.device ? { device: o.device.slice(0, 40) } : {}),
-    ...(o.approved && o.vaults ? { vaults: sortPick(o.vaults) } : {}) };
+    ...(o.approved && o.vaults ? { vaults: sortPick(o.vaults) } : {}), ...(o.approved && o.circles?.length ? { circles: [...o.circles].sort() } : {}) };
 }
 
 /** Checked afresh from its fields only: nostr-tools remembers an event it verified (a symbol on the object), and a copy
@@ -103,8 +115,11 @@ function contentOf(ev: SignedEvent): Content | null {
     if (!s || typeof s.hub !== "string" || typeof s.vault !== "string" || typeof s.record !== "string" || typeof s.applet !== "string") return null;
     if (typeof c.code !== "string" || typeof c.scope !== "string" || isNaN(Date.parse(c.at)) || isNaN(Date.parse(c.expires))) return null;
     // a pick that can't be read makes the whole approval unreadable: never read as "no pick", nor as some of it
-    if ("vaults" in c) { const v = parsePick(c.vaults); if (!v) return null; return { ...c, vaults: v }; }
-    return c;
+    let out: Content = c;
+    if ("vaults" in c) { const v = parsePick(c.vaults); if (!v) return null; out = { ...out, vaults: v }; }
+    // circles that can't be read make it unreadable too, never "no circles" nor some of them
+    if ("circles" in c) { const v = parseCircles(c.circles); if (!v || !v.length) return null; out = { ...out, circles: v }; }
+    return out;
   } catch { return null; }
 }
 
@@ -150,9 +165,15 @@ export function newestOf(events: readonly unknown[], subject: Subject, trusted: 
  *  approval's hash"): a device reads the pick from the approval it checks, never from a copy of its own. null: none
  *  (no approval, a taking back, one older than this device has seen, or one made with no pick). */
 export function pickIn(events: readonly unknown[], subject: Subject, trusted: ReadonlySet<string>, now: number, floor: number | null): VaultRef[] | null {
+  return newestApproved(events, subject, trusted, now, floor)?.vaults ?? null;
+}
+/** The Techne circles the newest approval holds, for hashing its asks the same way (null: none). */
+export function circlesIn(events: readonly unknown[], subject: Subject, trusted: ReadonlySet<string>, now: number, floor: number | null): string[] | null {
+  return newestApproved(events, subject, trusted, now, floor)?.circles ?? null;
+}
+function newestApproved(events: readonly unknown[], subject: Subject, trusted: ReadonlySet<string>, now: number, floor: number | null): Content | null {
   const { newest } = newestOf(events, subject, trusted, now);
-  if (!newest || !newest.approved || (floor !== null && newest.n < floor)) return null;
-  return newest.vaults ?? null;
+  return !newest || !newest.approved || (floor !== null && newest.n < floor) ? null : newest;
 }
 
 /** What an applet that reaches across vaults may reach on a device that checks approvals (docs/ACCESS.md proposal 5):

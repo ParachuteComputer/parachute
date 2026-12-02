@@ -13,7 +13,7 @@
 // too; the tags are counted from the folders' own notes, never the vault's whole list.
 // Two writes, only for a grant that names them (a contract 2 sealed manifest):
 //   POST  /api/notes            {path, content, types?, tags?, metadata?}   a new record, its path inside a `vault.create` folder
-//   PATCH /api/notes/:idOrPath  {if_updated_at, content?, metadata?, types?: {add?, remove?}, tags?: {add?, remove?}}
+//   PATCH /api/notes/:idOrPath  {if_updated_at, if_body_rev?, content?, metadata?, types?: {add?, remove?}, tags?: {add?, remove?}}
 //                                                          a change to a record inside a `vault.update` folder, in one call
 // A long note's write comes as bytes beside the request (contract.ts maxWriteBytes), read here as the same JSON text.
 // Typed records end to end (T-476): a write may set a record's fields (`metadata`, merged; null removes a key: plain
@@ -57,13 +57,13 @@ export type PathRow = { id: string; path: string | null; extension?: string | nu
 export type LinkEnd = { id: string; path?: string | null; tags?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null };
 /** A link on a note, both ways (`include_links`): the note it leaves and the one it reaches, each summarised. */
 export type NoteLink = { sourceId: string; targetId: string; relationship?: string | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; sourceNote?: LinkEnd | null; targetNote?: LinkEnd | null };
-export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; links?: NoteLink[] | null };
+export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; body_rev?: string | null; links?: NoteLink[] | null };
 /** A folder's notes as the hub orders, pages and filters them (`query`): what the module passes on, checked. */
 export type FolderQuery = { limit: number; offset: number; tag: string | null; search: string | null; content: boolean; links: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
 /** A change to a record's types or tags: names to add and to remove. */
 export type NameChange = { add?: string[]; remove?: string[] };
-/** What a typed write sets beside the text: fields (merged; null removes a key), types and tags. */
-export type RecordChange = { metadata?: Record<string, unknown>; types?: NameChange; tags?: NameChange };
+/** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, and an optional body_rev guard. */
+export type RecordChange = { metadata?: Record<string, unknown>; types?: NameChange; tags?: NameChange; if_body_rev?: string };
 export type VaultDeps = {
   listPaths(): Promise<PathRow[]>;
   /** By id or path; rejects when missing. `links`: with its links, both ways (`include_links`). */
@@ -233,8 +233,9 @@ const linksIn = (n: VaultNote, prefixes: readonly string[]) => (n.links ?? []).f
     ...(l.sourceId === n.id ? { targetNote: linkEnd(out), ...(here ? { sourceNote: linkEnd({ ...here, path: n.path }) } : {}) } : { sourceNote: linkEnd(out), ...(here ? { targetNote: linkEnd({ ...here, path: n.path }) } : {}) }) }];
 });
 /** `links`: the folders its links are judged on (asked with include_links); null leaves links out. */
-const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null) => {
-  const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
+/** `rev`: with the body's revision, for a save to send as if_body_rev: where the body comes too, or a body was just saved. */
+const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | null = null, rev = content) => {
+  const out: Record<string, unknown> = { id: n.id, path: n.path ?? null, createdAt: n.createdAt ?? null, updatedAt: n.updatedAt ?? null, ...(rev && typeof n.body_rev === "string" && n.body_rev ? { body_rev: n.body_rev } : {}), tags: n.tags ?? [], ...(n.types ? { types: n.types } : {}), metadata: n.metadata ?? {} };
   if (content) out.content = n.content ?? "";
   if (links) out.links = linksIn(n, links);
   return out;
@@ -552,20 +553,22 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       const note = await deps.create(b.path, b.content, [...new Set([...tagsFor(opens, b.path), ...tags])],
         types.length || (metadata && Object.keys(metadata).length) ? { ...(types.length ? { types } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined);
       forget(note.id, note.path, b.path);
-      return json(201, "Created", publicNote({ ...note, path: note.path ?? b.path }, false));
+      return json(201, "Created", publicNote({ ...note, path: note.path ?? b.path }, false, null, true));
     } catch (e) {
       if (e instanceof ContractError) throw e;
       return /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
     }
   }
 
-  /** PATCH /api/notes/:ref {if_updated_at, content?, metadata?, types?, tags?}: a change to a record inside a folder
+  /** PATCH /api/notes/:ref {if_updated_at, if_body_rev?, content?, metadata?, types?, tags?}: a change to a record inside a folder
    *  the grant lets it change, in one call, judged on the note as read now. */
   async function update(ref: string, body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
     const folders = scopes["vault.update"] ?? [];
     if (!folders.length || !deps.save) return fail(403, "not_granted", CANT_CHANGE);
-    const b = bodyOf(body, ["content", "if_updated_at", "metadata", "types", "tags"], ["if_updated_at"]);
+    const b = bodyOf(body, ["content", "if_updated_at", "if_body_rev", "metadata", "types", "tags"], ["if_updated_at"]);
     if (!b || typeof b.if_updated_at !== "string" || !b.if_updated_at || (b.content !== undefined && typeof b.content !== "string")) return fail(400, "bad_params");
+    if (b.if_body_rev !== undefined && (typeof b.if_body_rev !== "string" || !b.if_body_rev || b.if_body_rev.length > 64 || hasHidden(b.if_body_rev))) return fail(400, "bad_params");
+    const ifBodyRev = b.if_body_rev as string | undefined;
     const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
     const types = b.types === undefined ? undefined : changeOf(b.types), tags = b.tags === undefined ? undefined : changeOf(b.tags);
     if (metadata === null || types === null || tags === null) return fail(400, "bad_params");
@@ -584,10 +587,13 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const unnamedNow = unnamed([...namesIn(more.types), ...namesIn(more.tags)], named);
     if (unnamedNow) return unnamedNow;
     if (ctx.closed()) return fail(502, "failed");
+    const change: RecordChange | undefined = typed || ifBodyRev ? { ...(typed ? more : {}), ...(ifBodyRev ? { if_body_rev: ifBodyRev } : {}) } : undefined;
     try {
-      const saved = await deps.save(note.id, b.content as string | undefined, b.if_updated_at, typed ? more : undefined);
+      const saved = await deps.save(note.id, b.content as string | undefined, b.if_updated_at, change);
       forget(ref, note.id, note.path, saved.id, saved.path);
-      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false));
+      // a change without a body answers without a body_rev: the hub's is of the body as it is now (a transcript's words
+      // in it, maybe), not of the words the applet holds, and a save with it would write over them
+      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false, null, b.content !== undefined));
     } catch (e) {
       if (e instanceof ContractError) throw e;
       return /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");

@@ -24,8 +24,9 @@ export function codeKindOf(n: { extension?: string | null }): CodeKind | null {
 
 /** A path that names applet code by its suffix (`x.html`, `x.tsx`…): no applet may write one. */
 export const CODE_PATH = /\.(html?|tsx|jsx)$/i;
-/** A note that is code: by its extension, or a path that ends like code. */
-export const isCodeExtension = (n: { path?: string | null; extension?: string | null }) => codeKindOf(n) !== null || CODE_PATH.test(n.path ?? "");
+/** A note that is code: by its extension, or a path that ends like code. An applet's own CSS file (extension css, beside
+ *  its main record: imports.ts) is held as code too: no applet writes one, and it is the app's own, not a note. */
+export const isCodeExtension = (n: { path?: string | null; extension?: string | null }) => codeKindOf(n) !== null || extensionOf(n) === "css" || CODE_PATH.test(n.path ?? "");
 
 /** What the imports of a TSX/JSX applet may name. Anything else stops it with a plain message. */
 export const PROVIDED_IMPORTS = ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "parachute"] as const;
@@ -212,7 +213,7 @@ export const usesNote = (code: string) => {
  *  `window.__ParachuteModules`. `name`: the applet's, for the update line a failure shows (level.ts updateLine). */
 export function modulePage(js: string, reactSource: string, imports: readonly { id: string; js: string }[] = [], name?: string): string {
   // each import in its own script, so a mistake in one fails that one, by name
-  const table = imports.map((i) => inlineScript(`(window.__ParachuteImports = window.__ParachuteImports || {})[${JSON.stringify(`component:${i.id}`)}] = function (require, module, exports) {\n${i.js}\n};`)).join("");
+  const table = imports.map((i) => inlineScript(`(window.__ParachuteImports = window.__ParachuteImports || {})[${JSON.stringify(i.id.startsWith("./") ? i.id : `component:${i.id}`)}] = function (require, module, exports) {\n${i.js}\n};`)).join("");
   const update = `window.__parachuteUpdate = ${JSON.stringify(updateLine(name || "this applet"))};\n`;
   return `${FAILURE_STYLE}<div id="root"></div>${inlineScript(update + FAILURE)}${inlineScript(reactSource)}${table}${inlineScript(`${LOADER_HEAD}${js}${LOADER_TAIL}`)}`;
 }
