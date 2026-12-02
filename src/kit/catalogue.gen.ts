@@ -249,7 +249,9 @@ export function buildDocs(shapes = kitShapes()): string {
     "are in the applet guide, linked below.)",
     "",
     "- **Live:** the app draws most of these examples in your own look: Applets › Parts for building applets.",
-    "- **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md).",
+    "- **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). Its parts",
+    "  table has each part's finer points, made from the same catalogue. (This page stays short enough for an AI to read",
+    "  in one go.)",
     "- **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
     "",
     "## Find a part",
@@ -267,8 +269,6 @@ export function buildDocs(shapes = kitShapes()): string {
       out.push(`### ${e.name}`, "", e.what, "");
       out.push(`**When.** ${e.use}`, "");
       if (e.instead) out.push(`**Instead.** ${e.instead}`, "");
-      // the guide's own anchors (#saved-state) are the guide's
-      if (e.detail) out.push(`**In full.** ${e.detail.replace(/\]\(#/g, "](WRITE-AN-APPLET.md#")}`, "");
       out.push("```tsx", shownCode(e), "```", "");
       if (e.live === false) out.push(`Not drawn in the app's Parts page, because ${e.why}.`, "");
       if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
