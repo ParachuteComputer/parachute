@@ -1,0 +1,87 @@
+// The long recorder on this device (docs/design/RECORDER.md), one for the whole app: the native one where there is one
+// (Android 10+), else the page's own. One recording at a time. While one goes, the shell says so on every screen with
+// its own line (RecordingLine.tsx), outside every applet's frame, with Pause and Stop: an applet can start one only on
+// the person's tap, and can never have one going unseen.
+import { useSyncExternalStore } from "react";
+import { inShell } from "../../vault/oauth";
+import { nativeAvailable, nativeRecorder } from "./native";
+import { idbSpool, webRecorder } from "./web";
+import type { Live, Rec, RecorderBackend } from "./types";
+
+let backend: Promise<RecorderBackend> | null = null;
+/** For the tests: the recorder to use, or null for this device's own. */
+export function setRecorderBackend(b: RecorderBackend | null) { backend = b ? Promise.resolve(b) : null; live = null; seq = 0; failures = 0; stopTicking(); }
+export const deviceRecorder = (): Promise<RecorderBackend> =>
+  (backend ??= (inShell() ? nativeAvailable().then((yes) => (yes ? nativeRecorder() : webRecorder(idbSpool()))) : Promise.resolve(webRecorder(idbSpool()))));
+
+/** How many of the newest levels are kept for a screen that starts looking mid-recording: a minute. */
+const KEEP = 600;
+let live: Live | null = null;
+let seq = 0;
+let ticker: ReturnType<typeof setInterval> | null = null;
+const subs = new Set<() => void>();
+const stopTicking = () => { if (ticker) clearInterval(ticker); ticker = null; };
+
+function set(next: Live | null) {
+  // the levels gather here, so every listener has the last minute whenever it began listening
+  if (next && live && next.id === live.id) next = { ...next, levels: [...live.levels, ...next.levels].slice(-KEEP) };
+  live = next;
+  seq = next ? next.seq : 0;
+  for (const f of [...subs]) f();
+}
+
+/** Asks the recorder what is going now. While something is, it is asked again four times a second (the time and the
+ *  meter are read, not pushed: the native recorder is another process, and keeps no listener of the page's). One ask
+ *  at a time: a tick that comes while the last is unanswered gets that same answer, so no level is counted twice and
+ *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone. */
+let asking: Promise<Live | null> | null = null;
+let failures = 0;
+export function refreshLive(): Promise<Live | null> {
+  return (asking ??= (async () => {
+    try {
+      const r = await deviceRecorder();
+      let now: Live | null;
+      try { now = await r.status(live ? seq : 0); failures = 0; } catch {
+        if (++failures < 5) {
+          // (asked again all the same: a line that says Recording is never left without its clock)
+          if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
+          return live;
+        }
+        now = null;
+      }
+      set(now);
+      if (now && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
+      if (!now) stopTicking();
+      return now;
+    } finally { asking = null; }
+  })());
+}
+
+export const liveNow = () => live;
+export function watchLive(f: () => void): () => void { subs.add(f); return () => { subs.delete(f); }; }
+/** The recording going now, for the shell's own screens. */
+export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNow, liveNow);
+
+/** Whether a recording here goes on with the screen off and the app in the background. */
+export const recordsInBackground = async () => (await deviceRecorder()).background;
+
+/** After a change, the state is asked afresh: an ask sent before the change (and answered after it) is let land first. */
+const afterChange = async () => { await asking?.catch(() => {}); return refreshLive(); };
+
+export async function startRecording(subject: string, name: string): Promise<Live> {
+  const l = await (await deviceRecorder()).start(subject, name);
+  await asking?.catch(() => {});
+  set(l);
+  await refreshLive();
+  return l;
+}
+/** `subject`: the applet asking, for its own recording only; none: the shell's own line, for whichever is going. */
+export async function pauseRecording(subject: string | null = null) { await (await deviceRecorder()).pause(subject); await afterChange(); }
+export async function resumeRecording(subject: string | null = null) { await (await deviceRecorder()).resume(subject); await afterChange(); }
+export async function stopRecording(subject: string | null = null): Promise<Rec | null> {
+  const rec = await (await deviceRecorder()).stop(subject);
+  await afterChange();
+  return rec;
+}
+
+export type { Live, Rec, RecorderBackend, Sent } from "./types";
