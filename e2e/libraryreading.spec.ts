@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord, filesOfApplet } from "../applets/record.ts";
 import { api, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -61,6 +61,8 @@ test("Library reads an imported sūtra book cleanly: contents links, headings, v
         "**1. Tīśa yarasa vipra.**", "**tīśa** = stillness; **yarasa** = the river;", "**Stillness rests in the river.**",
         "#### *A Note on the Words*", "The commentary follows.", "[[Books/An Old Import/09 Gone|Gone\\\n*Chapter*]] stays words."].join("\n\n") })).id);
     const r = appletRecord("library");
+    // Library is a folder: its own files first, then the applet that imports them
+    for (const f of filesOfApplet("library", r)) made.push(((await api(h, "POST", "notes", { path: f.path, content: f.body, tags: [], extension: f.extension })) as { id: string }).id);
     const applet = await api(h, "POST", "notes", { path: r.path, content: r.body, tags: r.tags, metadata: r.fields, extension: r.extension });
     made.push(applet.id);
     await page.setViewportSize({ width: 412, height: 915 });

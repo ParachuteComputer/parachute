@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord, filesOfApplet } from "../applets/record.ts";
 import { checkAppletRecord, type AppletRecordInput } from "../src/applet/check.ts";
 
 const argv = process.argv.slice(2);
@@ -59,7 +59,7 @@ function readLocal(jsonPath: string): AppletRecordInput {
 
 /** One of this repo's applets/, as install-applets.ts puts it in: its {{placeholders}} filled from --set. */
 function readShipped(name: string): AppletRecordInput {
-  try { return appletRecord(name, vars); } catch (e) {
+  try { const a = appletRecord(name, vars); const files = filesOfApplet(name, a).map((f) => ({ name: f.path.slice(a.path.length + 1), extension: f.extension, body: f.body })); return files.length ? { ...a, files } : a; } catch (e) {
     console.error(`${e instanceof Error ? e.message : e}: pass it as --set <name>=<value>, as install-applets.ts takes it`);
     process.exit(2);
   }

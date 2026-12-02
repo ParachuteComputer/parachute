@@ -3,7 +3,7 @@
 // multi-paragraph selections, whitespace & curly-quote normalization, overlapping highlights),
 // quote body format/parse round-trip, reading-position (`at`) round-trip, library organization,
 // strict TypeScript type-checking against applets/parachute.d.ts, and checkAppletRecord (--strict).
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { transform } from "sucrase";
 import ts from "typescript";
@@ -13,10 +13,14 @@ import { render } from "@testing-library/react";
 import { checkAppletRecord, type AppletRecordInput } from "./check";
 import { Note } from "../kit/parts-note";
 
-const src = readFileSync(`${process.cwd()}/applets/library.tsx`, "utf8");
+// Library is a folder (applets/library.tsx and its files in applets/library/, docs/WRITE-AN-APPLET.md "An applet of
+// several files"): its pure helpers are its helpers file, its DOM side its dom file. Read here as one script: their
+// imports and the word `export` taken out, as the files are one module's parts.
+const asScript = (f: string) => readFileSync(`${process.cwd()}/applets/library/${f}`, "utf8").replace(/^import[^;]*;\n/gm, "").replace(/^export /gm, "");
+const src = asScript("helpers.tsx");
 const start = src.indexOf("// ── pure helpers (tested in src/applet/libraryApplet.test.ts) ──");
 const end = src.indexOf("// ── end pure helpers ──");
-if (start < 0 || end < 0 || end <= start) throw new Error("could not locate pure helpers block in applets/library.tsx");
+if (start < 0 || end < 0 || end <= start) throw new Error("could not locate pure helpers block in applets/library/helpers.tsx");
 const block = src.slice(start, end);
 const code = transform(block, { transforms: ["typescript"] }).code;
 
@@ -363,7 +367,8 @@ describe("applets/library record validation and TypeScript check", () => {
   it("passes checkAppletRecord cleanly with zero errors, warnings, or kit conformance findings", async () => {
     const meta = JSON.parse(readFileSync(join(process.cwd(), "applets", "library.json"), "utf8")) as Omit<AppletRecordInput, "body">;
     const body = readFileSync(join(process.cwd(), "applets", "library.tsx"), "utf8");
-    const res = await checkAppletRecord({ ...meta, body });
+    const files = readdirSync(join(process.cwd(), "applets", "library")).map((f) => ({ name: f.replace(/\.(tsx|jsx|css)$/, ""), extension: f.split(".").pop()!, body: readFileSync(join(process.cwd(), "applets", "library", f), "utf8") }));
+    const res = await checkAppletRecord({ ...meta, body, files });
     expect(res.ok).toBe(true);
     expect(res.errors).toEqual([]);
     expect(res.warnings).toEqual([]);
@@ -372,25 +377,33 @@ describe("applets/library record validation and TypeScript check", () => {
 
   it("applets/library.tsx type-checks cleanly against applets/parachute.d.ts", () => {
     const root = process.cwd();
-    const program = ts.createProgram(
-      [join(root, "applets", "parachute.d.ts"), join(root, "applets", "library.tsx")],
-      {
-        strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
-        types: [], typeRoots: [join(root, "node_modules", "@types")],
-      },
-    );
-    const said = ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName.replace(root, "") ?? ""}:${d.start ?? 0}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
-    expect(said).toEqual([]);
+    // as the app resolves them: the main module and its files side by side (./helpers is Applets/Library/helpers)
+    mkdirSync(join(root, "node_modules", ".cache"), { recursive: true });
+    const dir = mkdtempSync(join(root, "node_modules", ".cache", "library-types-"));
+    const names = readdirSync(join(root, "applets", "library")).filter((f) => f.endsWith(".tsx"));
+    copyFileSync(join(root, "applets", "library.tsx"), join(dir, "main.tsx"));
+    for (const f of names) copyFileSync(join(root, "applets", "library", f), join(dir, f));
+    try {
+      const program = ts.createProgram(
+        [join(root, "applets", "parachute.d.ts"), join(dir, "main.tsx"), ...names.map((f) => join(dir, f))],
+        {
+          strict: true, noEmit: true, skipLibCheck: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+          types: [], typeRoots: [join(root, "node_modules", "@types")],
+        },
+      );
+      const said = ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName.replace(dir, "").replace(root, "") ?? ""}:${d.start ?? 0}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`);
+      expect(said).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 30_000);
 });
 
 // The reading view's DOM side (collectReadableBlocks, locatorFromSelection, applyMarks) on a real DOM (jsdom).
-const domStart = src.indexOf("// ── DOM block collection, selection capture, and mark rendering ──");
-const domEnd = src.indexOf("// ── UI subcomponents ──");
-if (domStart < 0 || domEnd <= domStart) throw new Error("could not locate the DOM block in applets/library.tsx");
+const domSrc = asScript("dom.tsx");
+const domStart = domSrc.indexOf("// ── DOM block collection, selection capture, and mark rendering ──");
+if (domStart < 0) throw new Error("could not locate the DOM block in applets/library/dom.tsx");
 const dom = new Function(
-  `${transform(block + src.slice(domStart, domEnd), { transforms: ["typescript"] }).code}; return { collectReadableBlocks, applyMarks, clearMarks };`,
+  `${transform(block + domSrc.slice(domStart), { transforms: ["typescript"] }).code}; return { collectReadableBlocks, applyMarks, clearMarks };`,
 )() as {
   collectReadableBlocks: (root: HTMLElement) => { block: number; text: string }[];
   applyMarks: (root: HTMLElement, quotes: readonly unknown[], focus: string | null) => { focusedMark: HTMLElement | null; blocksCount: number };
