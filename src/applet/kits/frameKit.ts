@@ -10,8 +10,10 @@
 //                                      running while the person is elsewhere (shell/kept.tsx); hidden, it gets no tap,
 //                                      and what only a person looking should do (mark a message read) waits.
 //   uni.frameFetch(url, init)        → fetch over the frame (pfr envelope), what VaultClient uses
-//   uni.onBack(cb)                   → while held, the app's Back (its bar's ‹, Android's Back) calls the newest cb rather
-//                                      than leaving: an applet's own screens close first (modules/back.ts). Returns off()
+//   uni.onBack(cb, label)            → while held, the app's Back (its bar's ‹, the browser's and the phone's Back) calls
+//                                      the newest cb rather than leaving: an applet's own screens close first, each a step
+//                                      of the app's history (modules/back.ts). `label` names where that Back goes
+//                                      ("Kitchen"): the app's bar says it, "‹ Kitchen". Returns off()
 //   uni.onFresh(cb)                  → cb() when the vault's answer to a read differs from what it was answered with:
 //                                      while one is listening, the shell may answer a read at once from what it read
 //                                      before, and ask the hub behind it (T-476). The React kit's Page listens with its
@@ -75,17 +77,17 @@ export const FRAME_KIT = String.raw`(function () {
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   // how many it holds Back for (onBack): the shell is told each change (modules/back.ts), once a tick, so letting go
   // and holding again in one go (an effect run again) says nothing; "again", after a new session, says it anyway
-  var backSaid = 0, backSoon = false;
+  var backSaid = 0, labelSaid = null, backSoon = false;
   function holdBack(again) {
     if (again) backSaid = -1;
     if (backSoon) return;
     backSoon = true;
     Promise.resolve().then(function () {
       backSoon = false;
-      var d = Math.min(backCbs.length, 100);
-      if (d === backSaid) return;
-      backSaid = d;
-      call("back", "hold", { depth: d }).catch(function () {});
+      var d = Math.min(backCbs.length, 100), top = backCbs[backCbs.length - 1], l = top ? top.l : null;
+      if (d === backSaid && l === labelSaid) return;
+      backSaid = d; labelSaid = l;
+      call("back", "hold", l ? { depth: d, label: l } : { depth: d }).catch(function () {});
     });
   }
   // saved state (docs/WRITE-AN-APPLET.md "Saved state"): what the shell handed back, and what changed since it was sent
@@ -372,7 +374,9 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "props") { applyProps(m.data); return; }
     if (m.event === "theme") { applyTheme(m.data); return; }
     if (m.event === "open") { applyOpen(m.data); return; }
-    if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b(); } catch (e) {} } return; }
+    if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
+    // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
+    if (m.event === "top") { try { window.scrollTo(0, 0); } catch (e) {} return; }
     if (m.event === "vault.fresh") { freshCbs.slice().forEach(function (f) { try { f(); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
@@ -538,10 +542,11 @@ export const FRAME_KIT = String.raw`(function () {
       return function () { var i = shownCbs.indexOf(cb); if (i >= 0) shownCbs.splice(i, 1); };
     },
     // Back closes its own screen first: the newest cb is called (and the person stays)
-    onBack: function (cb) {
+    onBack: function (cb, label) {
       if (typeof cb !== "function") throw new TypeError("onBack needs a function");
-      backCbs.push(cb); holdBack();
-      return function () { var i = backCbs.indexOf(cb); if (i >= 0) { backCbs.splice(i, 1); holdBack(); } };
+      var held = { f: cb, l: typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : null };
+      backCbs.push(held); holdBack();
+      return function () { var i = backCbs.indexOf(held); if (i >= 0) { backCbs.splice(i, 1); holdBack(); } };
     },
     onFresh: function (cb) {
       if (typeof cb !== "function") throw new TypeError("onFresh needs a function");

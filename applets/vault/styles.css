@@ -9,9 +9,6 @@
 .vlt .bar .pa-search { margin: 0; }
 .vlt .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 var(--gap); }
 .vlt .chips:empty { display: none; }
-/* a note's way back to the list, drawn as a page's own (.pa-back) */
-.vlt .wayback { display: block; margin: 0 0 2px; }
-.vlt .wayback .pa-button { padding-left: 0; font: italic var(--fs-body) var(--serif); text-decoration: none; }
 .vlt .chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border-left: 2px solid var(--line); font: var(--fs-small) var(--sans); }
 .vlt .chip.type { border-left-color: var(--accent); font-weight: 600; }
 .vlt .note-meta { margin: 0 0 var(--gap); font: italic var(--fs-small) var(--serif); color: var(--muted); }

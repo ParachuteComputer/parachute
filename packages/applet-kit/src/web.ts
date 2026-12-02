@@ -169,7 +169,7 @@ export const onOpen = (_cb: (o: { note: { id: string; path: string }; screen: st
 export const onLaunch = (_cb: (l: unknown) => void) => () => {};
 export const launch = () => null;
 // the browser's own Back leaves a website; an applet's own screens close with their own ←
-export const onBack = (_cb: () => void) => () => {};
+export const onBack = (_cb: () => void, _label?: string) => () => {};
 // what a website has nothing to give for: props (an embed's), and what is the app's (every vault, servers, Techne, the
 // device's storage and microphone, the bar's counts). Undefined, as an older app's missing call is, so an applet can
 // fall back (typeof vaults === "undefined")

@@ -13,7 +13,7 @@ async function toList(page: Page) {
   await page.goto("/vault");
   const heading = vaultUi(page).getByRole("heading", { level: 1, name: "Vaults" });
   for (let i = 0; i < 4 && !(await heading.isVisible().catch(() => false)); i++) {
-    await vaultUi(page).getByRole("button", { name: /^(← )?Vaults$/ }).first().click({ timeout: 4000 }).catch(() => {});
+    await vaultUi(page).getByRole("button", { name: "Your vaults" }).first().click({ timeout: 4000 }).catch(() => {});
     await page.waitForTimeout(400);
   }
   await expect(heading).toBeVisible();

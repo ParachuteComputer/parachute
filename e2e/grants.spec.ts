@@ -56,7 +56,7 @@ test("a key for an AI reaches recipes only; the list names it; ending it stops i
   await page.goto(`/vault?vault=${VAULT}&record=${soup.id}`);
   const onRecord = page.frameLocator('iframe.applet-frame[title="Vault"]');
   await expect(onRecord.getByRole("article", { name: "Soup" })).toBeVisible({ timeout: 30_000 });
-  await onRecord.getByRole("button", { name: `← ${VAULT}` }).click();
+  await page.getByRole("button", { name: `Back to ${VAULT}` }).click();
   const v: FrameLocator = page.frameLocator('iframe.applet-frame[title="Vault"]');
   await v.getByRole("button", { name: "Sharing" }).click();
   const who = v.getByRole("region", { name: `Who reaches ${VAULT}` });
@@ -138,7 +138,7 @@ test("a key for an AI reaches recipes only; the list names it; ending it stops i
   const first = await held();
   expect(first).not.toBeNull();
   expect((await fetch(statements, { headers: { authorization: `Bearer ${first}` } })).status).toBe(200);
-  await v.getByRole("button", { name: new RegExp(`${VAULT}$`) }).first().click();
+  await page.getByRole("button", { name: `Back to ${VAULT}` }).click();
   await expect.poll(held).toBeNull();
   await expect.poll(async () => (await fetch(statements, { headers: { authorization: `Bearer ${first}` } })).status).toBe(401);
 

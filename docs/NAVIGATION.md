@@ -68,6 +68,12 @@ Three layers, from what no record can touch to what is most yours.
    at the right edge however full the bar is (at the foot of the sidebar on a Mac); no record names, moves or hides it,
    and a frame of your own can't either. The home applet is on the bar when it is pinned; pin it first to have it there.
    An applet that declares signals shows its count beside its glyph unless it is the screen in front ([design/APP-RECORD.md](design/APP-RECORD.md), "Signals").
+   **A place is where you left it; a second tap goes to its top.** A tap on another place shows it as you left it (the
+   note you were reading). A tap on the place you are in goes to its top and adds no step: an applet's own screens
+   close (in Vault, back to the vault's notes), and the page scrolls to its top. Applets and Settings, the app's own places, are
+   at their top only at their own address (`/applets`, `/settings`): from a page of Settings, or while Applets is lit for
+   something else, a tap opens them, a step like any link. An applet opened from the list lights
+   **Applets** while it is in front; a pinned one lights its own place.
 2. **Applets is your bundle.** Every applet the open bundle offers ([Bundles](#bundles)), in one plain list. In the starting layout, that
    is every applet in every vault this device opens, with Parachute's own under **From Parachute**. Vaults are not on it, save one kind: a vault of yours that the bundle draws applets
    from and this device doesn't read yet ends the list under **Not open here yet** (*Their applets show here once you
@@ -85,17 +91,26 @@ Three layers, from what no record can touch to what is most yours.
    **Delete my account** (`#delete`) and the download of **a vault that isn't on this device** (`#download`). Those,
    and the too-large line, are the only places the app sends a person to Cloud's console. On a hub of your own
    there is no such group.
-3. **Back returns where you came from.** The app's Back and the phone's Back both go one step back in what you did:
-   Settings › Add a Parachute › Back is Settings. Back never adds a step: no screen's Back is a link to a fixed place
+3. **Back returns where you came from, and says where.** The app's Back and the phone's Back both go one step back in
+   what you did, and the app's ‹ is followed by the name of the screen it goes to: *‹ Settings*, *‹ Applets*,
+   *‹ Kitchen* (each entry of the tab's history keeps what its screen was called, `src/ui/history.ts`; an entry whose
+   screen said nothing is named by its place; on a narrow screen the name gives way and the arrow stays).
+   Settings › Vaults › Add a Parachute › Back is Vaults. Back never adds a step: no screen's Back is a link to a fixed place
    (until 12-01 Add a Parachute's was, to the list). On the first screen of a start, or a screen a link from outside
    opened, there is no step back: the app's Back goes to the place that screen names (the list, or Settings for a
-   screen of Settings'), in its place, and the phone's Back leaves the app. A dead end ("Not here", a link that can't
-   be opened) always goes to the list, in its place. `e2e/back.spec.ts` holds it.
-   **Not held yet: the same spot on the page.** Settings is drawn again when you come back to it, and each engine
+   screen of Settings'), in its place, and says so, and the phone's Back leaves the app. A dead end ("Not here", a
+   link that can't be opened) always goes to the list, in its place. An applet's own screens (a note in Vault, a day
+   in Journal) are steps of the same history: the app's ‹, the browser's and the phone's Back close them first, and
+   the ‹ names the screen under them (the kit's `onBack`, [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)); an applet draws
+   no back link of its own. With a sheet up (an applet's ⋯ menu, Make it mine, the shell's own yes or no) Escape and
+   the phone's Back close the sheet, and only the sheet; the browser's Back leaves the screen as before.
+   On Android, the sign-in's pages (the hub's) leave the webview's history once the app has its answer
+   (`src-tauri/src/lib.rs`, `signin_return`), so the phone's Back at the first screen leaves the app rather than
+   showing the hub's "Approve Parachute?" page. `e2e/back.spec.ts` and `e2e/backnames.spec.ts` hold it.
+   **Not held yet: the same spot on Settings.** Settings is drawn again when you come back to it, and each engine
    restores its scroll in its own way: Chrome gets it right (the spec checks it there), Android's WebView came back
-   about 390 px lower (the 12-01 walk on a virtual phone), WebKit sometimes lands short (seen once in CI). Inside
-   Vault the phone's Back does not yet go back a screen at all. Both are to be fixed by structure (a screen that stays
-   drawn, Vault's screens as steps), not by restoring: the T-476 coherence proposal, slice 1.
+   about 390 px lower (the 12-01 walk on a virtual phone), WebKit sometimes lands short (seen once in CI). That is for
+   structure (Settings as short pages: the T-476 coherence proposal, slice 2), not a restoring trick.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 
@@ -146,9 +161,11 @@ never do. At most three at once, the newest first.
 
 ## A running applet's menu
 
-The top bar's **⋯** on a running applet opens its menu: how it runs (sealed, or approved code only), the note in the
-vault view when it was handed one, **Stop**, **Revoke** and **Settings**. Nothing sits between the bar and the applet.
-Stopped or still asking, ⋯ goes to Settings as on every other screen.
+An applet sits under the app's one bar: *‹ Applets · Journal · ⋯*, Back with where it goes, the applet's name in the
+bar's type, and ⋯ (its own big head may stay inside its page). The top bar's **⋯** on a running applet opens its menu:
+how it runs (sealed, or approved code only), the note in the vault view when it was handed one, **Stop**, **Revoke**
+and **Settings**. The menu is a sheet: Escape or the phone's Back closes it, and the applet stays. Nothing sits
+between the bar and the applet. Stopped or still asking, ⋯ goes to Settings as on every other screen.
 
 ## The first screen
 

@@ -79,7 +79,7 @@ type Ended = { key: string; group: Group; title: string };
  *  devices (this Parachute, its applets here, other devices, app keys), then what anyone with a link can read. Each row
  *  says what it reaches in plain words and ends with one tap; what was ended stays in the list, said so. Connect an AI
  *  and Invite someone are at the top. */
-export function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => void } }) {
+export function Sharing({ v, left }: { v: Held; /** the vault was left: back to its notes */ left: () => void }) {
   const [a, setA] = useState<{ level: string | null; hub: string; connector: string; applets: { noteId: string; name: string; glyph: string; since: string | null; changes: boolean }[] } | null>(null);
   const [pub, setPub] = useState<Rec[] | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
@@ -183,7 +183,7 @@ export function Sharing({ v, back }: { v: Held; back: { label: string; onPress: 
   const manage = () => sh.manage!(v.key).catch((e: unknown) => quiet(e, "Not opened"));
 
   return (
-    <Page title="Sharing" kicker={v.name} back={back} className="vlt" onRefresh={refresh}>
+    <Page title="Sharing" kicker={v.name} className="vlt" onRefresh={refresh}>
       {failed ? <Problem error={failed} onRetry={load}>What reaches {v.name} couldn't be read</Problem> : !a ? <Loading /> : <section className="reach" aria-label={`Who reaches ${v.name}`}>
         <h2 className="sect">Who reaches {v.name}</h2>
         <div className="acts">
@@ -225,7 +225,7 @@ export function Sharing({ v, back }: { v: Held; back: { label: string; onPress: 
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
-        {!v.mine && v.cloud && <Shared v={v} back={back} />}
+        {!v.mine && v.cloud && <Shared v={v} left={left} />}
         {/* a vault of the person's own: their line for their AI, as on one shared with them (T-476; nothing where the door keeps none) */}
         {v.mine && <ForAi v={v} />}
         {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
@@ -277,10 +277,10 @@ function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { n
 }
 
 /** A vault someone shared with you on Parachute Cloud: take a copy of it, or leave it. */
-export function Shared({ v, back }: { v: Held; back: { label: string; onPress: () => void } }) {
+export function Shared({ v, left }: { v: Held; left: () => void }) {
   const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
   const copy = () => { setBusy("copy"); (vaults as any).copy(v.key).then(() => toast(`A copy of ${v.name} is in your downloads.`), (e: unknown) => quiet(e, "No copy made")).finally(() => setBusy(null)); };
-  const leave = () => { setBusy("leave"); (vaults as any).leave(v.key).then((r: { left?: boolean }) => { if (r?.left) { toast(`You left ${v.name}.`); back.onPress(); } }, (e: unknown) => quiet(e, "Not left")).finally(() => setBusy(null)); };
+  const leave = () => { setBusy("leave"); (vaults as any).leave(v.key).then((r: { left?: boolean }) => { if (r?.left) { toast(`You left ${v.name}.`); left(); } }, (e: unknown) => quiet(e, "Not left")).finally(() => setBusy(null)); };
   return (
     <section aria-label="Shared with you">
       <p className="sect">Shared with you</p>

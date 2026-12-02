@@ -47,14 +47,14 @@ test("the starter applet runs as shipped: lists, adds, opens, edits and saves a 
     const at = page.url();
     await f.getByRole("button", { name: "Seed packets to sort" }).click();
     await expect(f.locator("header").getByRole("heading", { name: "Seed packets to sort" })).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     await expect(f.getByRole("region", { name: /Notes ·/ })).toContainText("Seed packets to sort");
     expect(page.url()).toBe(at);
     // an edit in progress isn't lost to Back: open again, it is there
     await f.getByRole("button", { name: "Seed packets to sort" }).click();
     await f.getByRole("button", { name: "Edit" }).click();
     await f.getByRole("textbox", { name: "Note" }).fill("And basil");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     // the list says which note has an unsaved edit
     await expect(f.getByRole("region", { name: /Notes ·/ }).getByRole("button", { name: /Seed packets to sort/ })).toContainText("Unsaved edit");
     // an edit of another note keeps its own: one each
@@ -62,14 +62,14 @@ test("the starter applet runs as shipped: lists, adds, opens, edits and saves a 
     await f.getByRole("button", { name: "Add" }).click();
     await f.getByRole("button", { name: "Edit" }).click();
     await f.getByRole("textbox", { name: "Note" }).fill("Six of them");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     await f.getByRole("button", { name: /Seed packets to sort/ }).click();
     await expect(f.getByRole("textbox", { name: "Note" })).toHaveValue("And basil");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     await f.getByRole("button", { name: /Tomato starts/ }).click();
     await expect(f.getByRole("textbox", { name: "Note" })).toHaveValue("Six of them");
     // a note deleted elsewhere takes the edit kept for it: none piles up in the saved store
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     const tomato = await api(hubState(), "GET", `notes?id=${encodeURIComponent("Notes/Tomato starts")}`);
     await api(hubState(), "DELETE", `notes/${(Array.isArray(tomato) ? tomato[0] : tomato).id}`);
     // opened again later, the list no longer has it: its edit is dropped, Seed's stays (once the closed note is kept as

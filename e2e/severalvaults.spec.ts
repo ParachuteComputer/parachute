@@ -9,12 +9,12 @@ import { openMore, signIn, signInWithKey } from "./helpers";
 
 const vaultUi = (page: Page) => page.frameLocator('iframe.applet-frame[title="Vault"]:visible');
 const applet = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
-/** Vault's list, from wherever Vault was left: its Back, until the list shows. */
+/** Vault's list, from wherever Vault was left: "Your vaults" over a vault's name, until the list shows. */
 async function toList(page: Page) {
   await page.goto("/vault");
   const heading = vaultUi(page).getByRole("heading", { level: 1, name: "Vaults" });
   for (let i = 0; i < 4 && !(await heading.isVisible().catch(() => false)); i++) {
-    await vaultUi(page).getByRole("button", { name: /^(← )?Vaults$/ }).first().click({ timeout: 4000 }).catch(() => {});
+    await vaultUi(page).getByRole("button", { name: "Your vaults" }).first().click({ timeout: 4000 }).catch(() => {});
     await page.waitForTimeout(400);
   }
   await expect(heading).toBeVisible();
@@ -55,7 +55,7 @@ test.describe("several vaults", () => {
     await expect(vaultUi(page).getByRole("heading", { level: 1, name: "letters" })).toBeVisible();
     await expect(vaultUi(page).locator(".whosees")).toHaveText(/^Yours/);
     await expect(vaultUi(page).getByRole("button", { name: "New note" })).toBeVisible();
-    await vaultUi(page).getByRole("button", { name: /Vaults$/ }).first().click();
+    await vaultUi(page).getByRole("button", { name: "Your vaults" }).click();
 
     // hide letters: gone from the list and from the search across vaults; kept (this browser has no key: on this device)
     await vaultUi(page).getByRole("button", { name: "Hide a vault" }).click();

@@ -243,7 +243,7 @@ test("People applet: open, search, filter, view links, add, edit, import vCard w
     // a half-written talk doesn't follow you to the next card: Back with the drawer open, then open someone else
     await f.getByRole("button", { name: "We talked" }).click();
     await f.getByRole("dialog", { name: "In touch with Maya Lin" }).getByLabel("What about (optional)").fill("meant for Maya");
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: /^Back( to |$)/ }).click();
     await expect(f.getByRole("heading", { name: "People" })).toBeVisible();
     await f.getByRole("button", { name: "Devon Park" }).first().click();
     await expect(f.locator("header").getByRole("heading", { name: "Devon Park" })).toBeVisible();

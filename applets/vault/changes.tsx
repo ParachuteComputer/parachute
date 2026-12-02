@@ -195,7 +195,7 @@ async function putBack(v: Held, c: Change) {
 
 /** What changed in a vault, newest first, by whom: each writer's run of changes together, each change opening to its
  *  before and after, and Put it back for one or for a whole run. */
-export function ChangesScreen({ v, back, open }: { v: Held; back: { label: string; onPress: () => void }; open: (id: string) => void }) {
+export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void }) {
   const [days, setDays] = useState(7);
   const [page, setPage] = useState<{ changes: Change[]; deletes: "shown" | "hidden"; more: boolean } | null>(null);
   const [offset, setOffset] = useState(0);
@@ -296,7 +296,7 @@ export function ChangesScreen({ v, back, open }: { v: Held; back: { label: strin
   };
   const openC = all.find((c) => c.key === opened) ?? null;
   return (
-    <Page title="Changes" kicker={`${v.name} · ${days === 7 ? "the last 7 days" : `the last ${days} days`}`} back={back} wide className="vlt" onRefresh={() => load()}>
+    <Page title="Changes" kicker={`${v.name} · ${days === 7 ? "the last 7 days" : `the last ${days} days`}`} wide className="vlt" onRefresh={() => load()}>
       {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's hub shows them only to its admin.</p>}
       <div className={`cols${openC ? " peek" : ""}`}>
         <section>

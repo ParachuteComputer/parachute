@@ -97,9 +97,9 @@ test("Vault lists every vault the device holds, with no line and no ticking; on 
   test.setTimeout(120_000);
   const page = await device(browser);
   await page.goto(vaultApplet);
-  // it opens on the main vault the first time, its list one tap back
+  // it opens on the main vault the first time, its list one tap away (Your vaults)
   await expect(frame(page).getByRole("heading", { level: 1, name: VAULT })).toBeVisible();
-  await frame(page).getByRole("button", { name: /Vaults$/ }).first().click();
+  await frame(page).getByRole("button", { name: "Your vaults" }).first().click();
   // no pick: no line over it, no sheet, and every vault the device holds is on its list
   await expect(frame(page).getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
   await expect(line(page)).toHaveCount(0);
@@ -125,7 +125,7 @@ test("with the person's key: a vault hidden is signed into the main vault, a sec
   const key = newKey();
   const a = await device(browser, key);
   await a.goto(vaultApplet);
-  await frame(a).getByRole("button", { name: /Vaults$/ }).first().click();
+  await frame(a).getByRole("button", { name: "Your vaults" }).first().click();
   await expect(yours(a).locator('[data-vault="letters"]')).toBeVisible();
   await hide(a, "letters");
   // signed after the device unlock, and kept in the main vault beside the applets' approvals
@@ -135,7 +135,7 @@ test("with the person's key: a vault hidden is signed into the main vault, a sec
   // a second device with the same key: letters is hidden there too
   const b = await device(browser, key);
   await b.goto(vaultApplet);
-  await frame(b).getByRole("button", { name: /Vaults$/ }).first().click();
+  await frame(b).getByRole("button", { name: "Your vaults" }).first().click();
   await expect(yours(b).locator(`[data-vault="${VAULT}"]`)).toBeVisible();
   await expect(yours(b).locator('[data-vault="letters"]')).toHaveCount(0);
   await expect(hiddenLine(b, 1)).toBeVisible();

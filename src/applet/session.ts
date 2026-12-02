@@ -21,6 +21,7 @@ export function createSession(opts: SessionOptions) {
   const reads = new RateLimiter();
   const taps = new RateLimiter(LIMITS.maxTapRequests, LIMITS.rateWindowMs);
   const device = new RateLimiter(LIMITS.maxDeviceRequests, LIMITS.rateWindowMs);
+  const kit = new RateLimiter(LIMITS.maxKitRequests, LIMITS.rateWindowMs);
   let pending = 0;
   let closed = false;
   const ctx = { charge(n: number) { if (!reads.take(now(), n)) throw new ContractError(ERROR_CODES.rateLimited); }, closed: () => closed };
@@ -51,7 +52,9 @@ export function createSession(opts: SessionOptions) {
           || (raw.ns === "services" && raw.method === "publish" && typeof content === "string" && content.length <= LIMITS.maxRequestBytes && isCommandApproval(content)));
       };
       const onDevice = "uni" in raw && raw.ns === "storage";
-      const limited = onDevice ? !device.take(now()) : !requests.take(now()) && !(tapCall() && taps.take(now()));
+      // the kit's own bookkeeping about its screen (LIMITS.maxKitRequests): its own 60, not the applet's
+      const kitOwn = "uni" in raw && (raw.ns === "back" || raw.ns === "editing");
+      const limited = onDevice ? !device.take(now()) : kitOwn ? !kit.take(now()) : !requests.take(now()) && !(tapCall() && taps.take(now()));
       const env = parseEnvelope(data);
       const isPfr = !!data && typeof data === "object" && "pfr" in (data as object);
       const errorReply = (id: string, code: ErrorCode, words?: string) => post(isPfr || env.kind === "pfr"

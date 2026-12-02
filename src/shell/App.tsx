@@ -30,9 +30,9 @@ import { hostedNow, readHosted, type Hosted } from "../vault/hosted";
 import { inShell } from "../vault/oauth";
 import BottomBar from "./BottomBar";
 import { keptId, KeptApplets } from "./kept";
-import { atFirstEntry } from "../ui/history";
+import { atFirstEntry, noteEntry, setHomeNamer } from "../ui/history";
 import { startNow, startPlace } from "./start";
-import { offersOwn } from "./bundles";
+import { homeFace as homeFaceOf, offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { BACK_MS, relistVaults } from "../vault/newVaults";
@@ -43,6 +43,9 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+
+// what "/" is called, for a ‹ that goes there (ui/Bar.tsx): the list, or the starting layout's home (Vault)
+setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "Applets" : homeFaceOf(b).name; });
 
 /** The one listener for real taps on the shell's own links, and the rule that a tap's mark is gone once the person moves on. */
 function Taps() {
@@ -69,6 +72,8 @@ function Taps() {
   const how = useNavigationType();
   const first = useRef(true);
   useEffect(() => { arrived(location.pathname); lookAtTheHour(); if (first.current) first.current = false; else arrivePlace(how); }, [location.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  // which entry of the tab's history is where, so a ‹ can name the screen behind it (ui/history.ts)
+  useEffect(() => { noteEntry(location.key, location.pathname); }, [location.key, location.pathname]);
   // Parachute's own applets: a signed update, read once each time the app starts (docs/design/PARACHUTE-SOURCE.md)
   useEffect(() => { void import("../applet/parachuteSource").then((s) => s.syncParachuteSource()); }, []);
   // the bar's counts (services/signals.ts): counted from the start; the applet on screen has none (what comes while it

@@ -68,6 +68,9 @@ export async function signIn(page: Page, vault = VAULT) {
   // asked which vault is home (more than one could be): `vault`
   await approveUntilBack(page, hub.origin, app, async (p) => { const home = p.getByRole("radio", { name: vault, exact: true }); if (await home.count()) await home.check(); });
   await backOnTheLauncher(page, vault);
+  // the device's first self-test runs now: its navigation probes leave entries in the tab's history (dead once its
+  // frames go), so a Back taken while it runs steps through those first. Done before the test goes on
+  await expect.poll(() => page.evaluate(() => !!localStorage.getItem("parachute.applets.selftest.v1") && !document.querySelector('iframe[title="Sandbox self-test"]')), { timeout: 60_000 }).toBe(true);
 }
 
 /** Settings: the vaults a Parachute has that this device doesn't read, behind one line ("2 more vaults there…"), shown.

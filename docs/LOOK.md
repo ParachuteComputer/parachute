@@ -28,7 +28,10 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
   gets the same icon; any other character is shown as text. A list an applet draws itself (the kit's `List`) keeps
   characters.
 - **A place scrolls**, as any phone app's list does: one column, read top to bottom; a tap on a row opens it, and Back
-  (the app's, or the phone's) goes back. Nothing turns sideways and there is no "2 of 3".
+  (the app's, or the phone's) goes back. The app's ‹ says where it goes (*‹ Settings*, *‹ Kitchen*), in the bar's own
+  type beside the arrow. A screen an applet opens holds that Back (`onBack`), and the bar names it: Vault draws no
+  "← Notes" of its own (Library's and Pieces' screens still draw their older `Page back` beside it, for now). Over a running
+  applet the bar reads *‹ Applets · Journal · ⋯*. Nothing turns sideways and there is no "2 of 3".
 - **The sky sits at the head.** The hour's colour is at the top of a place, behind its name in the big serif
   (Fraunces), and fades into the paper under it.
 - **Home opens at its top**, every time: the greeting, what wants you (the one white card with light on it) and the

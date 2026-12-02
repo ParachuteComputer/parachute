@@ -61,10 +61,9 @@ label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"
 .screen { max-width: 720px; margin: 0 auto; padding: 0 var(--pad) 24px; }
 .bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 52px; background: var(--bg); border-bottom: 1px solid var(--line); margin: 0 calc(-1 * var(--pad)) 10px; padding: 0 var(--pad); }
 .bar-title { flex: 1; margin: 0; font: 600 var(--fs-lead)/1.2 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* over a running applet the bar is the top of its page: the hour's sky, no rule, Back and ⋯ only; the page carries the
-   place's name (in the sky, in Fraunces), so the bar says it only to a screen reader */
+/* over a running applet the bar is the top of its page, under the app's one bar: the hour's sky, no rule, and
+   ‹ Applets · Journal · ⋯ (its name in the bar's type: the page may carry its own big head too) */
 .applet-screen > .bar { min-height: 40px; margin-bottom: 0; background: var(--sky-top); border-bottom: 0; }
-.applet-screen > .bar .bar-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .applet-screen > .bar .bar-back, .applet-screen > .bar .bar-menu { color: var(--muted); }
 .applet-screen > .bar .bar-menu { margin-left: auto; }
 /* what is above the bar on a phone (the clock and the battery) is the same sky */
@@ -73,7 +72,10 @@ body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); backgr
 .bar-mark { color: var(--accent); }
 /* the back mark is Instrument Sans's ‹ (the app carries it whatever the theme's sans), a small guillemet: drawn larger
    so it reads as the chevron it was */
-.bar-back { font: var(--fs-title)/1 "Instrument Sans", "Instrument Sans fallback", var(--sans, sans-serif); }
+.bar-back { display: inline-flex; align-items: center; gap: 2px; max-width: 45%; min-width: 36px; padding: 0 6px 0 0; font: var(--fs-title)/1 "Instrument Sans", "Instrument Sans fallback", var(--sans, sans-serif); }
+.bar-arrow { flex: none; display: inline-grid; place-items: center; min-width: 30px; }
+/* where Back goes, in the bar's own type: on a narrow screen the name gives way, the arrow stays */
+.bar-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-body)/1.2 var(--sans, sans-serif); }
 .bar-back:active, .bar-menu:active { background: var(--tint); }
 
 /* lists of notes (a vault, search, open with): rows under the look's head rule, its row rule between, as the launcher

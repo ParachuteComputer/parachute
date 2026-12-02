@@ -1,6 +1,7 @@
 // What the shell draws over a running applet, outside its frame (docs/design/KEYRING.md): the sheet a secret is typed
 // on (the value never enters the frame), and the shell's own line when an approval went through on an earlier unlock.
 // Every word is the app's; what comes from the agent's request is shown as the agent's.
+import { useSheetBack } from "../shell/nativeBack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SecretView } from "../services/native";
 import type { Shell } from "../services/broker";
@@ -16,7 +17,8 @@ function ConfirmSheet({ c }: { c: Confirming }) {
   const cancel = useRef<HTMLButtonElement>(null);
   // a tap that was on its way when the sheet came up doesn't answer it
   const press = useSettledPress(700);
-  useEffect(() => { cancel.current?.focus(); const esc = (e: KeyboardEvent) => { if (e.key === "Escape") c.done(false); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [c]);
+  useEffect(() => { cancel.current?.focus(); }, [c]);
+  useSheetBack(() => c.done(false));
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
       <section className="sheet" role="dialog" aria-modal="true" aria-label={c.title}>
@@ -38,8 +40,9 @@ type Revealing = Reveal & { done: () => void };
 function RevealSheet({ r }: { r: Revealing }) {
   const done = useRef<HTMLButtonElement>(null);
   const [said, setSaid] = useState<string | null>(null);
-  // Escape does what Done does (the secret is gone from the screen either way)
-  useEffect(() => { done.current?.focus(); const esc = (e: KeyboardEvent) => { if (e.key === "Escape") r.done(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [r]);
+  // Escape and the phone's Back do what Done does (the secret is gone from the screen either way)
+  useEffect(() => { done.current?.focus(); }, [r]);
+  useSheetBack(() => r.done());
   const copy = (text: string, what: string) => void (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard")))
     .then(() => setSaid(`${what} copied.`), () => setSaid(`Press and hold the ${what.toLowerCase()} to select it.`));
   const until = (() => { try { return new Date(r.until).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); } catch { return r.until; } })();

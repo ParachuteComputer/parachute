@@ -69,7 +69,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     expect(((await api(hub, "GET", `notes/${note.id}?include_content=true`)) as Row).content).toContain("Mine, from the phone.");
 
     // a new note: one tap, typed, kept without a Save; its first line names it
-    await vault.getByRole("button", { name: `← ${VAULT}` }).click();
+    await page.getByRole("button", { name: `Back to ${VAULT}` }).click();
     await vault.getByRole("button", { name: "New note" }).click();
     const fresh = vault.getByRole("textbox", { name: "The note's words" });
     await expect(fresh).toBeFocused();

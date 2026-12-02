@@ -19,7 +19,7 @@ async function toKitchen(page: Page) {
   await page.goto("/vault");
   const heading = vaultUi(page).getByRole("heading", { level: 1, name: VAULT });
   for (let i = 0; i < 4 && !(await heading.isVisible().catch(() => false)); i++) {
-    const back = vaultUi(page).getByRole("button", { name: /^(← )?Vaults$/ }).first();
+    const back = vaultUi(page).getByRole("button", { name: "Your vaults" }).first();
     if (await back.isVisible().catch(() => false)) await back.click();
     const row = vaultUi(page).locator(`[data-vault="${VAULT}"]`);
     if (await row.isVisible().catch(() => false)) await row.click();

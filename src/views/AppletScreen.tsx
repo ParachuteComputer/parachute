@@ -45,7 +45,9 @@ import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from ".
 import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
 import { createEditingModule } from "../applet/modules/editing";
-import { holdNativeBack } from "../shell/nativeBack";
+import { useSheetBack } from "../shell/nativeBack";
+import { atFirstEntry, keyNow, offSteps, onSteps, stepNow, stepsTo } from "../ui/history";
+import { TOP_EVENT } from "../shell/BottomBar";
 import { PageEmbeds, PAGE_MAX } from "./Embeds";
 import { isMine, useWhose, whoseOf } from "../vault/whose";
 import { pageMarks } from "../applet/pageMark";
@@ -650,12 +652,16 @@ export default function AppletScreen() {
   const servicesWhy = useRef<string | null>(null);
   const sessionRef = useRef<Session | null>(null);
   // Back, held by the applet while it has screens of its own open (the kit's onBack, modules/back.ts). It gets one Back for
-  // each it opened during the person's tap in it, so it can't keep anyone in: Backs it wasn't given leave, as before
-  const backHold = useRef({ depth: 0, given: 0 });
-  const [backHeld, setBackHeld] = useState(false);
+  // each it opened during the person's tap in it, so it can't keep anyone in: Backs it wasn't given leave, as before.
+  // Each one given is a step of the tab's history on top of this entry (ui/history.ts): the bar's ‹, the browser's and
+  // the phone's Back all close its screen. `label` names the screen under it, for the bar
+  // (`closing`: Backs on their way to it, sent one at a time: each after the screen before has closed)
+  const backHold = useRef({ depth: 0, given: 0, closing: 0 });
+  const [given, setGiven] = useState(0);
+  const [heldLabel, setHeldLabel] = useState<string | null>(null);
   const onSession = (s: Session | null) => {
     // a frame made again (or gone) holds nothing until it says so
-    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0 }; setBackHeld(false); editing.current = false; }
+    if (sessionNow.current !== s) { backHold.current = { depth: 0, given: 0, closing: 0 }; setGiven(0); setHeldLabel(null); editing.current = false; }
     // a frame made again (or gone) leaves no live watch behind it (modules/vaults.ts): the new one asks for its own
     if (sessionNow.current && sessionNow.current !== s) { vaultsModule?.stop(); vaultModRef.current?.stop(); }
     sessionNow.current = s;
@@ -747,13 +753,26 @@ export default function AppletScreen() {
     // whether the person has words typed in it: a newer version of it waits while they do (above); once the words are
     // gone (sent and cleared), a version that waited is taken
     createEditingModule((now) => { editing.current = now; if (!now && newerWaitsRef.current) takeNewerRef.current(); }),
-    // one Back for a hold that grew during a tap (one, however much it grew), and never more than MAX_BACKS waiting
-    createBackModule((depth) => {
+    // one Back for a hold that grew during a tap (one, however much it grew; for Parachute's own, one for each screen),
+    // and never more than MAX_BACKS waiting. A screen opened without a tap in it (a link from elsewhere in the app) is
+    // no step: Back goes where the person came from
+    createBackModule((depth, label) => {
       const b = backHold.current;
-      if (depth > b.depth && tappingIn(() => frameEl.current)) b.given += 1;
+      // (a change during the person's tap in it is theirs: no Back waits any more)
+      if (tappingIn(() => frameEl.current)) b.closing = 0;
+      // a screen closed while more Backs wait: the next goes
+      // (a screen opened meanwhile, or one that didn't close: nothing more waits)
+      if (depth < b.depth && b.closing > 0) { b.closing = Math.max(0, b.closing - (b.depth - depth)); if (b.closing > 0) sessionNow.current?.sendEvent("back", {}); }
+      else if (depth > b.depth) b.closing = 0;
+      // (one of Parachute's own opened by a link from outside, nothing behind it: its screens go back to its top too)
+      if (depth > b.depth && officialRef.current && atFirstEntry() && stepNow() === b.given) b.given += depth - b.depth;
+      else if (depth > b.depth && tappingIn(() => frameEl.current)) b.given += officialRef.current ? depth - b.depth : 1;
       b.depth = depth;
       b.given = Math.min(b.given, depth, MAX_BACKS);
-      setBackHeld(b.given > 0);
+      setGiven(b.given);
+      // the name of the screen under it, from Parachute's own; another applet's screens go back to it, by its name
+      // (it can't make the app's own bar say "‹ Settings")
+      setHeldLabel(officialRef.current ? label : null);
     }),
     // the vaults it was given (the Vault applet's words: modules/vaults.ts; its pick, docs/ACCESS.md proposal 5), and what reaches each
     ...(vaultsModule ? [vaultsModule] : []),
@@ -845,17 +864,25 @@ export default function AppletScreen() {
       setRecheck((n) => n + 1);
     }
   }, [kept.shown]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Give this Back to the applet, when it holds one it was given: true when it took it. */
-  const backToApplet = () => {
+  // its steps on the tab's history, while it is in front: one entry for each screen it was given; one it closed itself
+  // is taken off again (not a Back: ui/history.ts)
+  const entryKey = useRef(location.key);
+  entryKey.current = location.key;
+  useEffect(() => { if (kept.shown && keyNow() === location.key && stepNow() !== given) stepsTo(given); }, [given, kept.shown, location.key]);
+  // Back onto a lower step of this entry (the bar's ‹, the browser's, the phone's): the applet closes that many screens
+  useEffect(() => onSteps((to, key) => {
+    if (key !== entryKey.current) return;
     const b = backHold.current;
-    if (!kept.shown || b.given <= 0 || !sessionNow.current) return false;
-    b.given -= 1;
-    setBackHeld(b.given > 0);
+    const n = Math.max(0, b.given - to);
+    if (!n || !sessionNow.current) { if (to > b.given) stepsTo(b.given); return; }
+    b.given -= n;
+    setGiven(b.given);
+    // one at a time (the applet closes its newest screen for each): the rest as each closes (the back module, above)
+    b.closing = n;
     sessionNow.current.sendEvent("back", {});
-    return true;
-  };
-  // Android's Back, while it holds one (shell/nativeBack.ts); else the webview goes back, as before
-  useEffect(() => (backHeld && kept.shown ? holdNativeBack(() => { if (!backToApplet()) backOrLauncher((to, o) => (typeof to === "number" ? navigate(to) : navigate(to, o))); }) : undefined), [backHeld, kept.shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), []);
+  // a second tap on its place on the bar: its own screens are closed (above), and it goes to its top
+  useEffect(() => { if (!kept.shown) return; const top = () => sessionNow.current?.sendEvent("top", {}); addEventListener(TOP_EVENT, top); return () => removeEventListener(TOP_EVENT, top); }, [kept.shown]);
   // a grant changed elsewhere (revoked in Settings while this was kept): drawn again, so it stops at once
   useEffect(() => grants.onChange(bump), []); // eslint-disable-line react-hooks/exhaustive-deps
   const tap = (f: () => void) => (e: React.MouseEvent) => { if (e.isTrusted) f(); };
@@ -913,7 +940,7 @@ export default function AppletScreen() {
     // Journal or Capture: it opens where its notes are kept now (notes made before stay where they were)
     if (ownName && pickNow.one) {
       const to = ticked[0] ? listVaults().find((v) => refOf(v).hub === ticked[0].hub && v.vault === ticked[0].vault) : homeVault();
-      if (to && to.key !== rec?.key) { navigate(`/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(entry!.noteId)}`, { replace: true }); return; }
+      if (to && to.key !== rec?.key) { offSteps(() => navigate(`/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(entry!.noteId)}`, { replace: true })); return; }
     }
     const first = ticked.find((r) => !listVaults().some((v) => refOf(v).hub === r.hub && v.vault === r.vault));
     if (first) openPicked(first);
@@ -948,8 +975,9 @@ export default function AppletScreen() {
     return c && loaded.state === "ok" && keys ? { carry: c, source: { code: keys.html, src: loaded.now.hash, from: "card" as const } } : loaded.state === "ok" && keys ? { source: { code: keys.html, src: loaded.now.hash, from: "card" as const } } : {};
   };
   if (!rec) return <NoVault />;
-  // Back returns where the person came from; on the first screen of a start, to the launcher
-  const back = (nav: Parameters<typeof backOrLauncher>[0]) => { if (!backToApplet()) backOrLauncher(nav); };
+  // Back returns where the person came from: its own screen under this one first (a step), else the screen before it;
+  // on the first screen of a start, the launcher
+  const back = (nav: Parameters<typeof backOrLauncher>[0]) => { if (kept.shown && stepNow() > 0) history.back(); else backOrLauncher(nav); };
   const plainNote = note ? <Link to={`${noteHref(rec.key, note.id)}?with=vault`}>Open {titleOf(note)} in the vault view</Link> : null;
   const theirsLabel = notMine ? ` · ${rec.vault}'s` : "";
   // (none on a bar someone else offers, nor for one of Parachute's own the bundle places on the bar itself, or doesn't
@@ -957,7 +985,8 @@ export default function AppletScreen() {
   const ownHere = officialOf(pinId);
   const canPin = !!pinVault && !bundleHere.live && !(pinVault === homeVault()?.key && barOwnIds(barHere.entries, bundleHere).includes(pinId)) && !(ownHere && !offersOwn(bundleHere, ownHere));
   const pinName = !canPin ? null : entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : null;
-  const shell = (body: React.ReactNode, onMenu?: () => void) => <main className="screen applet-screen"><Bar title={entry ? `${entry.manifest.glyph} ${name}${theirsLabel}` : loaded.state === "newer" ? `${loaded.entry.manifest.glyph} ${loaded.entry.manifest.name}${theirsLabel}` : "Applet"} back={true} onBack={back} onMenu={onMenu}>
+  const shell = (body: React.ReactNode, onMenu?: () => void) => <main className="screen applet-screen"><Bar title={entry ? `${entry.manifest.glyph} ${name}${theirsLabel}` : loaded.state === "newer" ? `${loaded.entry.manifest.glyph} ${loaded.entry.manifest.name}${theirsLabel}` : "Applet"}
+    named={entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={onMenu}>
     {pinName && <PinButton name={pinName} pinned={pinnedHere} busy={pinBusy} onToggle={togglePin} />}
     {fresh && <button type="button" className="quiet-button" disabled={pinBusy} title={madeLine(fresh)} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button>}
   </Bar>{pinError && <p className="error" role="alert">{pinError}</p>}{atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}{body}</main>;
@@ -1030,11 +1059,11 @@ export default function AppletScreen() {
   const mineOf = officialOf(entry.noteId);
   const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
   const copyFrom = !mineOf && entry.copiedFrom && isMine(rec) && rec.key === homeVault()?.key ? entry.copiedFrom : null;
-  const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true }); } };
+  const closeMine = () => { setMineAsk(null); if (params.has("mine")) { const p = new URLSearchParams(params); p.delete("mine"); offSteps(() => navigate(`${location.pathname}${p.size ? `?${p}` : ""}`, { replace: true })); } };
   const mineSheet = mineAsk === "make" && canMake ? <MineSheet which={mineOf!} back={null} vaultName={homeVault()!.vault} onClose={closeMine}
-      onDone={(to) => { setMineAsk(null); if (to) navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } }); }} />
+      onDone={(to) => { setMineAsk(null); if (to) offSteps(() => navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } })); }} />
     : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}
-      onDone={() => { setMineAsk(null); navigate(officialPath(rec.key, copyFrom.applet), { replace: true }); }} /> : null;
+      onDone={() => { setMineAsk(null); offSteps(() => navigate(officialPath(rec.key, copyFrom.applet), { replace: true })); }} /> : null;
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
     if (declined) return shell(<div className="card"><p>{name} isn't allowed to run.</p><button type="button" className="primary" onClick={tap(() => setDeclined(false))}>Ask again</button> {plainNote}</div>);
@@ -1192,7 +1221,7 @@ function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, vault
   /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
   onStop: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null; onVaults: ((e: React.MouseEvent) => void) | null;
   /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine: ((e: React.MouseEvent) => void) | null; mineLabel: string; onClose: () => void }) {
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", esc); return () => removeEventListener("keydown", esc); }, [onClose]);
+  useSheetBack(onClose);
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
