@@ -7,6 +7,7 @@ import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
 import { useLive, useSheetRecording } from "./recorder";
+import { plainSubject } from "../services/shellNative";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
  *  build. */
@@ -15,7 +16,7 @@ export default function FootLine() {
   const going = useLive();
   // (the quick sheet's own recording: the sheet says it, with its own Send)
   const sheet = useSheetRecording();
-  const recording = going && going.id !== sheet ? going : null;
+  const recording = going && !(sheet && plainSubject(going.subject) === plainSubject(sheet)) ? going : null;
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
   return recording || (kept && !going) ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <UpdateLine />;

@@ -109,6 +109,18 @@ describe("a screen that goes while it records", () => {
     await waitFor(() => expect(heldFor(id)).toHaveLength(0));
   });
 
+  it("one the sheet left on the device before the app closed is found again on that applet's screen; another applet's own recordings aren't", async () => {
+    const id = "kitchen|journal-6";
+    const row = { subject: id, name: "Voice", started: 1, seconds: 42, parts: 1, bytes: 5, type: "audio/webm", state: "done" as const };
+    await spool.put({ ...row, id: "rabc12345" });
+    await spool.put({ ...row, id: "rdef12345", name: "Bee course" });
+    render(createElement(Screen, { id }));
+    await waitFor(() => expect(heldFor(id).map((h) => h.id)).toEqual(["rabc12345"]));
+    expect(screen.getByRole("dialog", { name: "Kept recording for Journal" }).textContent).toContain("0:42");
+    screen.getByRole("button", { name: "Discard" }).click();
+    await waitFor(() => expect([...spool.rows.keys()]).toEqual(["rdef12345"]));
+  });
+
   it("Save a copy saves it as a file named for the applet, and Done lets it go", async () => {
     const id = "kitchen|journal-5";
     (await recording(id)).unmount();

@@ -62,8 +62,8 @@ export function watchLive(f: () => void): () => void { subs.add(f); return () =>
 /** The recording going now, for the shell's own screens. */
 export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNow, liveNow);
 
-/** The recording the quick sheet (views/DeviceSheets.tsx) is making: it shows its own time, Send and Cancel, so the
- *  shell's line doesn't say it twice. */
+/** The applet whose quick sheet (views/DeviceSheets.tsx) is recording, marked before it starts: the sheet shows its
+ *  own time, Send and Cancel, so the shell's line doesn't say it twice (nor offer a Stop behind the sheet). */
 let sheet: string | null = null;
 export function markSheet(id: string | null) { sheet = id; for (const f of [...subs]) f(); }
 export const sheetRecording = () => sheet;

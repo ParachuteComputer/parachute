@@ -60,13 +60,13 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
     },
     // the hub's own two steps: the file into the vault's storage (multipart), then onto the note; `transcribe` asks the
     // hub to transcribe audio (core 0.8 and 0.9 alike; on 0.9 the attach goes to the record door, vault/records.ts)
-    attach: async (id, bytes, type, transcribe) => {
+    attach: async (id, bytes, type, transcribe, part) => {
       // the hub types a stored file by its name: audio/mp4 named .mp4 would be served as a video, audio/mpeg as .mpeg
       // as nothing at all, so a sound recorded on a Mac or iPhone (audio/mp4) wouldn't play back (vault.file)
       const base = mediaType(type) ?? "";
       const ext = EXTENSION[base] ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
       const up = await c.uploadStorageFile(new File([bytes], `${type.startsWith("audio/") ? "voice" : "file"}.${ext}`, { type }));
-      const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}) });
+      const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}), ...(part !== undefined ? { segment_index: part } : {}) } as Parameters<VaultClient["addAttachment"]>[1]);
       return { id: a.id, path: a.path ?? up.path, mimeType: a.mimeType ?? type };
     },
     // a note's pictures (vault.ts `file` asks only for one the note's list names), with this device's sign-in

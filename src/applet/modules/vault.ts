@@ -86,7 +86,8 @@ export type VaultDeps = {
   /** A change to the note `id` (new content, when given, and `more`), only if it is still at `ifUpdatedAt`; a rejection whose message starts "conflict:" is a conflict. */
   save?(id: string, content: string | undefined, ifUpdatedAt: string, more?: RecordChange): Promise<VaultNote>;
   /** Upload the bytes to the vault's storage and attach them to the note `id`. Absent: the host can't, and attach is not_granted. */
-  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean): Promise<{ id?: string; path: string; mimeType?: string }>;
+  /** `part`: which part of a longer recording this is (core's `segment_index`), for its own place in the words. */
+  attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean, part?: number): Promise<{ id?: string; path: string; mimeType?: string }>;
   /** The note `id`'s attachments as the hub lists them ({path: `<date>/<file>`, mimeType}). Absent (with `file`): no
    *  file is handed to the applet, and `file` is not_granted. */
   attachments?(id: string): Promise<unknown>;
@@ -110,7 +111,7 @@ export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { r
 export const RECORD_GONE = "gone: the record it was being sent to isn't there any more (removed, or moved out of its folders)";
 /** One of an applet's long recordings, as the send needs it: what it is, its parts' bytes, and where to note what landed. */
 export type RecordingSource = { /** The vault it is being sent to (its key on this device). */ vault: string; rec: Rec; part(n: number): Promise<{ bytes: ArrayBuffer; type: string }>; keep(sent: Sent): Promise<void> };
-type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean };
+type AttachParams = { noteId: string; bytes: ArrayBuffer; type: string; transcribe: boolean; part?: number };
 type FileParams = { id: string; path: string };
 type AttachFromParams = { noteId: string; from: string; path: string };
 type UploadParams = { noteId: string; file: string; id: string | null };
@@ -652,10 +653,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       attach: {
         cap: "vault.update",
         validate: (p: unknown) => {
-          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
+          if (!plain(p) || !hasOnly(p, ["noteId", "bytes", "type", "transcribe", "part"]) || typeof p.noteId !== "string" || !safeRef(p.noteId)) return { ok: false };
           const type = mediaType(p.type);
           if (!type || !(p.bytes instanceof ArrayBuffer) || !p.bytes.byteLength || p.bytes.byteLength > FILE_MAX || (p.transcribe !== undefined && typeof p.transcribe !== "boolean")) return { ok: false };
-          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true } };
+          if (p.part !== undefined && !(Number.isInteger(p.part) && (p.part as number) >= 0 && (p.part as number) < 1000)) return { ok: false };
+          return { ok: true, value: { noteId: p.noteId, bytes: p.bytes, type, transcribe: p.transcribe === true, ...(p.part !== undefined ? { part: p.part as number } : {}) } };
         },
         async run(v: AttachParams, scopes, ctx) {
           if (!deps.attach) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no files from applets here");
@@ -666,7 +668,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           // judged as a PATCH is: on the note as read now, never a code note or one the app guards
           if (!inScope(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
+          const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe, v.part).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
           forget(v.noteId, note.id, note.path);
           lists.forget(note.id);
           return { id: a.id ?? null, path: a.path, type: a.mimeType ?? v.type, transcribe: v.transcribe };

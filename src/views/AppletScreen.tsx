@@ -64,7 +64,7 @@ import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
 import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
-import { liveNow } from "../shell/recorder";
+import { liveNow, sheetRecording } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
 import { vaultsDeps } from "../shell/vaultsDeps";
@@ -690,7 +690,8 @@ export default function AppletScreen() {
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)
       // (for a note: told of each part as it is whole, so the applet sends it while the recording goes on)
-      record: (max, id) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
+      // (a second mic while its own sheet records: the sheet's one-at-a-time answers it, with nothing)
+      record: (max, id) => (liveNow() && sheetRecording() !== subjectOf(rec.key, entry.noteId) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
         ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
       long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),

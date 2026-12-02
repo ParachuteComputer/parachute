@@ -113,7 +113,8 @@ declare module "parachute" {
     getNote(idOrPath: string): Promise<AppletRecord | null>;
     createNote(rec: { path: string; content: string; types?: string[]; tags?: string[]; metadata?: Record<string, unknown> }): Promise<AppletRecord>;
     updateNote(id: string, change: { if_updated_at?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
-    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
+    /** `part`: which part of a longer recording this is (voice.record's `parts`), so its words fill that part's place. */
+    attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean; part?: number }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
     /** A picture attached to a record in its folders, as its words link it (`/api/storage/…`), or a short sound (audio/mpeg,
      *  ogg, webm or mp4 by its first bytes, 1 MB at most; 512 KB before 11-29). The Note asks for pictures by itself when given the record's id.
      *  Absent in an app before 11-23. */
@@ -393,8 +394,8 @@ declare module "parachute" {
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body)` makes the record your way, with `body` as its words for now, and the hub writes the words in; a long
    *  one is sent while it records. Without, `onRecorded` gets the sound (a long one: `parts`, every file of it). */
-  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; fetchBlob?: (src: string) => Promise<Blob> }): ReactNode;
@@ -416,7 +417,7 @@ declare module "parachute" {
   export function still(): boolean;
   export function useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void];
   export function useTheme(): Record<string, string> | null;
-  export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>;
+  export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void };
   export const when: {
     time(t: unknown): string;

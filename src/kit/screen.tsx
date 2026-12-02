@@ -28,7 +28,7 @@ type Kit = {
   onShown?(cb: (on: boolean) => void): () => void;
   voice?: { record(o?: { max_s?: number; note?: (body: string) => Promise<Rec> }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
-    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
+    attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; part?: number }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null }): Promise<unknown>;
   };
 };
@@ -400,15 +400,21 @@ export function Record<R extends Rec = Rec>(props: {
 /** The hub's marker in a voice note while its words are on their way (the hub puts them in its place); a long one has
  *  one a part, "_Transcript pending (part 2)._", a space apart, so its words read as one. */
 const PENDING = "_Transcript pending._";
-const PENDING_ANY = /_Transcript pending(?: \(part \d+\))?\._/g;
+const PENDING_ANY = /_Transcript pending(?: \(part \d+\))?\._/;
 /** A recording made a note: `create(body)` makes the record your way (its path is yours), then the recording is
  *  attached with transcription asked. If it can't be attached, the note says so rather than wait for words that won't
  *  come, and this throws. Resolves the record. */
 export async function voiceNote<R extends Rec>(recording: Recording, create: (body: string) => Promise<R>): Promise<R> {
   const v = kit()?.vault;
   if (!v) throw new Error("no vault here");
-  const made = await create(PENDING);
-  try { await v.attach(made.id, recording.bytes, recording.type, { transcribe: true }); } catch (e) {
+  // a long one (its `parts`): a place for each part's words, a space apart so they read as one, and each part
+  // attached with its number
+  const parts = recording.parts && recording.parts.length > 1 ? recording.parts : null;
+  const made = await create(parts ? parts.map((_p, i) => `_Transcript pending (part ${i + 1})._`).join(" ") : PENDING);
+  try {
+    if (!parts) await v.attach(made.id, recording.bytes, recording.type, { transcribe: true });
+    else for (const [i, bytes] of parts.entries()) await v.attach(made.id, bytes, recording.type, { transcribe: true, part: i });
+  } catch (e) {
     await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined }).catch(() => {});
     throw e;
   }
@@ -420,7 +426,7 @@ export async function voiceNote<R extends Rec>(recording: Recording, create: (bo
  *  starts the count over (after a new recording). */
 export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, { every = 10_000, times = 12 } = {}) {
   const [looks, setLooks] = useState(0);
-  const waiting = bodies.some((b) => new RegExp(PENDING_ANY.source).test(b ?? ""));
+  const waiting = bodies.some((b) => PENDING_ANY.test(b ?? ""));
   const again = useRef(reload);
   again.current = reload;
   const key = bodies.join("\u0000");
@@ -430,8 +436,8 @@ export function useTranscripts(bodies: readonly (string | null | undefined)[], r
     return () => clearTimeout(t);
   }, [waiting, looks, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
-    say: (body: string | null | undefined) => (new RegExp(PENDING_ANY.source).test(body ?? "") ? (looks >= times ? "Still transcribing. It shows here once the hub has it." : "Transcribing…") : null),
-    strip: (body: string | null | undefined) => (body ?? "").replace(PENDING_ANY, "").replace(/ {2,}/g, " ").trim(),
+    say: (body: string | null | undefined) => (PENDING_ANY.test(body ?? "") ? (looks >= times ? "Still transcribing. It shows here once the hub has it." : "Transcribing…") : null),
+    strip: (body: string | null | undefined) => (body ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, "").trim(),
     again: () => setLooks(0),
   };
 }

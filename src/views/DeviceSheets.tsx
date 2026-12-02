@@ -61,6 +61,12 @@ const heldWatchers = new Set<() => void>();
 const hold = (key: string, h: Held) => { held.set(key, [...(held.get(key) ?? []), h]); heldWatchers.forEach((f) => f()); };
 const release1 = (key: string) => { const [, ...rest] = held.get(key) ?? []; if (rest.length) held.set(key, rest); else held.delete(key); heldWatchers.forEach((f) => f()); };
 const useHeld = (key: string): Held[] => useSyncExternalStore((f) => { heldWatchers.add(f); return () => { heldWatchers.delete(f); }; }, () => held.get(key) ?? NONE);
+/** What the quick sheet names its recordings on the device, so one left there (the app closed, a send that failed) is
+ *  found again by its applet's screen. */
+const SHEET_NAME = "Voice";
+/** Recordings handed to the applet to send from the device (`RecordingKept`): it removes each once sent. And those
+ *  let go here (their removal from the device may still be on its way). Neither is held again. */
+const handed = new Set<string>();
 /** Test hook: what is held for a screen. */
 export const heldFor = (key: string): Held[] => held.get(key) ?? NONE;
 /** How long after the sheet opens Send waits: a quick second tap on the applet's button can't send a blink of sound. */
@@ -90,6 +96,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   const gone = useRef(false);
   const tellRef = useRef(tell);
   const toldRef = useRef(0);
+  // about where the last whole part ended (seconds into the recording): the next ends a part's length after it
+  const toldAt = useRef(0);
   const looking = useRef<{ at: number; busy: boolean }>({ at: 0, busy: false });
 
   /** This recording as the device keeps it (null: nothing was heard, or it is gone). */
@@ -106,13 +114,15 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     let mounted = true;
     begun.current = (async () => {
       try {
-        const l = await startRecording(subject, "");
+        // (marked before it goes live: the shell's own line never shows it, even for a moment)
+        markSheet(subject);
+        const l = await startRecording(subject, SHEET_NAME);
         id.current = l.id;
-        markSheet(l.id);
         background.current = await recordsInBackground().catch(() => false);
         if (mounted) setPhase("recording");
         return l.id;
       } catch (e) {
+        markSheet(null);
         if (mounted) { setWhy(e instanceof Error && e.message ? e.message : "The microphone couldn't be opened."); setPhase("failed"); }
         return null;
       }
@@ -138,13 +148,13 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     setSecs(mine.seconds);
     if (max !== null && mine.seconds >= max) { void end("max"); return; }
     // a part ends in a pause within its last half minute: from then on, looked for every two seconds
-    const from = (toldRef.current + 1) * partSeconds() - Math.min(QUIET_S, partSeconds() / 4);
+    const from = toldAt.current + partSeconds() - Math.min(QUIET_S, partSeconds() / 4);
     const l = looking.current;
     if (!tellRef.current || mine.seconds < from || l.busy || mine.seconds - l.at < 2) return;
     l.busy = true; l.at = mine.seconds;
     void kept().then((r) => {
       const whole = r && r.state !== "done" ? r.sealed ?? Math.max(0, r.parts - 1) : 0;
-      if (r && whole > toldRef.current && !ended.current) { toldRef.current = whole; setTold(whole); tellRef.current?.(whole, r.id); }
+      if (r && whole > toldRef.current && !ended.current) { toldRef.current = whole; toldAt.current = l.at; setTold(whole); tellRef.current?.(whole, r.id); }
     }, () => {}).finally(() => { l.busy = false; });
   }, [mine, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -176,19 +186,25 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   const [sending, setSending] = useState(false);
   const send = async () => {
     setSending(true);
-    const r = await end(null);
+    // answered from the tap: the screen going while it stops (or its parts are read) doesn't also hold it
     answered.current = true;
+    const r = await end(null);
+    // the screen went meanwhile: nobody is waiting for it, so it is held for the way back
+    const heldNow = () => { if (r && gone.current) { keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts }); return true; } return false; };
     if (!r) { done(null); return; }
+    if (heldNow()) return;
     // made for a note and longer than a part (or a part of it went already): the applet sends the rest from the device
-    if (tellRef.current && (r.parts > 1 || toldRef.current > 0)) { done({ recording: r.id, type: r.type, duration: Math.round(r.seconds * 10) / 10, parts: r.parts }); return; }
+    if (tellRef.current && (r.parts > 1 || toldRef.current > 0)) { handed.add(r.id); done({ recording: r.id, type: r.type, duration: Math.round(r.seconds * 10) / 10, parts: r.parts }); return; }
     try {
       const dev = await deviceRecorder();
       const parts: ArrayBuffer[] = [];
       for (let n = 0; n < r.parts; n++) parts.push((await dev.part(subject, r.id, n)).bytes);
+      if (heldNow()) return;
       await drop(r);
       done({ bytes: parts[0], type: r.type, duration: Math.round(r.seconds * 10) / 10, ...(parts.length > 1 ? { parts } : {}) });
     } catch {
       answered.current = false; setSending(false);
+      if (heldNow()) return;
       setWhy("It couldn't be read just now. It is kept on this device: try Send again.");
     }
   };
@@ -247,7 +263,7 @@ function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; 
       return h.parts > 1 ? `${h.parts} files, the last ${last}` : last;
     })().then(setSaved, () => setWhy("It couldn't be saved. It is still kept here.")).finally(() => setBusy(false));
   };
-  const gone = () => { void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {}); onGone(); };
+  const gone = () => { handed.add(h.id); void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {}); onGone(); };
   return (
     <div className="recorder-dock">
       <section className="sheet device-sheet recorder" role="dialog" aria-modal="false" aria-label={`Kept recording for ${name}`}>
@@ -322,6 +338,17 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
   const keptHere = useHeld(key);
   const open = useRef<Asking | null>(null);
   useEffect(() => () => api.current?.cancel(), []);
+  // what the sheet left on this device for this applet and nobody is holding (the app was closed or its page died
+  // while it recorded or before it was sent, or the send after Send failed): held here, to save or let go
+  useEffect(() => {
+    let on = true;
+    void deviceRecorder().then((d) => d.list(key)).then((recs) => {
+      if (!on) return;
+      const known = new Set((held.get(key) ?? []).map((h) => h.id));
+      for (const r of recs) if (r.name === SHEET_NAME && r.state === "done" && !handed.has(r.id) && !known.has(r.id)) hold(key, { subject: key, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts });
+    }, () => {});
+    return () => { on = false; };
+  }, [key]);
   const api = useRef<{ record(max: number | null, tell?: Tell): Promise<Recording | RecordingKept | null>; pick(accept: string[], multiple: boolean, max?: number, note?: string): Promise<PickedFile[]>; choose(accept: string[], multiple: boolean): Promise<ChosenFile[]>; cancel(): void; leave(): void } | null>(null);
   if (!api.current) {
     // one sheet at a time. A tap on another mic or attach control while one is open changes nothing: it answers "none"

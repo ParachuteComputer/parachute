@@ -14,7 +14,7 @@ export function pathFor(text: string, at = new Date()) {
 }
 const voicePath = (at: Date) => `Inbox/Voice note ${when.stamp(at)}`;
 /** "40 s", "12 min", "1 h 5 min" */
-const long = (s: number) => (s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
+const long = (s: number) => { const m = Math.round(s / 60); return s < 60 ? `${Math.round(s)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 /** The vault refused the name: a note is there already (the kit's vault client says 409, "edited elsewhere"). */
 const clash = (e: any) => e?.status === 409 || /conflict|elsewhere/i.test(String(e?.message ?? e));
 /** A new note at this path; a name already taken (the same words again) gets the time, then a number:
