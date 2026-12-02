@@ -605,7 +605,10 @@ export default function AppletScreen() {
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
   // the recorder and the file picker (docs/design/KEYRING.md "Voice, files, links, storage"): stable, as the router keeps them
-  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject);
+  // a quick sheet's recording whose send failed, sent again onto its note as the applet's own call (its grant judges it)
+  const resendRef = useRef<((note: string, id: string) => Promise<unknown>) | null>(null);
+  const device = useDeviceSheets(entry?.manifest.name ?? "This applet", kept.shown, subject,
+    (note, id) => (resendRef.current ? resendRef.current(note, id) : Promise.reject(new Error("not open"))));
   // the files picked here for the app to carry (`app.pick({bytes: false})`, then `vault.upload`): the applet holds
   // their handles only (docs/design/UPLOADS.md)
   const chosen = useRef(chosenFiles());
@@ -720,6 +723,7 @@ export default function AppletScreen() {
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
   ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
   const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;

@@ -31,6 +31,13 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     async pause() { if (own()) await pauseRecording(subject); return mine(); },
     async resume() { if (own()) await resumeRecording(subject); return mine(); },
     async stop() { if (!(await mine())) return null; const r = await stopRecording(subject); return r ? toKept(r) : null; },
+    // a quick sheet's recording, handed over for its note, that the applet couldn't make into one (its note() failed):
+    // its screen keeps it again
+    async unsent(id) {
+      const of = sheetOf(subject);
+      const rec = (await (await deviceRecorder()).list(of)).find((x) => x.id === id && x.state === "done");
+      if (rec) for (const f of [...sheetFailed]) f(of, id);
+    },
     now: mine,
     recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),
     part: async (id, n) => (await deviceRecorder()).part(subject, id, n),
@@ -60,6 +67,9 @@ export async function recordingSource(subject: string, id: string, vault: string
   if (!found) return null;
   const going = found.state !== "done", sheet = of !== subject;
   const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
+  // stopped: what was sent while it went is kept beside it on the device now, before anything else can fail, so its
+  // note is known after a restart too
+  if (!going && !found.sent && rec.sent) await r.note(of, id, rec.sent).catch(() => {});
   return { vault, rec, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
     ...(sheet ? { failed: () => { for (const f of [...sheetFailed]) f(of, id); } } : {}),
     keep: async (sent) => {

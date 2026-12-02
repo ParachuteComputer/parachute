@@ -714,33 +714,39 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run(v: RecordingParams, scopes, ctx) {
           if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted, "this vault takes no recordings from applets here");
           ctx.charge(1);
-          let note: VaultNote;
-          // a note that couldn't be read just now (the hub out of reach) is said apart from one that is gone: a send
-          // that goes on later goes on with the same note, and makes another only when it is gone. Gone (deleted, or
-          // moved where this applet may no longer change it) is said only of the note this recording was sent to: of
-          // any other note, missing and out of its folders are the same answer, so nothing tells an applet which
-          // notes there are. (The hub answers a missing note with a 404, VaultNotFoundError in the client.)
-          const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
-          const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
-          try { note = await deps.getNote(v.noteId); } catch (e) {
-            if (e instanceof ContractError) throw e;
-            const x = e as { message?: string; status?: number; name?: string } | null;
-            if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
-            throw await refused();
-          }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
-          const from = await opts.recordings(v.recording).catch(() => null);
-          if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
-          if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
-          const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
-          try {
-            return await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
-          } catch (e) {
-            throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
-          } finally {
-            forget(v.noteId, note.id, note.path);
-            lists.forget(note.id);
-          }
+          // a stopped recording whose send fails here, however it fails (the vault out of reach, the note moved), is
+          // told of: a quick sheet's comes back to its screen with Send again
+          const told = await opts.recordings(v.recording).catch(() => null);
+          return (async () => {
+            if (!deps.sendRecording || !opts.recordings) throw new ContractError(ERROR_CODES.notGranted);
+            let note: VaultNote;
+            // a note that couldn't be read just now (the hub out of reach) is said apart from one that is gone: a send
+            // that goes on later goes on with the same note, and makes another only when it is gone. Gone (deleted, or
+            // moved where this applet may no longer change it) is said only of the note this recording was sent to: of
+            // any other note, missing and out of its folders are the same answer, so nothing tells an applet which
+            // notes there are. (The hub answers a missing note with a 404, VaultNotFoundError in the client.)
+            const sentHere = async () => { const was = await opts.recordings!(v.recording).catch(() => null); return !!was && was.rec.sent?.note === v.noteId && was.rec.sent.vault === was.vault; };
+            const refused = async () => (await sentHere()) ? new ContractError(ERROR_CODES.failed, RECORD_GONE) : new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+            try { note = await deps.getNote(v.noteId); } catch (e) {
+              if (e instanceof ContractError) throw e;
+              const x = e as { message?: string; status?: number; name?: string } | null;
+              if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
+              throw await refused();
+            }
+            if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
+            const from = await opts.recordings(v.recording).catch(() => null);
+            if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
+            if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
+            const say = (sent: number, parts: number) => { if (v.id && !ctx.closed()) opts.emit?.("vault.recording", { id: v.id, sent, parts }); };
+            try {
+              return await deps.sendRecording(note.id, from, v.transcribe, say, ctx.closed);
+            } catch (e) {
+              throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+            } finally {
+              forget(v.noteId, note.id, note.path);
+              lists.forget(note.id);
+            }
+          })().catch((e: unknown) => { if (told?.rec.state === "done") told.failed?.(); throw e; });
         },
       },
       attachFrom: {

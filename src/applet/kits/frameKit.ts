@@ -606,7 +606,10 @@ export const FRAME_KIT = String.raw`(function () {
           return noteSend(st).then(function (rec) {
             done();
             return { note: rec, type: r.type, duration: r.duration, parts: r.parts };
-          }, function (e) { done(); throw e; });
+          }, function (e) {
+            // not sent: the app keeps it for this screen again (Send again, or save a copy)
+            done(); call("voice", "unsent", { id: r.recording }).catch(function () {}); throw e;
+          });
         }, function (e) { done(); throw e; });
       },
       // the long recorder (docs/design/RECORDER.md): kept on this device as it is heard, any length; the app shows its

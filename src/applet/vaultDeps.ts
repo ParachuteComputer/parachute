@@ -123,7 +123,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
 
 /** A long recording onto the record `id`, a part at a time, each with its number (shell/recorder/send.ts): the hub's
  *  own upload and attach routes, and a place in the record's words for each part's transcript. Then the one file, and
- *  the parts come off once their words are in. Also the shell's own Send again for a quick sheet's (DeviceSheets). */
+ *  the parts come off once their words are in. */
 export async function sendRecordingTo(c: VaultClient, id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }> {
   const io: SendIo = {
     read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },
@@ -144,10 +144,8 @@ export async function sendRecordingTo(c: VaultClient, id: string, from: Recordin
   };
   // (one still going: the parts that are whole; the rest when it is sent again after it stops)
   const going = from.rec.state !== "done";
-  // (stopped and it fails: the quick sheet's own is kept for its screen, with Send again)
   const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep,
-    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole })
-    .catch((e: unknown) => { if (!going) from.failed?.(); throw e; });
+    { progress, upTo: going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined, whole: from.whole });
   // the one file is on the record: the parts come off it once their words are in (shell/recorder/tidy.ts)
   if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: from.vault, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
   return { parts: sent.parts.length, ...(going ? { done: false } : {}) };

@@ -21,10 +21,7 @@ import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
 import { saveFileOut } from "../shell/device";
-import { onSheetSendFailed, recordingSource } from "../shell/recorder/forApplet";
-import { sendRecordingTo } from "../applet/vaultDeps";
-import { clientFor } from "../vault/client";
-import { findVault } from "../vault/store";
+import { onSheetSendFailed } from "../shell/recorder/forApplet";
 import { clock } from "../shell/RecordingLine";
 import { deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
@@ -260,7 +257,9 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
 
 /** A recording whose screen went before it was sent: the applet that asked for it isn't waiting any more, so it can be
  *  kept as a file or let go, not sent. At the foot of the applet's screen, as the recorder is. */
-function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; more: number; onGone: () => void }) {
+/** `resend(note, id)`: the recording sent again onto its note, as its applet would (its grant judges it), or none. */
+type Resend = (note: string, id: string) => Promise<unknown>;
+function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held: Held; more: number; resend?: Resend; onGone: () => void }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
@@ -276,17 +275,13 @@ function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; 
     })().then(setSaved, () => setWhy("It couldn't be saved. It is still kept here.")).finally(() => setBusy(false));
   };
   const gone = () => { handed.add(h.id); void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {}); onGone(); };
+  const canResend = !!h.to && !!resend;
   // onto the note part of it reached, from where it stopped (the note's words go on in the same paragraph)
   const sendAgain = () => {
     const to = h.to;
-    if (!to) return;
+    if (!to || !resend) return;
     setBusy(true); setWhy("");
-    void (async () => {
-      const v = findVault(to.vault);
-      const from = v ? await recordingSource(h.subject.replace(/\u0000sheet$/, ""), h.id, to.vault) : null;
-      if (!v || !from) throw new Error("gone");
-      await sendRecordingTo(clientFor(v), to.note, from, true, () => {}, () => false);
-    })().then(() => { handed.add(h.id); onGone(); }, () => setWhy("It couldn't be sent just now. It is still kept here.")).finally(() => setBusy(false));
+    void resend(to.note, h.id).then(() => { handed.add(h.id); onGone(); }, () => setWhy("It couldn't be sent just now. It is still kept here.")).finally(() => setBusy(false));
   };
   return (
     <div className="recorder-dock">
@@ -296,14 +291,14 @@ function HeldSheet({ name, held: h, more, onGone }: { name: string; held: Held; 
           <div className="grant-actions">
             {saved === null ? <>
               <button type="button" className="quiet-button" onClick={gone}>Discard</button>
-              <button type="button" className={h.to ? "quiet-button" : "primary"} disabled={busy} onClick={save}>Save a copy</button>
-              {h.to && <button type="button" className="primary" disabled={busy} onClick={sendAgain}>Send again</button>}
+              <button type="button" className={canResend ? "quiet-button" : "primary"} disabled={busy} onClick={save}>Save a copy</button>
+              {canResend && <button type="button" className="primary" disabled={busy} onClick={sendAgain}>Send again</button>}
             </> : <button type="button" className="primary" onClick={gone}>Done</button>}
           </div>
         </div>
         {why && <p role="alert">{why}</p>}
         <p className="quiet small" role="status">{saved === null
-          ? `Your recording is kept. ${h.why ?? `${name} had closed before you sent it.`} ${h.to ? "Send it again, save a copy, or discard it." : "Save a copy, or discard it."}${more ? ` ${more} more kept after it.` : ""}`
+          ? `Your recording is kept. ${h.why ?? `${name} had closed before you sent it.`} ${canResend ? "Send it again, save a copy, or discard it." : "Save a copy, or discard it."}${more ? ` ${more} more kept after it.` : ""}`
           : `Saved as ${saved}.`}</p>
       </section>
     </div>
@@ -357,7 +352,7 @@ const size = (n: number) => (n >= 1024 ** 3 ? `${Math.round(n / 1024 ** 3)} GB` 
 /** The shell's recorder and picker for one applet's screen. `record` and `pick` are stable (the frame's router keeps
  *  them); one sheet at a time, and an open one answers "none" when the screen goes or `cancel` is called (its frame's
  *  session ended). `ui` goes last in the applet's screen: the recorder rests at its foot, the picker over the frame. */
-export function useDeviceSheets(name: string, shown = true, screen: string | null = null) {
+export function useDeviceSheets(name: string, shown = true, screen: string | null = null, resend?: Resend) {
   const key = screen ?? name;
   const [asking, setAsking] = useState<Asking | null>(null);
   const keptHere = useHeld(key);
@@ -372,7 +367,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     void deviceRecorder().then((d) => d.list(of)).then((recs) => {
       if (!on) return;
       for (const r of recs) if (r.state === "done" && !handed.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
-        ...(r.sent ? { to: { vault: r.sent.vault, note: r.sent.note }, why: "Part of it reached its note; the rest couldn't be sent." } : {}) });
+        ...(r.sent ? { to: { vault: r.sent.vault, note: r.sent.note }, why: r.sent.parts.length ? "Part of it reached its note; the rest couldn't be sent." : "It couldn't be sent to its note." } : {}) });
     }, () => {});
     return () => { on = false; };
   }, [key, again]);
@@ -399,6 +394,6 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
   const ui = asking?.kind === "record" ? <RecorderSheet key={asking.id} name={name} subject={sheetOf(key)} max={asking.max} tell={asking.tell} away={!shown} keep={keep} done={asking.done} />
     : asking?.kind === "pick" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={asking.max} note={asking.note} done={asking.done} />
     : asking?.kind === "choose" ? <PickSheet key={asking.id} name={name} accept={asking.accept} multiple={asking.multiple} max={UPLOAD_MAX} done={() => asking.done([])} chosen={asking.done} />
-    : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} onGone={() => release1(key)} /> : null;
+    : keptHere.length ? <HeldSheet key={`${keptHere[0].id}|${keptHere.length}`} name={name} held={keptHere[0]} more={keptHere.length - 1} resend={resend} onGone={() => release1(key)} /> : null;
   return { record: api.current.record, pick: api.current.pick, choose: api.current.choose, cancel: api.current.cancel, leave: api.current.leave, ui };
 }

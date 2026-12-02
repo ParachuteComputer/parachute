@@ -59,6 +59,8 @@ export type LongDeps = {
   part(id: string, n: number): Promise<{ bytes: ArrayBuffer; type: string }>;
   rename(id: string, name: string): Promise<void>;
   remove(id: string): Promise<void>;
+  /** A quick sheet's recording handed over for a note that couldn't be sent: its screen keeps it again. */
+  unsent?(id: string): Promise<void>;
 };
 export type VoiceDeps = {
   /** The shell's recorder: the recording on Send, null on Cancel. Throws `notTapped()` (app.ts) without a tap.
@@ -115,6 +117,7 @@ export function createVoiceModule(allowed: boolean, deps: VoiceDeps): UniModule 
         run: async (v: { id: string; name: string }) => { await run(() => long().rename(v.id, v.name)); return null; },
       },
       remove: { cap: null, validate: one, run: async (id: string) => { await run(() => long().remove(id)); return null; } },
+      unsent: { cap: null, validate: one, run: async (id: string) => { await run(async () => { await long().unsent?.(id); }); return null; } },
     },
   };
 }
