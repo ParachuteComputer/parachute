@@ -14,6 +14,7 @@
 // coming back: the frame that asked for it is gone, so it can't be sent, but it can be saved or let go.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { bareName, FILE_MAX, mediaType, PICK_MAX } from "../applet/files";
+import { levelOf, recorderMime } from "../shell/recorder/sound";
 import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording } from "../applet/modules/voice";
@@ -26,11 +27,7 @@ type Asking =
   | { kind: "choose"; id: number; accept: string[]; multiple: boolean; done: (files: ChosenFile[]) => void };
 let asks = 0;
 
-/** The recorder's format, as the Uni app picks it: WebM Opus where the webview has it (Chromium, Android). */
-export function recorderMime(supported: (t: string) => boolean): string {
-  for (const t of ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]) if (supported(t)) return t;
-  return "";
-}
+export { levelOf, recorderMime } from "../shell/recorder/sound";
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const canRecord = () => typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function" && typeof MediaRecorder !== "undefined";
 
@@ -62,14 +59,6 @@ export const heldFor = (key: string): Held[] => held.get(key) ?? NONE;
 export const SEND_ARM_MS = 400;
 /** The shape drawn while it records: one bar per tenth of a second, the newest at the right. */
 const BARS = 48, BAR_MS = 100;
-
-/** How loud a moment is, 0 to 1, from a frame of samples: its RMS on a gentle curve, so speech fills the bar. */
-export function levelOf(samples: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-  const rms = Math.sqrt(sum / Math.max(1, samples.length));
-  return Math.min(1, Math.sqrt(rms * 4));
-}
 
 function RecorderSheet({ name, max, away: left, keep, done }: { name: string; max: number; away: boolean; keep: (h: Held) => void; done: (r: Recording | null) => void }) {
   const [phase, setPhase] = useState<Phase>(canRecord() ? "starting" : "failed");

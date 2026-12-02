@@ -20,7 +20,7 @@ import { BUNDLED, OFFICIAL_NAMES, PARACHUTE_PUBLISHER, type Official, type Offic
 
 /** Which of Parachute's own may be made one's own: the ones a person uses as an applet (Connect is a setting; Notes
  *  stays only for bars that name it). */
-export const MINE_NAMES: readonly OfficialName[] = ["vault", "journal", "capture", "home"];
+export const MINE_NAMES: readonly OfficialName[] = ["vault", "journal", "capture", "recorder", "home"];
 export type CopiedFrom = { publisher: string; applet: OfficialName; version: number; at: string | null };
 
 /** A record's `copied_from`, read strictly: Parachute's publisher, one of its applets this build knows, a version. */

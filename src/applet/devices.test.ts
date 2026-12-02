@@ -44,7 +44,7 @@ describe("reach: [voice]", () => {
     expect(room.ok === false && room.error).toMatch(/rooms are named on the relay service/);
   });
   it("is a line on the card, and in the key only when named", async () => {
-    expect(grantLines(grantOf(voiced, "v", []), "Applets/").map((l) => l.text)).toContain("Record from your microphone when you press record (the app shows its own recorder)");
+    expect(grantLines(grantOf(voiced, "v", []), "Applets/").map((l) => l.text)).toContain("Record from your microphone when you press record, until you stop it (the app shows that it is recording)");
     expect(grantLines(grantOf(m, "v", []), "Applets/").map((l) => l.text).join()).not.toMatch(/microphone/);
     expect(await grantKey(grantOf(voiced, "v", []), "Applets/Recipes")).not.toBe(await grantKey(grantOf(m, "v", []), "Applets/Recipes"));
   });
@@ -195,6 +195,44 @@ describe("the calls, refused without their word", () => {
       expect(await code(r.call("app", "links", bad, {})), JSON.stringify(bad).slice(0, 40)).toBe("bad_params");
     for (const bad of [{ link: 1 }, { link: "a", choose: "yes" }, { link: "a", href: "/settings" }]) expect(await code(r.call("app", "follow", bad, {}))).toBe("bad_params");
     for (const bad of [{ note: "../x" }, { note: "" }, { note: "a/b" }]) expect(await code(r.call("app", "address", bad, {}))).toBe("bad_params");
+  });
+  it("voice, the long recorder: not_granted without reach voice or where it isn't offered; only its own ids and plain names", async () => {
+    const calls: string[] = [];
+    const long = {
+      start: async (name: string) => { calls.push(`start ${name}`); return { id: "r1abcdefg", name, state: "recording" as const, held: "", seconds: 0, levels: [], background: true }; },
+      pause: async () => { calls.push("pause"); return null; }, resume: async () => { calls.push("resume"); return null; },
+      stop: async () => { calls.push("stop"); return null; }, now: async () => null, recordings: async () => [],
+      part: async (id: string, n: number) => { calls.push(`part ${id} ${n}`); return { bytes: new ArrayBuffer(1), type: "audio/ogg" }; },
+      rename: async (id: string, name: string) => { calls.push(`rename ${id} ${name}`); }, remove: async (id: string) => { calls.push(`remove ${id}`); },
+    };
+    const record = async () => null;
+    const every: [string, unknown][] = [["start", {}], ["pause", {}], ["resume", {}], ["stop", {}], ["now", {}], ["recordings", {}], ["part", { id: "r1abcdefg", n: 0 }], ["rename", { id: "r1abcdefg", name: "x" }], ["remove", { id: "r1abcdefg" }]];
+    // without the reach, nothing; with it but no long recorder on this device, nothing either
+    const none = createRouter([createVoiceModule(false, { record, long })]), bare = createRouter([createVoiceModule(true, { record })]);
+    for (const [m, p] of every) { expect(await code(none.call("voice", m, p, {})), m).toBe("not_granted"); expect(await code(bare.call("voice", m, p, {})), m).toBe("not_granted"); }
+    expect(calls).toEqual([]);
+    const r = createRouter([createVoiceModule(true, { record, long })]);
+    expect(await r.call("voice", "start", { name: "  Bee course " }, {})).toMatchObject({ id: "r1abcdefg" });
+    await r.call("voice", "part", { id: "r1abcdefg", n: 3 }, {});
+    await r.call("voice", "rename", { id: "r1abcdefg", name: " Talk " }, {});
+    await r.call("voice", "remove", { id: "r1abcdefg" }, {});
+    expect(calls).toEqual(["start Bee course", "part r1abcdefg 3", "rename r1abcdefg Talk", "remove r1abcdefg"]);
+    // an id that isn't a recording's (a path, another shape), a part past any, a name with a line break or hidden text
+    for (const id of ["../r1abcdefg", "r1", "R1ABCDEFG", "r1abcdefg/000.ogg", "", 7]) {
+      expect(await code(r.call("voice", "part", { id, n: 0 }, {})), String(id)).toBe("bad_params");
+      expect(await code(r.call("voice", "remove", { id }, {})), String(id)).toBe("bad_params");
+      expect(await code(r.call("voice", "rename", { id, name: "x" }, {})), String(id)).toBe("bad_params");
+    }
+    for (const n of [-1, 1000, 1.5, "0"]) expect(await code(r.call("voice", "part", { id: "r1abcdefg", n }, {})), String(n)).toBe("bad_params");
+    for (const name of ["a\nb", "x".repeat(101), "a\u202eb", 3]) {
+      expect(await code(r.call("voice", "start", { name }, {})), String(name)).toBe("bad_params");
+      expect(await code(r.call("voice", "rename", { id: "r1abcdefg", name }, {})), String(name)).toBe("bad_params");
+    }
+    expect(await code(r.call("voice", "stop", { id: "r1abcdefg" }, {}))).toBe("bad_params");
+    expect(calls).toHaveLength(4);
+    // what the device's recorder says when it can't is passed on as the reason
+    const failing = createRouter([createVoiceModule(true, { record, long: { ...long, start: async () => { throw new Error("A recording is going already."); } } })]);
+    await expect(failing.call("voice", "start", {}, {})).rejects.toMatchObject({ code: "failed", message: "A recording is going already." });
   });
   it("voice: not_granted without reach voice; at most 10 minutes", async () => {
     const asked: number[] = [];

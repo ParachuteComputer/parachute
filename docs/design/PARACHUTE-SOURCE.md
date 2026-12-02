@@ -14,7 +14,7 @@ nothing to swap.
 
 | | Where its code comes from | Card |
 |---|---|---|
-| Parachute's own: Notes, Journal, Capture, Vault, Connect, Home | the app's copy, or a signed update newer than it | none |
+| Parachute's own: Notes, Journal, Capture, Recorder, Vault, Connect, Home | the app's copy, or a signed update newer than it | none |
 | The person's own, an AI's, someone else's | a note in a vault | asks, as before; again when the code changes |
 
 **Why no card for Parachute's own.** The person trusted Parachute's code when they installed the app: the shell that
@@ -100,7 +100,7 @@ writes it (`--parachute all` for every one, `none` to take the entry out).
 Parachute's own applets can't be changed in place: their code is the app's. To change one, a person (or their AI, asked)
 copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell/makeMine.ts`.
 
-- **Where.** On one of Parachute's own (Vault, Journal, Capture, Home): the ⋯ menu on the applet, or its row in Applets, which
+- **Where.** On one of Parachute's own (Vault, Journal, Capture, Recorder, Home): the ⋯ menu on the applet, or its row in Applets, which
   links to `/v/<home>/a/parachute:<name>?mine=1`. One sheet: *Make Vault yours? A copy goes into <vault> as your own
   applet…*. On yes, the app writes `Applets/<Name>` (or the next free path, `Applets/Vault 2`) in the home vault: the
   record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`.

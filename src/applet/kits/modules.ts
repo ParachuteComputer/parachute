@@ -20,6 +20,8 @@ export const PART_LEVEL = {
   MailBody: 9,
   // one system (T-476 coherence, call 5): a choice of two to four that says what it does, and the line after a tap
   Choice: 10, Said: 10,
+  // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
+  // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;
 export type PartName = keyof typeof PART_LEVEL;
 export const PART_NAMES = Object.keys(PART_LEVEL) as PartName[];
