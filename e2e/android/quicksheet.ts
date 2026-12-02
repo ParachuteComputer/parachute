@@ -72,7 +72,7 @@ const theNote = async (): Promise<Note | null> => {
   return notes[0] ?? null;
 };
 const attachments = async (id: string) => (await api(hubState(), "GET", `notes/${id}/attachments`)) as Att[];
-const PLACE = /_Transcri(?:pt pending|ption unavailable) \(part \d+\)\._/g;
+const PLACE = /_Transcri(?:pt pending|ption unavailable)(?: \(part \d+\))?\._/g;
 /** The words the hub has written so far: the body without the places still waiting. */
 const wordsIn = (body: string) => body.replace(PLACE, " ").split(/\s+/).filter((w) => /\w/.test(w)).length;
 
@@ -121,7 +121,7 @@ await sayIt.click();
 // the first time, Android asks for the microphone, then for notifications
 for (let i = 0; i < 20 && !/Recording/.test(await timer()); i++) { await tapSystem(/^(While using the app|Allow)$/i, 1); await wait(700); }
 await until("the sheet didn't start recording", async () => /Recording/.test(await timer()), 30);
-if (/\bof\b/.test(await timer())) await fail(`the sheet still says a most: ${await timer()}`);
+if (/\bof\b/.test(await timer())) await fail(`the sheet still says an at-most: ${await timer()}`);
 await until("the time didn't run", async () => secondsOf(await timer()) >= 3, 30);
 const svc = await sh("dumpsys activity services computer.parachute.app/.RecorderService");
 say(`recording: ${await timer()}; the recorder service ${/isForeground=true/.test(svc) ? "is in the foreground" : "is NOT in the foreground"}`);
@@ -159,16 +159,16 @@ if (Math.abs(after - before - elapsed) > 8) await fail(`with the screen off for 
 
 // 4. before Stop: the note is there, parts on it, words in it
 const mid = await theNote();
-if (!mid) await fail("no note while it recorded");
-const midAtts = await attachments(mid!.id);
+if (!mid && MINUTES >= 11) await fail("no note while it recorded");
+const midAtts = mid ? await attachments(mid.id) : [];
 const midParts = midAtts.filter((a) => a.metadata?.segment_index !== undefined).length;
-const midWords = wordsIn(mid!.content ?? "");
-writeFileSync(join(out, "before-send.md"), mid!.content ?? "");
+const midWords = wordsIn(mid?.content ?? "");
+writeFileSync(join(out, "before-send.md"), mid?.content ?? "");
 writeFileSync(join(out, "before-send-attachments.json"), JSON.stringify(midAtts, null, 1));
-say(`before Stop: ${mid!.path}: ${midParts} part(s) on the note, ${midWords} words written; the sheet says "${(await sheet().innerText()).replace(/\s+/g, " ").slice(0, 160)}"`);
+say(`before Stop: ${mid ? `${mid.path}: ${midParts} part(s) on the note, ${midWords} words written` : "no note yet (one part: it goes at Send)"}; the sheet says "${(await sheet().innerText()).replace(/\s+/g, " ").slice(0, 160)}"`);
 if (MINUTES >= 11 && midParts < 1) await fail("no part reached the note while it recorded");
 if (MINUTES >= 11 && process.env.RECORDER_VOICE && midWords === 0) say("NOTE: no words yet before Stop (the transcriber is slower than the parts)");
-if (await visible(sheet().getByRole("button", { name: "Cancel" }))) say("NOTE: Cancel is still offered though words are going");
+if (midParts > 0 && await visible(sheet().getByRole("button", { name: "Cancel" }))) say("NOTE: Cancel is still offered though words are going");
 await ph.shot("words-while-recording");
 // the note itself, as the person would see it, is shown after Send (opening it now would take the sheet's screen)
 
@@ -190,7 +190,8 @@ let atts = await attachments(note.id), body = "";
 for (;;) {
   atts = await attachments(note.id);
   body = (((await api(hubState(), "GET", `notes/${note.id}?include_content=true`)) as Note).content) ?? "";
-  if (atts.length === 1 || Date.now() > deadline) break;
+  // done: one attachment, and no place still waiting for its words
+  if ((atts.length === 1 && !(body.match(PLACE) ?? []).some((m) => /pending/.test(m))) || Date.now() > deadline) break;
   await wait(15_000);
 }
 writeFileSync(join(out, "note-after.md"), body);
@@ -212,10 +213,14 @@ const onPhone = await onDisk();
 say(`left on the phone: ${onPhone.length} recording(s) ${JSON.stringify(onPhone.map((x) => x.parts.length))}`);
 if (!(Math.abs(seconds - secondsOf(said)) <= 3)) await fail(`the one file is ${seconds} s; the sheet said ${secondsOf(said)} s`);
 if (WORDS_MINUTES > 0 && atts.length !== 1) await fail(`${atts.length} attachments on the note after ${WORDS_MINUTES} min, not one`);
+if (WORDS_MINUTES > 0 && process.env.RECORDER_VOICE && ((body.match(PLACE) ?? []).length || wordsIn(body) === 0)) await fail(`after ${WORDS_MINUTES} min the note still waits or has no words: ${body.slice(0, 200)}`);
 
 // 7. the note as the person sees it: Capture lists it; a tap opens it with its words
 try {
-  await applet().getByRole("list", { name: "Captured" }).getByRole("button").first().click();
+  const captured = applet().getByRole("region", { name: "Captured" });
+  await captured.getByRole("button").first().waitFor({ timeout: 60_000 });
+  await ph.shot("captured");
+  await captured.getByRole("button").first().click();
   await wait(6000);
   await ph.shot("note-with-words");
 } catch (e) { say(`(no note screen: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)})`); }
