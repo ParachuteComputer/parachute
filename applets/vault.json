@@ -11,7 +11,7 @@
       "glyph": "▦",
       "note": "your notes, and the types, tables and history behind them"
     },
-    "needs": 6,
+    "needs": 13,
     "app": ["vaults", "sharing", "copy", "open", "links"]
   }
 }

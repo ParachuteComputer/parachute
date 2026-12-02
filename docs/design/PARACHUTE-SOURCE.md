@@ -43,14 +43,16 @@ first, in the home (all but Connect, a setting: Settings → Your AI); a vault's
 `https://parachute.computer/applets/index.json` is a signed event (kind 30481, `d` = `parachute-applets`), signed by a
 key on the app's list (`PARACHUTE_KEYS`, `src/applet/parachuteSource.ts`). Its content names each applet's version,
 the oldest app level it needs, its record (path, fields) and the sha256 of its code, which sits beside it at
-`<sha256>.<extension>`. The app reads it once each time it starts, and takes an update only when:
+`<sha256>.<extension>`. One that is a folder (Vault: its main module and its own files, `applets/vault/`) lists its
+files too, `files: [{ name, extension, sha256 }]`, each beside it the same way. The app reads it once each time it starts, and takes an update only when:
 
 - the signature holds and its key is on the list;
 - its number `n` is higher than the highest this device has taken (an older index put back is refused);
 - the applet's version is higher than the app's own copy (`version` in `applets/<name>.json`), and its level is one
   this app has (`needs`, VERSIONS.md);
-- its code hashes to the index's sha256, and it imports and embeds nothing (nothing of a vault comes into a frame with
-  no card).
+- its code and each of its files hash to the index's sha256, its code names no file the index doesn't carry, and it
+  imports no component and embeds nothing (nothing of a vault comes into a frame with no card). Its own files come
+  with it from here, never from a vault.
 
 The update is kept on the device with its index, and checked again (signature and hash) each time it loads. Anything
 that fails leaves the app's own copy. `scripts/publish-applets.ts` writes the index and code from `applets/` and signs
@@ -103,12 +105,14 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
 - **Where.** On one of Parachute's own (Vault, Journal, Capture, Recorder, Home): the ⋯ menu on the applet, or its row in Applets, which
   links to `/v/<home>/a/parachute:<name>?mine=1`. One sheet: *Make Vault yours? A copy goes into <vault> as your own
   applet…*. On yes, the app writes `Applets/<Name>` (or the next free path, `Applets/Vault 2`) in the home vault: the
-  record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`.
+  record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`. A folder
+  applet's own files go first, into the copy's folder (`Applets/Vault/helpers` …); a path whose folder holds anything
+  isn't free.
 - **On the bar.** On the open bundle's bar the copy takes the original's place, and becomes the home applet when the
   original was the home screen. Copies are never marked New. The copy opens at once, with one line at its top:
   *Vault is yours now. Go back from its menu.* (×  hides it).
-- **Runs as Parachute's own while untouched.** While the copy's code, extension, tags and fields (all but `copied_from`)
-  are byte for byte what the app ships (or the signed update it took), it runs with no card, as Parachute's own
+- **Runs as Parachute's own while untouched.** While the copy's code, extension, tags and fields (all but `copied_from`),
+  and the files in its folder, are byte for byte what the app ships (or the signed update it took), it runs with no card, as Parachute's own
   (`shippedCopy`; only in the person's own home vault). Its first change, by anyone, makes it an ordinary applet: its card
   asks. Nothing is signed or allowed at the copy, so no carried Allow and no quiet-change line can apply to it.
 - **After an app update.** If an update changes Parachute's code, an untouched copy is no longer what the app ships: it asks

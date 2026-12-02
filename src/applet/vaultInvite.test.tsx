@@ -3,13 +3,11 @@
 // Loads applets/vault.tsx through the app's sucrase transpiler (`transpile`), matching the sealed frame's loader; the kit
 // stands in for the shell, and its `vaults.invite` answers as Cloud's door did in the sims.
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { transpile } from "./code";
+import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
@@ -37,10 +35,7 @@ const kit = {
 };
 (globalThis as unknown as { parachute: unknown }).parachute = { saved: { get: () => undefined, set: () => {} } };
 
-const compiled = await transpile(readFileSync(join(process.cwd(), "applets", "vault.tsx"), "utf8"), "tsx");
-if (!compiled.ok) throw new Error(`applets/vault.tsx failed to compile: ${compiled.error}`);
-const out: Record<string, unknown> = {};
-new Function("require", "exports", compiled.js)((id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()), out);
+const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
 const Vault = out.default as React.ComponentType;
 
 async function send(email: string, name: string) {

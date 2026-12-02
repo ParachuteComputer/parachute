@@ -3,13 +3,11 @@
 // through the app's sucrase transpiler, as vaultFolders.test.tsx does; only the vault's answers (the kit's `vaults`) are
 // faked.
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { transpile } from "./code";
+import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
@@ -53,10 +51,7 @@ const kit = {
 const saved = new Map<string, unknown>();
 (globalThis as unknown as { parachute: unknown }).parachute = { saved: { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => { if (v == null) saved.delete(k); else saved.set(k, v); } } };
 
-const compiled = await transpile(readFileSync(join(process.cwd(), "applets", "vault.tsx"), "utf8"), "tsx");
-if (!compiled.ok) throw new Error(`applets/vault.tsx failed to compile: ${compiled.error}`);
-const out: Record<string, unknown> = {};
-new Function("require", "exports", compiled.js)((id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()), out);
+const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
 const Vault = out.default as React.ComponentType;
 
 describe("Vault's words on a record", () => {

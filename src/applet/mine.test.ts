@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { copiedFromOf, copyNoteOf, freePath, newerThanCopy, shippedCopy } from "./mine";
+import { copiedFromOf, copyFilesOf, copyNoteOf, freePath, newerThanCopy, sameFiles, shippedCopy, shippedWith } from "./mine";
+import type { Official } from "./parachuteSource";
+import type { VaultRecord } from "../vault/store";
 import { BUNDLED, PARACHUTE_PUBLISHER } from "./parachuteSource";
 
 const AT = new Date("2026-11-30T12:00:00Z");
@@ -58,5 +60,29 @@ describe("what a copy says of itself", () => {
     expect(freePath("Applets/Vault", new Set(["Applets/Capture"]))).toBe("Applets/Vault");
     expect(freePath("Applets/Vault", new Set(["Applets/Vault.tsx"]))).toBe("Applets/Vault 2");
     expect(freePath("Applets/Vault", new Set(["Applets/vault", "Applets/Vault 2"]))).toBe("Applets/Vault 3");
+    // a folder applet's files sit in `<path>/`: a path whose folder holds records isn't free either
+    expect(freePath("Applets/Vault", new Set(["Applets/Vault/helpers"]))).toBe("Applets/Vault 2");
+  });
+});
+
+describe("Make it mine of a folder applet: its own files are copied, and must stay what Parachute's carries", () => {
+  const main = `import { Shelf } from "./shelf";\nimport "./styles.css";\nexport default function Vault() { return <Shelf />; }\n`;
+  const o: Official = { ...BUNDLED.vault, body: main, files: [{ name: "shelf", extension: "tsx", body: "export const Shelf = () => null;\n" }, { name: "styles", extension: "css", body: ".a { color: red; }\n" }] };
+  const rec = { key: "home", vault: "home", issuer: "https://hub.example" } as VaultRecord;
+  const note = copyNoteOf(o, "Applets/Vault 2", new Date("2026-12-02T00:00:00Z"));
+  const files = copyFilesOf(o, note.path);
+  const list = (rows: typeof files) => async () => rows.map((r) => ({ ...r }));
+  it("writes each file into the copy's folder, no tags", () => {
+    expect(files).toEqual([{ path: "Applets/Vault 2/shelf", content: o.files[0].body, extension: "tsx", tags: [] }, { path: "Applets/Vault 2/styles", content: o.files[1].body, extension: "css", tags: [] }]);
+  });
+  it("a copy whose folder holds exactly its files is still Parachute's; a file changed, missing or added is not", async () => {
+    const n = { content: note.content, extension: note.extension, tags: note.tags, metadata: note.metadata };
+    expect(await sameFiles(o, rec, main, note.path, list(files))).toBe(true);
+    expect((await shippedWith(n, [o], (x) => sameFiles(x, rec, main, note.path, list(files))))?.name).toBe("vault");
+    const changed = files.map((f) => (f.extension === "css" ? { ...f, content: "body { display: none }" } : f));
+    expect(await shippedWith(n, [o], (x) => sameFiles(x, rec, main, note.path, list(changed)))).toBeNull();
+    expect(await sameFiles(o, rec, main, note.path, list(files.slice(0, 1)))).toBe(false);
+    // a file Parachute's doesn't carry, imported by a main record edited to import it: the main record differs, so not
+    expect(shippedCopy({ ...n, content: `${main}import "./extra.css";\n` }, [o])).toBeNull();
   });
 });

@@ -1,13 +1,11 @@
 // Component tests for Vault's folder grouping of plain (untyped) notes (applets/vault.tsx, T-476).
-// Loads applets/vault.tsx through the app's sucrase transpiler (`transpile`), matching the sealed frame's loader.
+// Loads applets/vault.tsx and its files (applets/vault/) through the app's sucrase transpiler (`transpile`), matching the sealed frame's loader.
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import React from "react";
 import * as JSXRuntime from "react/jsx-runtime";
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { transpile } from "./code";
+import { loadFolderApplet } from "./folderApplet.testlib";
 import * as KitParts from "../kit/parts";
 import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
@@ -120,17 +118,12 @@ const parachuteKit = {
   },
 };
 
-const vaultSrc = readFileSync(join(process.cwd(), "applets", "vault.tsx"), "utf8");
-const compiled = await transpile(vaultSrc, "tsx");
-if (!compiled.ok) throw new Error(`applets/vault.tsx failed to compile: ${compiled.error}`);
-const vaultExports: Record<string, unknown> = {};
-const req = (id: string) => {
+const vaultExports = await loadFolderApplet("vault", (id) => {
   if (id === "react") return React;
   if (id === "react/jsx-runtime") return JSXRuntime;
   if (id === "parachute") return parachuteKit;
-  throw new Error(`unexpected import in applets/vault.tsx: ${id}`);
-};
-new Function("require", "exports", compiled.js)(req, vaultExports);
+  throw new Error(`unexpected import in applets/vault: ${id}`);
+});
 if (!vaultExports.default) throw new Error("applets/vault.tsx did not export default");
 const Vault = vaultExports.default as React.ComponentType;
 

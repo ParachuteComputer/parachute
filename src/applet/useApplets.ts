@@ -1,7 +1,7 @@
 // The applets in one vault, as the app lists them (discovery.ts), read from the vault's notes tagged `applet` and kept
 // for this session. Read again when a screen asks (`refresh`), so a newly published applet shows up.
 import { failureNow, type Failure } from "../vault/failure";
-import { shippedCopy, type CopyNote } from "./mine";
+import { sameFiles, shippedWith, type CopyNote } from "./mine";
 import { BUNDLED, officialNow } from "./parachuteSource";
 import { hubCheck } from "../services/hubs";
 import { useEffect, useSyncExternalStore } from "react";
@@ -70,7 +70,7 @@ export async function readApplets(client: Pick<VaultClient, "queryNotes" | "getN
     const imp = kind !== "html" && host && (importsOf(source).length || filesOf(source).length) ? await readImports(host, source, e.path).catch(() => null) : null;
     const code = imp?.ok && imp.imports.length && kind !== "html" ? await compositeHash(kind, source, imp.imports) : await codeHash(kind, source);
     const row = e.copiedFrom ? rows.find((r) => r.id === e.noteId) : undefined;
-    const shipped = row && e.copiedFrom && shippedCopy(row as CopyNote, [BUNDLED[e.copiedFrom.applet], await officialNow(e.copiedFrom.applet)]) ? { shipped: true as const } : {};
+    const shipped = row && e.copiedFrom && host && await shippedWith(row as CopyNote, [BUNDLED[e.copiedFrom.applet], await officialNow(e.copiedFrom.applet)], (o) => sameFiles(o, host, source, e.path)) ? { shipped: true as const } : {};
     const files = imp?.ok ? imp.imports.filter((i) => i.id.startsWith("./")).map((i) => i.id.slice(2)) : [];
     return { ...e, ...shipped, ...(files.length ? { files } : {}), made: made.get(e.noteId), keys: { scope: await grantKey({ ...grantOf(e.manifest, vault, e.opens, e.app, e.services, e.signals, e.settings, e.techne, !!e.pickOne), embedsFrom: from }, e.path), html: code } };
   }));

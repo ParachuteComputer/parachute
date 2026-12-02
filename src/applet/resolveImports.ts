@@ -26,7 +26,9 @@ const hostOf = (issuer: string) => { try { return new URL(issuer).host; } catch 
  *  component: a change to any file is a change to the applet, and asks again. */
 /** How many records a folder is read for: its files are 24 at most, and a page this full means more is in there. */
 export const FOLDER_READ = 200;
-export async function readFiles(rec: VaultRecord, source: string, path: string, list: (folder: string) => Promise<{ path?: string | null; extension?: string | null; content?: string | null; tags?: readonly string[] | null; updatedAt?: string | null }[]> = (folder) => keptClientFor(rec).queryNotes({ pathPrefix: folder, limit: FOLDER_READ, includeContent: true })): Promise<ImportsRead> {
+export async function readFiles(rec: VaultRecord, source: string, path: string, list: (folder: string) => Promise<{ path?: string | null; extension?: string | null; content?: string | null; tags?: readonly string[] | null; updatedAt?: string | null }[]> = (folder) => keptClientFor(rec).queryNotes({ pathPrefix: folder, limit: FOLDER_READ, includeContent: true }),
+  /** whose the files are: the vault's, unless they come from somewhere else (Parachute's own, parachuteSource.ts) */
+  whose: Imported["whose"] = whoseOf(rec)): Promise<ImportsRead> {
   const first = filesOf(source);
   if (!first.length) return { ok: true, imports: [] };
   const folder = filesFolder(path);
@@ -48,7 +50,7 @@ export async function readFiles(rec: VaultRecord, source: string, path: string, 
     const n = byName.get(name);
     if (!n) return { ok: false, error: `it imports «${spec}», and there is no ${folder}${name} in ${rec.vault}` };
     const body = n.content ?? "";
-    if (whoseOf(rec) !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${spec}» is bigger than a file from someone else's vault may be` };
+    if (whose !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${spec}» is bigger than a file from someone else's vault may be` };
     const ext = String(n.extension ?? "md").replace(/^\./, "").toLowerCase();
     if (css ? ext !== "css" : ext !== "tsx" && ext !== "jsx") return { ok: false, error: `${folder}${name} isn't ${css ? "CSS (extension css)" : "TSX or JSX"}` };
     if (!css) {
@@ -56,7 +58,7 @@ export async function readFiles(rec: VaultRecord, source: string, path: string, 
       queue.push(...filesOf(body));
     }
     const code = fileModule(css, body);
-    out.push({ id: spec, name, vault: rec.vault, host: hostOf(rec.issuer), own: true, whose: whoseOf(rec), kind: css ? "tsx" : (ext as "tsx" | "jsx"), source: code, hash: await codeHash(css ? "tsx" : (ext as "tsx" | "jsx"), code), changedAt: n.updatedAt ?? null });
+    out.push({ id: spec, name, vault: rec.vault, host: hostOf(rec.issuer), own: true, whose, kind: css ? "tsx" : (ext as "tsx" | "jsx"), source: code, hash: await codeHash(css ? "tsx" : (ext as "tsx" | "jsx"), code), changedAt: n.updatedAt ?? null });
   }
   return { ok: true, imports: out };
 }

@@ -1,14 +1,14 @@
-// The pure parts of Vault's notes list (applets/vault.tsx): a note's first words for its line, the stretch of time it
+// The pure parts of Vault's notes list (applets/vault/helpers.tsx): a note's first words for its line, the stretch of time it
 // is told under, whether its words already say its name, and the list after a save from the note open beside it.
 import { readFileSync } from "node:fs";
 import { transform } from "sucrase";
 import { describe, expect, it } from "vitest";
 
-const src = readFileSync(`${process.cwd()}/applets/vault.tsx`, "utf8");
+const src = readFileSync(`${process.cwd()}/applets/vault/helpers.tsx`, "utf8");
 const start = src.indexOf("// ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──");
 const end = src.indexOf("// ── end pure helpers ──");
-if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault.tsx");
-const code = transform(src.slice(start, end), { transforms: ["typescript"] }).code;
+if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault/helpers.tsx");
+const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
 type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
 const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder };`)() as {
   opensWithItsName(body: string): boolean;
