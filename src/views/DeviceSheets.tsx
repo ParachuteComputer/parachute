@@ -21,7 +21,7 @@ import type { ChosenFile, PickedFile } from "../applet/modules/app";
 import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
 import { saveFileOut } from "../shell/device";
-import { onSheetSendFailed } from "../shell/recorder/forApplet";
+import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
 import { clock } from "../shell/RecordingLine";
 import { deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
@@ -66,6 +66,8 @@ const useHeld = (key: string): Held[] => useSyncExternalStore((f) => { heldWatch
 /** Recordings handed to the applet to send from the device (`RecordingKept`): it removes each once sent. And those
  *  let go here (their removal from the device may still be on its way). Neither is held again. */
 const handed = new Set<string>();
+/** The recordings a sheet is open on now (stopped by itself, it waits there for Send): never left over. */
+const openNow = new Set<string>();
 // a note's recording whose send after Send failed is no longer the applet's to send: its screen keeps it again
 let rescan = 0;
 const rescanWatchers = new Set<() => void>();
@@ -123,6 +125,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
         mark.current = markSheet(subject);
         const l = await startRecording(subject, "");
         id.current = l.id;
+        openNow.add(l.id);
         background.current = await recordsInBackground().catch(() => false);
         if (mounted) setPhase("recording");
         return l.id;
@@ -139,7 +142,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
       void begun.current?.then(async (rid) => {
         if (!rid || answered.current) return;
         const r = await end(null);
-        if (r) keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts });
+        if (r) await keepHeld(r);
+        openNow.delete(rid);
       });
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -181,11 +185,16 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     if (phase === "recording") void end("left"); else if (phase === "stopped") setStopped("left");
   }, [left, phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Held for the way back; one whose words went to a note already keeps that note, for Send again. */
+  const keepHeld = async (r: Rec) => {
+    const to = toldRef.current > 0 ? await keepSent(subject, r.id) : null;
+    keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? { to, why: "Part of it reached its note; the rest wasn't sent." } : {}) });
+  };
   const drop = async (r: Rec | null) => { if (r) await (await deviceRecorder()).remove(subject, r.id).catch(() => {}); };
   const cancel = () => {
     answered.current = true;
-    // (still opening the microphone: stopped and let go once it is open)
-    void begun.current?.then(async (rid) => { if (rid) await drop(await end(null)); else unmarkSheet(mark.current); });
+    // (still opening the microphone: stopped and let go once it is open). Never held after: it was let go
+    void begun.current?.then(async (rid) => { if (rid) { handed.add(rid); openNow.delete(rid); await drop(await end(null)); } else unmarkSheet(mark.current); });
     done(null);
   };
   const [sending, setSending] = useState(false);
@@ -195,9 +204,9 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     answered.current = true;
     const r = await end(null);
     // answered: no look for what the sheet left (another's failed send asks for one) takes it as left over
-    if (r) handed.add(r.id);
+    if (r) { handed.add(r.id); openNow.delete(r.id); }
     // the screen went meanwhile: nobody is waiting for it, so it is held for the way back
-    const heldNow = () => { if (r && gone.current) { keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts }); return true; } return false; };
+    const heldNow = () => { if (r && gone.current) { void keepHeld(r); return true; } return false; };
     if (!r) { done(null); return; }
     if (heldNow()) return;
     // made for a note and longer than a part (or a part of it went already): the applet sends the rest from the device
@@ -368,7 +377,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     const of = sheetOf(key);
     void deviceRecorder().then((d) => d.list(of)).then((recs) => {
       if (!on) return;
-      for (const r of recs) if (r.state === "done" && !handed.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
+      for (const r of recs) if (r.state === "done" && !handed.has(r.id) && !openNow.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
         ...(r.sent ? { to: { vault: r.sent.vault, note: r.sent.note }, why: r.sent.parts.length ? "Part of it reached its note; the rest couldn't be sent." : "It couldn't be sent to its note." } : {}) });
     }, () => {});
     return () => { on = false; };

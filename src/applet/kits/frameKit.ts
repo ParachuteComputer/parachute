@@ -98,7 +98,7 @@ export const FRAME_KIT = String.raw`(function () {
   var readied = false;
   // the person may take a while: a recording for as long as the person speaks and then Send, a file being chosen; and the shell may:
   // a Notion export is chosen, then its records written and up to 150 MB of its files uploaded one at a time
-  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
+  var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 7 * 24 * 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
     // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read

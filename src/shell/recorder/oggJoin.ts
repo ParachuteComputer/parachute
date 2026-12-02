@@ -41,8 +41,6 @@ export function oggPages(b: Uint8Array): Page[] {
   return out;
 }
 
-/** What an Opus stream's decoder skips at its start (OpusHead), from its first page. */
-const preSkip = (b: Uint8Array, p: Page) => { const o = p.start + 27 + b[p.start + 26]; return b[o + 10] | (b[o + 11] << 8); };
 
 /** The parts of one recording as one Ogg Opus file (null: one of them isn't whole). One part comes back as it is. */
 export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
@@ -59,7 +57,6 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
   parts.forEach((b, k) => {
     const pages = oggPages(b);
     if (!pages.length) return;
-    const skip = BigInt(preSkip(b, pages[0]));
     // the two headers (OpusHead, OpusTags): the first part's only
     let headers = 0, first = 0;
     while (first < pages.length && headers < 2) headers += pages[first++].packetsEnded;
@@ -74,8 +71,9 @@ export function joinOgg(parts: Uint8Array[]): Uint8Array | null {
       // only the very first page begins the stream, only the very last ends it
       page[5] = (k === 0 && i === 0 ? p.type : p.type & ~0x02) & ~0x04;
       if (p.granule !== -1n) {
-        // the first part keeps its own time (with what its decoder skips); each later one runs on from the one before
-        const g = k === 0 ? p.granule : total + p.granule - skip;
+        // the first part keeps its own time (with what its decoder skips); each later one runs on from the one before.
+        // A later part's own lead-in is sound in the one stream (only the stream's first is skipped), so it counts
+        const g = k === 0 ? p.granule : total + p.granule;
         v.setBigInt64(6, g, true);
         partEnd = g;
       }

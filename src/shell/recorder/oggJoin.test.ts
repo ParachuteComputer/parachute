@@ -28,7 +28,10 @@ describe("a recording's parts as one Ogg file", () => {
     const times = pages.map((p) => p.granule).filter((g) => g >= 0n);
     expect([...times].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(times);
     const sound = (b: Uint8Array) => { const ps = oggPages(b); const o = ps[0].start + 27 + b[ps[0].start + 26]; return Number(ps.at(-1)!.granule) - (b[o + 10] | (b[o + 11] << 8)); };
-    expect(sound(one)).toBe(parts.reduce((n, b) => n + sound(b), 0));
+    // the first part's sound, then every later part whole (its lead-in is sound in the one stream: only the stream's
+    // first is skipped)
+    const lastGranule = (b: Uint8Array) => Number(oggPages(b).at(-1)!.granule);
+    expect(sound(one)).toBe(sound(parts[0]) + lastGranule(parts[1]) + lastGranule(parts[2]));
     expect(sound(one) / 48000).toBeCloseTo(6, 1);
   });
 

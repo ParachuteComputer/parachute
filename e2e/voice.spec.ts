@@ -139,6 +139,27 @@ test("a long entry whose send fails after Send comes back with Send again, which
   expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
 });
 
+// The page goes while a long entry records, after its first parts reached the note (a reload, a crash): what was heard
+// is kept, and Journal's screen gives it back with Send again, which finishes it on that same note as one file.
+test("a long entry whose page goes mid-recording comes back with Send again onto the note its parts reached", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => localStorage.setItem("parachute.e2e.partSeconds", "6"));
+  const rec = await journal(page);
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  await expect(sheet).toContainText("Its words are going to Journal as you speak.", { timeout: 40_000 });
+  const [note] = await voiced();
+  await page.reload();
+  await journal(page);
+  const kept = page.getByRole("dialog", { name: "Kept recording for Journal" });
+  await expect(kept).toContainText("Part of it reached its note", { timeout: 30_000 });
+  await kept.getByRole("button", { name: "Send again" }).click();
+  await expect(kept).toBeHidden({ timeout: 30_000 });
+  expect((await voiced()).map((n) => n.id)).toEqual([note.id]);
+  type Att = { metadata?: Record<string, unknown> };
+  expect((await api(hubState(), "GET", `notes/${note.id}/attachments`) as Att[]).filter((x) => x.metadata?.segment_index === undefined)).toHaveLength(1);
+});
+
 test("Cancel throws it away and lets the microphone go; nothing reaches the applet", async ({ page }) => {
   const rec = await journal(page);
   await rec.click();
