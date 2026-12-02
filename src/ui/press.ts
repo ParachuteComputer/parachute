@@ -11,9 +11,23 @@ export function useSettledPress(holdMs: number, epoch: unknown = null) {
   // before the browser paints what moved: no press is handled against the old paint
   useLayoutEffect(() => { paintedAt.current = Infinity; setArmed(false); }, [holdMs, epoch]);
   useEffect(() => {
-    let id = requestAnimationFrame(() => { id = requestAnimationFrame(() => { paintedAt.current = performance.now(); }); });
-    const t = window.setTimeout(() => setArmed(true), holdMs + 50);
-    return () => { cancelAnimationFrame(id); window.clearTimeout(t); };
+    let on = true, t = 0;
+    // arm only once `holdMs` has actually passed since the second paint frame (not from mount: when WebKit stalls rAF
+    // past 50 ms, arming from mount flips aria-disabled to false while `counts` still rejects the tap)
+    const arm = () => {
+      if (!on) return;
+      const left = holdMs + 50 - (performance.now() - paintedAt.current);
+      if (left > 0) { t = window.setTimeout(arm, Math.ceil(left)); return; }
+      setArmed(true);
+    };
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => {
+        if (!on) return;
+        paintedAt.current = performance.now();
+        t = window.setTimeout(arm, holdMs + 50);
+      });
+    });
+    return () => { on = false; cancelAnimationFrame(id); window.clearTimeout(t); };
   }, [holdMs, epoch]);
   return {
     armed,
