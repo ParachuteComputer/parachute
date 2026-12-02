@@ -10,7 +10,7 @@ import {
 
 // ── pure helpers (tested in src/applet/piecesApplet.test.ts) ──
 
-type Rec = { id: string; path: string; createdAt?: string | null; updatedAt: string | null; tags?: string[]; types?: string[]; fields?: Record<string, unknown>; body?: string };
+type Rec = { id: string; path: string; createdAt?: string | null; updatedAt: string | null; tags?: string[]; types?: string[]; fields?: Record<string, unknown>; body?: string; body_rev?: string };
 type Receipt = { round: number; room: string; name: string; at: string; event: string };
 type Chapter = { n: number; sent: Receipt | null; answeredAt: string | null; artifacts: Rec[]; folded: boolean; state: "writing" | "with-uni" | "answered" };
 type Option = { v: string; label: string; small: string; suggested: boolean };
@@ -329,6 +329,10 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
   const [sending, setSending] = useState(false);
   const [placing, setPlacing] = useState(false);
   const at = useRef(piece.updatedAt);
+  // the body's revision as last read or saved: a save sends it, so the hub refuses it when a dictation's words landed
+  // since (they move the body, not updatedAt) and the conflict below puts them in
+  const rev = useRef<string | undefined>(undefined);
+  const guard = (r: string | undefined) => (r ? { if_body_rev: r } : {});
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saving = useRef<Promise<unknown> | null>(null);
@@ -358,7 +362,7 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
         setBody(r.body ?? ""); latest.current = r.body ?? ""; bodies.set(piece.id, r.body ?? ""); onBody();
         if (marker.current && !(r.body ?? "").includes(marker.current)) remember("");
       }
-      at.current = r.updatedAt; base.current = r.body ?? "";
+      at.current = r.updatedAt; base.current = r.body ?? ""; rev.current = r.body_rev;
       merge([{ ...r }]);
     } catch (e) { setProblem(e); }
   }, [piece.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -385,7 +389,7 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
     const run = (async () => {
       let saved: Rec;
       try {
-        saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: text })) as Rec;
+        saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", ...guard(rev.current), body: text })) as Rec;
       } catch (e) {
         if ((e as { status?: number })?.status !== 409) throw e;
         // changed meanwhile: the hub wrote a dictation's words in place of its marker while the reader typed. Those words
@@ -397,9 +401,9 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
           text = merged; remember("");
           if (latest.current === was) { latest.current = merged; setBody(merged); }
         } else toast("This piece changed elsewhere; your words here are kept.");
-        saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", body: text })) as Rec;
+        saved = (await vault.updateRecord(piece.id, { if_updated_at: now.updatedAt ?? "", ...guard(now.body_rev), body: text })) as Rec;
       }
-      at.current = saved.updatedAt; base.current = text;
+      at.current = saved.updatedAt; base.current = text; rev.current = saved.body_rev;
       if (latest.current === text) dirty.current = false;
       bodies.set(piece.id, text);
       // the list's copy of the piece moves on too, so a change made from the list (where it belongs) isn't refused as stale
@@ -420,9 +424,9 @@ function PiecePage({ piece, artifacts, uni, merge, bodies, onBody, onClose, onSe
     await save();
     await voiceNote(rec, async (m) => {
       const next = [latest.current.trim(), m].filter(Boolean).join("\n\n");
-      const saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", body: next })) as Rec;
+      const saved = (await vault.updateRecord(piece.id, { if_updated_at: at.current ?? "", ...guard(rev.current), body: next })) as Rec;
       remember(m);
-      at.current = saved.updatedAt; base.current = next; latest.current = next; setBody(next); bodies.set(piece.id, next);
+      at.current = saved.updatedAt; base.current = next; rev.current = saved.body_rev; latest.current = next; setBody(next); bodies.set(piece.id, next);
       return saved;
     });
     tx.again();

@@ -20,14 +20,14 @@ import { createPortal } from "react-dom";
 import { still, STILL_DRAG } from "./still";
 
 type Recording = { bytes: ArrayBuffer; type: string; duration: number };
-type Rec = { id: string; updatedAt?: string | null };
+type Rec = { id: string; updatedAt?: string | null; body_rev?: string | null };
 type Kit = {
   onFresh?(cb: () => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
   voice?: { record(o?: { max_s?: number }): Promise<Recording | null> };
   vault?: {
     attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
-    updateRecord(id: string, p: { body: string; if_updated_at?: string | null }): Promise<unknown>;
+    updateRecord(id: string, p: { body: string; if_updated_at?: string | null; if_body_rev?: string | null }): Promise<unknown>;
   };
 };
 const kit = () => (globalThis as unknown as { parachute?: Kit }).parachute;
@@ -389,7 +389,7 @@ export async function voiceNote<R extends Rec>(recording: Recording, create: (bo
   if (!v) throw new Error("no vault here");
   const made = await create(PENDING);
   try { await v.attach(made.id, recording.bytes, recording.type, { transcribe: true }); } catch (e) {
-    await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined }).catch(() => {});
+    await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined, ...(made.body_rev ? { if_body_rev: made.body_rev } : {}) }).catch(() => {});
     throw e;
   }
   return made;

@@ -151,7 +151,7 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   component's or the app's own name (`applet`, `component`, `parachute-*`), or anything in `Applets/`, `Parachute/` or
   `.parachute/`; it never gives or takes away such a name, nor publishes (the `publish`/`published` tag or field: only `sharing`'s
   publish, after the sheet), and a change to a record that is already public asks on the sheet first.
-  A change is to the version it was judged on (`if_updated_at` must be the record's as read). Saved views are the one exception it keeps for itself:
+  A change is to the version it was judged on (`if_updated_at` must be the record's as read; a new body also passes `if_body_rev`, the read's `body_rev`, so a transcript or a trigger that wrote the body without moving `updatedAt` is a conflict, not written over. The app gives every record read with its body its `body_rev`, as core makes it: `src/vault/bodyRev.ts`). Saved views are the one exception it keeps for itself:
   records in `Parachute/Views/<type>/`, tagged `parachute-view`, their settings in one field, `view`.
 - **Changing a vault Parachute only reads** is refused before it is sent, and the person is asked (the hub's page), as a
   note's Edit is ([design/SCOPES.md](design/SCOPES.md)).

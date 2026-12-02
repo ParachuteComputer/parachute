@@ -62,6 +62,7 @@ describe("Vault's words on a record", () => {
   beforeEach(() => {
     saved.clear(); toasts.length = 0; watchers.length = 0;
     getFn.mockReset().mockImplementation(async () => INVOICE);
+    kit.vaults.create.mockReset();
     updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { types?: { remove?: string[] } }) => ({ ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)) }));
   });
   afterEach(() => { cleanup(); });
@@ -92,5 +93,106 @@ describe("Vault's words on a record", () => {
     const said = toasts.filter((t) => t.opts?.error).map((t) => t.text).join(" ");
     expect(said).toMatch(/Parachute's sign-in to this vault has ended, or its owner ended your access/);
     expect(said).not.toMatch(/no_reach/);
+  });
+
+  it("sends if_body_rev on a whole-body save, keeps words on a transcript conflict, and reloads on Keep mine", async () => {
+    let rev = "aaaa1111aaaa1111";
+    let body = "_Transcript pending._";
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_updated_at?: string; if_body_rev?: string; body?: string }) => {
+      if (c.if_body_rev && c.if_body_rev !== rev) throw new Error("conflict: it changed since it was read");
+      body = c.body ?? body;
+      rev = "cccc3333cccc3333";
+      return { ...INVOICE, body, body_rev: rev };
+    });
+
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+
+    // A transcript arrives without moving updatedAt
+    body = "Transcribed voice entry.";
+    rev = "bbbb2222bbbb2222";
+
+    fireEvent.change(box, { target: { value: "My typed words." } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    // Conflict message appears, transcript was not overwritten, and person's words stay in box
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(updateFn).toHaveBeenCalledWith("home", "r-inv", expect.objectContaining({
+      if_updated_at: at,
+      if_body_rev: "aaaa1111aaaa1111",
+      body: "My typed words.",
+    }));
+    expect(body).toBe("Transcribed voice entry.");
+    expect(box.value).toBe("My typed words.");
+
+    // Keep mine reloads the new body_rev and saves against it
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(2));
+    expect(updateFn.mock.calls[1][2]).toMatchObject({
+      if_updated_at: at,
+      if_body_rev: "bbbb2222bbbb2222",
+      body: "My typed words.",
+    });
+    expect(body).toBe("My typed words.");
+  });
+
+  it("a type taken off while words are written keeps the revision they were written over: a transcript isn't saved over", async () => {
+    let body = "_Transcribing…_", rev = "aaaa1111aaaa1111";
+    // leaving with words not saved keeps them as a note of their own
+    kit.vaults.create.mockImplementation(async () => ({ ...INVOICE, id: "r-kept", path: "Notes/kept" }));
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_body_rev?: string; body?: string; types?: { remove?: string[] } }) => {
+      if (c.if_body_rev && c.if_body_rev !== rev) throw new Error("conflict: it changed since it was read");
+      if (c.body !== undefined) { body = c.body; rev = "cccc3333cccc3333"; }
+      return { ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)), body, ...(c.body !== undefined ? { body_rev: rev } : {}) };
+    });
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    await screen.findByLabelText("The note's words");
+    // the transcript lands (the body moves, its revision with it), then a type is taken off: the read after it has both
+    body = "Heard: buy kale."; rev = "bbbb2222bbbb2222";
+    const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
+    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(toasts.map((t) => t.text)).toContain("No longer an invoice."));
+    fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(updateFn.mock.calls.find((c) => c[2].body !== undefined)?.[2]).toMatchObject({ if_body_rev: "aaaa1111aaaa1111" });
+    expect(body).toBe("Heard: buy kale.");
+  });
+
+  it("a type taken off while words are written, refused because the record moved: the words' revision stays too", async () => {
+    let body = "_Transcribing…_", rev = "aaaa1111aaaa1111", updated = at;
+    kit.vaults.create.mockImplementation(async () => ({ ...INVOICE, id: "r-kept", path: "Notes/kept" }));
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, updatedAt: updated, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_updated_at?: string; if_body_rev?: string; body?: string }) => {
+      if (c.if_updated_at !== updated || (c.if_body_rev && c.if_body_rev !== rev)) throw new Error("conflict: it changed since it was read");
+      if (c.body !== undefined) body = c.body;
+      return { ...INVOICE, updatedAt: updated, body };
+    });
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    await screen.findByLabelText("The note's words");
+    // another device changed the words meanwhile: the body and updatedAt both moved, so taking the type off is refused
+    body = "Theirs."; rev = "bbbb2222bbbb2222"; updated = new Date().toISOString();
+    const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
+    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
+    fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(body).toBe("Theirs.");
+  });
+
+  it("omits if_body_rev on a pre-#210 hub that returned no body_rev", async () => {
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Updated without rev." } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(1));
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ if_updated_at: at, body: "Updated without rev." });
+    expect("if_body_rev" in updateFn.mock.calls[0][2]).toBe(false);
   });
 });

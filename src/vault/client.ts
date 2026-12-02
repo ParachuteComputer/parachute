@@ -1,6 +1,7 @@
 // One VaultClient per vault record, with the token refreshed when the vault says it expired.
 import { VaultClient } from "@openparachute/surface-client";
 import { refresh, revoke } from "./oauth";
+import { bodyRevFetch } from "./bodyRev";
 import { recordsFetch } from "./records";
 import { findVault, originOf, updateVault, vaultUrlOf, type VaultRecord } from "./store";
 import { limitedFetch } from "./limited";
@@ -117,7 +118,8 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
   try { return await f(input, init); } finally { markWritten(key); }
 };
 // notes calls go through the hub's record door when it has one (records.ts)
-const chainFor = (rec: VaultRecord): typeof fetch => marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(withCurrentToken(rec.key, fetchFor(rec)))));
+// and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
+const chainFor = (rec: VaultRecord): typeof fetch => marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec))))));
 const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => new VaultClient({
   vaultUrl: vaultUrlOf(rec),
   tokenProvider: () => findVault(rec.key)?.accessToken ?? rec.accessToken,

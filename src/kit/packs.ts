@@ -44,7 +44,7 @@ export interface PackTarget {
   defineType(name: string, def: { description?: string; fields: Record<string, FieldSpec> }): Promise<"ok" | "unsupported" | { refused: string }>;
   /** Create at a free path only (if_exists: ignore): existed = the path was taken, and nothing was written. `refused`:
    *  not written, and why (it would publish). */
-  create(r: PackRecord): Promise<{ id: string; updatedAt: string | null; existed: boolean } | { refused: string }>;
+  create(r: PackRecord): Promise<{ id: string; updatedAt: string | null; bodyRev?: string | null; existed: boolean } | { refused: string }>;
   /** This pack's receipt in the vault, if any. */
   receipt(id: string): Promise<{ receipt: Receipt; id: string; updatedAt: string | null } | null>;
   /** Write the receipt: a new record, or a change to the one read (`was`). */

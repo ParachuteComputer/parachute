@@ -4,6 +4,7 @@
 // that judges every call against the applet's folders, as in the app; these are only its legs (VaultDeps), in record
 // words to the connector and note words back to the module. Attachments, uploads and voice don't cross: absent here,
 // so the module answers not_granted / 405, as on a host that can't.
+import { withBodyRevs } from "../../../src/vault/bodyRev";
 import type { FolderQuery, VaultDeps, VaultNote } from "../../../src/applet/modules/vault";
 
 /** One tool call through the host: the tool's JSON reply, or a thrown `Refusal`. */
@@ -27,6 +28,7 @@ export function noteOf(r: Rec): VaultNote {
     tags: tags || types ? [...new Set([...(tags ?? []), ...(types ?? [])])] : null, types,
     metadata: (r.fields as Rec | null | undefined) ?? null, createdAt: (r.createdAt as string | null | undefined) ?? null,
     updatedAt: (r.updatedAt as string | null | undefined) ?? null,
+    ...(typeof r.body_rev === "string" && r.body_rev ? { body_rev: r.body_rev } : {}),
     ...(Array.isArray(r.links) ? { links: r.links as VaultNote["links"] } : {}),
   };
 }
@@ -93,7 +95,9 @@ async function asTypes<T>(call: CallTool, names: readonly string[], write: (type
 }
 
 /** The vault module's legs over `call`. */
-export function mcpVaultDeps(call: CallTool): VaultDeps {
+export function mcpVaultDeps(callTool: CallTool): VaultDeps {
+  // a record that comes back with its whole body carries its body_rev, for the next save's if_body_rev (src/vault/bodyRev.ts)
+  const call: CallTool = async (name, args) => { const r = await callTool(name, args); return args.lines || args.find ? r : withBodyRevs(r); };
   const list = async (args: Rec) => rows(await call("query-records", args)).map(noteOf);
   const badQuery = (e: unknown) => {
     // the vault refusing the words (a field it can't filter on): a 400 for the module to pass on
@@ -134,7 +138,8 @@ export function mcpVaultDeps(call: CallTool): VaultDeps {
           const types = { add: [...new Set([...(more?.types?.add ?? []), ...add.types])], remove: [...new Set([...(more?.types?.remove ?? []), ...remove.types])] };
           const tags = { add: add.tags, remove: remove.tags };
           return call("update-record", { id, ...(content !== undefined ? { body: content } : {}), ...(more?.metadata ? { fields: more.metadata } : {}),
-            ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}), if_updated_at: ifUpdatedAt });
+            ...(types.add.length || types.remove.length ? { types } : {}), ...(tags.add.length || tags.remove.length ? { tags } : {}), if_updated_at: ifUpdatedAt,
+            ...(more?.if_body_rev ? { if_body_rev: more.if_body_rev } : {}) });
         })) as Rec);
       } catch (e) {
         // the module reads a conflict by these words (vault.ts save)

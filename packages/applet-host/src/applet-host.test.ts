@@ -49,8 +49,18 @@ describe("the vault module's legs", () => {
     await expect(legs(() => { throw new Refusal("not_found", "gone"); }).getNote("nope")).rejects.toThrow("not found");
   });
   it("records come back in the note words the module reads, types among the tags as REST lists them", () => {
-    expect(noteOf({ id: "1", path: "People/Maya", extension: "md", body: "hi", fields: { a: 1 }, tags: ["x"], types: ["person"], updatedAt: "t" }))
-      .toMatchObject({ id: "1", path: "People/Maya", content: "hi", metadata: { a: 1 }, tags: ["x", "person"], types: ["person"], updatedAt: "t" });
+    expect(noteOf({ id: "1", path: "People/Maya", extension: "md", body: "hi", body_rev: "0123456789abcdef", fields: { a: 1 }, tags: ["x"], types: ["person"], updatedAt: "t" }))
+      .toMatchObject({ id: "1", path: "People/Maya", content: "hi", body_rev: "0123456789abcdef", metadata: { a: 1 }, tags: ["x", "person"], types: ["person"], updatedAt: "t" });
+    expect("body_rev" in noteOf({ id: "1", path: "People/Maya" })).toBe(false);
+  });
+  it("forwards if_body_rev to update-record when given, and omits it when absent", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const d = legs((_n, a) => { calls.push(a); return { id: "r1", path: "People/Maya", updatedAt: "t2", body_rev: "fedcba9876543210" }; });
+    const savedWith = await d.save!("r1", "new body", "t1", { if_body_rev: "0123456789abcdef" });
+    expect(savedWith.body_rev).toBe("fedcba9876543210");
+    expect(calls[0]).toEqual({ id: "r1", body: "new body", if_updated_at: "t1", if_body_rev: "0123456789abcdef" });
+    await d.save!("r1", "next body", "t2");
+    expect(calls[1]).toEqual({ id: "r1", body: "next body", if_updated_at: "t2" });
   });
   it("a write whose tags name a type goes again with only the types as types (the vault says which)", async () => {
     const asked: Record<string, unknown>[] = [];

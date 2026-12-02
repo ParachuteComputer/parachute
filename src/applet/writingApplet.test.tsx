@@ -125,6 +125,7 @@ type VaultRec = {
   path: string;
   createdAt?: string | null;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   types?: string[];
   fields?: Record<string, unknown>;
@@ -1071,5 +1072,46 @@ describe("Writing applet UI flows", { timeout: 20_000 }, () => {
     expect(editor.value.endsWith(typed)).toBe(true);
     // Debounced: no vault write has fired synchronously during typing
     expect(mockState.updateRecord).not.toHaveBeenCalled();
+  });
+
+  it("sends if_body_rev on piece saves and surfaces a conflict when a transcript changes body_rev without moving updatedAt", async () => {
+    const rev1 = "1111aaaa1111aaaa";
+    const rev2 = "2222bbbb2222bbbb";
+    let hubRev = rev1;
+    let hubBody = "Opening line.";
+    const pieceWithRev: VaultRec = { ...PIECE_DRAFT, id: "01REV", body: hubBody, body_rev: rev1 };
+    mockState.queryRecords.mockImplementation(async (q: Record<string, unknown> = {}) =>
+      q.pathPrefix === "Writing/Pieces/" ? [pieceWithRev] : [],
+    );
+    mockState.getRecord.mockImplementation(async () => ({ ...pieceWithRev, body: hubBody, body_rev: hubRev }));
+    mockState.updateRecord.mockImplementation(async (_id: string, change: { if_updated_at?: string; if_body_rev?: string; body?: string }) => {
+      if (change.if_body_rev && change.if_body_rev !== hubRev) {
+        throw Object.assign(new Error("conflict: body changed"), { status: 409 });
+      }
+      hubBody = change.body ?? hubBody;
+      hubRev = "3333cccc3333cccc";
+      return { ...pieceWithRev, body: hubBody, body_rev: hubRev, updatedAt: "2026-11-23T17:00:00Z" };
+    });
+
+    render(<Writing />);
+    fireEvent.click(await screen.findByRole("button", { name: /Tools that stay quiet/ }));
+    const editor = (await screen.findByLabelText("Piece")) as HTMLTextAreaElement;
+
+    // A transcript/trigger updates the body without moving updatedAt
+    hubBody = "Opening line.\n\nTranscript note.";
+    hubRev = rev2;
+
+    fireEvent.change(editor, { target: { value: "Opening line. Writer edit." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await screen.findByRole("button", { name: "Reload piece" });
+    expect(mockState.updateRecord).toHaveBeenCalledWith("01REV", {
+      body: "Opening line. Writer edit.",
+      if_updated_at: PIECE_DRAFT.updatedAt,
+      if_body_rev: rev1,
+    });
+    // Hub still holds the transcript and editor still holds the writer's text
+    expect(hubBody).toBe("Opening line.\n\nTranscript note.");
+    expect(editor.value).toBe("Opening line. Writer edit.");
   });
 });

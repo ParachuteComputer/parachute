@@ -15,6 +15,7 @@ export type LibraryRecord = {
   path: string;
   createdAt?: string | null;
   updatedAt: string | null;
+  body_rev?: string | null;
   tags?: string[];
   types?: string[];
   fields?: Record<string, unknown>;

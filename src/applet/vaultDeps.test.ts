@@ -52,3 +52,24 @@ describe("a vault keeps every byte (T-476)", () => {
     expect(stored[0].equals(photo), "the vault got the photo as it was").toBe(true);
   });
 });
+
+describe("save with if_body_rev", () => {
+  it("sends if_body_rev over the wire when given, and omits it when absent", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const c = new VaultClient({
+      vaultUrl: "https://hub.example/vault/techne",
+      accessToken: "t",
+      fetchImpl: (async (_u: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body ?? "{}")));
+        return new Response(JSON.stringify({ id: "r1", path: "Notes/A", updatedAt: "t2", body_rev: "fedcba9876543210" }), {
+          headers: { "content-type": "application/json" },
+        });
+      }) as typeof fetch,
+    });
+    const r = await vaultDeps(c).save!("r1", "hello", "t1", { if_body_rev: "0123456789abcdef" });
+    expect(r.body_rev).toBe("fedcba9876543210");
+    expect(bodies[0]).toEqual({ content: "hello", if_updated_at: "t1", if_body_rev: "0123456789abcdef" });
+    await vaultDeps(c).save!("r1", "hello 2", "t2");
+    expect(bodies[1]).toEqual({ content: "hello 2", if_updated_at: "t2" });
+  });
+});
