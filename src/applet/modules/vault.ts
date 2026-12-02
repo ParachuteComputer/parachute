@@ -738,7 +738,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const refused = checkUpdateNote(note, checked.more, checked.typed, folders, scopes["vault.read"] ?? []);
     if (refused) return refused;
     if (ctx.closed()) return fail(502, "failed");
-        try {
+    try {
       const saved = await deps.save(note.id, checked.content, checked.ifUpdatedAt, checked.change);
       forget(ref, note.id, note.path, saved.id, saved.path);
       // a change without a body answers without a body_rev: the hub's is of the body as it is now (a transcript's words

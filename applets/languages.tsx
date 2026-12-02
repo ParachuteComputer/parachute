@@ -979,24 +979,25 @@ function withNew<T extends { rec: AppletRecord }>(prev: T[] | null | undefined, 
 }
 /** A word Library wrote from a text (it may not give the type): typed a word here, once, in one batch where the app
  *  has `updateRecords`. Returns the words as typed (a failed one is left untyped: its cards are made all the same). */
-async function typeWords(ws: WordRec[]): Promise<WordRec[]> {
+async function typeWords(ws: WordRec[]): Promise<{ typed: WordRec[]; partial: boolean }> {
   const untyped = ws.filter((w) => typeof w.rec.fields?.at === "string" && ![...(w.rec.types ?? []), ...(w.rec.tags ?? [])].includes("word") && w.rec.updatedAt);
   const typed = (w: WordRec, saved: AppletRecord): WordRec => ({ ...w, rec: { ...w.rec, types: [...(w.rec.types ?? []), "word"], updatedAt: saved.updatedAt ?? w.rec.updatedAt } });
   const out: WordRec[] = [];
+  let partial = false;
   for (let i = 0; i < untyped.length; i += BATCH_SIZE) {
     const chunk = untyped.slice(i, i + BATCH_SIZE);
     if (typeof vault.updateRecords === "function") {
       try {
         const saved = await vault.updateRecords(chunk.map((w) => ({ id: w.rec.id, if_updated_at: w.rec.updatedAt!, types: { add: ["word"] } })));
         chunk.forEach((w, j) => { if (saved[j]) out.push(typed(w, saved[j])); });
-      } catch { /* some may be typed: the next load reads them */ }
+      } catch { partial = true; /* some may be typed before the one refused: read again */ }
     } else {
       for (const w of chunk) {
         try { out.push(typed(w, await vault.updateRecord(w.rec.id, { if_updated_at: w.rec.updatedAt!, types: { add: ["word"] } }))); } catch { /* left untyped */ }
       }
     }
   }
-  return out;
+  return { typed: out, partial };
 }
 function cardFromRecord(rec: AppletRecord, t: string): CardRec {
   const f = rec.fields ?? {};
@@ -1191,12 +1192,13 @@ export default function Languages() {
   const day = today();
 
   const making = useRef(false);
+  const rereading = useRef(false);
   /** Each word's missing cards, made in one batch: for a word added here, by Library or by Uni; and the words typed. */
-  const makeCards = useCallback(async (ws: WordRec[], cs: CardRec[]): Promise<{ cards: AppletRecord[]; typed: WordRec[] }> => {
-    if (making.current) return { cards: [], typed: [] };
+  const makeCards = useCallback(async (ws: WordRec[], cs: CardRec[]): Promise<{ cards: AppletRecord[]; typed: WordRec[]; partial: boolean }> => {
+    if (making.current) return { cards: [], typed: [], partial: false };
     making.current = true;
     try {
-      const typed = await typeWords(ws);
+      const { typed, partial } = await typeWords(ws);
       const have = new Set(cs.map((c) => c.rec.path.normalize("NFC")));
       const t = today();
       const todo: { word: string; rec: NewRecord }[] = [];
@@ -1206,13 +1208,13 @@ export default function Languages() {
           todo.push({ word: w.data.word, rec: { path: c.path, types: ["card"], fields: c.fields, body: c.body } });
         }
       }
-      if (!todo.length) return { cards: [], typed };
+      if (!todo.length) return { cards: [], typed, partial };
       try {
-        return { cards: await createBatch(todo.map((x) => x.rec)), typed };
+        return { cards: await createBatch(todo.map((x) => x.rec)), typed, partial };
       } catch (e) {
         if (!conflict(e)) {
           toast(`Cards couldn't be made: ${errText(e)}`, { error: true });
-          return { cards: [], typed };
+          return { cards: [], typed, partial };
         }
         // another device made one of them meanwhile (the batch wrote none): the rest one by one, skipping those there
         const made: AppletRecord[] = [];
@@ -1223,10 +1225,10 @@ export default function Languages() {
           } catch (err) {
             if (conflict(err)) continue;
             toast(`Cards for ${x.word} couldn't be made: ${errText(err)}`, { error: true });
-            return { cards: made, typed };
+            return { cards: made, typed, partial };
           }
         }
-        return { cards: made, typed };
+        return { cards: made, typed, partial };
       }
     } finally {
       making.current = false;
@@ -1247,7 +1249,12 @@ export default function Languages() {
       setLoadError(null);
       // with more than the kit reads, a word's cards may be there unread: none are made then
       if (wr.whole && cr.whole) {
-        const { cards: added, typed } = await makeCards(ws, cs);
+        const { cards: added, typed, partial } = await makeCards(ws, cs);
+        // a typing batch refused partway saved those before it: what is shown of them is older now, so read again once
+        if (partial && !rereading.current) {
+          rereading.current = true;
+          try { return await load(); } finally { rereading.current = false; }
+        }
         if (added.length) setCards((prev) => withNew(prev ?? cs, added.map((rec) => cardFromRecord(rec, t))));
         if (typed.length) {
           const byId = new Map(typed.map((w) => [w.rec.id, w]));
