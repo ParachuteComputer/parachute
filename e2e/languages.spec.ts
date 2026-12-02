@@ -51,10 +51,16 @@ test("Languages: starter words, today's cards, a review written to the card, a p
     await expect(f.getByText(/No words yet/)).toBeVisible();
 
     // the starter words, and the cards Languages makes for them
+    // (Languages writes them one record at a time, as fast as the frame's 60 calls in 10 s allow; Today shows before the
+    // last are written. The review below waits for them: an answer's write queues behind the starter words' in the
+    // kit's one line, and on a fast runner it was still waiting when the test looked)
+    let lastWrite = Date.now();
+    page.on("request", (r) => { if (r.method() === "POST" && /\/api\/records(\?|$)/.test(r.url())) lastWrite = Date.now(); });
     await f.getByRole("button", { name: "Add the starter words" }).click();
     // Today opens on Spanish while there are Spanish words; Sanskrit is a tab away
     await expect(f.getByRole("heading", { name: "Spanish today" })).toBeVisible({ timeout: 180_000 });
     await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("5 new words", { timeout: 120_000 });
+    await expect.poll(() => Date.now() - lastWrite, { timeout: 120_000, message: "the starter words are all written" }).toBeGreaterThan(2_000);
     const words = await list("Words/"), cards = await list("Cards/");
     expect(words.map((w) => w.path).sort()).toEqual((starter.words as { path: string }[]).map((w) => w.path).sort());
     expect(cards).toHaveLength(words.length * 3);
