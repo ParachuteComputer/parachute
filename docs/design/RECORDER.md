@@ -53,6 +53,14 @@ one audio file on its note, and one transcript. The parts are only how its words
   unavailable). Not before: core transcribes from the attachment's row, and a row taken off before its turn is never
   transcribed. The wait is on the record's own changes (the vault's live query), and what is waiting is kept on this
   device, so an app closed meanwhile finishes it on its next open. The hub deletes a part's stored file with its row.
+  A part whose words the hub couldn't make ("Transcription unavailable (part N)") stays on the record: the hub's
+  retry works on that part.
+- **Never less than all of it.** A browser's whole file is trusted only if it holds as much sound as the parts
+  (its recorder can fail on its own); Android's join makes no file from a part it can't read to its end. Either way
+  the parts then stay on the record as they are; for the quick sheet without a note, the recording is kept on the
+  device to save or discard rather than handed over short.
+- **A send that fails after Send** (the hub refusing, the network gone past its retries) comes back on that applet's
+  screen as a kept recording with **Send again**, which goes on onto the same note from where it stopped.
 - **Why on the device, not the hub.** A join in core needs a muxer for WebM and MP4, and core and Cloud releases
   before anyone has one file; on the device it works with every hub there is (0.8, 0.9, Cloud) today. One thing core
   could add later makes the tidy simpler: an attach that names the parts it replaces, which core takes off once their
