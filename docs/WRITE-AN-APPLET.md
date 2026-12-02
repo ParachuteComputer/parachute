@@ -113,6 +113,19 @@ A relay service may also name (all optional, each a line on the card; [design/KE
     notify: { mentions: true, from: [<hex>], gateway: https://push.example/ }  # pushed through that gateway while Parachute is closed
 ```
 
+**Sharing a picture.** The app sends a file's bytes as the applet gives them, and never cleans on its own: most of
+what a Parachute applet keeps is the person's own (a photo in their vault keeps where and when it was taken), and only
+the applet knows where a file goes. When it goes to other people (a room, a public page), clean it first:
+
+```ts
+const clean = await services.cleanImage(bytes);         // the picture without its metadata; anything else as it is
+const d = await services.upload("rooms", clean, type);  // { url, sha256, size, type, … } of the cleaned bytes
+```
+
+Rooms does this for every file it sends, with `fitToServer` so a picture the server says is too large goes smaller
+rather than not at all (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
+vault (`vault.attach`, `vault.upload`) keeps every byte.
+
 `approvals` counts only for keys the person trusts on this device (Settings → Approvals). The applet hands a card's
 signed message to the app (`services.card`), draws it, and on a tap answers (`services.answer`); the app checks the
 card, asks for the device unlock for powerful ones, seals the answer and sends it. A secret is typed on the app's own
@@ -222,7 +235,8 @@ at Settings › Your AI › Parts for building applets. Reach for the part befor
 | say a date or a time | `when` (`when.short(t)`, `when.day`, `when.time`, …): never `Intl`, `toLocale…` or `getHours` |
 | show rows of things, short or long | `List` (a long one draws only what is on screen; `more` for the next page) |
 | say it is reading, there is nothing yet, or it failed | `Loading`, `Empty`, `Problem` (with Try again) |
-| say what an action did ("Saved", "Not sent: …") | `toast` |
+| say what an action did ("Saved", "Not sent: …") | `Said` where the tap was (a setting, a form that stays); `toast` after an action that leaves |
+| choose one of two to four (a setting) | `Choice` (it says what the chosen one does) |
 | show a choice, a short form or a detail over the page | `Drawer` |
 | take words: a line, a box, a chat's composer | `Field`, `Write` |
 | search | `Search` |
@@ -233,6 +247,7 @@ at Settings › Your AI › Parts for building applets. Reach for the part befor
 | link to a note, or open one | `Link`, `Linked`, `Note`, `link.open` |
 | keep a draft, or where it was | `useSaved` |
 | colour and size | the theme's CSS variables and the type scale (`--fs-title` … `--fs-label`, [THEME.md](THEME.md)) |
+| space things | the steps `--s1` … `--s6` (4, 8, 12, 16, 24, 32 px), the density's `--pad` and `--gap`; a row someone taps is at least `--row` tall |
 | move something | nothing, mostly: the parts already arrive, give under a press and rise as sheets. Your own: `transform` and `opacity` on the theme's curves and times (`--ease-out`, `--t-state`, …) |
 
 Your own CSS is for what no part draws (a chart, a calendar grid) on those variables; columns and rows of buttons are `pa-grid` and `pa-actions`. What makes a screen feel good, as short
@@ -282,7 +297,8 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `services.fetch(id, path, { method, headers, body, as })` | With `services`: a request to that server, under its url. `as`: `text`, `json` or `bytes`. Resolves `{ status, headers, body }`. |
 | `services.relay(id)` | With `services`: the relay. `.subscribe(filters, onEvents, onEose?)` (returns a function that stops it; one room per subscription on a Buzz relay), `.query(filters)`, `.publish({ kind, content, tags })` (resolves `{ ok, id, message, event }`; given an event signed before, it sends that event as it is: a retry is never a second copy), `.sign({ kind, content, tags })` (the signed event, not sent: keep it, then publish it), `.loadPrivate(prefix)`, `.savePrivate(d, text)`, `.onStatus(cb)`. |
 | `techne.me()`, `techne.call(method, { params, input })` | With `fields.techne` (above): who it acts as on Techne (`{ did, handle }`), and one call there, answered with the method's output. A write it hasn't been given asks the person first. Level 8. |
-| `services.upload(id, bytes, type)`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). |
+| `services.upload(id, bytes, type, { fitToServer? })`, `services.media(id, sha256, ext)` | With `media`: a file up (the server's descriptor) or down (`{ bytes, type }`, for a `blob:` address an `<img>`, `<audio>` or `<video>` plays). It goes up byte for byte, as given: to take a picture's metadata off first, call `services.cleanImage` (below, "Sharing a picture"). `fitToServer: true` asks the server first and, if it says too large, sends a still picture smaller, only as far as it needs; without it a refusal comes back in the server's own words. |
+| `services.cleanImage(bytes)` | With `services`: a picture without its hidden metadata (where and when it was taken, the phone or camera, the editing software, the colour profile), turned upright, at its own size; a GIF or an animation keeps its frames. Anything that isn't a PNG, JPEG, GIF or WebP comes back as it is; a damaged picture fails in words. An app from before 12-01 doesn't have it (`typeof services.cleanImage`). |
 | `services.me()` | Who the app signs as: `{ pubkey }`. |
 | `services.card(id, event)` | With `approvals`: Uni's card in that signed message, as the app checked it: `{ kind, refused, rows: [{ rid, credential, action, class, scope, ttl_s, uses, expires, always_unlock, answer, … }] }`. Never a key. |
 | `services.answer(id, event, "approve" \| "deny", rids)` | On a tap: the app asks for the unlock when it must, seals the answer with the approval key and sends it. Resolves `{ view, sent, failed? }`. A tap answers once. |
@@ -332,7 +348,7 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `<Tabs label tabs current onChange />` | Places to switch between in one screen (Inbox, Later, Sent): `tabs` is `[{ key, label, count? }]`, the one shown is marked. ([example](COMPONENTS.md#tabs)) |
 | `<Drawer open onClose title? label?>…</Drawer>` | A panel that rises from the foot of the screen over the page (level 4): a choice, a short form, a record's detail. Show it with `open`; `onClose` is asked to put it away (dragged down by its grip, or anywhere while its content fits; a tap outside; Escape; or your own button). It follows the finger; focus goes into it and back. In a page drawn at its content's height (one with embeds) it opens in place instead. ([example](COMPONENTS.md#drawer)) |
 | `<Pages start? name? handle? className?>…</Pages>` | A part of a screen that scrolls on its own, filling the room its box gives it (a talk between a head and the line you write in). `start="last"` opens at its foot (the newest) and stays there as more comes in while you are at the foot; scrolled up, a new line doesn't move you. `handle` (a ref) gives `toElement(el)`, `toEnd()` and `toStart()`. `name` is no longer drawn. Level 7: on an older app fall back to a box that scrolls (`const Talk = Pages ?? Scroller`). ([example](COMPONENTS.md#pages)) |
-| `<List label? hideLabel? rows more? />` | Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: "Late"`, not `true`), `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only. ([example](COMPONENTS.md#list)) |
+| `<List label? hideLabel? rows more? />` | Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: "Late"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only. ([example](COMPONENTS.md#list)) |
 | `<Card title?>…</Card>` | A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className="pa-actions">`. Rows of things are a `List`, not cards. ([example](COMPONENTS.md#card)) |
 | `<Table label columns rows? groups? sort? onSort? more? />` | Records as rows and columns (level 3). `columns` is `[{ key, label, align?, width?, sortable? }]`, a row `{ key, cells: { [column key]: text }, onPress?, current?, label? }`; the first column stays in view as the rest scroll across, a header's tap calls `onSort(key)` (show it with `sort: { by, dir }`), `groups: [{ key, label, count?, rows }]` draws headings, and `more` reads the next page by itself as the foot comes near. A row off screen isn't drawn. ([example](COMPONENTS.md#table)) |
 | `<Fields label? fields onSave? />` | A record's fields, name and value (level 3). A field is `{ name, label?, kind?, choices?, value, readOnly? }`, `kind` one of `text`, `number`, `yesno`, `choice`, `date`, `list`, `long`; with `onSave(name, value)` each is changed where it stands (a choice, a box for yes or no, a number, a date) and saved on Enter, on leaving it or on the pick, the value typed back by its kind (`""` is `null`). ([example](COMPONENTS.md#fields)) |
@@ -347,6 +363,8 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `<Record onRecorded label? max_s? disabled? kind? small?>…</Record>` | The microphone button: the app's own recorder (needs `reach: [voice]`); `onRecorded({ bytes, type, duration })` on Send. Held pressed while it records; another tap on it changes nothing. ([example](COMPONENTS.md#record)) |
 | `<Button kind? small? busy? onClick>…</Button>` | A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`. ([example](COMPONENTS.md#button)) |
 | `toast(text, { error? }?)` | A short word after an action ("Saved"), rising at the foot of the screen, gone by itself (held while pointed at or while the app is away; a tap or a swipe down puts it away). With `{ error: true }` it says what failed after an action. ([example](COMPONENTS.md#toast)) |
+| `<Choice label options value onChange disabled? />` | One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`. ([example](COMPONENTS.md#choice)) |
+| `<Said then?>…</Said>` | The one line that says what a tap just did, under the thing tapped, in ink with a tick (level 10): "Motion is Still now." `then` adds what follows, quieter. Empty, it says nothing. After an action that leaves the screen, `toast`. ([example](COMPONENTS.md#said)) |
 | `<Empty>…</Empty>` | What shows when there is nothing yet: a sprig and a line. ([example](COMPONENTS.md#empty)) |
 | `<Loading>…</Loading>` | The quiet line while something is read: by itself it says Reading, unless you give it words. ([example](COMPONENTS.md#loading)) |
 | `<Problem error? onRetry?>…</Problem>` | What went wrong, said once: your words, Try again with `onRetry`, and the error's own words (an address, a code, the hub's answer) under Details. With no words of yours, the error's are said. ([example](COMPONENTS.md#problem)) |
@@ -381,7 +399,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Figure`, `Tag`, `Meter` and `Row` are level 10. A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Figure`, `Tag`, `Meter`, `Row`, `Choice` and `Said` are level 10. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).

@@ -3,7 +3,7 @@
 // catalogue, or the part's types in applets/parachute.d.ts, and run it again. src/kit/catalogue.test.tsx fails when
 // this file is stale. The app shows it at Settings › Your AI › Parts for building applets; it asks for nothing of the vault.
 import { type ReactNode, useState } from "react";
-import { Button, Card, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, MailBody, Meter, Note, Page, Problem, Row, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
+import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, MailBody, Meter, Note, Page, Problem, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
@@ -181,6 +181,30 @@ function toastCallExample() {
   );
 }
 
+function ChoiceExample() {
+  const [motion, setMotion] = useState<"flowing" | "still">("flowing");
+  return (
+    <>
+      <Choice label="Motion" value={motion} onChange={setMotion} options={[
+        { value: "flowing", label: "Flowing", says: "Sheets rise and pages ease in, briefly." },
+        { value: "still", label: "Still", says: "Nothing moves." },
+      ]} />
+    </>
+  );
+}
+
+function SaidExample() {
+  const [said, setSaid] = useState("");
+  return (
+    <>
+      <div>
+        <Button onClick={() => setSaid("Saved to Inbox.")}>Keep it</Button>
+        <Said then="It shows in Vault.">{said}</Said>
+      </div>
+    </>
+  );
+}
+
 function EmptyExample() {
   return (
     <>
@@ -311,9 +335,9 @@ const PARTS: Part[] = [
     code: "<Pages start=\"last\">\n  {messages.map((m) => <p key={m.id}>{m.text}</p>)}\n</Pages>",
     props: [["start?","\"first\" | \"last\""],["name?","string"],["handle?","Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>"],["className?","string"],["children?","ReactNode"]],
     Example: null },
-  { name: "List", group: "Showing things", level: 1, what: "Things of a kind, as rows under a label.", use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.", instead: "Never a list element of your own, and never one `Card` per row. A status is a word: in `aside`, or a `Tag` in `meta` or `aside`, never a colour of your own.", detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: \"Late\"`, not `true`), `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.", why: "",
+  { name: "List", group: "Showing things", level: 1, what: "Things of a kind, as rows under a label.", use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button; one that opens a page of its own says so with `go` (a ›), and its `aside` says what is set there now.", instead: "Never a list element of your own, and never one `Card` per row. A status is a word: in `aside`, or a `Tag` in `meta` or `aside`, never a colour of your own.", detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: \"Late\"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.", why: "",
     code: "<List label=\"Reading · 2\" rows={[\n  { key: \"1\", title: \"The Overstory\", meta: \"Richard Powers\", aside: \"p. 212\", glyph: \"❧\", onPress: () => {} },\n  { key: \"2\", title: \"Braiding Sweetgrass\", meta: \"Robin Wall Kimmerer\", badge: 3, strong: true, onPress: () => {} },\n  { key: \"3\", title: \"Return the library copy\", check: false, under: \"Late\", onPress: () => {} },\n]} />",
-    props: [["label?","ReactNode"],["hideLabel?","boolean"],["rows","readonly Row[]"],["more?","{ label: string; onPress: () => void; busy?: boolean }"],["rows[].key?","string"],["rows[].title","ReactNode"],["rows[].meta?","ReactNode"],["rows[].aside?","ReactNode"],["rows[].glyph?","string"],["rows[].check?","boolean"],["rows[].onPress?","() => void"],["rows[].badge?","ReactNode"],["rows[].strong?","boolean"],["rows[].current?","boolean"],["rows[].under?","ReactNode"],["rows[].label?","string"],["rows[].data?","Record<string, string>"]],
+    props: [["label?","ReactNode"],["hideLabel?","boolean"],["rows","readonly Row[]"],["more?","{ label: string; onPress: () => void; busy?: boolean }"],["rows[].key?","string"],["rows[].title","ReactNode"],["rows[].meta?","ReactNode"],["rows[].aside?","ReactNode"],["rows[].glyph?","string"],["rows[].check?","boolean"],["rows[].onPress?","() => void"],["rows[].badge?","ReactNode"],["rows[].strong?","boolean"],["rows[].current?","boolean"],["rows[].under?","ReactNode"],["rows[].label?","string"],["rows[].data?","Record<string, string>"],["rows[].go?","boolean"]],
     Example: ListExample },
   { name: "Card", group: "Showing things", level: 1, what: "A block that stands apart from the rows around it, with a title.", use: "A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.", instead: "Use few: rows are a `List`, not cards. A figure that matters is a `Figure`. For cards side by side, put them in a `pa-grid`.", detail: "A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className=\"pa-actions\">`. Rows of things are a `List`, not cards.", why: "",
     code: "<Card title=\"Seed order\">\n  <p>Rye, late kale, the striped beans from last year.</p>\n  <div className=\"pa-actions\"><Button small kind=\"primary\">Send it</Button><Button small>Later</Button></div>\n</Card>",
@@ -371,6 +395,14 @@ const PARTS: Part[] = [
     code: "<div className=\"pa-actions\">\n  <Button onClick={() => toast(\"Saved\")}>Say it worked</Button>\n  <Button onClick={() => toast(\"Not saved: it changed somewhere else\", { error: true })}>Say it failed</Button>\n</div>",
     props: [["toast(text: string, opts?: { error?: boolean }): void",""]],
     Example: toastCallExample },
+  { name: "Choice", group: "Actions", level: 10, what: "One of two to four, side by side, with a line under it saying what the chosen one does.", use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), so the choice explains itself before and after the tap.", instead: "More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.", detail: "One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`.", why: "",
+    code: "const [motion, setMotion] = useState<\"flowing\" | \"still\">(\"flowing\");\n\n<Choice label=\"Motion\" value={motion} onChange={setMotion} options={[\n  { value: \"flowing\", label: \"Flowing\", says: \"Sheets rise and pages ease in, briefly.\" },\n  { value: \"still\", label: \"Still\", says: \"Nothing moves.\" },\n]} />",
+    props: [["label","string"],["options","readonly { value: T; label: string; says?: ReactNode }[]"],["value","T"],["onChange","(value: T) => void"],["disabled?","boolean"]],
+    Example: ChoiceExample },
+  { name: "Said", group: "Actions", level: 10, what: "The one line that says what a tap just did, under the thing tapped.", use: "After a change that stays on the screen: a setting, a form you keep using. In ink with a tick; `then` says what follows, quieter.", instead: "After an action that leaves the screen or finishes a task, `toast`. While reading, `Loading`. Never a status line of your own.", detail: "The one line that says what a tap just did, under the thing tapped, in ink with a tick (level 10): \"Motion is Still now.\" `then` adds what follows, quieter. Empty, it says nothing. After an action that leaves the screen, `toast`.", why: "",
+    code: "const [said, setSaid] = useState(\"\");\n\n<div>\n  <Button onClick={() => setSaid(\"Saved to Inbox.\")}>Keep it</Button>\n  <Said then=\"It shows in Vault.\">{said}</Said>\n</div>",
+    props: [["children?","ReactNode"],["then?","ReactNode"]],
+    Example: SaidExample },
   { name: "Empty", group: "States", level: 1, what: "What shows when there is nothing yet: a sprig and a line.", use: "An empty list. Say what to do next, in the person's words.", instead: "", detail: "What shows when there is nothing yet: a sprig and a line.", why: "",
     code: "<Empty>No books yet. Add one above, or ask your AI.</Empty>",
     props: [["children?","ReactNode"]],

@@ -2,7 +2,7 @@
 // the app puts in the frame of an applet written as a module. It sets `window.__ParachuteModules`, which the module
 // loader (code.ts) serves as the module's imports; `parts` joins the `parachute` import. Without the note renderer:
 // an applet that imports `Note` gets reactNoteEntry.ts instead.
-import { Card, Days, Empty, Field, List, useSaved } from "../../kit/parts";
+import { Card, Choice, Days, Empty, Field, List, Said, useSaved } from "../../kit/parts";
 import { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../../kit/screen";
 import { when } from "../../kit/when";
 import { Fields, Table } from "../../kit/parts-data";
@@ -16,4 +16,4 @@ import { setModules } from "./modules";
 function Note() {
   throw new Error("Note isn't loaded here: import it by name (import { Note } from \"parachute\")");
 }
-setModules({ Button, Card, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, MailBody, Note, Page, Problem, Record, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, MailBody, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row });

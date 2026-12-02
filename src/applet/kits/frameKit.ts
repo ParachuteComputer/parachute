@@ -180,6 +180,8 @@ export const FRAME_KIT = String.raw`(function () {
     theme = t; var r = document.documentElement.style;
     if (t && typeof t === "object") Object.keys(t).forEach(function (k) { if (/^[a-z][a-z-]*$/.test(k) && k !== "scheme" && k !== "density" && k !== "motion" && k !== "look" && typeof t[k] === "string") r.setProperty("--" + k, t[k]); });
     if (t && (t.scheme === "light" || t.scheme === "dark")) r.setProperty("color-scheme", t.scheme);
+    // the look by name, as on the shell's root: a part drawn its own way on the Daylight (parts.css) is drawn so here too
+    if (t && typeof t.look === "string" && /^[a-z]+$/.test(t.look)) document.documentElement.setAttribute("data-look", t.look);
     // still: nothing in the kit moves (theme.ts MOTION_CSS reads this mark)
     if (t && (t.motion === "flowing" || t.motion === "still")) document.documentElement.setAttribute("data-motion", t.motion);
     // the built-in look (paper, almanac, book, daylight): the kit's sheet draws a few things its own way per look
@@ -639,10 +641,19 @@ export const FRAME_KIT = String.raw`(function () {
           onStatus: function (cb) { var f = function (s) { if (s && s.service === service) cb(s); }; svcStatus.push(f); return function () { var i = svcStatus.indexOf(f); if (i >= 0) svcStatus.splice(i, 1); }; }
         });
       },
-      upload: function (service, bytes, type) {
+      // the bytes as given; { fitToServer: true } asks the server first and shrinks a picture only as far as it says
+      upload: function (service, bytes, type, opts) {
         var b = buf(bytes);
         if (!b) return Promise.reject(new TypeError("upload takes bytes (an ArrayBuffer)"));
-        return call("services", "upload", { service: service, bytes: b, type: type });
+        var p = { service: service, bytes: b, type: type };
+        if (opts && opts.fitToServer) p.fit = true;
+        return call("services", "upload", p);
+      },
+      // a picture without its hidden metadata (where, when, which phone), before it goes to other people: the applet's call
+      cleanImage: function (bytes) {
+        var b = buf(bytes);
+        if (!b) return Promise.reject(new TypeError("cleanImage takes bytes (an ArrayBuffer)"));
+        return call("services", "cleanImage", { bytes: b });
       },
       media: function (service, sha256, ext) { return call("services", "media", { service: service, sha256: sha256, ext: ext }); },
       // Uni's cards and secret requests (docs/design/KEYRING.md): hand the signed message over; the shell checks it,
@@ -676,6 +687,8 @@ export const FRAME_KIT = String.raw`(function () {
       settled: function () { return call("vaults", "settled", {}).then(function (r) { return !!r.changed; }); },
       hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
       openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
+      newVault: function (share) { return call("vaults", "newVault", share && share.vault ? { vault: share.vault, folder: String(share.folder || "") } : {}); },
+      move: function (vault, id, ifUpdatedAt, to, folder) { return call("vaults", "move", { vault: vault, id: id, if_updated_at: ifUpdatedAt, to: to, folder: folder || "" }); },
       // T-476, Parachute's own Vault only: the person's line on what a vault is for, told to their AI by its door
       words: function (vault) { return call("vaults", "words", { vault: vault }).then(function (r) { return r.words; }); },
       say: function (vault, line) { return call("vaults", "say", { vault: vault, line: line }).then(function (r) { return r.words; }); },

@@ -79,9 +79,9 @@ export const CATALOGUE: readonly Entry[] = [
   // ── showing things ──
   { name: "List", group: "Showing things",
     what: "Things of a kind, as rows under a label.",
-    use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button.",
+    use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button; one that opens a page of its own says so with `go` (a ›), and its `aside` says what is set there now.",
     instead: "Never a list element of your own, and never one `Card` per row. A status is a word: in `aside`, or a `Tag` in `meta` or `aside`, never a colour of your own.",
-    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: \"Late\"`, not `true`), `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
+    detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: \"Late\"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
     code: `<List label="Reading · 2" rows={[
   { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", glyph: "❧", onPress: () => {} },
   { key: "2", title: "Braiding Sweetgrass", meta: "Robin Wall Kimmerer", badge: 3, strong: true, onPress: () => {} },
@@ -210,6 +210,27 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<div className="pa-actions">
   <Button onClick={() => toast("Saved")}>Say it worked</Button>
   <Button onClick={() => toast("Not saved: it changed somewhere else", { error: true })}>Say it failed</Button>
+</div>` },
+
+  { name: "Choice", group: "Actions",
+    what: "One of two to four, side by side, with a line under it saying what the chosen one does.",
+    use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), so the choice explains itself before and after the tap.",
+    instead: "More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.",
+    detail: "One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`.",
+    setup: `const [motion, setMotion] = useState<"flowing" | "still">("flowing");`,
+    code: `<Choice label="Motion" value={motion} onChange={setMotion} options={[
+  { value: "flowing", label: "Flowing", says: "Sheets rise and pages ease in, briefly." },
+  { value: "still", label: "Still", says: "Nothing moves." },
+]} />` },
+  { name: "Said", group: "Actions",
+    what: "The one line that says what a tap just did, under the thing tapped.",
+    use: "After a change that stays on the screen: a setting, a form you keep using. In ink with a tick; `then` says what follows, quieter.",
+    instead: "After an action that leaves the screen or finishes a task, `toast`. While reading, `Loading`. Never a status line of your own.",
+    detail: "The one line that says what a tap just did, under the thing tapped, in ink with a tick (level 10): \"Motion is Still now.\" `then` adds what follows, quieter. Empty, it says nothing. After an action that leaves the screen, `toast`.",
+    setup: `const [said, setSaid] = useState("");`,
+    code: `<div>
+  <Button onClick={() => setSaid("Saved to Inbox.")}>Keep it</Button>
+  <Said then="It shows in Vault.">{said}</Said>
 </div>` },
 
   // ── states ──

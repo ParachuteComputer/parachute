@@ -11,7 +11,7 @@
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
 //! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
-//! (an image that can't be cleaned of its metadata, or made smaller when the server asks: media.rs), `storage`,
+//! (an image `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -157,6 +157,8 @@ pub enum Auth {
     None,
     Nip98,
     Token,
+    /// Techne's program sign-in (program.rs): the shell's own Techne services only, with their `program`.
+    Program,
 }
 
 /// `approve` on an http service (docs/design/KEYRING.md): a JSON body whose `field` is one of `ops` is signed with the
@@ -174,7 +176,8 @@ pub enum ServiceKind {
     Relay { publish: Vec<u16>, media: bool, private: Vec<PrivateEntry>, rooms: Vec<String>, approvals: Vec<String> },
     /// `join` (docs/design/KEYRING.md "Joining a network"): a JSON body whose `field` is one of its ops asks to join a
     /// private network, signed with the person's key only after this device's `join` level (levels.rs).
-    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve> },
+    /// `program`: what an `auth: "program"` service signs in for (program.rs), and only then.
+    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
 }
 
 /// One declared service, normalised: `url` as the web side shows and keys it (a relay's without its trailing `/`, an
@@ -412,15 +415,16 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join", "program"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?, program?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
                 None | Some(Some("none")) => Auth::None,
                 Some(Some("nip98")) => Auth::Nip98,
                 Some(Some("token")) => Auth::Token,
-                _ => return Err(bad(format!("{id}: auth is none, nip98 or token"))),
+                Some(Some("program")) => Auth::Program,
+                _ => return Err(bad(format!("{id}: auth is none, nip98, token or program"))),
             };
             let ops_line = |name: &str| -> Result<Option<Approve>, Refusal> {
                 match o.get(name) {
@@ -449,8 +453,15 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                     return Err(bad(format!("{id}: approve and join name their ops in one field, each op in one of them")));
                 }
             }
+            // a program's sign-in is its own: no approve or join ops, and `program` only with it
+            let program = match auth {
+                Auth::Program if approve.is_none() && join.is_none() => Some(crate::program::parse(o.get("program"), &u).map_err(|e| bad(format!("{id}: {e}")))?),
+                Auth::Program => return Err(bad(format!("{id}: a program service has no approve or join"))),
+                _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
+                _ => None,
+            };
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
-            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join } })
+            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join, program } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
     }
@@ -825,6 +836,17 @@ async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Se
     }
 }
 
+/// A picture (base64) without its hidden metadata, upright, at its own size (media.rs [`crate::media::clean`]); anything
+/// that isn't a PNG, JPEG, GIF or WebP comes back as it is. The applet's choice, before it shares a picture.
+pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
+    // one picture at a time: a JPEG of a few hundred KB can decode to hundreds of MB, so an applet that loops can't make
+    // many at once
+    static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let bytes = decode_body(body_b64)?;
+    let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this image on this device. Attach it again."))?;
+    Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
+}
+
 /// How much smaller each side gets at each step when the server says a picture is too large, and how many steps at most.
 const SCALE_STEP: f64 = 0.8;
 const SCALE_STEPS: u32 = 10;
@@ -983,6 +1005,8 @@ pub struct Broker {
     opened: std::sync::atomic::AtomicU64,
     http: reqwest::Client,
     probe_http: reqwest::Client,
+    /// Techne's program sign-ins: a DPoP key and a token per applet, key and service, in memory (program.rs).
+    programs: crate::program::Programs,
 }
 
 impl Broker {
@@ -997,6 +1021,7 @@ impl Broker {
             opened: std::sync::atomic::AtomicU64::new(0),
             http: client(30)?,
             probe_http: client(10)?,
+            programs: crate::program::Programs::default(),
         })
     }
 
@@ -1214,7 +1239,7 @@ impl Broker {
     pub fn http_role(&self, session: &str, service: &str, req: &HttpReq) -> Result<Role, Refusal> {
         let call = self.call(session, service)?;
         match &call.service.kind {
-            ServiceKind::Http { auth: Auth::Nip98, approve, join } => {
+            ServiceKind::Http { auth: Auth::Nip98, approve, join, .. } => {
                 let body = req.body.as_deref().map(decode_body).transpose()?;
                 roles(approve.as_ref(), join.as_ref(), body.as_deref())
             }
@@ -1227,8 +1252,8 @@ impl Broker {
     /// and must be the one the caller took the keys for.
     pub async fn http(&self, keys: &Keys, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
         let call = self.call(session, service)?;
-        let (auth, approve, join) = match &call.service.kind {
-            ServiceKind::Http { auth, approve, join } => (*auth, approve.clone(), join.clone()),
+        let (auth, approve, join, program) = match &call.service.kind {
+            ServiceKind::Http { auth, approve, join, program } => (*auth, approve.clone(), join.clone(), program.clone()),
             ServiceKind::Relay { .. } => return Err(scope(format!("{service} isn't an http service"))),
         };
         let method = req.method.to_ascii_uppercase();
@@ -1273,6 +1298,10 @@ impl Broker {
                 v.set_sensitive(true);
                 headers.insert(reqwest::header::AUTHORIZATION, v);
             }
+            Auth::Program => {
+                let p = program.ok_or_else(|| bad("a program service without its program"))?;
+                return self.program_http(keys, &call, &p, &method, url, headers, body).await;
+            }
             Auth::None => {}
         }
         let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| scope("method"))?;
@@ -1281,6 +1310,47 @@ impl Broker {
             rb = rb.body(b);
         }
         let res = rb.send().await.map_err(|_| no("unreachable", "The server didn't answer."))?;
+        Self::answer(res).await
+    }
+
+    /// A request to Techne as a program (program.rs): only who am I or a method the token's scope names, a platform
+    /// method through `atproto-proxy`, with the token this applet holds for this service (signing in first when it has
+    /// none). The door's own refusal of a sign-in is the answer (its status, `{error, message}`), as the web side's
+    /// test signer gives it.
+    #[allow(clippy::too_many_arguments)]
+    async fn program_http(&self, keys: &Keys, call: &Call, p: &crate::program::Program, method: &str, url: Url, mut headers: reqwest::header::HeaderMap, body: Option<Vec<u8>>) -> Result<HttpRes, Refusal> {
+        if !matches!(method, "GET" | "POST") {
+            return Err(scope("Techne's methods are GET or POST"));
+        }
+        let base = Url::parse(&call.service.url).map_err(|_| bad("the service's address"))?;
+        let rel = url.path().strip_prefix(base.path()).ok_or_else(|| scope("outside the service"))?;
+        let (_, platform) = crate::program::method_of(p, rel).ok_or_else(|| scope(format!("{rel} isn't a method this token is for")))?;
+        self.guard(&call.hubs, &url).await?;
+        if platform {
+            headers.insert("atproto-proxy", reqwest::header::HeaderValue::from_str(&p.proxy).map_err(|_| bad("proxy"))?);
+        }
+        // the PDS is the service's origin, as Techne's doc and programSignIn.ts have it
+        let pds = Url::parse(&format!("{}/", origin_key(&base))).map_err(|_| bad("the service's address"))?;
+        let pubkey = keys.public_key().to_hex();
+        let slot = crate::program::slot_key(&call.subject, &pubkey, &call.service.id, &call.service.url, p);
+        let sign = |c: &crate::program::Challenge, jkt: &str| -> Result<Event, Refusal> {
+            let ev = crate::program::proof_event(keys, c, &p.client, jkt)?;
+            self.log(call, "sign-in to Techne".into(), Some(ev.id.to_hex()), false)?;
+            Ok(ev)
+        };
+        self.log(call, format!("{method} {}", url.path()), None, false)?;
+        match self.programs.request(&self.http, &slot, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
+            Ok(res) => Self::answer(res).await,
+            Err(crate::program::Doors::Door { status, code, detail, .. }) => {
+                let said = serde_json::to_vec(&serde_json::json!({ "error": code, "message": detail })).unwrap_or_default();
+                Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]), body: B64.encode(said), graced: false })
+            }
+            Err(crate::program::Doors::Shell(r)) => Err(r),
+        }
+    }
+
+    /// The server's answer as the web side gets it: its status, only plain headers, the body (capped).
+    async fn answer(res: reqwest::Response) -> Result<HttpRes, Refusal> {
         let status = res.status().as_u16();
         let mut out = BTreeMap::new();
         for h in RESPONSE_HEADERS {
@@ -1323,24 +1393,25 @@ impl Broker {
         }
     }
 
-    /// Upload a file to the relay's media server (Blossom). An image is cleaned of its metadata first (media.rs), so the
-    /// hash signed and sent is of the bytes that go. Then the server is asked whether it would take it (BUD-06); only
-    /// when it says the file is too large is a picture made smaller, a step at a time, asking again after each, so it
-    /// shrinks only as far as the server needs. A server that doesn't answer the question gets the file as it is. Then
-    /// PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
-    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str) -> Result<Value, Refusal> {
+    /// Upload a file to the relay's media server (Blossom): the bytes it is given, unchanged, signed and named by their own
+    /// hash. Whether a picture loses its metadata first is the applet's call ([`clean_image`]): only it knows where the
+    /// file goes. With `fit` the server is asked first whether it would take it (BUD-06), and only when it says the file
+    /// is too large is a picture remade smaller, a step at a time from the bytes given, asking again after each, so it
+    /// shrinks only as far as the server needs (a remade picture keeps no metadata). A server that doesn't answer the
+    /// question gets the file as it is. Without `fit` the file just goes, and a refusal reads as the server's own words.
+    /// Then PUT /upload, or /media/upload when that isn't there. The server's descriptor comes back as it said it.
+    pub async fn upload(&self, keys: &Keys, session: &str, service: &str, body_b64: &str, media_type: &str, fit: bool) -> Result<Value, Refusal> {
         let call = self.call(session, service)?;
         Self::media_server(&call)?;
         let media_type = if media_type.is_empty() { "application/octet-stream" } else { media_type };
         if !media_type_ok(media_type) {
             return Err(scope("a file's type is a media type"));
         }
-        let body = decode_body(body_b64)?;
-        let clean = std::sync::Arc::new(prepare(move || crate::media::clean(body)).await?);
+        let given = std::sync::Arc::new(decode_body(body_b64)?);
         let first = call.service.origin.join("/upload").map_err(|_| scope("upload"))?;
         self.guard(&call.hubs, &first).await?;
         let server = Self::server_tag(&call.service.origin);
-        let mut bytes = clean.to_vec();
+        let mut bytes = given.to_vec();
         let mut side = 1.0;
         let mut steps = 0u32;
         let (hash, auth) = loop {
@@ -1348,17 +1419,20 @@ impl Broker {
             let ev = blossom_event(keys, Blossom::Upload, &hash, &server)?;
             self.log(&call, "upload".into(), Some(ev.id.to_hex()), false)?;
             let auth = authorization(&ev);
+            if !fit {
+                break (hash, auth);
+            }
             match self.preflight(&first, &auth, &hash, bytes.len(), media_type).await {
                 Preflight::Takes | Preflight::Unsure => break (hash, auth),
                 Preflight::TooLarge(reason) => {
-                    // always from the cleaned original, so each step loses only what its own size does; a step that
-                    // comes out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
+                    // always from the bytes given, so each step loses only what its own size does; a step that comes
+                    // out no smaller (a palette PNG can grow as RGBA) isn't worth asking about
                     let mut smaller = None;
                     while smaller.is_none() && steps < SCALE_STEPS {
                         steps += 1;
                         side *= SCALE_STEP;
-                        let clean = clean.clone();
-                        match prepare(move || crate::media::scaled(&clean, side)).await? {
+                        let given = given.clone();
+                        match prepare(move || crate::media::scaled(&given, side)).await? {
                             Some(b) if b.len() < bytes.len() => smaller = Some(b),
                             Some(_) => {}
                             None => break,
@@ -1609,9 +1683,17 @@ pub async fn svc_http<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, 
 }
 
 #[tauri::command]
-pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String) -> Result<Value, Refusal> {
+#[allow(clippy::too_many_arguments)]
+pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>, state: State<'_, ServicesState>, session: String, service: String, body: String, r#type: String, fit: Option<bool>) -> Result<Value, Refusal> {
     let k = held(&app, &keys).await?;
-    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type).await
+    state.broker(&app)?.upload(&k, &session, &service, &body, &r#type, fit.unwrap_or(false)).await
+}
+
+/// `services.cleanImage`: a picture without its hidden metadata, for an applet about to share it (media.rs). No key and
+/// no server: the bytes come back cleaned, or the reason they can't be.
+#[tauri::command]
+pub async fn svc_clean_image(body: String) -> Result<String, Refusal> {
+    clean_image(&body).await
 }
 
 #[tauri::command]
@@ -1967,8 +2049,8 @@ mod tests {
         assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "matrix", &req("GET", "x")).await), "no_token");
         assert_eq!(code(b.media(&k, "s1", "rooms", "AB", "png").await), "out_of_scope");
         assert_eq!(code(b.media(&k, "s1", "rooms", &"ab".repeat(32), "p/ng").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y").await), "out_of_scope");
-        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain").await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "rooms", "", "text/plain\r\nx: y", false).await), "out_of_scope");
+        assert_eq!(code(b.upload(&k, "s1", "mail", "", "text/plain", false).await), "out_of_scope");
         assert!(b.log_lines("vault:home/rooms@abc").is_empty(), "nothing was signed");
     }
 
@@ -2118,7 +2200,7 @@ mod tests {
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "https://push.example/" } })).is_ok());
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "http://localhost:8790/" } })).is_ok());
         let h = parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": { "field": "op", "ops": ["send.approve"] } })).unwrap();
-        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None });
+        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
         for bad in [
             json!({ "rooms": [] }), json!({ "rooms": [{ "id": "a b", "name": "x" }] }), json!({ "rooms": [{ "id": "a", "name": "x" }, { "id": "a", "name": "y" }] }),
             json!({ "approvals": { "from": [] } }), json!({ "approvals": { "from": ["npub1x"] } }), json!({ "approvals": { "from": [uni, uni] } }),

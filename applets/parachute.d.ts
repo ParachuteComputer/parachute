@@ -184,6 +184,10 @@ declare module "parachute" {
     say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
     /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
     openOther?(ref: string): Promise<{ ok: true }>;
+    /** Parachute's own Vault: the shell's New vault screen, during a tap. */
+    newVault?(share?: { vault: string; folder: string }): Promise<{ ok: true }>;
+    /** Parachute's own Vault: move a note to another folder ("" none) or vault, during a tap. */
+    move?(vault: string, id: string, ifUpdatedAt: string, to: string, folder: string): Promise<{ id: string; vault: string; path: string }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
@@ -283,7 +287,14 @@ declare module "parachute" {
       savePrivate(d: string, text: string): Promise<unknown>;
       onStatus(cb: (s: unknown) => void): () => void;
     };
-    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string): Promise<unknown>;
+    /** A file to the relay's media server, the bytes as given: the server's descriptor `{ url, sha256, size, type, … }`.
+     *  `fitToServer`: ask the server first and, if it says too large, shrink a still picture only as far as it needs
+     *  (a remade picture keeps no metadata). Without it a refusal comes back in the server's own words. */
+    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>;
+    /** A picture without its hidden metadata (place, time, camera or phone, colour profile), upright, at its own size;
+     *  anything that isn't a PNG, JPEG, GIF or WebP comes back as it is. For a file about to go to other people: the
+     *  shell never cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01. */
+    cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
     card(id: string, event: unknown): Promise<unknown>;
     answer(id: string, event: unknown, decision: "approve" | "deny", rids?: string[]): Promise<unknown>;
@@ -313,6 +324,8 @@ declare module "parachute" {
     under?: ReactNode;
     label?: string;
     data?: Record<string, string>;
+    /** it opens a page of its own: a › at its end (level 10; an older app leaves it out) */
+    go?: boolean;
   }
   export function Page(props: { title?: ReactNode; kicker?: ReactNode; aside?: ReactNode; back?: { label: string; onPress: () => void }; onRefresh?: () => unknown; wide?: boolean; scroll?: boolean; start?: "first" | "last"; className?: string; children?: ReactNode }): ReactNode;
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
@@ -326,6 +339,10 @@ declare module "parachute" {
   export function Meter(props: { value: number; of: number; label: string }): ReactNode;
   /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 10). */
   export function Row(props: { quiet?: boolean; children?: ReactNode }): ReactNode;
+  /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10). */
+  export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;
+  /** The one line that says what a tap just did, under the thing tapped; empty, it says nothing (level 10). */
+  export function Said(props: { children?: ReactNode; then?: ReactNode }): ReactNode;
   export function Days(props: { counts?: readonly number[]; times?: readonly (string | number | null | undefined)[]; days?: number; label?: string; inline?: boolean }): ReactNode;
   export function Field(props: { label: ReactNode; placeholder?: string; action?: string; onAction?: (text: string) => unknown; value?: string; onChange?: (text: string) => void; clearOnAction?: boolean }): ReactNode;
   export function Search(props: { label: string; placeholder?: string; value?: string; onChange?: (text: string) => void; onSearch: (text: string) => void; live?: number }): ReactNode;

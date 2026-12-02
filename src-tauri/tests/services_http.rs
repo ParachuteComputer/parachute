@@ -177,7 +177,7 @@ async fn a_server_that_answers_as_a_hub_gets_nothing_signed() {
     // the same for a relay's media server
     let b = broker("hub-media", &k, &[json!({ "id": "r", "kind": "nostr-relay", "url": origin.replace("http://", "ws://"), "media": true })]);
     assert_eq!(b.media(&k, "s", "r", &"ab".repeat(32), "png").await.unwrap_err().code, "hub_probe");
-    assert_eq!(b.upload(&k, "s", "r", &B64.encode(b"x"), "text/plain").await.unwrap_err().code, "hub_probe");
+    assert_eq!(b.upload(&k, "s", "r", &B64.encode(b"x"), "text/plain", false).await.unwrap_err().code, "hub_probe");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -258,19 +258,17 @@ async fn files_go_up_and_come_down_signed_for_their_hash() {
     let k = Keys::generate();
     let relay = origin.replace("http://", "ws://");
     let b = broker("media", &k, &[json!({ "id": "r", "kind": "nostr-relay", "url": relay, "media": true }), json!({ "id": "plain", "kind": "nostr-relay", "url": relay })]);
-    let desc = b.upload(&k, "s", "r", &B64.encode(b"hello"), "text/plain").await.unwrap();
+    let desc = b.upload(&k, "s", "r", &B64.encode(b"hello"), "text/plain", false).await.unwrap();
     assert_eq!(desc["sha256"], sha256_hex(b"hello"));
     let h = "cd".repeat(32);
     let got = b.media(&k, "s", "r", &h, "png").await.unwrap();
     assert_eq!((got.media_type.as_str(), B64.decode(&got.body).unwrap()), ("image/png", b"\x89PNG".to_vec()));
-    assert_eq!(b.upload(&k, "s", "plain", &B64.encode(b"x"), "text/plain").await.unwrap_err().code, "out_of_scope", "no media declared");
+    assert_eq!(b.upload(&k, "s", "plain", &B64.encode(b"x"), "text/plain", false).await.unwrap_err().code, "out_of_scope", "no media declared");
 
     let seen = seen.lock().unwrap().clone();
     let sent: Vec<&Seen> = seen.iter().filter(not_probe).collect();
-    // asked first (BUD-06; this server has no preflight, so 400), then the upload
-    assert_eq!(sent.iter().map(|s| format!("{} {}", s.method, s.path)).collect::<Vec<_>>(), vec!["HEAD /upload", "PUT /upload", "PUT /media/upload", format!("GET /media/{h}.png").as_str()]);
-    assert_eq!(sent[0].header("x-content-length"), Some("5"));
-    let sent = &sent[1..];
+    // not asked first (the applet didn't ask to fit the server): the upload, then the fallback path
+    assert_eq!(sent.iter().map(|s| format!("{} {}", s.method, s.path)).collect::<Vec<_>>(), vec!["PUT /upload", "PUT /media/upload", format!("GET /media/{h}.png").as_str()]);
     let host = origin.trim_start_matches("http://");
     let up = nostr_auth(sent[0]);
     assert_eq!(sent[0].header("authorization"), sent[1].header("authorization"), "one signature for the upload");
