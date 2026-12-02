@@ -132,8 +132,10 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         closed,
       };
-      const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep, progress);
-      return { parts: sent.parts.length };
+      // (one still going: the parts that are whole; the rest when it is sent again after it stops)
+      const going = from.rec.state !== "done";
+      const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep, progress, going ? from.rec.sealed ?? Math.max(0, from.rec.parts - 1) : undefined);
+      return { parts: sent.parts.length, ...(going ? { done: false } : {}) };
     },
   };
 }

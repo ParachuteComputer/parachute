@@ -689,7 +689,9 @@ export default function AppletScreen() {
       () => findVault(rec.key), entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path), pickNow.given)),
     // the microphone (manifest `reach: [voice]`) and a little storage on this device (`app: [storage]`): not_granted without
     createVoiceModule(!!entry.manifest.reach?.includes("voice"), { // (the microphone is taken while a long recording goes: the quick sheet says so instead of opening on a second one)
-      record: (max) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current) ? device.record(max) : Promise.reject(notTapped())),
+      // (for a note: told of each part as it is whole, so the applet sends it while the recording goes on)
+      record: (max, id) => (liveNow() ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
+        ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
       long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),

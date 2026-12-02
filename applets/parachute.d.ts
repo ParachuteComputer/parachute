@@ -253,7 +253,8 @@ declare module "parachute" {
     /** With `bytes: false`: no bytes, a handle (`file`) for `vault.upload`, which the app carries; up to 2 GB a file. */
     pick(opts: { accept?: string; multiple?: boolean; bytes: false }): Promise<PickedFile[]>;
   };
-  /** A long recording kept on this device (`voice.recordings`). `parts`: ten minutes each. `stopped`: why it ended when
+  /** A long recording kept on this device (`voice.recordings`). `parts`: the files it is kept in, each ending in a
+   *  pause (about 2 MB at the most). `stopped`: why it ended when
    *  not by Stop (`recovered`: it was cut off while recording; what was heard is kept). `sent`: the record it was sent
    *  to and how many parts are there. `state` other than "done": still being made in another tab of this browser (it
    *  can be played, not sent or removed from here). */
@@ -266,7 +267,10 @@ declare module "parachute" {
    *  else has the microphone. `background`: it goes on with the screen off (Android); else only while the app is in front. */
   export type LiveRecording = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };
   export const voice: {
-    record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | null>;
+    /** The app's recorder, on the person's tap; no length unless `max_s` asks for one. `bytes` on Send (a long one also
+     *  `parts`, every file of it), null on Cancel. With `note`: see the kit's Record, which is built on it. */
+    record(opts?: { max_s?: number }): Promise<{ bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] } | null>;
+    record<R extends { id: string }>(opts: { max_s?: number; note: (body: string) => Promise<R> }): Promise<{ bytes: ArrayBuffer; type: string; duration: number } | { note: R; type: string; duration: number; parts: number } | null>;
     /** The long recorder (`reach: [voice]`; absent in an app before 12-01): during the person's tap. Any length; kept on
      *  the device as it is heard. The app shows its own line with the time and Stop while it goes. */
     start?(opts?: { name?: string }): Promise<LiveRecording>;
@@ -386,7 +390,11 @@ declare module "parachute" {
   export function Empty(props: { children?: ReactNode }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; children?: ReactNode }): ReactNode;
-  export function Record(props: { onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
+   *  `note(body)` makes the record your way, with `body` as its words for now, and the hub writes the words in; a long
+   *  one is sent while it records. Without, `onRecorded` gets the sound (a long one: `parts`, every file of it). */
+  export function Record<R extends { id: string; updatedAt?: string | null }>(props: { note: (body: string) => Promise<R>; onRecorded?: (r: { note: R; type: string; duration: number }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
+  export function Record(props: { note?: undefined; onRecorded: (r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown; label?: string; max_s?: number; disabled?: boolean; kind?: "primary" | "plain" | "quiet"; small?: boolean; children?: ReactNode }): ReactNode;
   /** `id`: the record's, in its own vault: the pictures attached to it are drawn. `fetchBlob`: a picture's bytes, in place
    *  of `id`'s (Vault's, for a record of any vault). */
   export function Note(props: { id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void; fetchBlob?: (src: string) => Promise<Blob> }): ReactNode;

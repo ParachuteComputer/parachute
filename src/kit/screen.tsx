@@ -19,12 +19,14 @@ import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
 import { still, STILL_DRAG } from "./still";
 
-type Recording = { bytes: ArrayBuffer; type: string; duration: number };
+type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
 type Rec = { id: string; updatedAt?: string | null };
+/** What Record hands `onRecorded` when it was given `note`: the note made of it, and how long it was. */
+type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
 type Kit = {
   onFresh?(cb: () => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
-  voice?: { record(o?: { max_s?: number }): Promise<Recording | null> };
+  voice?: { record(o?: { max_s?: number; note?: (body: string) => Promise<Rec> }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
     attach(id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean }): Promise<unknown>;
     updateRecord(id: string, p: { body: string; if_updated_at?: string | null }): Promise<unknown>;
@@ -355,11 +357,19 @@ export function Write({ label, labelled, value, onChange, placeholder, onSend, s
 /** The microphone button. A tap opens the app's own recorder, recording (the applet never touches the microphone; it needs
  *  `reach: [voice]`); `onRecorded` gets what was recorded on Send, nothing on Cancel. A failure is said as a toast. While
  *  the recorder is up the applet still takes taps (it scrolls beside it): this button shows it is on, and another tap on
- *  it changes nothing. */
-export function Record({ onRecorded, children, max_s, disabled, kind = "plain", small, label }: {
-  onRecorded: (r: Recording) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
+ *  it changes nothing. It records for as long as the person does.
+ *
+ *  With `note` it is a voice note: `note(body)` makes the record your way (its path is yours) with `body` as its words
+ *  for now, and the hub writes the words into it. A long one is sent while it records, so its words are mostly there
+ *  by Send; `onRecorded` then gets `{ note, type, duration }`. */
+export function Record<R extends Rec = Rec>(props: {
+  note: (body: string) => Promise<R>; onRecorded?: (r: Noted<R>) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
+  kind?: ButtonProps["kind"]; small?: boolean; label?: string;
+} | {
+  note?: undefined; onRecorded: (r: Recording) => void | Promise<unknown>; children?: ReactNode; max_s?: number; disabled?: boolean;
   kind?: ButtonProps["kind"]; small?: boolean; label?: string;
 }) {
+  const { children, max_s, disabled, kind = "plain", small, label } = props;
   const [busy, setBusy] = useState(false);
   const [on, setOn] = useState(false);
   const open = useRef(false);
@@ -367,20 +377,30 @@ export function Record({ onRecorded, children, max_s, disabled, kind = "plain", 
     if (open.current) return;
     const v = kit()?.voice;
     if (!v) { toast("This Parachute can't record here.", { error: true }); return; }
-    let r: Recording | null;
+    let r: Recording | (Noted & { parts: number }) | null;
+    const note = props.note;
     open.current = true; setOn(true);
-    try { r = await v.record(max_s ? { max_s } : undefined); } catch (e) { toast(`Not recorded: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
+    try { r = await v.record({ ...(max_s ? { max_s } : {}), ...(note ? { note } : {}) }); } catch (e) { toast(`Not ${note ? "saved" : "recorded"}: ${said(e)}`, { error: true }); return; } finally { open.current = false; setOn(false); }
     if (!r) return;
     setBusy(true);
-    try { await onRecorded(r); } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }
+    try {
+      if (!note) await props.onRecorded(r as Recording);
+      else {
+        // one part: made a note here, as ever; longer: made and sent while it recorded
+        const made = "note" in r ? { note: r.note as R, type: r.type, duration: r.duration } : { note: await voiceNote(r, note), type: r.type, duration: r.duration };
+        await props.onRecorded?.(made);
+      }
+    } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } finally { setBusy(false); }
   };
   return <Button kind={kind} small={small} className="pa-record" busy={busy} disabled={disabled} aria-pressed={on || undefined} aria-label={label ?? "Record"} onClick={() => void tap()}>{children ?? "Record"}</Button>;
 }
 
 // ── voice notes ──
 
-/** The hub's marker in a voice note while its words are on their way (the hub puts them in its place). */
+/** The hub's marker in a voice note while its words are on their way (the hub puts them in its place); a long one has
+ *  one a part, "_Transcript pending (part 2)._", a space apart, so its words read as one. */
 const PENDING = "_Transcript pending._";
+const PENDING_ANY = /_Transcript pending(?: \(part \d+\))?\._/g;
 /** A recording made a note: `create(body)` makes the record your way (its path is yours), then the recording is
  *  attached with transcription asked. If it can't be attached, the note says so rather than wait for words that won't
  *  come, and this throws. Resolves the record. */
@@ -400,7 +420,7 @@ export async function voiceNote<R extends Rec>(recording: Recording, create: (bo
  *  starts the count over (after a new recording). */
 export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, { every = 10_000, times = 12 } = {}) {
   const [looks, setLooks] = useState(0);
-  const waiting = bodies.some((b) => (b ?? "").includes(PENDING));
+  const waiting = bodies.some((b) => new RegExp(PENDING_ANY.source).test(b ?? ""));
   const again = useRef(reload);
   again.current = reload;
   const key = bodies.join("\u0000");
@@ -410,8 +430,8 @@ export function useTranscripts(bodies: readonly (string | null | undefined)[], r
     return () => clearTimeout(t);
   }, [waiting, looks, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
-    say: (body: string | null | undefined) => ((body ?? "").includes(PENDING) ? (looks >= times ? "Still transcribing. It shows here once the hub has it." : "Transcribing…") : null),
-    strip: (body: string | null | undefined) => (body ?? "").replace(PENDING, "").trim(),
+    say: (body: string | null | undefined) => (new RegExp(PENDING_ANY.source).test(body ?? "") ? (looks >= times ? "Still transcribing. It shows here once the hub has it." : "Transcribing…") : null),
+    strip: (body: string | null | undefined) => (body ?? "").replace(PENDING_ANY, "").replace(/ {2,}/g, " ").trim(),
     again: () => setLooks(0),
   };
 }

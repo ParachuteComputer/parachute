@@ -99,7 +99,7 @@ export type VaultDeps = {
   upload?(id: string, file: ChosenFile, progress: (p: Progress) => void, closed: () => boolean): Promise<Manifest>;
   /** One of the applet's long recordings (shell/recorder), carried onto the note `id` part by part, each attached with
    *  its number so the hub transcribes it part by part (shell/recorder/send.ts). Absent: not_granted. */
-  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number }>;
+  sendRecording?(id: string, from: RecordingSource, transcribe: boolean, progress: (sent: number, parts: number) => void, closed: () => boolean): Promise<{ parts: number; done?: false }>;
   /** The vault's live query for the notes under a folder, without their content: what is there on each (re)connect,
    *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
@@ -701,7 +701,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       },
       // one of its long recordings (voice.recordings) onto a note it may change, judged as attach is. The shell sends it
       // part by part and notes what landed, so sending again goes on from there; `id` names its progress events
-      // (`vault.recording` {id, sent, parts}). The applet never holds the bytes.
+      // (`vault.recording` {id, sent, parts}). The applet never holds the bytes. One still being recorded sends the
+      // parts that are whole and answers `done: false`; sent again after it stops, the rest go.
       attachRecording: {
         cap: "vault.update",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["noteId", "recording", "transcribe", "id"]) && typeof p.noteId === "string" && safeRef(p.noteId)

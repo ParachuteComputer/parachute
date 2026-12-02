@@ -4,7 +4,7 @@
 import type { Going, Kept, LongDeps } from "../../applet/modules/voice";
 import type { RecordingSource } from "../../applet/modules/vault";
 import { deviceRecorder, liveNow, pauseRecording, recordsInBackground, refreshLive, resumeRecording, startRecording, stopRecording, watchLive } from "./index";
-import type { Live, Rec } from "./types";
+import type { Live, Rec, Sent } from "./types";
 import { plainSubject } from "../../services/shellNative";
 
 /** Whether a recording going is this applet's: the native recorder says its subject in plain text (native.ts). */
@@ -38,11 +38,20 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
   };
 }
 
-/** One of this applet's recordings, for a send to `vault` (null: not one of its own). */
+/** What was sent of a recording still going (the device keeps a `sent` only beside one that is done): here, in this
+ *  page, until it is done and noted on the device. */
+const sentWhileGoing = new Map<string, Sent>();
+
+/** One of this applet's recordings, for a send to `vault` (null: not one of its own). One still going can be sent
+ *  too: the parts that are whole (vault.attachRecording, as a note made with the quick recorder fills while it goes). */
 export async function recordingSource(subject: string, id: string, vault: string): Promise<RecordingSource | null> {
   const r = await deviceRecorder();
-  const rec = (await r.list(subject)).find((x) => x.id === id);
-  return rec ? { vault, rec, part: (n) => r.part(subject, id, n), keep: (sent) => r.note(subject, id, sent) } : null;
+  const found = (await r.list(subject)).find((x) => x.id === id);
+  if (!found) return null;
+  const going = found.state !== "done";
+  const rec = !found.sent && sentWhileGoing.has(id) ? { ...found, sent: sentWhileGoing.get(id)! } : found;
+  return { vault, rec, part: (n) => r.part(subject, id, n),
+    keep: async (sent) => { if (going) { sentWhileGoing.set(id, sent); return; } await r.note(subject, id, sent); if (sent.done) sentWhileGoing.delete(id); } };
 }
 
 /** Tells an applet of its own recording as it goes (`voice.live`): each change with the levels since the last one

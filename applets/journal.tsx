@@ -2,12 +2,12 @@
 // in Journal/YYYY/MM-DD/HH-MM <first words>, tagged journal (the app tags what it adds there: its `opens`), so the Uni
 // app, the vault and your agent read the same notes. Voice entries made elsewhere show with their transcript.
 // Written on the kit (docs/WRITE-AN-APPLET.md): a voice entry is recorded on the app's own sheet (Record), made a note
-// with the Uni app's time-only path (voiceNote: the hub puts the words in), and read again while it waits
+// with the Uni app's time-only path (Record's note: the hub puts the words in), and read again while it waits
 // (useTranscripts). Dates are the kit's (when), as is the page, the box, the list's states and the toasts.
 // Offline: a line the vault doesn't take is kept on this device (the outbox, the app's storage), listed as waiting, and
 // sent, under the time it was written, when Journal is next shown or on Try now.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Days, Empty, List, Loading, Note, onOpen, onShown, Page, Problem, ready, Record, shown as onScreen, toast, useSaved, useTranscripts, vault, voiceNote, when, Write } from "parachute";
+import { Button, Days, Empty, List, Loading, Note, onOpen, onShown, Page, Problem, ready, Record, shown as onScreen, toast, useSaved, useTranscripts, vault, when, Write } from "parachute";
 
 type Entry = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; tags?: string[]; fields?: Record<string, unknown> };
 
@@ -107,16 +107,9 @@ export default function Journal() {
   const words = useTranscripts((entries ?? []).map((e) => e.body), () => load());
   // a voice entry: recorded on the app's own sheet, written as the Uni app writes one (the time-only path), its words
   // put in by the hub
-  const recorded = async (r: { bytes: ArrayBuffer; type: string; duration: number }) => {
-    setBusy(true);
-    try {
-      const at = new Date();
-      await voiceNote(r, (body) => vault.createRecord({ path: voicePath(at), body }).catch(() => vault.createRecord({ path: voicePath(at, true), body })));
-      words.again();
-      await load();
-    } catch (e: any) { toast(`Voice entry not saved: ${e?.message ?? e}`, { error: true }); }
-    setBusy(false);
-  };
+  // (made when there is something to put in it: a long entry while it is recorded, its words coming meanwhile)
+  const voiced = (body: string) => { const at = new Date(); return vault.createRecord({ path: voicePath(at), body }).catch(() => vault.createRecord({ path: voicePath(at, true), body })); };
+  const recorded = async () => { words.again(); await load().catch(() => {}); };
   // lines written while the vault couldn't be reached, oldest first, each with the moment it was written
   // `tried`: the paths its writes went to when they got no answer (they may have landed there)
   type Waiting = { at: string; body: string; tried?: string[] };
@@ -249,7 +242,7 @@ export default function Journal() {
   return <Page title="Journal" onRefresh={() => load()}>
     <style>{CSS}</style>
     <Write label="Write in your journal" placeholder="What's on your mind?" value={text} onChange={setText} onSend={save} send={busy ? "Saving…" : "Save"} busy={busy}>
-      <Record onRecorded={recorded} disabled={busy} label="Record a voice entry" />
+      <Record note={voiced} onRecorded={recorded} disabled={busy} label="Record a voice entry" />
     </Write>
     {opened && <section className="opened" aria-label="The entry you opened" ref={shown}>
       <div className="when">{when.day(whenOf(opened))}{!dayOf(opened.path) && `, ${when.time(whenOf(opened))}`}<Button kind="quiet" small onClick={() => setOpenId(null)}>Close</Button></div>

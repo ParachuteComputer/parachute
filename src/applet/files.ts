@@ -11,8 +11,6 @@ export const NAME_MAX = 100;
 /** What it keeps on this device, as JSON. */
 export const STORAGE_MAX = 256 * 1024;
 export const STORAGE_KEY_MAX = 100;
-/** A recording: 10 minutes unless it asks for less. */
-export const RECORD_MAX_S = 600;
 /** One link a second, and one saved file: a tap's few seconds of activation can't pay for a burst of either. */
 export const LINK_GAP_MS = 1000;
 export const SAVE_GAP_MS = 1000;

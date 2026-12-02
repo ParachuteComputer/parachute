@@ -62,6 +62,13 @@ export function watchLive(f: () => void): () => void { subs.add(f); return () =>
 /** The recording going now, for the shell's own screens. */
 export const useLive = (): Live | null => useSyncExternalStore(watchLive, liveNow, liveNow);
 
+/** The recording the quick sheet (views/DeviceSheets.tsx) is making: it shows its own time, Send and Cancel, so the
+ *  shell's line doesn't say it twice. */
+let sheet: string | null = null;
+export function markSheet(id: string | null) { sheet = id; for (const f of [...subs]) f(); }
+export const sheetRecording = () => sheet;
+export const useSheetRecording = (): string | null => useSyncExternalStore(watchLive, sheetRecording, sheetRecording);
+
 /** Whether a recording here goes on with the screen off and the app in the background. */
 export const recordsInBackground = async () => (await deviceRecorder()).background;
 

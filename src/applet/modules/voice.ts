@@ -4,11 +4,18 @@
 //
 // The quick one. During a tap the shell opens its own recorder at the foot of the screen, beside the frame (which
 // still scrolls), recording at once (a running time, its shape, Send, Cancel), and on Send hands over the recording.
-//   voice.record({max_s?})   → {bytes: ArrayBuffer, type: "audio/webm", duration: seconds} on Send, null on Cancel.
-//                              max_s: 1 to 600 (10 minutes, the default)
+// It records on the device's own recorder (below), so it has no length of its own and on Android goes on with the
+// screen off.
+//   voice.record({max_s?})   → {bytes: ArrayBuffer, type, duration: seconds} on Send, null on Cancel. A long one comes
+//                              in the files the device kept it in: `bytes` the first, `parts` all of them. max_s: the
+//                              most it may be, if the applet wants one
+//   voice.record({id})       → for a note made of it (the kit's Record with `note`): each time a part of it is whole,
+//                              the event `voice.part` {id, recording, sealed}, so the applet sends it at once
+//                              (vault.attachRecording) while it goes on. On Send, one part: {bytes, type, duration};
+//                              longer, {recording, type, duration, parts}: kept on the device for attachRecording
 //
 // The long one (a talk, a meeting, an hour of thinking aloud). The device's recorder (shell/recorder) keeps it on this
-// device as it is heard, in parts of ten minutes, with no length but the storage; on Android it goes on with the
+// device as it is heard, in parts, with no length but the storage; on Android it goes on with the
 // screen off. The applet draws the screen and says start, pause, stop; the shell shows its own line with the time and
 // Stop on every screen meanwhile, so nothing records unseen. One recording at a time on the device, and an applet
 // sees only the recordings it made.
@@ -20,14 +27,19 @@
 //                              shape; `levels` only the new ones; null when it ends)
 //   voice.recordings()       → the ones kept on this device, newest first. One that was cut off is there, `stopped:
 //                              "recovered"`
-//   voice.part(id, n)        → {bytes, type}: one part (ten minutes, about 2 MB), to play it
+//   voice.part(id, n)        → {bytes, type}: one part (about 2 MB at the most), to play it
 //   voice.rename(id, name), voice.remove(id)
 // A recording reaches a vault with `vault.attachRecording` (modules/vault.ts): the shell sends it, part by part.
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
 import type { UniModule } from "../router.ts";
-import { RECORD_MAX_S } from "../files.ts";
 
-export type Recording = { bytes: ArrayBuffer; type: string; duration: number };
+/** The most an applet may ask a recording to be: a day. (None asked: as long as the person records.) */
+export const RECORD_MOST_S = 86_400;
+/** What `voice.record` hands over on Send. `parts`: every file of one longer than a part (`bytes` is the first). */
+export type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
+/** A recording made for a note and longer than a part (`voice.record({id})`): kept on this device, for
+ *  vault.attachRecording, which sends what wasn't sent while it was heard. */
+export type RecordingKept = { recording: string; type: string; duration: number; parts: number };
 /** A long recording as an applet is told of it. `sent`: the record it was sent to, and how many parts are there. */
 export type Kept = {
   id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
@@ -49,8 +61,9 @@ export type LongDeps = {
   remove(id: string): Promise<void>;
 };
 export type VoiceDeps = {
-  /** The shell's recorder: the recording on Send, null on Cancel. Throws `notTapped()` (app.ts) without a tap. */
-  record(maxSeconds: number): Promise<Recording | null>;
+  /** The shell's recorder: the recording on Send, null on Cancel. Throws `notTapped()` (app.ts) without a tap.
+   *  `maxSeconds`: null for none. `id`: it is for a note, told of each part as it is whole (event `voice.part`). */
+  record(maxSeconds: number | null, id: string | null): Promise<Recording | RecordingKept | null>;
   /** The long recorder, for this applet's own recordings. Absent: not offered here. */
   long?: LongDeps;
 };
@@ -73,11 +86,13 @@ export function createVoiceModule(allowed: boolean, deps: VoiceDeps): UniModule 
         cap: null,
         validate: (p) => {
           granted();
-          if (!plain(p) || !hasOnly(p, ["max_s"])) return { ok: false };
-          const max = p.max_s === undefined ? RECORD_MAX_S : p.max_s;
-          return Number.isInteger(max) && (max as number) >= 1 && (max as number) <= RECORD_MAX_S ? { ok: true, value: max as number } : { ok: false };
+          if (!plain(p) || !hasOnly(p, ["max_s", "id"])) return { ok: false };
+          const max = p.max_s === undefined ? null : p.max_s;
+          if (max !== null && !(Number.isInteger(max) && (max as number) >= 1 && (max as number) <= RECORD_MOST_S)) return { ok: false };
+          if (p.id !== undefined && !(typeof p.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(p.id))) return { ok: false };
+          return { ok: true, value: { max: max as number | null, id: typeof p.id === "string" ? p.id : null } };
         },
-        run: async (max: number) => deps.record(max),
+        run: async (v: { max: number | null; id: string | null }) => deps.record(v.max, v.id),
       },
       start: {
         cap: null,

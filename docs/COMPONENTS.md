@@ -499,15 +499,15 @@ const [found, setFound] = useState("");
 
 The microphone button: the app's own recorder.
 
-**When.** A voice note. `onRecorded({ bytes, type, duration })` runs on Send; hand it to `voiceNote` to make it a note the hub transcribes.
+**When.** A voice note: `note(body)` makes the record at a path of yours and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.
 
 **Instead.** Never the browser's microphone: the frame has none.
 
-**In full.** The microphone button: the app's own recorder (needs `reach: [voice]`); `onRecorded({ bytes, type, duration })` on Send. Held pressed while it records; another tap on it changes nothing.
+**In full.** The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body)`, a voice note: the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (a long one also `parts`, every file of it). Held pressed while it records; another tap on it changes nothing.
 
 ```tsx
 <Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
-  <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
+  <Record note={(body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body })} />
 </Write>
 ```
 
@@ -515,7 +515,8 @@ Not drawn in the app's Parts page, because it opens the app's recorder, which an
 
 | Prop | Type |
 |---|---|
-| `onRecorded` | `(r: { bytes: ArrayBuffer; type: string; duration: number }) => unknown` |
+| `note?` | `undefined` |
+| `onRecorded` | `(r: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }) => unknown` |
 | `label?` | `string` |
 | `max_s?` | `number` |
 | `disabled?` | `boolean` |
@@ -895,9 +896,9 @@ Level 7: an older app doesn't have it. Fall back for it, or give the record `"ne
 
 A recording made a note: the record is created, the sound attached, the hub asked for its words.
 
-**When.** In `Record`'s `onRecorded`. `create(body)` makes the record at a path of yours.
+**When.** For sound you have as bytes. A Record with `note` does this itself. `create(body)` makes the record at a path of yours.
 
-**In full.** A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in.
+**In full.** A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in. A Record given `note` does this itself, and sends a long one while it records.
 
 ```tsx
 <Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: `Journal/${when.path(Date.now())}`, body }))} />
