@@ -1077,8 +1077,14 @@ impl Broker {
         self.dir.clone()
     }
 
+    /// Close a frame's session. When it was the applet's last one, its Techne sign-ins end with it (program.rs).
     pub fn close(&self, session: &str) {
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = sessions.remove(session) {
+            if !sessions.values().any(|o| o.subject == s.subject) {
+                self.programs.forget(&s.subject);
+            }
+        }
     }
 
     fn call(&self, session: &str, service: &str) -> Result<Call, Refusal> {
@@ -1358,7 +1364,7 @@ impl Broker {
             Ok(ev)
         };
         self.log(call, format!("{method} {}", url.path()), None, false)?;
-        match self.programs.request(&self.http, &slot, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
+        match self.programs.request(&self.http, &slot, &call.subject, &pds, p, &pubkey, &sign, method, &url, &headers, body.as_deref()).await {
             Ok(res) => {
                 let res = Self::answer(res).await?;
                 if (200..300).contains(&res.status) {

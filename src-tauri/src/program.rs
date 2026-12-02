@@ -356,10 +356,12 @@ struct Slot {
 type Shared = Arc<tokio::sync::Mutex<Slot>>;
 
 /// One slot per applet, key, service and declaration: its DPoP key, its token and the server's latest nonce. Its own
-/// lock is held through a sign-in, so two calls that need one make one.
+/// lock is held through a sign-in, so two calls that need one make one. A slot lives while its applet has a session
+/// open: `forget` drops an applet's slots when its last one closes (it stopped, or was revoked), so nothing signs in
+/// for it again until it runs again (Techne has no way to end one program sign-in: TECHNE.md).
 #[derive(Default)]
 pub struct Programs {
-    slots: Mutex<HashMap<String, (Shared, Instant)>>,
+    slots: Mutex<HashMap<String, (Shared, Instant, String)>>,
 }
 
 /// What a sign-in signs with: the person's key, through the broker (which writes the log line).
@@ -371,16 +373,21 @@ pub fn slot_key(subject: &str, pubkey: &str, service: &str, url: &str, p: &Progr
 }
 
 impl Programs {
-    fn slot(&self, key: &str) -> Shared {
+    fn slot(&self, key: &str, subject: &str) -> Shared {
         let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         if slots.len() >= MAX_SLOTS && !slots.contains_key(key) {
-            if let Some(oldest) = slots.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone()) {
+            if let Some(oldest) = slots.iter().min_by_key(|(_, (_, at, _))| *at).map(|(k, _)| k.clone()) {
                 slots.remove(&oldest);
             }
         }
-        let e = slots.entry(key.to_string()).or_insert_with(|| (Arc::new(tokio::sync::Mutex::new(Slot::default())), Instant::now()));
+        let e = slots.entry(key.to_string()).or_insert_with(|| (Arc::new(tokio::sync::Mutex::new(Slot::default())), Instant::now(), subject.to_string()));
         e.1 = Instant::now();
         e.0.clone()
+    }
+
+    /// Drop every token (and DPoP key) held for this applet.
+    pub fn forget(&self, subject: &str) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, _, s)| s != subject);
     }
 
     /// A live token for the slot, signing in when it has none (or it is about to end).
@@ -413,8 +420,8 @@ impl Programs {
     /// nonce the server moved to; once more after signing in again when the token no longer holds (an hour passed, or
     /// the person turned the switch off: then the door's refusal is the answer).
     #[allow(clippy::too_many_arguments)]
-    pub async fn request(&self, http: &reqwest::Client, key: &str, pds: &Url, p: &Program, pubkey: &str, sign: Signer<'_>, method: &str, url: &Url, headers: &reqwest::header::HeaderMap, body: Option<&[u8]>) -> Result<reqwest::Response, Doors> {
-        let slot = self.slot(key);
+    pub async fn request(&self, http: &reqwest::Client, key: &str, subject: &str, pds: &Url, p: &Program, pubkey: &str, sign: Signer<'_>, method: &str, url: &Url, headers: &reqwest::header::HeaderMap, body: Option<&[u8]>) -> Result<reqwest::Response, Doors> {
+        let slot = self.slot(key, subject);
         let go = |dpop: Arc<DpopKey>, t: Arc<Token>| {
             let slot = slot.clone();
             async move {

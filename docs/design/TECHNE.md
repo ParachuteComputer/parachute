@@ -63,9 +63,11 @@ call goes through the shell.
 6. **The shell is the only gate on which app the key signs in to.** Techne has no way to hold a key to some apps or
    scopes (Lucian, 12-01: "if you're using nostr login it's up to you to only log into the right apps with that key").
    So the key never leaves the native side, and Rust signs a proof only for a program service the shell declared, with
-   Parachute's client_id. **Ending one applet** is the shell's too: Revoke (or Take back) drops that applet's tokens
-   from the next request on and never signs it in again; a token already given lasts at most its hour on Techne
-   (there is no refresh: a new sign-in is the only way on). The person's switch on Techne ends every applet at once.
+   Parachute's client_id. **Ending one applet** is the shell's too: Rust keeps an applet's tokens only while it has a
+   session open, and drops them (and their DPoP keys) when its last one closes, which Revoke does, from any device;
+   it never signs in for it again unless it runs again, allowed. A token already given lasts at most its hour on
+   Techne, unusable without its DPoP key (there is no refresh: a new sign-in is the only way on). Test:
+   `techne_program.rs` "a new sign-in after its last session closed". The person's switch on Techne ends every applet at once.
 
 ### Techne instances
 

@@ -132,16 +132,21 @@ async fn signs_in_as_a_program_and_calls_with_one_token_per_applet_and_capabilit
     assert_eq!(calls[0]["scope"], t.scope(&READ), "read's token has read's methods only");
     assert_eq!(t.sign_ins(), 2, "one for who am I, one for read; none for the circles or post, which weren't used");
 
-    // again, and from a new session of the same applet: the same tokens
+    // again, and from a second session of the same applet while the first is open: the same tokens
     assert_eq!(b.http(&k, &Role::Everyday, "s1", "techne-read", &get("pub.techne.draft.query.countRecords")).await.unwrap().status, 501, "the stand-in has no countRecords: it got past the door");
-    b.close("s1");
     b.open(&k, "s2", &applet("vault:home/techne@1"), &t.services(), &[]).unwrap();
     assert_eq!(b.http(&k, &Role::Everyday, "s2", "techne-read", &get("social.scenius.getProfile?did=did:plc:maya0")).await.unwrap().status, 200);
     assert_eq!(t.sign_ins(), 2, "kept for the applet");
+    // its last session closes (it stopped, or was revoked): its sign-ins end, and it signs in afresh when it runs again
+    b.close("s1");
+    b.close("s2");
+    b.open(&k, "s4", &applet("vault:home/techne@1"), &t.services(), &[]).unwrap();
+    assert_eq!(b.http(&k, &Role::Everyday, "s4", "techne-read", &get("social.scenius.getProfile?did=did:plc:maya0")).await.unwrap().status, 200);
+    assert_eq!(t.sign_ins(), 3, "a new sign-in after its last session closed");
     // another applet signs in for itself
     b.open(&k, "s3", &applet("vault:home/other@1"), &t.services(), &[]).unwrap();
     assert_eq!(b.http(&k, &Role::Everyday, "s3", "techne-read", &get("social.scenius.getProfile?did=did:plc:maya0")).await.unwrap().status, 200);
-    assert_eq!(t.sign_ins(), 3, "a token is the applet's own");
+    assert_eq!(t.sign_ins(), 4, "a token is the applet's own");
 
     // the proof each sign-in carried: kind 27237, signed by the key, every tag once (the stand-in checked them)
     let proofs: Vec<Value> = t.seen().into_iter().filter(|s| s["nsid"] == "/oauth/program/token" && s["error"].is_null()).map(|s| serde_json::from_str::<Value>(s["body"].as_str().unwrap()).unwrap()["proof"].clone()).collect();
@@ -151,7 +156,7 @@ async fn signs_in_as_a_program_and_calls_with_one_token_per_applet_and_capabilit
     }
     // each sign-in a line in the applet's log, with the proof's id
     let lines = b.log_lines("vault:home/techne@1");
-    assert_eq!(lines.iter().filter(|l| l.what == "sign-in to Techne").count(), 2, "{lines:?}");
+    assert_eq!(lines.iter().filter(|l| l.what == "sign-in to Techne").count(), 3, "{lines:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
