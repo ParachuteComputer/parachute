@@ -342,6 +342,21 @@ describe("Languages card reads in fields (T-566)", () => {
     expect(calls.updateBatch).toHaveLength(0);
   });
 
+  it("a reviewed card whose body comes back null even when read whole gets reviews: [] once, then no more reads", async () => {
+    const recs: Rec[] = [{
+      id: "c1", path: "Cards/Spanish/agua script", updatedAt: "2026-11-20T00:00:00Z", types: ["card"],
+      fields: { word: "Words/Spanish/agua", ask: "script", language: "spanish", state: "review", due: TODAY, interval: 3, reps: 2, lapses: 0 },
+    }];
+    const { v, calls } = makeFakeVault(recs);
+    const get = v.getRecord;
+    v.getRecord = (async (id: string) => ({ ...(await get(id)), body: null })) as unknown as typeof v.getRecord;
+    await L.loadCards(v as never);
+    expect(calls.get).toHaveLength(1);
+    expect(calls.updateBatch.flat()).toEqual([expect.objectContaining({ id: "c1", fields: { reviews: [] } })]);
+    await L.loadCards(v as never);
+    expect(calls.get).toHaveLength(1);
+  });
+
   it("answering a field-only-loaded card fetches its existing body before appending, preserving prior markdown and updating both fields.reviews and body", async () => {
     const priorBody = "Personal note: remember the river.\n- 2026-11-25 09-00 · Good · new → 2d · due 2026-11-27\n";
     const fullRec: Rec = {
