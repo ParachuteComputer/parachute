@@ -52,14 +52,19 @@ export const LIMITS = {
   /** Most notes a tag or content request reads; each read is charged to the limiter. */
   maxScan: 20,
   maxRecent: 30,
+  /** Most records a page with bodies or links returns, and the default page size when `limit` is omitted. */
   maxNotes: 50,
+  /** Most records a field- or path-only listing (no bodies or links) may ask for in one page (T-476). */
+  maxListNotes: 500,
+  /** Most records in one batch write (`createRecords` / `updateRecords`), matching core's MAX_BATCH_SIZE (T-476). */
+  maxBatch: 500,
   maxPath: 2000,
   maxHeaders: 20,
   /** A frame-fetch body: a written note's content rides in it, so it is most of the request (7 KB of the 8). */
   maxFetchBody: 7 * 1024,
-  /** A frame-fetch body sent as bytes beside the request (a long note's write, T-476), as a `vaults.create` carries
-   *  one: under the 512 KB a read answers (modules/vault.ts), so what is written can be read back. */
-  maxWriteBytes: 500 * 1024,
+  /** A frame-fetch body sent as bytes beside the request (a long note's write or a batch of up to 500 records, T-476),
+   *  as a `vaults.create` carries one: under the 2 MB a read answers (modules/vault.ts), so what is written can be read back. */
+  maxWriteBytes: 2 * 1024 * 1024,
   /** Bytes a `services`, `app.save` or `vault.attach` call may carry beside its 8 KB (an upload, a request's body, a
    *  file): docs/design/SERVICES.md, KEYRING.md. */
   maxBytes: 25 * 1024 * 1024,

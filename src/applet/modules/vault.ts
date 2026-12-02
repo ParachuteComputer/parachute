@@ -11,10 +11,11 @@
 // the hub with the folder pinned and judged again on what comes back. Ordering by link count is not one of them (it
 // counts links to notes outside the folders). A link comes back only when the note at its other end is in the folders
 // too; the tags are counted from the folders' own notes, never the vault's whole list.
-// Two writes, only for a grant that names them (a contract 2 sealed manifest):
-//   POST  /api/notes            {path, content, types?, tags?, metadata?}   a new record, its path inside a `vault.create` folder
+// Two writes (each single, or a batch `{notes: [...]}` of up to LIMITS.maxBatch), only for a grant that names them (a contract 2 sealed manifest):
+//   POST  /api/notes            {path, content, types?, tags?, metadata?} | {notes: [...]}   new record(s), each path inside a `vault.create` folder
 //   PATCH /api/notes/:idOrPath  {if_updated_at, if_body_rev?, content?, metadata?, types?: {add?, remove?}, tags?: {add?, remove?}}
-//                                                          a change to a record inside a `vault.update` folder, in one call
+//   PATCH /api/notes            {notes: [{id, if_updated_at, if_body_rev?, content?, metadata?, types?, tags?}, ...]}
+//                                                          change(s) to record(s) inside `vault.update` folders, in one call
 // A long note's write comes as bytes beside the request (contract.ts maxWriteBytes), read here as the same JSON text.
 // Typed records end to end (T-476): a write may set a record's fields (`metadata`, merged; null removes a key: plain
 // values only, never `published`), and give or take away the types its card names for that folder (what it opens
@@ -64,6 +65,10 @@ export type FolderQuery = { limit: number; offset: number; tag: string | null; s
 export type NameChange = { add?: string[]; remove?: string[] };
 /** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, and an optional body_rev guard. */
 export type RecordChange = { metadata?: Record<string, unknown>; types?: NameChange; tags?: NameChange; if_body_rev?: string };
+/** One validated record in a batch create (`createMany`). */
+export type CreateItem = { path: string; content: string; tags: string[]; more?: { types?: string[]; metadata?: Record<string, unknown> } };
+/** One validated change in a batch update (`saveMany`). */
+export type UpdateItem = { id: string; content?: string; ifUpdatedAt: string; more?: RecordChange };
 export type VaultDeps = {
   listPaths(): Promise<PathRow[]>;
   /** By id or path; rejects when missing. `links`: with its links, both ways (`include_links`). */
@@ -83,8 +88,12 @@ export type VaultDeps = {
   kept?: Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query">;
   /** A new note at `path` with these tags, and these types and fields (refused when one is there). Absent: the host can't write, and every write is 405. */
   create?(path: string, content: string, tags: string[], more?: { types?: string[]; metadata?: Record<string, unknown> }): Promise<VaultNote>;
+  /** Batch-create notes in one hub call (all-or-none on hubs with batch REST). Absent: falls back to sequential `create` inside the shell. */
+  createMany?(items: readonly CreateItem[]): Promise<VaultNote[]>;
   /** A change to the note `id` (new content, when given, and `more`), only if it is still at `ifUpdatedAt`; a rejection whose message starts "conflict:" is a conflict. */
   save?(id: string, content: string | undefined, ifUpdatedAt: string, more?: RecordChange): Promise<VaultNote>;
+  /** Batch-update notes in one hub call (or sequential fallback inside the dep for hubs without batch PATCH). Absent: falls back to sequential `save` inside the shell. */
+  saveMany?(items: readonly UpdateItem[]): Promise<VaultNote[]>;
   /** Upload the bytes to the vault's storage and attach them to the note `id`. Absent: the host can't, and attach is not_granted. */
   attach?(id: string, bytes: ArrayBuffer, type: string, transcribe: boolean): Promise<{ id?: string; path: string; mimeType?: string }>;
   /** The note `id`'s attachments as the hub lists them ({path: `<date>/<file>`, mimeType}). Absent (with `file`): no
@@ -124,7 +133,7 @@ type FetchParams = { method: string; path: string; headers: Record<string, strin
  *  it kept past that page, and every note it has seen (each is listed once). */
 type Resume = { at: number; ahead: (VaultNote & { path: string })[]; seen: Set<string>; time: number };
 
-const MAX_BODY = 512 * 1024;
+const MAX_BODY = 2 * 1024 * 1024;
 const NOTE_TTL_MS = 10_000;
 const CACHE_MAX = 40;
 const CACHE_MAX_CONTENT = 200_000;
@@ -142,6 +151,8 @@ const MAX_META = 40;
 const MAX_OFFSET = 5_000;
 /** The hub's page the module reads at a time, and how many more than asked it may read for the notes it drops. */
 const HUB_PAGE = 200;
+/** A field- or path-only list page asked for past HUB_PAGE (up to LIMITS.maxListNotes) reads the hub this many at a time. */
+const HUB_PAGE_WIDE = 500;
 const HUB_PAGE_FULL = 50;
 const EXTRA_PAGES = 3;
 /** A list going on from where its last page stopped reads this many of the hub's rows again first. */
@@ -329,7 +340,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     // a search is one page, so it is read whole (bodies and links for the notes it keeps are read after, one by one);
     // a list's page with bodies or links is smaller (what the hub sends for it is bigger)
     const later = !!search && (content || links);
-    const size = !later && (content || links) ? HUB_PAGE_FULL : HUB_PAGE;
+    const size = !later && (content || links) ? HUB_PAGE_FULL : limit > HUB_PAGE ? HUB_PAGE_WIDE : HUB_PAGE;
     // the last page of this same list ended at this offset, a moment ago: go on from there
     const key = prefixes.length === 1 && !search ? JSON.stringify([prefixes[0], tag, content, links, orderBy, sort, meta, d === deps.kept]) : null;
     const slot = key !== null ? `${key}@${offset}` : null;
@@ -447,14 +458,16 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       if (!sp || !granted.some((g) => sp.startsWith(g))) return fail(403, "out_of_scope");
       prefixes = [sp];
     }
+    const content = q.get("include_content") === "true";
+    const linksAsked = q.get("include_links") === "true";
+    const fields = q.has("include_metadata") && q.get("include_metadata") !== "false";
+    const maxLimit = content || linksAsked ? LIMITS.maxNotes : LIMITS.maxListNotes;
     const rawLimit = q.get("limit");
     let limit: number = LIMITS.maxNotes;
     if (rawLimit !== null) {
       if (!/^\d{1,9}$/.test(rawLimit) || Number(rawLimit) < 1) return fail(400, "bad_params");
-      limit = Math.min(LIMITS.maxNotes, Number(rawLimit));
+      limit = Math.min(maxLimit, Number(rawLimit));
     }
-    const content = q.get("include_content") === "true";
-    const fields = q.has("include_metadata") && q.get("include_metadata") !== "false";
 
     const key = q.get("id") ?? q.get("path");
     if (key !== null) {
@@ -505,7 +518,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       const out: (VaultNote & { path: string })[] = [];
       for (const p of prefixes) {
         ctx.charge(1);
-        for (const n of await d.listFields(p, LIMITS.maxNotes)) {
+        for (const n of await d.listFields(p, limit)) {
           if (!n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null) continue;
           seen.add(n.id); out.push(n as VaultNote & { path: string });
         }
@@ -536,29 +549,177 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   // a write of its own: the notes it keeps for its lists going on may be older now, so those lists read from the start
   const forget = (...refs: (string | null | undefined)[]) => { for (const r of refs) if (r) cache.delete(r); resumes.clear(); writes++; };
 
-  /** POST /api/notes {path, content, types?, tags?, metadata?}: a new record inside a folder the grant lets it add to. */
+  /** Validate one record to create against the grant and `opens`; returns the normalized item or a refusal. */
+  function checkCreate(raw: unknown, folders: readonly string[]): { ok: true; item: CreateItem } | { ok: false; err: FetchResult } {
+    if (!plain(raw) || !hasOnly(raw, ["path", "content", "types", "tags", "metadata"]) || !("path" in raw) || !("content" in raw)) return { ok: false, err: fail(400, "bad_params") };
+    if (!writablePath(raw.path) || typeof raw.content !== "string") return { ok: false, err: fail(400, "bad_params") };
+    const types = raw.types === undefined ? [] : namesOf(raw.types), tags = raw.tags === undefined ? [] : namesOf(raw.tags);
+    const metadata = raw.metadata === undefined ? undefined : fieldsOf(raw.metadata);
+    if (!types || !tags || metadata === null) return { ok: false, err: fail(400, "bad_params") };
+    if (!inScope(folders, raw.path) || appsFolder(raw.path)) return { ok: false, err: fail(403, "out_of_scope", NOT_ADDABLE) };
+    const named = namesFor(opens, raw.path);
+    const refused = unnamed([...types, ...tags], named);
+    if (refused) return { ok: false, err: refused };
+    const more = types.length || (metadata && Object.keys(metadata).length) ? { ...(types.length ? { types } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined;
+    return { ok: true, item: { path: raw.path, content: raw.content, tags: [...new Set([...tagsFor(opens, raw.path), ...tags])], ...(more ? { more } : {}) } };
+  }
+
+  const UPDATE_KEYS = ["content", "if_updated_at", "if_body_rev", "metadata", "types", "tags"] as const;
+  /** Validate one record update's fields (without reading the record yet). */
+  function checkUpdateFields(raw: unknown, keys: readonly string[], required: readonly string[]): { ok: true; ifUpdatedAt: string; content: string | undefined; more: RecordChange; typed: boolean; change: RecordChange | undefined } | { ok: false; err: FetchResult } {
+    if (!plain(raw) || !hasOnly(raw, keys) || !required.every((k) => k in raw)) return { ok: false, err: fail(400, "bad_params") };
+    if (typeof raw.if_updated_at !== "string" || !raw.if_updated_at || (raw.content !== undefined && typeof raw.content !== "string")) return { ok: false, err: fail(400, "bad_params") };
+    if (raw.if_body_rev !== undefined && (typeof raw.if_body_rev !== "string" || !raw.if_body_rev || raw.if_body_rev.length > 64 || hasHidden(raw.if_body_rev))) return { ok: false, err: fail(400, "bad_params") };
+    const ifBodyRev = raw.if_body_rev as string | undefined;
+    const metadata = raw.metadata === undefined ? undefined : fieldsOf(raw.metadata);
+    const types = raw.types === undefined ? undefined : changeOf(raw.types), tags = raw.tags === undefined ? undefined : changeOf(raw.tags);
+    if (metadata === null || types === null || tags === null) return { ok: false, err: fail(400, "bad_params") };
+    const more: RecordChange = { ...(metadata && Object.keys(metadata).length ? { metadata } : {}), ...(types && namesIn(types).length ? { types } : {}), ...(tags && namesIn(tags).length ? { tags } : {}) };
+    const typed = Object.keys(more).length > 0;
+    if (raw.content === undefined && !typed) return { ok: false, err: fail(400, "bad_params") };
+    // what the save carries beside the text: the typed change, and the body's revision it was read at
+    const change = typed || ifBodyRev ? { ...more, ...(ifBodyRev ? { if_body_rev: ifBodyRev } : {}) } : undefined;
+    return { ok: true, ifUpdatedAt: raw.if_updated_at, content: raw.content as string | undefined, more, typed, change };
+  }
+
+  /** Judge one target record against `vault.update` / `opens` / guarded notes. */
+  function checkUpdateNote(note: VaultNote, more: RecordChange, typed: boolean, folders: readonly string[], readFolders: readonly string[]): FetchResult | null {
+    // a note it can't even read is absent (no existence oracle); one it reads but may not change is refused
+    if (!inScope(folders, note.path) || unwritable(note)) return inScope(readFolders, note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
+    // the app's own notes (its settings) keep their fields and names
+    if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope", APPS_OWN);
+    const named = namesFor(opens, note.path);
+    return unnamed([...namesIn(more.types), ...namesIn(more.tags)], named);
+  }
+
+  /** POST /api/notes {path, content, ...} or {notes: [...]}: new record(s) inside folders the grant lets it add to. */
   async function create(body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
     const folders = scopes["vault.create"] ?? [];
-    if (!folders.length || !deps.create) return fail(403, "not_granted", CANT_ADD);
-    const b = bodyOf(body, ["path", "content", "types", "tags", "metadata"], ["path", "content"]);
-    if (!b || !writablePath(b.path) || typeof b.content !== "string") return fail(400, "bad_params");
-    const types = b.types === undefined ? [] : namesOf(b.types), tags = b.tags === undefined ? [] : namesOf(b.tags);
-    const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
-    if (!types || !tags || metadata === null) return fail(400, "bad_params");
-    if (!inScope(folders, b.path) || appsFolder(b.path)) return fail(403, "out_of_scope", NOT_ADDABLE);
-    const named = namesFor(opens, b.path);
-    const refused = unnamed([...types, ...tags], named);
-    if (refused) return refused;
+    if (!folders.length || (!deps.create && !deps.createMany)) return fail(403, "not_granted", CANT_ADD);
+    if (body === null) return fail(400, "bad_params");
+    let raw: unknown;
+    try { raw = JSON.parse(body); } catch { return fail(400, "bad_params"); }
+    if (!plain(raw)) return fail(400, "bad_params");
+    if ("notes" in raw) {
+      if (!hasOnly(raw, ["notes"]) || !Array.isArray(raw.notes)) return fail(400, "bad_params");
+      if (raw.notes.length > LIMITS.maxBatch) return fail(413, "too_large", `at most ${LIMITS.maxBatch} records per batch`);
+      const items: CreateItem[] = [];
+      for (const entry of raw.notes) {
+        const checked = checkCreate(entry, folders);
+        if (!checked.ok) return checked.err;
+        items.push(checked.item);
+      }
+      if (!items.length) return json(201, "Created", []);
+      if (ctx.closed()) return fail(502, "failed");
+      ctx.charge(1);
+      const made: VaultNote[] = [];
+      try {
+        if (deps.createMany) {
+          made.push(...await deps.createMany(items));
+        } else {
+          for (const it of items) {
+            if (ctx.closed()) throw new Error("the frame closed mid-batch");
+            made.push(await deps.create!(it.path, it.content, it.tags, it.more));
+          }
+        }
+        forget(...made.flatMap((n, i) => [n.id, n.path, items[i]?.path]));
+        return json(201, "Created", made.map((note, i) => publicNote({ ...note, path: note.path ?? items[i]?.path }, false, null, true)));
+      } catch (e) {
+        // a sequential fallback may have written some before it failed: forget every path of the batch
+        forget(...made.map((n) => n.id), ...items.map((it) => it.path));
+        if (e instanceof ContractError) throw e;
+        const st = (e as { status?: number })?.status;
+        if (st === 413) return fail(413, "too_large");
+        return st === 409 || /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
+      }
+    }
+    if (!deps.create) return fail(403, "not_granted", CANT_ADD);
+    const checked = checkCreate(raw, folders);
+    if (!checked.ok) return checked.err;
+    const it = checked.item;
     if (ctx.closed()) return fail(502, "failed");
     ctx.charge(1);
     try {
-      const note = await deps.create(b.path, b.content, [...new Set([...tagsFor(opens, b.path), ...tags])],
-        types.length || (metadata && Object.keys(metadata).length) ? { ...(types.length ? { types } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined);
-      forget(note.id, note.path, b.path);
-      return json(201, "Created", publicNote({ ...note, path: note.path ?? b.path }, false, null, true));
+      const note = await deps.create(it.path, it.content, it.tags, it.more);
+      forget(note.id, note.path, it.path);
+      return json(201, "Created", publicNote({ ...note, path: note.path ?? it.path }, false, null, true));
     } catch (e) {
       if (e instanceof ContractError) throw e;
-      return /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
+      return (e as { status?: number })?.status === 409 || /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
+    }
+  }
+
+  /** PATCH /api/notes {notes: [{id, if_updated_at, content?, metadata?, types?, tags?}, ...]}: batch change to records
+   *  inside folders the grant lets it change, in one frame call. Every record is read and judged before any write lands. */
+  async function updateBatch(body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
+    const folders = scopes["vault.update"] ?? [];
+    const readFolders = scopes["vault.read"] ?? [];
+    if (!folders.length || (!deps.save && !deps.saveMany)) return fail(403, "not_granted", CANT_CHANGE);
+    const b = bodyOf(body, ["notes"], ["notes"]);
+    if (!b || !Array.isArray(b.notes)) return fail(400, "bad_params");
+    if (b.notes.length > LIMITS.maxBatch) return fail(413, "too_large", `at most ${LIMITS.maxBatch} records per batch`);
+    const parsed: { ref: string; ifUpdatedAt: string; content: string | undefined; more: RecordChange; typed: boolean; change: RecordChange | undefined }[] = [];
+    for (const entry of b.notes) {
+      const checked = checkUpdateFields(entry, ["id", ...UPDATE_KEYS], ["id", "if_updated_at"]);
+      if (!checked.ok) return checked.err;
+      const ref = (entry as Record<string, unknown>).id;
+      if (typeof ref !== "string" || !ref) return fail(400, "bad_params");
+      if (!safeRef(ref)) return notFound();
+      parsed.push({ ref, ifUpdatedAt: checked.ifUpdatedAt, content: checked.content, more: checked.more, typed: checked.typed, change: checked.change });
+    }
+    if (!parsed.length) return json(200, "OK", []);
+    if (ctx.closed()) return fail(502, "failed");
+    // each record is read and saved on its own (core has no batch PATCH): one token per 50, as a page of 50 with bodies
+    // is, so a loop of batches can't ask the hub for a thousand calls a token (a batch create is one hub call: one token)
+    ctx.charge(Math.ceil(parsed.length / HUB_PAGE_FULL));
+    // pre-flight every target note against live hub state in bounded chunks before writing any record
+    const resolvedNotes: VaultNote[] = [];
+    const fetchedByRef = new Map<string, VaultNote>();
+    const PREFLIGHT_CONC = 8;
+    for (let i = 0; i < parsed.length; i += PREFLIGHT_CONC) {
+      if (ctx.closed()) return fail(502, "failed");
+      const chunk = parsed.slice(i, i + PREFLIGHT_CONC);
+      const uniqueRefs = [...new Set(chunk.map((c) => c.ref).filter((r) => !fetchedByRef.has(r)))];
+      const settled = await Promise.all(uniqueRefs.map(async (ref) => {
+        try { return { ref, ok: true as const, note: await deps.getNote(ref) }; }
+        catch (e) { return { ref, ok: false as const, err: e }; }
+      }));
+      for (const s of settled) {
+        if (s.ok) fetchedByRef.set(s.ref, s.note);
+        else if (s.err instanceof ContractError) throw s.err;
+      }
+      for (const item of chunk) {
+        const note = fetchedByRef.get(item.ref);
+        if (!note) return notFound();
+        const refused = checkUpdateNote(note, item.more, item.typed, folders, readFolders);
+        if (refused) return refused;
+        resolvedNotes.push(note);
+      }
+    }
+    if (ctx.closed()) return fail(502, "failed");
+    const items: UpdateItem[] = parsed.map((p, i) => ({
+      id: resolvedNotes[i]!.id,
+      ...(p.content !== undefined ? { content: p.content } : {}),
+      ifUpdatedAt: p.ifUpdatedAt,
+      ...(p.change ? { more: p.change } : {}),
+    }));
+    const out: VaultNote[] = [];
+    try {
+      if (deps.saveMany) {
+        out.push(...await deps.saveMany(items));
+      } else {
+        for (const it of items) {
+          if (ctx.closed()) throw new Error("the frame closed mid-batch");
+          out.push(await deps.save!(it.id, it.content, it.ifUpdatedAt, it.more));
+        }
+      }
+      forget(...out.flatMap((saved, i) => [parsed[i]?.ref, resolvedNotes[i]?.id, resolvedNotes[i]?.path, saved.id, saved.path]));
+      return json(200, "OK", out.map((saved, i) => publicNote({ ...saved, path: saved.path ?? resolvedNotes[i]?.path }, false, null, parsed[i]?.content !== undefined)));
+    } catch (e) {
+      // a sequential fallback may have saved some before it failed: forget every record of the batch
+      forget(...parsed.map((p) => p.ref), ...resolvedNotes.flatMap((n) => [n.id, n.path]), ...out.flatMap((saved) => [saved.id, saved.path]));
+      if (e instanceof ContractError) throw e;
+      return (e as { status?: number })?.status === 409 || /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
     }
   }
 
@@ -567,38 +728,25 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   async function update(ref: string, body: string | null, scopes: Resolved, ctx: CallCtx): Promise<FetchResult> {
     const folders = scopes["vault.update"] ?? [];
     if (!folders.length || !deps.save) return fail(403, "not_granted", CANT_CHANGE);
-    const b = bodyOf(body, ["content", "if_updated_at", "if_body_rev", "metadata", "types", "tags"], ["if_updated_at"]);
-    if (!b || typeof b.if_updated_at !== "string" || !b.if_updated_at || (b.content !== undefined && typeof b.content !== "string")) return fail(400, "bad_params");
-    if (b.if_body_rev !== undefined && (typeof b.if_body_rev !== "string" || !b.if_body_rev || b.if_body_rev.length > 64 || hasHidden(b.if_body_rev))) return fail(400, "bad_params");
-    const ifBodyRev = b.if_body_rev as string | undefined;
-    const metadata = b.metadata === undefined ? undefined : fieldsOf(b.metadata);
-    const types = b.types === undefined ? undefined : changeOf(b.types), tags = b.tags === undefined ? undefined : changeOf(b.tags);
-    if (metadata === null || types === null || tags === null) return fail(400, "bad_params");
-    const more: RecordChange = { ...(metadata && Object.keys(metadata).length ? { metadata } : {}), ...(types && namesIn(types).length ? { types } : {}), ...(tags && namesIn(tags).length ? { tags } : {}) };
-    const typed = Object.keys(more).length > 0;
-    if (b.content === undefined && !typed) return fail(400, "bad_params");
+    const b = bodyOf(body, UPDATE_KEYS, ["if_updated_at"]);
+    const checked = b ? checkUpdateFields(b, UPDATE_KEYS, ["if_updated_at"]) : { ok: false as const, err: fail(400, "bad_params") };
+    if (!checked.ok) return checked.err;
     if (!safeRef(ref)) return notFound();
     ctx.charge(1);
     let note: VaultNote;
     try { note = await deps.getNote(ref); } catch (e) { if (e instanceof ContractError) throw e; return notFound(); }
-    // a note it can't even read is absent (no existence oracle); one it reads but may not change is refused
-    if (!inScope(folders, note.path) || unwritable(note)) return inScope(scopes["vault.read"] ?? [], note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
-    // the app's own notes (its settings) keep their fields and names
-    if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope", APPS_OWN);
-    const named = namesFor(opens, note.path);
-    const unnamedNow = unnamed([...namesIn(more.types), ...namesIn(more.tags)], named);
-    if (unnamedNow) return unnamedNow;
+    const refused = checkUpdateNote(note, checked.more, checked.typed, folders, scopes["vault.read"] ?? []);
+    if (refused) return refused;
     if (ctx.closed()) return fail(502, "failed");
-    const change: RecordChange | undefined = typed || ifBodyRev ? { ...(typed ? more : {}), ...(ifBodyRev ? { if_body_rev: ifBodyRev } : {}) } : undefined;
-    try {
-      const saved = await deps.save(note.id, b.content as string | undefined, b.if_updated_at, change);
+        try {
+      const saved = await deps.save(note.id, checked.content, checked.ifUpdatedAt, checked.change);
       forget(ref, note.id, note.path, saved.id, saved.path);
       // a change without a body answers without a body_rev: the hub's is of the body as it is now (a transcript's words
       // in it, maybe), not of the words the applet holds, and a save with it would write over them
-      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false, null, b.content !== undefined));
+      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false, null, checked.content !== undefined));
     } catch (e) {
       if (e instanceof ContractError) throw e;
-      return /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
+      return (e as { status?: number })?.status === 409 || /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
     }
   }
 
@@ -832,6 +980,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             const only = (allowed: string[]) => [...query.keys()].every((k) => allowed.includes(k));
             if (req.method === "POST") return pathname === "/api/notes" && only([]) ? await create(req.body, scopes, ctx) : fail(405, "method_not_allowed");
             if (req.method === "PATCH") {
+              if (pathname === "/api/notes" && only([])) return await updateBatch(req.body, scopes, ctx);
               const rest = pathname.startsWith("/api/notes/") ? pathname.slice("/api/notes/".length) : "";
               if (!rest || rest.includes("/") || !only([])) return fail(405, "method_not_allowed");
               let ref: string;

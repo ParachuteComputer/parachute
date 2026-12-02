@@ -78,6 +78,8 @@ describe("types on a write", () => {
     expect(splitTypes({ path: "A", tags: ["recipe", "x"] }, new Set(["recipe"]))).toEqual({ path: "A", tags: ["x"], types: ["recipe"] });
     expect(splitTypes({ path: "A", tags: ["x"] }, new Set(["recipe"]))).toEqual({ path: "A", tags: ["x"] });
     expect(splitTypes({ records: [{ tags: ["recipe"] }] }, new Set(["recipe"]))).toEqual({ records: [{ tags: [], types: ["recipe"] }] });
+    // a type named in `types` that isn't in /api/types yet (a fresh vault before the pack defines it) must not stay duplicated in `tags`
+    expect(splitTypes({ records: [{ path: "Words/A", tags: ["word", "x"], types: ["word"] }] }, new Set())).toEqual({ records: [{ path: "Words/A", tags: ["x"], types: ["word"] }] });
     // a change's {add, remove} too (T-476: an applet that ticks a box may name a type among its tags)
     expect(splitTypes({ tags: { add: ["recipe", "x"], remove: ["old"] } }, new Set(["recipe", "old"]))).toEqual({ tags: { add: ["x"] }, types: { add: ["recipe"], remove: ["old"] } });
     expect(splitTypes({ tags: { add: ["x"] }, types: { add: ["dish"] } }, new Set(["recipe"]))).toEqual({ tags: { add: ["x"] }, types: { add: ["dish"] } });

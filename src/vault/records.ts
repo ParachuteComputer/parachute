@@ -51,10 +51,14 @@ export function splitTypes(b: unknown, types: Set<string>): unknown {
   if (!plain(b)) return b;
   const out: Record<string, unknown> = { ...b };
   if (Array.isArray(b.tags)) {
+    // a name already in `types` on this write (e.g. from `fields.opens` on a fresh vault before /api/types defines it)
+    // must not stay duplicated in `tags`, or core 0.9 refuses it with 422 `tag_kind`
+    const declared = new Set(Array.isArray(b.types) ? (b.types as unknown[]).filter((t): t is string => typeof t === "string") : []);
+    const isType = (t: string) => types.has(t) || declared.has(t);
     const named = (b.tags as unknown[]).filter((t): t is string => typeof t === "string");
-    const asTypes = named.filter((t) => types.has(t));
+    const asTypes = named.filter(isType);
     if (asTypes.length) {
-      out.tags = (b.tags as unknown[]).filter((t) => !(typeof t === "string" && types.has(t)));
+      out.tags = (b.tags as unknown[]).filter((t) => !(typeof t === "string" && isType(t)));
       out.types = [...new Set([...(Array.isArray(b.types) ? (b.types as unknown[]) : []), ...asTypes])];
     }
   }

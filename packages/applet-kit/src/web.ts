@@ -39,7 +39,22 @@ export const vault = {
   queryRecords: async (q: Rec = {}) => { const rows = await need().queryNotes(renamed(q, IN) as never); return Array.isArray(rows) ? rows.map(toRecord) : rows; },
   getRecord: async (id: string, o?: { includeLinks?: boolean }) => { try { const n = await need().getNote(id, o?.includeLinks ? { includeLinks: true } : {}); return n ? toRecord(n) : null; } catch (e) { if ((e as { status?: number })?.status === 404) return null; throw e; } },
   createRecord: async (r: Rec) => toRecord(await need().createNote(renamed(r, IN) as never)),
+  createRecords: async (recs: Rec[]) => {
+    const rows = await need().createNotes(recs.map((r) => renamed(r, IN)) as never);
+    return Array.isArray(rows) ? rows.map(toRecord) : rows;
+  },
   updateRecord: async (id: string, c: Rec) => toRecord(await need().updateNote(id, renamed(c, IN) as never)),
+  // one by one: core has no batch PATCH, and here there is no shell to judge them all first (a conflict partway leaves
+  // the earlier ones saved, as in the frame)
+  updateRecords: async (changes: Rec[]) => {
+    const c = need();
+    const out: Rec[] = [];
+    for (const ch of changes) {
+      const { id, ...rest } = ch;
+      out.push(toRecord(await c.updateNote(String(id), renamed(rest, IN) as never)));
+    }
+    return out;
+  },
   listTags: async () => need().listTags(),
   queryNotes: (q: Rec = {}) => need().queryNotes(q as never),
   getNote: (id: string, o?: { includeLinks?: boolean; includeAttachments?: boolean }) => need().getNote(id, o),
