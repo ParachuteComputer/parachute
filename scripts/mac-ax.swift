@@ -47,7 +47,7 @@ func says(_ e: AXUIElement) -> [String] {
 }
 
 func find(_ text: String, roles: Set<String>? = nil, starts: Bool = false) -> AXUIElement? {
-  all().first { e in (roles == nil || roles!.contains(str(e, kAXRoleAttribute))) && (starts ? says(e).contains { $0.hasPrefix(text) } : says(e).contains(text)) }
+  all().first { e in (roles == nil || roles!.contains(str(e, kAXRoleAttribute))) && (starts ? says(e).contains(where: { $0.hasPrefix(text) }) : says(e).contains(text)) }
 }
 
 /// Look again until `secs` have passed.
