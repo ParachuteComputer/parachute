@@ -316,7 +316,9 @@ async fn find<R: tauri::Runtime>(app: &tauri::AppHandle<R>, feed: url::Url, targ
 }
 
 /// Downloads `update` and checks its signature (the plugin does: Parachute's updater key, and the version the
-/// signature names must be the one announced); `step` hears the bytes so far. The bytes, ready to install.
+/// signature names must be the one announced); `step` hears the bytes so far. The bytes, ready to install. A refused
+/// signature still offers the browser's dmg (a separate, notarised file): if the key in CI and the app's ever part,
+/// every Mac would otherwise be stuck until a fixed build ships.
 #[cfg(desktop)]
 async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, u64)) -> Result<Vec<u8>, Refused> {
     use tauri_plugin_updater::Error as E;
@@ -338,7 +340,7 @@ async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, 
         .await
         .map_err(|e| match e {
             E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => {
-                file("The download isn't signed as Parachute's own build, so it wasn't installed.")
+                transfer("The download isn't signed as Parachute's own build, so it wasn't installed.")
             }
             e => transfer(format!("The download broke off. Try again. ({e})")),
         })?;
@@ -540,10 +542,12 @@ mod tests {
         assert_eq!(steps.first(), Some(&(0, 0)));
         assert_eq!(steps.last(), Some(&(BUILD.len() as u64, BUILD.len() as u64)));
 
-        // a changed file under the same signature: refused, and not for the way to it
+        // a changed file under the same signature: refused
         let feed = host(|b| mac_feed("0.1.5", &at(b, "tampered.tar.gz"), SIG_015)).await;
         let refused = super::fetch(&find(feed).await.unwrap().unwrap(), |_, _| {}).await.unwrap_err();
-        assert!(refused.message.contains("isn't signed") && !refused.browser, "{refused:?}");
+        assert!(refused.message.contains("isn't signed"), "{refused:?}");
+        // (the dmg, a separate notarised file, is still offered in the browser)
+        assert!(refused.browser);
 
         // an older build's real signature announced as a newer version: refused (the signature names 0.1.4)
         let feed = host(|b| mac_feed("0.1.5", &at(b, "b.tar.gz"), SIG_014)).await;

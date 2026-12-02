@@ -26,7 +26,7 @@ export default function UpdateSettings() {
       {after.kind === "updated" && <p className="quiet">The update installed.</p>}
       {stuck && <div role="status">
         <p>The update to the build of {builtOn(stuck.at)} didn't install: this is still the old one.</p>
-        <p className="small">{stuck.why || (mac ? "Tap Restart to try again." : "Tap Download to try again, and Update when Android asks. If Android says Parachute isn't allowed to install apps, allow it there and come back.")}</p>
+        <p className="small">{stuck.why || (mac ? "Tap Restart to update to try again." : "Tap Download to try again, and Update when Android asks. If Android says Parachute isn't allowed to install apps, allow it there and come back.")}</p>
       </div>}
       {s.kind === "checking" && <p className="quiet">Looking for a newer one…</p>}
       {s.kind === "current" && <p className="quiet">It's the newest.</p>}
