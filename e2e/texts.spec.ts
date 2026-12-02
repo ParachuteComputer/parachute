@@ -3,7 +3,7 @@
 // hub of e2e/hub.ts, then practised in Library as a person would: play and see the line marked, fade it to memory, tap
 // havir for its gloss and root, add it to Languages, and see its card's back show the line it came from. A Hebrew
 // text (the Shema) reads right to left. TEXTS_SHOTS=<dir> keeps phone (412x915) and desktop (1440x900) screenshots;
-// with BEFORE=1 the applets are next's as they were before texts (git show origin/next), for the "before" shots.
+// with BEFORE=1 the applets are next's as they were before texts (git show 8d60a445, the commit before texts came in: one record each), for the "before" shots.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +41,7 @@ async function shot(page: Page, name: string) {
 function applet(name: string): AppletRecord {
   const now = appletRecord(name);
   if (!BEFORE) return now;
-  const show = (f: string) => execFileSync("git", ["show", `origin/next:applets/${f}`], { cwd: ROOT, encoding: "utf8" });
+  const show = (f: string) => execFileSync("git", ["show", `8d60a445:applets/${f}`], { cwd: ROOT, encoding: "utf8" });
   const meta = JSON.parse(show(`${name}.json`));
   return { ...now, fields: meta.fields, body: show(`${name}.tsx`) };
 }
