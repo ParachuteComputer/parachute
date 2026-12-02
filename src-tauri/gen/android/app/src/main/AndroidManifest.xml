@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The long recorder goes on with the screen off or the app in the background (RecorderService.kt,
+         docs/design/RECORDER.md): a foreground service of the microphone type, with its own notification -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Download installs the newer build itself (UpdatePlugin.kt): Android asks the person once (Install unknown apps)
          and then before each update. The build for Google Play drops it (src/play/AndroidManifest.xml): Play updates the
          app itself, and its policy refuses it otherwise (docs/STORES.md). -->
@@ -56,6 +59,14 @@
             android:name=".NotifyService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- In a process of its own: the app's process ends with its screen (a swipe from the recent apps, a crash of
+             the WebView), and a recording must not end with it (RecorderService.kt) -->
+        <service
+            android:name=".RecorderService"
+            android:exported="false"
+            android:process=":recorder"
+            android:foregroundServiceType="microphone" />
 
         <!-- Notifications while the app is closed, the main path: what the person's UnifiedPush distributor delivers
              (PushService.kt). The connector library adds the receiver the distributor talks to. -->

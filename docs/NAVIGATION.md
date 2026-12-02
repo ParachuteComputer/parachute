@@ -15,7 +15,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/settings` | Settings: always the bar's last place. |
 | `/parts` | **Parts for building applets**: every part of the kit drawn live, and the person's own components. Its way in is a line on Applets; Back goes there. |
 | `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). `?mine=back` is **Go back** to Parachute's. |
-| `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
+| `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Recorder, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
 ### Addresses that stay: what an AI hands a person
