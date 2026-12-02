@@ -37,7 +37,8 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     async unsent(id) {
       const of = sheetOf(subject);
       const rec = (await (await deviceRecorder()).list(of)).find((x) => x.id === id && x.state === "done");
-      if (rec) for (const f of [...sheetFailed]) f(of, id);
+      // (still being sent by the shell, the frame having stopped waiting: not given back while it goes)
+      if (rec && !sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id);
     },
     now: mine,
     recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),

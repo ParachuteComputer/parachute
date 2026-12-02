@@ -22,6 +22,7 @@ import { UPLOAD_MAX } from "../applet/upload";
 import type { Recording, RecordingKept } from "../applet/modules/voice";
 import { saveFileOut } from "../shell/device";
 import { keepSent, onSheetSendFailed } from "../shell/recorder/forApplet";
+import { sendingNow } from "../shell/recorder/send";
 import { clock } from "../shell/RecordingLine";
 import { deviceRecorder, markSheet, recordsInBackground, sheetOf, startRecording, stopRecording, unmarkSheet, useLive, type Rec } from "../shell/recorder";
 import { partSeconds, QUIET_S } from "../shell/recorder/types";
@@ -294,7 +295,12 @@ function HeldSheet({ name, held: h, more, resend, onGone }: { name: string; held
       return h.parts > 1 ? `${h.parts} files, the last ${last}` : last;
     })().then(setSaved, () => setWhy("It couldn't be saved. It is still kept here.")).finally(() => setBusy(false));
   };
-  const gone = () => { handed.add(h.id); void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {}); onGone(); };
+  const gone = () => {
+    if (sendingNow.has(h.id)) { setWhy("It is still being sent. Wait a moment."); return; }
+    handed.add(h.id);
+    void deviceRecorder().then((d) => d.remove(h.subject, h.id)).catch(() => {});
+    onGone();
+  };
   const canResend = !!h.to && !!resend;
   // onto the note part of it reached, from where it stopped (the note's words go on in the same paragraph)
   const sendAgain = () => {
