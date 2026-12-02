@@ -9,6 +9,7 @@ import { useApplets, useHome, useHomeLoaded, useVault, useVaultQuery } from "../
 import { entryTime, folderOf, isHousekeeping, noteHref, titleOf } from "../../vault/notes";
 import NoVault from "./NoVault";
 import NoteRows from "./NoteRows";
+import EmptyVault from "./EmptyVault";
 import { Loading, Problem, Search } from "../../kit/screen";
 import { appletPath, viewerHref } from "../../open/paths";
 
@@ -66,8 +67,10 @@ function VaultVisit() {
         ? <NoteRows label={term ? "Search results" : "Notes"} rows={mine.map((n) => ({
           key: n.id, to: noteHref(rec.key, n.id), title: titleOf(n), meta: [folderOf(n), entryTime(n), ...(n.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · "),
         }))} />
-        // the newest page held only the app's own records: say so, not that the vault is empty
-        : <p className="quiet">{load.data.length ? (term ? "Nothing of yours matches among the first results; Vault searches further." : "Only Parachute's own records changed lately. Search, or open Vault, for yours.") : term ? "Nothing matches." : "This vault is empty."}</p>)}
+        // an empty vault welcomes the person (T-476); the newest page held only the app's own records: say
+        // so, not that the vault is empty
+        : !load.data.length && !term ? <EmptyVault v={rec} />
+        : <p className="quiet">{load.data.length ? (term ? "Nothing of yours matches among the first results; Vault searches further." : "Only Parachute's own records changed lately. Search, or open Vault, for yours.") : "Nothing matches."}</p>)}
     </main>
   );
 }

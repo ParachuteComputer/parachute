@@ -99,7 +99,15 @@ export default function Notes() {
         key: `${v.key}/${r.id}`, title: r.title, meta: shown.length > 1 ? v.name : undefined, aside: when.short(r.updatedAt),
         onPress: () => void app.open(`/v/${encodeURIComponent(v.key)}/n/${encodeURIComponent(r.id)}`),
       }))} />}
-      {rows && !rows.length && (term ? <Empty>Nothing matches “{term}”.</Empty> : <Empty>Nothing written here yet. Start with New note, or Capture below.</Empty>)}
+      {rows && !rows.length && (term ? <Empty>Nothing matches “{term}”.</Empty> : <>
+        {/* nothing written yet (T-476): what a vault is for and the first things to do, as Vault says it */}
+        <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
+        {into && <List label="Start here" rows={[
+          { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: () => setWriting("") },
+          { key: "connect", glyph: "⌁", title: "Connect your AI", meta: "Claude or ChatGPT reads and writes here with you", onPress: () => void app.open(`/v/${encodeURIComponent(into.key)}/a/${encodeURIComponent("parachute:connect")}`) },
+          { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => void app.open("/applets") },
+        ]} />}
+      </>)}
     </Page>
   );
 }
