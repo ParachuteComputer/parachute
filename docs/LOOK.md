@@ -65,7 +65,8 @@ curves and times, the theme's tokens ([THEME.md](THEME.md)).
 | --- | --- | --- |
 | A press | A button gives (scale .97); a row tints | `--t-press` 160 ms, `--ease-out` |
 | A scroll | The place follows the finger exactly, and the device's own momentum carries it | the finger, then the device |
-| Opening a place from its tab | The place rises from its tab: it fades in from 98 % size, from the tab's side | `--t-state` 200 ms, `--ease-out` |
+| A page opened by a tap on a row, or Back | It slides in 18 px from the side you are going (`--shift`): from the right going in, from the left coming back, so the two look different (T-476 coherence) | `--t-page` 220 ms, `--ease-out` |
+| Switching place on the bar | Nothing moves: the place is where you left it, and you switch often | none |
 | Room to room | The new room is there at once; the old one fades out over it, so the page is never blank | `--t-swap` 150 ms, `--ease-out` |
 | A line you add with a tap | It settles into place, once per visit (the first one); later lines simply appear | `--t-state` 200 ms, `--ease-out` |
 | A sheet, a drawer, a toast | Rises from the foot and goes back the way it came, following a drag | `--t-sheet` 300 ms, `--ease-drawer` |

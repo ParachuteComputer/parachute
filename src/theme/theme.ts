@@ -344,6 +344,12 @@ export type TypeStep = keyof typeof TYPE_SCALE;
 /** The scale as CSS declarations, each on `--size` so a density (or a theme) moves them all. */
 export const TYPE_SCALE_CSS = (Object.entries(TYPE_SCALE) as [TypeStep, number][]).map(([k, v]) => `--fs-${k}:calc(var(--size) * ${v});`).join("");
 
+/** The rhythm (T-476 coherence, call 5): every space is one of six steps, `--s1` to `--s6` (4, 8, 12, 16, 24, 32 px),
+ *  and a row someone taps is at least `--row` tall (52 px at the regular size, following the density). Applets space
+ *  things only with these and the density's `--pad` and `--gap` (src/kit/conformance.ts, "spacing"). */
+export const SPACE = { s1: 4, s2: 8, s3: 12, s4: 16, s5: 24, s6: 32 } as const;
+export const SPACE_CSS = (Object.entries(SPACE) as [string, number][]).map(([k, v]) => `--${k}:${v}px;`).join("") + "--row:calc(var(--size) * 3.25);";
+
 /** How things move: three curves and four times, the CSS variables `--ease-<name>` and `--t-<name>`. The kit's parts
  *  move only on these (src/kit/parts.css), and applets too (src/kit/conformance.ts), so everything moves alike.
  *    ease-out     things arriving or leaving: fast at first, settling slowly
@@ -355,14 +361,17 @@ export const TYPE_SCALE_CSS = (Object.entries(TYPE_SCALE) as [TypeStep, number][
  *    t-step       a step between one part and the next, for an applet's own group arriving (the kit's parts arrive together)
  *    t-turn       kept for applets of 11-22 (a page turned by an arrow); the kit no longer turns pages
  *    t-swap       one room giving way to another in place: the old fades out over the new (docs/LOOK.md)
+ *    t-page       a page arriving from a tap on a row, or Back: a short slide the way you are going (T-476 coherence)
+ *    shift        how far that slide goes (18 px; 0 when nothing moves)
  *  With the device's reduce-motion setting, on a screen slow to redraw (e-ink), or with a theme whose `motion` is
  *  `still`, every time is 0: nothing moves. */
 export const MOTION = {
   "ease-out": "cubic-bezier(0.23, 1, 0.32, 1)", "ease-in-out": "cubic-bezier(0.77, 0, 0.175, 1)", "ease-drawer": "cubic-bezier(0.32, 0.72, 0, 1)",
-  "t-press": "160ms", "t-state": "200ms", "t-sheet": "300ms", "t-step": "40ms", "t-turn": "240ms", "t-swap": "150ms",
+  "t-press": "160ms", "t-state": "200ms", "t-sheet": "300ms", "t-step": "40ms", "t-turn": "240ms", "t-swap": "150ms", "t-page": "220ms",
+  "shift": "18px",
 } as const;
 const TIMES = (Object.keys(MOTION) as (keyof typeof MOTION)[]).filter((k) => k.startsWith("t-"));
-const STILL = TIMES.map((k) => `--${k}:0ms;`).join("");
+const STILL = TIMES.map((k) => `--${k}:0ms;`).join("") + "--shift:0px;";
 /** The motion as CSS, in full: the values, nothing moving under reduce-motion, on a slow screen, or with `data-motion="still"` on the root (which
  *  the shell and the frame set from the theme). The shell's document and every frame's get it once. */
 export const MOTION_CSS = `:root{${Object.entries(MOTION).map(([k, v]) => `--${k}:${v};`).join("")}}`
@@ -371,7 +380,7 @@ export const MOTION_CSS = `:root{${Object.entries(MOTION).map(([k, v]) => `--${k
 /** The tokens as CSS declarations for `:root` (values are already held to the grammar above), and the type scale. A still
  *  theme is still from the first paint (before the frame hears the theme and marks its root), until a theme that
  *  flows marks it so. */
-export const cssOf = (t: Tokens): string => `:root{${TOKEN_KEYS.map((k) => `--${k}:${t[k]};`).join("")}${TYPE_SCALE_CSS}color-scheme:${t.scheme};}`
+export const cssOf = (t: Tokens): string => `:root{${TOKEN_KEYS.map((k) => `--${k}:${t[k]};`).join("")}${TYPE_SCALE_CSS}${SPACE_CSS}color-scheme:${t.scheme};}`
   + `${MOTION_CSS}${t.motion === "still" ? `:root:not([data-motion="flowing"]){${STILL}}` : ""}`;
 
 /** A theme record as written back on a change: a font stack an earlier app wrote (EARLIER_FONTS) becomes today's, and a

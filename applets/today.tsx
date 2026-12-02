@@ -68,15 +68,15 @@ type Row = { key: string; room: string; roomName: string; text: string; at: numb
 const CSS = `
 .today .pa-title { font-size: var(--fs-display); line-height: 1.02; }
 .today .sum { margin: 4px 0 16px; font: var(--fs-body)/1.4 var(--sans); color: var(--muted); }
-.today .ask { margin: 0 0 6px; border: 0; border-radius: calc(var(--radius) * 1.8); background: var(--surface); box-shadow: var(--shadow-card); }
-.today .ask .wants { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 0 0 6px; font: var(--fs-small)/1.3 var(--sans); color: var(--muted); }
+.today .ask { margin: 0 0 8px; border: 0; border-radius: calc(var(--radius) * 1.8); background: var(--surface); box-shadow: var(--shadow-card); }
+.today .ask .wants { display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 0 0 8px; font: var(--fs-small)/1.3 var(--sans); color: var(--muted); }
 .today .ask .wants b { color: var(--primary); }
 .today .ask .pa-card-title { margin: 0 0 4px; font: var(--title-weight) var(--fs-head)/1.18 var(--display, var(--serif)); letter-spacing: -.01em; }
 .today .ask .why { margin: 0 0 12px; font: var(--fs-body)/1.45 var(--serif); color: var(--muted); }
 .today .ask .pa-button.pa-primary { min-height: 44px; }
 .today .also .pa-list { margin-top: 0; }
 .today .more { margin: 4px 0 0; font: var(--fs-small) var(--sans); color: var(--muted); }
-.today .horizon { display: block; width: 100%; height: 26px; margin: 6px 0 10px; overflow: visible; }
+.today .horizon { display: block; width: 100%; height: 26px; margin: 8px 0 8px; overflow: visible; }
 .today .horizon path { fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .today .pa-list { margin-top: 0; }
 `;

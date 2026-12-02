@@ -22,7 +22,7 @@ export const refOf = (v: Pick<VaultRecord, "issuer" | "vault">): VaultRef => ({ 
 export type VaultPickNow = {
   /** It reaches across vaults, so it has a pick. */
   asks: boolean;
-  /** A pick of one: Journal and Capture (where they keep their notes), or a record's `pick: "one"`. */
+  /** A pick of one: Journal and Capture (where they work), or a record's `pick: "one"`. */
   one: boolean;
   /** The pick is read (or there is none to read). Until then it reaches nothing. */
   read: boolean;
@@ -131,7 +131,7 @@ export async function keepOwnPick(name: OfficialName, label: string, pick: Vault
   return null;
 }
 
-/** Where Journal or Capture keeps its notes on this device: its pick (signed, or kept here), else the home. `held:
+/** Where Journal or Capture works on this device: its pick (signed, or kept here), else the home. `held:
  *  false`: picked, but this device doesn't hold that vault (it doesn't run elsewhere in the meantime). Only one of the
  *  person's own vaults counts. `unconfirmed`: on a device that checks approvals, one was seen and none counts now (or
  *  the read failed): it runs nowhere until a pick is signed again, never in the home by default. */

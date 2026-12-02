@@ -17,10 +17,10 @@ const room = (id: string) => encodeURIComponent(id);
 const short = (u: string) => u.replace(/^@/, "").split(":")[0];
 
 const CSS = `
-.matrix { padding-bottom: 110px; }
-.msg { padding: 6px 0; } .msg .who { font-weight: 600; margin-right: 8px; } .msg .when { color: var(--muted); font-size: var(--fs-small); }
+.matrix { padding-bottom: 108px; }
+.msg { padding: 8px 0; } .msg .who { font-weight: 600; margin-right: 8px; } .msg .when { color: var(--muted); font-size: var(--fs-small); }
 .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.mine .body { background: var(--surface); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 6px 12px; display: inline-block; }
+.msg.mine .body { background: var(--surface); border: 1px solid var(--line); border-radius: 4px 14px 14px 14px; padding: 8px 12px; display: inline-block; }
 .composer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); }
 .composer .in { max-width: 760px; margin: 0 auto; padding: 8px var(--pad) 12px; }
 `;

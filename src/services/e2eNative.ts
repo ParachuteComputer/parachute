@@ -252,12 +252,13 @@ export function e2eNative(secretHex: string): Native {
     // sharing a vault (src-tauri/src/door.rs `hub_sharing_tool`, `hub_accept_invite`): the same four tools and fields,
     // signed NIP-98 here
     async sharingTool(hub, tool, args) {
-      const fields: Record<string, string[]> = { "list-access": ["vault"], "invite-to-vault": ["vault", "name", "from"], "take-back-invite": ["vault", "id"], "revoke-access": ["vault", "pubkey"] };
+      const fields: Record<string, string[]> = { "list-access": ["vault"], "invite-to-vault": ["vault", "name", "from"], "take-back-invite": ["vault", "id"], "revoke-access": ["vault", "pubkey"], "create-vault": ["name"] };
       // the same checks as door.rs `sharing_tool_body`: the fields each tool takes, and each value's shape
-      const ok = (k: string, v: unknown) => typeof v === "string" && (k === "vault" ? /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)
+      const vaultName = (v: string) => /^[a-z0-9][a-z0-9_-]{0,63}$/.test(v);
+      const ok = (k: string, v: unknown) => typeof v === "string" && (k === "vault" || (k === "name" && tool === "create-vault") ? vaultName(v)
         : k === "name" || k === "from" ? personName(v)
         : /^[0-9a-f]{64}$/.test(v));
-      if (!fields[tool] || !Object.entries(args).every(([k, v]) => fields[tool].includes(k) && ok(k, v)) || !args.vault) throw { code: "refused", message: "Parachute doesn't sign that request." };
+      if (!fields[tool] || !Object.entries(args).every(([k, v]) => fields[tool].includes(k) && ok(k, v)) || !(tool === "create-vault" ? args.name : args.vault)) throw { code: "refused", message: "Parachute doesn't sign that request." };
       const origin = new URL(hub).origin;
       const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } });
       const res = await signedPost(`${origin}/account/mcp`, body, { accept: "application/json, text/event-stream" });
