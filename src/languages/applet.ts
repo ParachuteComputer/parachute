@@ -9,5 +9,5 @@ const src = readFileSync(`${process.cwd()}/applets/languages.tsx`, "utf8");
 const start = src.indexOf("// ── pure ──"), end = src.indexOf("// ── end pure ──");
 if (start < 0 || end < start) throw new Error("applets/languages.tsx has lost its pure markers");
 const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
-const names = [...src.slice(start, end).matchAll(/^export (?:const|function) (\w+)/gm)].map((m) => m[1]);
+const names = [...src.slice(start, end).matchAll(/^export (?:const|(?:async )?function) (\w+)/gm)].map((m) => m[1]);
 export const L = new Function(`${code}\nreturn { ${names.join(", ")} };`)() as Omit<Applet, "default">;
