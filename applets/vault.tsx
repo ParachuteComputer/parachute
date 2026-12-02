@@ -28,7 +28,9 @@ export default function Vault() {
   const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, ...next }));
   // one call a load (an applet has 60 calls in 10 s, contract.ts LIMITS: a screen busy with its own reads must not wait
   // behind Vault asking for its list's extras); the vaults not held and what is hidden are the list's own to ask
-  const load = () => vaults.list().then((l: Held[]) => { setList(l); setFailed(null); }, setFailed);
+  // (each read numbered: an answer that comes after a newer read's is dropped, the newer one wins)
+  const asked = useRef(0);
+  const load = () => { const n = ++asked.current; return vaults.list().then((l: Held[]) => { if (n === asked.current) { setList(l); setFailed(null); } }, (e: unknown) => { if (n === asked.current) setFailed(e); }); };
   useEffect(() => {
     // the app sends a vault, and a record in it, when it opens one here (a tap on a record no other applet opens)
     // (Home's line sends `show: "changes"`: the vault's Changes)
@@ -65,6 +67,20 @@ export default function Vault() {
   closes.current = steps;
   const stepsKey = `${v?.key ?? ""}|${steps.map((x) => x.label).join("|")}`;
   useEffect(() => { const offs = steps.map((x, i) => onBack(() => closes.current[i]?.close(), x.label)); return () => offs.forEach((off) => off()); }, [stepsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // one vault: a vault found since (made in the console, on another device, by an AI) is told as fresh, `vaults`; the list
+  // is read again then, so Your vaults shows with no reload (T-564; with several, the list's own screen asks for the
+  // others). A fresh note in the one vault asks nothing more of the list. The vault open stays open (it opened as the one
+  // vault, not by its key), and a read that fails here leaves the screen as it is: the next fresh, or a start, reads again
+  const oneKey = one ? list![0].key : null;
+  useEffect(() => (oneKey ? onFresh((w) => {
+    if (!w?.vaults) return;
+    const n = ++asked.current;
+    vaults.list().then((l: Held[]) => {
+      if (n !== asked.current) return;
+      if (!(l.length === 1 && !l[0].several)) setAt((a: At) => (a.vault ? a : { ...a, vault: oneKey, list: false }));
+      setList(l);
+    }, () => {});
+  }) : undefined), [oneKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (failed) return <Page title="Vault"><Problem error={failed} onRetry={load}>Your vaults couldn't be read</Problem></Page>;
   if (!list) return <Page title="Vault"><Loading /></Page>;
   if (!v) return <Vaults list={list} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}

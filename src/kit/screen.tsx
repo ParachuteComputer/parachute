@@ -26,7 +26,7 @@ type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
 /** Makes a voice note's record: `body` its words for now, `at` when the recording began. */
 type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
 type Kit = {
-  onFresh?(cb: () => void): () => void;
+  onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
   voice?: { record(o?: { max_s?: number; note?: MakeNote }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {

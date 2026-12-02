@@ -14,7 +14,9 @@
 //                                      the newest cb rather than leaving: an applet's own screens close first, each a step
 //                                      of the app's history (modules/back.ts). `label` names where that Back goes
 //                                      ("Kitchen"): the app's bar says it, "‹ Kitchen". Returns off()
-//   uni.onFresh(cb)                  → cb() when the vault's answer to a read differs from what it was answered with:
+//   uni.onFresh(cb)                  → cb({ vaults }) when the vault's answer to a read differs from what it was answered with
+//                                      (vaults: true when it is which vaults the person reaches that changed, told to
+//                                      Parachute's own Vault):
 //                                      while one is listening, the shell may answer a read at once from what it read
 //                                      before, and ask the hub behind it (T-476). The React kit's Page listens with its
 //                                      onRefresh, so a page drawn from that copy is drawn again from the hub's answer.
@@ -377,7 +379,7 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
     if (m.event === "top") { try { window.scrollTo(0, 0); } catch (e) {} return; }
-    if (m.event === "vault.fresh") { freshCbs.slice().forEach(function (f) { try { f(); } catch (e) {} }); return; }
+    if (m.event === "vault.fresh") { var fw = { vaults: !!(m.data && m.data.vaults) }; freshCbs.slice().forEach(function (f) { try { f(fw); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
     if (m.event === "services.events") {

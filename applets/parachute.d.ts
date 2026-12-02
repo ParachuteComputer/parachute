@@ -23,7 +23,9 @@ declare module "parachute" {
   export function onLaunch(cb: (launch: NonNullable<ReadyContext["launch"]>) => void): () => void;
   export function shown(): boolean;
   export function onShown(cb: (isShown: boolean) => void): () => void;
-  export function onFresh(cb: () => void): () => void;
+  /** `cb` when what was read may have changed: a read answered from a kept copy came back different, or (`vaults`, for
+   *  Parachute's own Vault) the vaults the person reaches changed (one made in the console, on another device, by an AI). */
+  export function onFresh(cb: (what: { vaults: boolean }) => void): () => void;
   /** While held, the app's Back (its bar's ‹, the browser's, the phone's) calls `cb` instead of leaving: close a screen
    *  of your own. Each screen held is a step of the app's history, and the app's bar names where Back goes ("‹ Recipes", your
    *  applet's name; `label`, the screen under it, is shown for Parachute's own), so draw no back button of your own. Hold it in the tap that opened that screen.
