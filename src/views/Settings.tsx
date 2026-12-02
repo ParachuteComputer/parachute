@@ -4,7 +4,11 @@ import { OWN } from "../shell/updates";
 import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
-import { Link } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { List } from "../kit/parts";
+import { useTheme } from "../theme/store";
+import { onCloud } from "../vault/onCloud";
+import { inShell } from "../vault/oauth";
 import { useVaults } from "../vault/hooks";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { siteOf } from "../vault/site";
@@ -86,8 +90,8 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <p className="small">{why(facts).long}</p>
           <WhoseLine v={v} />
           <div className="vault-acts">
-            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings"); }}>Read only</button>}
-            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
+            {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
+            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
@@ -213,27 +217,75 @@ function useShown(vaults: VaultRecord[]) {
 const said = (p: ParachuteLine, all: readonly ParachuteLine[] = []) => (p.home ? "your Parachute" : p.name !== p.host ? p.name
   : all.some((o) => o.hub !== p.hub && siteOf(o.hub) === siteOf(p.hub)) ? p.host : siteOf(p.hub));
 
-/** The one place for what this device holds. Later sections (applets, the self-test) join here. */
-export default function Settings({ children }: { children?: ReactNode }) {
+/** Settings' pages (T-476 coherence, call 2; docs/NAVIGATION.md, "Where Settings lives"): a short list, each row a page
+ *  with its own address, saying what is set there now. Back from a page is Settings, a reload and a link land on it. */
+export const SETTINGS_PAGES = ["you", "look", "vaults", "ai", "applets", "account", "device", "about"] as const;
+export type SettingsPage = (typeof SETTINGS_PAGES)[number];
+const TITLE: Record<SettingsPage, string> = {
+  you: "You", look: "Look", vaults: "Vaults", ai: "Your AI", applets: "Applets", account: "Your account", device: "This device", about: "About and updates",
+};
+/** Where an older address's part of Settings is now (`/settings#account`, the update line's `#s-updates`). */
+const OLD_PARTS: Record<string, SettingsPage> = { "#account": "account", "#g-account": "account", "#s-updates": "about", "#g-updates": "about", "#s-look": "look" };
+
+const LOOK_NAME: Record<string, string> = { paper: "Paper", almanac: "Almanac", book: "Book", daylight: "Daylight" };
+
+/** The one place for what this device holds: the list, or one of its pages. */
+export default function Settings() {
+  const { page } = useParams();
+  const { hash } = useLocation();
+  const vaults = useVaults();
+  const shown = useShown(vaults);
+  const t = useTheme();
+  const home = homeVault(vaults);
+  const cloud = onCloud(home);
+  const navigate = useNavigate();
+  // an older address of a part of Settings, kept by links already out there: its page, in its place
+  if (!page && OLD_PARTS[hash]) return <Navigate to={`/settings/${OLD_PARTS[hash]}`} replace />;
+  if (page !== undefined && !(SETTINGS_PAGES as readonly string[]).includes(page)) return <Navigate to="/settings" replace />;
+  if (page === undefined) {
+    const open = (p: SettingsPage) => () => navigate(`/settings/${p}`);
+    const rows: { p: SettingsPage; aside?: string; show?: boolean }[] = [
+      { p: "you", aside: shown.approving || shown.cards ? "Your key" : undefined },
+      { p: "look", aside: `${LOOK_NAME[t.theme.look] ?? t.theme.look} · ${t.theme.motion === "still" ? "Still" : "Flowing"}` },
+      { p: "vaults", aside: vaults.length ? vaults.slice(0, 2).map((v) => v.vault).join(", ") + (vaults.length > 2 ? ` +${vaults.length - 2}` : "") : undefined },
+      { p: "ai" },
+      { p: "applets" },
+      { p: "account", show: cloud },
+      { p: "device", show: shown.security || inShell() },
+      { p: "about", aside: `Parachute ${__APP_VERSION__}` },
+    ];
+    return (
+      <main className="screen settings settings-list">
+        <Bar title="Settings" back={true} onBack={backOrLauncher} />
+        {/* the home can't be reached: said first, with the vaults that can be made home */}
+        <HomeUnreached />
+        <List label="Settings" hideLabel rows={rows.filter((r) => r.show !== false).map((r) => ({ key: r.p, title: TITLE[r.p], aside: r.aside, go: true, onPress: open(r.p) }))} />
+      </main>
+    );
+  }
+  return <SettingsPageView page={page as SettingsPage} />;
+}
+
+function SettingsPageView({ page }: { page: SettingsPage }) {
+  const goTo = useNavigate();
   const vaults = useVaults();
   const parachutes = useParachutes();
   const shown = useShown(vaults);
   // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
   const several = useSeveral();
   return (
-    <main className="screen settings">
-      <Bar title="Settings" back={true} onBack={backOrLauncher} />
-      {/* the home can't be reached: said first, with the vaults that can be made home */}
-      <HomeUnreached />
-      <Group id="g-you" title="You">
+    <main className={`screen settings settings-page settings-${page}`}>
+      <Bar title={TITLE[page]} back="/settings" />
+      {page === "you" && <Group id="g-you" title="You">
         <KeySettings />
         {shown.approving && <ApprovalSettings />}
         <KeyringSettings cards={shown.cards} />
         <BundleChoice />
-        <ThemeSettings />
         {shown.frame && <FrameSettings />}
-      </Group>
-      <Group id="g-parachutes" title="Your Parachutes">
+      </Group>}
+      {page === "look" && <Group id="g-look" title="Look"><ThemeSettings /></Group>}
+      {page === "vaults" && <Group id="g-parachutes" title="Your Parachutes">
+        <HomeUnreached />
         <section className="card" aria-labelledby="s-vaults">
           <h3 id="s-vaults" className="sr-only">Your vaults</h3>
           {several && <p className="settings-lead">Parachute reaches your main vault, and another vault only when you open it or allow an applet there.</p>}
@@ -252,35 +304,52 @@ export default function Settings({ children }: { children?: ReactNode }) {
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
           )) : <p className="quiet">None yet.</p>}
-          <p className="small"><Link to="/vaults/new">New vault</Link>{" · "}<Link to="/add">Add a Parachute</Link>{" · "}<Link to="/accept">Accept an invite</Link></p>
         </section>
+        {/* the other ways in, as rows: each opens a page of its own */}
+        <List label="Another Parachute" hideLabel rows={[
+          // (the New vault sheet's other door is Vault's own list: the several-vaults slice, views/NewVault.tsx)
+          { key: "new", title: "New vault", meta: "A separate set of notes: to share only part of what you keep", go: true, onPress: () => goTo("/vaults/new") },
+          { key: "add", title: "Add a Parachute", meta: "Sign in to another one: a friend's, a group's", go: true, onPress: () => goTo("/add") },
+          { key: "accept", title: "Accept an invite", go: true, onPress: () => goTo("/accept") },
+        ]} />
+      </Group>}
+      {page === "ai" && <Group id="g-ai" title="Your AI">
         <section className="card" aria-labelledby="s-ai">
-          <h3 id="s-ai">Your AI</h3>
-          <p className="small">Claude, ChatGPT and other AIs reach your vaults through one address. <Link to="/connect">Connect an AI</Link></p>
-          <p className="small">What applets are built from, drawn in your look: <Link to="/parts">Parts for building applets</Link></p>
+          <h3 id="s-ai" className="sr-only">Your AI</h3>
+          <p className="small">Claude, ChatGPT and other AIs reach your vaults through one address.</p>
         </section>
-        <AppletSettings vaults={vaults} />
-        <ServicesSettings />
-      </Group>
+        <List label="Your AI" hideLabel rows={[
+          { key: "connect", title: "Connect an AI", meta: "The address to give it, and how", go: true, onPress: () => goTo("/connect") },
+          { key: "parts", title: "Parts for building applets", meta: "What applets are built from, drawn in your look", go: true, onPress: () => goTo("/parts") },
+        ]} />
+      </Group>}
+      {page === "applets" && <>
+        <Group id="g-applets-own" title="Applets">
+          <AppletSettings vaults={vaults} />
+          <ServicesSettings />
+        </Group>
+        {/* the sections the person's applets draw (BundleSections.tsx): last, so a frame that changes height moves
+            nothing of Settings' own under a tap */}
+        <Group id="g-applets" title="From your applets">
+          <BundleSections vaults={vaults} />
+        </Group>
+      </>}
       {/* on Parachute Cloud only (AccountSettings: hidden elsewhere, and the group with it) */}
-      <Group id="g-account" title="Your account">
-        <AccountSettings />
-      </Group>
-      <Group id="g-device" title="This device">
+      {page === "account" && <Group id="g-account" title="Your account"><AccountSettings /></Group>}
+      {/* (what shows when the page has nothing of its own here: a line, never a blank page; read again as Cloud or the
+          device's levels answer) */}
+      {page === "account" && !onCloud(homeVault(vaults)) && <p className="quiet settings-none">Your account is kept by Parachute Cloud. Your vaults here are on a Parachute of your own, which has no account page.</p>}
+      {page === "device" && !shown.security && !inShell() && <p className="quiet settings-none">Nothing to set on this device in a browser. The installed app has its unlock and notifications here.</p>}
+      {page === "device" && <Group id="g-device" title="This device">
         {shown.security && <SecuritySettings />}
         <NotifySettings />
-      </Group>
-      <Group id="g-updates" title="Updates">
+      </Group>}
+      {page === "about" && <Group id="g-updates" title="Updates">
         <UpdateSettings />
         <p className="screen-foot quiet">Parachute {__APP_VERSION__}{OWN.commit && <> · {OWN.commit}</>}{" · "}
           <a href={PRIVACY} onClick={(e) => { e.preventDefault(); void openLinkOut(PRIVACY).catch(() => undefined); }}>Privacy</a></p>
-      </Group>
-      {/* the sections the person's applets draw (BundleSections.tsx): last, so a frame that changes height moves nothing
-          of Settings' own under a tap */}
-      <Group id="g-applets" title="From your applets">
-        <BundleSections vaults={vaults} />
-      </Group>
-      {children}
+      </Group>}
     </main>
   );
 }
+

@@ -108,7 +108,7 @@ test("See what a new person sees: Vault, Applets and Settings with the person's 
   const rec = await api(hub, "POST", "notes", { path: "Parachute/Bundles/start", tags: ["parachute-bundle"], content: "bundle", metadata: { bundle: { contract: 1, id: "start", name: "Mine", bar: [{ screen: "home" }, { shipped: "capture" }] } } }) as Row;
   try {
     await signIn(page);
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     const bar = page.getByRole("navigation", { name: "Bar" });
     await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
     await page.getByRole("button", { name: "See what a new person sees" }).click();

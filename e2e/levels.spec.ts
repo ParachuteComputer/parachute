@@ -37,7 +37,7 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
   const page = await device(browser, newKey());
   await page.clock.install();
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/device");
     await expect(group(page, "Lock after").getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
     await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock" })).toHaveAttribute("aria-pressed", "true");
     await expect(group(page, "Joining a network").getByRole("button", { name: "Passcode" })).toHaveAttribute("aria-pressed", "true");
@@ -74,14 +74,14 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     const r = (await appRecord())!;
     await api(hubState(), "PATCH", `notes/${r.id}`, { metadata: { app: { ...r.metadata.app, security: { approvals: "none", code: "unlock", join: "none", idle: 0 } } }, if_updated_at: r.updatedAt });
     await page.goto("about:blank");
-    await page.goto("/settings");
+    await page.goto("/settings/device");
     await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock" })).toHaveAttribute("aria-pressed", "true");
     await expect(group(page, "Joining a network").getByRole("button", { name: "Passcode" })).toHaveAttribute("aria-pressed", "true");
     // and a stricter edit is taken at once
     const r2 = (await appRecord())!;
     await api(hubState(), "PATCH", `notes/${r2.id}`, { metadata: { app: { ...r2.metadata.app, security: { idle: 5 } } }, if_updated_at: r2.updatedAt });
     await page.goto("about:blank");
-    await page.goto("/settings");
+    await page.goto("/settings/device");
     await expect(group(page, "Lock after").getByRole("button", { name: "5 min", exact: true })).toHaveAttribute("aria-pressed", "true");
   } finally {
     await page.context().close();
@@ -93,7 +93,7 @@ test("approving code at the passcode level refuses the unlock alone", async ({ b
   const made = await record(hubState(), "create", appletRecord("journal"));
   const page = await device(browser, newKey());
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/device");
     await security(page).getByRole("textbox", { name: "New passcode" }).fill("garden-gate");
     await security(page).getByRole("button", { name: "Set" }).click();
     await expect(security(page).getByRole("status")).toContainText("Passcode kept");
@@ -130,7 +130,7 @@ test("the passcode typed for one card isn't left filled in for the next", async 
   const card = page.getByRole("region", { name: /asking for access/ });
   const journal = page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" });
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/device");
     await security(page).getByRole("textbox", { name: "New passcode" }).fill("garden-gate");
     await security(page).getByRole("button", { name: "Set" }).click();
     await expect(security(page).getByRole("status")).toContainText("Passcode kept");

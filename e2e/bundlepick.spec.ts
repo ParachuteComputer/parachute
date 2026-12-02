@@ -19,7 +19,7 @@ test("Your bar lists the bundles in the person's other vaults and says what each
   const made = await api(pantry(), "POST", "notes", { path: "Parachute/Apps/uni", content: "Uni", tags: ["parachute-app"], metadata: { app: {
     contract: 1, id: "uni", name: "Uni", glyph: "◉", sources: [{ vault: PANTRY, applet: "*" }], bar: [{ vault: PANTRY, applet: "Applets/Shelves" }] } } }, PANTRY);
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     const choice = page.getByRole("group", { name: "Which bundle opens" });
     // Parachute's own starting layout, in plain words; the old ones are offered to nobody new
     await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();
@@ -52,7 +52,7 @@ test("one bundle: no chooser; the settings note's pins follow the starting layou
   // the settings note's pins, as an older install kept them; no record of the person's (the starting layout has no bar of its own)
   const note = await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [{ vault: "letters", applet: "Applets/Post" }] } } });
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
     await expect(page.getByRole("group", { name: "Which bundle opens" })).toHaveCount(0);
     await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Post/, /Applets/, /Settings/]);
@@ -63,7 +63,7 @@ test("choosing a bundle in another vault that can't be saved there leaves the ho
   const made = await api(pantry(), "POST", "notes", { path: "Parachute/Apps/uni", content: "Uni", tags: ["parachute-app"], metadata: { app: {
     contract: 1, id: "uni", name: "Uni", glyph: "◉", sources: [{ vault: PANTRY, applet: "*" }], bar: [{ vault: PANTRY, applet: "Applets/Shelves" }] } } }, PANTRY);
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     const choice = page.getByRole("group", { name: "Which bundle opens" });
     await expect(choice.getByRole("radio", { name: /Uni/ })).toBeVisible();
     // pantry reads, but takes no change (a Parachute that refuses writes there)

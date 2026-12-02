@@ -35,7 +35,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     await expect(bar.getByRole("link", { name: "Notes" })).toHaveCount(0);
     await expect(bar.getByRole("link", { name: "Capture" })).toBeVisible();
     // each vault the sign-in didn't read is a line in Settings
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await moreVaults(page);
     await expect(page.getByRole("button", { name: "Open letters", exact: true })).toBeVisible();
     await bar.getByRole("link", { name: "Vault" }).click();
@@ -115,7 +115,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
 
     // Capture: Parachute's own (docs/design/PARACHUTE-SOURCE.md), no card, nothing written to add it; a line lands in
     // Inbox/ (applets run on a new device once its self-test has passed, as auth.setup waits for it)
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
     await bar.getByRole("link", { name: "Capture" }).click();
     const cap = page.frameLocator('iframe.applet-frame[title="Capture"]');

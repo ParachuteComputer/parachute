@@ -28,7 +28,7 @@ test.describe("several vaults", () => {
   test("Vault lists every vault held, with no ticking; one hidden leaves the list and its search, and comes back", async ({ page }) => {
     // this device ticked only the home for Vault before it listed every vault: the old pick reads as "nothing hidden"
     // for what it had, and a vault it left out is hidden once (DESIGN "People who already ticked")
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await page.evaluate(({ hub }) => {
       const picks = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}");
       picks[`${hub}|kitchen|parachute:vault`] = [{ hub, vault: "kitchen" }, { hub, vault: "letters" }];
@@ -156,7 +156,7 @@ test.describe("one vault of your own", () => {
     test.setTimeout(180_000);
     await signIn(page);
     // the person waves away the other vaults of theirs on the hub (Settings' Not now): they have one vault
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await openMore(page);
     for (const v of MORE_VAULTS) await page.getByRole("button", { name: `Not now: ${v.vault}` }).click();
     await expect(page.locator("details.parachute-more")).toHaveCount(0);
@@ -182,7 +182,7 @@ test.describe("one vault of your own", () => {
     await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
     await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
     await expect(page.getByRole("button", { name: "Vaults it reaches" })).toBeVisible();
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await expect(page.getByText("Parachute reaches your main vault, and another vault only when you open it or allow an applet there.")).toBeVisible();
     // Vault lists them: its own, main, and the two not opened on this device
     await toList(page);

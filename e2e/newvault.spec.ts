@@ -33,14 +33,16 @@ test("a vault made after signing in is offered in Settings, and a tap adds it th
   await makeVault("garden", "Seeds");
   // within the minute, Settings doesn't ask again
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
   await expect(page.getByRole("link", { name: "Open kitchen", exact: true })).toBeVisible();
   await page.waitForLoadState("networkidle");
   await openMore(page);
   await expect(newLine(page, "garden")).toHaveCount(0);
   // a minute on, Settings again: asked again, and the new vault is offered
-  await page.getByRole("button", { name: "Back" }).first().click();
+  await page.getByRole("link", { name: "Back" }).first().click();
   await page.clock.fastForward("01:05");
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
   await moreVaults(page, undefined, 15_000);
   await expect(page.locator("details.parachute-more summary")).toContainText(/more vaults? there, not open here/);
   await expect(newLine(page, "garden")).toBeVisible();
@@ -55,6 +57,7 @@ test("a vault made after signing in is offered in Settings, and a tap adds it th
   await page.goto("/applets");
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Seeds/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Vaults/ }).click();
   await expect(page.getByRole("link", { name: "Open garden", exact: true })).toBeVisible();
   await openMore(page);
   await expect(newLine(page, "garden")).toHaveCount(0);
@@ -67,7 +70,7 @@ test("Not now keeps a new vault out of Settings, also after the app opens again"
   await signIn(page);
   await makeVault("attic", "Boxes");
   // the app opens again: asked at once
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await moreVaults(page, undefined, 15_000);
   await expect(newLine(page, "attic")).toBeVisible();
   await page.getByRole("button", { name: "Not now: attic" }).click();
@@ -99,7 +102,7 @@ test("a vault of yours this device doesn't read is offered at the foot of the li
   const list = ui(page).getByRole("list", { name: "Applets" });
   const toOpen = ui(page).getByRole("region", { name: "Your vaults not open here" });
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await moreVaults(page, undefined, 15_000);
     await expect(newLine(page, "shelf")).toBeVisible();
     await page.goto("/");

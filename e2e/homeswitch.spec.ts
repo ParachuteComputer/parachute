@@ -32,8 +32,9 @@ test("a home the app can't reach: Journal, Settings and the list offer the vault
   await said.getByRole("button", { name: "Make pantry your main vault" }).click();
   await expect(page).toHaveURL(/\/v\/pantry\/a\/parachute%3Ajournal/);
   await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible({ timeout: 30_000 });
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   await expect(page.getByRole("radio", { name: "pantry", exact: true })).toBeChecked();
+  await page.goto("/settings");
   await expect(page.getByRole("region", { name: "Your main vault" })).toHaveCount(0);
 });
 
@@ -44,6 +45,7 @@ test("in Settings, one tap makes another vault home, and says so", async ({ page
   await home.getByRole("button", { name: "Make letters your main vault" }).click();
   await expect(page.getByRole("status").filter({ hasText: "letters is your main vault now." })).toBeVisible();
   await expect(page.getByRole("region", { name: "Your main vault" })).toHaveCount(0);
+  await page.goto("/settings/you");
   await expect(page.getByRole("radio", { name: "letters", exact: true })).toBeChecked();
 });
 

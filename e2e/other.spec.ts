@@ -33,11 +33,12 @@ const brought = (page: Page) => ui(page).getByRole("list", { name: "Applets" }).
 test("the org's vault, added with the person's key as someone else's, is marked whose it is in Settings", async ({ page }) => {
   await signInWithKey(page, techneState(), ORG_VAULT);
   // Settings says whose each vault is, and offers only the person's own vault as home
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await vaultRow(page, ORG_VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` })).toHaveValue("theirs");
   await vaultRow(page, VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${VAULT} is` })).toHaveValue("mine");
+  await page.goto("/settings/you");
   // (the home choice names each vault, and where it is only when the person's own span more than one Parachute)
   await expect(page.getByRole("radio", { name: new RegExp(`^${VAULT}\\b`) })).toBeChecked();
   await expect(page.getByRole("radio", { name: new RegExp(`^${ORG_VAULT}\\b`) })).toHaveCount(0);

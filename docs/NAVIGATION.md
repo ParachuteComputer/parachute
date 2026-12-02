@@ -111,6 +111,26 @@ Three layers, from what no record can touch to what is most yours.
 4. **A note opens in its applet.** Tap a note and it opens in the applet that opens its kind; long-press it for "Open
    with…". A note no applet opens opens in Vault, Parachute's own viewer, once it is added ([VAULT.md](VAULT.md)).
 
+## Settings: a list, a page for each thing
+
+Settings (T-476 coherence, call 2; Aaron 12-01, yes) is a short list, and each row opens a page with its own address.
+A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen, studio*), with a › for "opens a page".
+
+| Row | Address | What is on it |
+|---|---|---|
+| You | `/settings/you` | Your key, approvals, the keyring, Your bar (Opens on, On the bar), your frame |
+| Look | `/settings/look` | The look, with its preview |
+| Vaults | `/settings/vaults` | Your Parachutes and their vaults; **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
+| Your AI | `/settings/ai` | **Connect an AI**, **Parts for building applets** |
+| Applets | `/settings/applets` | What each applet reaches, Revoke, services, the sections your applets draw |
+| Your account | `/settings/account` | On Parachute Cloud only: Download, and what opens Cloud's own page |
+| This device | `/settings/device` | Unlock and notifications, where the device has them |
+| About and updates | `/settings/about` | Updates, the build, Privacy |
+
+Back from a page is Settings; a reload and a link stay on the page. Add a Parachute and Accept an invite keep the bar,
+and their Back is the page they were opened from. The older addresses `/settings#account` and `/settings#s-updates` land
+on their pages. `e2e/settingspages.spec.ts` holds it. (On a Mac the list and the page could stand side by side; not yet.)
+
 ## Pinning
 
 Every applet has a **Pin** button, the same wherever it shows (T-476, Aaron 11-24: "I dont see a way to pin applets

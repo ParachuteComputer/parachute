@@ -15,7 +15,7 @@ const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 const barOfRecord = async () => { const r = [...await tagged("parachute-bundle"), ...await tagged("parachute-app")][0]?.metadata; return (r?.bundle ?? r?.app)?.bar as { vault: string; applet: string }[] | undefined; };
 
 test("Settings → Your bar: pin applets to the bar, move and unpin them; the bundle record holds the bar", async ({ page }) => {
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   const onBar = page.getByRole("group", { name: "On the bar" });
   // Parachute's own starting layout: Vault, the bundle's own place, and no pins yet
   await expect(onBar.getByRole("list", { name: "On the bar now" }).getByRole("listitem")).toHaveText([/Vault/]);
@@ -47,7 +47,7 @@ test("a bundle someone else offers: its bar is theirs until the person makes it 
     contract: 1, id: "desk", name: "Desk", live: { hub: origin, vault: "kitchen", path: "Parachute/Bundles/shared-desk" } } } });
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "desk" } } });
   try {
-    await page.goto("/settings");
+    await page.goto("/settings/you");
     const onBar = page.getByRole("group", { name: "On the bar" });
     await expect(onBar).toContainText("This bar is the one the bundle's owner offers.");
     await expect(onBar.getByRole("button", { name: /Unpin/ })).toHaveCount(0);
@@ -71,7 +71,7 @@ test("a bundle someone else offers that can't be read here: no copy of nothing i
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/desk", content: "mine", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "desk", name: "Desk", live: { hub: "https://elsewhere.example", vault: "studio", path: "Parachute/Bundles/desk" } } } });
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "desk" } } });
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   const onBar = page.getByRole("group", { name: "On the bar" });
   await expect(onBar).toContainText("it can't be read here now");
   await expect(onBar.getByRole("button", { name: "Make it mine" })).toHaveCount(0);
@@ -79,7 +79,7 @@ test("a bundle someone else offers that can't be read here: no copy of nothing i
 
 test("on the old bar (simple, read until 2027-01-31), the bar's own places are listed and not offered again", async ({ page }) => {
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "simple" } } });
-  await page.goto("/settings");
+  await page.goto("/settings/you");
   const onBar = page.getByRole("group", { name: "On the bar" });
   // Vault is the home (it opens on your notes): once on the bar, first
   await expect(onBar.getByRole("list", { name: "On the bar now" }).getByRole("listitem")).toHaveText([/Vault/, /Journal/, /Capture/, /Connect/]);

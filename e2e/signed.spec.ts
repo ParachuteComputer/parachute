@@ -164,7 +164,7 @@ test("Revoke in Settings takes it back on every device, as Revoke in the applet'
 
     // the laptop revokes in Settings and cancels the unlock: stopped there, said so, and not allowed again by the
     // approval still standing
-    await laptopB.goto("/settings");
+    await laptopB.goto("/settings/applets");
     await setApprove(laptopB, "cancel");
     await revokeInSettings(laptopB);
     await expect(laptopB.getByRole("alert")).toContainText("Stopped on this device only");
@@ -173,7 +173,7 @@ test("Revoke in Settings takes it back on every device, as Revoke in the applet'
     await expect(journal(laptopB)).toHaveCount(0);
 
     // the phone revokes in Settings: a taking back, signed, in the home vault
-    await phoneA.goto("/settings");
+    await phoneA.goto("/settings/applets");
     await revokeInSettings(phoneA);
     await expect.poll(async () => JSON.parse((await approvals())[0].metadata.approval!.content).approved).toBe(false);
     await open(phoneA);
@@ -326,8 +326,8 @@ test("a section added after another device's approval asks again here; one appro
     await expect(card(laptopB)).toBeVisible();
     await expect(card(laptopB)).toContainText("Show a section in Settings");
     await expect(runs(laptopB)).toHaveCount(0);
-    await laptopB.goto("/settings");
-    await expect(laptopB.getByRole("heading", { name: "Your Parachutes" })).toBeVisible();
+    await laptopB.goto("/settings/applets");
+    await expect(laptopB.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
     await laptopB.waitForTimeout(2000);
     await expect(laptopB.getByRole("region", { name: "A glance two" })).toHaveCount(0);
     // the phone allows it with the section: the laptop runs it without asking, and its section shows in Settings
@@ -337,15 +337,15 @@ test("a section added after another device's approval asks again here; one appro
     await openIt(laptopB);
     await expect(runs(laptopB)).toBeVisible();
     await expect(card(laptopB)).toHaveCount(0);
-    await laptopB.goto("/settings");
+    await laptopB.goto("/settings/applets");
     await expect(laptopB.getByRole("region", { name: "A glance two" }).frameLocator("iframe").locator("#g")).toHaveText("glance");
     // Revoke on the phone; the laptop's copy of the approvals still says allowed: Settings hears the hub's answer, and
     // the section goes, revoked here too (third review of #161)
     await openIt(phoneA);
     await expect(runs(phoneA)).toBeVisible();
     await fromAppletMenu(phoneA, "Revoke");
-    await laptopB.goto("/settings");
-    await expect(laptopB.getByRole("heading", { name: "Your Parachutes" })).toBeVisible();
+    await laptopB.goto("/settings/applets");
+    await expect(laptopB.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
     await expect(laptopB.getByRole("region", { name: "A glance two" })).toHaveCount(0, { timeout: 15_000 });
     await openIt(laptopB);
     await expect(card(laptopB)).toBeVisible();

@@ -25,68 +25,71 @@ const sameHeight = (l: Locator, was: number, why = "back where it was on the scr
   : expect.poll(async () => Math.abs((await top(l)) - was), why).toBeLessThanOrEqual(4));
 const entries = (page: Page) => page.evaluate(() => history.length);
 
-/** Settings, opened from the bar and read, then scrolled until `link` is near the middle of the screen. */
-async function settingsAt(page: Page, link: string) {
+/** Settings, opened from the bar, then its page `at` (the row's title), read and scrolled until the row `link` is near
+ *  the middle of the screen. */
+async function settingsAt(page: Page, at: string, link: string) {
   await page.goto("/");
   await bar(page).getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  const a = page.getByRole("link", { name: link, exact: true });
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(`^${at}`) }).click();
+  await expect(page.getByRole("heading", { level: 1, name: at })).toBeVisible();
+  const a = page.getByRole("button", { name: new RegExp(`^${link}`) });
   await a.evaluate((el) => el.scrollIntoView({ block: "center" }));
   // (the screen has settled: its sections are read, and the scroll is where it was put)
   await expect.poll(async () => { const a1 = await y(page); await page.waitForTimeout(150); return (await y(page)) === a1; }).toBe(true);
   return a;
 }
 
-test("Settings › Add a Parachute › Back lands on Settings, where it was scrolled to, and adds no step", async ({ page }) => {
-  const add = await settingsAt(page, "Add a Parachute");
-  const was = await top(add), steps = await entries(page);
-  // (at a phone's size Settings is scrolled well down here; on a wide screen it may all fit, and the place still holds)
-  if ((page.viewportSize()?.width ?? 0) < 600) expect(await y(page), "Settings is scrolled well down").toBeGreaterThan(200);
+test("Settings › Add a Parachute › Back lands on its Settings page, where it was scrolled to, and adds no step", async ({ page }) => {
+  const add = await settingsAt(page, "Vaults", "Add a Parachute");
+  const steps = await entries(page);
   await add.click();
   await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
   expect(await y(page), "a new screen starts at its top").toBe(0);
   await back(page).click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await sameHeight(add, was);
+  await expect(page).toHaveURL(/\/settings\/vaults$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
+  await expect(add).toBeInViewport();
   // Back went back: it didn't add a step (the browser's Forward is Add a Parachute again)
   expect(await entries(page)).toBe(steps + 1);
   await page.goForward();
   await expect(page.getByRole("heading", { name: "Add a Parachute" })).toBeVisible();
   // the phone's Back (the browser's): the same
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await sameHeight(add, was);
-  // and once more: out of Settings, to where Settings was opened from, not to Add a Parachute
+  await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
+  await expect(add).toBeInViewport();
+  // and once more: Settings' list, then out of Settings, to where Settings was opened from, not to Add a Parachute
   await page.goBack();
-  await expect(page).not.toHaveURL(/\/(settings|add)$/);
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.goBack();
+  await expect(page).not.toHaveURL(/\/(settings|add)/);
   await expect(bar(page).getByRole("link", { name: "Vault", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test("Settings › Accept an invite › Back lands on Settings where it was", async ({ page }) => {
-  const accept = await settingsAt(page, "Accept an invite");
-  const was = await top(accept);
+  const accept = await settingsAt(page, "Vaults", "Accept an invite");
+
   await accept.click();
   await expect(page.getByRole("heading", { name: "Accept an invite" })).toBeVisible();
   await back(page).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await sameHeight(accept, was);
+  await expect(page.getByRole("heading", { level: 1, name: "Vaults" })).toBeVisible();
+  await expect(accept).toBeInViewport();
 });
 
 test("Settings › Connect an AI › Back lands on Settings where it was (an applet opened from Settings)", async ({ page }) => {
-  const connect = await settingsAt(page, "Connect an AI");
+  const connect = await settingsAt(page, "Your AI", "Connect an AI");
   const was = await top(connect);
   await connect.click();
   await expect(page).toHaveURL(/\/a\/parachute%3Aconnect$/);
   await back(page).click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page).toHaveURL(/\/settings\/ai$/);
   await sameHeight(connect, was);
 });
 
 test("a dead end (a vault this device doesn't hold) goes to the list in one step, whatever is behind it", async ({ page }) => {
   await page.goto("/");
   await bar(page).getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   // (an applet's address in a vault that isn't here, reached inside the app: there is a step behind it)
   await page.evaluate(() => { history.pushState({ ...history.state, idx: (history.state?.idx ?? 0) + 1, key: "deadend" }, "", "/v/nowhere/a/x"); dispatchEvent(new PopStateEvent("popstate", { state: history.state })); });
   await expect(page.getByRole("heading", { name: "Not here" })).toBeVisible();

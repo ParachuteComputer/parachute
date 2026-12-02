@@ -43,7 +43,7 @@ export default function Parts() {
   const ready = useMemo(() => ({ applet: { id: "parts", name: "Parts" }, access: [], services: [], get saved() { return deviceSaved().now(SUBJECT); } }), []);
   return (
     <main className="screen applet-screen">
-      <Bar title="Parts" back="/settings" />
+      <Bar title="Parts" back="/settings/ai" />
       {error && <p className="error" role="alert">The parts couldn't be drawn: {error}.</p>}
       {page && saved && <AppletFrame html={page} title="Parts" router={ROUTER} grant={GRANT} ready={ready} />}
     </main>

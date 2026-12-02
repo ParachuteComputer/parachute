@@ -37,7 +37,7 @@ test("sign in once per hub with the key: the home read, every other vault of you
   expect(asked).toBe(2);
   expect(Object.keys(await held(page))).toEqual([VAULT]);
   // one Parachute, in Settings: the home, and a line for each other vault
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await expect(parachute(page, hubState().origin).getByRole("link", { name: `Open ${VAULT}`, exact: true })).toBeVisible();
   await moreVaults(page, parachute(page, hubState().origin));
   for (const m of MORE_VAULTS) {
@@ -48,7 +48,7 @@ test("sign in once per hub with the key: the home read, every other vault of you
   // Techne's, as someone else's: only the vault the person was given
   expect(await signInWithKey(page, techneState(), ORG_VAULT)).toBe(2);
   // two Parachutes: each its own part in Settings, the home's first
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   const org = parachute(page, techneState().origin);
   await expect(org.getByRole("link", { name: `Open ${ORG_VAULT}`, exact: true })).toBeVisible();
   await vaultRow(page, ORG_VAULT);
@@ -72,7 +72,7 @@ test("sign in once per hub with the key: the home read, every other vault of you
   await expect.poll(listed).toEqual([hubState().origin, techneState().origin].sort());
 
   // Settings: one place per Parachute; whose came from the one answer for all its vaults
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   const s = parachute(page, hubState().origin);
   for (const v of [VAULT, "letters"]) { await vaultRow(page, v); await expect(s.getByRole("combobox", { name: `Whose ${v} is` })).toHaveValue("mine"); }
   await expect(s).toContainText("reads and changes notes");
@@ -114,13 +114,13 @@ test("a no on the hub's page for one vault keeps what the app held, and says so"
     const u = new URL(r.request().url());
     await r.fulfill({ status: 302, headers: { location: `${u.searchParams.get("redirect_uri")}?error=access_denied&state=${u.searchParams.get("state")}` } });
   });
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await moreVaults(page);
   await page.getByRole("button", { name: "Open pantry", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("You said no on the hub. Nothing changed.");
   await page.getByRole("link", { name: "Open your applets" }).click();
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await expect(page.getByRole("link", { name: "Open pantry", exact: true })).toHaveCount(0);
   await moreVaults(page);
   await expect(page.getByRole("button", { name: "Open pantry", exact: true })).toBeVisible();
@@ -137,7 +137,7 @@ test("on a hub the person runs, they say which of its vaults are theirs; the oth
     await expect(p.getByRole("radio", { name: "pantry" })).toHaveCount(0);
   });
   await openVault(page, "pantry");
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await vaultRow(page, "pantry");
   await expect(page.getByRole("combobox", { name: "Whose pantry is" })).toHaveValue("theirs");
   await vaultRow(page, VAULT);
@@ -146,7 +146,7 @@ test("on a hub the person runs, they say which of its vaults are theirs; the oth
 
 test("a new device that signs in to someone else's Parachute first takes none of it for its own", async ({ page }) => {
   await signInWithKey(page, techneState(), ORG_VAULT);
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await vaultRow(page, ORG_VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` })).toHaveValue("theirs");
   // no vault of theirs here, so no home: nothing of Frame's (its home picker, their frame) to show
@@ -157,7 +157,7 @@ test("signing in again never changes what the person said of a vault", async ({ 
   await signInWithKey(page, hubState(), VAULT, "Mine");
   await signInWithKey(page, techneState(), ORG_VAULT);
   // the person says Techne's vault is theirs after all (a card, and its own button)
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await vaultRow(page, ORG_VAULT);
   await page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` }).selectOption("mine");
   await page.getByRole("button", { name: `${ORG_VAULT} is mine` }).click();
@@ -167,7 +167,7 @@ test("signing in again never changes what the person said of a vault", async ({ 
   await page.getByRole("radio", { name: /Someone else's/ }).check();
   await page.getByRole("button", { name: "Sign in" }).click();
   await approveUntilBack(page, techneState().origin, new URL(page.url()).origin);
-  await page.goto("/settings");
+  await page.goto("/settings/vaults");
   await vaultRow(page, ORG_VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${ORG_VAULT} is` })).toHaveValue("mine");
 });
@@ -185,7 +185,7 @@ test("a new device asks which vault is home, offering the one holding the settin
     });
     expect(Object.keys(await held(page))).toEqual(["pantry"]);
     // the home is the one vault read: the settings there name Techne
-    await page.goto("/settings");
+    await page.goto("/settings/vaults");
     await expect(parachute(page, hubState().origin).getByRole("link", { name: "Open pantry", exact: true })).toBeVisible();
     await expect(parachute(page, techneState().origin)).toContainText("not signed in on this device");
   } finally {
@@ -210,7 +210,7 @@ test("a second device that signs in to the home Parachute finds Techne on the li
   await signInWithKey(b, hubState(), VAULT, "Mine");
   // the same home, and Techne listed but not signed in here
   expect(Object.keys(await held(b))).toEqual([VAULT]);
-  await b.goto("/settings");
+  await b.goto("/settings/vaults");
   const org = parachute(b, techneState().origin);
   await expect(org).toContainText("not signed in on this device");
   await expect(org.getByRole("link", { name: `Open ${ORG_VAULT}`, exact: true })).toHaveCount(0);
@@ -220,7 +220,7 @@ test("a second device that signs in to the home Parachute finds Techne on the li
   await expect(b.getByRole("radio", { name: "Mine" })).not.toBeChecked();
   await expect(b.getByRole("radio", { name: /Someone else's/ })).not.toBeChecked();
   await signInWithKey(b, techneState(), ORG_VAULT);
-  await b.goto("/settings");
+  await b.goto("/settings/vaults");
   await expect(parachute(b, techneState().origin).getByRole("link", { name: `Open ${ORG_VAULT}`, exact: true })).toBeVisible();
   await second.close();
 });

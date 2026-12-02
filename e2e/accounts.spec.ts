@@ -41,7 +41,7 @@ test("Claude accounts: each account's use, and which one new workers use, from t
     await expect(app.getByRole("group", { name: "Week 12%" })).toContainText("on pace");
 
     // in Settings: its section, the meters without the info-only session, and who new workers go to
-    await page.goto("/settings");
+    await page.goto("/settings/applets");
     const usageSection = page.getByRole("region", { name: "Claude usage" });
     await expect(usageSection.getByRole("heading", { name: "Claude usage" })).toBeVisible();
     const inSettings = usageSection.frameLocator("iframe");
