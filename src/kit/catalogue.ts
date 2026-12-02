@@ -127,7 +127,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A figure that matters, with its name: a count, a total.",
     use: "The few numbers at the head of a dashboard (in progress, overdue, budget). Several side by side go in a `pa-grid`; `note` is a quiet line under the figure.",
     instead: "Never a font size of your own for a big number. Rows of things are a `List`.",
-    detail: "A figure that matters, with its name (level 10): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.",
+    detail: "A figure that matters, with its name (level 12): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.",
     code: `<div className="pa-grid">
   <Figure label="In progress" value={2} />
   <Figure label="Overdue" value={1} note="Seed swap poster" />
@@ -137,7 +137,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "A status as a word in a quiet box.",
     use: "A record's state beside its name (Active, Paused, Done): in a row's `meta` or `aside`, or in a `Row`. `wants` marks the one that wants the person (Overdue).",
     instead: "Never a coloured pill, and never colour alone: the word says it. Something new is a row's `badge`.",
-    detail: "A status as a word in a quiet box (level 10): the word is its children. `wants` draws it in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks), for the one that wants the person. It is never colour alone.",
+    detail: "A status as a word in a quiet box (level 12): the word is its children. `wants` draws it in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks), for the one that wants the person. It is never colour alone.",
     code: `<List label="Clients" rows={[
   { key: "1", title: "Dana Whitlow", meta: <Tag>Active</Tag>, aside: "Fri" },
   { key: "2", title: "Priya Raman", meta: <Tag>Paused</Tag>, aside: "Oct 30" },
@@ -147,7 +147,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "How far along, as a bar.",
     use: "Progress toward one number: 3 of 5 this week, 212 of 502 pages. `label` is what a screen reader says; say the numbers in words beside it too.",
     instead: "It shows; it is not a control. A run of days is `Days`; a choice of how much is `Fields` with a number.",
-    detail: "How far along, as a bar (level 10): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.",
+    detail: "How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.",
     code: `<Card title="Stretch">
   <Row quiet><span>3 of 5 this week</span><Tag>12-day streak</Tag></Row>
   <Meter value={3} of={5} label="Stretch: 3 of 5 this week" />
@@ -156,7 +156,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "Things on one line, apart, wrapping when there is no room.",
     use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet` draws it in the small quiet text, as a line under a title.",
     instead: "Never a flex box of your own. Buttons side by side are `pa-actions`; rows of things are a `List`.",
-    detail: "Things on one line, apart (level 10): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.",
+    detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.",
     code: `<Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>
 <Row quiet><span>Richard Powers</span><span>p. 212 of 502</span></Row>` },
 
