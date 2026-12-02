@@ -1,14 +1,14 @@
-// Vault's Changes and History tell two writers shown alike apart (applets/vault.tsx `numberedWho`, a pure helper): by
+// Vault's Changes and History tell two writers shown alike apart (applets/vault/helpers.tsx `numberedWho`, a pure helper): by
 // which writer it was, never by the name, over everything the screen shows.
 import { readFileSync } from "node:fs";
 import { transform } from "sucrase";
 import { describe, expect, it } from "vitest";
 
-const src = readFileSync(`${process.cwd()}/applets/vault.tsx`, "utf8");
+const src = readFileSync(`${process.cwd()}/applets/vault/helpers.tsx`, "utf8");
 const start = src.indexOf("// ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──");
 const end = src.indexOf("// ── end pure helpers ──");
-if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault.tsx");
-const code = transform(src.slice(start, end), { transforms: ["typescript"] }).code;
+if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault/helpers.tsx");
+const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
 type Item = { from?: string; at: string; who: string; key?: string };
 const { numberedWho } = new Function(`${code}; return { numberedWho };`)() as { numberedWho(items: readonly Item[]): Item[] };
 const who = (xs: Item[]) => xs.map((x) => x.who);
