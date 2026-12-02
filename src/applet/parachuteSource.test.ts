@@ -3,7 +3,7 @@
 // replaces the app's own copy.
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { BUNDLED, INDEX_D, INDEX_KIND, officialNow, officialOf, inParachuteSpace, readIndex, syncParachuteSource, type Storage } from "./parachuteSource";
+import { BUNDLED, INDEX_D, INDEX_KIND, officialNow, officialOf, inParachuteSpace, readIndex, syncParachuteSource, type Storage, OFFICIAL_NAMES } from "./parachuteSource";
 import { sha256Hex } from "./needs";
 import { discoverApplets, readApplet } from "./discovery";
 import { execFileSync } from "node:child_process";
@@ -166,7 +166,9 @@ describe("scripts/publish-applets.ts", () => {
       const ev = JSON.parse(readFileSync(join(dir, "out", "index.json"), "utf8"));
       const idx = readIndex(ev, KEYS);
       expect(idx?.n).toBe(7);
-      for (const name of ["notes", "journal", "capture", "vault", "connect", "home"] as const) {
+      // every one of Parachute's own: the publisher's list is the app's (one it leaves out could never be updated)
+      expect(Object.keys(idx!.applets).sort()).toEqual([...OFFICIAL_NAMES].sort());
+      for (const name of OFFICIAL_NAMES) {
         const a = idx!.applets[name]!;
         expect(a.version).toBe(BUNDLED[name].version);
         expect(readFileSync(join(dir, "out", `${a.sha256}.${a.record.extension}`), "utf8")).toBe(BUNDLED[name].body);

@@ -1005,7 +1005,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         async run({ vault }: { vault: string }, _s, ctx) {
           const v = held(vault); ctx.charge(1);
           if (!deps.manage) throw refuse("this Parachute can't manage who reaches a vault");
-          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your hub (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing.`, act: "Continue" });
+          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your hub (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing. On your hub's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
           await deps.manage(vault);
           return null;
         },

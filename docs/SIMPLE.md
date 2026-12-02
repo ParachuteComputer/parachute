@@ -9,7 +9,7 @@ Parachute app with a smaller set of screens. Its id is `start`; it has no name o
 **Which applets, and why.** Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): they
 come with the app, run with no card and write nothing into a vault to be added. Vault is on the bar. **Applets**
 (`/applets`, always last on the bar before Settings, on every bundle) lists every applet: **New** first, then the
-person's own, newest first, then **From Parachute** (Vault, Journal, Capture, Home), each with **Pin** and **Make it
+person's own, newest first, then **From Parachute** (Vault, Journal, Capture, Recorder, Home), each with **Pin** and **Make it
 mine** ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). It leaves out **Rooms** and approval
 cards (they need a relay, a key and an agent), **Mail** (a mail gateway that checks a key's signature; a Cloud account
 has neither), the agent's applets (accounts, areas), Matrix, and the key and pairing screens. An applet the person or
@@ -27,7 +27,7 @@ their AI writes into their home shows in Applets, where its card asks; one their
 has written in the home vault: the vault's writers list (`GET <vault>/api/writers`) names a writer that is neither a
 person nor Parachute. Journal and Capture are in Applets, one tap to pin.
 
-Vault, Journal, Capture and Home are each one of Parachute's own applets (`applets/vault`, `journal`, `capture`, `home`), at
+Vault, Journal, Capture, Recorder and Home are each one of Parachute's own applets (`applets/vault`, `journal`, `capture`, `recorder`, `home`), at
 `/v/<home>/a/parachute:<name>`. Settings → **Your bar** shows the chooser only when there are two or more bundles, and
 **See what a new person sees** (this device only; it writes nothing, and while it is on every change says to turn it off first).
 

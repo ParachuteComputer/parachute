@@ -341,6 +341,31 @@ select.pa-finput { appearance: auto; }
 .pa-mail-text details.pa-quote > summary::-webkit-details-marker { display: none; }
 }
 
+/* Figure, Tag, Meter, Row (T-476 appletkit, parts-figures.tsx): what applets drew by hand most, on the tokens only */
+@layer parachute.parts {
+.pa-figure { display: flex; flex-direction: column; gap: var(--s1, 4px); margin: 0 0 var(--gap); padding: calc(var(--pad) * .8) var(--pad);
+  background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+.pa-grid > .pa-figure { margin-bottom: 0; }
+.pa-figure-label { font: 600 var(--fs-small)/1.3 var(--sans); color: var(--label-ink, var(--muted)); text-transform: var(--label-transform, none);
+  font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0); }
+.pa-figure-value { font: var(--title-weight, 600) var(--fs-title)/1.1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pa-figure-note { font-size: var(--fs-small); color: var(--muted); }
+.pa-tag { display: inline-block; padding: 0 var(--s2, 8px); border: var(--button-line); border-radius: var(--radius); font: 500 var(--fs-label)/1.7 var(--sans);
+  color: var(--muted); white-space: nowrap; vertical-align: middle; }
+.pa-tag-wants { color: var(--primary); border-color: currentColor; }
+.pa-meter { height: 8px; margin: var(--s2, 8px) 0; border-radius: var(--radius); background: var(--tint); overflow: hidden; }
+.pa-meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transition: transform var(--t-state) var(--ease-out); }
+.pa-meter-fill:dir(rtl) { transform-origin: 100% 50%; }
+.pa-spread { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1, 4px) var(--gap); margin: 0 0 var(--s1, 4px); }
+.pa-spread:last-child { margin-bottom: 0; }
+.pa-spread-quiet { font-size: var(--fs-small); color: var(--muted); }
+/* Daylight (black on white, no tints): the track has an edge, the fill is ink, and the one that wants you is inverted */
+:root[data-look="daylight"] .pa-meter { box-shadow: inset 0 0 0 2px var(--text); }
+:root[data-look="daylight"] .pa-meter-fill { background: var(--text); }
+:root[data-look="daylight"] .pa-tag-wants { background: var(--text); color: var(--bg); border-color: var(--text); }
+@media (forced-colors: active) { .pa-meter { border: 1px solid CanvasText; } .pa-meter-fill { forced-color-adjust: none; background: Highlight; } }
+}
+
 /* T-476 coherence: the parts every screen shares (docs/DESIGN-RULES.md, "One system")
    a row that opens a page says so at its end */
 @layer parachute.parts {

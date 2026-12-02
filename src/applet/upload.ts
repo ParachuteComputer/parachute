@@ -60,7 +60,7 @@ export const statusOf = (e: unknown): number => {
 };
 /** Worth trying again: no answer, a timeout, too many, a hub restarting; a sign-in being renewed. */
 const again = (e: unknown) => { const s = statusOf(e); return s === 0 || s === 401 || s === 408 || s === 429 || s >= 500; };
-const conflict = (e: unknown) => statusOf(e) === 409 || /conflict/i.test(String((e as Error)?.message ?? e));
+export const conflict = (e: unknown) => statusOf(e) === 409 || /conflict/i.test(String((e as Error)?.message ?? e));
 
 export class UploadError extends Error {}
 
@@ -78,6 +78,29 @@ export function asManifest(raw: unknown): Manifest | null {
   return { name: m.name, type: m.type, size: m.size, parts };
 }
 
+/** One step of a long send, tried again while that can help (no answer, a timeout, a hub restarting): it waits for
+ *  an offline device, longer after each failure, and stops when the applet's screen closes. `renew` is asked after a
+ *  401 (a read takes the renewed sign-in, which the next try then goes with). Also what a recording is sent with
+ *  (shell/recorder/send.ts). */
+export function stepper(io: Pick<UploadIo, "closed" | "online" | "whenOnline" | "sleep">, renew: () => Promise<unknown> = async () => {}) {
+  // looks at an offline device in this spell offline: the device back online starts the count again (one that says
+  // offline all along is waited on once, about ten minutes, for the whole upload)
+  let waited = 0;
+  return async <T,>(what: string, run: () => Promise<T>): Promise<T> => {
+    for (let tries = 0; ; ) {
+      if (io.closed()) throw new UploadError("the applet's screen closed");
+      // offline: wait for it, but not for ever on the device's word (a webview can say offline while it isn't)
+      if (!io.online() && waited++ < OFFLINE_LOOKS) { await io.whenOnline(); continue; }
+      try { const r = await run(); if (io.online()) waited = 0; return r; } catch (e) {
+        if (e instanceof UploadError || !again(e) || tries >= WAITS.length) throw new UploadError(`${what}: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
+        await io.sleep(WAITS[tries++]);
+        // a sign-in renewed meanwhile: a read takes the new one, which the next piece then goes with
+        if (statusOf(e) === 401) await renew().catch(() => {});
+      }
+    }
+  };
+}
+
 /** How many pieces a file of `size` goes up in. */
 export const pieces = (size: number) => (size <= PART ? 1 : Math.ceil(size / PART));
 
@@ -88,22 +111,7 @@ export async function uploadInParts(file: Blob, name: string, type: string, io: 
   if (size > UPLOAD_MAX) throw new UploadError("the file is over 2 GB");
   const n = pieces(size);
   const piece = (i: number) => file.slice(i * PART, Math.min(size, (i + 1) * PART));
-  // looks at an offline device in this spell offline: the device back online starts the count again (one that says
-  // offline all along is waited on once, about ten minutes, for the whole upload)
-  let waited = 0;
-  const step = async <T,>(what: string, run: () => Promise<T>): Promise<T> => {
-    for (let tries = 0; ; ) {
-      if (io.closed()) throw new UploadError("the applet's screen closed");
-      // offline: wait for it, but not for ever on the device's word (a webview can say offline while it isn't)
-      if (!io.online() && waited++ < OFFLINE_LOOKS) { await io.whenOnline(); continue; }
-      try { const r = await run(); if (io.online()) waited = 0; return r; } catch (e) {
-        if (e instanceof UploadError || !again(e) || tries >= WAITS.length) throw new UploadError(`${what}: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`);
-        await io.sleep(WAITS[tries++]);
-        // a sign-in renewed meanwhile: a read takes the new one, which the next piece then goes with
-        if (statusOf(e) === 401) await io.read().catch(() => {});
-      }
-    }
-  };
+  const step = stepper(io, () => io.read());
 
   // what landed before: kept only while it is this file's, piece by piece (same size, same hash)
   const was = asManifest((await step("reading the record", () => io.read())).upload);
