@@ -65,9 +65,10 @@ export default function Vault() {
   closes.current = steps;
   const stepsKey = `${v?.key ?? ""}|${steps.map((x) => x.label).join("|")}`;
   useEffect(() => { const offs = steps.map((x, i) => onBack(() => closes.current[i]?.close(), x.label)); return () => offs.forEach((off) => off()); }, [stepsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  // one vault: a vault found since (made in the console, on another device, by an AI) is told as fresh; the list is read
-  // again then, so Your vaults shows with no reload (T-564; with several, the list's own screen asks for the others)
-  useEffect(() => (one ? onFresh(() => { void load(); }) : undefined), [one]); // eslint-disable-line react-hooks/exhaustive-deps
+  // one vault: a vault found since (made in the console, on another device, by an AI) is told as fresh, `vaults`; the list
+  // is read again then, so Your vaults shows with no reload (T-564; with several, the list's own screen asks for the
+  // others). A fresh note in the one vault asks nothing more of the list
+  useEffect(() => (one ? onFresh((w) => { if (w?.vaults) void load(); }) : undefined), [one]); // eslint-disable-line react-hooks/exhaustive-deps
   if (failed) return <Page title="Vault"><Problem error={failed} onRetry={load}>Your vaults couldn't be read</Problem></Page>;
   if (!list) return <Page title="Vault"><Loading /></Page>;
   if (!v) return <Vaults list={list} onOpen={(key) => go({ vault: key, list: false, type: null, record: null, tables: false, fresh: null })} onRecord={(vault, record) => go({ vault, record, tables: false, fresh: null })}

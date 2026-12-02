@@ -845,7 +845,7 @@ export default function AppletScreen() {
   // Parachute's own Vault: a vault found on a Parachute since (made in the console, on another device, by an AI) is told
   // to its list at once (vault/newVaults.ts), so it shows with no reload (T-476)
   const isVaultApplet = !!entry && officialOf(entry.noteId) === "vault";
-  useEffect(() => (isVaultApplet ? subscribeNewVaults(() => sessionNow.current?.sendEvent("vault.fresh", {})) : undefined), [isVaultApplet]);
+  useEffect(() => (isVaultApplet ? subscribeNewVaults(() => sessionNow.current?.sendEvent("vault.fresh", { vaults: true })) : undefined), [isVaultApplet]);
   // kept running while hidden (shell/kept.tsx) only while it runs the person's own code, with nothing from another vault
   // (no imports from one, no embeds), and no note handed to it
   const keepable = granted && started && !!page && !handed && !sized && !!rec && isMine(rec) && loaded.state === "ok" && loaded.imports.every((i) => i.own && i.whose === "mine");

@@ -377,7 +377,7 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
     if (m.event === "top") { try { window.scrollTo(0, 0); } catch (e) {} return; }
-    if (m.event === "vault.fresh") { freshCbs.slice().forEach(function (f) { try { f(); } catch (e) {} }); return; }
+    if (m.event === "vault.fresh") { var fw = { vaults: !!(m.data && m.data.vaults) }; freshCbs.slice().forEach(function (f) { try { f(fw); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
     if (m.event === "services.events") {

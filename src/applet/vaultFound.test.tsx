@@ -18,7 +18,7 @@ configure({ asyncUtilTimeout: 5000 });
 const cy = { key: "cy", name: "cy", host: "cloud.example", mine: true, home: true, level: "write" as const, cloud: true, view: null, hidden: false };
 let several = false;
 let others: unknown[] = [];
-const fresh = new Set<() => void>();
+const fresh = new Set<(w: { vaults: boolean }) => void>();
 const kit = {
   ...KitParts, ...KitScreen, ...KitData, when,
   Note: ({ body }: { body: string }) => <div>{body}</div>,
@@ -28,7 +28,7 @@ const kit = {
   toast: () => {},
   ready: vi.fn(async () => ({})),
   onLaunch: () => () => {}, onShown: () => () => {}, onBack: () => () => {},
-  onFresh: (cb: () => void) => { fresh.add(cb); return () => { fresh.delete(cb); }; },
+  onFresh: (cb: (w: { vaults: boolean }) => void) => { fresh.add(cb); return () => { fresh.delete(cb); }; },
   vaults: {
     list: vi.fn(async () => [{ ...cy, several }]),
     others: vi.fn(async () => others),
@@ -56,10 +56,15 @@ describe("Vault with one vault, when the app finds another made elsewhere", () =
     await screen.findByRole("heading", { name: "Notes" });
     expect(screen.queryByRole("button", { name: "Your vaults" })).toBeNull();
 
-    // made in the console; the shell's listing finds it and tells Vault (vault.fresh)
+    // a note that changed in the one vault: the list isn't asked again
+    const asked = kit.vaults.list.mock.calls.length;
+    await act(async () => { fresh.forEach((f) => f({ vaults: false })); });
+    expect(kit.vaults.list.mock.calls.length).toBe(asked);
+
+    // made in the console; the shell's listing finds it and tells Vault (vault.fresh, vaults)
     several = true;
     others = [{ ref: "cloud.example wren", name: "wren", host: "cloud.example", mine: true, may: null, hidden: false, elsewhere: false, page: null }];
-    await act(async () => { fresh.forEach((f) => f()); });
+    await act(async () => { fresh.forEach((f) => f({ vaults: true })); });
 
     fireEvent.click(await screen.findByRole("button", { name: "Your vaults" }));
     await screen.findByText("wren");
