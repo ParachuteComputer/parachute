@@ -49,15 +49,27 @@ fn no(code: &'static str, message: impl Into<String>) -> Refusal {
 // ── the declaration ──
 
 /// `program` on an http service, checked: `client` the app's client metadata URL, `scope` what this token may do,
-/// `proxy` the AppView a platform method is sent on to (`did:web:…#atproto_appview`), and `methods` the scope's
-/// platform methods, which are the only ones sent with it (besides who am I).
+/// `proxy` the AppView a platform method is sent on to (`did:web:…` or `did:plc:…`, `#atproto_appview`), and `methods`
+/// the scope's platform methods, which are the only ones sent with it (besides who am I). `circles`: the circles the
+/// person picked for this applet (their collectives' DIDs), when the scope reaches circles (`CIRCLE_SPACE`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     pub client: String,
     pub scope: String,
     pub proxy: String,
     pub methods: Vec<String>,
+    pub circles: Vec<String>,
 }
+
+/// The one `space:` word a program may ask for: every circle the person is in. Techne's program door takes a scope word
+/// only as the app's client metadata lists it (tried on staging, 12-01: `…circle?skey=<one circle>` is refused unless
+/// listed itself), and a public file can't list each person's circles. So the token reaches every circle, and the shell
+/// holds it to the ones picked: every call on a service with this word names its `collective`, one of `circles`.
+pub const CIRCLE_SPACE: &str = "space:pub.techne.draft.space.circle?authority=*";
+const MAX_CIRCLES: usize = 8;
+/// The calls whose posts are kept, and the call that may delete only those (`Programs::created`).
+pub const CREATE_POST: &str = "social.scenius.createCirclePost";
+pub const DELETE_POST: &str = "social.scenius.deleteCirclePost";
 
 /// An atproto NSID: lowercase authority segments, then a name (as src/applet/techne.ts `NSID`).
 pub fn nsid_ok(s: &str) -> bool {
@@ -85,9 +97,15 @@ fn did_web_ok(d: &str) -> bool {
     !host.is_empty() && host.len() <= 253 && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-') && port.map_or(true, |p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// A `did:plc:` (24 base32 characters), as an AppView on its own PLC is (Techne's staging) and a collective is.
+fn did_plc_ok(d: &str) -> bool {
+    d.strip_prefix("did:plc:").is_some_and(|k| k.len() == 24 && k.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b)))
+}
+
 /// Check `program` against its service's address (an http prefix ending in `/xrpc/`).
 pub fn parse(x: Option<&Value>, service_url: &Url) -> Result<Program, String> {
-    let o = x.and_then(Value::as_object).filter(|o| o.len() == 3 && ["client", "scope", "proxy"].iter().all(|k| o.contains_key(*k))).ok_or("program is {client, scope, proxy}")?;
+    let shape = |o: &&serde_json::Map<String, Value>| ["client", "scope", "proxy"].iter().all(|k| o.contains_key(*k)) && o.keys().all(|k| ["client", "scope", "proxy", "circles"].contains(&k.as_str()));
+    let o = x.and_then(Value::as_object).filter(shape).ok_or("program is {client, scope, proxy, circles?}")?;
     if !service_url.path().ends_with("/xrpc/") {
         return Err("a program's service is its PDS's /xrpc/".into());
     }
@@ -96,7 +114,7 @@ pub fn parse(x: Option<&Value>, service_url: &Url) -> Result<Program, String> {
     if raw.as_str() != Some(client.as_str()) {
         return Err("program.client is the app's client metadata URL, written plainly".into());
     }
-    let proxy = o.get("proxy").and_then(Value::as_str).filter(|p| p.strip_suffix("#atproto_appview").is_some_and(did_web_ok)).ok_or("program.proxy is an AppView: did:web:<host>#atproto_appview")?;
+    let proxy = o.get("proxy").and_then(Value::as_str).filter(|p| p.strip_suffix("#atproto_appview").is_some_and(|d| did_web_ok(d) || did_plc_ok(d))).ok_or("program.proxy is an AppView: did:web:<host> or did:plc:<key>, then #atproto_appview")?;
     let aud = format!("?aud={}", proxy.replace('#', "%23"));
     let scope = o.get("scope").and_then(Value::as_str).ok_or("program.scope is a string")?;
     let words: Vec<&str> = scope.split(' ').collect();
@@ -104,14 +122,74 @@ pub fn parse(x: Option<&Value>, service_url: &Url) -> Result<Program, String> {
         return Err("program.scope is atproto, then at most 15 platform methods".into());
     }
     let mut methods: Vec<String> = Vec::new();
+    let mut circle_space = false;
     for w in &words[1..] {
+        if *w == CIRCLE_SPACE && !circle_space {
+            circle_space = true;
+            continue;
+        }
         let m = w.strip_prefix("rpc:").and_then(|r| r.strip_suffix(aud.as_str())).filter(|m| nsid_ok(m) && !m.starts_with("com.atproto."));
         match m {
             Some(m) if !methods.iter().any(|x| x == m) => methods.push(m.to_string()),
             _ => return Err(format!("program.scope: {w:?} isn't one platform method of {proxy}, once")),
         }
     }
-    Ok(Program { client: client.as_str().to_string(), scope: scope.to_string(), proxy: proxy.to_string(), methods })
+    let mut circles: Vec<String> = Vec::new();
+    match o.get("circles") {
+        None => {}
+        Some(Value::Array(cs)) if cs.len() <= MAX_CIRCLES => {
+            for c in cs {
+                match c.as_str().filter(|c| did_plc_ok(c) || did_web_ok(c)) {
+                    Some(c) if !circles.iter().any(|x| x == c) => circles.push(c.to_string()),
+                    _ => return Err("program.circles is a list of collectives' DIDs, each once".into()),
+                }
+            }
+        }
+        _ => return Err("program.circles is a short list".into()),
+    }
+    // a token that reaches circles goes only with the circles picked; circles without that word would be a promise
+    // nobody keeps
+    if circle_space != !circles.is_empty() {
+        return Err(format!("program: circles go with {CIRCLE_SPACE}, and it with at least one circle"));
+    }
+    Ok(Program { client: client.as_str().to_string(), scope: scope.to_string(), proxy: proxy.to_string(), methods, circles })
+}
+
+/// The `collective` a call names: its query's for a GET, its JSON body's for a POST (once, a string).
+pub fn collective_of(method: &str, url: &Url, body: Option<&[u8]>) -> Option<String> {
+    if method == "GET" {
+        let mut vs = url.query_pairs().filter(|(k, _)| k == "collective").map(|(_, v)| v.into_owned());
+        let v = vs.next()?;
+        return if vs.next().is_none() { Some(v) } else { None };
+    }
+    let v: Value = serde_json::from_slice(body?).ok()?;
+    v.get("collective").and_then(Value::as_str).map(str::to_string)
+}
+
+/// On a service that reaches circles, may this call go: who am I, or a call naming one of the circles picked.
+pub fn circle_ok(p: &Program, nsid: &str, method: &str, url: &Url, body: Option<&[u8]>) -> Result<(), String> {
+    if p.circles.is_empty() || nsid == WHO_AM_I {
+        return Ok(());
+    }
+    match collective_of(method, url, body) {
+        Some(c) if p.circles.contains(&c) => Ok(()),
+        Some(_) => Err("that circle isn't one you picked for it".into()),
+        None => Err("a call here names the circle (collective) it is for".into()),
+    }
+}
+
+/// A delete's `{collective, rkey}`, as the post it would delete is kept (`collective rkey`).
+pub fn delete_key(body: Option<&[u8]>) -> Option<String> {
+    let v: Value = serde_json::from_slice(body?).ok()?;
+    let (c, r) = (v.get("collective")?.as_str()?, v.get("rkey")?.as_str()?);
+    (!r.is_empty() && r.len() <= 512 && !r.contains(' ')).then(|| format!("{c} {r}"))
+}
+/// A create's answer, as the post it made is kept: its collective and the rkey of the `uri` it answered.
+pub fn created_key(body: Option<&[u8]>, answer: &[u8]) -> Option<String> {
+    let c = serde_json::from_slice::<Value>(body?).ok()?.get("collective")?.as_str()?.to_string();
+    let uri = serde_json::from_slice::<Value>(answer).ok()?.get("uri")?.as_str()?.to_string();
+    let rkey = uri.strip_prefix("at://")?.rsplit('/').next()?.to_string();
+    (!rkey.is_empty() && rkey.len() <= 512 && !rkey.contains(' ')).then(|| format!("{c} {rkey}"))
 }
 
 /// The method a request names (its path under `/xrpc/`, before any query), when the token may be sent with it: who am I,
@@ -471,6 +549,52 @@ mod tests {
         }
         assert!(parse(None, &url()).is_err());
         assert!(parse(Some(&decl("atproto")), &Url::parse("https://pds.techne.town/").unwrap()).is_err(), "only under /xrpc/");
+    }
+
+    #[test]
+    fn an_appview_on_its_own_plc_and_the_circles_space_go_only_with_circles_picked() {
+        let staging = "did:plc:3kq2zbktb5riq7mof3noi5n7";
+        let aud = format!("{staging}%23atproto_appview");
+        let d = |scope: String, circles: Value| json!({ "client": "https://parachute.computer/techne/staging/client-metadata.json", "scope": scope, "proxy": format!("{staging}#atproto_appview"), "circles": circles });
+        let u = Url::parse("https://pds.beacon-staging.gitcoin.co/xrpc/").unwrap();
+        let c = "did:plc:garden2circle2aaaaaaaaaa";
+        let ok = parse(Some(&d(format!("atproto rpc:social.scenius.listCirclePosts?aud={aud} {CIRCLE_SPACE}"), json!([c]))), &u).unwrap();
+        assert_eq!((ok.methods.len(), ok.circles.as_slice()), (1, [c.to_string()].as_slice()));
+        for (scope, circles) in [
+            (format!("atproto rpc:social.scenius.listCirclePosts?aud={aud} {CIRCLE_SPACE}"), json!([])), // the space with no circle
+            (format!("atproto rpc:social.scenius.listCirclePosts?aud={aud}"), json!([c])),               // circles with no space
+            (format!("atproto {CIRCLE_SPACE} {CIRCLE_SPACE}"), json!([c])),
+            (format!("atproto space:pub.techne.draft.space.circle?authority=*&skey={c}"), json!([c])),
+            ("atproto space:*?authority=*".to_string(), json!([c])),
+            (format!("atproto {CIRCLE_SPACE}"), json!([c, c])),
+            (format!("atproto {CIRCLE_SPACE}"), json!(["did:plc:short"])),
+            (format!("atproto {CIRCLE_SPACE}"), json!(["did:key:zQ3sh"])),
+            (format!("atproto rpc:social.scenius.getProfile?aud=did:web:techne.computer%23atproto_appview"), Value::Null),
+        ] {
+            let mut x = d(scope.clone(), circles.clone());
+            if circles.is_null() {
+                x.as_object_mut().unwrap().remove("circles");
+            }
+            assert!(parse(Some(&x), &u).is_err(), "{scope} {circles}");
+        }
+    }
+
+    #[test]
+    fn a_circle_call_names_a_circle_picked_and_a_delete_is_kept_by_collective_and_rkey() {
+        let c = "did:plc:garden2circle2aaaaaaaaaa";
+        let p = Program { client: String::new(), scope: String::new(), proxy: String::new(), methods: vec![], circles: vec![c.into()] };
+        let get = |q: &str| Url::parse(&format!("https://p.example/xrpc/m?{q}")).unwrap();
+        assert!(circle_ok(&p, "m", "GET", &get(&format!("collective={c}")), None).is_ok());
+        assert!(circle_ok(&p, WHO_AM_I, "GET", &get(""), None).is_ok());
+        for q in ["", "collective=did:plc:bikes22circle2aaaaaaaaaa", &format!("collective={c}&collective=did:plc:bikes22circle2aaaaaaaaaa")] {
+            assert!(circle_ok(&p, "m", "GET", &get(q), None).is_err(), "{q}");
+        }
+        assert!(circle_ok(&p, "m", "POST", &get(""), Some(format!(r#"{{"collective":"{c}"}}"#).as_bytes())).is_ok());
+        assert!(circle_ok(&p, "m", "POST", &get(&format!("collective={c}")), Some(b"{}")).is_err(), "a POST is judged by its body");
+        let body = format!(r#"{{"collective":"{c}","post":{{"text":"x"}}}}"#);
+        assert_eq!(created_key(Some(body.as_bytes()), br#"{"uri":"at://did:plc:me/pub.techne.draft.post/3mabc","cid":"x"}"#), Some(format!("{c} 3mabc")));
+        assert_eq!(delete_key(Some(format!(r#"{{"collective":"{c}","rkey":"3mabc"}}"#).as_bytes())), Some(format!("{c} 3mabc")));
+        assert_eq!(delete_key(Some(format!(r#"{{"collective":"{c}","rkey":"3m abc"}}"#).as_bytes())), None);
     }
 
     #[test]

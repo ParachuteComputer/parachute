@@ -6,7 +6,7 @@
 // through the shell's own broker for the AppView, which signs it with the person's key; the applet never sees either.
 import { ContractError, ERROR_CODES, hasOnly, plain } from "../contract.ts";
 import type { UniModule } from "../router.ts";
-import { checkCall, type Techne, type TechneCap } from "../techne.ts";
+import { checkCall, collectiveOf, METHODS, type Techne, type TechneCap } from "../techne.ts";
 import { notTapped } from "./app.ts";
 
 export type TechneDeps = {
@@ -20,6 +20,8 @@ export type TechneDeps = {
   send(http: "GET" | "POST", nsid: string, params: Record<string, string>, input: unknown): Promise<{ status: number; body: unknown }>;
   /** Who the shell signs in as. */
   me(): Promise<{ did: string; handle?: string }>;
+  /** The circles the person ticked for it (collectives' DIDs). */
+  circles(): Promise<readonly string[]>;
 };
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
@@ -47,6 +49,13 @@ export function createTechneModule(t: Techne | null, deps: TechneDeps): UniModul
           ? ok({ method: p.method, params: (p.params ?? {}) as Call["params"], input: p.input }) : no),
         run: async (c: Call) => {
           const techne = need();
+          // a circle method names one of the circles the person ticked on its card, or it goes nowhere (and Rust checks
+          // it again): asked before any write's sheet, so no one is asked for what couldn't go anyway
+          if (Object.prototype.hasOwnProperty.call(METHODS, c.method) && METHODS[c.method].circle) {
+            const circle = collectiveOf(METHODS[c.method].http, c.params, c.input);
+            if (typeof circle !== "string" || !(techne.circles ?? []).some((x) => x.id === circle)) throw new ContractError(ERROR_CODES.outOfScope, "that circle isn't one its card names");
+            if (!(await deps.circles()).includes(circle)) throw new ContractError(ERROR_CODES.notGranted, "that circle isn't one you ticked for it");
+          }
           // a read needs nothing held: what it holds is read only for a write
           let check = checkCall(techne, new Set(), c.method);
           if (!check.ok && "ask" in check) check = checkCall(techne, await deps.held(), c.method);

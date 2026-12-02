@@ -10,7 +10,7 @@ import { clientFor, keptClientFor } from "../vault/client";
 import { isMine } from "../vault/whose";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
 import { stripExt } from "./contract";
-import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
+import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, circlesIn, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
 import type { VaultRef } from "./vaultPick";
 import { deviceAgent } from "../shell/agent";
 import { withdrawCarried } from "./carriedStore";
@@ -101,14 +101,14 @@ async function eventsFor(home: VaultRecord, s: Subject, kept: boolean): Promise<
  *  answer differs, so a taking back stops the applet as soon as that read answers (review finding 16).
  *  `scope`: the asks' hash; for an applet that reaches across vaults, made from the pick the newest approval holds
  *  (docs/ACCESS.md proposal 5): read first, then hashed, then decided. The pick that runs is `content.vaults`. */
-export async function approvalFor(s: Subject, code: string, scope: string | ((vaults: VaultRef[] | null) => Promise<string>), now = Date.now(), kept = true): Promise<Decision | null> {
+export async function approvalFor(s: Subject, code: string, scope: string | ((vaults: VaultRef[] | null, circles: string[] | null) => Promise<string>), now = Date.now(), kept = true): Promise<Decision | null> {
   const home = homeVault();
   if (!home || !(await approvalsHere())) return null;
   // `kept: false`: from the home vault itself, not the copy kept of it (a Techne write, which can't be undone, waits for
   // a taking back made on another device: docs/design/TECHNE.md)
   const events = await eventsFor(home, s, kept);
   const trusted = await trustedNow(true);
-  const asks = typeof scope === "string" ? scope : await scope(pickIn(events, s, trusted, now, floorOf(s)));
+  const asks = typeof scope === "string" ? scope : await scope(pickIn(events, s, trusted, now, floorOf(s)), circlesIn(events, s, trusted, now, floorOf(s)));
   const d = decide(events, s, code, asks, trusted, now, floorOf(s));
   const newest = d.run ? d.content : d.newest;
   if (newest && (d.run || d.why !== "older")) raiseFloor(s, newest.n + (newest.approved ? 0 : 0.5));
@@ -118,12 +118,12 @@ export async function approvalFor(s: Subject, code: string, scope: string | ((va
 /** Sign (on this device, after its unlock) and write an approval of this exact code, or with `approved: false` the
  *  taking back of one. Throws when it can't be signed (no key, the unlock cancelled, a wrong passcode); `written`
  *  says whether it reached the home vault. */
-export async function signApproval(o: { subject: Subject; name: string; approved: boolean; code: string; scope: string; face?: string[]; passcode?: string | null; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null;
+export async function signApproval(o: { subject: Subject; name: string; approved: boolean; code: string; scope: string; face?: string[]; passcode?: string | null; runs?: "sealed" | "approved-code"; vaults?: readonly VaultRef[] | null; circles?: readonly string[] | null;
   /** Told as soon as it is signed, before it is written to the home vault (a pick holds here at once). */ signed?: (c: Content) => void }): Promise<{ ev: SignedEvent; written: boolean }> {
   const home = homeVault();
   const native = await nativeNow();
   if (!home || !native) throw new Error("Approving for every device needs the Parachute app with your key.");
-  const content = approvalContent({ subject: o.subject, approved: o.approved, code: o.code, scope: o.scope, now: Date.now(), seen: floorOf(o.subject), face: o.face, device: deviceName(), runs: o.runs, vaults: o.vaults });
+  const content = approvalContent({ subject: o.subject, approved: o.approved, code: o.code, scope: o.scope, now: Date.now(), seen: floorOf(o.subject), face: o.face, device: deviceName(), runs: o.runs, vaults: o.vaults, circles: o.circles });
   const ev = await native.approvalSign(JSON.stringify(content), dOf(o.subject), o.name, o.passcode ?? null) as SignedEvent;
   raiseFloor(o.subject, content.n + (o.approved ? 0 : 0.5));
   writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(o.subject)]: ev });

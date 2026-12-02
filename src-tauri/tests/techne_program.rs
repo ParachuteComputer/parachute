@@ -13,7 +13,13 @@ use nostr::Keys;
 use parachute_lib::services::{sha256_hex, Applet, Broker, HttpReq, Role};
 use serde_json::{json, Value};
 
-const READ: [&str; 7] = ["social.scenius.getProfile", "pub.techne.draft.query.listRecords", "pub.techne.draft.query.getRecords", "pub.techne.draft.query.countRecords", "social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles"];
+const READ: [&str; 4] = ["social.scenius.getProfile", "pub.techne.draft.query.listRecords", "pub.techne.draft.query.getRecords", "pub.techne.draft.query.countRecords"];
+const READ_CIRCLES: [&str; 3] = ["social.scenius.listCirclePosts", "social.scenius.getCircleThread", "social.scenius.listCircleProfiles"];
+const POST: [&str; 2] = ["social.scenius.createCirclePost", "social.scenius.deleteCirclePost"];
+const CIRCLE_SPACE: &str = "space:pub.techne.draft.space.circle?authority=*";
+/// Made up: the circle the person ticked, and one they didn't.
+const GARDEN: &str = "did:plc:garden2circle2aaaaaaaaaa";
+const BIKES: &str = "did:plc:bikes22circle2aaaaaaaaaa";
 
 struct Techne {
     child: Child,
@@ -70,10 +76,16 @@ impl Techne {
     fn scope(&self, methods: &[&str]) -> String {
         std::iter::once("atproto".to_string()).chain(methods.iter().map(|m| format!("rpc:{m}?aud={}%23atproto_appview", self.did))).collect::<Vec<_>>().join(" ")
     }
-    /// As the shell declares them (src/applet/techne.ts techneServices): who am I, read, post.
+    /// As the shell declares them (src/applet/techne.ts techneServices), with Garden ticked: who am I, public reads,
+    /// circle reads and posting, each with its own token.
     fn services(&self) -> Vec<Value> {
         let s = |id: &str, scope: String| json!({ "id": id, "kind": "http", "url": format!("{}/xrpc/", self.origin), "auth": "program", "program": { "client": self.client, "scope": scope, "proxy": format!("{}#atproto_appview", self.did) } });
-        vec![s("techne-me", "atproto".into()), s("techne-read", self.scope(&READ)), s("techne-post", self.scope(&["social.scenius.createCirclePost"]))]
+        let c = |id: &str, scope: String| {
+            let mut v = s(id, format!("{scope} {CIRCLE_SPACE}"));
+            v["program"]["circles"] = json!([GARDEN]);
+            v
+        };
+        vec![s("techne-me", "atproto".into()), s("techne-read", self.scope(&READ)), c("techne-read-circles", self.scope(&READ_CIRCLES)), c("techne-post-circles", self.scope(&POST))]
     }
 }
 
@@ -88,6 +100,11 @@ fn applet(subject: &str) -> Applet {
 }
 fn get(path: &str) -> HttpReq {
     HttpReq { method: "GET".into(), path: path.into(), ..Default::default() }
+}
+fn post(path: &str, v: Value) -> HttpReq {
+    let mut r = HttpReq { method: "POST".into(), path: path.into(), body: Some(B64.encode(v.to_string())), ..Default::default() };
+    r.headers.insert("content-type".into(), "application/json".into());
+    r
 }
 fn body(res: &parachute_lib::services::HttpRes) -> Value {
     serde_json::from_slice(&B64.decode(&res.body).unwrap()).unwrap_or(Value::Null)
@@ -113,7 +130,7 @@ async fn signs_in_as_a_program_and_calls_with_one_token_per_applet_and_capabilit
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["pubkey"], k.public_key().to_hex());
     assert_eq!(calls[0]["scope"], t.scope(&READ), "read's token has read's methods only");
-    assert_eq!(t.sign_ins(), 2, "one for who am I, one for read; none for post, which wasn't used");
+    assert_eq!(t.sign_ins(), 2, "one for who am I, one for read; none for the circles or post, which weren't used");
 
     // again, and from a new session of the same applet: the same tokens
     assert_eq!(b.http(&k, &Role::Everyday, "s1", "techne-read", &get("pub.techne.draft.query.countRecords")).await.unwrap().status, 501, "the stand-in has no countRecords: it got past the door");
@@ -143,8 +160,20 @@ async fn a_token_does_only_its_capabilitys_methods() {
     let Some(mut t) = Techne::start(&[(&k, true)]) else { return };
     let b = broker("scope");
     b.open(&k, "s", &applet("vault:home/techne@1"), &t.services(), &[]).unwrap();
-    // who am I's token can't read a profile; read's can't post; neither is asked of the server at all
-    for (svc, r) in [("techne-me", get("social.scenius.getProfile?did=x")), ("techne-read", HttpReq { method: "POST".into(), path: "social.scenius.createCirclePost".into(), body: Some(B64.encode(b"{}")), ..Default::default() }), ("techne-read", get("com.atproto.repo.deleteRecord")), ("techne-read", get("../oauth/program/challenge"))] {
+    // who am I's token can't read a profile; read's can't post or read a circle; the circles' tokens go only to the
+    // circle ticked, and only with a collective; none of these is asked of the server at all
+    for (svc, r) in [
+        ("techne-me", get("social.scenius.getProfile?did=x")),
+        ("techne-read", post("social.scenius.createCirclePost", json!({ "collective": GARDEN }))),
+        ("techne-read", get(&format!("social.scenius.listCirclePosts?collective={GARDEN}"))),
+        ("techne-read", get("com.atproto.repo.deleteRecord")),
+        ("techne-read", get("../oauth/program/challenge")),
+        ("techne-read-circles", get(&format!("social.scenius.listCirclePosts?collective={BIKES}"))),
+        ("techne-read-circles", get(&format!("social.scenius.listCirclePosts?collective={GARDEN}&collective={BIKES}"))),
+        ("techne-read-circles", get("social.scenius.listCirclePosts")),
+        ("techne-post-circles", post("social.scenius.createCirclePost", json!({ "collective": BIKES, "post": { "text": "x" } }))),
+        ("techne-post-circles", post("social.scenius.deleteCirclePost", json!({ "collective": GARDEN, "rkey": "3mnotmine" }))),
+    ] {
         let e = b.http(&k, &Role::Everyday, "s", svc, &r).await.unwrap_err();
         assert_eq!(e.code, "out_of_scope", "{svc} {}", r.path);
     }
@@ -190,4 +219,35 @@ async fn the_switch_off_or_an_unknown_key_is_the_doors_own_no() {
     t.say(&format!("off {}", k.public_key().to_hex()));
     let r = b.http(&k, &Role::Everyday, "s", "techne-me", &get("com.atproto.server.getSession")).await.unwrap();
     assert_eq!((r.status, body(&r)["error"].as_str()), (403, Some("access_denied")), "{}", body(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_reads_and_posts_in_the_circle_ticked_and_deletes_only_what_it_posted() {
+    let k = Keys::generate();
+    let Some(mut t) = Techne::start(&[(&k, true)]) else { return };
+    let b = broker("circles");
+    b.open(&k, "s", &applet("vault:home/techne@1"), &t.services(), &[]).unwrap();
+    let made = b.http(&k, &Role::Everyday, "s", "techne-post-circles", &post("social.scenius.createCirclePost", json!({ "collective": GARDEN, "post": { "text": "Tomatoes at the garden", "createdAt": "2026-12-01T12:00:00Z" } }))).await.unwrap();
+    assert_eq!(made.status, 200, "{}", body(&made));
+    let rkey = body(&made)["uri"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
+    let list = b.http(&k, &Role::Everyday, "s", "techne-read-circles", &get(&format!("social.scenius.listCirclePosts?collective={GARDEN}"))).await.unwrap();
+    assert_eq!(body(&list)["posts"].as_array().map(Vec::len), Some(1), "{}", body(&list));
+    // the circles' tokens asked for the circles' space; the public one didn't
+    let scopes: Vec<String> = t.seen().iter().filter(|s| s["nsid"] == "/oauth/program/challenge").map(|s| serde_json::from_str::<Value>(s["body"].as_str().unwrap()).unwrap()["scope"].as_str().unwrap().to_string()).collect();
+    assert!(scopes.iter().all(|x| x.ends_with(CIRCLE_SPACE)), "{scopes:?}");
+
+    // another applet, the same key, can't delete it: it didn't post it
+    b.open(&k, "other", &applet("vault:home/other@1"), &t.services(), &[]).unwrap();
+    let del = post("social.scenius.deleteCirclePost", json!({ "collective": GARDEN, "rkey": rkey }));
+    assert_eq!(b.http(&k, &Role::Everyday, "other", "techne-post-circles", &del).await.unwrap_err().code, "out_of_scope");
+    // it can, once, and only after the broker starts again from the same folder (what it posted is kept on disk)
+    let dir = b.dir_for_tests();
+    drop(b);
+    let b = Broker::new(dir).unwrap();
+    b.open(&k, "s", &applet("vault:home/techne@1"), &t.services(), &[]).unwrap();
+    let r = b.http(&k, &Role::Everyday, "s", "techne-post-circles", &del).await.unwrap();
+    assert_eq!((r.status, body(&r)["deleted"].as_bool()), (200, Some(true)), "{}", body(&r));
+    assert_eq!(b.http(&k, &Role::Everyday, "s", "techne-post-circles", &del).await.unwrap_err().code, "out_of_scope", "forgotten once deleted");
+    let list = b.http(&k, &Role::Everyday, "s", "techne-read-circles", &get(&format!("social.scenius.listCirclePosts?collective={GARDEN}"))).await.unwrap();
+    assert_eq!(body(&list)["posts"].as_array().map(Vec::len), Some(0));
 }
