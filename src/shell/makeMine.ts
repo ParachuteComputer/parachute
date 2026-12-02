@@ -5,7 +5,7 @@
 //                  Parachute's was on the open bundle's bar, and makes it the home applet when Parachute's was the home.
 //   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
 import { BUNDLED, officialId, officialNow, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
-import { copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
+import { copyFilesOf, copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { stripExt } from "../applet/contract";
 import { clientFor } from "../vault/client";
@@ -44,6 +44,8 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
     // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
     const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
     const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
+    // its own files first (a folder applet), so the copy never runs without them
+    for (const f of copyFilesOf(o, note.path)) await c.createNote(f as Parameters<typeof c.createNote>[0]);
     made = { id: (await c.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
     await refreshApplets(home).catch(() => false);
   }

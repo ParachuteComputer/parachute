@@ -105,5 +105,7 @@ export default defineConfig({
   server: { port: 1420, strictPort: true, headers },
   preview: { headers },
   build: { target: "es2022" },
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}", "packages/applet-kit/src/**/*.test.{ts,tsx}", "packages/applet-host/src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"], globals: false },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}", "packages/applet-kit/src/**/*.test.{ts,tsx}", "packages/applet-host/src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"], globals: false,
+    // Parachute's own folder applets' CSS, read as text into the app (src/applet/officialFiles.ts `?raw`): as written, not emptied
+    css: { include: [/[\\/]applets[\\/][^\\/]+[\\/][^\\/]+\.css(?:\?|$)/] } },
 });
