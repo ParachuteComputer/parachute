@@ -2756,7 +2756,6 @@ export default function Library() {
       toast("Quote note saved.");
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
-      if (conflict) void load();
       toast(conflict ? "Someone else changed this quote. Close and open it again." : `Could not save note: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       if (mounted.current) setSavingQuoteEdit(false);

@@ -1656,7 +1656,6 @@ export default function People() {
       void load();
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
-      if (conflict && shown.current === id) void openPerson(id);
       toast(conflict ? `Someone else changed ${title}. Copy your text, Cancel, and edit again.` : `Not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       setSavingBody((x) => (x === id ? null : x));

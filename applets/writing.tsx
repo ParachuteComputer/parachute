@@ -593,7 +593,8 @@ const PieceEditor = memo(function PieceEditor({
   bodyRef.current = body;
   const savedBodyRef = useRef(initialBody);
   const baseRef = useRef<string | null>(initialDraft?.base ?? baseUpdatedAt);
-  const baseRevRef = useRef<string | null>(initialDraft?.baseRev ?? baseBodyRev ?? null);
+  // a kept draft's own (none if it kept none: never the body read now, which its words weren't written over)
+  const baseRevRef = useRef<string | null>(initialDraft ? initialDraft.baseRev ?? null : baseBodyRev ?? null);
   const statusRef = useRef(status);
   statusRef.current = status;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -613,8 +614,7 @@ const PieceEditor = memo(function PieceEditor({
     if (was.initialBody === initialBody && was.baseUpdatedAt === baseUpdatedAt && was.baseBodyRev === baseBodyRev) return;
     lastProps.current = { initialBody, baseUpdatedAt, baseBodyRev };
     if (!baseUpdatedAt || statusRef.current === "conflict") return; // after a conflict, Reload piece makes a new editor
-    const revMoved = !!baseBodyRev && baseBodyRev !== baseRevRef.current;
-    if (baseRef.current && baseUpdatedAt <= baseRef.current && !revMoved) return; // this editor has it already
+    if (baseRef.current && baseUpdatedAt <= baseRef.current) return; // this editor has it already
     const sameOwn = ownVersion.get(pieceId) === baseUpdatedAt && (!baseBodyRev || ownBodyRev.get(pieceId) === baseBodyRev);
     if (sameOwn) {
       // this applet's own save, landed after the editor that made it was gone: the words here build on it
@@ -736,8 +736,9 @@ const PieceEditor = memo(function PieceEditor({
       const base = baseRef.current;
       if (!base) throw new Error("This piece has no version to change. Reload it first.");
       const run = vault.updateRecord(pieceId, { if_updated_at: base, fields }).then((updated: VaultRec) => {
+        // the body's revision stays the one this editor's words were written over: the reply's is of the body as the hub
+        // has it now, a transcript's words in it maybe, which these words would write over
         baseRef.current = updated.updatedAt ?? base;
-        if (updated.body_rev !== undefined) baseRevRef.current = updated.body_rev ?? null;
         if (updated.updatedAt) {
           ownVersion.set(pieceId, updated.updatedAt);
           ownBodyRev.set(pieceId, baseRevRef.current);
@@ -1353,7 +1354,7 @@ export default function Writing() {
         const updated: VaultRec = await editor.changeFields({ stage: next });
         setSelectedPiece((prev) =>
           prev && prev.id === updated.id
-            ? { ...prev, ...updated, fields: { ...(prev.fields ?? {}), stage: next } }
+            ? { ...prev, ...updated, body_rev: prev.body_rev, fields: { ...(prev.fields ?? {}), stage: next } }
             : prev,
         );
         toast(`Moved to ${STAGE_LABELS[next]}.`);

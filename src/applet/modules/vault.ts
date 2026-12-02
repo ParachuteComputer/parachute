@@ -590,7 +590,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     try {
       const saved = await deps.save(note.id, b.content as string | undefined, b.if_updated_at, change);
       forget(ref, note.id, note.path, saved.id, saved.path);
-      return json(200, "OK", publicNote({ ...saved, path: saved.path ?? note.path }, false));
+      // a change without a body answers without a body_rev: the hub's is of the body as it is now (a transcript's words
+      // in it, maybe), not of the words the applet holds, and a save with it would write over them
+      const out = publicNote({ ...saved, path: saved.path ?? note.path }, false);
+      if (b.content === undefined) delete out.body_rev;
+      return json(200, "OK", out);
     } catch (e) {
       if (e instanceof ContractError) throw e;
       return /^(error:\s*)?conflict:/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");

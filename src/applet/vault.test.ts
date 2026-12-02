@@ -1071,6 +1071,10 @@ describe("body_rev and if_body_rev (core #210)", () => {
     expect(edited.status).toBe(200);
     expect(edited.body.body_rev).toBe("0123456789abcdef");
     expect(saved).toEqual([{ id: "r1", content: "buttered toast", if_body_rev: "0123456789abcdef" }]);
+    // a change without a body answers without one: the hub's is of its body now, not of the words the applet holds
+    const typed = await frame().fetch("PATCH", "/api/notes/r1", { if_updated_at: "2026-11-02", metadata: { rating: 4 } });
+    expect(typed.status).toBe(200);
+    expect("body_rev" in typed.body).toBe(false);
   });
 
   it("rejects invalid if_body_rev and empty updates with only guards, and maps body_rev conflict to 409", async () => {

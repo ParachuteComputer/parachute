@@ -145,7 +145,6 @@ export default function Starter() {
       await load();
     } catch (e) {
       const conflict = (e as { status?: number })?.status === 409;
-      if (conflict && shown.current === id) void openItem(id);
       toast(conflict ? `Someone else changed ${title}. Copy your text, Cancel, and edit it again.` : `${title} not saved: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       setSaving((x) => (x === id ? null : x));

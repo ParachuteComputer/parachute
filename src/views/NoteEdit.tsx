@@ -137,7 +137,7 @@ export default function NoteEdit() {
         }
       }
       const at = force ? (updatedOf(theirs) ?? conflictAt ?? base.current ?? updatedOf(note)) : base.current ?? updatedOf(note);
-      const rev = force ? (bodyRevOf(theirs) ?? conflictRev) : baseRev.current ?? bodyRevOf(note);
+      const rev = force ? (bodyRevOf(theirs) ?? conflictRev) : baseRev.current;
       const changed = fieldChanges(fields, values);
       await c.updateNote(note!.id, {
         content: text,
@@ -152,6 +152,7 @@ export default function NoteEdit() {
       if (e instanceof VaultConflictError && !isNew) {
         setConflictAt(e.currentUpdatedAt);
         setConflictRev(conflictRevOf(e));
+        setTheirs(null);
         try { setTheirs(await c.getNote(note!.id)); } catch { /* Keep mine still works, from when the hub said it changed */ }
         setState("ready"); setError("This note changed since you opened it (an AI or another device wrote to it).");
         return;

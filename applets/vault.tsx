@@ -1083,7 +1083,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
     try {
       const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       // what the save hands back shows at once (its links come with the read after)
-      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, ...(c.body !== undefined ? { body_rev: x.body_rev } : {}), links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
+      if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, body_rev: c.body !== undefined ? x.body_rev : cur.body_rev, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
       await load(); if (done) toast(done); return x;
     }
     catch (e: any) {
