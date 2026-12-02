@@ -362,13 +362,13 @@ declare module "parachute" {
   export function Pages(props: { start?: "first" | "last"; name?: string; handle?: Ref<{ toElement(el: Element): void; toEnd(): void; toStart(): void } | null>; className?: string; children?: ReactNode }): ReactNode;
   export function List(props: { label?: ReactNode; hideLabel?: boolean; rows: readonly Row[]; more?: { label: string; onPress: () => void; busy?: boolean } }): ReactNode;
   export function Card(props: { title?: ReactNode; children?: ReactNode }): ReactNode;
-  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 10). */
+  /** A figure that matters, with its name (a count, a total); several side by side in a `pa-grid` (level 12). */
   export function Figure(props: { label: ReactNode; value: ReactNode; note?: ReactNode }): ReactNode;
-  /** A status as a word in a quiet box; `wants` for the one that wants the person. Never colour alone (level 10). */
+  /** A status as a word in a quiet box; `wants` for the one that wants the person. Never colour alone (level 12). */
   export function Tag(props: { wants?: boolean; children?: ReactNode }): ReactNode;
-  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 10). */
+  /** How far along, as a bar; `label` is what a screen reader says. It shows; it is not a control (level 12). */
   export function Meter(props: { value: number; of: number; label: string }): ReactNode;
-  /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 10). */
+  /** Things on one line, apart, wrapping when there is no room; `quiet` in the small quiet text (level 12). */
   export function Row(props: { quiet?: boolean; children?: ReactNode }): ReactNode;
   /** One of two to four, side by side, and a line under it saying what the chosen one does (level 10). */
   export function Choice<T extends string>(props: { label: string; options: readonly { value: T; label: string; says?: ReactNode }[]; value: T; onChange: (value: T) => void; disabled?: boolean }): ReactNode;

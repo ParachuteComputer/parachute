@@ -319,7 +319,7 @@ A figure that matters, with its name: a count, a total.
 
 **Instead.** Never a font size of your own for a big number. Rows of things are a `List`.
 
-**In full.** A figure that matters, with its name (level 10): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.
+**In full.** A figure that matters, with its name (level 12): `label` its name, `value` the figure (a number or words, drawn large in the display face with figures that line up), `note` a quiet line under it. It stands apart as a card does; several go side by side in a `pa-grid`.
 
 ```tsx
 <div className="pa-grid">
@@ -335,7 +335,7 @@ A figure that matters, with its name: a count, a total.
 | `value` | `ReactNode` |
 | `note?` | `ReactNode` |
 
-Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+Level 12: an older app doesn't have it. Fall back for it, or give the record `"needs": 12` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ### Tag
 
@@ -345,7 +345,7 @@ A status as a word in a quiet box.
 
 **Instead.** Never a coloured pill, and never colour alone: the word says it. Something new is a row's `badge`.
 
-**In full.** A status as a word in a quiet box (level 10): the word is its children. `wants` draws it in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks), for the one that wants the person. It is never colour alone.
+**In full.** A status as a word in a quiet box (level 12): the word is its children. `wants` draws it in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks), for the one that wants the person. It is never colour alone.
 
 ```tsx
 <List label="Clients" rows={[
@@ -360,7 +360,7 @@ A status as a word in a quiet box.
 | `wants?` | `boolean` |
 | `children?` | `ReactNode` |
 
-Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+Level 12: an older app doesn't have it. Fall back for it, or give the record `"needs": 12` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ### Meter
 
@@ -370,7 +370,7 @@ How far along, as a bar.
 
 **Instead.** It shows; it is not a control. A run of days is `Days`; a choice of how much is `Fields` with a number.
 
-**In full.** How far along, as a bar (level 10): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.
+**In full.** How far along, as a bar (level 12): `value` of `of`, drawn full past it and empty for `of` 0. `label` is what a screen reader says (it is a `progressbar` with its values). It moves only by `transform`, on the theme's times, so under still it changes at once.
 
 ```tsx
 <Card title="Stretch">
@@ -385,7 +385,7 @@ How far along, as a bar.
 | `of` | `number` |
 | `label` | `string` |
 
-Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+Level 12: an older app doesn't have it. Fall back for it, or give the record `"needs": 12` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ### Row
 
@@ -395,7 +395,7 @@ Things on one line, apart, wrapping when there is no room.
 
 **Instead.** Never a flex box of your own. Buttons side by side are `pa-actions`; rows of things are a `List`.
 
-**In full.** Things on one line, apart (level 10): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.
+**In full.** Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.
 
 ```tsx
 <Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>
@@ -407,7 +407,7 @@ Things on one line, apart, wrapping when there is no room.
 | `quiet?` | `boolean` |
 | `children?` | `ReactNode` |
 
-Level 10: an older app doesn't have it. Fall back for it, or give the record `"needs": 10` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+Level 12: an older app doesn't have it. Fall back for it, or give the record `"needs": 12` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ## Taking words
 
