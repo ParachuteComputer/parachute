@@ -218,7 +218,10 @@ const STOPS: Stop[] = [
   // Vault opens where it was left (a vault, its Sharing): back, as a person goes, to the list of vaults
   { name: "vault list", go: async (p) => { await p.goto(official("vault")); await see(p, /Vaults|Types|Sharing|Changes|History/);
     for (let i = 0; i < 4 && !(await vaultApplet(p).getByRole("button", { name: /^letters/ }).first().isVisible().catch(() => false)); i++) {
-      await vaultApplet(p).getByRole("button", { name: /^← |^Vaults$/ }).first().click({ timeout: 4000 }).catch(() => {});
+      // a screen of Vault's is a step: the bar's Back closes it; over a vault's notes, "Your vaults" is the list
+      const yours = vaultApplet(p).getByRole("button", { name: "Your vaults" }).first();
+      if (await yours.isVisible().catch(() => false)) await yours.click({ timeout: 4000 }).catch(() => {});
+      else await p.locator("header.bar .bar-back:visible").and(p.getByRole("button", { name: `Back to ${VAULT}` })).click({ timeout: 4000 }).catch(() => {});
       await p.waitForTimeout(600);
     }
     await see(p, "letters"); } },
