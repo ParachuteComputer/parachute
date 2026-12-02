@@ -3,7 +3,7 @@
 // throwaway key linked to the owner, and signed approvals as the app writes them (src/applet/approvals.ts). Nothing
 // here touches any other hub. Exports start() → state, and stop(state).
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +50,8 @@ async function rest(state, method, path, body) {
 /** An applet record, as the app installs one (REST: create-record takes no extension, and the kind is the extension). */
 const putApplet = (state, path, extension, content, applet, more = {}) => rest(state, "POST", "notes", { path, content, extension, tags: ["applet"], metadata: { applet, ...more } });
 const fromRepo = (stem) => { const m = JSON.parse(readFileSync(`${REPO}applets/${stem}.json`, "utf8")); const { applet, ...more } = m.fields; return { path: m.path, extension: m.extension, content: readFileSync(`${REPO}applets/${stem}.${m.extension}`, "utf8"), applet, more }; };
+/** An applet's own files from the repo (applets/<stem>/: applets/record.ts filesOfApplet), as records in its folder. */
+const filesFromRepo = (stem, path) => { const dir = `${REPO}applets/${stem}/`; return existsSync(dir) ? readdirSync(dir).sort().flatMap((f) => { const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f); return m ? [{ path: `${path}/${m[1]}`, extension: m[2], body: readFileSync(dir + f, "utf8") }] : []; }) : []; };
 
 /** The asks hash as the app computes it when a person approves (src/views/AppletScreen.tsx: readApplet as their own
  *  vault, the role tags out of what it opens, asksOf), from the app's own modules, bundled for node once. Not the
@@ -63,6 +65,16 @@ async function asks() {
     import { asksOf } from "./applet/approvals";
     import { withoutRoles } from "./applet/opens";
     import { DEFAULT_ROLE_TAGS } from "./open/roles";
+    import { codeHash } from "./applet/code";
+    import { compositeHash } from "./applet/imports";
+    import { readFiles } from "./applet/resolveImports";
+    // the code hash the app approves: a folder applet's covers its files, read as the app reads them
+    export async function appCode(kind, source, path, list) {
+      if (kind === "html") return codeHash(kind, source);
+      const f = await readFiles({ key: "e2e", vault: "e2e", issuer: "http://127.0.0.1", own: true }, source, path, list);
+      if (!f.ok) throw new Error(f.error);
+      return f.imports.length ? compositeHash(kind, source, f.imports) : codeHash(kind, source);
+    }
     export async function appAsks(subject, n, roleTags = DEFAULT_ROLE_TAGS) {
       const a = readApplet(n, subject.vault, false, (o) => o === new URL(subject.hub).origin);
       if (!a.ok) throw new Error(a.error);
@@ -74,7 +86,12 @@ async function asks() {
     b.onResolve({ filter: /\?(raw|inline)$/ }, (a) => ({ path: join(a.resolveDir, a.path.replace(/\?(raw|inline)$/, "")), namespace: "as-text" }));
     b.onLoad({ filter: /.*/, namespace: "as-text" }, (a) => ({ contents: readFileSync(a.path, "utf8"), loader: "text" }));
   } };
-  await build({ stdin: { contents, resolveDir: join(REPO, "src"), loader: "ts" }, bundle: true, format: "esm", platform: "node", outfile, logLevel: "silent", plugins: [asText], define: { "import.meta.env": "{}" } });
+  // the frame's kits (vite virtual modules) aren't needed to read and hash a folder: empty here
+  const virtualKits = { name: "virtual-kits", setup(b) {
+    b.onResolve({ filter: /^virtual:/ }, (a) => ({ path: a.path, namespace: "virtual-kits" }));
+    b.onLoad({ filter: /.*/, namespace: "virtual-kits" }, () => ({ contents: "export default \"\";", loader: "js" }));
+  } };
+  await build({ stdin: { contents, resolveDir: join(REPO, "src"), loader: "ts" }, bundle: true, format: "esm", platform: "node", outfile, logLevel: "silent", plugins: [asText, virtualKits], define: { "import.meta.env": "{}" } });
   asksModule = await import(outfile);
   rmSync(join(outfile, ".."), { recursive: true, force: true });
   return asksModule;
@@ -171,19 +188,26 @@ export async function start(opts = {}) {
   await tool(state, "create-record", { records: [...people, ...books, { path: "Notes/Keep me", body: "The hostile applet must not delete this." }] });
   // the applets: the app's own two, and the e2e's
   const made = {};
-  for (const stem of ["people", "library"]) { const a = fromRepo(stem); made[stem] = { ...(await putApplet(state, a.path, a.extension, a.content, a.applet, a.more)), kind: a.extension, content: a.content, applet: a.applet.id }; }
+  for (const stem of ["people", "library"]) {
+    const a = fromRepo(stem);
+    // its own files first (Library is a folder: its main module and four files), as the app's installer writes them
+    for (const f of filesFromRepo(stem, a.path)) await rest(state, "POST", "notes", { path: f.path, content: f.body, extension: f.extension });
+    made[stem] = { ...(await putApplet(state, a.path, a.extension, a.content, a.applet, a.more)), kind: a.extension, content: a.content, applet: a.applet.id, path: a.path };
+  }
   made.hostile = { ...(await putApplet(state, "Applets/Hostile", "tsx", HOSTILE, HOSTILE_APPLET)), kind: "tsx", content: HOSTILE, applet: "hostile" };
   made.probe = { ...(await putApplet(state, "Applets/Probe", "tsx", PROBE, PROBE_APPLET, { opens: PROBE_OPENS })), kind: "tsx", content: PROBE, applet: "probe" };
   made.widened = { ...(await putApplet(state, "Applets/Widened", "tsx", "export default () => <p>widened</p>;", { ...HOSTILE_APPLET, id: "widened", name: "Widened" })), kind: "tsx", content: "export default () => <p>widened</p>;", applet: "widened" };
   made.unapproved = { ...(await putApplet(state, "Applets/Unapproved", "tsx", "export default () => <p>never runs</p>;", UNAPPROVED_APPLET)), kind: "tsx", content: "", applet: "unapproved" };
   // approvals signed by the person's key, of each one's code and asks as the app hashes them; none for Unapproved
-  const { appAsks } = await asks();
+  const { appAsks, appCode } = await asks();
+  // a folder's records, as the app lists them (query-records through the door, body and all)
+  const list = async (folder) => ((got) => (Array.isArray(got) ? got : got.records))(await tool(state, "query-records", { path_prefix: folder, include_body: true, limit: 200 })).map((r) => ({ ...r, content: r.body }));
   for (const stem of ["people", "library", "hostile", "probe", "widened"]) {
     const m = made[stem];
     const subject = { hub: origin, vault: VAULT, record: m.id, applet: m.applet };
     const rec = await tool(state, "query-records", { id: m.id });
     const scope = await appAsks(subject, { id: rec.id, path: rec.path, tags: [...(rec.tags ?? []), ...(rec.types ?? [])], metadata: rec.fields ?? {} });
-    await putApproval(state, approval(sk, subject, { code: codeHash(m.kind, m.content), scope }), subject);
+    await putApproval(state, approval(sk, subject, { code: m.path ? await appCode(m.kind, m.content, m.path, list) : codeHash(m.kind, m.content), scope }), subject);
   }
   // Widened: after its approval, a vault writer gives it People/ to read and write (its code unchanged)
   await rest(state, "PATCH", `notes/${made.widened.id}`, { metadata: { applet: { ...HOSTILE_APPLET, id: "widened", name: "Widened", access: [{ vault: "here", allow: [{ path: "Notes/", verbs: ["read"] }, { path: "People/", verbs: ["read", "create", "update"] }] }] } }, force: true });
