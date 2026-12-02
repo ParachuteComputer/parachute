@@ -154,6 +154,7 @@ for _ in $(seq 120); do grep -qx done "$hub/pair.log" && break; sleep 0.25; done
 grep -qx done "$hub/pair.log" || { cat "$hub/pair.log"; fail "the app didn't say it kept the key"; }
 keychain || fail "the paired key isn't in the login Keychain"
 ax press "Settings" || fail "no Settings"
+ax press-row "You" || fail "no You in Settings"
 ax wait "$(line npub)" 10 || fail "Settings doesn't show the paired key"
 echo "paired: the sender's key is the app's key, in the Keychain"
 shot 17-paired-key
