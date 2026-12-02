@@ -147,8 +147,11 @@ test("Cancel throws it away and lets the microphone go; nothing reaches the appl
   await expect.poll(() => micOpen(page)).toBe(true);
   await sheet.getByRole("button", { name: "Cancel" }).click();
   await expect(sheet).toBeHidden();
-  expect(await micOpen(page)).toBe(false);
+  // let go within a moment (the device's recorder hands over its last piece first)
+  await expect.poll(() => micOpen(page), { timeout: 2000 }).toBe(false);
   await page.waitForTimeout(1500);
+  // and nothing is left on the device
+  expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
   expect(await voiced()).toHaveLength(0);
 });
 
