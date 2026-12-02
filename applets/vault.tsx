@@ -1243,7 +1243,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
               }} /> : <p className="note-meta">No words yet.</p>}
             </div>
             {canWrite && <Button small onClick={write}>Edit words</Button>}
-            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); if (back) back.onPress(); else open(null); } }} />}
+            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Fields, links, history, sharing</summary>
