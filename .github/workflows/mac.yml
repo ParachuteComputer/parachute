@@ -9,6 +9,11 @@ name: Mac
 # APPLE_CERTIFICATE_PASSWORD, APPLE_API_KEY (the App Store Connect key's id), APPLE_API_ISSUER (its issuer id) and
 # APPLE_API_KEY_P8 (the .p8 file's text). With none of them, and on every pull request, it is ad-hoc signed as before
 # (macOS asks once: docs/INSTALL-MAC.md). Some but not all is an error. docs/STORES.md
+#
+# Updates in place (T-476): every build's version is 0.1.<commit count> (scripts/mac-version.sh), and a build of next
+# with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
+# Parachute_<version>_aarch64.app.tar.gz and its .sig, which parachute-publish hosts and names in the feed
+# (scripts/update-feed.sh --mac-update). The app checks the .sig against the key in tauri.conf.json (updates.rs).
 permissions:
   contents: read
 on:
@@ -34,6 +39,10 @@ on:
         required: false
       APPLE_API_KEY_P8:
         required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
 
 defaults:
   run:
@@ -47,6 +56,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the version's patch is the commit count (scripts/mac-version.sh)
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -66,6 +77,14 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml
           cargo build --locked --manifest-path src-tauri/Cargo.toml --example pair_send
           echo "PAIR_SEND=$PWD/src-tauri/target/debug/examples/pair_send" >> "$GITHUB_ENV"
+      # only a push to next is offered to anyone (the feed); a pull request's count, or a tag's, is never checked against next
+      - name: Version (0.1.<commit count>)
+        id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
+          version=$(scripts/mac-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version." >> "$GITHUB_STEP_SUMMARY"
       - name: Signed, or ad-hoc
         id: sign
         env:
@@ -103,18 +122,42 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ steps.sign.outputs.signed && 'Developer ID Application' || '' }}
           APPLE_API_KEY: ${{ steps.sign.outputs.signed && secrets.APPLE_API_KEY || '' }}
           APPLE_API_ISSUER: ${{ steps.sign.outputs.signed && secrets.APPLE_API_ISSUER || '' }}
+          # the updater key: a build of next makes the signed update; a pull request's never sees the key
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           [ -n "$APPLE_SIGNING_IDENTITY" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
-          npx tauri build --ci && scripts/no-test-signer.sh dist
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            conf="{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+            echo "Signed update made (updater key)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            conf="{\"version\":\"$VERSION\"}"
+          fi
+          npx tauri build --ci --config "$conf" && scripts/no-test-signer.sh dist
+      # with the updater key, the .app.tar.gz is Tauri's signed update, and its .sig must name this version (the app
+      # refuses a signature for another); without it, a plain archive of the app as before
       - name: Name the files
         id: files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           bundle=src-tauri/target/release/bundle
           mkdir -p out
-          cp "$bundle/dmg/Parachute_${version}_aarch64.dmg" out/
-          tar -czf "out/Parachute_${version}_aarch64.app.tar.gz" -C "$bundle/macos" Parachute.app
-          echo "dmg=out/Parachute_${version}_aarch64.dmg" >> "$GITHUB_OUTPUT"
+          cp "$bundle/dmg/Parachute_${VERSION}_aarch64.dmg" out/
+          tgz="out/Parachute_${VERSION}_aarch64.app.tar.gz"
+          if [ -f "$bundle/macos/Parachute.app.tar.gz.sig" ]; then
+            cp "$bundle/macos/Parachute.app.tar.gz" "$tgz"
+            cp "$bundle/macos/Parachute.app.tar.gz.sig" "$tgz.sig"
+            comment=$(base64 -d < "$tgz.sig" | grep '^trusted comment: ')
+            printf '%s\n' "$comment" | tr '\t' '\n' | grep -qx "version:$VERSION" || { echo "the update's signature doesn't name $VERSION: $comment" >&2; exit 1; }
+            echo "Signed update: $(basename "$tgz") (${comment#trusted comment: })." >> "$GITHUB_STEP_SUMMARY"
+            echo "update=$tgz" >> "$GITHUB_OUTPUT"
+          else
+            tar -czf "$tgz" -C "$bundle/macos" Parachute.app
+          fi
+          echo "dmg=out/Parachute_${VERSION}_aarch64.dmg" >> "$GITHUB_OUTPUT"
       # Tauri notarises the app; the dmg around it is notarised and stapled here, so it opens with no question even
       # offline. Then both are checked as Gatekeeper sees a download.
       - name: Notarise the dmg, and check both
@@ -123,6 +166,19 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: scripts/mac-notarise-dmg.sh "${{ steps.files.outputs.dmg }}" src-tauri/target/release/bundle/macos/Parachute.app
+      # the app inside the signed update is the one a Mac swaps in: it must pass Gatekeeper as the dmg's does
+      - name: Check the app inside the signed update
+        if: steps.files.outputs.update
+        env:
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          d="$RUNNER_TEMP/update" && rm -rf "$d" && mkdir -p "$d"
+          tar -xzf "${{ steps.files.outputs.update }}" -C "$d"
+          [ -d "$d/Parachute.app" ] || { echo "no Parachute.app at the top of the update" >&2; exit 1; }
+          got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$d/Parachute.app/Contents/Info.plist")
+          [ "$got" = "${{ steps.version.outputs.version }}" ] || { echo "the update's app is $got, not ${{ steps.version.outputs.version }}" >&2; exit 1; }
+          codesign --verify --deep --strict "$d/Parachute.app"
+          if [ -n "$SIGNED" ]; then xcrun stapler validate "$d/Parachute.app" && spctl -a -vv -t exec "$d/Parachute.app"; fi
       - name: Remove the App Store Connect key from the runner
         if: always()
         run: rm -rf "$RUNNER_TEMP/apple"
@@ -140,6 +196,7 @@ jobs:
           path: |
             out/*.dmg
             out/*.app.tar.gz
+            out/*.app.tar.gz.sig
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: always()

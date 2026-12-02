@@ -65,6 +65,13 @@ Add another Parachute later from **Add a Parachute** at the foot of the launcher
 - **Other ways to sign in** (and **Use Parachute Cloud instead**) open the hub's own sign-in: a password, or Cloud's
   emailed link. Without your key the hub asks twice: to show Parachute which vaults are yours, then to read your home.
 
+## Updates
+
+You install by hand once. After that, a build from next updates itself: when a newer one is out, a line above the bar
+says so with **Restart** (and Settings → Updates says the same). One tap downloads it, checks it is signed as
+Parachute's own build, puts it in place of this one and restarts. Nothing to download or drag. Builds made before
+2 December 2026 can't do this: install the next one by hand, then never again.
+
 ## If something goes wrong
 
 - **"Parachute is damaged and can't be opened":** the download was changed or cut short. Download it again, or run the

@@ -4,11 +4,15 @@
 // - Android: the app downloads the APK itself (src-tauri/src/updates.rs), checks it against the feed's sha256, and hands
 //   it to Android's installer (UpdatePlugin.kt), which asks the person and installs it only when it is signed with the
 //   key of the app it replaces. Each try is remembered, so the next start knows whether it took (`afterTry`).
-// - elsewhere (the Mac): the file opens in the system's browser, and the person installs it.
+// - the Mac (T-476), when the feed signs a build for it (`platforms.darwin-aarch64`, Tauri's update format): the app
+//   downloads it, checks its signature against Parachute's updater key, puts it in place of itself and restarts.
+// - elsewhere (a Mac on a feed without that entry): the file opens in the system's browser, and the person installs it.
 // The feed, beside the builds (scripts/update-feed.sh):
 //   { "v": 1, "at": <the build's commit time, seconds>, "commit": "3656d68",
 //     "files": { "android": "parachute-3656d68-arm64.apk", "mac": "parachute-3656d68.dmg" },
-//     "sha256": { "android": "<64 hex>", "mac": "<64 hex>" } }
+//     "sha256": { "android": "<64 hex>", "mac": "<64 hex>" },
+//     "version": "0.1.612", "pub_date": "…", "platforms": { "darwin-aarch64": { "url": "…app.tar.gz", "signature": "…" } } }
+// (the last three are Tauri's updater's, for the Mac; scripts/update-feed.sh --mac-update)
 // A file is named relative to the feed, or by an address on the feed's own origin; any other is ignored. `sha256` came
 // later: a feed without it still offers its files, and the app says it couldn't check the download.
 import { useEffect, useSyncExternalStore } from "react";
@@ -30,7 +34,8 @@ export type UpdateState =
   | { kind: "none" }                   // this build has no feed (or isn't in the app's shell)
   | { kind: "checking" }
   | { kind: "current" }
-  | { kind: "offer"; offer: Offer; platform: string }
+  // inPlace: Download installs it here (Android's installer, the Mac's updater); else the browser downloads the file
+  | { kind: "offer"; offer: Offer; platform: string; inPlace: boolean }
   | { kind: "error"; message: string };
 
 export const OWN: Build = typeof __BUILD__ === "undefined" ? { at: 0, commit: "" } : __BUILD__;
@@ -44,7 +49,7 @@ let running: Promise<void> | null = null;
 const subs = new Set<() => void>();
 const set = (s: UpdateState) => { state = s; for (const f of subs) f(); };
 
-type Answer = { feed: string; body: string; platform: string } | null;
+type Answer = { feed: string; body: string; platform: string; in_place?: boolean } | null;
 /** Reads the feed (`force`: whatever the time since the last read). Never throws. */
 export function checkUpdates(force = false, read: () => Promise<Answer> = nativeFeed): Promise<void> {
   if (running) return running;
@@ -55,7 +60,7 @@ export function checkUpdates(force = false, read: () => Promise<Answer> = native
   running = read().then((a) => {
     if (!a) return set({ kind: "none" });
     const offer = offerFor(parseFeed(a.body, a.feed), OWN, a.platform);
-    set(offer ? { kind: "offer", offer, platform: a.platform } : { kind: "current" });
+    set(offer ? { kind: "offer", offer, platform: a.platform, inPlace: a.in_place ?? a.platform === "android" } : { kind: "current" });
     // a refusal was about the build offered then
     const was = installNow().install;
     if (was.kind === "failed" && offer?.commit !== before && offer?.commit !== was.to) setInst({ kind: "idle" });
@@ -153,11 +158,11 @@ export const mb = (n: number) => `${(n / 1e6).toFixed(0)} MB`;
 export const share = (got: number, total: number) => total > 0 ? `${Math.min(100, Math.floor((got / total) * 100))}%` : mb(got);
 
 let tries = 0;
-/** Download: on Android, the app's own download of what the feed names and Android's installer (a second Download
- *  while Android's question is open replaces the first); elsewhere, the browser. Never throws: a failure is the
- *  `failed` state, in words to show. */
-export async function download(offer: Offer, platform: string, native: Native = nativeInstall): Promise<void> {
-  if (platform !== "android") {
+/** Download: in place (`inPlace`), the app's own download of what the feed names, then Android's installer (a second
+ *  Download while Android's question is open replaces the first) or, on the Mac, the new app put in place and started;
+ *  elsewhere, the browser. Never throws: a failure is the `failed` state, in words to show. */
+export async function download(offer: Offer, inPlace: boolean, native: Native = nativeInstall): Promise<void> {
+  if (!inPlace) {
     try { await openLinkOut(offer.url); setInst({ kind: "idle" }); }
     catch (e) { setInst({ kind: "failed", message: e instanceof Error ? e.message : String(e) }); }
     return;
@@ -176,7 +181,7 @@ export async function download(offer: Offer, platform: string, native: Native = 
       writeTried(handed);
       now({ kind: "installing", checked: s.checked });
     });
-    // Android installed it; it closes the app any moment (the next start says so)
+    // Android installed it; it closes the app any moment (the next start says so). (The Mac restarts before this.)
     now({ kind: "installed" });
   } catch (e) {
     if (mine !== tries) return;

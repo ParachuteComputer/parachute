@@ -3,11 +3,14 @@
 //! there (src/shell/updates.ts). The feed is the build's: nothing from a vault, an applet or the webview can point it
 //! elsewhere. On Android, Download is `update_install`: the app downloads the APK itself (only from the feed's own
 //! origin), checks it against the feed's sha256, and hands it to Android's installer (gen/android/.../UpdatePlugin.kt),
-//! which asks the person and installs it only when it is signed with the same key as the app it replaces. On a Mac the
-//! file opens in the browser and the person opens the dmg.
+//! which asks the person and installs it only when it is signed with the same key as the app it replaces. On a Mac
+//! (T-476) the same Download is in place: Tauri's updater fetches the signed `.app.tar.gz` the feed names for
+//! `darwin-aarch64`, checks its minisign signature against the key in tauri.conf.json (bound to the version the feed
+//! announces), swaps the app and restarts it. A feed with no such entry (an older publish) still opens the dmg in the
+//! browser.
 
-// The download and its checks run only on Android (the Mac's Download is the browser); elsewhere only the tests use them.
-#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+// The download and its checks run only on Android and the Mac; elsewhere only the tests use them.
+#![cfg_attr(not(any(target_os = "android", target_os = "macos")), allow(dead_code))]
 
 use std::path::Path;
 use std::time::Duration;
@@ -25,6 +28,28 @@ pub struct Feed {
     body: String,
     /// which build of the files this device takes
     platform: &'static str,
+    /// Download installs it here (Android's installer; the Mac's updater when the feed signs a build for it); else the
+    /// browser downloads the file
+    in_place: bool,
+}
+
+/// The Mac's entry in the feed's `platforms` (Tauri's static update format): Apple Silicon only, as the build is.
+const MAC_TARGET: &str = "darwin-aarch64";
+
+/// Whether `platform` installs the feed's build itself: Android always; the Mac when the feed has Tauri's updater entry
+/// for it (`platforms.darwin-aarch64`: a url and a signature, written by scripts/update-feed.sh --mac-update).
+fn in_place(body: &str, platform: &str) -> bool {
+    match platform {
+        "android" => true,
+        "mac" => serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("platforms")?.get(MAC_TARGET).cloned())
+            .is_some_and(|p| {
+                p.get("url").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty())
+                    && p.get("signature").and_then(|s| s.as_str()).is_some_and(|s| !s.is_empty())
+            }),
+        _ => false,
+    }
 }
 
 // (an iPhone build never has a feed: build.rs refuses one, and TestFlight and the App Store update it)
@@ -41,7 +66,8 @@ fn feed_url(raw: &str) -> Result<url::Url, String> {
 #[tauri::command]
 pub async fn update_feed() -> Result<Option<Feed>, String> {
     let Some((url, body)) = read_feed().await? else { return Ok(None) };
-    Ok(Some(Feed { feed: url.to_string(), body, platform: PLATFORM }))
+    let in_place = in_place(&body, PLATFORM);
+    Ok(Some(Feed { feed: url.to_string(), body, platform: PLATFORM, in_place }))
 }
 
 /// This build's feed and what it says now; `None` when this build has none.
@@ -78,7 +104,7 @@ pub enum Step {
     /// bytes so far, of `total` (0: the server didn't say)
     Download { got: u64, total: u64 },
     /// handed to the installer: the feed's build (`commit`, `at`); `checked`: the file matched the feed's sha256 (false:
-    /// the feed has none for it)
+    /// the feed has none for it); on the Mac, its signature checked out (always, or it isn't installed)
     Install { checked: bool, commit: String, at: u64 },
 }
 
@@ -265,11 +291,88 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
     done
 }
 
-/// Elsewhere Download opens the file in the browser (src/shell/updates.ts); this is Android's.
-#[cfg(not(target_os = "android"))]
+// ── In place (the Mac) ──
+
+/// The newer build the feed signs for the Mac, if there is one: Tauri's updater reads the feed (its `version` against
+/// this build's, from tauri.conf.json, which mac.yml sets per commit), and the file must be on the feed's own origin.
+/// `target`: the feed's platform entry to take (the Mac's, or a test's).
+#[cfg(desktop)]
+async fn find<R: tauri::Runtime>(app: &tauri::AppHandle<R>, feed: url::Url, target: &str) -> Result<Option<tauri_plugin_updater::Update>, Refused> {
+    use tauri_plugin_updater::UpdaterExt;
+    let updater = app
+        .updater_builder()
+        .target(target)
+        .timeout(Duration::from_secs(30 * 60))
+        .endpoints(vec![feed.clone()])
+        .and_then(|b| b.build())
+        .map_err(|e| file(format!("Couldn't check for updates: {e}")))?;
+    let update = updater.check().await.map_err(|e| transfer(format!("Couldn't read the update list: {e}")))?;
+    if let Some(u) = &update {
+        if u.download_url.origin() != feed.origin() {
+            return Err(file("The update's address isn't beside this build's update list."));
+        }
+    }
+    Ok(update)
+}
+
+/// Downloads `update` and checks its signature (the plugin does: Parachute's updater key, and the version the
+/// signature names must be the one announced); `step` hears the bytes so far. The bytes, ready to install. A refused
+/// signature still offers the browser's dmg (a separate, notarised file): if the key in CI and the app's ever part,
+/// every Mac would otherwise be stuck until a fixed build ships.
+#[cfg(desktop)]
+async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, u64)) -> Result<Vec<u8>, Refused> {
+    use tauri_plugin_updater::Error as E;
+    let (mut got, mut said, mut size) = (0u64, 0u64, 0u64);
+    step(0, 0);
+    let bytes = update
+        .download(
+            |n, total| {
+                got += n as u64;
+                size = total.unwrap_or(0);
+                // about every 1%, and at least every 4 MB without a length
+                if got - said >= (size / 100).clamp(256 * 1024, 4 << 20) {
+                    said = got;
+                    step(got, size);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| match e {
+            E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => {
+                transfer("The download isn't signed as Parachute's own build, so it wasn't installed.")
+            }
+            e => transfer(format!("The download broke off. Try again. ({e})")),
+        })?;
+    step(got, size);
+    Ok(bytes)
+}
+
+/// Download on the Mac: the feed's newer build, downloaded and checked here, put in place of this app, and the app
+/// restarted into it. The build is the one the feed names when the updater reads it (`commit`, `at` from the same
+/// feed), which the next start reports (src/shell/updates.ts `afterTry`).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
+    let Some(raw) = FEED.filter(|f| !f.trim().is_empty()) else { return Err(file("This build has no updates.")) };
+    let feed = feed_url(raw).map_err(file)?;
+    let update = find(&app, feed, MAC_TARGET).await?.ok_or_else(|| file("This is the newest build already."))?;
+    let bytes = fetch(&update, |got, total| {
+        let _ = on_step.send(Step::Download { got, total });
+    })
+    .await?;
+    let commit = update.raw_json.get("commit").and_then(|c| c.as_str()).unwrap_or_default().to_string();
+    let at = update.raw_json.get("at").and_then(|a| a.as_u64()).unwrap_or(0);
+    let _ = on_step.send(Step::Install { checked: true, commit, at });
+    update.install(bytes).map_err(|e| file(format!("Couldn't put the new Parachute in place: {e}")))?;
+    app.restart()
+}
+
+/// Elsewhere Download opens the file in the browser (src/shell/updates.ts).
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
 #[tauri::command]
 pub async fn update_install(_on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
-    Err(file("Only the Android app installs its update itself."))
+    Err(file("Only the Android and Mac apps install their update themselves."))
 }
 
 #[cfg(test)]
@@ -339,6 +442,155 @@ mod tests {
     fn sha(bytes: &[u8]) -> String {
         use sha2::{Digest, Sha256};
         crate::saved::hex(&Sha256::digest(bytes))
+    }
+
+    #[test]
+    fn only_a_feed_that_signs_a_mac_build_installs_in_place_there() {
+        let mac = |platforms: &str| format!(r#"{{"v":1,"at":2000,"commit":"abc1234","files":{{"mac":"p.dmg"}},"version":"0.1.5","platforms":{platforms}}}"#);
+        assert!(super::in_place(&mac(r#"{"darwin-aarch64":{"url":"https://b.example/p.app.tar.gz","signature":"c2ln"}}"#), "mac"));
+        // an older feed (no platforms), or an entry without its signature, or for another Mac: the browser's dmg
+        assert!(!super::in_place(r#"{"v":1,"at":2000,"commit":"abc1234","files":{"mac":"p.dmg"}}"#, "mac"));
+        assert!(!super::in_place(&mac(r#"{"darwin-aarch64":{"url":"https://b.example/p.app.tar.gz","signature":""}}"#), "mac"));
+        assert!(!super::in_place(&mac(r#"{"darwin-x86_64":{"url":"https://b.example/p.app.tar.gz","signature":"c2ln"}}"#), "mac"));
+        assert!(!super::in_place("not json", "mac"));
+        // Android's installer takes any feed's APK; Linux and Windows have no in-place update
+        assert!(super::in_place("{}", "android"));
+        assert!(!super::in_place(&mac(r#"{"darwin-aarch64":{"url":"u","signature":"s"}}"#), "linux"));
+    }
+
+    // ── the Mac's update in place, dry run: Tauri's updater against a local feed with two builds ──
+    // A throwaway key made for this test (`tauri signer generate`), never a build's: its public half, and its signatures
+    // of BUILD, bound to 0.1.5 and to 0.1.4 (`tauri signer sign --app-version`).
+    const TEST_PUB: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGMUM2M0Y2QzlDNDFBQjMKUldTekdzVEo5bU1jMytLdXRiaVVEMUQxd0RkNlpTWDhPbUJHNlBpaE1WWlp3RU90U1BkUlF3MXYK";
+    const SIG_015: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTekdzVEo5bU1jMzdRUnlZL3A4aVh4SFRldG42YStVbkE5cGR1cVY3YUowUnd5Tlg0NVhBVUQvRDMxbDhkZUYwTE5rSFZTbnFpcldDMkh0UTNhRHlNU0g5SVVuRVJIOVFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjMwMTA0CWZpbGU6Yi50YXIuZ3oJdmVyc2lvbjowLjEuNQovNWRHZEhNTng4S29NN0c3L1NyREQ1Ui82ZU82cnZzNHpkSFdoUW9lRFcvREROU1drNHhMUFYwdnBYUlUwUVgzait5RVo4a01aNFk4bi85cGpsS2lCZz09Cg==";
+    const SIG_014: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTekdzVEo5bU1jMzA3aGpaKzlCNktneGI0RDVWOFZlRkJhRWtvaTVndC8xSnhURDVVMDM1SS9NTXRrUW9kVG9uY3hPR0Q1dFlyVXRsZmswaUoyZVlMVTRKM001RUxrK1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjMwMTA0CWZpbGU6Yi50YXIuZ3oJdmVyc2lvbjowLjEuNAplaGdGNlV2SW84K2phVS90SldqZjh5Z2V5VXduNHBXV3NCNGNJeTd4Mi9pYnJJQmRBNWtDZDdNODVQZTljNjk5RUhORFNpNU5tbm5MOUd2OTd1dkxEUT09Cg==";
+    const BUILD: &[u8] = b"Parachute.app 0.1.5, a stand-in for the .app.tar.gz";
+
+    /// An app at `version` with Tauri's updater, set as tauri.conf.json sets it but for the test key (and plain http,
+    /// for the feed on this machine).
+    #[cfg(desktop)]
+    fn app_at(version: &str) -> tauri::App<tauri::test::MockRuntime> {
+        let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+        ctx.package_info_mut().version = version.parse().unwrap();
+        ctx.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": TEST_PUB, "requireSignedVersion": true, "dangerousInsecureTransportProtocol": true }),
+        );
+        tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(ctx).unwrap()
+    }
+
+    /// A build's host on this machine: the feed `make` writes (given the host's address) at /latest.json, beside the
+    /// build (/b.tar.gz) and a tampered copy (/tampered.tar.gz). The feed's address.
+    async fn host(make: impl FnOnce(&url::Url) -> Vec<u8>) -> url::Url {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let feed = make(&base);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let feed = feed.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let body = match head.split_whitespace().nth(1).unwrap_or("") {
+                        "/latest.json" => Some(feed),
+                        "/b.tar.gz" => Some(BUILD.to_vec()),
+                        "/tampered.tar.gz" => Some([BUILD, b"!"].concat()),
+                        _ => None,
+                    };
+                    let (status, body) = match body { Some(b) => ("200 OK", b), None => ("404 Not Found", vec![]) };
+                    let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(&body).await;
+                });
+            }
+        });
+        base.join("latest.json").unwrap()
+    }
+
+    /// The feed as scripts/update-feed.sh writes it with --mac-update: the app's own keys and Tauri's.
+    fn mac_feed(version: &str, url: &str, signature: &str) -> Vec<u8> {
+        serde_json::json!({
+            "v": 1, "at": 2000, "commit": "abc1234",
+            "files": { "mac": "parachute-abc1234-aarch64.dmg" }, "sha256": {},
+            "version": version, "pub_date": "2026-12-02T10:00:00Z",
+            "platforms": { "darwin-aarch64": { "url": url, "signature": signature } }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn the_mac_takes_a_newer_signed_build_and_nothing_else() {
+        let app = app_at("0.1.4");
+        let find = |feed: url::Url| super::find(app.handle(), feed, super::MAC_TARGET);
+        let at = |b: &url::Url, name: &str| b.join(name).unwrap().to_string();
+
+        // two builds: this one (0.1.4), and the feed's. The feed names this one: nothing to take
+        let feed = host(|b| mac_feed("0.1.4", &at(b, "b.tar.gz"), SIG_014)).await;
+        assert!(find(feed).await.unwrap().is_none());
+
+        // the feed names 0.1.5, signed for 0.1.5: found, downloaded, its signature checks out, the bytes are the build's
+        let feed = host(|b| mac_feed("0.1.5", &at(b, "b.tar.gz"), SIG_015)).await;
+        let update = find(feed).await.unwrap().expect("0.1.5 is newer than 0.1.4");
+        assert_eq!(update.version, "0.1.5");
+        assert_eq!(update.raw_json["commit"], "abc1234");
+        let mut steps = vec![];
+        assert_eq!(super::fetch(&update, |g, t| steps.push((g, t))).await.unwrap(), BUILD);
+        assert_eq!(steps.first(), Some(&(0, 0)));
+        assert_eq!(steps.last(), Some(&(BUILD.len() as u64, BUILD.len() as u64)));
+
+        // a changed file under the same signature: refused
+        let feed = host(|b| mac_feed("0.1.5", &at(b, "tampered.tar.gz"), SIG_015)).await;
+        let refused = super::fetch(&find(feed).await.unwrap().unwrap(), |_, _| {}).await.unwrap_err();
+        assert!(refused.message.contains("isn't signed"), "{refused:?}");
+        // (the dmg, a separate notarised file, is still offered in the browser)
+        assert!(refused.browser);
+
+        // an older build's real signature announced as a newer version: refused (the signature names 0.1.4)
+        let feed = host(|b| mac_feed("0.1.5", &at(b, "b.tar.gz"), SIG_014)).await;
+        let replayed = super::fetch(&find(feed).await.unwrap().unwrap(), |_, _| {}).await.unwrap_err();
+        assert!(replayed.message.contains("isn't signed"), "{replayed:?}");
+
+        // a file anywhere but beside the feed: refused before any download
+        let other = host(|_| vec![]).await;
+        let feed = host(|_| mac_feed("0.1.5", &at(&other, "b.tar.gz"), SIG_015)).await;
+        let elsewhere = find(feed).await.map(|u| u.is_some()).unwrap_err();
+        assert!(elsewhere.message.contains("beside") && !elsewhere.browser, "{elsewhere:?}");
+
+        // newer by number, as mac-version.sh counts (0.1.10 after 0.1.9), and never back to an older build
+        let feed = host(|b| mac_feed("0.1.10", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.1.9").handle(), feed, super::MAC_TARGET).await.unwrap().is_some());
+        let feed = host(|b| mac_feed("0.1.9", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.1.10").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
+
+        // no feed there: the way failed (the browser's dmg may still work)
+        let gone = url::Url::parse("http://127.0.0.1:1/latest.json").unwrap();
+        assert!(find(gone).await.map(|u| u.is_some()).unwrap_err().browser);
+    }
+
+    /// A real build's dry run, by hand: PARACHUTE_DRYRUN_FEED=<a feed on this machine, written by update-feed.sh
+    /// --mac-update beside a Mac run's signed update> cargo test --lib real_feed -- --ignored. The key is the one in
+    /// tauri.conf.json, as the Mac app's; a build at 0.1.0 (every Mac build before T-476) takes the feed's build, and its
+    /// signature checks out. Nothing is installed.
+    #[cfg(desktop)]
+    #[tokio::test]
+    #[ignore = "needs a feed made from a real Mac run (PARACHUTE_DRYRUN_FEED)"]
+    async fn real_feed_dry_run() {
+        let feed = url::Url::parse(&std::env::var("PARACHUTE_DRYRUN_FEED").expect("PARACHUTE_DRYRUN_FEED")).unwrap();
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
+        ctx.package_info_mut().version = "0.1.0".parse().unwrap();
+        let mut updater = conf["plugins"]["updater"].clone();
+        updater["dangerousInsecureTransportProtocol"] = true.into();
+        ctx.config_mut().plugins.0.insert("updater".into(), updater);
+        let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(ctx).unwrap();
+        let update = super::find(app.handle(), feed, super::MAC_TARGET).await.unwrap().expect("the feed's build is newer than 0.1.0");
+        let bytes = super::fetch(&update, |_, _| {}).await.unwrap();
+        use sha2::{Digest, Sha256};
+        println!("dry run: {} -> {} ({}), {} bytes, sha256 {}, signature checked against tauri.conf.json's key", update.current_version, update.version, update.raw_json["commit"], bytes.len(), crate::saved::hex(&Sha256::digest(&bytes)));
     }
 
     #[tokio::test]
