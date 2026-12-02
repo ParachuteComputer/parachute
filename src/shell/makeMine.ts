@@ -44,9 +44,16 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
     // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
     const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
     const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
-    // its own files first (a folder applet), so the copy never runs without them
-    for (const f of copyFilesOf(o, note.path)) await c.createNote(f as Parameters<typeof c.createNote>[0]);
-    made = { id: (await c.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
+    // its own files first (a folder applet), so the copy never runs without them; a write that fails takes back the
+    // files already written, so the next tap finds the path free again
+    const wrote: string[] = [];
+    try {
+      for (const f of copyFilesOf(o, note.path)) wrote.push((await c.createNote(f as Parameters<typeof c.createNote>[0])).id);
+      made = { id: (await c.createNote(note as Parameters<typeof c.createNote>[0])).id, path: note.path };
+    } catch (e) {
+      for (const id of wrote) await c.deleteNote(id).catch(() => {});
+      throw e;
+    }
     await refreshApplets(home).catch(() => false);
   }
   const copy = placeFor(home, stripExt(made.path));

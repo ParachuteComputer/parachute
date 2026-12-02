@@ -155,7 +155,7 @@ describe("an update that is a folder (its own files beside its code)", () => {
   const code = async () => ({ [await sha256Hex(main)]: main, [await sha256Hex(shelf)]: shelf, [await sha256Hex(css)]: css });
   it("takes it with every file, and runs it with them, as the applet screen reads them", async () => {
     const store = memory();
-    expect(await sync(await index(1, { body: main, files: await entry() }), await code(), store)).toBe("taken");
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), await code(), store)).toBe("taken");
     const now = await officialNow("capture", { store, keys: KEYS });
     expect(now.from).toBe("update");
     expect(now.files.map((f) => [f.name, f.extension, f.body])).toEqual([["shelf", "tsx", shelf], ["styles", "css", css]]);
@@ -165,20 +165,32 @@ describe("an update that is a folder (its own files beside its code)", () => {
   it("a file that didn't arrive leaves it untaken; one that doesn't match its hash is refused", async () => {
     const c = await code();
     const missing = { ...c }; delete missing[await sha256Hex(css)];
-    expect(await sync(await index(1, { body: main, files: await entry() }), missing, memory())).toBe("offline");
-    expect(await sync(await index(1, { body: main, files: await entry() }), { ...c, [await sha256Hex(css)]: "body { display: none }" }, memory())).toBe("refused");
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), missing, memory())).toBe("offline");
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), { ...c, [await sha256Hex(css)]: "body { display: none }" }, memory())).toBe("refused");
   });
   it("one whose code names a file it doesn't carry is left: the app's own copy runs", async () => {
     const store = memory();
     const [first] = await entry();
-    await sync(await index(1, { body: main, files: [first] }), await code(), store);
+    await sync(await index(1, { body: main, files: [first], needs: 13 }), await code(), store);
+    expect((await officialNow("capture", { store, keys: KEYS })).from).toBe("app");
+  });
+  it("one that carries a file its code never reads is left too (a copy of it could never be Parachute's)", async () => {
+    const store = memory();
+    const extra = "export const unused = 1;\n";
+    const files = [...await entry(), { name: "unused", extension: "tsx", sha256: await sha256Hex(extra) }];
+    await sync(await index(1, { body: main, files, needs: 13 }), { ...await code(), [await sha256Hex(extra)]: extra }, store);
     expect((await officialNow("capture", { store, keys: KEYS })).from).toBe("app");
   });
   it("an entry whose files aren't plain, distinct files of its own isn't read at all", async () => {
     for (const files of [[{ name: "../up", extension: "tsx", sha256: "a".repeat(64) }], [{ name: "x", extension: "md", sha256: "a".repeat(64) }], "x",
       [{ name: "x", extension: "tsx", sha256: "a".repeat(64) }, { name: "x", extension: "css", sha256: "b".repeat(64) }]]) {
-      expect(readIndex(await index(1, { files }), KEYS)?.applets.capture).toBeUndefined();
+      expect(readIndex(await index(1, { files, needs: 13 }), KEYS)?.applets.capture).toBeUndefined();
     }
+    // and one with files that needs less than the level that reads them (an older app would take it without them)
+    const ok = [{ name: "shelf", extension: "tsx", sha256: "a".repeat(64) }];
+    expect(readIndex(await index(1, { files: ok, needs: 13 }), KEYS)?.applets.capture).toBeDefined();
+    expect(readIndex(await index(1, { files: ok, needs: 12 }), KEYS)?.applets.capture).toBeUndefined();
+    expect(readIndex(await index(1, { files: ok }), KEYS)?.applets.capture).toBeUndefined();
   });
 });
 

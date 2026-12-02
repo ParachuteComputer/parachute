@@ -38,6 +38,9 @@ for (const name of NAMES) {
     writeFileSync(join(out, `${fileSha}.${m[2]}`), text);
     return [{ name: m[1], extension: m[2], sha256: fileSha }];
   }) : [];
+  // an applet with files of its own needs the level that reads them (src/applet/level.ts FILES_LEVEL): an older app
+  // would take it without them
+  if (files.length && !(Number(rec.fields.needs) >= 13)) { console.error(`applets/${name}.json: it has files of its own, so it needs 13 or more`); process.exit(2); }
   applets[name] = { version: rec.version ?? 1, ...(rec.fields.needs !== undefined ? { needs: rec.fields.needs } : {}), sha256, record: { path: rec.path, extension: rec.extension, tags: rec.tags, fields: rec.fields }, ...(files.length ? { files } : {}) };
 }
 const ev = finalizeEvent({ kind: 30481, created_at: Math.floor(Date.now() / 1000), tags: [["d", "parachute-applets"]], content: JSON.stringify({ v: 1, n, applets }) }, sk);

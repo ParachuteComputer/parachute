@@ -21,7 +21,7 @@ import connectBody from "../../applets/connect.tsx?raw";
 import { verifyEvent } from "nostr-tools/pure";
 import { plain } from "./contract";
 import { sha256Hex } from "./needs";
-import { APP_LEVEL, tooNew } from "./level";
+import { APP_LEVEL, FILES_LEVEL, levelNeeded, tooNew } from "./level";
 import { importsOf, MAX_FILES } from "./imports";
 import { readFiles, type ImportsRead } from "./resolveImports";
 import { OFFICIAL_FILES } from "./officialFiles";
@@ -124,6 +124,9 @@ export function readIndex(ev: unknown, keys: readonly string[] = PARACHUTE_KEYS)
     const a = c.applets[name];
     if (!plain(a) || typeof a.version !== "number" || !Number.isSafeInteger(a.version) || typeof a.sha256 !== "string" || !HEX64.test(a.sha256)) continue;
     const record = recordOf(a.record), files = filesOfEntry(a.files);
+    // an applet with files of its own needs the level that reads them: an entry that says less is no entry (an app
+    // older than that would take it without its files)
+    if (files?.length && !(levelNeeded(a.needs) >= FILES_LEVEL)) continue;
     if (record && files) applets[name] = { version: a.version, needs: a.needs, sha256: a.sha256, record, files };
   }
   return { n: c.n, applets };
@@ -162,8 +165,10 @@ async function updateFrom(name: OfficialName, idx: Index, code: (sha: string) =>
   // nothing of a vault comes into a frame with no card: an update that imports or embeds is left, the app's copy runs
   if (importsOf(body).length || a.record.fields.embeds !== undefined) return null;
   const o: Official = { name, version: a.version, record: a.record, body, files, from: "update" };
-  // and its own files are all there, as the applet screen reads them: one that names a file it doesn't carry is left
-  return (await officialImports(o)).ok ? o : null;
+  // and its own files are all there, as the applet screen reads them, and each one it carries is one it reads: one that
+  // names a file it doesn't carry, or carries one it never reads, is left
+  const imp = await officialImports(o);
+  return imp.ok && imp.imports.length === files.length ? o : null;
 }
 
 /** An official applet's own files as the applet screen runs them (resolveImports.ts readFiles), read from what came

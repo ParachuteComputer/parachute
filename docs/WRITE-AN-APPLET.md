@@ -922,6 +922,8 @@ provide, or throws while starting, the applet shows one line saying why.
 Vault, Journal, Capture, Recorder and Home are Parachute's, and their code is the app's: an AI can't edit them in place. When a
 person asks you to change Parachute's Vault (or Journal, Capture, Recorder, Home), ask them to tap **Make it mine** (on the applet's ⋯
 menu, or its row in Applets). That writes a copy of their own, `Applets/<Name>` in the home vault. Change that copy.
+Vault is a folder (its main record and its own files, `Applets/Vault/helpers`, `…/sharing`, `…/styles` …): the copy
+is too, so change the file that holds what you're changing, as for any [applet of several files](#an-applet-of-several-files).
 
 The copy's record carries `copied_from`, in its fields, beside `applet`:
 
@@ -929,7 +931,7 @@ The copy's record carries `copied_from`, in its fields, beside `applet`:
 "copied_from": { "publisher": "https://parachute.computer/applets/", "applet": "vault", "version": 5, "at": "2026-11-30T09:00:00Z" }
 ```
 
-Leave it as it is. While the copy's code and fields (all but `copied_from`) are exactly what the app ships, it runs as
+Leave it as it is. While the copy's code, its files and its fields (all but `copied_from`) are exactly what the app ships, it runs as
 Parachute's own, with no card. Your first change makes it an ordinary applet, so its card asks once, as for any applet
 you write; allowed, it runs. It stops following Parachute's updates: when Parachute's is newer, Applets says so, with
 **Go back**, which puts Parachute's on the bar again and leaves the copy where it is. A record that says `copied_from` but
