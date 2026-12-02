@@ -279,7 +279,9 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
     const x = vaults as { others?: () => Promise<Other[]>; settled?: () => Promise<boolean> };
     if (typeof x.others === "function") x.others().then((o) => { if (on) setOthers(o); }, () => {});
     if (typeof x.settled === "function") x.settled().then((changed) => { if (on && changed) again(); }, () => {});
-    return () => { on = false; };
+    // a vault found since (made in the console, on another device, by an AI): the app says so, and it shows (T-476)
+    const off = typeof onFresh === "function" && typeof x.others === "function" ? onFresh(() => { x.others!().then((o) => { if (on) setOthers(o); }, () => {}); }) : undefined;
+    return () => { on = false; off?.(); };
   }, [list]);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<{ v: Held; r: Rec }[] | null>(null);
@@ -298,6 +300,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   // Parachute's own Vault marks what the person hid on every row; a copy of it (Make it mine) keeps a pick instead
   const canHide = list.some((v) => typeof v.hidden === "boolean");
   const hide = (ref: string, hidden: boolean) => { setBusy(ref); (vaults as any).hide(ref, hidden).then(again, (e: unknown) => quiet(e, hidden ? "Not hidden" : "Not shown")).finally(() => setBusy(null)); };
+  const newVault = () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New vault didn't open")); };
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
   type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null };
   const ownShared = useOwnShared(list);
@@ -327,9 +330,11 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
           {yours.some((l) => !l.hidden) && <List label="Yours" rows={rows(yours)} />}
           {theirs.some((l) => !l.hidden) && <List label="Shared with you" rows={rows(theirs)} />}
           {main && <p className="lede">New note goes to {main.name}, your main vault.</p>}
-          {canHide && <div className="acts">
-            <Button small kind="quiet" aria-pressed={hiding} onClick={() => setHiding((x) => !x)}>{hiding ? "Done" : "Hide a vault"}</Button>
-            {hidden.length > 0 && <Button small kind="quiet" aria-expanded={showHidden} onClick={() => setShowHidden((x) => !x)}>{`Hidden · ${hidden.length}`}</Button>}
+          {/* a new vault: the shell's own screen, which asks who it is for (T-476) */}
+          {(canHide || typeof (vaults as any).newVault === "function") && <div className="acts">
+            {typeof (vaults as any).newVault === "function" && <Button small onClick={newVault}>New vault</Button>}
+            {canHide && <Button small kind="quiet" aria-pressed={hiding} onClick={() => setHiding((x) => !x)}>{hiding ? "Done" : "Hide a vault"}</Button>}
+            {canHide && hidden.length > 0 && <Button small kind="quiet" aria-expanded={showHidden} onClick={() => setShowHidden((x) => !x)}>{`Hidden · ${hidden.length}`}</Button>}
           </div>}
           {/* a copy of Vault keeps a pick: the shell's own sheet changes it */}
           {!canHide && typeof vaults.ask === "function" && <div className="acts"><Button small onClick={() => { vaults.ask().catch(() => {}); }}>Choose which vaults Vault reaches</Button></div>}
@@ -711,7 +716,9 @@ function NotesScreen({ v, alone, back, record, fresh, open, write, made, tables,
       <div className={`np${wide ? " pair" : ""}`}>
         <div>
           <Search label={alone ? "Search notes" : `Search ${v.name}`} placeholder={alone ? "Search notes" : `Search ${v.name}`} value={q} onChange={setQ} onSearch={setTerm} live={300} />
-          <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}</div>
+          <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
+            {/* one vault: the list of vaults isn't shown, so a second one starts here (T-476) */}
+            {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}</div>
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>

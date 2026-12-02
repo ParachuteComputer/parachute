@@ -307,6 +307,8 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
         </section>
         {/* the other ways in, as rows: each opens a page of its own */}
         <List label="Another Parachute" hideLabel rows={[
+          // (the New vault sheet's other door is Vault's own list: the several-vaults slice, views/NewVault.tsx)
+          { key: "new", title: "New vault", meta: "A separate set of notes: to share only part of what you keep", go: true, onPress: () => goTo("/vaults/new") },
           { key: "add", title: "Add a Parachute", meta: "Sign in to another one: a friend's, a group's", go: true, onPress: () => goTo("/add") },
           { key: "accept", title: "Accept an invite", go: true, onPress: () => goTo("/accept") },
         ]} />

@@ -184,6 +184,8 @@ declare module "parachute" {
     say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
     /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
     openOther?(ref: string): Promise<{ ok: true }>;
+    /** Parachute's own Vault: the shell's New vault screen, during a tap. */
+    newVault?(): Promise<{ ok: true }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.

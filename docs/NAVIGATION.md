@@ -107,7 +107,7 @@ A row says what is set there now (*Look · Paper · Flowing*, *Vaults · kitchen
 |---|---|---|
 | You | `/settings/you` | Your key, approvals, the keyring, Your bar (Opens on, On the bar), your frame |
 | Look | `/settings/look` | The look, with its preview |
-| Vaults | `/settings/vaults` | Your Parachutes and their vaults; **Add a Parachute** and **Accept an invite** as rows |
+| Vaults | `/settings/vaults` | Your Parachutes and their vaults; **New vault**, **Add a Parachute** and **Accept an invite** as rows (New vault's other door is Vault's own list) |
 | Your AI | `/settings/ai` | **Connect an AI**, **Parts for building applets** |
 | Applets | `/settings/applets` | What each applet reaches, Revoke, services, the sections your applets draw |
 | Your account | `/settings/account` | On Parachute Cloud only: Download, and what opens Cloud's own page |

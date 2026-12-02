@@ -138,8 +138,15 @@ export function listFrom(body: unknown): Listed {
   const r = body as { result?: { isError?: boolean; content?: { type?: string; text?: string }[] }; error?: unknown } | null;
   if (!r || r.error || r.result?.isError) throw new Error("The hub didn't list your vaults.");
   const text = r.result?.content?.find((c) => c.type === "text")?.text;
-  let parsed: { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
-  try { parsed = JSON.parse(text ?? "") as typeof parsed; } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text ?? ""); } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
+  return listedFrom(parsed);
+}
+
+/** The same from the list itself (`{vaults, covered?, shared?}`): what `list-vaults` answers in its text, and what
+ *  Parachute Cloud's listing for the app's own sign-in answers (T-476, `/account/vaults/<vault>/listing`). */
+export function listedFrom(body: unknown): Listed {
+  const parsed = (body && typeof body === "object" ? body : {}) as { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
   const vaults = cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name));
   const rows = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; vault?: unknown; level?: unknown; door?: unknown; to_write?: unknown }[] : []).slice(0, MAX_VAULTS);
   const may = (x: { level?: unknown; to_write?: unknown }): Level => (x.level === "write" || (typeof x.to_write === "string" && x.to_write.length > 0) ? "write" : "read");
@@ -229,7 +236,8 @@ export async function reachesEvery(hub: string, theirs: readonly string[], fetch
  *  names a vault can have, each once. Null when the hub has no such list or didn't answer. */
 export async function everyVault(hub: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<string[] | null> {
   try {
-    const res = await fetchImpl(`${hub}/.well-known/parachute.json`, { headers: { Accept: "application/json" } });
+    // (never from the browser's cache: a vault made a moment ago must be in it)
+    const res = await fetchImpl(`${hub}/.well-known/parachute.json`, { cache: "no-store", headers: { Accept: "application/json" } });
     if (!res.ok) return null;
     const d = (await res.json()) as { vaults?: { name?: unknown }[] };
     return [...new Set((Array.isArray(d.vaults) ? d.vaults : []).map((v) => v?.name).filter(isVaultName))];
