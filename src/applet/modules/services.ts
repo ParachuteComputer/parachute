@@ -48,7 +48,9 @@ export function createServicesModule(broker: () => Promise<Broker | null>, why: 
       sign: { cap: null, validate: shape(["service", "event"], (p) => str(p.service, 40)), run: wrap((x, p: Record<string, unknown>) => x.sign(p as { service: string; event: unknown })) },
       loadPrivate: { cap: null, validate: shape(["service", "d"], (p) => str(p.service, 40) && str(p.d, 40)), run: wrap((x, p: Record<string, unknown>) => x.loadPrivate(p as { service: string; d: string })) },
       savePrivate: { cap: null, validate: shape(["service", "d", "text"], (p) => str(p.service, 40) && str(p.d, 128) && typeof p.text === "string"), run: wrap((x, p: Record<string, unknown>) => x.savePrivate(p as { service: string; d: string; text: string })) },
-      upload: { cap: null, validate: shape(["service", "bytes", "type"], (p) => str(p.service, 40) && p.bytes instanceof ArrayBuffer && str(p.type, 100)), run: wrap((x, p: Record<string, unknown>) => x.upload(p as { service: string; bytes: ArrayBuffer; type: string })) },
+      upload: { cap: null, validate: shape(["service", "bytes", "type", "fit"], (p) => str(p.service, 40) && p.bytes instanceof ArrayBuffer && str(p.type, 100) && (p.fit === undefined || typeof p.fit === "boolean")),
+        run: wrap((x, p: Record<string, unknown>) => x.upload(p as { service: string; bytes: ArrayBuffer; type: string; fit?: boolean })) },
+      cleanImage: { cap: null, validate: shape(["bytes"], (p) => p.bytes instanceof ArrayBuffer), run: wrap((x, p: Record<string, unknown>) => x.cleanImage(p as { bytes: ArrayBuffer })) },
       // approvals (docs/design/KEYRING.md): the card's signed event is the applet's to hand over; the rest is the shell's
       card: { cap: null, validate: shape(["service", "event"], (p) => str(p.service, 40) && plain(p.event)), run: wrap((x, p: Record<string, unknown>) => x.card(p as { service: string; event: unknown })) },
       answer: { cap: null, validate: shape(["service", "event", "decision", "rids"], (p) => str(p.service, 40) && plain(p.event) && (p.decision === "approve" || p.decision === "deny") && Array.isArray(p.rids)),

@@ -287,7 +287,14 @@ declare module "parachute" {
       savePrivate(d: string, text: string): Promise<unknown>;
       onStatus(cb: (s: unknown) => void): () => void;
     };
-    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string): Promise<unknown>;
+    /** A file to the relay's media server, the bytes as given: the server's descriptor `{ url, sha256, size, type, … }`.
+     *  `fitToServer`: ask the server first and, if it says too large, shrink a still picture only as far as it needs
+     *  (a remade picture keeps no metadata). Without it a refusal comes back in the server's own words. */
+    upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>;
+    /** A picture without its hidden metadata (place, time, camera or phone, colour profile), upright, at its own size;
+     *  anything that isn't a PNG, JPEG, GIF or WebP comes back as it is. For a file about to go to other people: the
+     *  shell never cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01. */
+    cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
     card(id: string, event: unknown): Promise<unknown>;
     answer(id: string, event: unknown, decision: "approve" | "deny", rids?: string[]): Promise<unknown>;
