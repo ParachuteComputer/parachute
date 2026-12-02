@@ -1,0 +1,271 @@
+{
+  "title": "Food prayer",
+  "language": "sa",
+  "script": "deva",
+  "tradition": "Said before meals: Bhagavad Gita 4.24, then the guru verse.",
+  "source_refs": [
+    "Bhagavad Gita 4.24",
+    "Guru Stotram: gurur brahmā…"
+  ],
+  "verses": [
+    {
+      "ref": "Bhagavad Gita 4.24",
+      "recording": {
+        "file": "tone-1.mp3",
+        "by": "a synthetic tone, one pitch a line (test fixture)"
+      },
+      "lines": [
+        {
+          "deva": "ब्रह्मार्पणं ब्रह्म हविर्ब्रह्माग्नौ ब्रह्मणा हुतम् ।",
+          "iast": "brahmārpaṇaṁ brahma havir brahmāgnau brahmaṇā hutam",
+          "words": [
+            {
+              "form": "brahmārpaṇam",
+              "deva": "ब्रह्मार्पणम्",
+              "parts": [
+                "brahma",
+                "arpaṇam"
+              ],
+              "gloss": "the offering is Brahman",
+              "lemma": "arpaṇa",
+              "lemma_gloss": "offering, the act of handing over",
+              "root": "√ṛ (causative arpaya-, to hand over)"
+            },
+            {
+              "form": "brahma",
+              "deva": "ब्रह्म",
+              "gloss": "Brahman",
+              "lemma": "brahman",
+              "lemma_gloss": "Brahman, the absolute; the whole that everything is"
+            },
+            {
+              "form": "haviḥ",
+              "deva": "हविः",
+              "gloss": "the oblation, what is offered",
+              "lemma": "havis",
+              "lemma_gloss": "oblation, offering poured into the fire (ghee, grain, food)",
+              "root": "√hu (to pour into the fire, to offer)"
+            },
+            {
+              "form": "brahmāgnau",
+              "deva": "ब्रह्माग्नौ",
+              "parts": [
+                "brahma",
+                "agnau"
+              ],
+              "gloss": "into the fire of Brahman",
+              "lemma": "agni",
+              "lemma_gloss": "fire; Agni, the sacred fire",
+              "case": "locative: in, into"
+            },
+            {
+              "form": "brahmaṇā",
+              "deva": "ब्रह्मणा",
+              "gloss": "by Brahman",
+              "lemma": "brahman",
+              "lemma_gloss": "Brahman",
+              "case": "instrumental: by, through"
+            },
+            {
+              "form": "hutam",
+              "deva": "हुतम्",
+              "gloss": "is offered (poured)",
+              "lemma": "huta",
+              "lemma_gloss": "offered into the fire",
+              "root": "√hu (to pour into the fire, to offer)"
+            }
+          ],
+          "start": 0.3,
+          "end": 2.7
+        },
+        {
+          "deva": "ब्रह्मैव तेन गन्तव्यं ब्रह्मकर्मसमाधिना ॥",
+          "iast": "brahmaiva tena gantavyaṁ brahma-karma-samādhinā",
+          "words": [
+            {
+              "form": "brahmaiva",
+              "deva": "ब्रह्मैव",
+              "parts": [
+                "brahma",
+                "eva"
+              ],
+              "gloss": "Brahman alone",
+              "lemma": "eva",
+              "lemma_gloss": "indeed, only, just (stresses the word before it)"
+            },
+            {
+              "form": "tena",
+              "deva": "तेन",
+              "gloss": "by that one",
+              "lemma": "tad",
+              "lemma_gloss": "that, he, it"
+            },
+            {
+              "form": "gantavyam",
+              "deva": "गन्तव्यम्",
+              "gloss": "is to be reached",
+              "lemma": "gantavya",
+              "lemma_gloss": "to be gone to, to be reached",
+              "root": "√gam (to go)"
+            },
+            {
+              "form": "brahma-karma-samādhinā",
+              "deva": "ब्रह्मकर्मसमाधिना",
+              "parts": [
+                "brahma",
+                "karma",
+                "samādhinā"
+              ],
+              "gloss": "by one absorbed in action that is Brahman",
+              "lemma": "samādhi",
+              "lemma_gloss": "absorption, complete collectedness of mind",
+              "also": [
+                "karman: action, work, deed"
+              ]
+            }
+          ],
+          "start": 3.3,
+          "end": 5.7
+        }
+      ],
+      "book": {
+        "path": "Books/A Song of the Lord/04 Chapter Four",
+        "verse": 24
+      }
+    },
+    {
+      "ref": "Guru Stotram (Guru Gītā tradition)",
+      "recording": {
+        "file": "tone-2.mp3",
+        "by": "a synthetic tone, one pitch a line (test fixture)"
+      },
+      "lines": [
+        {
+          "deva": "गुरुर्ब्रह्मा गुरुर्विष्णुः गुरुर्देवो महेश्वरः ।",
+          "iast": "gurur brahmā gurur viṣṇuḥ gurur devo maheśvaraḥ",
+          "words": [
+            {
+              "form": "guruḥ",
+              "deva": "गुरुः",
+              "gloss": "the guru",
+              "lemma": "guru",
+              "lemma_gloss": "teacher, guru; literally 'heavy, weighty'"
+            },
+            {
+              "form": "brahmā",
+              "deva": "ब्रह्मा",
+              "gloss": "is Brahmā (the creator)",
+              "lemma": "brahmā",
+              "lemma_gloss": "Brahmā, the creator god (masculine; different from neuter brahman, the absolute)"
+            },
+            {
+              "form": "viṣṇuḥ",
+              "deva": "विष्णुः",
+              "gloss": "is Viṣṇu (the sustainer)",
+              "lemma": "viṣṇu",
+              "lemma_gloss": "Viṣṇu, the sustainer"
+            },
+            {
+              "form": "devaḥ",
+              "deva": "देवः",
+              "gloss": "the god, the divine",
+              "lemma": "deva",
+              "lemma_gloss": "god, divine being; 'shining one'",
+              "root": "√div (to shine)"
+            },
+            {
+              "form": "maheśvaraḥ",
+              "deva": "महेश्वरः",
+              "parts": [
+                "mahā",
+                "īśvaraḥ"
+              ],
+              "gloss": "the great lord (Śiva)",
+              "lemma": "īśvara",
+              "lemma_gloss": "lord",
+              "also": [
+                "mahā: great"
+              ]
+            }
+          ],
+          "start": 0.3,
+          "end": 2.7
+        },
+        {
+          "deva": "गुरुः साक्षात् परं ब्रह्म तस्मै श्रीगुरवे नमः ॥",
+          "iast": "guruḥ sākṣāt paraṁ brahma tasmai śrī-gurave namaḥ",
+          "words": [
+            {
+              "form": "guruḥ",
+              "deva": "गुरुः",
+              "gloss": "the guru",
+              "lemma": "guru",
+              "lemma_gloss": "teacher, guru"
+            },
+            {
+              "form": "sākṣāt",
+              "deva": "साक्षात्",
+              "gloss": "directly, in visible form",
+              "lemma": "sākṣāt",
+              "lemma_gloss": "before one's eyes, directly",
+              "parts_note": "sa + akṣa (eye)"
+            },
+            {
+              "form": "param",
+              "deva": "परम्",
+              "gloss": "the supreme",
+              "lemma": "para",
+              "lemma_gloss": "highest, beyond"
+            },
+            {
+              "form": "brahma",
+              "deva": "ब्रह्म",
+              "gloss": "Brahman",
+              "lemma": "brahman",
+              "lemma_gloss": "Brahman, the absolute; the whole that everything is"
+            },
+            {
+              "form": "tasmai",
+              "deva": "तस्मै",
+              "gloss": "to that one",
+              "lemma": "tad",
+              "lemma_gloss": "that, he, it",
+              "case": "dative: to, for"
+            },
+            {
+              "form": "śrī-gurave",
+              "deva": "श्रीगुरवे",
+              "parts": [
+                "śrī",
+                "gurave"
+              ],
+              "gloss": "to the revered guru",
+              "lemma": "guru",
+              "lemma_gloss": "teacher, guru",
+              "also": [
+                "śrī: radiance; an honorific"
+              ],
+              "case": "dative: to, for"
+            },
+            {
+              "form": "namaḥ",
+              "deva": "नमः",
+              "gloss": "bowing, salutation",
+              "lemma": "namas",
+              "lemma_gloss": "bowing, homage",
+              "root": "√nam (to bow)"
+            }
+          ],
+          "start": 3.3,
+          "end": 5.7
+        }
+      ]
+    }
+  ],
+  "renderings": {
+    "plain": [
+      "The offering is Brahman; the oblation is Brahman; poured by Brahman into the fire of Brahman. Brahman alone is reached by one absorbed in action that is Brahman.",
+      "The guru is Brahmā, the guru is Viṣṇu, the guru is the great lord Śiva; the guru is, before our eyes, the supreme Brahman. To that revered guru, I bow."
+    ]
+  }
+}
