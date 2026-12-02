@@ -242,9 +242,15 @@ test("Languages loads cards field-only, lazily backfills legacy reviewed cards o
     await expect(f.getByRole("heading", { name: "Spanish today" })).toBeVisible({ timeout: 30_000 });
     await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("1 review", { timeout: 30_000 });
 
+    // a hub that can't order by created_at (core 0.8) refuses each ordered listing, and the applet lists again unordered:
+    // when any card listing went unordered, the ordered ones were those refusals, not reads
+    const cardReads = (cs: FrameCall[]) => {
+      const lists = cs.filter((c) => c.method === "GET" && c.path.includes("Cards%2F"));
+      return lists.some((c) => !c.path.includes("order_by")) ? lists.filter((c) => !c.path.includes("order_by")) : lists;
+    };
     const isSingleGet = (c: FrameCall) => c.method === "GET" && (/\/api\/notes\/[^?]+/.test(c.path) || /[?&]id=/.test(c.path));
     const firstCalls = await page.evaluate(() => (window as unknown as { __pfr: FrameCall[] }).__pfr);
-    const firstCardLists = firstCalls.filter((c) => c.method === "GET" && c.path.includes("Cards%2F"));
+    const firstCardLists = cardReads(firstCalls);
     const firstSingleGets = firstCalls.filter(isSingleGet);
     console.log(`[T-566 e2e] Languages first load (60 cards, 1 legacy): ${firstCardLists.length} card list call(s), ${firstSingleGets.length} single get(s)`);
     expect(firstCardLists.length).toBeLessThanOrEqual(2);
@@ -262,7 +268,7 @@ test("Languages loads cards field-only, lazily backfills legacy reviewed cards o
     await page.getByRole("button", { name: "Open Languages" }).click().catch(() => {});
     await expect(f.getByRole("region", { name: "Today's plan" })).toContainText("1 review", { timeout: 30_000 });
     const reloadCalls = await page.evaluate(() => (window as unknown as { __pfr: FrameCall[] }).__pfr);
-    const reloadCardLists = reloadCalls.filter((c) => c.method === "GET" && c.path.includes("Cards%2F"));
+    const reloadCardLists = cardReads(reloadCalls);
     const reloadSingleGets = reloadCalls.filter(isSingleGet);
     const reloadPatches = reloadCalls.filter((c) => c.method === "PATCH");
     console.log(`[T-566 e2e] Languages second load (backfilled): ${reloadCardLists.length} card list call(s), ${reloadSingleGets.length} single get(s), ${reloadPatches.length} patch(es)`);
