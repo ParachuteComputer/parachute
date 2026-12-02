@@ -75,4 +75,8 @@ test("an empty vault welcomes you with the first things to do; one note and the 
   await expect(ui(page).getByText("A vault keeps your notes.")).toBeVisible({ timeout: 20_000 });
   await expect(ui(page).getByRole("link", { name: "Open Applets" })).toBeVisible();
   await shot(page, "04-plain-view");
+  await api(attic(), "POST", "notes", { path: "Shed key", content: "Under the blue pot." }, ATTIC);
+  await page.goto(`/v/${ATTIC}?with=vault`);
+  await expect(ui(page).getByRole("link", { name: /Shed key/ })).toBeVisible({ timeout: 20_000 });
+  await expect(ui(page).getByText("A vault keeps your notes.")).toHaveCount(0);
 });

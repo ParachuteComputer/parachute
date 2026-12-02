@@ -67,9 +67,9 @@ function VaultVisit() {
         ? <NoteRows label={term ? "Search results" : "Notes"} rows={mine.map((n) => ({
           key: n.id, to: noteHref(rec.key, n.id), title: titleOf(n), meta: [folderOf(n), entryTime(n), ...(n.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · "),
         }))} />
-        // an empty vault welcomes the person (T-476); the newest page held only the app's own records: say
-        // so, not that the vault is empty
-        : !load.data.length && !term ? <EmptyVault v={rec} />
+        // nothing of the person's in the whole vault (it read short of a page): the welcome (T-476); a full page of only
+        // the app's own records: say so, not that the vault is empty
+        : !term && load.data.length < LIMIT ? <EmptyVault v={rec} />
         : <p className="quiet">{load.data.length ? (term ? "Nothing of yours matches among the first results; Vault searches further." : "Only Parachute's own records changed lately. Search, or open Vault, for yours.") : "Nothing matches."}</p>)}
     </main>
   );
