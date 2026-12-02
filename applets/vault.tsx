@@ -1513,6 +1513,8 @@ function Sharing({ v, back }: { v: Held; back: { label: string; onPress: () => v
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
         {!v.mine && v.cloud && <Shared v={v} back={back} />}
+        {/* a vault of the person's own: their line for their AI, as on one shared with them (T-476; nothing where the door keeps none) */}
+        {v.mine && <ForAi v={v} />}
         {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
         <List label="Apps and devices" rows={[
           { key: "self:app", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,

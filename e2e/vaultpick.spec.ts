@@ -57,6 +57,35 @@ async function hide(page: Page, vault: string) {
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as { id: string; path: string }[]; };
 test.afterEach(async () => {
   for (const n of await tagged("parachute-approval")) if (/\/parachute:|\/Reach|Approvals\/[^/]+\/kitchen\/[0-9A-Z]{26}$/.test(n.path)) await api(hubState(), "DELETE", `notes/${n.id}`);
+  // the signed main choice, kept in every vault of the person's (T-476)
+  for (const v of [VAULT, "letters", "pantry"]) for (const n of await taggedIn(v, "parachute-approval")) if (n.path.endsWith("/parachute-main-vault")) await api({ origin: hubState().origin, token: mintToken(`vault:${v}:write`) }, "DELETE", `notes/${n.id}`, undefined, v);
+});
+const taggedIn = async (vault: string, tag: string) => { const r = await api({ origin: hubState().origin, token: mintToken(`vault:${vault}:read`) }, "GET", `notes?tag=${tag}&include_metadata=true`, undefined, vault); return (Array.isArray(r) ? r : r.notes ?? []) as { id: string; path: string; metadata?: Record<string, unknown> }[]; };
+const mainRadio = (page: Page, vault: string) => page.getByRole("group", { name: "Main vault" }).getByRole("radio", { name: vault });
+
+test("with the person's key: the main vault chosen on one device is signed into every vault of theirs, a second device follows it, and a choice no key signed counts for nothing", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const key = newKey();
+  const a = await device(browser, key);
+  await expect(mainRadio(a, VAULT)).toBeChecked();
+  await mainRadio(a, "letters").check();
+  // signed after the device unlock, and kept in each of their vaults (a new device finds it in whichever it reads first)
+  await expect.poll(() => a.evaluate(() => (window as unknown as { __parachuteE2EApprovals?: string[] }).__parachuteE2EApprovals ?? [])).toContain("Main vault");
+  for (const v of [VAULT, "letters", "pantry"]) await expect.poll(async () => (await taggedIn(v, "parachute-approval")).some((n) => n.path.endsWith("/parachute-main-vault")), { timeout: 15_000 }).toBe(true);
+
+  // a second device with the same key, which starts on the first by name: it follows the signed choice
+  const b = await device(browser, key);
+  await expect(mainRadio(b, "letters")).toBeChecked({ timeout: 20_000 });
+
+  // a record that only says pantry is main (written with a vault's key, signed by no key the person trusts): ignored
+  const kept = (await taggedIn("pantry", "parachute-approval")).find((n) => n.path.endsWith("/parachute-main-vault"))!;
+  const forged = JSON.parse(JSON.stringify(kept.metadata!.approval)) as { content: string };
+  const c = JSON.parse(forged.content) as { n: number; vaults: { hub: string; vault: string }[] };
+  forged.content = JSON.stringify({ ...c, n: c.n + 100, vaults: [{ ...c.vaults[0], vault: "pantry" }] });
+  await api({ origin: hubState().origin, token: mintToken("vault:pantry:write") }, "PATCH", `notes/${kept.id}`, { metadata: { ...kept.metadata, approval: forged }, force: true }, "pantry");
+  const c2 = await device(browser, key);
+  await expect(mainRadio(c2, "letters")).toBeChecked({ timeout: 20_000 });
+  await a.context().close(); await b.context().close(); await c2.context().close();
 });
 
 test("Vault lists every vault the device holds, with no line and no ticking; on a device without the key, a vault hidden stays hidden there", async ({ browser }) => {
@@ -228,6 +257,42 @@ test("Journal works in the vault you pick: the line names the main vault; picked
   }
 });
 
+test("Capture working in two vaults: one line 'to kitchen ▾' where it writes; a note sent to letters lands there; opened again it starts on the main vault", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const stamp = Date.now().toString(36);
+  const page = await device(browser);
+  const at = (vault: string) => (vault === VAULT ? hubState() : { origin: hubState().origin, token: mintToken(`vault:${vault}:write`) });
+  const inbox = async (vault: string) => ((await api(at(vault), "GET", `notes?path_prefix=${encodeURIComponent("Inbox/")}&include_content=true&limit=100`, undefined, vault)) as { id: string; content?: string }[]).filter((n) => n.content?.includes(stamp));
+  const toLine = page.locator("p.to-line:visible");
+  try {
+    await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
+    // one vault: Capture as it was, no "to" line
+    await expect(frame(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await expect(toLine).toHaveCount(0);
+    await line(page).getByRole("button", { name: "Change" }).click();
+    await expect(sheet(page)).toHaveAccessibleName("Where does Capture work?");
+    await pick(page, { letters: true });
+    await expect(toLine).toContainText(`to ${VAULT} ▾`);
+    // to letters, this once
+    await toLine.getByRole("button", { name: `Capturing to ${VAULT}: change` }).click();
+    await toLine.getByRole("button", { name: "letters" }).click();
+    await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Acapture\?to=1/);
+    await expect(toLine).toContainText("to letters ▾");
+    const shown = page.frameLocator("iframe.applet-frame:visible");
+    await shown.getByLabel("Write it down").fill(`For letters ${stamp}`);
+    await shown.getByRole("button", { name: "Save" }).click();
+    await expect.poll(async () => (await inbox("letters")).length).toBe(1);
+    expect((await inbox(VAULT)).length).toBe(0);
+    // opened again: it starts on the main vault, whatever was chosen last
+    await page.goto("/capture");
+    await expect(toLine).toContainText(`to ${VAULT} ▾`);
+    await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/parachute%3Acapture$`));
+  } finally {
+    for (const v of [VAULT, "letters"]) for (const n of await inbox(v)) await api(at(v), "DELETE", `notes/${n.id}`, undefined, v);
+    await page.context().close();
+  }
+});
+
 test("Capture picked into letters: Home's line into Inbox/ lands in letters too", async ({ browser }) => {
   test.setTimeout(150_000);
   const stamp = Date.now().toString(36);
@@ -243,7 +308,8 @@ test("Capture picked into letters: Home's line into Inbox/ lands in letters too"
     await expect.poll(async () => (await inbox(VAULT)).length).toBe(1);
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await line(page).getByRole("button", { name: "Change" }).click();
-    await pick(page, { letters: true });
+    // (ticks since T-476: letters alone)
+    await pick(page, { letters: true, [VAULT]: false });
     await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Acapture/);
     await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
     const app = frame(page);

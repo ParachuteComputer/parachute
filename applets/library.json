@@ -9,20 +9,23 @@
       "id": "library",
       "name": "Library",
       "glyph": "❧",
-      "note": "your shelf of books, chapters in a reading serif, summaries and marked quotes; add a book from an epub or a PDF",
+      "note": "your books in a reading serif, summaries and marked quotes; add an epub or a PDF; texts you practise, word by word",
       "access": [
         {
           "vault": "here",
           "allow": [
             { "path": "Books/", "verbs": ["read", "update"] },
             { "path": "Quotes/", "verbs": ["read", "create", "update"] },
-            { "path": "Jobs/Library/", "verbs": ["read", "create", "update"] }
+            { "path": "Jobs/Library/", "verbs": ["read", "create", "update"] },
+            { "path": "Texts/", "verbs": ["read", "create", "update"] },
+            { "path": "Words/", "verbs": ["read", "create"] }
           ]
         }
       ],
       "search": [
         { "what": "books", "vault": "here", "path": "Books/" },
-        { "what": "quotes", "vault": "here", "path": "Quotes/" }
+        { "what": "quotes", "vault": "here", "path": "Quotes/" },
+        { "what": "texts", "vault": "here", "path": "Texts/" }
       ],
       "screens": [
         { "id": "home", "name": "Library" }
@@ -35,7 +38,9 @@
       { "type": "chapter", "path": "Books/" },
       { "type": "summary", "path": "Books/" },
       { "type": "quote", "path": "Quotes/" },
-      { "type": "job", "path": "Jobs/Library/" }
+      { "type": "job", "path": "Jobs/Library/" },
+      { "type": "practice-text", "path": "Texts/" },
+      { "type": "reflection", "path": "Texts/" }
     ]
   }
 }

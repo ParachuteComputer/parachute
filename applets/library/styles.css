@@ -1,4 +1,53 @@
 /* Library: its own CSS, strictly on the theme's tokens and scale. A file of the Library applet. */
+.lib-texts { display: grid; gap: 8px; }
+.lib-seg .lib-seg-b, .lib-interlinear .lib-iword, .lib-uline-head .pa-button, .lib-tbook .lib-linkish, .lib-tword .lib-tword-place { text-decoration: none; }
+.lib-text-first { display: block; font: var(--fs-lead)/1.5 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lib-text-meta { display: block; }
+.lib-tbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 var(--gap); }
+.lib-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: var(--line-head); border-radius: var(--radius-field); }
+.lib-seg .lib-seg-b { min-height: 36px; color: var(--muted); }
+.lib-seg .lib-seg-b[aria-pressed="true"] { background: var(--tint); color: var(--text); font-weight: 600; }
+.lib-ttradition { margin: 0 0 var(--gap); font: italic var(--fs-small)/1.5 var(--serif); color: var(--muted); max-width: 62ch; }
+.lib-ttext { max-width: 40rem; }
+.lib-tverse { margin: 0 0 calc(var(--gap) * 1.75); }
+.lib-tref { margin: 0 0 8px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); }
+.lib-tline { padding: 4px 0 4px 12px; padding-inline: 12px 0; border-inline-start: 3px solid transparent; border-radius: 2px; }
+.lib-tline-now { border-inline-start-color: var(--accent); background: var(--tint); }
+.lib-tline-native { margin: 0; font: var(--fs-head)/1.7 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lib-tline-translit { margin: 0; font: var(--fs-lead)/1.6 var(--serif); color: var(--text); overflow-wrap: anywhere; }
+.lib-tline-second { font-style: italic; font-size: var(--fs-body); color: var(--muted); }
+.lib-uline { margin: 0 0 var(--gap); }
+.lib-uline-head { display: flex; align-items: flex-start; gap: 8px; }
+.lib-uline-head > :first-child { flex: 1; min-width: 0; }
+.lib-interlinear { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 0; padding-inline-start: 16px; }
+.lib-interlinear .lib-iword { white-space: normal; display: grid; height: auto; gap: 1px; justify-items: start; text-align: start; padding: 8px 8px; min-height: 44px; border: 1px solid transparent; border-radius: var(--radius-field); background: transparent; color: var(--text); cursor: pointer; font: inherit; max-width: 100%; }
+.lib-interlinear .lib-iword:hover, .lib-interlinear .lib-iword-open { background: var(--tint); }
+.lib-interlinear .lib-iword-open { box-shadow: inset 0 -2px 0 var(--accent); }
+.lib-iword-native { font: var(--fs-body)/1.4 var(--serif); }
+.lib-iword-translit { font: italic var(--fs-small)/1.3 var(--serif); color: var(--text); }
+.lib-iword-gloss { font: var(--fs-label)/1.3 var(--sans); color: var(--muted); max-width: 16ch; overflow-wrap: anywhere; }
+.lib-tplain { margin: 4px 0 0; padding-inline-start: 16px; font: var(--fs-body)/1.6 var(--serif); color: var(--text); max-width: 62ch; }
+.lib-tbook { margin: 8px 0 0; padding-inline-start: 16px; }
+.lib-tbook .lib-linkish { min-height: 0; height: auto; border: 0; padding: 0; background: none; color: var(--accent); font: var(--fs-small) var(--sans); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: start; }
+.lib-tlinks { margin: 0 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--muted); }
+.lib-tword { display: grid; gap: 12px; }
+.lib-tword-form { margin: 0; font: italic var(--fs-lead)/1.3 var(--serif); }
+.lib-tword-gloss { margin: 0; font: var(--fs-body)/1.5 var(--serif); }
+.lib-tword-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font: var(--fs-small)/1.5 var(--sans); }
+.lib-tword-facts dt { color: var(--muted); }
+.lib-tword-facts dd { margin: 0; }
+.lib-tword-lemma { font-style: italic; font-family: var(--serif); }
+.lib-tword-also { display: grid; gap: 4px; }
+.lib-tword .lib-tword-place { display: grid; justify-items: start; width: 100%; height: auto; gap: 2px; text-align: start; padding: 8px 8px; border: 0; border-radius: var(--radius-field); background: var(--tint); color: var(--text); font: inherit; }
+.lib-tword-where { font: 600 var(--fs-label) var(--sans); color: var(--muted); }
+.lib-tword-line { font: italic var(--fs-small)/1.4 var(--serif); }
+.lib-sit { display: grid; gap: var(--gap); max-width: 40rem; }
+.lib-sit-verse { padding: 4px 0 0; }
+.lib-sit .lib-tplain { padding-inline-start: 0; }
+.lib-sit-verse .lib-tline-native { font: var(--fs-title)/1.6 var(--serif); }
+.lib-sit-line { margin: 0 0 12px; }
+.lib-sit-pick { margin: 0 0 4px; font: var(--fs-body)/1.5 var(--serif); }
+.lib-taudio { display: none; }
 .lib-reading-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 440px));

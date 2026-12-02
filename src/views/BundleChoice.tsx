@@ -11,7 +11,8 @@ import { useEffect, useState, type ChangeEvent } from "react";
 import { bundlesIn, chooseBundle, chooseBundleIn, effective, find, newPersonView, readSettings, setNewPersonView, setStart, useSettings, type Pin, type Settings, MAX_PLACES } from "../shell/homeSettings";
 import { chooseStart, forgetStart } from "../shell/start";
 import { barNames, DEFAULT_BUNDLES, homeFace, isAppPlace, offeredBundles, type Bundle } from "../shell/bundles";
-import { homeVault, setHome } from "../shell/frameSource";
+import { homeVault } from "../shell/frameSource";
+import { chooseMain } from "../vault/mainChoice";
 import { useVaults } from "../vault/hooks";
 import type { VaultRecord } from "../vault/store";
 import { useWhose } from "../vault/whose";
@@ -100,7 +101,7 @@ export default function BundleChoice() {
         <fieldset className="plain">
           <legend className="settings-sub">Main vault</legend>
           {mine.map((v) => (
-            <label key={v.key} className="line"><span><input type="radio" name="home" checked={home.key === v.key} onChange={() => { setHome(v.key); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
+            <label key={v.key} className="line"><span><input type="radio" name="home" checked={home.key === v.key} onChange={() => { void chooseMain(v).then((said) => { if (said) setError(said); }); void readSettings(); }} /> <strong>{v.vault}</strong>{oneHub ? null : <span className="quiet"> on {siteOf(v.issuer)}</span>}</span></label>
           ))}
         </fieldset>
       )}

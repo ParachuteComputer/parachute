@@ -36,6 +36,7 @@ import { offersOwn } from "./bundles";
 import { appletsNow } from "../applet/useApplets";
 import { barNow, openBundleNow, readSettings, settingsReadNow, subscribeSettings, useSettings } from "./homeSettings";
 import { BACK_MS, relistVaults } from "../vault/newVaults";
+import { followMain } from "../vault/mainChoice";
 import { isMine } from "../vault/whose";
 import { homeVault, useFrameSource } from "./frameSource";
 import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
@@ -99,6 +100,19 @@ function Taps() {
 }
 
 /** The person's look: their theme record, read once and then followed live while the app runs (src/theme/store.ts). */
+/** The main vault the person chose on another device (signed, kept in every vault of theirs: vault/mainChoice.ts): followed
+ *  when the app opens, when the vaults held change, and when the app comes back into view. */
+function MainWatch() {
+  const keys = useVaults().map((v) => v.key).join("|");
+  useEffect(() => { void followMain(); }, [keys]);
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === "visible") void followMain(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
+  return null;
+}
+
 function ThemeWatch() {
   useFrameSource(); // a change of home vault (Settings) is told there
   const home = homeVault(useVaults())?.key ?? null;
@@ -310,6 +324,7 @@ export function AppRoutes() {
     <>
       <Taps />
       <ThemeWatch />
+      <MainWatch />
       <SelfTestRunner />
       <LinksIn />
       <HostedLinks />

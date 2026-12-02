@@ -1,11 +1,14 @@
-// Library: Shelf, Book, Read, Quotes (T-476).
-// Folder-scoped to Books/ (read, update) and Quotes/ (read, create, update).
+// Library: Shelf, Book, Read, Quotes (T-476), Texts (T-557).
+// Folder-scoped to Books/ (read, update), Quotes/ (read, create, update), Texts/ (read, create, update: sitting with a
+// verse, reflections) and Words/ (read, create: Languages words from a text).
 // Record types (from the Library pack):
 //   book     Books/<Title>                author, translator, language, kind, status, rating, finished, source, rights, at
 //   chapter  Books/<Title>/<NN Chapter>   book, part, order, words
 //   summary  Books/<Title>/Summaries/...  of, sources, by, made
 //   quote    Quotes/<Book>/<stamp slug>   from, book, block, before, after, by, used_in
 //   job      Jobs/Library/<date> <name>    do, kind, status, upload, by, result, note (docs/design/UPLOADS.md)
+//   practice-text  Texts/<Title>          language, script, dir, verses (lines, words), recording, sit_* (SACRED-TEXTS.md)
+//   reflection     Texts/<Title>/Reflections/<verse>   of, verse; the body is his
 //
 // Add a book: the person picks an epub or a PDF in the app's own picker; the app carries it onto a `job` record in
 // pieces (the applet never holds the bytes), and an AI watching the vault (the book importer, Uni) takes the job and
@@ -14,25 +17,364 @@
 // block + before/after context locators. Where you stopped (`book.fields.at`) is written to the book when you leave.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  app, Button, Card, Drawer, Empty, Fields, List, Loading, Note, onBack, onOpen, onShown, Page, Problem,
+  app, Button, Card, Drawer, Empty, Fields, Linked, List, Loading, Note, onBack, onOpen, onShown, Page, Problem,
   ready, Search, still as kitStill, Tabs, toast, useSaved, vault, when, Write,
 } from "parachute";
 import type { PickedFile } from "parachute";
 
 
-import { isStill, LibraryRecord, BookFields, QuoteLocator, BlockSelection, LocatedQuote, ParsedQuote, ChapterGroup, BookBundle, OrganizedLibrary, JobUpload, Sending, jobUpload, mb, jobLine, jobPath, HighlightSlice, BOOKS_FOLDER, QUOTES_FOLDER, JOBS_FOLDER, BOOK_FILES, JOB_DO, BOOK_STATUSES, BOOK_KINDS, CONTEXT_LEN, str, num, stripMd, normalizeRef, hasRecordKind, basenameOf, bookTitleOf, chapterDisplayTitle, titleKey, chapterFor, plainLabel, readingBody, cleanPathSegment, readBookFields, extractCoverPath, formatReadingAt, parseReadingAt, formatQuoteBody, parseQuoteBody, makeQuotePath, markdownPreview, FlatDocument, flattenBlocks, blockOffsetToFlat, flatOffsetToBlock, normalizeWithMap, normalizePhrase, createQuoteLocator, suffixMatchScore, prefixMatchScore, locateQuote, buildHighlightRanges, parseQuoteRecord, compareChapters, organizeLibrary, readFolder } from "./helpers";
+import { isStill, LibraryRecord, BookFields, QuoteLocator, BlockSelection, LocatedQuote, ParsedQuote, ChapterGroup, BookBundle, OrganizedLibrary, JobUpload, Sending, jobUpload, mb, jobLine, jobPath, HighlightSlice, BOOKS_FOLDER, QUOTES_FOLDER, JOBS_FOLDER, BOOK_FILES, JOB_DO, BOOK_STATUSES, BOOK_KINDS, CONTEXT_LEN, str, num, stripMd, normalizeRef, hasRecordKind, basenameOf, bookTitleOf, chapterDisplayTitle, titleKey, chapterFor, plainLabel, readingBody, cleanPathSegment, readBookFields, extractCoverPath, formatReadingAt, parseReadingAt, formatQuoteBody, parseQuoteBody, makeQuotePath, markdownPreview, FlatDocument, flattenBlocks, blockOffsetToFlat, flatOffsetToBlock, normalizeWithMap, normalizePhrase, createQuoteLocator, suffixMatchScore, prefixMatchScore, locateQuote, buildHighlightRanges, parseQuoteRecord, compareChapters, organizeLibrary, readFolder, TEXTS_FOLDER, WORDS_FOLDER, TextWord, TextLine, TextRecording, TextVerse, PracticeText, TextPlace, LANGUAGE_NAMES, languageName, scriptNames, strList, numOr, objOf, recordingOf, isPracticeText, readPracticeText, lemmaKey, atOf, placeAt, occurrences, lineTokens, looseKey, alignTokens, DEVA_CONS_RE, FIRST_LETTER, firstLetter, fadeLine, recordingFor, lineSlice, lineAt, chantPlan, sitDay, reflectionPath, textWordRecord, VIRAMA, ANUSVARA, VISARGA, CANDRABINDU, AVAGRAHA, VOWELS, CONSONANTS, DEVA_INDEP, DEVA_MATRA, DEVA_CONS, devanagariToIast, knownWordKey, wordKeyOfRecord, textLemmaPlaces, verseBlock } from "./helpers";
 import { DomBlock, BLOCK_SELECTOR, isFootnoteMarker, clearMarks, collectReadableBlocks, locatorFromSelection, applyMarks } from "./dom";
 import { BookCover, ChapterProse } from "./parts";
 import "./styles.css";
 
+// ── A practice text: chant along, understand, sit with a verse (T-557) ──
+
+type TextWay = "chant" | "understand" | "sit";
+type ScriptShow = "native" | "translit" | "both";
+
+/** A text's recordings as blob: URLs, fetched once each when first wanted. */
+function useRecordings(text: PracticeText) {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const asked = useRef(new Map<string, Promise<string | null>>());
+  const urlsRef = useRef(urls);
+  urlsRef.current = urls;
+  useEffect(() => () => { for (const u of Object.values(urlsRef.current)) URL.revokeObjectURL(u); }, []);
+  const want = useCallback((path: string): Promise<string | null> => {
+    const have = urlsRef.current[path];
+    if (have) return Promise.resolve(have);
+    let p = asked.current.get(path);
+    if (!p) {
+      p = typeof vault.file !== "function" ? Promise.resolve(null) : vault.file(text.id, path).then((blob: Blob) => {
+        const u = URL.createObjectURL(blob);
+        setUrls((prev) => ({ ...prev, [path]: u }));
+        return u;
+      }, () => { asked.current.delete(path); return null; });
+      asked.current.set(path, p);
+    }
+    return p;
+  }, [text.id]);
+  return want;
+}
+
+function TextView({ text, texts, known, today, onBack, onLearn, onOpenBook, onSaved }: {
+  text: PracticeText;
+  texts: readonly PracticeText[];
+  /** The Languages words there are, by knownWordKey. */
+  known: ReadonlySet<string>;
+  today: string;
+  onBack: () => void;
+  onLearn: (places: TextPlace[]) => Promise<number>;
+  onOpenBook: (path: string, verse: string) => void;
+  onSaved: (fields: Record<string, unknown>) => Promise<void>;
+}) {
+  const [way, setWay] = useSaved<TextWay>("text-way", "chant");
+  const [show, setShow] = useSaved<ScriptShow>("text-script", "both");
+  const [fade, setFade] = useSaved<number>("text-fade", 0);
+  const names = scriptNames(text);
+  const native = text.script === "deva" ? "sa-Deva" : text.script === "hebr" ? "he" : undefined;
+  const rtl = text.dir === "rtl";
+
+  // ── the recording ──
+  const wantRecording = useRecordings(text);
+  const audio = useRef<HTMLAudioElement>(null);
+  const plan = useMemo(() => chantPlan(text), [text]);
+  const part = useRef(0);
+  const playSeq = useRef(0);
+  const stopAt = useRef<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [now, setNow] = useState<string | null>(null);
+  const [loadingSound, setLoadingSound] = useState(false);
+  const startPart = useCallback(async (i: number, from = 0, until: number | null = null) => {
+    const a = audio.current, p = plan[i];
+    if (!a || !p) { setPlaying(false); setNow(null); return; }
+    setLoadingSound(true);
+    const asked = ++playSeq.current;
+    const url = await wantRecording(p.recording.path);
+    setLoadingSound(false);
+    if (asked !== playSeq.current) return; // another way in, or another play, since
+    if (!url) { toast("This recording can't be played here."); setPlaying(false); return; }
+    part.current = i;
+    stopAt.current = until;
+    if (a.src !== url) a.src = url;
+    a.currentTime = from;
+    setPlaying(true);
+    await a.play().catch(() => setPlaying(false));
+  }, [plan, wantRecording]);
+  const onTime = () => {
+    const a = audio.current, p = plan[part.current];
+    if (!a || !p) return;
+    if (stopAt.current !== null && a.currentTime >= stopAt.current) { a.pause(); stopAt.current = null; setPlaying(false); setNow(null); return; }
+    const i = lineAt(p.lines, a.currentTime);
+    setNow(i === null ? null : p.lines[i].at);
+  };
+  const onEnded = () => {
+    if (stopAt.current === null && part.current + 1 < plan.length) void startPart(part.current + 1);
+    else { setPlaying(false); setNow(null); }
+  };
+  const playAll = () => {
+    const a = audio.current;
+    if (playing) { a?.pause(); setPlaying(false); return; }
+    // paused part way through the whole text: go on from there
+    if (a && a.src && a.paused && !a.ended && stopAt.current === null && a.currentTime > 0) { setPlaying(true); void a.play().catch(() => setPlaying(false)); return; }
+    void startPart(0);
+  };
+  const playLine = (v: number, l: number) => {
+    const s = lineSlice(text, v, l), i = plan.findIndex((p) => p.recording.path === s?.recording.path && p.lines.some((x) => x.at === atOf(v, l)));
+    if (s && i >= 0) void startPart(i, s.start, s.end);
+  };
+  // the line being chanted stays in view
+  const lineEls = useRef(new Map<string, HTMLElement>());
+  useEffect(() => {
+    if (now && way === "chant") lineEls.current.get(now)?.scrollIntoView({ block: "nearest", behavior: isStill() ? "auto" : "smooth" });
+  }, [now, way]);
+  useEffect(() => () => audio.current?.pause(), []);
+  // a way in of its own: what was playing stops, and plays from the start next time
+  useEffect(() => {
+    const a = audio.current;
+    playSeq.current++;
+    if (a) { a.pause(); a.removeAttribute("src"); }
+    stopAt.current = null; setPlaying(false); setNow(null);
+  }, [way]);
+
+  // ── a word, tapped ──
+  const [open, setOpen] = useState<TextPlace | null>(null);
+  const [learning, setLearning] = useState(false);
+  const learn = async (places: TextPlace[]) => {
+    if (learning) return;
+    setLearning(true);
+    try {
+      const n = await onLearn(places);
+      toast(n ? (n === 1 ? "Added to Languages: its cards are there." : `${n} words added to Languages.`) : "Already in Languages.");
+    } catch (e) {
+      toast(`Couldn't add it to Languages: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+    } finally { setLearning(false); }
+  };
+  const openWord = open ? open.text.verses[open.v].lines[open.l].words[open.w] : null;
+  const allWords = useMemo(() => textLemmaPlaces(text), [text]);
+  const unlearned = allWords.filter((p) => !known.has(textWordRecord(p).key));
+
+  // ── sitting with a verse ──
+  const sitting = sitDay(text.sit, today);
+  const sitV = text.sit ? text.verses.findIndex((v) => v.ref === text.sit!.verse) : -1;
+  const [reflection, setReflection] = useState<{ ref: string; rec: LibraryRecord | null; body: string } | null>(null);
+  const [savingSit, setSavingSit] = useState(false);
+  useEffect(() => {
+    if (way !== "sit" || sitV < 0) return;
+    const ref = text.verses[sitV].ref;
+    let on = true;
+    void (vault.getRecord(reflectionPath(text, ref)) as Promise<LibraryRecord | null>).catch(() => null)
+      .then((rec) => { if (on) setReflection({ ref, rec, body: rec?.body ?? "" }); });
+    return () => { on = false; };
+  }, [way, sitV, text.id, text.path]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sitWith = async (v: number, days: number) => {
+    setSavingSit(true);
+    try { await onSaved({ sit_verse: text.verses[v].ref, sit_since: today, sit_days: days }); }
+    catch (e) { toast(`Couldn't save that: ${e instanceof Error ? e.message : String(e)}`, { error: true }); }
+    finally { setSavingSit(false); }
+  };
+  const saveReflection = async () => {
+    if (!reflection) return;
+    setSavingSit(true);
+    try {
+      const path = reflectionPath(text, reflection.ref);
+      const rec = reflection.rec
+        ? await vault.updateRecord(reflection.rec.id, { if_updated_at: reflection.rec.updatedAt ?? "", body: reflection.body }) as LibraryRecord
+        : await vault.createRecord({ path, body: reflection.body, types: ["reflection"], fields: { of: text.path, verse: reflection.ref } }) as LibraryRecord;
+      setReflection({ ...reflection, rec: { ...rec, body: reflection.body } });
+      toast("Kept.");
+    } catch (e) {
+      toast(`Your reflection wasn't kept: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+    } finally { setSavingSit(false); }
+  };
+
+  const lineView = (line: TextLine, v: number, l: number, faded: number) => {
+    const at = atOf(v, l);
+    const here = now === at;
+    return (
+      <div className={here ? "lib-tline lib-tline-now" : "lib-tline"} aria-current={here ? "true" : undefined}
+        ref={(el) => { if (el) lineEls.current.set(at, el); else lineEls.current.delete(at); }}>
+        {show !== "translit" && line.text && <p className="lib-tline-native" lang={native}>{fadeLine(line.text, faded) || " "}</p>}
+        {show !== "native" && line.translit && <p className={show === "both" ? "lib-tline-translit lib-tline-second" : "lib-tline-translit"} lang={text.language === "sa" ? "sa-Latn" : undefined}>{fadeLine(line.translit, faded) || " "}</p>}
+      </div>
+    );
+  };
+
+  const wordButtons = (line: TextLine, v: number, l: number) => {
+    const tokens = lineTokens(line.translit), map = alignTokens(tokens, line.words.map((w) => w.form));
+    const surface = (w: number) => { const i = map.indexOf(w); return i >= 0 ? tokens[i] : line.words[w].form; };
+    return (
+      <div className="lib-interlinear" role="list" aria-label="Word by word">
+        {line.words.map((word, w) => {
+          const place = { text, v, l, w };
+          const isOpen = open && open.text === text && open.v === v && open.l === l && open.w === w;
+          return (
+            <Button key={w} kind="quiet" role="listitem" className={isOpen ? "lib-iword lib-iword-open" : "lib-iword"} onClick={() => setOpen(place)} aria-label={`${surface(w)}: ${word.gloss}`}>
+              {show !== "translit" && word.text && <span className="lib-iword-native" lang={native}>{word.text}</span>}
+              {show !== "native" && <span className="lib-iword-translit">{surface(w)}</span>}
+              <span className="lib-iword-gloss">{word.gloss}</span>
+            </Button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const scriptSwitch = (
+    <div className="lib-seg" role="group" aria-label="Script">
+      {([["native", names.native], ["translit", names.translit], ["both", "Both"]] as const).map(([k, label]) => (
+        <Button key={k} small kind="quiet" aria-pressed={show === k} className="lib-seg-b" onClick={() => setShow(k)}>{label}</Button>
+      ))}
+    </div>
+  );
+  const sitVerse = sitV >= 0 ? text.verses[sitV] : null;
+
+  return (
+    <Page title={text.title} kicker={[languageName(text.language), text.passages.join(" · ")].filter(Boolean).join(" · ")} back={{ label: "Library", onPress: onBack }}>
+      <audio ref={audio} className="lib-taudio" preload="none" onTimeUpdate={onTime} onEnded={onEnded} />
+      <Tabs label="Ways in" current={way} onChange={(k) => setWay(k as TextWay)} tabs={[
+        { key: "chant", label: "Chant along" }, { key: "understand", label: "Understand" }, { key: "sit", label: "Sit with a verse" },
+      ]} />
+      {text.tradition && way !== "sit" && <p className="lib-ttradition">{text.tradition}</p>}
+
+      {way === "chant" && (
+        <>
+          <div className="lib-tbar">
+            {plan.length > 0
+              ? <Button kind="primary" busy={loadingSound} onClick={playAll} aria-label={playing ? "Pause" : "Play"}>{playing ? "❚❚ Pause" : "▶ Play"}</Button>
+              : <p className="lib-muted">No recording yet: chant it from the page.</p>}
+            {scriptSwitch}
+            <div className="lib-seg" role="group" aria-label="Fade">
+              {(["Words", "First letters", "From memory"] as const).map((label, i) => (
+                <Button key={label} small kind="quiet" aria-pressed={fade === i} className="lib-seg-b" onClick={() => setFade(i)}>{label}</Button>
+              ))}
+            </div>
+          </div>
+          <div className="lib-ttext" dir={rtl ? "rtl" : "ltr"}>
+            {text.verses.map((verse, v) => (
+              <section key={v} className="lib-tverse" aria-label={verse.ref}>
+                <p className="lib-tref">{verse.ref}</p>
+                {verse.lines.map((line, l) => <div key={l}>{lineView(line, v, l, fade)}</div>)}
+              </section>
+            ))}
+          </div>
+        </>
+      )}
+
+      {way === "understand" && (
+        <>
+          <div className="lib-tbar">
+            {scriptSwitch}
+            {unlearned.length > 0 && <Button small busy={learning} onClick={() => void learn(unlearned)}>Learn every word ({unlearned.length})</Button>}
+          </div>
+          <div className="lib-ttext" dir={rtl ? "rtl" : "ltr"}>
+            {text.verses.map((verse, v) => (
+              <section key={v} className="lib-tverse" aria-label={verse.ref}>
+                <p className="lib-tref">{verse.ref}</p>
+                {verse.lines.map((line, l) => (
+                  <div key={l} className="lib-uline">
+                    <div className="lib-uline-head">
+                      {lineView(line, v, l, 0)}
+                      {lineSlice(text, v, l) && <Button small kind="quiet" aria-label={`Play line ${l + 1} of ${verse.ref}`} onClick={() => playLine(v, l)}>▶</Button>}
+                    </div>
+                    {wordButtons(line, v, l)}
+                  </div>
+                ))}
+                {verse.plain && <p className="lib-tplain" dir="ltr">{verse.plain}</p>}
+                {verse.book && <p className="lib-tbook" dir="ltr"><Button small kind="quiet" className="lib-linkish" onClick={() => onOpenBook(verse.book!.path, verse.book!.verse)}>In your book: {basenameOf(verse.book.path).replace(/^\d+\s+/, "")}{verse.book.verse ? `, verse ${verse.book.verse}` : ""}</Button></p>}
+              </section>
+            ))}
+          </div>
+          {text.links.length > 0 && <div className="lib-tlinks"><Linked web text={text.links.map((x) => `[${x.label.replace(/[[\]]/g, "")}](${x.url})`).join(" · ")} /></div>}
+        </>
+      )}
+
+      {way === "sit" && (sitting && sitVerse ? (
+        <div className="lib-sit">
+          <p className="lib-tref">{sitVerse.ref} · day {sitting} of {text.sit!.days}</p>
+          <div className="lib-sit-verse" dir={rtl ? "rtl" : "ltr"}>
+            {sitVerse.lines.map((line, l) => (
+              <div key={l} className="lib-sit-line">
+                {line.text && <p className="lib-tline-native" lang={native}>{line.text}</p>}
+                {line.translit && <p className="lib-tline-translit lib-tline-second">{line.translit}</p>}
+              </div>
+            ))}
+          </div>
+          {sitVerse.plain && <p className="lib-tplain">{sitVerse.plain}</p>}
+          {reflection && reflection.ref === sitVerse.ref ? (
+            <Write label="Your reflection" labelled value={reflection.body} onChange={(b) => setReflection({ ...reflection, body: b })}
+              onSend={saveReflection} send="Keep" canSend={!savingSit && reflection.body.trim() !== (reflection.rec?.body ?? "").trim()} busy={savingSit} enter="newline"
+              placeholder="What this verse says to you today" />
+          ) : <Loading>Opening your reflection…</Loading>}
+          <div className="pa-actions"><Button small kind="quiet" disabled={savingSit} onClick={() => void onSaved({ sit_verse: "", sit_since: today, sit_days: 1 })}>Sit with another verse</Button></div>
+        </div>
+      ) : (
+        <div className="lib-sit">
+          <p className="lib-muted">One verse alone on the page, for a day or a week, with a place for what it says to you.</p>
+          {text.verses.map((verse, v) => (
+            <Card key={v} title={verse.ref}>
+              <div dir={rtl ? "rtl" : "ltr"}>{verse.lines.map((line, l) => <p key={l} className="lib-sit-pick" lang={native}>{line.text || line.translit}</p>)}</div>
+              <div className="pa-actions">
+                <Button small disabled={savingSit} onClick={() => void sitWith(v, 1)}>For a day</Button>
+                <Button small disabled={savingSit} onClick={() => void sitWith(v, 7)}>For a week</Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+      ))}
+
+      <Drawer open={!!openWord} onClose={() => setOpen(null)} title={openWord ? (openWord.text || openWord.form) : ""} label="A word">
+        {open && openWord && (() => {
+          const rec = textWordRecord(open);
+          const inLanguages = known.has(rec.key);
+          const lemmas = openWord.lemmas.map((lemma) => ({ lemma, places: occurrences(texts, lemma).filter((p) => !(p.text.id === text.id && p.v === open.v && p.l === open.l)) }));
+          return (
+            <div className="lib-tword">
+              <p className="lib-tword-form">{openWord.form}</p>
+              <p className="lib-tword-gloss">{openWord.gloss}</p>
+              <dl className="lib-tword-facts">
+                <dt>Word</dt><dd><span className="lib-tword-lemma">{openWord.lemma}</span>{openWord.lemmaGloss && `: ${openWord.lemmaGloss}`}</dd>
+                {openWord.root && <><dt>Root</dt><dd>{openWord.root}</dd></>}
+                {openWord.grammar && <><dt>Case</dt><dd>{openWord.grammar}</dd></>}
+                {openWord.parts.length > 0 && <><dt>Parts</dt><dd>{openWord.parts.join(" + ")}</dd></>}
+                {openWord.also.length > 0 && <><dt>Also</dt><dd>{openWord.also.join("; ")}</dd></>}
+                {openWord.note && <><dt>Note</dt><dd>{openWord.note}</dd></>}
+              </dl>
+              {lemmas.map(({ lemma, places }) => (
+                <div key={lemma} className="lib-tword-also">
+                  <p className="lib-section-label">{lemma} elsewhere</p>
+                  {places.length ? places.map((p) => {
+                    const line = p.text.verses[p.v].lines[p.l];
+                    const inner = <><span className="lib-tword-where">{p.text.id === text.id ? "" : `${p.text.title}, `}{p.text.verses[p.v].ref}</span><span className="lib-tword-line">{line.translit || line.text}</span></>;
+                    // a line of this text opens its word; one of another text is said where it is
+                    return p.text.id === text.id
+                      ? <Button key={`${p.text.id}:${p.v}.${p.l}`} kind="quiet" className="lib-tword-place" onClick={() => setOpen(p)}>{inner}</Button>
+                      : <div key={`${p.text.id}:${p.v}.${p.l}`} className="lib-tword-place">{inner}</div>;
+                  }) : <p className="lib-muted">Only here, in your texts so far.</p>}
+                </div>
+              ))}
+              <div className="pa-actions">
+                {inLanguages
+                  ? <p className="lib-muted">In Languages: its cards show this line.</p>
+                  : <Button kind="primary" busy={learning} onClick={() => void learn([open])}>Learn this word</Button>}
+              </div>
+            </div>
+          );
+        })()}
+      </Drawer>
+    </Page>
+  );
+}
+
 // ── Main Applet ──
 
-type HomeTab = "shelf" | "quotes";
+type HomeTab = "shelf" | "texts" | "quotes";
 type BookTab = "contents" | "summaries" | "quotes";
 type Route =
   | { view: "home" }
   | { view: "book"; bookId: string }
-  | { view: "read"; bookId: string; chapterId: string; focusQuoteId: string | null; targetBlock: number | null };
+  | { view: "read"; bookId: string; chapterId: string; focusQuoteId: string | null; targetBlock: number | null }
+  | { view: "text"; textId: string };
 
 export default function Library() {
   const [records, setRecords] = useState<LibraryRecord[] | null>(null);
@@ -45,6 +387,9 @@ export default function Library() {
   const [jobs, setJobs] = useState<LibraryRecord[]>([]);
   const [sending, setSending] = useState<Record<string, Sending>>({});
   const [quotesQuery, setQuotesQuery] = useState("");
+  // the texts he practises (Texts/), and the Languages words there are (Words/), by knownWordKey
+  const [textRecs, setTextRecs] = useState<LibraryRecord[]>([]);
+  const [wordKeys, setWordKeys] = useState<ReadonlySet<string>>(new Set());
 
   // Loaded full chapter record for Read view (with body)
   const [activeChapter, setActiveChapter] = useState<LibraryRecord | null>(null);
@@ -143,7 +488,8 @@ export default function Library() {
           const q = (params: Record<string, unknown>) => vault.queryRecords(params) as Promise<LibraryRecord[]>;
           // Books/ with fields (books, chapters, parts, summaries); the books again with their bodies (the cover is
           // in the body); Quotes/ with bodies (the quoted words and the note). Summary bodies load per book, on open.
-          const [booksRes, quotesRes, bookBodies, jobsRes] = await Promise.all([
+          const none = () => ({ rows: [] as LibraryRecord[], capped: false });
+          const [booksRes, quotesRes, bookBodies, jobsRes, textsRes, wordsRes] = await Promise.all([
             readFolder(q, { pathPrefix: BOOKS_FOLDER, includeFields: true }),
             readFolder(q, { pathPrefix: QUOTES_FOLDER, includeFields: true, includeBody: true }),
             // without them the covers show as words: not a reason to show nothing
@@ -151,7 +497,14 @@ export default function Library() {
               .catch(() => ({ rows: [] as LibraryRecord[], capped: false })),
             // the books being added (an install from before Add a book can't read Jobs/: none)
             readFolder(q, { pathPrefix: JOBS_FOLDER, includeFields: true }).catch(() => ({ rows: [] as LibraryRecord[], capped: false })),
+            // texts and words: an install from before texts can't read Texts/ or Words/; none then
+            readFolder(q, { pathPrefix: TEXTS_FOLDER, includeFields: true }).catch(none),
+            readFolder(q, { pathPrefix: WORDS_FOLDER, includeFields: true }).catch(none),
           ]);
+          if (mounted.current) {
+            setTextRecs(textsRes.rows.filter(isPracticeText));
+            setWordKeys(new Set(wordsRes.rows.map(wordKeyOfRecord).filter((k): k is string => !!k)));
+          }
           if (mounted.current) setJobs(jobsRes.rows.filter((j) => hasRecordKind(j, "job")));
           const merged = new Map<string, LibraryRecord>();
           for (const r of [...booksRes.rows, ...bookBodies.rows, ...quotesRes.rows]) {
@@ -188,6 +541,9 @@ export default function Library() {
   }, []);
 
   const lib = useMemo(() => organizeLibrary(records ?? []), [records]);
+  const texts = useMemo(() => textRecs.map(readPracticeText).filter((t): t is PracticeText => !!t).sort((a, b) => a.title.localeCompare(b.title)), [textRecs]);
+  const textsRef = useRef(texts);
+  textsRef.current = texts;
   const libRef = useRef(lib);
   libRef.current = lib;
 
@@ -304,6 +660,8 @@ export default function Library() {
   // Open a record handed to the applet via `onOpen` (book, chapter, summary, or quote)
   const openExternalRecord = useCallback((note: { id: string; path: string }) => {
     const l = libRef.current;
+    const textHit = textsRef.current.find((t) => t.id === note.id || t.path === stripMd(note.path) || stripMd(note.path).startsWith(`${t.path}/`));
+    if (textHit) { leaveChapter({ view: "text", textId: textHit.id }); return; }
     const bookHit = l.bookByKey.get(note.id) ?? l.bookByKey.get(stripMd(note.path));
     if (bookHit) {
       leaveChapter({ view: "book", bookId: bookHit.book.id });
@@ -337,7 +695,7 @@ export default function Library() {
       void load();
     });
     const offOpen = onOpen((o: { note: { id: string; path: string } }) => {
-      if (libRef.current.books.length) openExternalRecord(o.note);
+      if (libRef.current.books.length || textsRef.current.length) openExternalRecord(o.note);
       else pendingOpenRef.current = o.note;
     });
     const offShown = typeof onShown === "function" ? onShown((isShown: boolean) => {
@@ -376,7 +734,7 @@ export default function Library() {
       if (route.view === "read") leaveChapter({ view: "book", bookId: route.bookId });
       else setRoute({ view: "home" });
     });
-  }, [route.view, route.view === "home" ? "" : route.bookId, leaveChapter, setRoute]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [route.view, route.view === "home" ? "" : route.view === "text" ? route.textId : route.bookId, leaveChapter, setRoute]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load summary bodies on demand (the summary drawer, a book's contents and Summaries): a book's in one folder read,
   // any left one at a time; each asked once, so one that fails isn't asked again in a loop
@@ -445,7 +803,7 @@ export default function Library() {
     if (bundle?.coverSrc) ensureCover(bundle.book.id, bundle.coverSrc, true);
   }, [route, lib, ensureCover]);
 
-  const currentBook = route.view !== "home" ? lib.bookByKey.get(route.bookId) ?? null : null;
+  const currentBook = route.view === "book" || route.view === "read" ? lib.bookByKey.get(route.bookId) ?? null : null;
 
   // Where an internal wikilink in a chapter leads (e.g. `[[02 Water|watering]]` or `[[Books/Walden/02 Where I Lived]]`):
   // a chapter, a book or a summary in the library, or nowhere (drawn as plain words: readingBody)
@@ -574,6 +932,46 @@ export default function Library() {
     } catch { /* the list stays as it was; the next refresh reads it */ }
   }, []);
   const canAdd = typeof vault.upload === "function" && typeof app?.pick === "function";
+
+  // ── texts (T-557) ──
+  /** Learn this word (or every word): a Languages word for each lemma not there yet; Languages makes its cards. */
+  const learnWords = useCallback(async (places: TextPlace[]): Promise<number> => {
+    let made = 0;
+    const added = new Set<string>();
+    for (const place of places) {
+      const rec = textWordRecord(place);
+      if (wordKeys.has(rec.key) || added.has(rec.key)) continue;
+      try {
+        // untyped: Library doesn't claim words (Languages opens them, and gives the type when it makes their cards)
+        await vault.createRecord({ path: rec.path, fields: rec.fields, body: rec.body });
+        made++;
+      } catch (e) {
+        // already there (made meanwhile, or by another name for the same path): it is known
+        if (!/409|conflict|exists/i.test(String((e as { status?: number })?.status ?? "") + String((e as Error)?.message ?? e))) throw e;
+      }
+      added.add(rec.key);
+    }
+    if (mounted.current) setWordKeys((prev) => new Set([...prev, ...added]));
+    return made;
+  }, [wordKeys]);
+  /** A verse's place in his own copy of the book: the chapter, opened at the verse when it can be found. */
+  const openBookVerse = useCallback(async (path: string, verse: string) => {
+    const hit = lib.chapterByKey.get(stripMd(path)) ?? chapterFor(lib.chapterByKey, stripMd(path));
+    if (!hit) { toast("That book isn't in your library."); return; }
+    let block: number | null = null;
+    try {
+      const full = await vault.getRecord(hit.chapter.id) as LibraryRecord | null;
+      block = verse ? verseBlock(full?.body ?? "", verse) : null;
+    } catch { /* opened at its start */ }
+    void openChapter(hit.book.book.id, hit.chapter.id, { targetBlock: block });
+  }, [lib, openChapter]);
+  /** Fields Library keeps on a text (sitting with a verse), written on the version read. */
+  const saveText = useCallback(async (id: string, fields: Record<string, unknown>) => {
+    const cur = textRecs.find((r) => r.id === id);
+    if (!cur) return;
+    const next = await vault.updateRecord(id, { if_updated_at: cur.updatedAt ?? "", fields }) as LibraryRecord;
+    if (mounted.current) setTextRecs((prev) => prev.map((r) => (r.id === id ? { ...r, ...next, fields: { ...r.fields, ...fields, ...(next?.fields ?? {}) } } : r)));
+  }, [textRecs]);
   /** The file onto job `job`, with its progress shown; then the job waits for an AI. */
   const sendFile = useCallback(async (job: LibraryRecord, file: PickedFile) => {
     setSending((m) => ({ ...m, [job.id]: { name: file.name, sent: 0, size: file.size } }));
@@ -685,6 +1083,17 @@ export default function Library() {
   }, [lib, quoteFilter]);
 
   // ── Render: READ VIEW ──
+  const openText = route.view === "text" ? texts.find((t) => t.id === route.textId) ?? null : null;
+  if (openText) {
+    return (
+      <>
+        <TextView key={openText.id} text={openText} texts={texts} known={wordKeys} today={when.stamp(Date.now()).slice(0, 10)}
+          onBack={() => setRoute({ view: "home" })} onLearn={learnWords} onOpenBook={(p, v) => void openBookVerse(p, v)}
+          onSaved={(f) => saveText(openText.id, f)} />
+      </>
+    );
+  }
+
   if (route.view === "read" && currentBook) {
     const chapter = activeChapter && activeChapter.id === route.chapterId
       ? activeChapter
@@ -1178,6 +1587,7 @@ export default function Library() {
           onChange={(k) => setHomeTab(k as HomeTab)}
           tabs={[
             { key: "shelf", label: "Shelf", count: lib.books.length },
+            ...(texts.length ? [{ key: "texts", label: "Texts", count: texts.length }] : []),
             { key: "quotes", label: "Quotes", count: lib.quotes.length },
           ]}
         />
@@ -1338,6 +1748,19 @@ export default function Library() {
               </>
             )}
           </>
+        ) : homeTab === "texts" && texts.length ? (
+          <section className="lib-texts" aria-label="Texts">
+            <p className="lib-muted">Prayers and verses you practise: chant along, take them word by word, or sit with one verse.</p>
+            <List label="Texts" hideLabel rows={texts.map((t) => ({
+              key: t.id,
+              title: t.title,
+              meta: <>
+                <span className="lib-text-first" lang={t.script === "deva" ? "sa-Deva" : t.script === "hebr" ? "he" : undefined} dir={t.dir}>{t.verses[0]?.lines[0]?.text || t.verses[0]?.lines[0]?.translit}</span>
+                <span className="lib-text-meta">{[languageName(t.language), `${t.verses.length} ${t.verses.length === 1 ? "verse" : "verses"}`, sitDay(t.sit, when.stamp(Date.now()).slice(0, 10)) ? "sitting with a verse" : ""].filter(Boolean).join(" · ")}</span>
+              </>,
+              onPress: () => setRoute({ view: "text", textId: t.id }),
+            }))} />
+          </section>
         ) : (
           <>
             {lib.quotes.length > 0 && (

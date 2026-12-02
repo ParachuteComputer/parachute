@@ -52,7 +52,8 @@ inside the book's text.
 - **Words to learn:** in a verse's gloss line (`**yoga** = union;`), tapping a word offers **Learn this word**. That
   writes a Languages `word` record (`gloss` from the line, `from` pointing at the verse, `language` from the book),
   and the Languages applet makes its cards. The book's glossary (`***term*** — meaning`) is a ready list to offer the
-  same way, in bulk.
+  same way, in bulk. Built first for texts a reader practises (a prayer, verses), where every word is already glossed:
+  [SACRED-TEXTS.md](SACRED-TEXTS.md); a book's gloss lines are next.
 - This follows the 11-23 "One web of records" proposal: Writing, reading, study, languages and kitchen work on shared
   records rather than copies, so a word, a quote and a verse are one record linked to the others, not three exports.
 
