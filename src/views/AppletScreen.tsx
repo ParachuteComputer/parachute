@@ -484,7 +484,10 @@ export default function AppletScreen() {
   // a card's circles start from the ones its newest approval held, once that is read: approving changed code doesn't
   // ask them again from nothing
   const signedRead = signedNow !== undefined;
-  useEffect(() => { setCirclesTicked(signedNow ? [...((signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? [])] : []); }, [signedFor, signedRead]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (only while the person hasn't ticked any themselves: a late read never undoes their ticks)
+  const circlesTouched = useRef(false);
+  useEffect(() => { circlesTouched.current = false; }, [signedFor]);
+  useEffect(() => { if (!circlesTouched.current) setCirclesTicked(signedNow ? [...((signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? [])] : []); }, [signedFor, signedRead]); // eslint-disable-line react-hooks/exhaustive-deps
   // a device that allowed it waits for that read before starting it, up to APPROVALS_WAIT_MS: a taking back on another
   // device stops it before it runs. Slower than that (or offline), it starts on what this device allowed, and the answer
   // stops it when it comes (below). Review finding 16 (T-476); docs/design/APP-RECORD.md.
@@ -847,7 +850,8 @@ export default function AppletScreen() {
     if (await signsHere()) {
       const code = passcode && needsPasscode ? passcode : null;
       // a new pick of vaults keeps the circles it was given
-      const heldCircles = signedNow?.run ? signedNow.content.circles ?? null : null;
+      // (the newest approval's, also when it can't run here now: a vault change never drops them quietly)
+      const heldCircles = signedNow ? (signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? null : null;
       // signed, then kept in the home vault: what it reaches follows at once, not after that write
       const r = await signApproval({ subject: approvalAt, name, approved: true, code: keys.html, scope: await loaded.asksFor(toSign, heldCircles), face, passcode: code, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: toSign, circles: heldCircles,
           signed: (c) => { if (signedFor) setSigned({ for: signedFor, d: { run: true, content: c } }); } });
@@ -1017,7 +1021,7 @@ export default function AppletScreen() {
         pick={(pickNow.asks || entry.techne?.circles) && !approvedElsewhere ? <>
           {pickNow.asks && (pickNow.canPick ? <PickTicks choices={pickChoices()} ticked={ticked ?? cardTicks()} onChange={setTicked} one={pickNow.one} legend={pickNow.one ? "Which vault may it work in?" : undefined} />
             : <p className="grant-hub" role="note">It reaches the vaults you picked for it on a device that holds your key; change them there.</p>)}
-          {entry.techne?.circles && <CircleTicks circles={entry.techne.circles} ticked={circlesTicked} onChange={setCirclesTicked} />}
+          {entry.techne?.circles && <CircleTicks circles={entry.techne.circles} ticked={circlesTicked} onChange={(next) => { circlesTouched.current = true; setCirclesTicked(next); }} />}
         </> : undefined}
         onAllow={(asked) => void (async () => {
           // on a device with the person's key, Allow is an approval for every device: signed here, after the device

@@ -3,7 +3,7 @@
 // what a vault writer, a stranger's key or an old approval put back can and can't make run.
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
+import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, circlesIn, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
 import { sortPick } from "./vaultPick";
 import { appletRecord } from "../../applets/record";
 import { readApplet } from "./discovery";
@@ -280,5 +280,18 @@ describe("Techne circles in an approval (docs/design/TECHNE.md Circles)", () => 
       const d = decide([sign(me, { ...base, circles })], subject, "c", "s", mine, T0, null);
       expect(d.run, JSON.stringify(circles)).toBe(false);
     }
+  });
+});
+
+describe("Techne circles: read, hashed, decided, as approvalFor runs it", () => {
+  it("the circles the newest approval holds make its asks: it runs; the hash without them doesn't", async () => {
+    const C = "did:plc:garden2circle2aaaaaaaaaa";
+    const fields = { applet: { contract: 2, id: "rooms", name: "Rooms" } };
+    const asks = await asksHash(subject, "Applets/Rooms", fields, {}, null, [C]);
+    const events = [sign(me, approvalContent({ subject, approved: true, code: "c", scope: asks, now: T0, seen: null, circles: [C] }))];
+    const read = circlesIn(events, subject, mine, T0, null);
+    expect(read).toEqual([C]);
+    expect(decide(events, subject, "c", await asksHash(subject, "Applets/Rooms", fields, {}, pickIn(events, subject, mine, T0, null), read), mine, T0, null).run).toBe(true);
+    expect(decide(events, subject, "c", await asksHash(subject, "Applets/Rooms", fields, {}, null, null), mine, T0, null)).toMatchObject({ run: false, why: "other" });
   });
 });
