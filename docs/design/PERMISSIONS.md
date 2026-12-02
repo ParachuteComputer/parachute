@@ -73,6 +73,7 @@ Now that row's Approve is the same button as a routine row's.
 | The hub's step (the device doesn't hold the vault's level yet) | the hub's consent page, its password only when not signed in there | the hub, another origin |
 | Uni's powerful card in Rooms | always the unlock | the OS or the native dialog |
 | Uni's routine card in Rooms | this device's level for approvals: the unlock (the default), the passcode, or nothing at Tap only (a lowering the person signed); on Android nothing within 300 s of an unlock | the OS, the shell's passcode sheet |
+| Hermes's typed `/approve` or `/deny` from Rooms (an applet with the `approvals` grant) | nothing more: a tap in the frame pays for it, no unlock (KEYRING.md) | the applet |
 | Any approval card in the web app | can't be answered: signing needs the app | |
 | Trusting Uni's key, a secret, a frame writing into a vault, a link out | the shell's own sheet; trusting a key also the unlock | the shell, the OS |
 | Joining a private network (an http service's `join`) | the passcode by default (`join` level) | the shell's sheet, the OS |
@@ -83,7 +84,8 @@ Now that row's Approve is the same button as a routine row's.
   settle and a real tap. A second shell step there (for writing outside its folder, other vaults, services,
   notifications, someone else's code) would add a tap without keeping any applet out: none of that applet runs yet.
   Where the person's key signs, the unlock already follows.
-- *Proposed: a shell sheet for a routine approval answered with no unlock* (Tap only, or Android's grace). There the
+- *Proposed: a shell sheet for an approval answered with no unlock* (a routine card at Tap only or in Android's grace,
+  and Hermes's typed `/approve`). There the
   applet draws the card and its Approve, and a tap anywhere in its frame pays for the call, so an applet holding the
   `approvals` grant could answer what the person didn't read. The sheet would say, in Rust's view of the card (never the
   applet's words), the credential, action and window, with Approve and Cancel, settled as above. Not built: it needs

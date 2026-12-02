@@ -1,7 +1,7 @@
 // The grant card: the one place the person allows an applet anything, drawn by the app outside any frame. Its face
 // (face.ts) says what the applet would do by what it means to a person: what it does as you, and anything that could
 // send what it reads elsewhere, each on its own line in bold words; the small everyday asks on one "Also" line. Below the
-// buttons, "Show details" (beside them: on a page, opening it never moves Allow; on a sheet, Allow settles again) unfolds every exact line (grant.ts `grantLines`); what isn't on the card is refused at runtime.
+// buttons, "Show details" (beside them: on a page, opening it never moves Allow; on a sheet it can; either way Allow settles again) unfolds every exact line (grant.ts `grantLines`); what isn't on the card is refused at runtime.
 // When it asks again, the card says why first: its code changed (and whether it asks for anything new), its year ran
 // out, or it asks for something else, with what is new marked. Every sentence is the app's. The only text from a note is
 // the applet's name, shown quoted and marked unverified. Nothing runs until Allow, and only a real tap counts
