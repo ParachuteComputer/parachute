@@ -105,6 +105,7 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
 test("Journal and Capture each say on their own row which vault they work in, with Change; no 'home'", async ({ page }) => {
   await signIn(page);
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Applets/ }).click();
   const own = page.getByRole("list", { name: "Parachute's applets" });
   for (const name of ["Journal", "Capture"]) {
     const line = own.locator(".own-applet").filter({ hasText: name });
