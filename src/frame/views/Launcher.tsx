@@ -20,7 +20,7 @@ const CONNECT = "parachute:connect";
 /** Notes: Parachute's own until 2026-12-20 for bars that name it; Vault does its work. Not offered in the list. */
 const NOTES = "parachute:notes";
 /** Parachute's own that Make it mine copies into the home (applet/mine.ts MINE_NAMES, written out as above). */
-const MINE = ["parachute:vault", "parachute:journal", "parachute:capture", "parachute:home"];
+const MINE = ["parachute:vault", "parachute:journal", "parachute:capture", "parachute:recorder", "parachute:home"];
 
 /** A day inside a line of words: "today", "yesterday", "Monday, November 17". */
 const inLine = (day: string) => (day === "Today" || day === "Yesterday" ? day.toLowerCase() : day);

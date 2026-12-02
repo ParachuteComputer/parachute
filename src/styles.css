@@ -14,7 +14,7 @@
 @layer parachute.base {
 /* the bar's height (the phone's keyboard, up, sets it to 0 in the app layer: so this sits in a layer too) */
 :root { --bar-h: 58px; --update-h: 0px; }
-/* what the foot holds above the screen's own content: the bar, and a newer build's line on it (shell/UpdateLine.tsx) */
+/* what the foot holds above the screen's own content: the bar, and a newer build's line on it (shell/FootLine.tsx) */
 :root { --foot-h: calc(var(--bar-h) + var(--update-h)); }
 :root.update-showing:not(.keyboard-up) { --update-h: 44px; }
 :root.update-showing:not(.keyboard-up) body { padding-bottom: var(--update-h); }
@@ -306,12 +306,17 @@ button.primary[aria-disabled="true"] { opacity: 0.5; }
 .home-bar-glyph, .entry-glyph, .grant-glyph { filter: grayscale(1); }
 .home-bar-place[aria-current="page"] { font-weight: 600; }
 .home-bar-place:active { background: var(--tint); }
-/* a newer build (shell/UpdateLine.tsx): one line at the foot (resting on the bar when there is one) until Download or Later */
+/* a newer build (shell/FootLine.tsx): one line at the foot (resting on the bar when there is one) until Download or Later */
 .update-line { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: var(--update-h); box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px); background: var(--surface); border-top: 1px solid var(--line); font-size: var(--fs-small); }
 .with-bar .update-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 :root.keyboard-up .update-line { display: none; }
+/* a recording going on this device (shell/RecordingLine.tsx): the same line, shown also over the keyboard (the microphone is on) */
+:root.keyboard-up .update-line.recording-line { display: flex; height: 44px; }
+.recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
+.rec-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--danger, #b3261e); }
+.rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--muted, currentColor); }
 .update-progress { display: block; width: 100%; height: 6px; margin: 8px 0 2px; accent-color: var(--primary); }
 /* an applet's signals (services/signals.ts): its count, beside its glyph */
 .home-bar-place { position: relative; }

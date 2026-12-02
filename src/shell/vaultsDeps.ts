@@ -157,10 +157,12 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
         if (!l.tapped()) throw notTapped();
         return sayLine(rec(key), line);
       },
-      newVault: async () => {
+      newVault: async (share?: { vault: string; folder: string }) => {
         if (!l.tapped()) throw notTapped();
-        if (l.go) l.go("/vaults/new"); else window.location.assign("/vaults/new");
+        const to = share ? `/vaults/new?${new URLSearchParams({ share: share.vault, folder: share.folder })}` : "/vaults/new";
+        if (l.go) l.go(to); else window.location.assign(to);
       },
+      moves: { tapped: l.tapped },
       openOther: async (ref: string) => {
         if (!l.tapped()) throw notTapped();
         window.location.assign(await openOtherVault(ref, opts.back()));

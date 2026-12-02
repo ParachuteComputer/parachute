@@ -32,7 +32,8 @@ Sharing answers "who and what reaches this vault, and how do I stop it" in one l
 you and your AIs and agents, each with its own key, so they come first; then people; then apps and devices.
 
 - **Asking.** The app holds no admin anywhere ([design/SCOPES.md](design/SCOPES.md)). **Show them all** asks the hub,
-  once (the app's own sheet, then the hub's page or its key door), for the vault's admin, and holds it in this tab's
+  once (the app's own sheet, then the hub's page or its key door), for the vault's admin (from core 0.9.0-pre.3 the
+  hub draws that box unticked for every app, so the person ticks it; the sheet says so), and holds it in this tab's
   session only, for Vault alone: never as the vault's token, never refreshed, and ended at the hub (its access and
   refresh tokens) when the person leaves Sharing, when the shell leaves or hides Vault, when the page goes, or after the
   hub's 15 minutes (`src/vault/manage.ts`).

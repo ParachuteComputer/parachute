@@ -3,7 +3,7 @@
 // Everything else (the vault list, a vault, a note, open-with) is the frame (src/frame), which runs sealed in
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
 import { keepWanted, wantedVault } from "../links/wanted";
-import UpdateLine from "./UpdateLine";
+import FootLine from "./FootLine";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
@@ -300,7 +300,7 @@ function ShellRoutes() {
       <KeptFrame shown={!shell} />
       {/* applets at their own address, and the ones kept running while hidden (kept.tsx), whatever is shown */}
       {vaults.length > 0 && <KeptApplets active={own} />}
-      <UpdateLine />
+      <FootLine />
       {bar && <BottomBar />}
     </div>
   );

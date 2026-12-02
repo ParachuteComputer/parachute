@@ -27,7 +27,7 @@ const ev = (id: string): SignedEvent => ({ id, pubkey: "b".repeat(64), created_a
 const native = (): Native => ({
   open: async () => ({ pubkey: "a".repeat(64) }), close: async () => {},
   relayAuth: async () => ({ ...ev("auth"), kind: 22242 }), signEvent: async (_s, _v, t) => ({ ...ev("e"), ...t, pubkey: "a".repeat(64) }),
-  http: async () => ({ status: 200, headers: {}, body: "" }), upload: async () => ({}), media: async () => ({ type: "", body: "" }),
+  http: async () => ({ status: 200, headers: {}, body: "" }), upload: async () => ({}), cleanImage: async (b) => b, media: async () => ({ type: "", body: "" }),
   privateOpen: async () => "", privateSave: async () => ev("p"), tokenSet: async () => {}, tokenHas: async () => false, log: async () => [],
   cardView: async (_s, _v, e) => ({ kind: null, event_id: e.id, refused: "no", rows: [] }), cardAnswer: async () => ({ wraps: [], graced: false, summary: "" }), cardSent: async () => {},
   secretView: async () => { throw new Error("no"); }, secretSend: async () => ev("w"), secretForget: async () => ev("w"), cardTrust: async () => {},
@@ -505,5 +505,22 @@ describe("a tap that already paid", () => {
   it("no tap at all still says it needs one", async () => {
     const b = createBroker({ native: native(), session: "s", applet: { name: "Mail", subject: "v\u0000m" }, services: [mail], hubs: [], emit: () => {}, shell: { ...oneTap(), tap: () => false } });
     await expect(b.fetch(approve)).rejects.toThrow("an approval needs your tap in the applet");
+  });
+});
+
+describe("files: the bytes as the applet gives them; cleaning is its own call (T-476)", () => {
+  it("hands the native side the upload's bytes unchanged, fitting the server only when asked, and cleanImage's answer back as bytes", async () => {
+    const n = native();
+    const got: [string, boolean | undefined][] = [];
+    n.upload = async (_s, _v, body, _t, fit) => { got.push([body, fit]); return {}; };
+    n.cleanImage = async (body) => btoa(atob(body).slice(2));
+    const { b } = setup(n, [{ ...relay, media: true }]);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 1, 2, 3]);
+    await b.upload({ service: "rooms", bytes: bytes.buffer.slice(0), type: "image/jpeg" });
+    await b.upload({ service: "rooms", bytes: bytes.buffer.slice(0), type: "image/jpeg", fit: true });
+    expect(got).toEqual([[btoa(String.fromCharCode(...bytes)), false], [btoa(String.fromCharCode(...bytes)), true]]);
+    const clean = await b.cleanImage({ bytes: bytes.buffer.slice(0) });
+    expect(clean).toBeInstanceOf(ArrayBuffer);
+    expect([...new Uint8Array(clean)]).toEqual([...bytes.slice(2)]);
   });
 });

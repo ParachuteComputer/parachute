@@ -4,6 +4,7 @@ import { VaultConflictError, type CreateNotePayload, type UpdateNotePayload, typ
 import type { VaultDeps, VaultNote } from "./modules/vault";
 import { mediaType } from "./files";
 import { sha256Hex, uploadInParts, type UploadIo } from "./upload";
+import { sendRecording, type SendIo } from "../shell/recorder/send";
 
 /** A piece of an upload that sends nothing for this long is cut off and sent again. */
 const STALL_MS = 60_000;
@@ -112,6 +113,27 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
         closed,
       };
       return uploadInParts(chosen.file, chosen.name, chosen.type, io, progress);
+    },
+    // a long recording onto the note, a part at a time, each with its number (shell/recorder/send.ts): the hub's own
+    // upload and attach routes, and a place in the note's words for each part's transcript
+    sendRecording: async (id, from, transcribe, progress, closed) => {
+      const io: SendIo = {
+        read: async () => { const n = await c.getNote(id); if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; },
+        write: async (content, at) => { await c.updateNote(id, { content, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload); },
+        put: async (bytes, name, type) => ({ path: (await c.uploadStorageFile(new File([bytes], name, { type }))).path }),
+        attach: async (path, mimeType, transcribe, index) => { await c.addAttachment(id, { path, mimeType, ...(transcribe ? { transcribe: true } : {}), segment_index: index } as Parameters<VaultClient["addAttachment"]>[1]); },
+        attached: async (path) => { const l = await c.listAttachments(id) as unknown; return Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path); },
+        online: () => typeof navigator === "undefined" || navigator.onLine !== false,
+        whenOnline: () => new Promise<void>((r) => {
+          const back = () => { clearTimeout(t); r(); };
+          const t = setTimeout(() => { removeEventListener("online", back); r(); }, 5000);
+          addEventListener("online", back, { once: true });
+        }),
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        closed,
+      };
+      const sent = await sendRecording(from.rec, { vault: from.vault, note: id, transcribe }, from.part, io, from.keep, progress);
+      return { parts: sent.parts.length };
     },
   };
 }

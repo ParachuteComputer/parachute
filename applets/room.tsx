@@ -661,7 +661,7 @@ const outbox = (() => {
           if (f.imeta) continue;
           const bytes = await fileOf(f.file);
           if (!bytes) throw new Error("its file is no longer on this device");
-          const d: any = await services.upload(svc, bytes, f.type);
+          const d: any = await forTheRoom(services, svc, bytes, f.type);
           const type = d.type || f.type;
           const imeta = ["imeta", `url ${d.url}`, `m ${type}`, `x ${d.sha256}`, `size ${d.size}`, ...(d.dim ? [`dim ${d.dim}`] : []), `filename ${f.name}`, ...(type.startsWith("image/") ? [`alt ${f.name}`] : [])];
           // a voice note is the Uni app's: an empty message with an audio imeta, no line of its own
@@ -1271,9 +1271,18 @@ function PromptCard({ p, settled, send }: { p: Prompt; settled: boolean; send: (
   </div>;
 }
 
-/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). The shell takes every
- *  picture's hidden metadata off itself (src-tauri/src/media.rs). A GIF or an animated WebP stays as it is, so it
- *  keeps its frames. */
+/** A file going up for a message. A room is other people, so a picture loses its hidden metadata first (where and when
+ *  it was taken, the phone, its colour profile): Rooms' choice, since the shell sends the bytes it is given. Every file
+ *  is handed over (one that isn't a picture comes back as it is), so a picture under another type is cleaned too. An
+ *  app without cleanImage sends what it is given (12-01's own builds cleaned every upload in the shell). A picture the
+ *  server says is too large is sent smaller, only as far as it needs (fitToServer), so it isn't left unsent. */
+export async function forTheRoom(svcs: { upload(id: string, bytes: ArrayBuffer, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>; cleanImage?(bytes: ArrayBuffer): Promise<ArrayBuffer> }, svc: string, bytes: ArrayBuffer, type: string): Promise<unknown> {
+  return svcs.upload(svc, svcs.cleanImage ? await svcs.cleanImage(bytes) : bytes, type, { fitToServer: true });
+}
+
+/** A picture at most 2560 px on its long side, as PNG or JPEG (a HEIC becomes a JPEG). Every picture has its
+ *  hidden metadata taken off as it goes up (forTheRoom). A GIF or an animated WebP stays as it is, so it keeps its
+ *  frames. */
 async function plainImage(f: File): Promise<{ bytes: ArrayBuffer; type: string; w?: number; h?: number }> {
   if (!f.type.startsWith("image/") || f.type === "image/gif" || f.type === "image/svg+xml") return { bytes: await f.arrayBuffer(), type: f.type || "application/octet-stream" };
   if (f.type === "image/webp") {
@@ -1366,7 +1375,8 @@ function Composer({ st, relay, room, thread, members, queue, typing, setErr, sen
     } catch (e: any) { setErr(`Not sent: ${e?.message ?? e}`); }
     setBusy(false);
   };
-  // files from the shell's own picker (still pictures are drawn again on the way out, plainImage; all are cleaned in the shell)
+  // files from the shell's own picker (still pictures are drawn again on the way out, plainImage; every file is cleaned of
+  // its metadata as it goes up, forTheRoom)
   const attach = async () => {
     try {
       const picked: { name: string; type: string; bytes: ArrayBuffer }[] = await app.pick({ multiple: true });

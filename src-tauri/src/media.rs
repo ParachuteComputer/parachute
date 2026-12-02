@@ -1,14 +1,17 @@
-//! Images you share lose their hidden metadata: the app's own privacy rule, applied to every upload before it is hashed
-//! and signed. A photo can carry where it was taken, the camera or phone, the time, the editing software and its
-//! settings; a screenshot carries the display's colour profile and the system's own chunks. None of it goes.
+//! A picture without its hidden metadata, for an applet about to share it (`services.cleanImage`). A photo can carry
+//! where it was taken, the camera or phone, the time, the editing software and its settings; a screenshot carries the
+//! display's colour profile and the system's own chunks. None of it stays. The shell doesn't clean on its own: an upload
+//! sends the bytes it is given, since only the applet knows whether the file goes to other people (Rooms cleans) or
+//! stays the person's own (a vault keeps every byte).
 //!
 //! PNG, WebP and GIF are cleaned structurally, so pixels and animation are untouched. JPEG is decoded and re-encoded,
 //! since EXIF orientation has to be baked in before EXIF can go (and likewise a PNG or WebP that EXIF turns). Dropping
 //! an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter: that is the
 //! price of sending no profile.
 //!
-//! Nothing here knows any server's limits. The upload asks the server first (services.rs) and, only if it says the file
-//! is too large, has [`scaled`] make it smaller, a step at a time, until the server says it will take it.
+//! Nothing here knows any server's limits. An upload asked to fit the server (services.rs, `fitToServer`) asks it first
+//! and, only if it says the file is too large, has [`scaled`] make it smaller, a step at a time, until it says it will
+//! take it.
 //!
 //! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0).
 //! A refusal is one plain line, ready to show as it is.
@@ -332,18 +335,18 @@ pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// A cleaned still PNG or JPEG with its width and height times `side` (between 0 and 1), in its own format; None when
+/// A still PNG or JPEG (upright, without metadata: a remade picture keeps none) with its width and height times `side` (between 0 and 1), in its own format; None when
 /// it can't be made smaller here: an animation, a GIF, a WebP (this device writes WebP only losslessly, which makes a
 /// photo larger, not smaller), anything not a picture, or one already a pixel wide.
-pub fn scaled(clean: &[u8], side: f64) -> Result<Option<Vec<u8>>> {
-    let format = if is_png(clean) && !png_is_animated(clean) {
+pub fn scaled(picture: &[u8], side: f64) -> Result<Option<Vec<u8>>> {
+    let format = if is_png(picture) && !png_is_animated(picture) {
         image::ImageFormat::Png
-    } else if is_jpeg(clean) {
+    } else if is_jpeg(picture) {
         image::ImageFormat::Jpeg
     } else {
         return Ok(None);
     };
-    let img = decoded(clean, format)?;
+    let img = decoded(picture, format)?;
     let shrink = |n: u32| ((f64::from(n) * side).floor() as u32).clamp(1, n);
     let (w, h) = (shrink(img.width()), shrink(img.height()));
     if (w, h) == (img.width(), img.height()) {

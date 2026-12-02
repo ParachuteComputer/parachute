@@ -36,6 +36,9 @@
 //   uni.voice.record({max_s})        → (reach: [voice]) the shell's recorder, during a tap: {bytes, type, duration}
 //                                      on Send, null on Cancel or when the shell makes the session again
 //                                      (docs/design/KEYRING.md "Voice, files, links, storage")
+//   uni.voice.start({name}) / pause() / resume() / stop() / now() / recordings() / part(id, n) / rename(id, name) /
+//   remove(id) / onLive(cb)          → the long recorder (modules/voice.ts): kept on the device as it is heard
+//   uni.vault.attachRecording(noteId, recording, {transcribe, onProgress}) → a long recording onto a note, part by part
 //   uni.storage.get/set/keys         → (storage) a little JSON kept by the shell on this device for it, 256 KB in all (a
 //                                      value of any size within it: set sends it as bytes)
 //   uni.storage.setFile/getFile/fileKeys → (storage) files kept on this device until it lets them go (what it hasn't
@@ -63,7 +66,7 @@
 
 export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
-  var uploadCbs = {};
+  var uploadCbs = {}, recordingCbs = {}, liveCbs = [];
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
   // how many it holds Back for (onBack): the shell is told each change (modules/back.ts), once a tick, so letting go
   // and holding again in one go (an effect run again) says nothing; "again", after a new session, says it anyway
@@ -93,6 +96,8 @@ export const FRAME_KIT = String.raw`(function () {
   var WAITS = { "storage.setFile": 120000, "storage.getFile": 120000, "voice.record": 3600000, "app.pick": 3600000, "app.save": 120000, "vault.attach": 120000, "vaults.importNotion": 3600000, "vaults.addPack": 600000, "vaults.file": 120000, "vault.file": 120000, "vault.attachFrom": 120000,
     // a picked file carried in pieces by the shell (docs/design/UPLOADS.md): 2 GB over a slow phone line takes hours
     "vault.upload": 8 * 3600000,
+    // a long recording sent part by part (hours of sound over a slow line); the microphone's first ask, a part read
+    "vault.attachRecording": 8 * 3600000, "voice.start": 120000, "voice.stop": 60000, "voice.part": 120000, "voice.recordings": 60000,
     // asked on the app's own sheet first (modules/vaults.ts askFirst): the person reads it as long as they like, and the
     // answer after their yes must still land (T-476 sims: an invite sent after 20 s on the sheet showed nothing)
     "vaults.invite": 3600000, "vaults.end": 3600000, "vaults.leave": 3600000, "vaults.copy": 3600000, "vaults.publish": 3600000, "vaults.revoke": 3600000,
@@ -107,7 +112,7 @@ export const FRAME_KIT = String.raw`(function () {
   // what the person is waiting on goes ahead of the line: a tap's call (it needs the tap still fresh: a link, a file,
   // an answer to Uni's card, trusting its key, a secret), a post, the frame's height. One of the 8 places is kept for
   // these, so a tap is sent at once however many pictures and card checks are out.
-  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "voice.record": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
+  var FIRST = { "app.openLink": 1, "app.follow": 1, "app.save": 1, "app.pick": 1, "app.open": 1, "app.yourAccount": 1, "voice.record": 1, "voice.start": 1, "services.publish": 1, "services.sign": 1, "page.layout": 1,
     "services.answer": 1, "services.trust": 1, "services.secret": 1, "services.forgetSecret": 1, "back.hold": 1 };
   // what must land in the order it was asked goes one at a time, each kind in a lane of its own: what the applet keeps
   // on the device (one store: a read is in the lane too, so it sees the writes asked before it), the frame's height
@@ -371,6 +376,12 @@ export const FRAME_KIT = String.raw`(function () {
       if (h) { if (d.events && d.events.length) { h.tries = 0; try { h.onEvents(d.events); } catch (e) {} } if (d.eose && h.onEose) { try { h.onEose(); } catch (e) {} } }
       return;
     }
+    if (m.event === "voice.live") { liveCbs.slice().forEach(function (f) { try { f(m.data || null); } catch (e) {} }); return; }
+    if (m.event === "vault.recording") {
+      var rd = m.data || {}, rc = recordingCbs[rd.id];
+      if (rc) { try { rc({ sent: rd.sent, parts: rd.parts }); } catch (e) {} }
+      return;
+    }
     if (m.event === "vault.upload") {
       var ud = m.data || {}, uc = uploadCbs[ud.id];
       if (uc) { try { uc({ sent: ud.sent, size: ud.size }); } catch (e) {} }
@@ -566,7 +577,25 @@ export const FRAME_KIT = String.raw`(function () {
       pick: function (o) { return call("app", "pick", o || {}); }
     }),
     voice: Object.freeze({
-      record: function (o) { return call("voice", "record", o || {}); }
+      record: function (o) { return call("voice", "record", o || {}); },
+      // the long recorder (docs/design/RECORDER.md): kept on this device as it is heard, any length; the app shows its
+      // own line with the time and Stop meanwhile. start needs the person's tap
+      start: function (o) { return call("voice", "start", o || {}); },
+      pause: function () { return call("voice", "pause", {}); },
+      resume: function () { return call("voice", "resume", {}); },
+      stop: function () { return call("voice", "stop", {}); },
+      now: function () { return call("voice", "now", {}); },
+      recordings: function () { return call("voice", "recordings", {}); },
+      part: function (id, n) { return call("voice", "part", { id: id, n: n }); },
+      rename: function (id, name) { return call("voice", "rename", { id: id, name: name }); },
+      remove: function (id) { return call("voice", "remove", { id: id }); },
+      // cb(going | null) as its own recording goes on (about four times a second) and once when it ends; returns a
+      // function that stops telling
+      onLive: function (cb) {
+        if (typeof cb !== "function") throw new TypeError("onLive needs a function");
+        liveCbs.push(cb);
+        return function () { var i = liveCbs.indexOf(cb); if (i >= 0) liveCbs.splice(i, 1); };
+      }
     }),
     saved: Object.freeze({
       get: function (key) { return Object.prototype.hasOwnProperty.call(savedVals, key) ? savedVals[key] : null; },
@@ -638,10 +667,19 @@ export const FRAME_KIT = String.raw`(function () {
           onStatus: function (cb) { var f = function (s) { if (s && s.service === service) cb(s); }; svcStatus.push(f); return function () { var i = svcStatus.indexOf(f); if (i >= 0) svcStatus.splice(i, 1); }; }
         });
       },
-      upload: function (service, bytes, type) {
+      // the bytes as given; { fitToServer: true } asks the server first and shrinks a picture only as far as it says
+      upload: function (service, bytes, type, opts) {
         var b = buf(bytes);
         if (!b) return Promise.reject(new TypeError("upload takes bytes (an ArrayBuffer)"));
-        return call("services", "upload", { service: service, bytes: b, type: type });
+        var p = { service: service, bytes: b, type: type };
+        if (opts && opts.fitToServer) p.fit = true;
+        return call("services", "upload", p);
+      },
+      // a picture without its hidden metadata (where, when, which phone), before it goes to other people: the applet's call
+      cleanImage: function (bytes) {
+        var b = buf(bytes);
+        if (!b) return Promise.reject(new TypeError("cleanImage takes bytes (an ArrayBuffer)"));
+        return call("services", "cleanImage", { bytes: b });
       },
       media: function (service, sha256, ext) { return call("services", "media", { service: service, sha256: sha256, ext: ext }); },
       // Uni's cards and secret requests (docs/design/KEYRING.md): hand the signed message over; the shell checks it,
@@ -675,7 +713,8 @@ export const FRAME_KIT = String.raw`(function () {
       settled: function () { return call("vaults", "settled", {}).then(function (r) { return !!r.changed; }); },
       hide: function (ref, hidden) { return call("vaults", "hide", { ref: ref, hidden: hidden }); },
       openOther: function (ref) { return call("vaults", "openOther", { ref: ref }); },
-      newVault: function () { return call("vaults", "newVault", {}); },
+      newVault: function (share) { return call("vaults", "newVault", share && share.vault ? { vault: share.vault, folder: String(share.folder || "") } : {}); },
+      move: function (vault, id, ifUpdatedAt, to, folder) { return call("vaults", "move", { vault: vault, id: id, if_updated_at: ifUpdatedAt, to: to, folder: folder || "" }); },
       // T-476, Parachute's own Vault only: the person's line on what a vault is for, told to their AI by its door
       words: function (vault) { return call("vaults", "words", { vault: vault }).then(function (r) { return r.words; }); },
       say: function (vault, line) { return call("vaults", "say", { vault: vault, line: line }).then(function (r) { return r.words; }); },
@@ -793,6 +832,16 @@ export const FRAME_KIT = String.raw`(function () {
       if (o && typeof o.onProgress === "function") uploadCbs[uid] = o.onProgress;
       var done = function () { delete uploadCbs[uid]; };
       return call("vault", "upload", { noteId: noteId, file: h, id: uid }).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
+    };
+    // one of its long recordings (voice.recordings: its id, or the recording itself) sent by the shell onto a note it
+    // may change, part by part; with transcribe the hub writes each part's words into the note. onProgress({sent,
+    // parts}) as parts land; sending again goes on from what landed. Resolves {parts}
+    vc.attachRecording = function (noteId, recording, o) {
+      var rid = recording && typeof recording === "object" ? recording.id : recording;
+      var uid = "r" + Math.random().toString(36).slice(2, 12);
+      if (o && typeof o.onProgress === "function") recordingCbs[uid] = o.onProgress;
+      var done = function () { delete recordingCbs[uid]; };
+      return call("vault", "attachRecording", { noteId: noteId, recording: rid, transcribe: !!(o && o.transcribe), id: uid }).then(function (r) { done(); return r; }, function (e) { done(); throw e; });
     };
     // cb({upsert: record} | {remove: id}): first the records under one of its read folders as they are, then each change
     // as it lands (the vault's live query); onError(e) if it can't be watched. Returns a function that stops it. Eight
