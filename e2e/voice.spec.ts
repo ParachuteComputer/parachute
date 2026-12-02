@@ -47,6 +47,51 @@ test("the app going to the background stops it and keeps it: Send still sends wh
   await expect.poll(async () => (await voiced()).length, { timeout: 15_000 }).toBe(1);
 });
 
+// Aaron, 12-01: "why are we still doing this ten minute thing?" The sheet has no length of its own; the device keeps
+// the sound in parts, and the parts of a long entry go to its note while it records, so its words come meanwhile. The
+// test build makes a part six seconds (localStorage "parachute.e2e.partSeconds"; ten minutes in the app) so a long
+// entry is a few parts in half a minute. Chromium's fake microphone beeps once a second: the quiet between the beeps
+// is where a part may end.
+test("a long entry: no ten-minute stop; its parts reach its note while it records, a place each in one paragraph", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => localStorage.setItem("parachute.e2e.partSeconds", "6"));
+  const rec = await journal(page);
+  await rec.click();
+  const sheet = page.getByRole("dialog", { name: "Recording for Journal" });
+  const timer = sheet.getByRole("timer");
+  await expect(timer).toContainText("Recording");
+  // the time is the only number it says: no most, no "of 10:00"
+  await expect(timer).not.toContainText("of");
+  // while it records: the entry is made, and the parts that are whole are on it, each with its number
+  const atts = async () => {
+    const [n] = await voiced();
+    return n ? (await api(hubState(), "GET", `notes/${n.id}/attachments`) as { metadata?: Record<string, unknown> }[]).map((a) => Number(a.metadata?.segment_index)).sort() : [];
+  };
+  await expect.poll(atts, { timeout: 40_000 }).toEqual([0, 1]);
+  await expect(timer).toContainText("Recording");
+  await expect(sheet).toContainText("Its words are going to Journal as you speak.");
+  // nothing to take back once its words are on their way: Send finishes it
+  await expect(sheet.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await expect(timer).toContainText(/0:(1[6-9]|2\d)/, { timeout: 20_000 });
+  const said = await timer.innerText();
+  await sheet.getByRole("button", { name: "Send" }).click();
+  await expect(sheet).toBeHidden({ timeout: 20_000 });
+  expect(await micOpen(page)).toBe(false);
+  // the last part goes as Send is pressed: one entry, every part on it in order, and its words one paragraph, each
+  // part's place after the last, a space apart
+  await expect.poll(async () => (await atts()).length, { timeout: 20_000, message: said }).toBeGreaterThanOrEqual(3);
+  const notes = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&include_metadata=true&limit=100`) as { id: string; content?: string; metadata?: Record<string, unknown> }[]).filter((r) => r.metadata?.transcribe_stub === true);
+  expect(notes).toHaveLength(1);
+  const parts = await atts();
+  expect(parts).toEqual(parts.map((_p, i) => i));
+  const body = notes[0].content ?? "";
+  const place = /_Transcri(?:pt pending|ption unavailable) \(part (\d+)\)\._/g;
+  expect([...body.matchAll(place)].map((m) => Number(m[1]))).toEqual(parts.map((i) => i + 1));
+  expect(body.trim()).not.toContain("\n");
+  // nothing left on the device: it is in the vault
+  expect(await page.evaluate(() => new Promise<number>((res) => { const r = indexedDB.open("parachute.recordings.v1"); r.onsuccess = () => { const q = r.result.transaction("recs").objectStore("recs").count(); q.onsuccess = () => res(q.result); }; }))).toBe(0);
+});
+
 test("Cancel throws it away and lets the microphone go; nothing reaches the applet", async ({ page }) => {
   const rec = await journal(page);
   await rec.click();
