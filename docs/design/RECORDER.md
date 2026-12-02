@@ -194,7 +194,8 @@ others; the folder, the note's shape and what Stop does are all in that one file
   seconds, and the walk counts any it lets go).
 - **A stop whose answer is lost** still leaves Send waiting: `end()` in `DeviceSheets.tsx` waits on the stop and the
   look after it with no limit, and Kotlin's stop, start and pause still take a recorder slower than a second as nothing
-  going. Not seen on the phone. Owner: Uni to schedule.
+  going. A line whose every answer is lost keeps saying Recording, its clock held (the recording goes on, and Android's
+  notification stops it). Not seen on the phone. Owner: Uni to schedule.
 - **Playback** is part by part (the player moves on by itself); there is no one-file export yet.
 - **Power lost** (not a kill): up to the last five seconds may be missing.
 - **A microphone blocked for all apps** (GrapheneOS's switch) gives silence, not an error: the shape stays flat.
@@ -208,7 +209,9 @@ others; the folder, the note's shape and what Stop does are all in that one file
   nobody's. (These test the helpers; `note()` and `list()` themselves run on the phone walk.)
 - `src/shell/recorder/index.test.ts`: one status ask at a time, five failures and it is gone, the clock asked through a
   failed ask, an ask never answered let go after four seconds and asked again (not taken as gone); `RecorderPlugin.kt`
-  `status` answers a recorder slower than a second as a failed ask, not as nothing going. `DeviceSheets.test.tsx`: a
+  `status` and `list` refuse ("The recorder didn't answer.") when the recorder is slower than a second, rather than
+  say nothing is going (which ended the sheet's recording, and recovered the one being written); the shell asks again
+  and never takes that as gone. `DeviceSheets.test.tsx`: a
   look for whole parts that is never answered doesn't stop the next part being told. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
 - `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be
   sent or removed there.

@@ -217,6 +217,7 @@ writeFileSync(join(out, "attachments-after.json"), JSON.stringify(atts, null, 1)
 say(`the note now: ${atts.length} attachment(s) ${JSON.stringify(atts.map((a) => ({ path: a.path, part: a.metadata?.segment_index })))}; ${wordsIn(body)} words, ${(body.match(PLACE) ?? []).length} places waiting or unavailable; ${body.split("\n").filter((l) => l.trim()).length} paragraph(s)`);
 // the one file off the hub, for ffprobe: as long as the sheet said at Send
 const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/storage/${file.path}`, { headers: { authorization: `Bearer ${hubState().token}` } });
+if (!r.ok) await fail(`the one file couldn't be fetched from the hub: ${r.status}`);
 const ogg = join(out, "the-one-file.ogg");
 writeFileSync(ogg, new Uint8Array(await r.arrayBuffer()));
 let seconds = NaN;
@@ -230,7 +231,7 @@ try {
   const errors = dec.stderr ?? "";
   say(`ffprobe: ${seconds.toFixed(1)} s (the sheet said ${secondsOf(said)} s); decode errors: ${errors.trim() ? errors.trim().split("\n").length : 0}`);
   if (errors.trim()) { writeFileSync(join(out, "decode-errors.txt"), errors); await fail(`the one file has decode errors: ${errors.trim().split("\n")[0]}`); }
-} catch (e) { say(`ffprobe failed: ${String((e as Error).message).slice(0, 200)}`); }
+} catch (e) { await fail(`ffprobe couldn't read the one file: ${String((e as Error).message).slice(0, 200)}`); }
 const onPhone = await onDisk();
 say(`status asks let go unanswered (and asked again): ${unanswered()}`);
 say(`left on the phone: ${onPhone.length} recording(s) ${JSON.stringify(onPhone.map((x) => x.parts.length))}`);

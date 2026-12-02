@@ -91,10 +91,9 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     try { app.bindService(Intent(app, RecorderService::class.java), link, 0) } catch (e: Exception) { /* asked again at the next call */ }
   }
 
-  /** What the service says is going now, with the levels after `since`; null when its process isn't running (or
-   *  doesn't answer within a second: it died with the question). On the main thread. `unanswered`: called instead of
-   *  `then(null)` when the service is linked but slow to answer, so the shell's clock doesn't take a slow recorder (the
-   *  screen just off, Doze) as one that ended. */
+  /** What the service says is going now, with the levels after `since`; null when its process isn't running. A
+   *  service linked but not answering within a second: `unanswered()` when given (a slow recorder, the screen just
+   *  off, isn't one that ended), else null (it died with the question). On the main thread. */
   private fun state(since: Long, unanswered: (() -> Unit)? = null, then: (Bundle?) -> Unit) {
     val r = remote
     if (r == null) { main.post { then(null) }; return }
@@ -235,7 +234,8 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun list(invoke: Invoke) {
     val args = try { invoke.parseArgs(RecOneArgs::class.java) } catch (e: Exception) { invoke.reject("bad request"); return }
-    state(Long.MAX_VALUE) { going ->
+    // (no answer in a second: refused, not read as nothing going, which would recover the recording being written)
+    state(Long.MAX_VALUE, unanswered = { invoke.reject("The recorder didn't answer.") }) { going ->
       // the one going (or being started) is left as it is; any other nobody ended is recovered. Measuring one reads
       // its files: not on the caller's thread
       val live = going?.let { Triple(it.getString("id") ?: "", it.getString("state") ?: "recording", it.getDouble("seconds")) } ?: starting?.let { Triple(it, "recording", 0.0) }

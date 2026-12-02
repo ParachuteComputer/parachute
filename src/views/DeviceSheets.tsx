@@ -161,7 +161,7 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
   // by itself (the microphone went, the storage ran out), said with what was kept
   useEffect(() => {
     if (phase !== "recording") return;
-    if (!mine) { if (!ended.current) void kept().then((r) => end(r?.stopped === "storage" ? "storage" : "mic")); return; }
+    if (!mine) { if (!ended.current) void answerWithin(kept()).then((r) => end(r !== UNANSWERED && r?.stopped === "storage" ? "storage" : "mic"), () => end("mic")); return; }
     setSecs(mine.seconds);
     if (max !== null && mine.seconds >= max) { void end("max"); return; }
     // a part ends in a pause within its last half minute: from then on, looked for every three seconds

@@ -65,6 +65,15 @@ describe("the device's recorder, as the app reads it", () => {
     expect(liveNow()!.seconds).toBeGreaterThan(2);
   });
 
+  it("a recorder that only answers late (Android: \"The recorder didn't answer.\") is asked again, never taken as gone", async () => {
+    let slow = false;
+    setRecorderBackend(backend(async () => { if (slow) throw new Error("The recorder didn't answer."); return going(1, []); }));
+    await refreshLive();
+    slow = true;
+    for (let i = 0; i < 10; i++) await refreshLive();
+    expect(liveNow()).not.toBeNull();
+  });
+
   it("an ask sent before a start and answered after it doesn't hide the recording", async () => {
     let answer: (l: Live | null) => void = () => {};
     let first = true;

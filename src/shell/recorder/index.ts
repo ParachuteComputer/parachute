@@ -36,11 +36,17 @@ function set(next: Live | null) {
  *  an old answer can't land after a newer one. A recorder that can't be asked five times running is taken as gone.
  *  An ask with no answer in UNANSWERED_MS is let go and asked again (its answer, if it comes, is dropped): one answer
  *  lost between the recorder and the page (the quick sheet on the phone, 12-02, as the screen went off) held the clock,
- *  and every part's hand-off to the applet, for 25 minutes. Not counted as a failure: the recorder may only be slow. */
+ *  and every part's hand-off to the applet, for 25 minutes. Not counted as a failure: the recorder may only be slow.
+ *  Nor is Android's own "The recorder didn't answer." (RecorderPlugin.kt: its service linked but slow, the screen just
+ *  off): a recorder that died says so by its link going, which answers "nothing going". So a line whose answers are all
+ *  lost goes on saying Recording, with its clock held, rather than end a recording that may still be going; the
+ *  recording itself is on the device, and Android's notification can stop it. */
 let asking: Promise<Live | null> | null = null;
 let failures = 0;
 const UNANSWERED_MS = 4000;
-export const UNANSWERED = Symbol("unanswered");
+export const UNANSWERED: unique symbol = Symbol("unanswered");
+/** Android's answer when its recorder is linked but didn't answer in a second (RecorderPlugin.kt `state`). */
+const LATE: RegExp = /didn't answer/;
 /** What `p` answers, or UNANSWERED after `ms` (an answer lost between the recorder and the page never comes). */
 export function answerWithin<T>(p: Promise<T>, ms = UNANSWERED_MS): Promise<T | typeof UNANSWERED> {
   let wait: ReturnType<typeof setTimeout> | undefined;
@@ -52,9 +58,9 @@ export function refreshLive(): Promise<Live | null> {
       const r = await deviceRecorder();
       let now: Live | null;
       try {
-        const said = await answerWithin(r.status(live ? seq : 0));
+        const said = await answerWithin(r.status(live ? seq : 0).catch((e: unknown): typeof UNANSWERED => { if (LATE.test(String((e as Error)?.message ?? e))) return UNANSWERED; throw e; }));
         if (said === UNANSWERED) {
-          console.warn(`recorder: a status ask had no answer in ${UNANSWERED_MS} ms; asked again`);
+          console.warn(`recorder: a status ask had no answer (in ${UNANSWERED_MS} ms, or the recorder was late); asked again`);
           if (live && !ticker) ticker = setInterval(() => { void refreshLive(); }, 250);
           return live;
         }
