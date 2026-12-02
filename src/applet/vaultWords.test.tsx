@@ -137,6 +137,31 @@ describe("Vault's words on a record", () => {
     expect(body).toBe("My typed words.");
   });
 
+  it("a type taken off while words are written keeps the revision they were written over: a transcript isn't saved over", async () => {
+    let body = "_Transcribing…_", rev = "aaaa1111aaaa1111";
+    // leaving with words not saved keeps them as a note of their own
+    kit.vaults.create.mockImplementation(async () => ({ ...INVOICE, id: "r-kept", path: "Notes/kept" }));
+    getFn.mockReset().mockImplementation(async () => ({ ...INVOICE, body, body_rev: rev }));
+    updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { if_body_rev?: string; body?: string; types?: { remove?: string[] } }) => {
+      if (c.if_body_rev && c.if_body_rev !== rev) throw new Error("conflict: it changed since it was read");
+      if (c.body !== undefined) { body = c.body; rev = "cccc3333cccc3333"; }
+      return { ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)), body, ...(c.body !== undefined ? { body_rev: rev } : {}) };
+    });
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    await screen.findByLabelText("The note's words");
+    // the transcript lands (the body moves, its revision with it), then a type is taken off: the read after it has both
+    body = "Heard: buy kale."; rev = "bbbb2222bbbb2222";
+    const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
+    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(toasts.map((t) => t.text)).toContain("No longer an invoice."));
+    fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
+    await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
+    expect(updateFn.mock.calls.find((c) => c[2].body !== undefined)?.[2]).toMatchObject({ if_body_rev: "aaaa1111aaaa1111" });
+    expect(body).toBe("Heard: buy kale.");
+  });
+
   it("omits if_body_rev on a pre-#210 hub that returned no body_rev", async () => {
     render(<Vault />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));

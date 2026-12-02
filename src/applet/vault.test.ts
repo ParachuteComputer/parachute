@@ -1075,6 +1075,10 @@ describe("body_rev and if_body_rev (core #210)", () => {
     const typed = await frame().fetch("PATCH", "/api/notes/r1", { if_updated_at: "2026-11-02", metadata: { rating: 4 } });
     expect(typed.status).toBe(200);
     expect("body_rev" in typed.body).toBe(false);
+    // a new record answers with its body's revision: the body was just written
+    const create = vault.create!;
+    vault.create = async (...a) => ({ ...(await create(...a)), body_rev: "feedfacefeedface" });
+    try { expect((await frame().fetch("POST", "/api/notes", { path: "Recipes/Rev", content: "x" })).body.body_rev).toBe("feedfacefeedface"); } finally { vault.create = create; }
   });
 
   it("rejects invalid if_body_rev and empty updates with only guards, and maps body_rev conflict to 409", async () => {

@@ -1065,10 +1065,11 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
   // a read that fails once the record shows says so and keeps it (the next change reads it again)
   // the latest read or save wins: a read that lands after a later one (reads can land out of order) changes nothing
   const seq = useRef(0);
-  const load = () => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
-    // while words are being written, the body's revision stays the one they were written over (a read after a field's
-    // change has the hub's body now, a transcript's words in it maybe, which the next save would write over)
-    const x = editingRef.current !== null && rRef.current ? { ...y, body_rev: rRef.current.body_rev } : y;
+  // `keep`: the body and its revision stay as they are (the read after a change without a body, while words are written:
+  // the hub's body now may hold a transcript's words, which the next save would write over)
+  const load = (keep = false) => { if (!idRef.current) return Promise.resolve(); const n = ++seq.current; const had = keep ? rRef.current : null;
+    return vaults.get(v.key, idRef.current).then((y: Rec) => { if (n !== seq.current) return;
+    const x = had ? { ...y, body: had.body, body_rev: had.body_rev } : y;
     shownRef.current = x; rRef.current = x; setR(x); setFailed(null); },
     (e: unknown) => { if (n !== seq.current) return; if (shownRef.current) toast(`Couldn't read it again: ${said(e)}`, { error: true }); else setFailed(e); }); };
   useEffect(() => { if (given !== null && !shownRef.current) void load(); }, [v.key, given]);
@@ -1088,7 +1089,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
       const x: Rec = await vaults.update(v.key, r.id, { if_updated_at: r.updatedAt, ...(c.body !== undefined && r.body_rev ? { if_body_rev: r.body_rev } : {}), ...c });
       // what the save hands back shows at once (its links come with the read after)
       if (x?.id) { ++seq.current; setR((cur: Rec | null) => { const n = cur ? { ...cur, ...x, body: x.body ?? cur.body, body_rev: c.body !== undefined ? x.body_rev : cur.body_rev, links: cur.links } : x; shownRef.current = n; rRef.current = n; return n; }); }
-      await load(); if (done) toast(done); return x;
+      await load(c.body === undefined && editingRef.current !== null); if (done) toast(done); return x;
     }
     catch (e: any) {
       if (/not_confirmed|needs_tap/.test(said(e))) { quiet(e, "Not saved"); throw e; }
@@ -1187,7 +1188,7 @@ function RecordView({ v, id: given, open, back, notes, beside, onMade, onSaved }
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
     if (ok) { setEditing(null); setState(""); void load(); }
   };
-  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<ReadProblem error={failed} v={v} onRetry={load}>This record couldn't be read</ReadProblem></>;
+  if (failed) return <>{back && <Button kind="quiet" onClick={back.onPress}>{back.label}</Button>}<ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];

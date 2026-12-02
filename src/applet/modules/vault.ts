@@ -553,7 +553,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       const note = await deps.create(b.path, b.content, [...new Set([...tagsFor(opens, b.path), ...tags])],
         types.length || (metadata && Object.keys(metadata).length) ? { ...(types.length ? { types } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined);
       forget(note.id, note.path, b.path);
-      return json(201, "Created", publicNote({ ...note, path: note.path ?? b.path }, false));
+      return json(201, "Created", publicNote({ ...note, path: note.path ?? b.path }, false, null, true));
     } catch (e) {
       if (e instanceof ContractError) throw e;
       return /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
