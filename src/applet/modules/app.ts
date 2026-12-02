@@ -80,12 +80,12 @@ export const LINKS_MAX = LINKS_PER_CALL;
 export const LINKS_WAIT = "links: ask again in a few seconds";
 const linkStr = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= MAX_LINK;
 const fromOk = (v: unknown) => v === undefined || (typeof v === "string" && v.length <= 1000);
-const SHAPE = /^\/(?:v\/[^/?#\\]+(?:\/[na]\/[^/?#\\]+)?)?$/;
+const SHAPE = /^\/(?:applets|v\/[^/?#\\]+(?:\/[na]\/[^/?#\\]+)?)?$/;
 const APPLET = /^\/v\/[^/?#\\]+\/a\/[^/?#\\]+$/;
 /** Where in an applet to open it: a room, and a message in it, the same words a notification's tap carries
  *  (services/notifyLink.ts `launchOf`); the applet hears them as its launch (`onLaunch`). */
 const LAUNCH = /^\?(?:room=[A-Za-z0-9_-]{1,64}(?:&event=[0-9a-f]{64})?|vault=[A-Za-z0-9%._~-]{1,300}&show=changes)$/;
-/** The app's addresses an applet may send the person to: the list, a vault, a note, an applet (and an applet at a room:
+/** The app's addresses an applet may send the person to: the list, Applets (every applet), a vault, a note, an applet (and an applet at a room:
  *  `?room=<id>[&event=<id>]`); and only an address the browser reads back exactly as written (no backslash, dot segment,
  *  encoded dot or stripped character that it would turn into another address, such as the shell's own screens). */
 export function appHref(href: string): boolean {

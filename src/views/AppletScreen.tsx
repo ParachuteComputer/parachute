@@ -92,6 +92,7 @@ import { keepOwnPick, keptAll, keptIn, ownSubject, useVaultPick, refOf } from ".
 import { useSeveral } from "../vault/several";
 import { hideLine, lineHidden, MissingLine, PickLine, PickSheet, PickTicks, ToLine, namesOf, pickChoices, reachLine, unconfirmedLine } from "./VaultPick";
 import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../applet/vaultPick";
+import { CircleTicks } from "./CircleTicks";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
 import { techneDeps } from "../shell/techneDeps";
@@ -176,7 +177,7 @@ type Loaded = { state: "loading" } | { state: "error"; error: string; failure: F
       /** the hash of what it asks as written, the same on every device (approvals.ts `asksHash`) */
       asks: string;
       /** that hash with a pick in it (docs/ACCESS.md proposal 5): the pick is read from the approval first */
-      asksFor: (vaults: VaultRef[] | null) => Promise<string>;
+      asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string>;
       /** the vault its `here` folders are in, when not this one (Home's Inbox/ line: Capture's vault) */
       here?: string | null;
       /** its note as the hub says it is now: its content's hash, who made it and wrote it last (applet/changedBy.ts) */
@@ -356,7 +357,7 @@ export default function AppletScreen() {
         else if (!late && !imports.length) page = appletPage(kind, source, code.compiled?.js ?? null, a.entry.manifest.name);
         else if (!late) { const built = await buildPage(kind, source, imports, a.entry.manifest.name); if (!on) return; if (!built.ok) { setLoaded({ state: "refused", error: `its code doesn't compile: ${built.error}` }); return; } page = built.page; }
         const targets = await embedTargets(a.entry.embeds).catch(() => ["unread"]);
-        const asksFor = (vaults: VaultRef[] | null) => asksOf(approvalSubject(rec, n.id, a.entry.manifest.id), a.entry, (n.metadata ?? {}) as Record<string, unknown>, targets, vaults);
+        const asksFor = (vaults: VaultRef[] | null, circles: string[] | null = null) => asksOf(approvalSubject(rec, n.id, a.entry.manifest.id), a.entry, (n.metadata ?? {}) as Record<string, unknown>, targets, vaults, circles);
         const asks = await asksFor(null);
         if (!on) return;
         const said = n as unknown as Record<string, unknown>;
@@ -479,6 +480,8 @@ export default function AppletScreen() {
   const [pickError, setPickError] = useState<string | null>(null);
   // the card's ticks, before Allow
   const [ticked, setTicked] = useState<VaultRef[] | null>(null);
+  // the Techne circles ticked on its card (CircleTicks.tsx): none until ticked
+  const [circlesTicked, setCirclesTicked] = useState<string[]>([]);
   // ticks belong to one card: another card (changed code) starts from its own
   useEffect(() => { setTicked(null); }, [signedFor]);
   const [passcode, setPasscode] = useState("");
@@ -489,10 +492,17 @@ export default function AppletScreen() {
     if (!signedFor || !entry || !rec || loaded.state !== "ok" || !keys) return;
     let on = true;
     // the asks' hash is taken with the pick the newest approval holds, read before it (docs/ACCESS.md proposal 5)
-    void approvalFor(approvalSubject(rec, entry.noteId, entry.manifest.id), keys.html, loaded.asksFor).then((d) => { if (on) setSigned({ for: signedFor, d }); }, () => { if (on) setSigned({ for: signedFor, d: null }); });
+    void approvalFor(approvalSubject(rec, entry.noteId, entry.manifest.id), keys.html, (p) => loaded.asksFor(p.vaults, p.circles)).then((d) => { if (on) setSigned({ for: signedFor, d }); }, () => { if (on) setSigned({ for: signedFor, d: null }); });
     return () => { on = false; };
   }, [signedFor, recheck]); // eslint-disable-line react-hooks/exhaustive-deps
   const signedNow = signed && signed.for === signedFor ? signed.d : undefined;
+  // a card's circles start from the ones its newest approval held, once that is read: approving changed code doesn't
+  // ask them again from nothing
+  const signedRead = signedNow !== undefined;
+  // (only while the person hasn't ticked any themselves: a late read never undoes their ticks)
+  const circlesTouched = useRef(false);
+  useEffect(() => { circlesTouched.current = false; }, [signedFor]);
+  useEffect(() => { if (!circlesTouched.current) setCirclesTicked(signedNow ? [...((signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? [])] : []); }, [signedFor, signedRead]); // eslint-disable-line react-hooks/exhaustive-deps
   // a device that allowed it waits for that read before starting it, up to APPROVALS_WAIT_MS: a taking back on another
   // device stops it before it runs. Slower than that (or offline), it starts on what this device allowed, and the answer
   // stops it when it comes (below). Review finding 16 (T-476); docs/design/APP-RECORD.md.
@@ -684,9 +694,11 @@ export default function AppletScreen() {
   // through a broker of the shell's own for the AppView, closed with the frame's grant
   // `grantKey` names this device's Allow too (when it was given), and `under` the applet's own signed approval: Revoke
   // then Allow again starts both afresh, so a write given before doesn't come back with it
-  const techneNow = useRef<{ grantKey: string; code: string; asks: string; approval: ReturnType<typeof approvalSubject>; under: number | null } | null>(null);
+  const techneNow = useRef<{ grantKey: string; code: string; asks: string; approval: ReturnType<typeof approvalSubject>; under: number | null; circles: readonly string[] } | null>(null);
   techneNow.current = rec && entry && keys && loaded.state === "ok" && !loaded.official
-    ? { grantKey: `${keys.scope}|${grants.record(subjectOf(rec.key, entry.noteId))?.grantedAt ?? ""}`, code: keys.html, asks: loaded.asks, approval: approvalSubject(rec, entry.noteId, entry.manifest.id), under: signedNow?.run ? signedNow.content.n : null } : null;
+    ? { grantKey: `${keys.scope}|${grants.record(subjectOf(rec.key, entry.noteId))?.grantedAt ?? ""}`, code: keys.html, asks: loaded.asks, approval: approvalSubject(rec, entry.noteId, entry.manifest.id), under: signedNow?.run ? signedNow.content.n : null,
+      // the circles its signed approval holds: the only ones it may name
+      circles: signedNow?.run ? signedNow.content.circles ?? [] : [] } : null;
   const techne = useMemo(() => (rec && entry?.techne ? techneDeps({ techne: entry.techne, name: entry.manifest.name, subject: subjectOf(rec.key, entry.noteId),
     // only while it is allowed here: a frame still going for a moment after Revoke holds nothing
     now: () => (grants.record(subjectOf(rec.key, entry.noteId)) ? techneNow.current : null),
@@ -864,8 +876,11 @@ export default function AppletScreen() {
     }
     if (await signsHere()) {
       const code = passcode && needsPasscode ? passcode : null;
+      // a new pick of vaults keeps the circles it was given
+      // (the newest approval's, also when it can't run here now: a vault change never drops them quietly)
+      const heldCircles = signedNow ? (signedNow.run ? signedNow.content : signedNow.newest)?.circles ?? null : null;
       // signed, then kept in the home vault: what it reaches follows at once, not after that write
-      const r = await signApproval({ subject: approvalAt, name, approved: true, code: keys.html, scope: await loaded.asksFor(toSign), face, passcode: code, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: toSign,
+      const r = await signApproval({ subject: approvalAt, name, approved: true, code: keys.html, scope: await loaded.asksFor(toSign, heldCircles), face, passcode: code, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: toSign, circles: heldCircles,
           signed: (c) => { if (signedFor) setSigned({ for: signedFor, d: { run: true, content: c } }); } });
       return JSON.parse(r.ev.content) as Content;
     }
@@ -1030,8 +1045,11 @@ export default function AppletScreen() {
         hubAsk={covers(heldLevel(rec), appletLevel(entry.manifest)) ? null : { host: hostOf(rec.issuer), level: appletLevel(entry.manifest) }}
         approvedElsewhere={approvedElsewhere ? signedNow && signedNow.run ? signedNow.content.device ?? "another device" : null : null}
         signing={signing} history={{ changed: changeNow, other: otherApproved }}
-        pick={pickNow.asks && !approvedElsewhere ? (pickNow.canPick ? <PickTicks choices={pickChoices()} ticked={ticked ?? cardTicks()} onChange={setTicked} one={pickNow.one} legend={pickNow.one ? "Which vault may it work in?" : undefined} />
-          : <p className="grant-hub" role="note">It reaches the vaults you picked for it on a device that holds your key; change them there.</p>) : undefined}
+        pick={(pickNow.asks || entry.techne?.circles) && !approvedElsewhere ? <>
+          {pickNow.asks && (pickNow.canPick ? <PickTicks choices={pickChoices()} ticked={ticked ?? cardTicks()} onChange={setTicked} one={pickNow.one} legend={pickNow.one ? "Which vault may it work in?" : undefined} />
+            : <p className="grant-hub" role="note">It reaches the vaults you picked for it on a device that holds your key; change them there.</p>)}
+          {entry.techne?.circles && <CircleTicks circles={entry.techne.circles} ticked={circlesTicked} onChange={(next) => { circlesTouched.current = true; setCirclesTicked(next); }} />}
+        </> : undefined}
         onAllow={(asked) => void (async () => {
           // on a device with the person's key, Allow is an approval for every device: signed here, after the device
           // unlock (and the passcode, when one is set), and kept in the home vault. Approved elsewhere already: no new one
@@ -1042,12 +1060,15 @@ export default function AppletScreen() {
           if (pickNow.asks && !approvedElsewhere && pickNow.canPick && !cardTicked.length) { setSigning("Tick at least one vault it may reach."); return; }
           const cardPick = pickNow.asks && !approvedElsewhere && pickNow.canPick ? pickToSign(cardTicked, h ? refOf(h) : null, refOf(rec), pickNow.one) : null;
           const signsNow = !approvedElsewhere && await signsHere();
+          // circles are kept only in a signed approval (Techne runs only where the key is): asked for only where Allow signs
+          const cardCircles = entry.techne?.circles && signsNow ? entry.techne.circles.map((c) => c.id).filter((id) => circlesTicked.includes(id)).sort() : null;
+          if (cardCircles && !cardCircles.length) { setSigning("Tick at least one circle it may use."); return; }
           // kept on this device only where approvals aren't checked: a device with an anchor alone reads signed picks only
           if (pickNow.asks && !approvedElsewhere && !signsNow && pickNow.canPick && approvalAt) setDevicePick(dOf(approvalAt), cardPick);
           if (signsNow) {
             setSigning(null);
             try {
-              mine = JSON.parse((await signApproval({ subject: approvalSubject(rec, entry.noteId, entry.manifest.id), name, approved: true, code: keys.html, scope: loaded.state === "ok" ? await loaded.asksFor(cardPick) : "", face: asked.face, passcode: needsPasscode && passcode ? passcode : null, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: cardPick })).ev.content) as Content;
+              mine = JSON.parse((await signApproval({ subject: approvalSubject(rec, entry.noteId, entry.manifest.id), name, approved: true, code: keys.html, scope: loaded.state === "ok" ? await loaded.asksFor(cardPick, cardCircles) : "", face: asked.face, passcode: needsPasscode && passcode ? passcode : null, runs: mode === "approved-code" ? "approved-code" : "sealed", vaults: cardPick, circles: cardCircles })).ev.content) as Content;
             } catch (e) {
               setSigning(`Not approved: ${(e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : "it couldn't be signed").replace(/\.$/, "")}.`);
               return;
