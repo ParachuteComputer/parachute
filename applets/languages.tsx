@@ -217,7 +217,7 @@ export function reviewLineStrings(fields: Record<string, unknown> | undefined, b
   const fromFields = Array.isArray(fields?.reviews)
     ? (fields.reviews as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
     : null;
-  if (body === undefined) return fromFields ?? [];
+  if (body == null) return fromFields ?? [];
   const fromBody = extractReviewLines(body);
   if (fromFields === null) return fromBody;
   return fromBody.length > fromFields.length ? fromBody : fromFields;
@@ -972,7 +972,7 @@ export async function backfillCardReviews(
   if (!todo.length) return { rows: recs, stale: false, wrote: 0 };
 
   const fetched = new Map<string, AppletRecord>();
-  const needFetch = todo.filter((r) => r.body === undefined);
+  const needFetch = todo.filter((r) => r.body == null);
   if (needFetch.length > 0) {
     // Use individual getRecord when fewer calls than a 50-per-page body listing; otherwise page bodies once.
     if (needFetch.length <= Math.ceil(recs.length / 50)) {
@@ -1010,8 +1010,8 @@ export async function backfillCardReviews(
   const recovered = new Map<string, AppletRecord>();
   const writes: { rec: AppletRecord; reviews: string[] }[] = [];
   for (const r of todo) {
-    const src = fetched.get(r.id) ?? (r.body !== undefined ? r : null);
-    if (!src || src.body === undefined) continue;
+    const src = fetched.get(r.id) ?? (r.body != null ? r : null);
+    if (!src || src.body == null) continue;
     if (Array.isArray(src.fields?.reviews)) {
       recovered.set(r.id, src);
       continue;
@@ -1086,7 +1086,7 @@ export async function answerCard(
 ): Promise<AnswerResult> {
   const write = async (rec: AppletRecord): Promise<AnswerResult> => {
     let base = rec;
-    if (base.body === undefined) {
+    if (base.body == null) {
       const full = await v.getRecord(base.id);
       if (!full?.updatedAt) throw new Error("the card couldn't be read");
       if ((full.fields?.last_reviewed ?? null) !== (currentRec.fields?.last_reviewed ?? null)) {
