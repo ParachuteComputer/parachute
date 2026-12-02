@@ -3,7 +3,7 @@
 // replaces the app's own copy.
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { BUNDLED, INDEX_D, INDEX_KIND, officialNow, officialOf, inParachuteSpace, readIndex, syncParachuteSource, type Storage, OFFICIAL_NAMES } from "./parachuteSource";
+import { BUNDLED, INDEX_D, INDEX_KIND, officialImports, officialNow, officialOf, inParachuteSpace, readIndex, syncParachuteSource, type Storage, OFFICIAL_NAMES } from "./parachuteSource";
 import { sha256Hex } from "./needs";
 import { discoverApplets, readApplet } from "./discovery";
 import { execFileSync } from "node:child_process";
@@ -18,9 +18,9 @@ const PUB = "https://example.test/applets/";
 
 const memory = (): Storage & { v: string | null } => { const m = { v: null as string | null, get: () => m.v, set: (x: string) => { m.v = x; } }; return m; };
 const newCapture = "export default function Capture() { return null; } // v2";
-async function index(n: number, opts: { key?: Uint8Array; body?: string; version?: number; needs?: number; sha?: string; kind?: number } = {}) {
+async function index(n: number, opts: { key?: Uint8Array; body?: string; version?: number; needs?: number; sha?: string; kind?: number; files?: unknown } = {}) {
   const body = opts.body ?? newCapture;
-  const content = JSON.stringify({ v: 1, n, applets: { capture: { version: opts.version ?? BUNDLED.capture.version + 1, ...(opts.needs ? { needs: opts.needs } : {}), sha256: opts.sha ?? await sha256Hex(body), record: BUNDLED.capture.record } } });
+  const content = JSON.stringify({ v: 1, n, applets: { capture: { version: opts.version ?? BUNDLED.capture.version + 1, ...(opts.needs ? { needs: opts.needs } : {}), sha256: opts.sha ?? await sha256Hex(body), record: BUNDLED.capture.record, ...(opts.files !== undefined ? { files: opts.files } : {}) } } });
   return finalizeEvent({ kind: opts.kind ?? INDEX_KIND, created_at: 1_800_000_000, tags: [["d", INDEX_D]], content }, opts.key ?? release);
 }
 /** A publisher serving one index and whatever code it is given, by sha. */
@@ -148,6 +148,52 @@ describe("an update that can't be taken whole", () => {
   });
 });
 
+describe("an update that is a folder (its own files beside its code)", () => {
+  const main = `import { Shelf } from "./shelf";\nimport "./styles.css";\nexport default function Capture() { return <Shelf />; }\n`;
+  const shelf = "export const Shelf = () => null;\n", css = ".shelf { color: red; }\n";
+  const entry = async () => [{ name: "shelf", extension: "tsx", sha256: await sha256Hex(shelf) }, { name: "styles", extension: "css", sha256: await sha256Hex(css) }];
+  const code = async () => ({ [await sha256Hex(main)]: main, [await sha256Hex(shelf)]: shelf, [await sha256Hex(css)]: css });
+  it("takes it with every file, and runs it with them, as the applet screen reads them", async () => {
+    const store = memory();
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), await code(), store)).toBe("taken");
+    const now = await officialNow("capture", { store, keys: KEYS });
+    expect(now.from).toBe("update");
+    expect(now.files.map((f) => [f.name, f.extension, f.body])).toEqual([["shelf", "tsx", shelf], ["styles", "css", css]]);
+    const imp = await officialImports(now);
+    expect(imp.ok && imp.imports.map((i) => i.id)).toEqual(["./shelf", "./styles.css"]);
+  });
+  it("a file that didn't arrive leaves it untaken; one that doesn't match its hash is refused", async () => {
+    const c = await code();
+    const missing = { ...c }; delete missing[await sha256Hex(css)];
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), missing, memory())).toBe("offline");
+    expect(await sync(await index(1, { body: main, files: await entry(), needs: 13 }), { ...c, [await sha256Hex(css)]: "body { display: none }" }, memory())).toBe("refused");
+  });
+  it("one whose code names a file it doesn't carry is left: the app's own copy runs", async () => {
+    const store = memory();
+    const [first] = await entry();
+    await sync(await index(1, { body: main, files: [first], needs: 13 }), await code(), store);
+    expect((await officialNow("capture", { store, keys: KEYS })).from).toBe("app");
+  });
+  it("one that carries a file its code never reads is left too (a copy of it could never be Parachute's)", async () => {
+    const store = memory();
+    const extra = "export const unused = 1;\n";
+    const files = [...await entry(), { name: "unused", extension: "tsx", sha256: await sha256Hex(extra) }];
+    await sync(await index(1, { body: main, files, needs: 13 }), { ...await code(), [await sha256Hex(extra)]: extra }, store);
+    expect((await officialNow("capture", { store, keys: KEYS })).from).toBe("app");
+  });
+  it("an entry whose files aren't plain, distinct files of its own isn't read at all", async () => {
+    for (const files of [[{ name: "../up", extension: "tsx", sha256: "a".repeat(64) }], [{ name: "x", extension: "md", sha256: "a".repeat(64) }], "x",
+      [{ name: "x", extension: "tsx", sha256: "a".repeat(64) }, { name: "x", extension: "css", sha256: "b".repeat(64) }]]) {
+      expect(readIndex(await index(1, { files, needs: 13 }), KEYS)?.applets.capture).toBeUndefined();
+    }
+    // and one with files that needs less than the level that reads them (an older app would take it without them)
+    const ok = [{ name: "shelf", extension: "tsx", sha256: "a".repeat(64) }];
+    expect(readIndex(await index(1, { files: ok, needs: 13 }), KEYS)?.applets.capture).toBeDefined();
+    expect(readIndex(await index(1, { files: ok, needs: 12 }), KEYS)?.applets.capture).toBeUndefined();
+    expect(readIndex(await index(1, { files: ok }), KEYS)?.applets.capture).toBeUndefined();
+  });
+});
+
 describe("with no release key listed (until Aaron makes one)", () => {
   it("asks the publisher for nothing, and the app's own copies run", async () => {
     let asked = 0;
@@ -173,6 +219,8 @@ describe("scripts/publish-applets.ts", () => {
         expect(a.version).toBe(BUNDLED[name].version);
         expect(readFileSync(join(dir, "out", `${a.sha256}.${a.record.extension}`), "utf8")).toBe(BUNDLED[name].body);
         expect(a.record.path).toBe(BUNDLED[name].record.path);
+        // and its own files, each beside it (a folder applet), as this app carries them
+        expect(a.files.map((f) => [f.name, f.extension, readFileSync(join(dir, "out", `${f.sha256}.${f.extension}`), "utf8")])).toEqual(BUNDLED[name].files.map((f) => [f.name, f.extension, f.body]));
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

@@ -21,8 +21,11 @@ import connectBody from "../../applets/connect.tsx?raw";
 import { verifyEvent } from "nostr-tools/pure";
 import { plain } from "./contract";
 import { sha256Hex } from "./needs";
-import { APP_LEVEL, tooNew } from "./level";
-import { importsOf } from "./imports";
+import { APP_LEVEL, FILES_LEVEL, levelNeeded, tooNew } from "./level";
+import { importsOf, MAX_FILES } from "./imports";
+import { readFiles, type ImportsRead } from "./resolveImports";
+import { OFFICIAL_FILES } from "./officialFiles";
+import type { VaultRecord } from "../vault/store";
 
 /** Parachute's release keys (x-only, hex). An index signed by any other key is refused. None yet: the key is made and
  *  kept off every machine that runs agents (docs/design/PARACHUTE-SOURCE.md, "The release key"); until it is listed
@@ -41,7 +44,11 @@ export const INDEX_D = "parachute-applets";
 export const OFFICIAL_NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"] as const;
 export type OfficialName = (typeof OFFICIAL_NAMES)[number];
 export type OfficialRecord = { path: string; extension: "tsx" | "jsx" | "html"; tags: string[]; fields: Record<string, unknown> };
-export type Official = { name: OfficialName; version: number; record: OfficialRecord; body: string; from: "app" | "update" };
+/** One of an official applet's own files (a folder applet, src/applet/imports.ts): `applets/<name>/<file>.<extension>`,
+ *  imported by its main module as `./<file>` (TSX, JSX) or `./<file>.css`. They come with it from the Parachute source,
+ *  never from a vault. */
+export type OfficialFile = { name: string; extension: "tsx" | "jsx" | "css"; body: string };
+export type Official = { name: OfficialName; version: number; record: OfficialRecord; body: string; files: OfficialFile[]; from: "app" | "update" };
 
 /** The applet that is the home of a bundle whose `look` is "notes" (the starting layout): Vault, which opens on
  *  a vault's notes (T-476, 11-28; until then it was Notes, which listed notes and sent each one to Vault to be read).
@@ -62,7 +69,7 @@ export const inParachuteSpace = (noteId: string | null | undefined) => !!noteId 
 
 type Shipped = { version?: number; path: string; extension: string; tags: string[]; fields: unknown };
 const own = (name: OfficialName, r: Shipped, body: string): Official => ({
-  name, version: typeof r.version === "number" ? r.version : 1, body, from: "app",
+  name, version: typeof r.version === "number" ? r.version : 1, body, files: OFFICIAL_FILES[name] ?? [], from: "app",
   record: { path: r.path, extension: r.extension as OfficialRecord["extension"], tags: r.tags, fields: r.fields as Record<string, unknown> },
 });
 /** The copies built into this app: the floor, offline and on a first run. */
@@ -77,10 +84,24 @@ export const BUNDLED: Record<OfficialName, Official> = {
 };
 
 export type SignedIndex = { id: string; pubkey: string; created_at: number; kind: number; tags: string[][]; content: string; sig: string };
-type IndexEntry = { version: number; needs?: unknown; sha256: string; record: OfficialRecord };
+type IndexFile = { name: string; extension: OfficialFile["extension"]; sha256: string };
+type IndexEntry = { version: number; needs?: unknown; sha256: string; record: OfficialRecord; files: IndexFile[] };
 type Index = { n: number; applets: Partial<Record<OfficialName, IndexEntry>> };
 
 const HEX64 = /^[0-9a-f]{64}$/;
+const FILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** An index entry's files: absent is none; anything but a list of plain, distinct files is no entry at all. */
+function filesOfEntry(x: unknown): IndexFile[] | null {
+  if (x === undefined) return [];
+  if (!Array.isArray(x) || x.length > MAX_FILES) return null;
+  const out: IndexFile[] = [];
+  for (const f of x) {
+    if (!plain(f) || typeof f.name !== "string" || !FILE_NAME.test(f.name) || !["tsx", "jsx", "css"].includes(f.extension as string) || typeof f.sha256 !== "string" || !HEX64.test(f.sha256)) return null;
+    if (out.some((o) => o.name === f.name)) return null;
+    out.push({ name: f.name, extension: f.extension as IndexFile["extension"], sha256: f.sha256 });
+  }
+  return out;
+}
 function recordOf(x: unknown): OfficialRecord | null {
   if (!plain(x) || typeof x.path !== "string" || !x.path || x.path.length > 300 || !["tsx", "jsx", "html"].includes(x.extension as string)) return null;
   if (!Array.isArray(x.tags) || !x.tags.every((t) => typeof t === "string") || !x.tags.includes("applet") || !plain(x.fields)) return null;
@@ -102,8 +123,11 @@ export function readIndex(ev: unknown, keys: readonly string[] = PARACHUTE_KEYS)
   for (const name of OFFICIAL_NAMES) {
     const a = c.applets[name];
     if (!plain(a) || typeof a.version !== "number" || !Number.isSafeInteger(a.version) || typeof a.sha256 !== "string" || !HEX64.test(a.sha256)) continue;
-    const record = recordOf(a.record);
-    if (record) applets[name] = { version: a.version, needs: a.needs, sha256: a.sha256, record };
+    const record = recordOf(a.record), files = filesOfEntry(a.files);
+    // an applet with files of its own needs the level that reads them: an entry that says less is no entry (an app
+    // older than that would take it without its files)
+    if (files?.length && !(levelNeeded(a.needs) >= FILES_LEVEL)) continue;
+    if (record && files) applets[name] = { version: a.version, needs: a.needs, sha256: a.sha256, record, files };
   }
   return { n: c.n, applets };
 }
@@ -126,15 +150,33 @@ function readKept(store: Storage): Kept | null {
 }
 
 /** The update to take for one applet from an index, when there is one: newer than this app's copy, for a level this app
- *  has, and its code what the index says. */
+ *  has, and its code and each of its files what the index says. */
 async function updateFrom(name: OfficialName, idx: Index, code: (sha: string) => string | undefined, level: number): Promise<Official | null> {
   const a = idx.applets[name];
   if (!a || a.version <= BUNDLED[name].version || tooNew(a.needs, level)) return null;
   const body = code(a.sha256);
   if (body === undefined || (await sha256Hex(body)) !== a.sha256) return null;
+  const files: OfficialFile[] = [];
+  for (const f of a.files) {
+    const b = code(f.sha256);
+    if (b === undefined || (await sha256Hex(b)) !== f.sha256) return null;
+    files.push({ name: f.name, extension: f.extension, body: b });
+  }
   // nothing of a vault comes into a frame with no card: an update that imports or embeds is left, the app's copy runs
   if (importsOf(body).length || a.record.fields.embeds !== undefined) return null;
-  return { name, version: a.version, record: a.record, body, from: "update" };
+  const o: Official = { name, version: a.version, record: a.record, body, files, from: "update" };
+  // and its own files are all there, as the applet screen reads them, and each one it carries is one it reads: one that
+  // names a file it doesn't carry, or carries one it never reads, is left
+  const imp = await officialImports(o);
+  return imp.ok && imp.imports.length === files.length ? o : null;
+}
+
+/** An official applet's own files as the applet screen runs them (resolveImports.ts readFiles), read from what came
+ *  with it and never from a vault: each with its module and its hash, under the name it is imported by. */
+export function officialImports(o: Pick<Official, "body" | "files" | "record">, rec: VaultRecord = { key: "parachute", vault: "parachute", issuer: PARACHUTE_PUBLISHER } as VaultRecord): Promise<ImportsRead> {
+  const folder = `${o.record.path.replace(/\.(tsx|jsx|html?)$/i, "")}/`;
+  const rows = o.files.map((f) => ({ path: `${folder}${f.name}`, extension: f.extension, content: f.body, tags: [] as string[] }));
+  return readFiles(rec, o.body, o.record.path, async () => rows, "mine");
 }
 
 /** An official applet as this device runs it now: a kept update that still checks, else the app's own copy. */
@@ -166,19 +208,22 @@ export async function syncParachuteSource(opts: { fetch?: typeof fetch; publishe
   // the same index: "same", unless it holds an update this app can take now that it couldn't then (an app update
   // raised its level), whose code wasn't fetched
   const wanted = OFFICIAL_NAMES.filter((n) => { const a = idx.applets[n]; return !!a && a.version > BUNDLED[n].version && !tooNew(a.needs, level); });
-  if (was && idx.n === was.n && wanted.every((n) => was.code[idx.applets[n]!.sha256] !== undefined)) return "same";
+  if (was && idx.n === was.n && wanted.every((n) => [idx.applets[n]!, ...idx.applets[n]!.files].every((f) => was.code[f.sha256] !== undefined))) return "same";
   const code: Record<string, string> = {};
   for (const name of OFFICIAL_NAMES) {
     const a = idx.applets[name];
     if (!a || a.version <= BUNDLED[name].version || tooNew(a.needs, level)) continue;
-    try {
-      const r = await get(`${publisher}${a.sha256}.${a.record.extension}`, { cache: "no-store" });
-      // a code that didn't arrive (or doesn't match) leaves the index untaken: the next start asks again
-      if (!r.ok) return "offline";
-      const body = await r.text();
-      if ((await sha256Hex(body)) !== a.sha256) return "refused";
-      code[a.sha256] = body;
-    } catch { return "offline"; }
+    // its code and each of its own files, beside the index as `<sha256>.<extension>`
+    for (const f of [{ sha256: a.sha256, extension: a.record.extension }, ...a.files]) {
+      try {
+        const r = await get(`${publisher}${f.sha256}.${f.extension}`, { cache: "no-store" });
+        // a code that didn't arrive (or doesn't match) leaves the index untaken: the next start asks again
+        if (!r.ok) return "offline";
+        const body = await r.text();
+        if ((await sha256Hex(body)) !== f.sha256) return "refused";
+        code[f.sha256] = body;
+      } catch { return "offline"; }
+    }
   }
   store.set(JSON.stringify({ n: idx.n, index: ev as SignedIndex, code } satisfies Kept));
   return "taken";

@@ -16,7 +16,10 @@
 // After an app update that changes Parachute's own code, an untouched copy is no longer what this app ships either: it
 // asks once with its card, and the list says Parachute's is newer.
 import { plain } from "./contract";
-import { BUNDLED, OFFICIAL_NAMES, PARACHUTE_PUBLISHER, type Official, type OfficialName } from "./parachuteSource";
+import { BUNDLED, OFFICIAL_NAMES, PARACHUTE_PUBLISHER, officialImports, type Official, type OfficialName } from "./parachuteSource";
+import { filesOf } from "./imports";
+import { readFiles } from "./resolveImports";
+import type { VaultRecord } from "../vault/store";
 
 /** Which of Parachute's own may be made one's own: the ones a person uses as an applet (Connect is a setting; Notes
  *  stays only for bars that name it). */
@@ -57,8 +60,30 @@ export function shippedCopy(n: CopyNote, shipped: readonly Official[]): Official
     && canonical([...o.record.tags].sort()) === tags && canonical(o.record.fields) === mine) ? from.applet : null;
 }
 
+/** The one of `shipped` this note still is, its own files included (`filesSame`: the copy's folder in the vault holds
+ *  exactly the files that one carries); null for anything else. */
+export async function shippedWith(n: CopyNote, shipped: readonly Official[], filesSame: (o: Official) => Promise<boolean>): Promise<Official | null> {
+  for (const o of shipped) if (shippedCopy(n, [o]) && (await filesSame(o))) return o;
+  return null;
+}
+
+/** Does the copy at `path` in `rec` (its code `source`) have, in its folder, exactly the own files `o` carries: the same
+ *  names, kinds and bytes (by each file's hash, as the applet screen hashes them)? An applet of one record: none either. */
+export async function sameFiles(o: Pick<Official, "body" | "files" | "record">, rec: VaultRecord, source: string, path: string, list?: Parameters<typeof readFiles>[3]): Promise<boolean> {
+  if (!o.files.length && !filesOf(source).length) return true;
+  const [theirs, ours] = await Promise.all([readFiles(rec, source, path, list).catch(() => null), officialImports(o, rec)]);
+  if (!theirs?.ok || !ours.ok) return false;
+  const key = (r: { imports: { id: string; hash: string }[] }) => r.imports.map((i) => `${i.id}=${i.hash}`).sort().join("\n");
+  return key(theirs) === key(ours) && o.files.length === ours.imports.length;
+}
+
 /** Is Parachute's own newer than the version this copy was made from? `now`: the one this device runs now. */
 export const newerThanCopy = (c: CopiedFrom, now: Pick<Official, "version"> = BUNDLED[c.applet]) => now.version > c.version;
+
+/** The records of its own files Make it mine writes first, in the copy's folder (`<path>/<name>`), as the app's
+ *  installer writes a folder applet's (applets/record.ts filesOfApplet): no tags, no fields. */
+export const copyFilesOf = (o: Pick<Official, "files">, path: string): { path: string; content: string; extension: string; tags: string[] }[] =>
+  o.files.map((f) => ({ path: `${path}/${f.name}`, content: f.body, extension: f.extension, tags: [] }));
 
 /** The note Make it mine writes: Parachute's applet as this device runs it now, at `path`, saying where it came from. */
 export function copyNoteOf(o: Official, path: string, at: Date): { path: string; content: string; extension: string; tags: string[]; metadata: Record<string, unknown> } {
@@ -69,8 +94,10 @@ export function copyNoteOf(o: Official, path: string, at: Date): { path: string;
 /** The first path free for the copy: the record's own (`Applets/Vault`), else `Applets/Vault 2`, 3… */
 export function freePath(base: string, taken: ReadonlySet<string>): string {
   const low = new Set([...taken].map((p) => p.replace(/\.(tsx|jsx|html?)$/i, "").toLowerCase()));
-  if (!low.has(base.toLowerCase())) return base;
-  for (let i = 2; ; i++) if (!low.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
+  // a path is free when nothing is there and nothing is in its folder (a folder applet's files go there)
+  const free = (p: string) => !low.has(p.toLowerCase()) && ![...low].some((t) => t.startsWith(`${p.toLowerCase()}/`));
+  if (free(base)) return base;
+  for (let i = 2; ; i++) if (free(`${base} ${i}`)) return `${base} ${i}`;
 }
 
 /** The day a copy was made, as its line says it ("Nov 29"). */

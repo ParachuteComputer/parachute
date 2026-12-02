@@ -1,0 +1,186 @@
+import { app, Problem, toast, vaults, when } from "parachute";
+
+export type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
+  /** the person reaches more than this one vault (T-476); absent from an older app */
+  several?: boolean;
+  /** where a published record is read (this plus its id): null where the hub has none; absent from an older app */
+  view?: string | null; reach?: "this-device" | "network" | "anyone";
+  /** on Parachute Cloud: who reaches it is on Cloud's account page (Settings › Your account); absent from an older app */
+  cloud?: boolean;
+  /** T-476, absent from an older app: its hub and name (how a hidden vault is named); someone else's: what the person may
+   *  do there, as its door said (absent: not said); hidden from this list by the person; where they say what their AI
+   *  may do in it */
+  ref?: string; may?: "read" | "write"; hidden?: boolean; aiPage?: string };
+/** A vault the person reaches that this device doesn't hold (T-476): one of theirs not opened here, one shared with them,
+ *  or one on another Parachute their AI reaches (`elsewhere`, not opened in the app yet). */
+export type Other = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null };
+/** May the person change notes here: their own, or held for writing, or someone else's whose door didn't say "read only"
+ *  (the first change asks for write, and the door refuses it where they may only read: MAP gap 5). */
+export const mayChange = (v: Pick<Held, "mine" | "level" | "may">) => v.mine || v.level === "write" || v.may !== "read";
+export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
+export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
+export type Rec = { id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
+  /** the app's own (its settings, approvals, saved views): out of Lately and search unless asked for; absent from an older app */
+  own?: boolean;
+  /** its first words on one line, as the hub's lists carry them; absent from an older app */
+  preview?: string;
+  body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
+  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
+export type Where = { field: string; op: string; value: unknown };
+export type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
+export type At = { vault: string | null; type: string | null; record: string | null; sharing?: boolean;
+  /** the person went back to the list of vaults (T-476): it opens there next time; until then, on the main vault */ list?: boolean; changes?: boolean; packs?: boolean;
+  /** the vault's types and tables, one step from its notes */ tables?: boolean;
+  /** the applets kept in this vault (the person's own, an AI's): one step from its notes */ applets?: boolean;
+  /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null };
+export type Change = { key: string; id: string; path: string; title: string; op: "created" | "changed" | "deleted" | "restored"; at: string; via: string | null; kind: string | null;
+  by: string | null; mine: boolean; who: string;
+  /** which writer it was (changes.ts `writerKey`): each writer's changes run together by this, never by the name */ from?: string; unnamed?: boolean; before: number | null; after: number | null; gone: boolean; own: boolean; made?: string | null; recreated?: boolean; seen?: string | null };
+export type Side = { path: string; body: string; fields: Record<string, unknown>; types?: string[]; tags?: string[] };
+export type Sides = { before: Side | null; after: Side | null };
+
+export const PAGE = 100;
+export const VIEWS = "Parachute/Views/";
+export const PLAIN: View = { name: "All", layout: "table", sort: null, where: [], group: null };
+export const kindOf = (s: Spec | undefined, v?: unknown) => {
+  if (s?.enum?.length) return "choice";
+  const t = s?.type ?? (typeof v === "number" ? "number" : typeof v === "boolean" ? "boolean" : Array.isArray(v) ? "array" : "string");
+  return t === "boolean" ? "yesno" : t === "integer" || t === "number" ? "number" : t === "date" ? "date" : t === "array" ? "list" : "text";
+};
+export const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
+export const label = (name: string) => name.replace(/_/g, " ");
+/** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
+ *  the same). */
+export const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
+/** A reference names a record by its path: shown by the record's name (its last part), as a person reads it. */
+export const isRef = (s: Spec | undefined) => s?.type === "reference";
+export const shownAs = (s: Spec | undefined, v: unknown) => (isRef(s) && v !== null && v !== undefined && v !== ""
+  ? (Array.isArray(v) ? v : [v]).map((x) => (typeof x === "string" ? x.split("/").pop() || x : shown(x))).join(", ") : shown(v));
+export const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");
+/** A linked record's name from its path: its last segment, unless that is an id (a record with no name of its own). */
+export const pathTitle = (path: string) => { const last = (path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, ""); return !last || /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i.test(last) ? "A record with no name" : last; };
+/** Where a record sits, as a list says it: its folder, or "Parachute's own" for the app's own (never its path). */
+export const whereOf = (r: Rec) => (r.own ? "Parachute's own" : folderOf(r.path));
+/** The same from a path alone (a link's other end): the app's folders are "Parachute's own". */
+export const whereAt = (path: string) => (/^\.?parachute\/(?!from\/)/i.test(path) ? "Parachute's own" : folderOf(path));
+/** Where a vault is, only to tell apart two vaults of one name: its site, or its whole address when the site is shared. */
+export const placeOf = (v: Held, list: Held[]) => {
+  const twins = list.filter((o) => o !== v && o.name === v.name);
+  if (!twins.length) return "";
+  const site = (h: string) => h.replace(/:\d+$/, "");
+  return `on ${twins.some((o) => site(o.host) === site(v.host)) ? v.host : site(v.host)}`;
+};
+/** The hub turned down this device's sign-in to the vault, and its refresh (shell/vaultsDeps.ts): its sign-in ended, its
+ *  access was taken back, or the account is gone. Said in words, never as the code (T-476 walk: `no_reach` on screen). */
+export const refused = (e: any) => /no_reach/.test(String(e?.message ?? e ?? ""));
+export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. See Settings" : String(e?.message ?? e ?? "it failed").slice(0, 200));
+/** A read that failed: a vault whose hub refused this device's sign-in in its own words (someone else's: they may have
+ *  ended your access; yours: sign in again); anything else as a problem. Try again either way. The words are the app's
+ *  (src/vault/failure.ts endedSaying), copied here because an applet can't import app code: keep the two the same. */
+export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v: { name: string; mine: boolean }; onRetry: () => void; children: string }) {
+  if (refused(error)) return <Problem onRetry={onRetry}>{v.mine
+    ? `Parachute's sign-in to ${v.name} has ended. Sign in again from Settings.`
+    : `You no longer reach ${v.name}. Its owner may have ended your access; you can remove it in Settings.`}</Problem>;
+  return <Problem error={error} onRetry={onRetry}>{children}</Problem>;
+}
+
+/** What a refused ask says: nothing for the person's own No; "tap again" when no tap was live; else the reason. */
+export const quiet = (e: unknown, what: string) => {
+  const m = said(e);
+  if (/not_confirmed/.test(m)) return;
+  toast(/needs_tap/.test(m) ? "Tap it again." : `${what}: ${m}`, { error: !/needs_tap/.test(m) });
+};
+export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+
+
+// ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──
+/** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
+ *  said again; its types first when it is a record of a type. */
+export function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
+  // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
+  // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
+  const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
+    .replace(/[*`~>]/g, "").replace(/(^|\s)_+(?=\S)|(?<=\S)_+(?=\s|$)/g, "$1")
+    // a list's items, which the hub's preview runs into one line ("Twine - A hand fork - [ ] Ask"): its marks read as a pause
+    .replace(/(^|\s)-\s+(?:\[[ xX]\]\s+)?/g, (_m, lead: string) => (lead ? " · " : "")).replace(/(^|\s)\[[ xX]\]\s+/g, "$1").replace(/\s+/g, " ").trim();
+  const raw = (r.preview ?? "").trim();
+  let words = flat(raw);
+  const title = flat(r.title).replace(/…$/, "");
+  // its own title, said first, isn't said again: the whole title, ending where a word ends ("Plan" isn't cut out of "Planning")
+  if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
+  // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
+  else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
+  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+}
+/** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
+ *  year, and before. Each row says its own date. */
+export function dayOf(at: string | null, now = Date.now()): string {
+  const t = at ? new Date(at).getTime() : NaN;
+  if (Number.isNaN(t)) return "Undated";
+  // where today, this month and this year began, by the device's clock
+  const day = new Date(now); day.setHours(0, 0, 0, 0);
+  const month = new Date(day); month.setDate(1);
+  const year = new Date(month); year.setMonth(0);
+  const start = day.getTime();
+  if (t >= start) return "Today";
+  if (t >= start - 86_400_000) return "Yesterday";
+  if (t >= start - 6 * 86_400_000) return "Last 7 days";
+  if (t >= month.getTime()) return "Earlier this month";
+  if (t >= year.getTime()) return "Earlier this year";
+  return "Before this year";
+}
+/** Do a note's words open with a line of their own that can be drawn as its title: one short line, then a blank line or
+ *  nothing. A first paragraph of several lines (a quick note with no blank line) or a long one is words, not a title. */
+export function opensWithItsName(body: string): boolean {
+  return /^[^\n]{1,80}(?:\n[^\S\n]*\n|\s*$)/.test(body.replace(/^\s+/, ""));
+}
+/** A path's last part that is an id, not a name (a ULID, a UUID, or New note's hex) */
+const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+/** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
+ *  name as its first line? Then the name isn't drawn over them a second time. */
+export function saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean {
+  const last = (r.path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, "");
+  if (!r.id || !last || ID_NAME.test(last)) return true;
+  const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
+  return !!first && first.toLowerCase() === r.title.trim().toLowerCase();
+}
+/** A notes list after a save from the note open beside it: that note leads, with its new words; nothing is read. */
+export function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?: string }): T[] {
+  const { body, ...row } = n;
+  const was = rows.find((r) => r.id === n.id);
+  return [{ ...(was ?? {}), ...(row as unknown as T), ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }, ...rows.filter((r) => r.id !== n.id)];
+}
+/** The folders to leave out of the list of the notes outside them ("House" → "House/"). */
+export const outsideOf = (folders: { name: string }[]): string[] => folders.map((f) => `${f.name}/`);
+/** Is a folder the one New note writes to ("Notes/<id>"): it is no folder the person chose, its notes stay in the list. */
+export const isNotesFolder = (name: string) => name.toLowerCase() === "notes";
+/** Rows read further down, laid under a newer read of the head (what should be in the head and isn't was deleted or moved out). */
+export function mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[] {
+  if (!was || !moreBelow) return [...head];
+  const ids = new Set(head.map((r) => r.id)), oldest = head[head.length - 1]?.updatedAt ?? "";
+  return [...head, ...was.filter((r) => !ids.has(r.id) && (r.updatedAt ?? "") < oldest)];
+}
+/** One shown name, one writer: two writers shown alike on one screen (two apps both named "Claude", two phones) are
+ *  told apart by number, over everything the screen shows (Changes after Older changes, a record's History with its
+ *  maker). The writer whose first change shown is earliest keeps the name; the next is "Claude (an app) (2)". By which
+ *  writer it was (`from`), never by the name, so a name someone chose ("Claude (2)") can't take another's place. */
+const ONE_WRITER_LABEL = /\(an app\)$|^You, (?:on |in )/;
+export function numberedWho<T extends { from?: string; at: string; who: string }>(items: readonly T[]): T[] {
+  const first = new Map<string, { at: string; who: string }>();
+  for (const x of items) { const f = x.from ?? x.who, was = first.get(f); if (!was || x.at < was.at) first.set(f, { at: x.at, who: x.who }); }
+  const byWho = new Map<string, string[]>();
+  for (const [f, w] of [...first].sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1))) byWho.set(w.who, [...(byWho.get(w.who) ?? []), f]);
+  const label = new Map<string, string>();
+  // Only names that stand for one writer each are numbered: a name an app chose ("… (an app)") and one of the person's
+  // own devices ("You, on …", "You, in …"). A person's name, "Not recorded" and the like cover one person over every
+  // channel they wrote through (mcp, api, no stamp): never "Bo (2)".
+  for (const [who, fs] of byWho) if (ONE_WRITER_LABEL.test(who)) fs.forEach((f, i) => label.set(f, i ? `${who} (${i + 1})` : who));
+  return items.map((x) => { const l = label.get(x.from ?? x.who); return l && l !== x.who ? { ...x, who: l } : x; });
+}
+// ── end pure helpers ──
+
+/** Who else is in a vault, for the line under its name (T-476): the names of its people, once its Sharing screen has
+ *  read them (null: nobody can say). The line itself asks nothing: an applet has 60 calls in 10 s (contract.ts LIMITS),
+ *  a vault's notes use most of them when they open, and one more call there made a busy screen wait for its own reads
+ *  (CI: viewer.spec "a new type", packs.spec "Make this a template"). */
+export const peopleKnown = new Map<string, string[] | null>();

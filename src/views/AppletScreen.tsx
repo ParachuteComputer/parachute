@@ -38,7 +38,7 @@ import { fingerprint, grantExpiry, grantKey, grantOf } from "../applet/grant";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { codeHash, codeKindOf, extensionOf, modulePage, prepare, usesNote, type CodeKind } from "../applet/code";
 import { newestFile, readImports, type Imported } from "../applet/resolveImports";
-import { compositeHash, filesFolder, filesOf, importsOf } from "../applet/imports";
+import { compositeHash, filesFolder, importsOf } from "../applet/imports";
 import reactKitSource from "virtual:react-kit";
 import reactNoteKitSource from "virtual:react-note-kit";
 import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from "../applet/pointers";
@@ -114,8 +114,8 @@ import { offersOwn } from "../shell/bundles";
 import { backOrLauncher } from "../ui/Bar";
 import NoVault from "../ui/NoVault";
 import { useKept } from "../shell/kept";
-import { BUNDLED, inParachuteSpace, officialFace, officialNow, officialOf, officialPath, type OfficialName } from "../applet/parachuteSource";
-import { copiedDay, copiedFromOf, MINE_NAMES, shippedCopy, type CopyNote } from "../applet/mine";
+import { BUNDLED, inParachuteSpace, officialFace, officialImports, officialNow, officialOf, officialPath, type OfficialName } from "../applet/parachuteSource";
+import { copiedDay, copiedFromOf, MINE_NAMES, sameFiles, shippedWith, type CopyNote } from "../applet/mine";
 import MineSheet from "./MineSheet";
 import { hideConnectLine, useConnectLine } from "../shell/newApplets";
 import { ContractError, ERROR_CODES, plain } from "../applet/contract";
@@ -318,7 +318,10 @@ export default function AppletScreen() {
         // Make it mine (applet/mine.ts): a copy of Parachute's own in the person's home vault that is still, byte for
         // byte, what this app ships runs as Parachute's own does, with no card; changed in any way, its card asks
         const copyOf = !o && isMine(rec) && rec.key === homeVault()?.key ? copiedFromOf(plain(n.metadata) ? (n.metadata as Record<string, unknown>).copied_from : undefined) : null;
-        const asShipped = copyOf && shippedCopy(n as CopyNote, [BUNDLED[copyOf.applet], await officialNow(copyOf.applet)]) ? copyOf.applet : null;
+        // the one of Parachute's it still is (this app's copy, or the update it took), its own files included: a copy
+        // whose folder differs from what Parachute's carries is an ordinary applet of the person's, and its card asks
+        const shippedAs = copyOf ? await shippedWith(n as CopyNote, [BUNDLED[copyOf.applet], await officialNow(copyOf.applet)], (o2) => sameFiles(o2, rec, n.content ?? "", (n as { path?: string }).path ?? "")) : null;
+        const asShipped = shippedAs ? shippedAs.name : null;
         if (!on) return;
         const kind = codeKindOf(n as { extension?: string });
         if (!kind) { if (on) setLoaded({ state: "refused", error: `its note is ${extensionOf(n as { extension?: string })}, and an applet's note is html, tsx or jsx` }); return; }
@@ -334,10 +337,12 @@ export default function AppletScreen() {
         // someone else's code is only hashed here; it is transpiled once it is allowed (below)
         // a page that shows things from someone else's vaults says so on its card, and in its key (docs/design/EMBED.md)
         // Parachute's own run with no card, so nothing of a vault's may come into them: no imports, no embeds
-        if ((o || asShipped) && (a.entry.embeds.length || importsOf(source).length || filesOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
+        // (their own files come with them from the Parachute source, never from a vault)
+        if ((o || asShipped) && (a.entry.embeds.length || importsOf(source).length)) { if (on) setLoaded({ state: "refused", error: "Parachute's own applets bring in nothing from a vault (an import or an embed)" }); return; }
         const from = a.entry.embeds.length ? await embedsFrom(rec, a.entry.embeds) : [];
         // what it imports (component:<id>), from the person's own vaults or ones they trust: its hash covers each
-        const imp = kind === "html" ? { ok: true as const, imports: [] } : await readImports(rec, source, a.entry.path);
+        const ownOf = o ?? shippedAs;
+        const imp = kind === "html" ? { ok: true as const, imports: [] } : ownOf ? await officialImports({ ...ownOf, body: source }, rec) : await readImports(rec, source, a.entry.path);
         if (!imp.ok) { if (on) setLoaded(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error }); return; }
         const imports = imp.imports;
         // code from someone else's vault, its own or imported, is transpiled only once it is allowed
