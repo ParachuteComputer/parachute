@@ -1,7 +1,7 @@
 // The parts catalogue: every part the kit gives an applet, said once. For each: what it is, when to use it, what to use
 // instead, and a small example that the app really draws. Everything that lists the parts is made from this file
 // (scripts/catalogue.ts): docs/COMPONENTS.md, which the docs site and an AI read as markdown, and applets/parts.tsx,
-// the Parts applet the app shows at Settings › Your AI › Parts for building applets. The props come from applets/parachute.d.ts,
+// the Parts applet the app shows at Applets › Parts for building applets. The props come from applets/parachute.d.ts,
 // so a prop is never written twice. catalogue.test.tsx fails when a part of the kit (PART_NAMES) is missing here, when
 // either file is stale, when an example doesn't type-check against the kit's types, or when one goes around the kit.
 //

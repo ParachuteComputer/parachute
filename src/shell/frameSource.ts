@@ -102,8 +102,10 @@ export async function readFrameRecord(): Promise<void> {
       const kind = codeKindOf(f as { extension?: string }) as "tsx" | "jsx";
       const source = f.content ?? "";
       const meta = (f.metadata ?? {}) as { frame?: { based_on?: unknown } };
+      const rawRev = (f as { body_rev?: unknown }).body_rev;
+      const bodyRev = typeof rawRev === "string" && rawRev ? rawRev : null;
       read = { vault: home.key, state: "found", noteId: f.id, path: f.path ?? f.id, kind, source, hash: await codeHash(kind, source),
-        basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null };
+        basedOn: typeof meta.frame?.based_on === "string" ? meta.frame.based_on : null, updatedAt: (f as { updatedAt?: string }).updatedAt ?? null, bodyRev };
     }
   } catch (e) {
     const status = (e as { status?: number } | null)?.status;
@@ -212,7 +214,7 @@ export async function takeNewDefault(): Promise<void> {
   const day = new Date().toISOString().slice(0, 10);
   await c.createNote({ path: `${r.path} (yours, ${day})`, content: r.source, extension: r.kind } as Parameters<typeof c.createNote>[0]);
   const based = await defaultFrameHash();
-  await c.updateNote(r.noteId, { content: DEFAULT_FRAME_SOURCE, metadata: { frame: { based_on: based } }, ...(r.updatedAt ? { if_updated_at: r.updatedAt } : {}) });
+  await c.updateNote(r.noteId, { content: DEFAULT_FRAME_SOURCE, metadata: { frame: { based_on: based } }, ...(r.updatedAt ? { if_updated_at: r.updatedAt } : {}), ...(r.bodyRev ? { if_body_rev: r.bodyRev } : {}) } as Parameters<typeof c.updateNote>[1]);
   await allowWritten(r.noteId);
 }
 /** Keep their frame as it is: this newer built-in frame isn't offered again. */

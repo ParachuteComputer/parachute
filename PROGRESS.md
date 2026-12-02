@@ -1,14 +1,12 @@
-# T-476 (gpm9ijv5): no ten-minute anything a person can see
+# T-476 (gpm9ijv5 / h3iyt764): no ten-minute anything a person can see; one file per recording
 
 Done
-- web recorder: parts end at a pause in their last 30 s (cut at silence), `sealed` count; e2e build part length via localStorage
-- send.ts: sends whole parts of a recording still going (`upTo`); places a space apart (one transcript)
-- quick sheet on the device recorder (no cap), held recordings kept on the device
-- voice.record({id}) + event voice.part; frameKit voice.record({note}); kit Record `note`; Capture, Journal, Rooms
-- WRITE-AN-APPLET, COMPONENTS (catalogue), parachute.d.ts
-
-Next
-- e2e long sheet recording (fake mic, short parts), RECORDER.md, UPLOADS.md, Kotlin cut-at-silence, review, PR
+- quick sheet on the device recorder, no cap; parts end at a pause; words sent while recording (Record `note`)
+- one file: web whole-file recorder, Android Ogg join (oggJoin.ts), whole attached with transcribe:false, parts removed
+  once their words are in (tidy.ts); failed sends come back with Send again (through the applet's grant)
+- docs (RECORDER.md No ten minutes / One file, UPLOADS, KEYRING, WRITE-AN-APPLET, catalogue), e2e voice.spec
+- PR #306; fresh reviewer SHIP after four rounds
 
 Open
-- No Android toolchain/emulator in this sandbox: device check blocked
+- Android device check (25 min, screen off): no Android toolchain or test phone in this sandbox
+- narrated film: no house voice here; WALKTHROUGH.md has script, shots, silent capture

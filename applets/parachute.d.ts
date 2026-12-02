@@ -38,6 +38,8 @@ declare module "parachute" {
     path: string;
     createdAt?: string | null;
     updatedAt: string | null;
+    /** The body's revision (core #210), on a record read with its body: pass it as `if_body_rev` when saving a new body. An app from before 12-01 gives none. */
+    body_rev?: string | null;
     tags?: string[];
     types?: string[];
     fields?: Record<string, unknown>;
@@ -66,6 +68,8 @@ declare module "parachute" {
     title: string;
     createdAt: string | null;
     updatedAt: string | null;
+    /** The body's revision (core #210), on a record read with its body: pass it as `if_body_rev` when saving a new body. An app from before 12-01 gives none. */
+    body_rev?: string;
     types: string[];
     tags: string[];
     fields: Record<string, unknown>;
@@ -108,11 +112,11 @@ declare module "parachute" {
     listTags(): Promise<{ name: string; count: number }[]>;
     /** A body up to 500 KB (before 11-23, 7 KB). */
     createRecord(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<AppletRecord>;
-    updateRecord(id: string, change: { if_updated_at: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
+    updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     queryNotes(q?: Record<string, unknown>): Promise<AppletRecord[]>;
     getNote(idOrPath: string): Promise<AppletRecord | null>;
     createNote(rec: { path: string; content: string; types?: string[]; tags?: string[]; metadata?: Record<string, unknown> }): Promise<AppletRecord>;
-    updateNote(id: string, change: { if_updated_at?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
+    updateNote(id: string, change: { if_updated_at?: string; if_body_rev?: string; content?: string; metadata?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     attach(noteId: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { transcribe?: boolean }): Promise<{ id: string | null; path: string; type: string; transcribe: boolean }>;
     /** A picture attached to a record in its folders, as its words link it (`/api/storage/…`), or a short sound (audio/mpeg,
      *  ogg, webm or mp4 by its first bytes, 1 MB at most; 512 KB before 11-29). The Note asks for pictures by itself when given the record's id.
@@ -205,7 +209,7 @@ declare module "parachute" {
     history(vault: string, id: string): Promise<unknown[]>;
     version(vault: string, id: string, ix: number): Promise<unknown>;
     create(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }): Promise<VaultsRecord>;
-    update(vault: string, id: string, change: { if_updated_at: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<VaultsRecord>;
+    update(vault: string, id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<VaultsRecord>;
     watch(vault: string, type: string | null, cb: (ev: { upsert?: VaultsRecord } | { remove?: string }) => void): () => void;
     applets(vault: string): Promise<{ id: string; name: string; glyph: string; href: string; allowed: boolean }[]>;
     changes(vault: string, since: string, offset?: number): Promise<unknown>;
@@ -417,7 +421,7 @@ declare module "parachute" {
   export function still(): boolean;
   export function useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void];
   export function useTheme(): Record<string, string> | null;
-  export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null }>): Promise<unknown>;
+  export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void };
   export const when: {
     time(t: unknown): string;

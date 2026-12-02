@@ -30,6 +30,24 @@ export function stringsAfter(code: string, prefix: string): string[] {
   }
   return out;
 }
+// An applet's own files (T-476 appletkit, Aaron's yes to call d): a big applet is a folder of records. Its main record
+// (`Applets/Reading`, tagged applet) imports the records beside it in `Applets/Reading/` by path: `import { Shelf } from
+// "./shelf"` (a TSX or JSX module) and `import "./styles.css"` (its own CSS). Only its own folder, one level, plain names.
+export const MAX_FILES = 24;
+const FILE = /^\.\/[a-z0-9][a-z0-9-]{0,39}(?:\.css)?$/;
+/** The files of its own a module imports (`./name`, `./name.css`), each once, in order. A relative import that isn't a
+ *  plain name (`../x`, `./a/b`) is returned as is, for the caller to refuse. */
+export function filesOf(code: string): string[] {
+  return [...new Set(stringsAfter(code, String.raw`\bfrom\s*|\bimport\s*\(?\s*`).filter((s) => s.startsWith(".")))];
+}
+export const plainFile = (spec: string) => FILE.test(spec);
+/** A file's name in its folder, from the way it is imported: `./shelf` is `shelf`, `./styles.css` is `styles`. */
+export const fileName = (spec: string) => spec.slice(2).replace(/\.css$/, "");
+/** The folder an applet's own files sit in: its record's path, `/` after it. */
+export const filesFolder = (path: string) => `${path.replace(/\.(tsx|jsx|html?)$/i, "")}/`;
+/** A file's module, as the frame runs it: TSX or JSX as written; CSS as a module that adds its sheet to the frame once. */
+export const fileModule = (css: boolean, body: string) => (css ? `const sheet = document.createElement("style");\nsheet.textContent = ${JSON.stringify(body)};\ndocument.head.appendChild(sheet);\n` : body);
+
 export const plainImportId = (id: string) => id.length <= 40 && ID.test(id);
 
 /** The code hash of an applet with what it imports: `<kind>:` + SHA-256 of its source and each `id=hash`, sorted. */

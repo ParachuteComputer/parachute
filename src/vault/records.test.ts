@@ -11,13 +11,13 @@ describe("words", () => {
     expect(urlIn(`${V}/notes?tag=applet&include_content=true&include_metadata=true&limit=5`)).toBe(`${V}/records?tag=applet&include_body=true&include_fields=true&limit=5`);
     expect(urlIn(`${V}/notes/Applets%2FHome`)).toBe(`${V}/records/Applets%2FHome`);
     expect(urlIn(`${V}/tags`)).toBe(`${V}/tags`);
-    expect(bodyIn({ path: "A", content: "x", metadata: { content: 1 }, tags: ["t"] })).toEqual({ path: "A", body: "x", fields: { content: 1 }, tags: ["t"] });
+    expect(bodyIn({ path: "A", content: "x", metadata: { content: 1 }, tags: ["t"], if_updated_at: "t1", if_body_rev: "0123456789abcdef" })).toEqual({ path: "A", body: "x", fields: { content: 1 }, tags: ["t"], if_updated_at: "t1", if_body_rev: "0123456789abcdef" });
     expect(bodyIn({ notes: [{ content: "a" }] })).toEqual({ records: [{ body: "a" }] });
   });
 
   it("an answer comes back as notes, with types among the tags and fields untouched", () => {
-    const rec = { id: "1", path: "Applets/X", body: "code", fields: { applet: { body: "kept" }, records: [1] }, tags: ["x"], types: ["applet"] };
-    expect(answerOut(rec)).toEqual({ id: "1", path: "Applets/X", content: "code", metadata: { applet: { body: "kept" }, records: [1] }, tags: ["applet", "x"], types: ["applet"] });
+    const rec = { id: "1", path: "Applets/X", body: "code", body_rev: "0123456789abcdef", fields: { applet: { body: "kept" }, records: [1] }, tags: ["x"], types: ["applet"] };
+    expect(answerOut(rec)).toEqual({ id: "1", path: "Applets/X", content: "code", body_rev: "0123456789abcdef", metadata: { applet: { body: "kept" }, records: [1] }, tags: ["applet", "x"], types: ["applet"] });
     expect(answerOut([rec])).toEqual([answerOut(rec)]);
     expect(answerOut({ records: [rec], next_cursor: "c" })).toEqual({ notes: [answerOut(rec)], next_cursor: "c" });
     expect(answerOut({ error: "Not found", error_type: "not_found" })).toEqual({ error: "Not found", error_type: "not_found" });
