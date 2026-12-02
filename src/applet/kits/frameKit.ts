@@ -14,7 +14,9 @@
 //                                      the newest cb rather than leaving: an applet's own screens close first, each a step
 //                                      of the app's history (modules/back.ts). `label` names where that Back goes
 //                                      ("Kitchen"): the app's bar says it, "‹ Kitchen". Returns off()
-//   uni.onFresh(cb)                  → cb() when the vault's answer to a read differs from what it was answered with:
+//   uni.onFresh(cb)                  → cb({ vaults }) when the vault's answer to a read differs from what it was answered with
+//                                      (vaults: true when it is which vaults the person reaches that changed, told to
+//                                      Parachute's own Vault):
 //                                      while one is listening, the shell may answer a read at once from what it read
 //                                      before, and ask the hub behind it (T-476). The React kit's Page listens with its
 //                                      onRefresh, so a page drawn from that copy is drawn again from the hub's answer.

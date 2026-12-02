@@ -17,6 +17,8 @@ configure({ asyncUtilTimeout: 5000 });
 
 const cy = { key: "cy", name: "cy", host: "cloud.example", mine: true, home: true, level: "write" as const, cloud: true, view: null, hidden: false };
 let several = false;
+let held = cy;
+let failList = false;
 let others: unknown[] = [];
 const fresh = new Set<(w: { vaults: boolean }) => void>();
 const kit = {
@@ -30,7 +32,7 @@ const kit = {
   onLaunch: () => () => {}, onShown: () => () => {}, onBack: () => () => {},
   onFresh: (cb: (w: { vaults: boolean }) => void) => { fresh.add(cb); return () => { fresh.delete(cb); }; },
   vaults: {
-    list: vi.fn(async () => [{ ...cy, several }]),
+    list: vi.fn(async () => { if (failList) throw new Error("The hub didn't answer."); return [{ ...held, several }]; }),
     others: vi.fn(async () => others),
     settled: vi.fn(async () => false),
     access: vi.fn(async () => ({ level: "write", mine: true, home: true, hub: "https://cloud.example", connector: null, applets: [] })),
@@ -48,7 +50,7 @@ const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id
 const Vault = out.default as React.ComponentType;
 
 describe("Vault with one vault, when the app finds another made elsewhere", () => {
-  afterEach(() => { cleanup(); several = false; others = []; fresh.clear(); });
+  afterEach(() => { cleanup(); several = false; others = []; held = cy; failList = false; fresh.clear(); });
 
   it("shows the way to the list of vaults, and the list names the new one, with no reload", async () => {
     render(<Vault />);
@@ -69,4 +71,25 @@ describe("Vault with one vault, when the app finds another made elsewhere", () =
     fireEvent.click(await screen.findByRole("button", { name: "Your vaults" }));
     await screen.findByText("wren");
   }, 15_000);
+
+  it("a list that can't be read then leaves the screen as it was, not an error over the notes", async () => {
+    render(<Vault />);
+    await screen.findByRole("heading", { name: "Notes" });
+    failList = true;
+    await act(async () => { fresh.forEach((f) => f({ vaults: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByText("Your vaults couldn't be read")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy();
+  });
+
+  it("the one vault open stays open when it isn't the main one (shared with them, say)", async () => {
+    held = { ...cy, key: "garden", name: "garden", home: false };
+    render(<Vault />);
+    await screen.findByRole("heading", { name: "Notes" });
+    several = true;
+    await act(async () => { fresh.forEach((f) => f({ vaults: true })); });
+    // its notes, now under its name, with the way to the list: not the list in its place
+    await screen.findByRole("heading", { name: "garden" });
+    expect(screen.getByRole("button", { name: "Your vaults" })).toBeTruthy();
+  });
 });
