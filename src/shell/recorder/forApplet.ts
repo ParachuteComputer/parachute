@@ -61,7 +61,7 @@ export async function keepSent(sheet: string, id: string): Promise<{ vault: stri
   return { vault: s.vault, note: s.note, parts: s.parts.length };
 }
 
-/** What was sent of a recording still going (the device keeps a `sent` only beside one that is done): here, in this
+/** What was sent of a recording, as this page last noted it (the device keeps a `sent` only beside one that is done): here, in this
  *  page, until it is done and noted on the device. */
 const sentWhileGoing = new Map<string, Sent>();
 
@@ -76,9 +76,9 @@ export async function recordingSource(subject: string, id: string, vault: string
   if (!found) { of = sheetOf(subject); found = (await r.list(of)).find((x) => x.id === id); }
   if (!found) return null;
   const going = found.state !== "done", sheet = of !== subject;
-  // what this page sent while it went is the newest it knows (a note of it on the device may have failed)
+  // what this page sent is the newest it knows (every send's note lands here first; one on the device may have failed)
   const mem = sentWhileGoing.get(id);
-  const rec = mem && (!found.sent || mem.parts.length >= found.sent.parts.length) ? { ...found, sent: mem } : found;
+  const rec = mem ? { ...found, sent: mem } : found;
   // stopped: what was sent while it went is kept beside it on the device now, before anything else can fail, so its
   // note is known after a restart too
   if (!going && rec.sent && rec.sent !== found.sent) await r.note(of, id, rec.sent).catch(() => {});
@@ -89,7 +89,8 @@ export async function recordingSource(subject: string, id: string, vault: string
       // while it goes, kept here and, where the recorder takes it (the page's), beside it on the device too: a page
       // reloaded mid-recording still knows its note
       // (Android's recorder keeps it only once stopped: not asked while it goes)
-      if (going) { sentWhileGoing.set(id, sent); if (!r.background) await r.note(of, id, sent).catch(() => {}); return; }
+      sentWhileGoing.set(id, sent);
+      if (going) { if (!r.background) await r.note(of, id, sent).catch(() => {}); return; }
       await r.note(of, id, sent);
       if (sent.done) { sentWhileGoing.delete(id); if (sheet) await r.remove(of, id).catch(() => {}); }
     } };

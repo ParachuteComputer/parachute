@@ -60,7 +60,16 @@ const held = new Map<string, Held[]>();
 const NONE: Held[] = [];
 const heldWatchers = new Set<() => void>();
 /** Hold one for a screen, after any already held there (a second one never replaces the first). */
-const hold = (key: string, h: Held) => { if ((held.get(key) ?? []).some((x) => x.id === h.id)) return; held.set(key, [...(held.get(key) ?? []), h]); heldWatchers.forEach((f) => f()); };
+/** A held recording's note, and what it says of it, from what was sent of it. */
+const sentTo = (s: { vault: string; note: string; parts: unknown[] | number }): Pick<Held, "to" | "why"> =>
+  ({ to: { vault: s.vault, note: s.note }, why: (typeof s.parts === "number" ? s.parts : s.parts.length) ? "Part of it is on its note; the rest is kept here." : "It isn't on its note yet." });
+const hold = (key: string, h: Held) => {
+  const was = (held.get(key) ?? []).find((x) => x.id === h.id);
+  // held already: only its note, once known, is added
+  if (was) { if (!was.to && h.to) { held.set(key, (held.get(key) ?? []).map((x) => (x === was ? { ...x, to: h.to, why: h.why } : x))); heldWatchers.forEach((f) => f()); } return; }
+  held.set(key, [...(held.get(key) ?? []), h]);
+  heldWatchers.forEach((f) => f());
+};
 const release1 = (key: string) => { const [, ...rest] = held.get(key) ?? []; if (rest.length) held.set(key, rest); else held.delete(key); heldWatchers.forEach((f) => f()); };
 const useHeld = (key: string): Held[] => useSyncExternalStore((f) => { heldWatchers.add(f); return () => { heldWatchers.delete(f); }; }, () => held.get(key) ?? NONE);
 /** Recordings handed to the applet to send from the device (`RecordingKept`): it removes each once sent. And those
@@ -185,8 +194,8 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
 
   /** Held for the way back; one whose words went to a note already keeps that note, for Send again. */
   const keepHeld = async (r: Rec) => {
-    const to = toldRef.current > 0 ? await keepSent(subject, r.id).catch(() => null) : null;
-    keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? { to: { vault: to.vault, note: to.note }, why: to.parts ? "Part of it reached its note; the rest wasn't sent." : "It wasn't sent to its note." } : {}) });
+    const to = (toldRef.current > 0 ? await keepSent(subject, r.id).catch(() => null) : null) ?? r.sent ?? null;
+    keep({ subject, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts, ...(to ? sentTo(to) : {}) });
   };
   const drop = async (r: Rec | null) => { if (r) await (await deviceRecorder()).remove(subject, r.id).catch(() => {}); };
   const cancel = () => {
@@ -201,8 +210,10 @@ function RecorderSheet({ name, subject, max, tell, away: left, keep, done }: { n
     // answered from the tap: the screen going while it stops (or its parts are read) doesn't also hold it
     answered.current = true;
     const r = await end(null);
-    // answered: no look for what the sheet left (another's failed send asks for one) takes it as left over
-    if (r) { handed.add(r.id); openNow.delete(r.id); }
+    // answered: no look for what the sheet left (another's failed send asks for one) takes it as left over; and
+    // whatever the stop said, the sheet no longer holds it open
+    if (id.current) openNow.delete(id.current);
+    if (r) handed.add(r.id);
     // the screen went meanwhile: nobody is waiting for it, so it is held for the way back
     const heldNow = () => { if (r && gone.current) { void keepHeld(r); return true; } return false; };
     if (!r) { done(null); return; }
@@ -376,7 +387,7 @@ export function useDeviceSheets(name: string, shown = true, screen: string | nul
     void deviceRecorder().then((d) => d.list(of)).then((recs) => {
       if (!on) return;
       for (const r of recs) if (r.state === "done" && !handed.has(r.id) && !openNow.has(r.id)) hold(key, { subject: of, id: r.id, seconds: r.seconds, type: r.type, parts: r.parts,
-        ...(r.sent ? { to: { vault: r.sent.vault, note: r.sent.note }, why: r.sent.parts.length ? "Part of it reached its note; the rest couldn't be sent." : "It couldn't be sent to its note." } : {}) });
+        ...(r.sent ? sentTo(r.sent) : {}) });
     }, () => {});
     return () => { on = false; };
   }, [key, again]);

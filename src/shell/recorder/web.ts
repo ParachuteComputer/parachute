@@ -322,9 +322,14 @@ export function webRecorder(spool: Spool, media: Media = pageMedia()): RecorderB
       if (cur?.row.id === id) { cur.row.name = named; await spool.put(cur.row); } else await spool.put({ ...row, name: named });
     },
     async note(subject, id, sent: Sent) {
+      // the one going (asked before anything is awaited): onto its own row, which every later write of it keeps. A
+      // row read and written back could undo its Stop
+      if (cur?.row.id === id) {
+        if (cur.row.subject !== subject) throw new Error("no such recording");
+        cur.row.sent = sent; await spool.put({ ...cur.row }); return;
+      }
       const row = await owned(subject, id);
-      // the one going: onto its own row, which every later write of it keeps (a write of the row as read here could
-      // undo its Stop)
+      // (stopped meanwhile by this page: the one going now writes it)
       if (cur?.row.id === id) { cur.row.sent = sent; await spool.put({ ...cur.row }); return; }
       await spool.put({ ...row, sent });
     },

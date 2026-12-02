@@ -124,7 +124,7 @@ test("a long entry whose send fails after Send comes back with Send again, which
   await page.route("**/api/storage/upload", (r) => r.fulfill({ status: 403, body: JSON.stringify({ error: "refused" }) }));
   await sheet.getByRole("button", { name: "Send" }).click();
   const kept = page.getByRole("dialog", { name: "Kept recording for Journal" });
-  await expect(kept).toContainText("Part of it reached its note; the rest couldn't be sent.", { timeout: 30_000 });
+  await expect(kept).toContainText("Part of it is on its note; the rest is kept here.", { timeout: 30_000 });
   const [note] = await voiced();
   const before = (await api(hubState(), "GET", `notes/${note.id}/attachments`) as unknown[]).length;
   await page.unroute("**/api/storage/upload");
@@ -152,7 +152,7 @@ test("a long entry whose page goes mid-recording comes back with Send again onto
   await page.reload();
   await journal(page);
   const kept = page.getByRole("dialog", { name: "Kept recording for Journal" });
-  await expect(kept).toContainText("Part of it reached its note", { timeout: 30_000 });
+  await expect(kept).toContainText("Part of it is on its note", { timeout: 30_000 });
   await kept.getByRole("button", { name: "Send again" }).click();
   await expect(kept).toBeHidden({ timeout: 30_000 });
   expect((await voiced()).map((n) => n.id)).toEqual([note.id]);
