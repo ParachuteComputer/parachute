@@ -1010,9 +1010,9 @@ export async function backfillCardReviews(
   const recovered = new Map<string, AppletRecord>();
   const writes: { rec: AppletRecord; reviews: string[] }[] = [];
   for (const r of todo) {
-    // a card read whole whose body is still null has an empty body: its history is no lines, written once
-    const full = fetched.get(r.id);
-    const src = full ? { ...full, body: full.body ?? "" } : r.body != null ? r : null;
+    // a card read whole whose body is still null has an empty body: its history is no lines, written once. Its row
+    // keeps the null, so an answer still reads it whole before writing its body
+    const src = fetched.get(r.id) ?? (r.body != null ? r : null);
     if (!src) continue;
     if (Array.isArray(src.fields?.reviews)) {
       recovered.set(r.id, src);
