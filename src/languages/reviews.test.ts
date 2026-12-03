@@ -350,7 +350,9 @@ describe("Languages card reads in fields (T-566)", () => {
     const { v, calls } = makeFakeVault(recs);
     const get = v.getRecord;
     v.getRecord = (async (id: string) => ({ ...(await get(id)), body: null })) as unknown as typeof v.getRecord;
-    await L.loadCards(v as never);
+    const first = await L.loadCards(v as never);
+    // the row keeps the body unread, so an answer reads the card whole before it writes the body
+    expect(first.rows[0].body ?? null).toBeNull();
     expect(calls.get).toHaveLength(1);
     expect(calls.updateBatch.flat()).toEqual([expect.objectContaining({ id: "c1", fields: { reviews: [] } })]);
     await L.loadCards(v as never);
