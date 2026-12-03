@@ -212,7 +212,7 @@ export function extractReviewLines(body: string | undefined): string[] {
 }
 
 /** A card's raw review-line strings from `fields.reviews` (or `body` when `fields.reviews` is absent or behind an
- *  older build's body append). Works with `body: undefined` for field-only listings. */
+ *  older build's body append). A missing or null body (a field-only listing) reads the field alone. */
 export function reviewLineStrings(fields: Record<string, unknown> | undefined, body?: string): string[] {
   const fromFields = Array.isArray(fields?.reviews)
     ? (fields.reviews as unknown[]).filter((x): x is string => typeof x === "string" && x.trim().length > 0)
@@ -1010,8 +1010,10 @@ export async function backfillCardReviews(
   const recovered = new Map<string, AppletRecord>();
   const writes: { rec: AppletRecord; reviews: string[] }[] = [];
   for (const r of todo) {
-    const src = fetched.get(r.id) ?? (r.body != null ? r : null);
-    if (!src || src.body == null) continue;
+    // a card read whole whose body is still null has an empty body: its history is no lines, written once
+    const full = fetched.get(r.id);
+    const src = full ? { ...full, body: full.body ?? "" } : r.body != null ? r : null;
+    if (!src) continue;
     if (Array.isArray(src.fields?.reviews)) {
       recovered.set(r.id, src);
       continue;
@@ -1075,7 +1077,7 @@ export type AnswerResult =
   | { kind: "saved"; res: Review; rec: AppletRecord }
   | { kind: "answeredElsewhere"; rec: AppletRecord };
 
-/** Record an answer on a card. If the card was loaded without its body (`body === undefined`), fetches the full record
+/** Record an answer on a card. If the card was loaded without its body (missing or null), fetches the full record
  *  first so prior markdown lines are never clobbered, checks for concurrent answers from another device, and writes
  *  both updated `fields` (including `reviews`) and appended `body` with `if_updated_at` and `if_body_rev`. */
 export async function answerCard(
