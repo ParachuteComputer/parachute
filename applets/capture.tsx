@@ -26,7 +26,8 @@ const OFFERED = ["task", "book", "idea", "event"];
 export function folderOf(x: string): string | null {
   const parts = x.trim().replace(/\\/g, "/").split("/").map((s) => s.trim()).filter(Boolean);
   if (!parts.length) return INBOX;
-  if (parts.some((s) => s === "." || s === ".." || /[\u0000-\u001f%]/.test(s)) || /^(applets|parachute|\.parachute)$/i.test(parts[0])) return null;
+  // (Settings/ holds the applets' settings notes, Capture's among them: no capture lands there)
+  if (parts.some((s) => s === "." || s === ".." || /[\u0000-\u001f%]/.test(s)) || /^(applets|parachute|\.parachute|settings)$/i.test(parts[0])) return null;
   return `${parts.join("/")}/`;
 }
 /** <folder>/<the first words>: a capture is named by what it says (the same words again also get the time: make) */
@@ -95,10 +96,11 @@ export default function Capture() {
   };
   const start = () => ready().then(load).catch((e: unknown) => setFailed(e));
   useEffect(() => {
-    // which vault it works in: the one `vaults` marks here (an older app: the one it was given, if one), and only to write
+    // the vault it works in: the one it runs in, which `vaults` marks here, and only to write. Given another (a copy's
+    // pick of one), it stays with Inbox/ here: never half its captures in one vault and half in another
     if (!vaults?.list) return;
     vaults.list().then((l: { key: string; here?: boolean; level: string | null }[]) => {
-      const h = l.find((v) => v.here) ?? (l.length === 1 ? l[0] : null);
+      const h = l.find((v) => v.here);
       if (!h || h.level === "read") return;
       setHere(h.key);
       vaults.types(h.key).then((t: { name: string; kind: string }[]) => setTypes(kept(t)), () => {});
@@ -157,9 +159,10 @@ export default function Capture() {
       catch (e) { if (!clash(e) || tries >= 2) throw e; }
     }
   };
-  const typeIt = async (r: Rec, type: string) => {
+  /** Makes it a type ("" a plain note): takes away only the types Capture offers, never another the note has. */
+  const typeIt = async (r: Rec, type: string, offered: string[]) => {
     const was: Rec = await vaults.get(here!, r.id);
-    const drop = (was.types ?? []).filter((t) => t !== type);
+    const drop = (was.types ?? []).filter((t) => t !== type && offered.includes(t));
     await vaults.update(here!, r.id, { if_updated_at: was.updatedAt, types: { ...(type ? { add: [type] } : {}), ...(drop.length ? { remove: drop } : {}) } });
   };
 
@@ -192,7 +195,7 @@ export default function Capture() {
     )}
     {open && here && <Sort r={open} types={[...new Set([...OFFERED, ...types])]} close={() => setOpen(null)}
       move={async (folder, name) => { await moveTo(open.id, folder, name === nameOf(open) ? undefined : name); setOpen(null); toast(`Moved to ${folder.replace(/\/$/, "")}.`); await load().catch(() => {}); }}
-      type={async (type) => { await typeIt(open, type); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
+      type={async (type) => { await typeIt(open, type, [...new Set([...OFFERED, ...types])]); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
   </Page>;
 }
 

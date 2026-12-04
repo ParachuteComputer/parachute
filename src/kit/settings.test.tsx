@@ -3,6 +3,7 @@
 // never in what this device keeps (useSaved). The vault here stands in for the shell's (the frame's `vault`); the same
 // helper through `vaults` on a picked vault is the second store.
 // @vitest-environment jsdom
+import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { settings, useSettings } from "./settings";
@@ -119,6 +120,46 @@ describe("settings", () => {
 });
 
 describe("useSettings", () => {
+  function Form() {
+    const [v, save, s] = useSettings("Capture", DEFAULTS, { explain });
+    const [said, setSaid] = React.useState("");
+    return <div>
+      <p>{s.ready ? `folder ${v.folder}` : "reading"}</p>
+      <button onClick={() => save({ ...v, folder: "Ideas/" }).then(() => setSaid("kept"), (e: Error) => setSaid(`refused: ${e.message}`))}>save</button>
+      <p>{said}</p>
+    </div>;
+  }
+  it("a read still under way when the person saves doesn't put the old choices back", async () => {
+    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
+    let fresh: (() => void) | null = null;
+    (globalThis as unknown as { parachute: Record<string, unknown> }).parachute.onFresh = (cb: () => void) => { fresh = cb; return () => { fresh = null; }; };
+    render(<Form />);
+    await screen.findByText("folder Later/");
+    // the app says a kept read was stale: a read again starts, and is slow
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => { release = r; });
+    const real = vault.getRecord.getMockImplementation()!;
+    vault.getRecord.mockImplementationOnce(async (ref: string) => { const r = await real(ref); await slow; return r; });
+    await act(async () => { fresh!(); });
+    await act(async () => { screen.getByText("save").click(); });
+    await screen.findByText("kept");
+    await act(async () => { release(); await slow; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("folder Ideas/")).toBeTruthy();
+  });
+  it("after a first read that failed, a save changes nothing (it would put the defaults over the person's choices)", async () => {
+    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/", tag: "mine" }, body: "" });
+    vault.getRecord.mockRejectedValueOnce(new Error("offline"));
+    render(<Form />);
+    await screen.findByText("folder Inbox/");
+    await act(async () => { screen.getByText("save").click(); });
+    await screen.findByText(/^refused: /);
+    expect(vault.recs.get("Settings/Capture")!.fields).toEqual({ folder: "Later/", tag: "mine" });
+    expect(vault.updateRecord).not.toHaveBeenCalled();
+    // and it reads again, so the person's choices show
+    await screen.findByText("folder Later/");
+  });
+
   it("reads again when the app says a kept read was stale (onFresh): a record saved elsewhere shows", async () => {
     let fresh: (() => void) | null = null;
     (globalThis as unknown as { parachute: Record<string, unknown> }).parachute.onFresh = (cb: () => void) => { fresh = cb; return () => { fresh = null; }; };

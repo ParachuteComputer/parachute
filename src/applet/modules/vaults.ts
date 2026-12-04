@@ -611,8 +611,14 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           // the version the person saw, as for any change
           if (p.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${p.vault} ${p.id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           const toPath = pathIn(folder, name ?? now.path);
-          if (!writablePath(toPath)) throw refuse("that isn't a place a note can move to");
+          // (never into the saved views' folder: a note of the person's isn't a view)
+          if (!writablePath(toPath) || toPath.startsWith(VIEWS)) throw refuse("that isn't a place a note can move to");
           const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
+          // within its vault, a published note keeps its link; it moves after the person's yes, as a change to it does
+          if (p.to === p.vault && isPublic(now) && toPath !== now.path) {
+            const v = held(p.vault);
+            await askFirst(deps, { title: `Move “${sheetText(now.path)}”?`, body: `It is published from ${sheetText(v.name)} (${sheetText(v.host)}): anyone with its link reads it there, and the link stays the same.`, act: "Move it" });
+          }
           if (p.to !== p.vault) {
             if (isPublic(now)) throw refuse("it is published: unpublish it first, then move it");
             // as create: never into a type that publishes what it is given there

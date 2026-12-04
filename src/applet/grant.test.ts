@@ -51,3 +51,15 @@ describe("pick: \"one\" in the grant (docs/ACCESS.md proposal 5)", () => {
     expect(grantLines(grantOf(m, "recipes", [], ["vaults"], [], [], null, null, true), null).map((l) => l.text)).toContain("Work in one of your vaults at a time: the one you pick");
   });
 });
+
+describe("the card for a settings note (T-568)", () => {
+  const m = (() => { const r = parseManifest(RECIPES); if (!r.ok) throw new Error(r.error); return r.manifest; })();
+  it("its own settings (Settings/<its name>) read as such, quietly; another's settings note is said as a note it changes, stressed", () => {
+    const own = grantLines(grantOf({ ...m, allow: [{ path: "Settings/Recipes", verbs: ["read", "create", "update"] }] }, "recipes", []), "Applets/");
+    expect(own).toEqual([{ text: "Keep its settings in the note Settings/Recipes", stress: false }]);
+    const other = grantLines(grantOf({ ...m, allow: [{ path: "Settings/Mail", verbs: ["read", "create", "update"] }] }, "recipes", []), "Applets/");
+    expect(other).toEqual([{ text: "Read, add and change the note Settings/Mail", stress: true }]);
+    const reads = grantLines(grantOf({ ...m, allow: [{ path: "Settings/WiFi", verbs: ["read"] }] }, "recipes", []), "Applets/");
+    expect(reads).toEqual([{ text: "Read the note Settings/WiFi", stress: true }]);
+  });
+});

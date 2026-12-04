@@ -250,6 +250,45 @@ describe("Sorting by hand from the list", () => {
   });
 });
 
+describe("Capture given another vault than its own (a copy's pick of one)", () => {
+  it("works only in its own: with no vault marked here, it stays with Inbox/, no chips, no settings screen", async () => {
+    vaults.list.mockResolvedValueOnce([{ key: "letters", name: "letters", home: false, mine: true, level: "write" }] as never);
+    render(<Capture />);
+    await settle();
+    await waitFor(() => expect(vaults.list).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("group", { name: "Make it a" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Capture settings" })).toBeNull();
+    await capture("Stays home");
+    expect(paths()).toEqual(["Inbox/Stays home"]);
+    expect(vaults.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("What Capture won't do", () => {
+  it("Make it a… takes away only the types it offers, never another the note has", async () => {
+    const r = make({ path: "Inbox/Standup", body: "notes", types: ["task", "meeting"] });
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByText("Standup"));
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Make it a…" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Book" }));
+    await waitFor(() => expect(recs.get("Inbox/Standup")!.types.sort()).toEqual(["book", "meeting"]));
+    expect(vaults.update).toHaveBeenCalledWith(HERE, r.id, expect.objectContaining({ types: { add: ["book"], remove: ["task"] } }));
+  });
+  it("Settings/ is no folder for captures (its settings note lives there)", async () => {
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: "Put it in…" }));
+    fireEvent.change(screen.getByLabelText("Another folder"), { target: { value: "Settings" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use" }));
+    await waitFor(() => expect(toasts.some((t) => t.error && /isn't a folder/.test(t.text))).toBe(true));
+    await capture("Capture");
+    expect(paths()).toEqual(["Inbox/Capture"]);
+  });
+});
+
 describe("Capture on an app without vaults (older, or none given)", () => {
   it("still saves to Inbox/, with no chips and no settings to break", async () => {
     const was = kit.vaults;

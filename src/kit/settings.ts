@@ -46,7 +46,7 @@ type VaultLike = {
   updateRecord(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
 };
 type VaultsLike = {
-  query(key: string, q: { path?: string; limit?: number }): Promise<{ records: (SettingsRecord & { path: string })[] }>;
+  query(key: string, q: { path?: string; limit?: number; offset?: number }): Promise<{ records: (SettingsRecord & { path: string })[]; more?: boolean }>;
   get(key: string, id: string): Promise<SettingsRecord>;
   create(key: string, rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
   update(key: string, id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
@@ -64,11 +64,17 @@ const vaultStore: SettingsStore = {
 function vaultsStore(key: string): SettingsStore {
   const vs = () => { const v = kit()?.vaults; if (!v) throw new Error("this app has no vaults here"); return v; };
   return {
-    // (a list has no body: the one record of that path read whole)
+    // the Settings/ folder read a page at a time (a query names a folder, never one record) until the record of that
+    // path is found; a list has no body, so that one is then read whole
     get: async (path) => {
-      const { records } = await vs().query(key, { path, limit: 20 });
-      const hit = records.find((r) => r.path === path);
-      return hit ? vs().get(key, hit.id) : null;
+      const folder = path.slice(0, path.lastIndexOf("/") + 1);
+      for (let offset = 0, pages = 0; pages < 10; pages++, offset += 200) {
+        const { records, more } = await vs().query(key, { path: folder, limit: 200, offset });
+        const hit = records.find((r) => r.path === path);
+        if (hit) return vs().get(key, hit.id);
+        if (!more) return null;
+      }
+      throw new Error(`${folder} holds too many notes to find ${path}`);
     },
     create: (rec) => vs().create(key, rec),
     update: (id, change) => vs().update(key, id, change),
@@ -89,7 +95,7 @@ const said = (x: unknown) => (Array.isArray(x) ? (x.length ? x.join(", ") : "non
 
 /** An applet's settings record, `Settings/<name>`. */
 export function settings<T extends Record<string, unknown>>(name: string, defaults: T, o: SettingsOptions<T> = {}): Settings<T> {
-  if (typeof name !== "string" || !name.trim() || /[/\\\u0000-\u001f]/.test(name) || name.trim() !== name || name.length > 80 || name === "." || name === "..") {
+  if (typeof name !== "string" || !name.trim() || /[/\\\u0000-\u001f%]/.test(name) || name.trim() !== name || name.length > 80 || name === "." || name === "..") {
     throw new TypeError("settings takes the applet's name: one record, Settings/<name>");
   }
   const path = `Settings/${name}`;
@@ -133,9 +139,18 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
   const s = useRef<{ name: string; s: Settings<T> } | null>(null);
   if (!s.current || s.current.name !== name) s.current = { name, s: settings(name, defaults, o) };
   const [state, setState] = useState<{ values: T; ready: boolean; saved: boolean; error: unknown }>({ values: defaults, ready: false, saved: false, error: null });
+  // each save counts here: a read that began before a save lands after it with what was there before, and is left
+  const saves = useRef(0);
+  // whether the record has been read once: until then the choices shown are the defaults, never to be saved over it
+  const read = useRef(false);
   const reload = useCallback(async () => {
-    try { const r = await s.current!.s.read(); setState({ values: r.values, ready: true, saved: r.saved, error: null }); }
-    catch (e) { setState((was) => ({ ...was, ready: true, error: e })); }
+    const at = saves.current;
+    try {
+      const r = await s.current!.s.read();
+      if (saves.current !== at) return;
+      read.current = true;
+      setState({ values: r.values, ready: true, saved: r.saved, error: null });
+    } catch (e) { if (saves.current === at) setState((was) => ({ ...was, ready: true, error: e })); }
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reload(); }, [reload]);
   // a read the app answered from what it kept, and the vault's answer differs (one saved on another device, by an AI):
@@ -144,6 +159,9 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
   const now = useRef(state.values);
   now.current = state.values;
   const save = useCallback(async (next: T) => {
+    // the record couldn't be read: what is shown is the defaults, and saving them would write over the person's choices
+    if (!read.current) { void reload(); throw new Error("Its settings couldn't be read just now, so nothing was changed. Try again in a moment."); }
+    saves.current++;
     const before = now.current;
     setState((was) => ({ ...was, values: next }));
     try { const kept = await s.current!.s.save(next); setState({ values: kept, ready: true, saved: true, error: null }); }

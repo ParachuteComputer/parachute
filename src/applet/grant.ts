@@ -74,9 +74,13 @@ const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(
 export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOptions = {}): CardLine[] {
   const out: CardLine[] = [];
   for (const r of g.allow) {
-    // its own settings record (Settings/<Name>, T-568): one note, its choices, which it reads and keeps
+    // one note (Settings/<Name>, T-568): its own settings when named for it, which it reads and keeps, quietly; any
+    // other is said as the note it reads or changes, stressed (another applet's choices, a note the person wrote)
     if (!isFolder(r.path)) {
-      out.push({ text: r.verbs.some((v) => v !== "read") ? `Keep its settings in the note ${r.path}` : `Read its settings in the note ${r.path}`, stress: false });
+      const writes = r.verbs.some((v) => v !== "read");
+      out.push(r.path === `Settings/${g.applet.name}`
+        ? { text: writes ? `Keep its settings in the note ${r.path}` : `Read its settings in the note ${r.path}`, stress: false }
+        : { text: `${joinWords(r.verbs.map((v, i) => (i ? VERB_WORDS[v].toLowerCase() : VERB_WORDS[v])))} the note ${r.path}`, stress: true });
       continue;
     }
     // as in the Uni app: a folder outside the one its note lives in (every folder, for a note at the top) is stressed
