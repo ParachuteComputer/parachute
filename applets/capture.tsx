@@ -205,7 +205,7 @@ export default function Capture() {
       })} />
     )}
     {open && here && <Sort r={open} types={[...new Set([...OFFERED, ...types])]} close={() => setOpen(null)}
-      move={async (folder, name) => { await moveTo(open.id, folder, name === nameOf(open) ? undefined : name); setOpen(null); toast(`Moved to ${folder.replace(/\/$/, "")}.`); await load().catch(() => {}); }}
+      move={async (folder, name) => { await moveTo(open.id, folder, name === open.path.slice(open.path.lastIndexOf("/") + 1) ? undefined : name); setOpen(null); toast(`Moved to ${folder.replace(/\/$/, "")}.`); await load().catch(() => {}); }}
       type={async (type) => { await typeIt(open, type, [...new Set([...OFFERED, ...types])]); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
   </Page>;
 }
