@@ -28,7 +28,8 @@ It is signed with the same key as the builds testers had before, so it installs 
   asks to read your home vault only; each other vault is an **Open** line in Settings, and an applet asks your hub
   for its own vault (read, or change notes) when you allow it, and gives it back when you revoke it
   ([docs/design/SCOPES.md](docs/design/SCOPES.md)). The list of your Parachutes is kept in your home vault, so a new
-  device finds them all.
+  device finds them all. On the Mac a hub's sign-in opens in a window of its own, titled with its address, and no hub's
+  page can use the app's commands, in that window or any other.
 - **Other Parachutes.** Add an org's Parachute as someone else's; bring its applets into your own Parachute and put its
   components on your home, each in its own sealed frame with its own card, seeing only what that card allows of their
   vault ([docs/OTHER-PARACHUTES.md](docs/OTHER-PARACHUTES.md)).
