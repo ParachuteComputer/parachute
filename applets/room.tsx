@@ -188,6 +188,8 @@ function fence(content: string, name: string): any | null {
   try { const o = JSON.parse(lines.slice(opens[0] + 1, end).join("\n")); return o && typeof o === "object" && !Array.isArray(o) ? o : null; } catch { return null; }
 }
 export const withoutFences = (content: string) => content.replace(/```(?:uni-ask|uni-answer|uni-ask-close|uni-sealed-approval|uni-sealed-morning|uni-secret-request|uni-secret-stored|uni-secret-forgotten|uni-secret-refused)\n[\s\S]*?\n```/g, "").trim();
+// a line that only links an attachment (Buzz writes one per file, beside its imeta) is drawn by its player, not as text
+export const withoutMedia = (body: string) => body.replace(/^!?\[[^\]]*\]\(https?:\/\/\S+\/media\/[0-9a-f]{64}\.[a-z0-9]+\)\s*$/gm, "");
 export function askOf(e: Ev): Ask | null {
   const b = fence(e.content, "uni-ask");
   if (!b || b.v !== 1 || !(b.kind in KIND_WORD) || typeof b.what !== "string" || typeof b.why !== "string") return null;
@@ -1083,7 +1085,7 @@ function Message({ st, e, grouped, root, marked, replies, unsent = 0, openThread
   const text = textOf(s, e);
   const ask = askNow(s, e), prompt = promptOf(e), sealed = /```uni-sealed-(approval|morning)\n/.test(e.content), secret = !sealed && /```uni-secret-request\n/.test(e.content);
   const media = mediaOf(e);
-  const body = withoutFences(text).replace(/^!?\[[^\]]*\]\(https?:\/\/\S+\/media\/[0-9a-f]{64}\.[a-z0-9]+\)\s*$/gm, "").trim();
+  const body = withoutMedia(withoutFences(text)).trim();
   const named = tags(e, "p").includes(s.me) && !mine;
   const names = [...s.names.values()];
   return <article className={`msg${grouped ? " grouped" : ""}${mine ? " mine" : ""}${named ? " me-named" : ""}${root ? " root" : ""}${marked ? " at" : ""}`} data-id={e.id} aria-label={`${mine ? "You" : nameOf(s, e.pubkey)}, ${when.time(e.created_at)}`}>
