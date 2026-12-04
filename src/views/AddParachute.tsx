@@ -6,6 +6,7 @@ import { signInWords as words, startSignIn, type VaultPick } from "../vault/sign
 import PickVaults from "./PickVaults";
 import { keysHere, useKey, type Refusal } from "../key/key";
 import { Npub } from "../key/Npub";
+import { goTo } from "../vault/hubPage";
 
 const isRefusal = (e: unknown): e is Refusal => !!e && typeof e === "object" && typeof (e as Refusal).code === "string" && typeof (e as Refusal).message === "string" && !(e instanceof Error);
 
@@ -34,7 +35,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
     try {
       const next = await startSignIn(parsed.hub, whose, withKey);
       if ("pick" in next) { setBusy(false); setPick(next.pick); return; }
-      window.location.assign(next.go);
+      await goTo(next.go);
     } catch (e) {
       setBusy(false);
       if (isRefusal(e)) setRefusal(e); else setError(words(e));

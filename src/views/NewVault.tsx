@@ -16,6 +16,7 @@ import { homeVault } from "../shell/frameSource";
 import { originOf, hostOf } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { signInWords, startNewVault } from "../vault/signInFlow";
+import { goTo } from "../vault/hubPage";
 
 export type Audience = "people" | "apart" | "topic";
 const AUDIENCES: { id: Audience; label: string; hint: string }[] = [
@@ -70,7 +71,7 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
     if (busy || !rec || !notes?.length) return;
     if (!isVaultName(name) || name.length < 2) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
     setBusy(true); setError(null);
-    try { window.location.assign(await startNewVault(originOf(rec.issuer), name, line.trim() || null, { from: rec.key, folder })); }
+    try { await goTo(await startNewVault(originOf(rec.issuer), name, line.trim() || null, { from: rec.key, folder })); }
     catch (err) { setBusy(false); setError(err instanceof HubRefused ? err.message : signInWords(err)); }
   }
   const shown = (notes ?? []).slice(0, 6).map((n) => n.path.slice(folder.length + 1));
@@ -128,7 +129,7 @@ function MakeVault() {
     if (!isVaultName(name) || name.length < 2) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
     setBusy(true); setError(null);
     try {
-      window.location.assign(await startNewVault(hub, name, line.trim() || null));
+      await goTo(await startNewVault(hub, name, line.trim() || null));
     } catch (err) {
       setBusy(false);
       setError(err instanceof HubRefused ? err.message : signInWords(err));

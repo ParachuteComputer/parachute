@@ -1,88 +1,109 @@
-//! On desktop no page from elsewhere loads in the app's own window (T-576). A hub's sign-in, its consent, an invite's
-//! hub: any http(s) page that isn't the app's opens in a window of its own, titled with the page's address, and the app's
-//! window shows which hub is open (src/views/HubWindow.tsx) until the sign-in comes back. That window has no capability
-//! (capabilities/*.json name only "main"), so Tauri refuses every command from it, the app's and the plugins'; the app's
-//! window keeps only pages of the app's own origin, the one origin capabilities/app.json grants (`"local": true`).
+//! On desktop a hub's pages (its sign-in, its consent, an invite's hub) open in a window of their own, titled with the
+//! page's address, rather than in the app's window (T-576). The app asks for it (`hub_window_open`, from
+//! src/vault/hubPage.ts) and shows which hub is open meanwhile (src/views/HubWindow.tsx); the hub's return to
+//! `SIGNIN_RETURN` closes the window and hands the code to the app's window. No capability names a hub window
+//! (capabilities/*.json name only "main"), so Tauri refuses every command from it, the app's and the plugins'.
+//! The security boundary itself is the ACL (build.rs, capabilities/app.json): a page from elsewhere that does load in the
+//! app's window (a link, a redirect) is refused every command there too. The shell doesn't stop such navigations: wry
+//! calls the navigation hook for every frame, not only the top one, so it can't tell a page from an applet frame's.
 //! The hub's session from the key door (door.rs `key_sign_in`, planted from the app's window) is in the same cookie store:
-//! every window shares the app's one webview data directory. On a phone the hub's pages stay in the main webview (one
-//! window), where the same capability refuses them every command, and Android's frames have no bridge (MainFrameOnly.kt).
+//! every window shares the app's one webview data directory. A phone has one window: the hub's pages stay in the main
+//! webview there (`hub_window_open` says false), under the same ACL, and Android's frames have no bridge (MainFrameOnly.kt).
 
 // a phone has one window: only the address check is used there (in the tests)
 #![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Runtime, Url, Webview};
 
-/// The hub's window.
-pub const LABEL: &str = "hub";
+/// Hub windows are labelled `hub-<n>`, a new one each time: a window still closing is never reused.
+pub const PREFIX: &str = "hub-";
+static NEXT: AtomicU32 = AtomicU32::new(1);
 
-/// The sign-in came back through the hub's window: its closing is the end of the sign-in, not the person leaving it.
-static RETURNED: AtomicBool = AtomicBool::new(false);
+/// The hub window open now, and whether the sign-in came back through it (its closing then ends the sign-in, not the
+/// person leaving it).
+struct Open {
+    label: String,
+    returned: Arc<AtomicBool>,
+}
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 
-/// A page to keep out of the app's window: http(s), not the app's own, and not the hub sending the person back.
+/// What the app's window hears when the person closes the hub's window before the hub sent them back.
+const CLOSED_EVENT: &str = "parachute-hub-window-closed";
+
+/// A page for the hub's window: http(s), not the app's own, and not the hub sending the person back.
 fn from_elsewhere(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && !crate::is_app_page(url) && !crate::is_signin_return(url)
 }
 
-/// The navigation hook for every webview (lib.rs `signin_return`). `Some(allow)` decides it here; `None` leaves it to
-/// the sign-in return's own check.
+/// The navigation hook (lib.rs `signin_return`) for a hub window: `Some(allow)`. `None` for any other webview.
 #[cfg(desktop)]
 pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool> {
     use tauri::Manager;
-    if webview.label() == LABEL {
-        if crate::is_signin_return(url) {
-            // back from the hub: the app's window takes the code, and the hub's window closes
-            let (app, query) = (webview.app_handle().clone(), url.query().map(str::to_string));
-            tauri::async_runtime::spawn(async move {
-                if let (Some(main), Some(target)) = (app.get_webview_window("main"), crate::app_callback(query.as_deref())) {
-                    if let Err(err) = main.navigate(target) {
-                        log::warn!("hub window: could not load the app's callback: {err}");
-                    }
-                    let _ = main.set_focus();
-                }
-                RETURNED.store(true, Ordering::SeqCst);
-                if let Some(hub) = app.get_webview_window(LABEL) {
-                    let _ = hub.close();
-                }
-            });
-            return Some(false);
-        }
-        // the hub's pages go where they go, but never to the app's own pages, which would load without the app's grants
-        return Some(!crate::is_app_page(url));
-    }
-    if !from_elsewhere(url) {
+    let label = webview.label();
+    if !label.starts_with(PREFIX) {
         return None;
     }
-    let (app, url) = (webview.app_handle().clone(), url.clone());
-    // after this callback returns: the webview is mid-navigation here, and a window is made on the main thread
-    tauri::async_runtime::spawn(async move {
-        if let Err(err) = open(&app, &url) {
-            log::warn!("hub window: could not open {}: {err}", url.origin().ascii_serialization());
-            return;
+    if crate::is_signin_return(url) {
+        // back from the hub: this window is done (a new ask gets a new one), the app's window takes the code
+        if let Some(open) = OPEN.lock().unwrap().take_if(|o| o.label == label) {
+            open.returned.store(true, Ordering::SeqCst);
         }
-        if let (Some(main), Some(waiting)) = (app.get_webview_window("main"), crate::app_page("/hub-window", Some(&format!("at={}", encode(&url.origin().ascii_serialization()))))) {
-            if main.url().is_ok_and(|u| u.path() == "/hub-window") {
-                return;
+        let (app, label, query) = (webview.app_handle().clone(), label.to_string(), url.query().map(str::to_string));
+        // after this hook returns: the webview is mid-navigation here
+        tauri::async_runtime::spawn(async move {
+            if let (Some(main), Some(target)) = (app.get_webview_window("main"), crate::app_callback(query.as_deref())) {
+                // in place of the "Signing in" screen, when that is where the app's window is: Back then skips it
+                let waiting = main.url().is_ok_and(|u| crate::is_app_page(&u) && u.path() == "/hub-window");
+                let went = match serde_json::to_string(target.as_str()) {
+                    Ok(js) if waiting => main.eval(format!("location.replace({js})")),
+                    _ => main.navigate(target),
+                };
+                if let Err(err) = went {
+                    log::warn!("hub window: could not load the app's callback: {err}");
+                }
+                let _ = main.set_focus();
             }
-            if let Err(err) = main.navigate(waiting) {
-                log::warn!("hub window: could not show the waiting page: {err}");
+            if let Some(hub) = app.get_webview_window(&label) {
+                let _ = hub.close();
             }
-        }
-    });
-    Some(false)
+        });
+        return Some(false);
+    }
+    // the hub's pages go where they go, but never to the app's own pages, which would load there without the app's grants
+    Some(!crate::is_app_page(url))
 }
 
-/// Open `url` in the hub's window, or load it there when the window is open already.
+/// Open `url` (a hub's page) in the hub's window, or load it there when one is open. False on a phone: the app loads it
+/// in its own window there.
+#[tauri::command]
+pub async fn hub_window_open<R: Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<bool, String> {
+    let url = Url::parse(&url).ok().filter(from_elsewhere).ok_or("That isn't a hub's page.")?;
+    #[cfg(desktop)]
+    {
+        open(&app, &url).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, url);
+        Ok(false)
+    }
+}
+
 #[cfg(desktop)]
 fn open<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> tauri::Result<()> {
     use tauri::Manager;
-    RETURNED.store(false, Ordering::SeqCst);
-    if let Some(hub) = app.get_webview_window(LABEL) {
+    let mut open = OPEN.lock().unwrap();
+    if let Some(hub) = open.as_ref().and_then(|o| app.get_webview_window(&o.label)) {
         hub.navigate(url.clone())?;
         let _ = hub.set_title(&title(url));
+        let _ = hub.unminimize();
         return hub.set_focus();
     }
-    let hub = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::External(url.clone()))
+    let label = format!("{PREFIX}{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    let hub = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url.clone()))
         .title(title(url))
         .inner_size(560.0, 760.0)
         .on_page_load(|w, p| {
@@ -91,27 +112,42 @@ fn open<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> tauri::Result<()> {
             }
         })
         .build()?;
+    let returned = Arc::new(AtomicBool::new(false));
+    *open = Some(Open { label: label.clone(), returned: returned.clone() });
     let app = app.clone();
     hub.on_window_event(move |e| {
-        if matches!(e, tauri::WindowEvent::Destroyed) && !RETURNED.swap(false, Ordering::SeqCst) {
-            // closed before the hub sent the person back: the app's window leaves its waiting page
+        if !matches!(e, tauri::WindowEvent::Destroyed) {
+            return;
+        }
+        OPEN.lock().unwrap().take_if(|o| o.label == label);
+        if !returned.load(Ordering::SeqCst) {
+            // closed before the hub sent the person back: the app's "Signing in" screen steps back (HubWindow.tsx)
             if let Some(main) = app.get_webview_window("main") {
-                if main.url().is_ok_and(|u| u.path() == "/hub-window") {
-                    let _ = main.eval("history.back()");
-                }
+                let _ = main.eval(format!("window.dispatchEvent(new Event({CLOSED_EVENT:?}))"));
             }
         }
     });
     Ok(())
 }
 
-/// The window's title: the address it shows, as the browser's address bar would (scheme and host; the path is noise).
-fn title(url: &Url) -> String {
-    url.origin().ascii_serialization()
+/// When the app's window closes, so does the hub's: the app quits, rather than living on in a sign-in with nowhere to
+/// come back to.
+#[cfg(desktop)]
+pub fn follow_main<R: Runtime>(main: &tauri::WebviewWindow<R>) {
+    use tauri::Manager;
+    let app = main.app_handle().clone();
+    main.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) {
+            if let Some(hub) = OPEN.lock().unwrap().take().and_then(|o| app.get_webview_window(&o.label)) {
+                let _ = hub.close();
+            }
+        }
+    });
 }
 
-fn encode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+/// The window's title: the page's origin, as a browser's address bar shows it (the path is noise).
+fn title(url: &Url) -> String {
+    url.origin().ascii_serialization()
 }
 
 /// Bring the hub's window to the front. False when none is open.
@@ -120,7 +156,7 @@ pub fn hub_window_show<R: Runtime>(app: tauri::AppHandle<R>) -> bool {
     #[cfg(desktop)]
     {
         use tauri::Manager;
-        if let Some(hub) = app.get_webview_window(LABEL) {
+        if let Some(hub) = OPEN.lock().unwrap().as_ref().and_then(|o| app.get_webview_window(&o.label)) {
             let _ = hub.unminimize();
             return hub.set_focus().is_ok();
         }
@@ -135,7 +171,8 @@ pub fn hub_window_close<R: Runtime>(app: tauri::AppHandle<R>) {
     #[cfg(desktop)]
     {
         use tauri::Manager;
-        if let Some(hub) = app.get_webview_window(LABEL) {
+        let label = OPEN.lock().unwrap().as_ref().map(|o| o.label.clone());
+        if let Some(hub) = label.and_then(|l| app.get_webview_window(&l)) {
             let _ = hub.close();
         }
     }
@@ -147,11 +184,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_pages_from_elsewhere_leave_the_apps_window() {
+    fn only_a_hubs_pages_open_in_its_window() {
         for elsewhere in ["https://hub.example/oauth/authorize?x=1", "http://127.0.0.1:8080/", "http://localhost:1421/", "https://tauri.localhost.evil.example/"] {
             assert!(from_elsewhere(&Url::parse(elsewhere).unwrap()), "{elsewhere}");
         }
-        for here in ["http://127.0.0.1:47219/oauth/callback?code=a", "about:blank", "data:text/html,x", "blob:http://localhost:1420/x"] {
+        for here in ["http://127.0.0.1:47219/oauth/callback?code=a", "about:blank", "data:text/html,x", "blob:http://localhost:1420/x", "file:///etc/passwd", "tauri://localhost/"] {
             assert!(!from_elsewhere(&Url::parse(here).unwrap()), "{here}");
         }
         // the app's own origin (a test build is a debug build: the dev server)

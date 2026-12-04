@@ -46,6 +46,7 @@ import { onLevels } from "../shell/levels";
 import { useWhose } from "../vault/whose";
 import { useSeveral } from "../vault/several";
 import { ownFrame, settingsShown, usesCards } from "./settingsShown";
+import { goTo } from "../vault/hubPage";
 
 /** What the app does with a person's data (docs/PRIVACY.md); the stores ask that it be reachable in the app. */
 const PRIVACY = "https://parachute.computer/privacy/";
@@ -91,7 +92,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <WhoseLine v={v} />
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
-            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => window.location.assign(u), () => undefined)}>Sign in again</button>
+            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
@@ -153,7 +154,7 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
     if (busy) return;
     setBusy(true); setError("");
     // the app leaves for the hub; it stays busy until then
-    startAddVault(hub, v).then((u) => window.location.assign(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your hub didn't answer."); setBusy(false); });
+    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your hub didn't answer."); setBusy(false); });
   };
   return (
     <details className="parachute-more">

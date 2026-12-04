@@ -11,6 +11,7 @@ import { homeVault } from "../shell/frameSource";
 import { listVaults } from "../vault/store";
 import { hostedNow } from "../vault/hosted";
 import { markTap } from "../open/mark";
+import { goTo } from "../vault/hubPage";
 
 /** The sign-ins whose return this tab took (their `state`), this session: a return page reached again (Back, after the
  *  app moved on from it) goes into the app, never to "This sign-in has expired or was already used" (T-476 walk: Back
@@ -58,7 +59,7 @@ export default function OAuthCallback() {
       // left before the answer came: the first-vault step never shows, so its token is ended here
       if ("first" in next) { if (!live.current) void next.first.end(); else setFirst(next.first); return; }
       // on to the hub's next ask in place of this page, so Back never lands on it (its code is used)
-      if ("go" in next) { setSaying("Asking your hub for your notes…"); window.location.replace(next.go); return; }
+      if ("go" in next) { setSaying("Asking your hub for your notes…"); await goTo(next.go, true); return; }
       setSaying(next.signIn ? "Signed in." : next.why === "manage" ? `You can manage who reaches ${next.done.vault}.` : `Parachute now ${next.done.scope.includes(`vault:${next.done.vault}:write`) ? "reads and changes" : "reads"} ${next.done.vault}.`);
       if (next.signIn) await afterSignIn(next.parachute.hub).catch(() => undefined);
       // the home may be written now: the person's list of Parachutes, waiting for that, goes there

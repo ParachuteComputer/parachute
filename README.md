@@ -189,15 +189,15 @@ in the repo.
 **Signing in from the shell.** The app registers on a hub as "Parachute" with the redirect
 `http://127.0.0.1:47219/oauth/callback`. A hub keeps that name for redirects only the person's own device can receive,
 and loopback is one. Nothing listens on that port: the shell catches the navigation in its own webview and hands the
-code to the app (`src-tauri/src/lib.rs`, `signin_return`). On desktop the hub's pages (its sign-in, its consent) open in a
-window of their own, titled with the page's address, never in the app's window (`src-tauri/src/hubwindow.rs`).
+code to the app (`src-tauri/src/lib.rs`, `signin_return`). On desktop the app opens a hub's pages (its sign-in, its consent) in a
+window of their own, titled with the page's address (`src/vault/hubPage.ts`, `src-tauri/src/hubwindow.rs`).
 
 **The app's commands answer the app's own pages only.** `src-tauri/build.rs` reads the commands from `generate_handler!`
 in `src-tauri/src/lib.rs` into Tauri's app manifest, and `src-tauri/capabilities/app.json` grants each to the main
 window's own origin (`"local": true`), nothing else: a hub's page, or anything it links to, is refused before a command
 runs. The build fails when the two lists differ, so a new command is granted on purpose. Proof:
 `cargo test --lib only_the_apps_own_pages_reach_its_commands` (Tauri's ACL with the compiled capabilities), and
-`node scripts/desktop-ipc.mjs <debug binary> --expect window` (a hub page in the real Linux webview; needs a display:
+`node scripts/desktop-ipc.mjs <debug binary>` (a hub page in the hub's window and in the app's, in the real Linux webview; needs a display:
 `xvfb-run`, or `GDK_BACKEND=broadway` with `broadwayd`).
 
 ## Licence

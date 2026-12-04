@@ -63,13 +63,16 @@ fn app_commands() -> &'static [&'static str] {
     Box::leak(commands.into_iter().map(|c| &*Box::leak(c.into_boxed_str())).collect::<Vec<_>>().into_boxed_slice())
 }
 
-/// The command names in `tauri::generate_handler![a, m::b, ...]`: the last segment of each path.
+/// The command names in `tauri::generate_handler![a, m::b, ...]` (the first one outside a comment): the last segment of
+/// each path. An attribute in the list (`#[cfg(...)]`) is refused: a command that exists only on some platforms is
+/// still listed on all, with its own `cfg` inside (as `updates::update_install`).
 fn handler_commands(lib: &str) -> Option<Vec<String>> {
-    let start = lib.find("generate_handler![")? + "generate_handler![".len();
-    let body = &lib[start..start + lib[start..].find(']')?];
+    let code: String = lib.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let start = code.find("generate_handler![")? + "generate_handler![".len();
+    let body = &code[start..start + code[start..].find(']')?];
+    assert!(!body.contains('#') && !body.contains('['), "build.rs reads generate_handler![...] as a plain list of paths: no attributes or brackets in it");
     let names: Vec<String> = body
         .split(',')
-        .map(|p| p.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<String>())
         .map(|p| p.trim().rsplit("::").next().unwrap_or("").trim().to_string())
         .filter(|n| !n.is_empty())
         .collect();

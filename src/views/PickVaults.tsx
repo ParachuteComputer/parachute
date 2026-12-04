@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { hostOf } from "../vault/store";
 import type { VaultPick } from "../vault/signInFlow";
+import { goTo } from "../vault/hubPage";
 
 /** Before the hub's consent (docs/design/SCOPES.md): on a hub the person runs, which of its vaults are theirs; and which
  *  one Parachute reads now: the home, on a Parachute of theirs. The others are asked for one at a time, later. */
@@ -16,7 +17,7 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
     if (!chosen) return;
     setBusy(true);
     // (in place of the sign-in's return page, so Back never lands on it: OAuthCallback.tsx)
-    try { window.location.replace(await pick.go(mine, chosen)); } catch (e) { setBusy(false); onError(e); }
+    try { await goTo(await pick.go(mine, chosen), true); } catch (e) { setBusy(false); onError(e); }
   }
   return (
     <div className="stack">

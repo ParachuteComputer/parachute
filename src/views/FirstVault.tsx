@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { isVaultName } from "../vault/address";
 import { HubRefused } from "../vault/parachute";
 import type { FirstVault as First } from "../vault/signInFlow";
+import { goTo } from "../vault/hubPage";
 
 /** A person new to Parachute Cloud names their first vault here, in the app, right after the email that made their
  *  account (T-476): the sign-in makes it, then asks for it as their home. The same words Cloud's own page uses. */
@@ -27,7 +28,7 @@ export default function FirstVault({ first, onError, onCancel }: { first: First;
       const go = await first.make(clean);
       // the person left while it was being made: the vault is theirs, and the next sign-in finds it; don't pull them back
       // (in place of the sign-in's return page, so Back never lands on it: OAuthCallback.tsx)
-      if (here.current) window.location.replace(go);
+      if (here.current) await goTo(go, true);
     } catch (err) {
       setBusy(false);
       // a refusal the person can answer (a name taken) stays here; anything else ends this step (the screen says it)

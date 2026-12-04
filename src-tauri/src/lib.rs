@@ -84,7 +84,7 @@ fn signin_return<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
         })
         .on_navigation(|webview, url| {
-            // desktop: no page from elsewhere loads in the app's window; a hub's page opens in a window of its own
+            // desktop: a hub window's pages, and its return (hubwindow.rs)
             #[cfg(desktop)]
             if let Some(allow) = hubwindow::on_navigation(webview, url) {
                 return allow;
@@ -184,6 +184,8 @@ pub fn run() {
                 use tauri::Manager;
                 if let Some(window) = app.get_webview_window("main") {
                     seal_webview(&window);
+                    #[cfg(desktop)]
+                    hubwindow::follow_main(&window);
                     #[cfg(target_os = "ios")]
                     full_screen_page(&window);
                 }
@@ -257,6 +259,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         door::hub_home_records,
         door::hub_sharing_tool,
         door::hub_accept_invite,
+        hubwindow::hub_window_open,
         hubwindow::hub_window_show,
         hubwindow::hub_window_close,
         services::svc_open,
@@ -421,9 +424,20 @@ mod tests {
     #[test]
     fn only_the_apps_own_pages_reach_its_commands() {
         use tauri::{ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest};
-        let app = tauri::test::mock_builder().invoke_handler(commands()).build(context()).unwrap();
+        // the ACL decides by the command's name, before any handler: this one runs app_version alone, and fails the test
+        // if anything else gets through (rather than running a real command on this machine)
+        let app = tauri::test::mock_builder()
+            .invoke_handler(|invoke: tauri::ipc::Invoke<tauri::test::MockRuntime>| match invoke.message.command() {
+                "app_version" => {
+                    invoke.resolver.resolve(tauri::Manager::package_info(&invoke.message.webview()).version.to_string());
+                    true
+                }
+                other => panic!("{other} reached its handler"),
+            })
+            .build(context())
+            .unwrap();
         let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
-        let hub = tauri::WebviewWindowBuilder::new(&app, hubwindow::LABEL, Default::default()).build().unwrap();
+        let hub = tauri::WebviewWindowBuilder::new(&app, format!("{}1", hubwindow::PREFIX), Default::default()).build().unwrap();
         let ask = |w: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, url: &str| {
             tauri::test::get_ipc_response(w, InvokeRequest {
                 cmd: cmd.into(),

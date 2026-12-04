@@ -6,6 +6,7 @@ import { startShared, startSignIn, signInWords } from "../vault/signInFlow";
 import { inShell } from "../vault/oauth";
 import { readHosted } from "../vault/hosted";
 import type { InviteView } from "../services/native";
+import { goTo } from "../vault/hubPage";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
 type Held = InviteView & { hub: string; code: string };
@@ -72,7 +73,7 @@ export default function AcceptInvite() {
       // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
       const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
-      window.location.assign(next.go);
+      await goTo(next.go);
     } catch (x) {
       setBusy(false);
       const r = x as { code?: string; message?: string };
@@ -92,7 +93,7 @@ export default function AcceptInvite() {
       // in: now the usual sign-in to their Parachute, as someone else's, with the key when this device has one
       const next = await startSignIn(invite.hub, "theirs", !!key);
       if ("pick" in next) { window.location.assign(`/add?hub=${encodeURIComponent(invite.hub)}`); return; }
-      window.location.assign(next.go);
+      await goTo(next.go);
     } catch (x) {
       setBusy(false);
       const r = x as { code?: string; message?: string };

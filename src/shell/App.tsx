@@ -301,7 +301,8 @@ function ShellRoutes() {
         <Route path="/key" element={<KeyStart />} />
         <Route path="/key/pair" element={<Pair />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
-        <Route path="/hub-window" element={<HubWindow />} />
+        {/* the desktop app only: while a hub's page is open in its own window (vault/hubPage.ts) */}
+        {inShell() && <Route path="/hub-window" element={<HubWindow />} />}
         <Route path="/v/:vault/a/:applet" element={own ? null : <AppletRoute />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/settings/:page" element={<Settings key={location.pathname} />} />
