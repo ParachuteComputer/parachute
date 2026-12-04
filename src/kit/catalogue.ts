@@ -38,7 +38,7 @@ export type Entry = {
 
 export const CATALOGUE: readonly Entry[] = [
   // ── the screen ──
-  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "the Parts page is itself a Page (its title, its width and its margins)",
+  { name: "Page", group: "The screen", live: false, given: `const load = () => {}; const rows = [{ title: "The Overstory" }];`, why: "the Parts page is itself a Page",
     what: "The applet's screen: its title, one width and margin, a way back, pull to read again.",
     use: "Start every applet with it. Give `onRefresh` your load function; `wide` for a board or a table on a computer.",
     instead: "Never a main element or a page title of your own.",
@@ -70,7 +70,7 @@ export const CATALOGUE: readonly Entry[] = [
 </Drawer>` },
   { name: "Pages", group: "The screen", live: false, given: `const messages = [{ id: "1", text: "Hello" }];`, why: "it fills the room its box gives it, so it needs a screen of its own",
     what: "A part of a screen that scrolls on its own: a talk between a head and the line you write in.",
-    use: "Only for a part of a screen that scrolls on its own, under a head that stays: a conversation. A whole screen that opens at its newest is `<Page start=\"last\">`; every other screen scrolls as a `Page`.",
+    use: "Only for part of a screen that scrolls on its own under a head that stays: a conversation. A whole screen opening at its newest is `<Page start=\"last\">`.",
     detail: "A part of a screen that scrolls on its own, filling the room its box gives it (a talk between a head and the line you write in). `start=\"last\"` opens at its foot (the newest) and stays there as more comes in while you are at the foot; scrolled up, a new line doesn't move you. `handle` (a ref) gives `toElement(el)`, `toEnd()` and `toStart()`. `name` is no longer drawn. Level 7: on an older app fall back to a box that scrolls (`const Talk = Pages ?? Scroller`).",
     code: `<Pages start="last">
   {messages.map((m) => <p key={m.id}>{m.text}</p>)}
@@ -79,8 +79,8 @@ export const CATALOGUE: readonly Entry[] = [
   // ── showing things ──
   { name: "List", group: "Showing things",
     what: "Things of a kind, as rows under a label.",
-    use: "Any list: tasks, clients, books, orders. A row has a title, a line under it (`meta`), a word at the right (`aside`), a mark (`glyph`), a box to tick (`check`), a count (`badge`), and words across its foot for what wants the person (`under`). A row with `onPress` is a button; one that opens a page of its own says so with `go` (a ›), and its `aside` says what is set there now.",
-    instead: "Never a list element of your own, and never one `Card` per row. A status is a word: in `aside`, or a `Tag` in `meta` or `aside`, never a colour of your own.",
+    use: "Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, a `glyph`, a `check` box, a `badge` count, and `under` across its foot for what wants the person. With `onPress` it is a button; `go` (a ›) when it opens a page of its own, its `aside` saying what is set there.",
+    instead: "Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`), never a colour of your own.",
     detail: "Rows under a label. A row is `{ key?, title, meta?, aside?, glyph?, check?, go?, onPress?, badge?, strong?, current?, under?, label?, data? }`: `meta` a line under the title, `aside` a word at the right (a date, a count), `glyph` one character in a mark at the left, `check` a box to tick in that mark (`true` the tick, `false` the same circle empty; a button row says pressed or not), `badge` a small count after the title, `strong` bold (what is new), `current` the row open now, `under` words across the row's foot in the colour of what to do next (`--primary`: coral in Paper, the text's own colour in the other looks) (what wants the person: `under: \"Late\"`, not `true`), `go` a › at its end, for a row that opens a page of its own, `label` what a screen reader says for it; one with `onPress` is a button. A long list costs little (a row off screen isn't drawn); `more: { label, onPress }` asks for the next page; `hideLabel` says the label to a screen reader only.",
     code: `<List label="Reading · 2" rows={[
   { key: "1", title: "The Overstory", meta: "Richard Powers", aside: "p. 212", glyph: "❧", onPress: () => {} },
@@ -90,7 +90,7 @@ export const CATALOGUE: readonly Entry[] = [
   { name: "Card", group: "Showing things",
     what: "A block that stands apart from the rows around it, with a title.",
     use: "A summary, the one thing to decide, a figure that matters. Buttons in it go in a `pa-actions` row.",
-    instead: "Use few: rows are a `List`, not cards. A figure that matters is a `Figure`. For cards side by side, put them in a `pa-grid`.",
+    instead: "Use few: rows are a `List`, not cards; a figure that matters is a `Figure`. Side by side, in a `pa-grid`.",
     detail: "A block that stands apart, with a title: a summary, one thing's detail, a choice to make. Buttons in it go in a `<div className=\"pa-actions\">`. Rows of things are a `List`, not cards.",
     code: `<Card title="Seed order">
   <p>Rye, late kale, the striped beans from last year.</p>
@@ -108,7 +108,7 @@ export const CATALOGUE: readonly Entry[] = [
   ]} />` },
   { name: "Fields", group: "Showing things",
     what: "A record's fields, name and value, each changed where it stands.",
-    use: "A record's detail or a short form over its fields: a choice, a number, a date, yes or no, a line of text. `onSave(name, value)` runs on Enter or on leaving a field, and on the pick for a choice. Say what went wrong in it (a `toast`) and throw: a rejection puts the old value back.",
+    use: "A record's detail or a short form: a choice, a number, a date, yes or no, a line of text. `onSave(name, value)` runs on Enter, on leaving a field, or on a pick. On failure, `toast` what went wrong and throw: the old value comes back.",
     instead: "Not for a note's body or a long answer: that is `Write`.",
     detail: "A record's fields, name and value (level 3). A field is `{ name, label?, kind?, choices?, value, readOnly? }`, `kind` one of `text`, `number`, `yesno`, `choice`, `date`, `list`, `long`; with `onSave(name, value)` each is changed where it stands (a choice, a box for yes or no, a number, a date) and saved on Enter, on leaving it or on the pick, the value typed back by its kind (`\"\"` is `null`).",
     code: `<Fields label="This book" onSave={() => {}} fields={[
@@ -154,7 +154,7 @@ export const CATALOGUE: readonly Entry[] = [
 </Card>` },
   { name: "Row", group: "Showing things",
     what: "Things on one line, apart, wrapping when there is no room.",
-    use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet` draws it in the small quiet text, as a line under a title.",
+    use: "A line inside a `Card` or a `Drawer`: a word at each end (3 of 5 this week · a streak). `quiet`: the small quiet text, as a line under a title.",
     instead: "Never a flex box of your own. Buttons side by side are `pa-actions`; rows of things are a `List`.",
     detail: "Things on one line, apart (level 12): its children at each end, wrapping under one another when there is no room. `quiet` draws them in the small quiet text, as the line under a card's title.",
     code: `<Row><strong>The Overstory</strong><Tag>Reading</Tag></Row>
@@ -181,9 +181,9 @@ export const CATALOGUE: readonly Entry[] = [
     detail: "A search box: Enter searches (each pause in typing, with `live` ms); emptying it searches for \"\".",
     code: `<Search label="Search the shelf" placeholder="Search" live={300} onSearch={setFound} />
 <p>{found ? \`Looking for “\${found}”\` : "Nothing typed yet."}</p>` },
-  { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder, which an applet reaches only with `reach: [voice]` on its card",
+  { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder (`reach: [voice]` on its card)",
     what: "The microphone button: the app's own recorder.",
-    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began) and the hub writes the words in, a long one while it records. Without `note`, `onRecorded({ bytes, type, duration })` gets the sound on Send.",
+    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began), the hub writes the words in, and `onRecorded` gets `{ note, type, duration }`. Without `note`, `onRecorded` is required and gets the sound on Send: `{ bytes, type, duration, parts? }`.",
     instead: "Never the browser's microphone: the frame has none.",
     detail: "The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body, at)`, a voice note (`at`: when the recording began): the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (the whole of it; a long one also `parts`, its pieces). Held pressed while it records; another tap on it changes nothing.",
     code: `<Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
@@ -193,7 +193,7 @@ export const CATALOGUE: readonly Entry[] = [
   // ── actions ──
   { name: "Button", group: "Actions",
     what: "A button in the app's look.",
-    use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card. It takes `onClick`.",
+    use: "`primary` for the one main action of a screen; plain (the default) for the rest; `quiet` for a way out. `small` inside a row or a card.",
     instead: "Never a raw button element, and never a colour of your own on one. Side by side, they go in a `pa-actions` row.",
     detail: "A button in the app's look: `primary` (the one main action), `plain` (the default) or `quiet`.",
     code: `<div className="pa-actions">
@@ -214,7 +214,7 @@ export const CATALOGUE: readonly Entry[] = [
 
   { name: "Choice", group: "Actions",
     what: "One of two to four, side by side, with a line under it saying what the chosen one does.",
-    use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), so the choice explains itself before and after the tap.",
+    use: "A setting: light or dark, how often, which view. Each option may say what it does (`says`), before and after the tap.",
     instead: "More than four, or options with long words: a `List` of rows with `check`. Never radios of your own.",
     detail: "One of two to four, side by side, and under it one line saying what the chosen one does (level 10): `options` is `[{ value, label, says? }]`. More than four, or long words: a `List` of rows with `check`.",
     setup: `const [motion, setMotion] = useState<"flowing" | "still">("flowing");`,
@@ -254,28 +254,28 @@ export const CATALOGUE: readonly Entry[] = [
 
   // ── notes and links ──
   { name: "Note", group: "Notes and links",
-    what: "A record's text (its `body`) as the app's note view draws it: markdown, and typed notes as their type. Not a caption: a line of help is a `<p>`.",
+    what: "A record's `body` as the app's note view draws it: markdown, typed notes as their type. Not a caption (that is a `<p>`).",
     use: "Showing a record's body. Give its `id` and its attached pictures are drawn; give `tags` and `fields` so a typed note draws as its type.",
     instead: "Never render markdown yourself.",
     detail: "A record's text (give it the record's `body`) as the app's note view draws it: markdown, and rich notes (a recipe with servings and timers, tasks, logs, callouts, charts from tables); give the record's `tags` and `fields` so a typed note (tagged `recipe`) draws as its type, and its `path`, which tells one note from the next. Its links are the kit's ([Links](#links)): a `[[wikilink]]`, a `<vault>:<ULID>` and a note's address open the note in the app, a web address the browser. With `onLink(target)` a tap goes there instead, with a wikilink's target as written (`[[Green herb rice]]` gives `Green herb rice`), the `<vault>:<ULID>` or the address: open it yourself, or hand it to `link.follow`. Give the record's `id` and it draws the pictures attached to it that its words link (`![owl](/api/storage/…)`), from `vault.file`. `fetchBlob(src)` (a `Blob` for a `/api/storage/…` src, kept the same between draws: `useCallback`) takes `id`'s place: Vault gives `src => vaults.file(vault, id, src)` for a record of any vault. Without either, or in an app from before 11-23, each picture's name shows in its place; a picture linked but not attached to the record says so; a web picture is never loaded (it shows as a link). The renderer is large, so the app loads it only for an applet that imports `Note`. It is drawn again only when what it is given changes, so a page of many notes stays quick to type in: keep `tags`, `fields`, `onLink` and `fetchBlob` the same between draws (the record's own arrays; `useCallback`).",
     code: `<Note path="Recipes/Rye bread" body={"## Rye bread\\n\\nMix 500 g rye with water and **rest it overnight**.\\n\\n- [ ] Feed the starter\\n- [x] Buy caraway"} />` },
   { name: "MailBody", group: "Notes and links",
     what: "A message's body as a good mail app draws it, its HTML made safe.",
-    use: "Mail, or any text or HTML that came from someone else. Its addresses are links (they open with `links` on the card), a quoted reply is folded, and web pictures wait for the person's yes.",
+    use: "Mail, or any text or HTML from someone else: addresses become links (`links` on the card), a quoted reply folds, web pictures wait for the person's yes.",
     detail: "A message's body as a good mail app draws it ([design/MAIL-READING.md](design/MAIL-READING.md)). `html`: cleaned (DOMPurify, vendored, and the kit's own rules) and drawn in a shadow root inside another, so its CSS and the app's don't meet and nothing in it leaves its box; as tall as it is, narrowed to fit a phone when the sender made it wider; on paper when it sets colours of its own, in the app's look when it doesn't. No script, form, frame or media runs; its links open in the browser (the applet needs `links`), showing where they go while pointed at or held. Web pictures and CSS backgrounds wait for `pictures` (with the app's `pictures`); until then it draws \"Show pictures\" when it has some and `onShowPictures` is given (Mail remembers the sender). Tracking pixels (drawn 3 px or less, or hidden on the picture) never load. `inline(cid)`: one of the message's own parts as a `Blob`, for an inline (`cid:`) picture, shown at once. `text` (when there is no `html`): wrapped, its web and mail addresses links, a quoted reply at its end folded. Level 9.",
     code: `<MailBody text={"Hello Dana,\\n\\nThe proofs are ready. Tell me which cover you want.\\n\\n> On Monday you wrote:\\n> Send them when they're ready."} />` },
-  { name: "Link", group: "Notes and links", live: false, why: "it asks the app where a note lives, which an applet does with `open` on its card",
+  { name: "Link", group: "Notes and links", live: false, why: "it asks the app where a note lives (`open` on its card)",
     what: "One link to a note or a web address.",
     use: "Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).",
     instead: "Never an anchor of your own. To open a row's record, `link.open(record)` in its `onPress`.",
     detail: "One link: a note's address, `<vault>:<ULID>`, `[[target]]` (with `from`, the path of the note it is in) or a web address. See [Links](#links).",
     code: `<p>See <Link to="[[Rye bread]]" from="Recipes/Index">the rye bread</Link> for the timings.</p>` },
-  { name: "Linked", group: "Notes and links", live: false, why: "it asks the app where each note lives, which an applet does with `open` on its card",
+  { name: "Linked", group: "Notes and links", live: false, why: "it asks the app where each note lives (`open` on its card)",
     what: "Plain text with the links in it drawn as `Link`s.",
     use: "A message or a line someone wrote that may name notes. With `web`, its web addresses too.",
     detail: "Plain text with its note links drawn as `Link`s: a message, a mail. With `web`, its other web addresses too (they open only with `links`).",
     code: `<Linked text="Proofs are in [[Autumn catalogue]]; the brief is at https://example.com/brief" web />` },
-  { name: "link", group: "Notes and links", live: false, given: `const books = [{ id: "1", path: "Books/The Overstory" }];`, why: "it opens notes in the app, which an applet does with `open` on its card",
+  { name: "link", group: "Notes and links", live: false, given: `const books = [{ id: "1", path: "Books/The Overstory" }];`, why: "it opens notes in the app (`open` on its card)",
     what: "The links as calls: open a note, follow a link, find the links in text.",
     use: "`link.open(record)` in a row's `onPress` opens that note in the app. `link.follow(target, { from })` follows a link as written.",
     detail: "The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text.",
@@ -332,12 +332,12 @@ export const CATALOGUE: readonly Entry[] = [
     code: `<p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>` },
   { name: "voiceNote", group: "Time and state", live: false, why: "it writes a record and attaches the recording, so it needs a vault",
     what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.",
-    use: "For sound you have as bytes. A Record with `note` does this itself. `create(body)` makes the record at a path of yours.",
+    use: "For sound you have as bytes (a Record's `onRecorded` without `note`; with `note`, Record does this itself). `create(body)` makes the record at a path of yours; it returns that record.",
     detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in. A Record given `note` does this itself, and sends a long one while it records.",
     code: `<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body }))} />` },
-  { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads records again while the hub writes a voice note's words, so it needs a vault",
+  { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads a vault again while the hub writes a voice note's words",
     what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.",
-    use: "With `voiceNote`, on the list that shows the new note: `say(body)` is the waiting line (or null once the words are in), `strip(body)` the text without the hub's marker.",
+    use: "With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without the hub's marker.",
     setup: `const words = useTranscripts(notes.map((n) => n.body), load);`,
     detail: "While a voice note waits for its words: reads again a few times; `say(body)` is the line to show, `strip(body)` the text without the hub's marker, `again()` after a new recording.",
     code: `<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />` },
@@ -347,11 +347,11 @@ export const CATALOGUE: readonly Entry[] = [
 export const LAYOUT: readonly { name: string; what: string; code: string }[] = [
   { name: "pa-actions", what: "Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's.",
     code: `<div className="pa-actions"><Button kind="primary">Save</Button><Button kind="quiet">Cancel</Button></div>` },
-  { name: "pa-grid", what: "Lists or cards side by side when there is room (about 280 px each), one under another on a phone. With `Page wide` for a board.",
+  { name: "pa-grid", what: "Lists or cards side by side where there is room (about 280 px each), stacked on a phone. With `Page wide` for a board.",
     code: `<div className="pa-grid">
   <List label="Doing" rows={[{ key: "1", title: "Seed swap poster" }, { key: "2", title: "Fernhill shop rebrand" }]} />
   <List label="Ideas" rows={[{ key: "3", title: "Cargo bike zine" }, { key: "4", title: "Hall signage" }]} />
 </div>` },
-  { name: "pa-tight", what: "For a box where your own CSS stacks buttons with no gap between them (a picker's choices): on a phone each button's tap stays inside its own box, so none takes its neighbour's. It lays nothing out itself.",
+  { name: "pa-tight", what: "For buttons your own CSS stacks with no gap (a picker's choices): on a phone each tap stays in its own button. It lays nothing out.",
     code: `<div className="pa-tight"><Button small>Mon</Button><Button small>Tue</Button></div>` },
 ];
