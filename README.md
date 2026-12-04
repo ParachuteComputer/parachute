@@ -1,6 +1,6 @@
 # Parachute
 
-One app for your vaults and the applets that grow on them. Early: version 0.1.0, a pre-release
+One app for your vaults and the applets that grow on them. Early: version 0.9.0, the first public release
 ([what works and what doesn't](RELEASE-NOTES.md)).
 
 ## Install and sign in
@@ -11,9 +11,11 @@ account and you name your first vault), and the app opens on your notes ([docs/S
 screen, **Your notes on another Parachute?** → **Sign in with its address**, then step 4), or with a Nostr key:
 
 1. **Get the app** from the [releases page](https://github.com/ParachuteComputer/parachute/releases):
-   - **Android** (8 or newer, 64-bit ARM): download the `.apk` on the phone and open it.
-   - **Mac** (Apple Silicon): the `.dmg`. It isn't notarised, so macOS asks once:
-     [docs/INSTALL-MAC.md](docs/INSTALL-MAC.md). The newest build of `next` is in the
+   - **Android** (8 or newer, 64-bit ARM): download the `.apk` on the phone and open it, or add
+     `https://github.com/ParachuteComputer/parachute` in [Obtainium](https://github.com/ImranR98/Obtainium), which
+     installs it and offers each new release.
+   - **Mac** (Apple Silicon): the `.dmg`, signed and notarised: open it and drag Parachute to Applications
+     ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). The newest build of `next` is in the
      [Mac workflow's](https://github.com/ParachuteComputer/parachute/actions/workflows/mac.yml) artifacts.
    - **iPhone and iPad** (iOS 16 or newer): through TestFlight (internal testers on Aaron's App Store Connect team for now)
      ([docs/STORES.md](docs/STORES.md#iphone)).

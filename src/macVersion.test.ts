@@ -1,4 +1,4 @@
-// The Mac app's version (scripts/mac-version.sh): 0.1.<commit count>. Tauri's updater offers a build only when its
+// The Mac app's version (scripts/mac-version.sh): <major>.<minor>.<commit count> of tauri.conf.json (0.9.<count> since 0.9.0). Tauri's updater offers a build only when its
 // version is higher (semver) than the running one's, so a newer commit must read higher, and as a number: 0.1.10 after
 // 0.1.9. Before T-476 every Mac build was 0.1.0, which the updater reads as "nothing newer".
 import { describe, expect, it } from "vitest";
@@ -49,6 +49,16 @@ describe("Mac version", () => {
       expect(second).toBe("0.1.10");
       // newer as a number, as the updater reads it (as text, 0.1.10 sorts before 0.1.9)
       expect(newer(second, first)).toBe(true);
+    } finally { cleanup(); }
+  });
+
+  it("takes tauri.conf.json's major.minor, so 0.9.<count> is newer than every 0.1.<count> build", () => {
+    try {
+      const { clone } = repoWith(5, "0.9.0");
+      const v = run(clone);
+      expect(v).toBe("0.9.5");
+      // a Mac on a 0.1.<count> build of next (before 0.9.0) is offered it, however high its count
+      expect(newer(v, "0.1.9999")).toBe(true);
     } finally { cleanup(); }
   });
 
