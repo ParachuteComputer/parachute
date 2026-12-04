@@ -50,8 +50,8 @@ const run = (where) => `<!doctype html><meta charset="utf-8"><title>${where}</ti
 const reports = [];
 let done;
 const finished = new Promise((r) => { done = r; });
-function server(port, page) {
-  return new Promise((ok) => {
+function server(port, page, host = "127.0.0.1") {
+  return new Promise((ok, no) => {
     const s = createServer((req, res) => {
       if (req.method === "POST" && req.url === "/report") {
         let body = ""; req.on("data", (c) => { body += c; });
@@ -69,12 +69,19 @@ function server(port, page) {
       if (at) { res.end(`<!doctype html><script>setTimeout(async () => { const open = await window.__TAURI_INTERNALS__.invoke("hub_window_show").catch((e) => String(e));
         fetch("/report", { method: "POST", body: JSON.stringify({ where: "${at}", href: location.href, hubOpen: open }) }) }, ${at === "back" ? 1000 : 0})</script>`); return; }
       res.end(page());
-    }).listen(port, "127.0.0.1", () => ok(s));
+    }).on("error", no).listen(port, host, () => ok(s));
   });
 }
 const hub = await server(0, () => run("hub"));
 const hubAt = `http://127.0.0.1:${hub.address().port}`;
-const app = await server(1420, () => run("app").replace("HUB", hubAt));
+// the shell asks for localhost:1420, which may be [::1] first: both are this script's, or it stops (a dev server left
+// running there would answer instead)
+const appPage = () => run("app").replace("HUB", hubAt);
+const app = await server(1420, appPage).catch((e) => { console.error(`FAIL: 127.0.0.1:1420 is taken (${e.code}): stop the dev server`); process.exit(2); });
+const app6 = await server(1420, appPage, "::1").catch((e) => {
+  if (e.code === "EADDRINUSE") { console.error("FAIL: [::1]:1420 is taken: stop the dev server"); process.exit(2); }
+  return null; // no IPv6 loopback here: localhost is 127.0.0.1
+});
 
 const home = mkdtempSync(join(tmpdir(), "desktop-ipc-"));
 const env = { ...process.env, HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"),
@@ -84,7 +91,7 @@ const timeout = setTimeout(() => { console.error("FAIL: the sign-in didn't come 
 await finished;
 clearTimeout(timeout);
 shell.kill();
-app.close(); hub.close();
+app.close(); app6?.close(); hub.close();
 rmSync(home, { recursive: true, force: true });
 
 const page = reports.find((r) => r.where === "hub");
