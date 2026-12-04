@@ -47,7 +47,7 @@ testing doesn't count toward it. An organisation account (D-U-N-S number) doesn'
   permission is back. The Android TV launcher entry is gone from both builds (Play would list the app as a TV app).
 - **Target SDK 36**: what Play requires of new apps and updates since 31 Aug 2026.
 - **Version code**: the number of commits behind the built commit (`scripts/play-version-code.sh`, 513 on 11-24, 514 with this change).
-  The Mac app's version takes the same count as its patch, 0.9.<count> since 0.9.0 (`scripts/mac-version.sh`), so its updater sees
+  The Mac app's version takes the same count as its patch, <major>.<minor>.<count> of `tauri.conf.json` (`scripts/mac-version.sh`), so its updater sees
   each build of next as newer (docs/LAUNCH.md §3).
   Two builds of one commit agree, each commit on `next` counts one more, and
   squash merges never take a commit away, so it only rises. It stays small: Play's ceiling is 2,100,000,000 and a used

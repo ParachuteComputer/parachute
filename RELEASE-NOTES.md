@@ -1,8 +1,8 @@
 # Parachute 0.9.0
 
 The first public release: one app for your Parachute vaults and the applets that grow on them, for Android and the
-Mac. It matches `parachute-core` 0.9. It is still early: say what you find in
-[issues](https://github.com/ParachuteComputer/parachute/issues).
+Mac. Its version follows `parachute-core` 0.9, and it signs in to hubs on 0.8 or 0.9. It is still early: say what you
+find in [issues](https://github.com/ParachuteComputer/parachute/issues).
 
 ## Downloads
 

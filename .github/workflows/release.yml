@@ -160,8 +160,9 @@ jobs:
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-            gh release create "$GITHUB_REF_NAME" files/* "$kind" --verify-tag --title "Parachute $version" --notes-file RELEASE-NOTES.md
+            # no --latest: gh then marks it latest only when it is the highest version, so a fix on an older line can't
+            kind=(); case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; esac
+            gh release create "$GITHUB_REF_NAME" files/* "${kind[@]}" --verify-tag --title "Parachute $version" --notes-file RELEASE-NOTES.md
           else
             tag="dry-run-$version.$GITHUB_RUN_ID"  # outside v*: publishing it by mistake starts no release
             gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Parachute $version (dry run, draft)" --notes-file RELEASE-NOTES.md

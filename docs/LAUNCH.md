@@ -49,7 +49,7 @@ signature). The trust is the updater key: `mac.yml` signs each build of next wit
 `_PASSWORD`, repository secrets), and the app checks the signature against the public half in `tauri.conf.json`
 (`plugins.updater.pubkey`, `requireSignedVersion`), bound to the version the feed announces, so an older build's
 signature can't be passed off as a newer one. The updater takes only a higher version, so each Mac build's version is
-<major>.<minor>.<commit count> of `tauri.conf.json`, 0.9.<count> since 0.9.0 (`scripts/mac-version.sh`). A feed without the Mac's entry (an older publish, or a run without the
+<major>.<minor>.<commit count> of `tauri.conf.json` (`scripts/mac-version.sh`). A feed without the Mac's entry (an older publish, or a run without the
 key) still opens the dmg in the browser. The feed names files on its own
 origin only, and nothing from a vault or an applet can change where a build looks (src-tauri/src/updates.rs,
 src/shell/updates.ts). `scripts/update-feed.sh` writes the feed with each file's sha256, last, after the files are in

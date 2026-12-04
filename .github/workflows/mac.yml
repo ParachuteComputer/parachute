@@ -10,7 +10,7 @@ name: Mac
 # APPLE_API_KEY_P8 (the .p8 file's text). With none of them, and on every pull request, it is ad-hoc signed as before
 # (macOS asks once: docs/INSTALL-MAC.md). Some but not all is an error, and so is none on a release tag. docs/STORES.md
 #
-# Updates in place (T-476): every build's version is 0.9.<commit count> (scripts/mac-version.sh), and a build of next
+# Updates in place (T-476): every build's version is tauri.conf.json's <major>.<minor>.<commit count> (scripts/mac-version.sh), and a build of next
 # with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
 # Parachute_<version>_aarch64.app.tar.gz and its .sig, which parachute-publish hosts and names in the feed
 # (scripts/update-feed.sh --mac-update). The app checks the .sig against the key in tauri.conf.json (updates.rs).
