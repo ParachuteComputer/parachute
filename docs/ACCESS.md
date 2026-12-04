@@ -346,4 +346,7 @@ Parachute's own applets and where they work, the main vault and Capture's "to" l
 - **Capture's "to" line.** Capture's sheet may tick several of the person's own vaults (*Where does Capture work?*).
   With two or more ticked, one line over Capture says *to kitchen ▾*; a tap sends this note to another ticked vault,
   this once. Capture starts on the main vault every time it opens.
+  Since T-568 Capture also asks `vaults` (a pick of one on a copy's card), for what goes past `Inbox/` (another folder,
+  a type, Move to…): it works only in the vault it runs in, which `vaults.list()` marks `here`, never in the others
+  ticked. Its settings note `Settings/Capture` is a rule of its `access`, as any applet's settings are.
 - **New vaults and moves** are in [VAULT.md](VAULT.md): *New vault*, vaults made elsewhere, *Share this folder* and *Move*.

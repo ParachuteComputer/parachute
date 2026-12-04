@@ -268,7 +268,8 @@ function CaptureSettings({ c, types, save, done }: { c: Choices; types: string[]
       ...offered.map((x) => ({ key: x, title: Title(x), check: chips.includes(x), onPress: () => setChips((was) => (was.includes(x) ? was.filter((y) => y !== x) : [...was, x])) })),
       { key: "put", title: "Put it in…", meta: "a folder for one capture", check: put, onPress: () => setPut((x) => !x) },
     ]} />
-    <div className="pa-actions" role="group" aria-label="Every capture is a">
+    <h3 className="pa-list-label" id="capture-type">Every capture is a</h3>
+    <div className="pa-actions" role="group" aria-labelledby="capture-type">
       {["", ...offered].map((x) => <Button key={x || "note"} small kind={type === x ? "primary" : "quiet"} aria-pressed={type === x} onClick={() => setType(x)}>{x ? Title(x) : "Plain note"}</Button>)}
     </div>
     <Field label="Every capture gets the tag" placeholder="No tag" value={tag} onChange={setTag} />
