@@ -1018,12 +1018,12 @@ export const FRAME_KIT = String.raw`(function () {
   var para = function (box, text, quiet) { var p = document.createElement("p"); p.textContent = text; p.style.margin = "0 0 4px"; if (quiet) p.style.color = "var(--muted)"; box.appendChild(p); return p; };
   var HINT = "Tell the AI that made it what this says, so it can fix it.";
   Object.defineProperty(window, "__parachuteWhy", { value: function (box, e) { var w = why(e); para(box, w.plain); if (w.raw) para(box, w.raw, true); para(box, HINT, true); } });
-  // a call the app or the hub refused, that the applet didn't catch: over what it drew, at its foot, until closed (a
-  // module that has drawn nothing yet stops instead, code.ts). Not a dropped network: the applet says that itself
+  // a call the app or the hub refused, that the applet didn't catch: at the foot of the frame, over whatever it drew (or
+  // nothing, while it draws nothing), until closed. Not a dropped network, nor any other rejection: the applet says those
+  // itself, and a throw while it draws stops it (code.ts)
   var notice = null;
   addEventListener("unhandledrejection", function (ev) {
-    var e = ev.reason, root = document.getElementById("root");
-    if (root && !root.firstChild && typeof window.__parachuteFail === "function") { window.__parachuteFail(e); return; }
+    var e = ev.reason;
     if (!(statusOf(e) >= 400) || !document.body) return;
     if (!notice) {
       notice = document.createElement("div");

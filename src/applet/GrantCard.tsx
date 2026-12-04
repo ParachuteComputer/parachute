@@ -211,7 +211,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
         : <p className="quiet">Nothing outside itself.</p>}
       {handed && Object.keys(handed).length > 0 && <p className="grant-handed">{handedLine(handed)}</p>}
       <p className="grant-rest">{runs === "approved-code"
-        ? <><strong>Nothing else.</strong> It can't delete notes. <span className="quiet">{approvedCodeShort(place)}</span></>
+        ? <>It can't delete notes. <span className="quiet">{approvedCodeShort(place)}</span></>
         : reaches ? <><strong>Nothing else.</strong> It can't delete notes.</>
         : <><strong>Nothing else.</strong> It can't delete notes or reach the internet.</>}
         {whose === "mine" && what === "component" && <> It reads only that vault.</>}</p>

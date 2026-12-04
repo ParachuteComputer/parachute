@@ -12,5 +12,13 @@ Brief: BRIEF-allow-errors-type.md. (The brief named ~/Code/wt/wknd/gptsim-fixes/
 ## Done
 - type: module (hubList, one ask per folder and type), frame kit (adds it to the client's words), website kit (core's fold), d.ts, docs.
 
+- errors: frameKit __parachuteWhy + refused-call notice; code.ts stopped box, onUncaughtError, 20 s start timeout.
+- Allow card: where-aware calm face line, full truth under details.
+- One tap after Allow: already true on every path tested (cold link, link + hub yes, Cloud fresh device). The
+  remaining "ready to open › Open" is an already-allowed applet opened from an outside link: the deliberate
+  "a link from outside never starts code" rule (src/open/mark.ts). Left for Aaron.
+- Fresh reviewer: SHIP with 3 nits, all fixed (type+tag both to the hub; notice only for refused calls; no bold
+  "Nothing else." in approved-code mode).
+
 ## Next
-- errors screen; Allow card words + one tap after the hub; e2e; review; PR.
+- full e2e green; stops/scopes/links/hosted rerun after review fixes; screenshots; PR, CI, merge.

@@ -60,7 +60,8 @@ export type LinkEnd = { id: string; path?: string | null; tags?: string[] | null
 export type NoteLink = { sourceId: string; targetId: string; relationship?: string | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; sourceNote?: LinkEnd | null; targetNote?: LinkEnd | null };
 export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; body_rev?: string | null; links?: NoteLink[] | null };
 /** A folder's notes as the hub orders, pages and filters them (`query`): what the module passes on, checked. */
-export type FolderQuery = { limit: number; offset: number; tag: string | null; search: string | null; content: boolean; links: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
+/** `alsoTag`: the notes must carry it too (all of them, the hub's tag_match=all): `type` asked with a `tag`. */
+export type FolderQuery = { limit: number; offset: number; tag: string | null; alsoTag?: string | null; search: string | null; content: boolean; links: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
 /** A change to a record's types or tags: names to add and to remove. */
 export type NameChange = { add?: string[]; remove?: string[] };
 /** What a typed write sets beside the text: fields (merged; null removes a key), types, tags, and an optional body_rev guard. */
@@ -345,7 +346,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const tag = q.get("tag")?.replace(/^#/, "") || null;
     // what the hub is asked: each folder, and with types each folder for each type, the type as the hub's tag (which takes
     // in its subtypes, the tags declared under it: the hub knows them, so which notes are of the type is the hub's answer;
-    // the folder is judged here, as always, and a tag asked beside it)
+    // a tag asked beside it goes too, both required, so the hub's pages hold only those; the folder is judged here, as
+    // always, and the tag again)
     const asks: [string, string | null][] = types.length ? prefixes.flatMap((p) => types.map((t): [string, string] => [p, t])) : prefixes.map((p) => [p, tag]);
     if (asks.length > 1 && byField) return fail(400, "bad_params");
     const want = offset + limit;
@@ -387,7 +389,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const asked = go && first ? Math.max(0, at - RESUME_BACK) : at;
           const lim = Math.min(size, bound - asked);
           // a search too is asked for a whole page and cut after judging: the hub ranks it and drops offset, never limit
-          const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
+          const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, ...(types.length && tag ? { alsoTag: tag } : {}), search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
           at = Math.max(at, asked + rows.length);
           for (const n of rows) {
             if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;

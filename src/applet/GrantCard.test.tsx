@@ -31,11 +31,13 @@ describe("the card's face", () => {
     const c = card({ runs: "approved-code" });
     const t = face(c);
     expect(t).toContain("Read and add notes in Recipes/");
-    expect(t).toContain("Nothing else. It can't delete notes.");
+    expect(t).toContain("It can't delete notes.");
+    // never "Nothing else." beside "could still send what it reads online"
+    expect(t).not.toContain("Nothing else.");
     expect(t).toContain(approvedCodeShort("browser"));
     expect(approvedCodeShort("browser")).toBe("Only this version runs, since in a browser an applet could still send what it reads online.");
     expect(t).not.toMatch(/Android|allow only code you trust/);
-    expect([...c.querySelectorAll("section > .grant-rest strong")].map((e) => e.textContent)).toEqual(["Nothing else."]);
+    expect(c.querySelectorAll("section > .grant-rest strong")).toHaveLength(0);
     // the whole truth stays under Show details, with why for where it runs
     expect(c.querySelector(".grant-details")!.textContent).toContain("In a browser an applet could send what it reads to the internet (a browser can't switch WebRTC off for it), so it is only as safe as its code. Allow it only if you trust it.");
     const phone = card({ runs: "approved-code", where: "android" });

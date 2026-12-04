@@ -11,6 +11,8 @@ const openChip = async (page: Page, name: RegExp) => {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name }).click();
 };
+const SHOTS = process.env.WALKTHROUGH_DIR ?? "";
+const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}` }); };
 const HINT = "Tell the AI that made it what this says, so it can fix it.";
 const applet = (id: string, name: string, body: string, access = "Shelf/") => record(hubState(), "create", { path: `Applets/${name}`, extension: "tsx", tags: ["applet"], body,
   fields: { applet: { contract: 2, id, name, access: [{ vault: "here", allow: [{ path: access, verbs: ["read"] }] }] } } }) as Promise<{ id: string }>;
@@ -28,12 +30,15 @@ export default function App() {
   const a = await applet("reads-wrong", "Reads wrong", body);
   try {
     await openChip(page, /Reads wrong/);
+    await expect(page.getByRole("region", { name: /asking for access/ })).toContainText("Only this version runs, since in a browser");
+    await shot(page, "01-allow-card.png");
     await page.getByRole("button", { name: "Allow" }).click();
     const said = frame(page).getByRole("alert");
     await expect(said).toContainText("This applet couldn't do something.");
     await expect(said).toContainText("Parachute didn't take how it asked your vault for something.");
     await expect(said).toContainText("bad_params");
     await expect(said).toContainText(HINT);
+    await shot(page, "02-refused-call.png");
     // what it drew stays: the line is over it, and it closes
     await expect(frame(page).getByText("Reading…")).toBeVisible();
     await said.getByRole("button", { name: "Hide" }).click();
@@ -59,6 +64,7 @@ export default function App() {
     await expect(said).toContainText("the shelf fell over");
     await expect(said).toContainText(HINT);
     await expect(said).not.toContainText("applet.tsx");
+    await shot(page, "03-stopped.png");
   } finally { await gone(a.id); }
 });
 
@@ -77,8 +83,8 @@ const names = (rows: R[]) => rows.map((r) => r.path).sort().join(", ");
 export default function App() {
   const [said, setSaid] = useState<string[]>([]);
   useEffect(() => {
-    Promise.all([vault.queryRecords({ type: "book" }), vault.queryRecords({ pathPrefix: "Shelf/", type: ["thing", "novel"], includeBody: true })])
-      .then(([a, b]: R[][]) => setSaid([names(a), names(b)]), (e: Error) => setSaid(["refused: " + e.message]));
+    Promise.all([vault.queryRecords({ type: "book" }), vault.queryRecords({ pathPrefix: "Shelf/", type: ["thing", "novel"], includeBody: true }), vault.queryRecords({ type: "book", tag: "novel" })])
+      .then(([a, b, c]: R[][]) => setSaid([names(a), names(b), names(c)]), (e: Error) => setSaid(["refused: " + e.message]));
   }, []);
   return <ul>{said.map((s, i) => <li key={i}>{s}</li>)}</ul>;
 }
@@ -87,6 +93,7 @@ export default function App() {
   try {
     await openChip(page, /By type/);
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(frame(page).getByRole("listitem")).toHaveText(["Shelf/Dune, Shelf/Emma", "Shelf/Emma, Shelf/Lamp"]);
+    await expect(frame(page).getByRole("listitem")).toHaveText(["Shelf/Dune, Shelf/Emma", "Shelf/Emma, Shelf/Lamp", "Shelf/Emma"]);
+    await shot(page, "04-by-type.png");
   } finally { await gone(a.id, ...made.map((m) => m.id)); }
 });

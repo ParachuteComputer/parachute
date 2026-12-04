@@ -370,7 +370,7 @@ describe("the hub's query words, kept to the folders", () => {
     async query(prefix, q) {
       asked.push({ prefix, q });
       const field = (n: VaultNote, f: string) => (n.metadata ?? {})[f] as number | string | undefined;
-      let rows = notes.filter((n) => (n.path ?? "").toLowerCase().startsWith(prefix.toLowerCase()) && (!q.tag || (n.tags ?? []).some((t) => t === q.tag || t.startsWith(`${q.tag}/`))) && (!q.search || (n.content ?? "").includes(q.search)));
+      let rows = notes.filter((n) => (n.path ?? "").toLowerCase().startsWith(prefix.toLowerCase()) && (!q.tag || (n.tags ?? []).some((t) => t === q.tag || t.startsWith(`${q.tag}/`))) && (!q.alsoTag || (n.tags ?? []).includes(q.alsoTag)) && (!q.search || (n.content ?? "").includes(q.search)));
       for (const [k, v] of q.meta) {
         const m = /^meta\[(\w+)\](?:\[(\w+)\])?$/.exec(k)!;
         rows = rows.filter((n) => m[2] === "gte" ? Number(field(n, m[1])) >= Number(v) : String(field(n, m[1])) === v);
@@ -635,7 +635,10 @@ describe("the hub's query words, kept to the folders", () => {
     expect(asked.map((a) => a.q.tag)).toEqual(["drink", "winter"]);
     expect(await paths("type=drink&type=recipe&limit=2")).toEqual(["Recipes/Tea", "Recipes/Pie"]);
     // with a tag: both; a type of notes only outside its folders: none
+    asked = [];
     expect(await paths("type=recipe&tag=winter")).toEqual(["Recipes/Soup"]);
+    // both go to the hub, so a big folder's pages hold only those: none missed past where it reads
+    expect(asked.map((a) => [a.q.tag, a.q.alsoTag])).toEqual([["recipe", "winter"]]);
     expect(await paths("type=journal-secret")).toEqual([]);
     // the record words through the kit: bodies, an order, a page
     expect(await paths("type=recipe&include_content=true&order_by=updated_at&sort=asc&offset=1&limit=1")).toEqual(["Recipes/Soup"]);
