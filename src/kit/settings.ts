@@ -137,19 +137,22 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
   [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload: () => Promise<void> }] {
   // one helper for the life of the screen (the defaults and options of its first draw: a constant, as a rule)
   const s = useRef<{ name: string; s: Settings<T> } | null>(null);
-  if (!s.current || s.current.name !== name) s.current = { name, s: settings(name, defaults, o) };
-  const [state, setState] = useState<{ values: T; ready: boolean; saved: boolean; error: unknown }>({ values: defaults, ready: false, saved: false, error: null });
-  // each save counts here: a read that began before a save lands after it with what was there before, and is left
+  // each save counts here (as it starts and as it ends): a read that overlapped a save may hold what was there before
+  // it, and is left
   const saves = useRef(0);
   // whether the record has been read once: until then the choices shown are the defaults, never to be saved over it
   const read = useRef(false);
+  const [state, setState] = useState<{ name: string; values: T; ready: boolean; saved: boolean; error: unknown }>({ name, values: defaults, ready: false, saved: false, error: null });
+  // another record (the name changed): nothing of the last one's carries, until this one is read
+  if (!s.current || s.current.name !== name) { s.current = { name, s: settings(name, defaults, o) }; read.current = false; saves.current++; }
+  if (state.name !== name) setState({ name, values: defaults, ready: false, saved: false, error: null });
   const reload = useCallback(async () => {
     const at = saves.current;
     try {
       const r = await s.current!.s.read();
       if (saves.current !== at) return;
       read.current = true;
-      setState({ values: r.values, ready: true, saved: r.saved, error: null });
+      setState({ name, values: r.values, ready: true, saved: r.saved, error: null });
     } catch (e) { if (saves.current === at) setState((was) => ({ ...was, ready: true, error: e })); }
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reload(); }, [reload]);
@@ -164,8 +167,9 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
     saves.current++;
     const before = now.current;
     setState((was) => ({ ...was, values: next }));
-    try { const kept = await s.current!.s.save(next); setState({ values: kept, ready: true, saved: true, error: null }); }
+    try { const kept = await s.current!.s.save(next); setState({ name, values: kept, ready: true, saved: true, error: null }); }
     catch (e) { setState((was) => ({ ...was, values: before, error: e })); throw e; }
+    finally { saves.current++; }
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   return [state.values, save, { ready: state.ready, saved: state.saved, error: state.error, reload }];
 }

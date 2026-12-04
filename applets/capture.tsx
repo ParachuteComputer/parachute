@@ -64,7 +64,18 @@ const explain = (c: Choices) => [
 ].join(" ");
 /** The one line under the box when a choice differs from nothing set. */
 const lineOf = (c: Choices) => [`Captures land in ${c.folder}`, c.type ? `as ${aOr(c.type)} ${c.type}` : "", c.tag ? `tagged ${c.tag}` : ""].filter(Boolean).join(", ");
-const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && /^[a-z][a-z0-9-]{0,40}$/.test(t.name) && !/^(applet|component|view|capture|parachute)/.test(t.name)).map((t) => t.name);
+const NAME = /^[a-z][a-z0-9-]{0,40}$/;
+const TAG = /^[\p{L}\p{N}][\p{L}\p{N}_/-]{0,40}$/u;
+/** The choices as Capture would have written them: the note may have been changed by hand or by an AI. A folder
+ *  without its slash is that folder, one a capture can't go in is Inbox/; a type, chip or tag that isn't one is left out. */
+const clean = (c: Choices): Choices => ({
+  folder: folderOf(c.folder) ?? INBOX,
+  chips: [...new Set(c.chips.filter((x) => typeof x === "string" && NAME.test(x)))],
+  put: c.put,
+  type: NAME.test(c.type) ? c.type : "",
+  tag: TAG.test(c.tag) ? c.tag : "",
+});
+const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute)/.test(t.name)).map((t) => t.name);
 
 export default function Capture() {
   const [items, setItems] = useState<Rec[] | null>(null);
@@ -78,7 +89,7 @@ export default function Capture() {
   const [folders, setFolders] = useState<string[]>([]);
   const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain });
   // with no vault to work in, Capture is as it was: Inbox/, a plain note
-  const c: Choices = here ? chosen : DEFAULTS;
+  const c: Choices = here ? clean(chosen) : DEFAULTS;
   // in the moment: this one capture's type ("" a plain note; null as set) and folder (null as set)
   const [kind, setKind] = useState<string | null>(null);
   const [put, setPut] = useState<string | null>(null);
@@ -166,7 +177,7 @@ export default function Capture() {
     await vaults.update(here!, r.id, { if_updated_at: was.updatedAt, types: { ...(type ? { add: [type] } : {}), ...(drop.length ? { remove: drop } : {}) } });
   };
 
-  if (screen === "settings" && here) return <CaptureSettings c={chosen} types={[...new Set([...OFFERED, ...types])]} save={save} done={() => setScreen("capture")} />;
+  if (screen === "settings" && here) return <CaptureSettings c={c} types={[...new Set([...OFFERED, ...types])]} save={save} done={() => setScreen("capture")} />;
 
   const chips = here ? c.chips : [];
   const t = now();
@@ -257,7 +268,7 @@ function CaptureSettings({ c, types, save, done }: { c: Choices; types: string[]
     const f = folderOf(folder);
     const g = tag.trim().replace(/^#/, "");
     if (!f) { toast("That isn't a folder a note can go in.", { error: true }); return; }
-    if (g && !/^[\p{L}\p{N}][\p{L}\p{N}_/-]{0,40}$/u.test(g)) { toast("A tag is one word.", { error: true }); return; }
+    if (g && !TAG.test(g)) { toast("A tag is one word.", { error: true }); return; }
     setBusy(true);
     const next: Choices = { folder: f, chips: offered.filter((x) => chips.includes(x)), put, type, tag: g };
     try { await save(next); setSaid(`Saved. ${explain(next)}`); }

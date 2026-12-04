@@ -494,7 +494,10 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
   `Settings/<Name>`, later ones change it, naming the version read (`if_updated_at`; one changed meanwhile, by the
   person's AI or another device, is read again first).
 - **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
-  yes/no, a list); anything else there (a hand's typo, a choice the applet dropped) leaves the default.
+  yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
+  kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
+  (Capture reads a folder without its slash as that folder, and one it can't use as `Inbox/`).
+- **Named for the applet.** `Settings/<name>` is keyed by the applet's name: two applets of the same name share it.
 - **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
   goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.

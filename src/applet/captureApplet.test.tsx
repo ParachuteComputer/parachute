@@ -220,6 +220,26 @@ describe("Capture's settings", () => {
   });
 });
 
+describe("A settings note written by hand or by an AI", () => {
+  it("is read as Capture would have written it: a folder without its slash is that folder; one it can't use is Inbox/; a name that isn't one is left out", async () => {
+    make({ path: "Settings/Capture", body: "", fields: { folder: "Ideas", chips: ["task", "Not a type!"], put: true, type: "Bad Type", tag: "two words" } });
+    render(<Capture />);
+    await settle();
+    await screen.findByText("Captures land in Ideas/.");
+    await capture("From a hand edit");
+    expect(recs.get("Ideas/From a hand edit")).toMatchObject({ types: [], tags: [] });
+    expect(screen.queryByRole("button", { name: "Not a type!" })).toBeNull();
+    cleanup();
+    recs.set("Settings/Capture", { ...recs.get("Settings/Capture")!, fields: { folder: "Settings/", chips: [], put: false, type: "", tag: "" } });
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: "Capture settings" });
+    await capture("Not into settings");
+    expect(recs.get("Inbox/Not into settings")).toBeTruthy();
+    expect([...recs.keys()].filter((k) => k.startsWith("Settings/"))).toEqual(["Settings/Capture"]);
+  });
+});
+
 describe("Sorting by hand from the list", () => {
   it("Move to… moves a capture to another folder, with a new name", async () => {
     const r = make({ path: "Inbox/rye", body: "rye flour from the mill" });
