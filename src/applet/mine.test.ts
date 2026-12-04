@@ -24,7 +24,7 @@ describe("Make it mine: a copy runs with no card only while it is, byte for byte
   it("the record asks for something more (a service, a wider reach, another app word): its card asks", () => {
     const c = copy("capture");
     expect(shippedCopy({ ...c, metadata: { ...c.metadata, services: [{ id: "x", kind: "http", url: "https://example.com/" }] } }, [BUNDLED.capture])).toBeNull();
-    expect(shippedCopy({ ...c, metadata: { ...c.metadata, app: ["open", "vaults"] } }, [BUNDLED.capture])).toBeNull();
+    expect(shippedCopy({ ...c, metadata: { ...c.metadata, app: ["open", "vaults", "sharing"] } }, [BUNDLED.capture])).toBeNull();
     expect(shippedCopy({ ...c, tags: ["applet", "component"] }, [BUNDLED.capture])).toBeNull();
     expect(shippedCopy({ ...c, extension: "html" }, [BUNDLED.capture])).toBeNull();
   });

@@ -123,7 +123,7 @@ async function capture(text: string) {
   await waitFor(() => expect(box()).toHaveProperty("value", ""));
 }
 const paths = () => [...recs.keys()].sort();
-async function settle() { await screen.findByRole("heading", { name: "Capture" }); await waitFor(() => expect(vault.queryRecords).toHaveBeenCalled()); }
+async function settle() { await screen.findByRole("heading", { name: "Capture" }); await waitFor(() => expect(vault.queryRecords.mock.calls.length + vaults.query.mock.calls.length).toBeGreaterThan(0)); }
 
 beforeEach(() => { recs = new Map(); keptHere.clear(); n = 0; });
 afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
@@ -178,10 +178,11 @@ describe("Capture's settings", () => {
   it("are saved in Settings/Capture (choices in fields, what they mean in the body), read again on the next open, and followed", async () => {
     const first = render(<Capture />);
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Capture settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Capture settings" }));
     fireEvent.change(await screen.findByLabelText("Captures land in"), { target: { value: "Ideas" } });
-    const chips = screen.getByRole("group", { name: "Chips under the box" });
-    fireEvent.click(within(chips).getByRole("checkbox", { name: "Book" }));
+    const chips = screen.getByRole("region", { name: "Chips under the box" });
+    expect(within(chips).getByRole("button", { name: "Book" })).toHaveProperty("ariaPressed", "true");
+    fireEvent.click(within(chips).getByRole("button", { name: "Book" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Every capture is a" })).getByRole("button", { name: "Task" }));
     fireEvent.change(screen.getByLabelText("Every capture gets the tag"), { target: { value: "captured" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
@@ -196,7 +197,9 @@ describe("Capture's settings", () => {
 
     render(<Capture />);
     await settle();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Book" })).toBeNull());
+    await screen.findByText(/Captures land in Ideas\/, as a task, tagged captured/);
+    expect(screen.queryByRole("button", { name: "Book" })).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Make it a" })).getByRole("button", { name: "Task" })).toHaveProperty("ariaPressed", "true");
     await capture("Sketch the shed");
     expect(recs.get("Ideas/Sketch the shed")).toMatchObject({ types: ["task"], tags: ["captured"] });
   });
@@ -206,9 +209,11 @@ describe("Capture's settings", () => {
     render(<Capture />);
     await settle();
     await screen.findByText(/Captures land in Ideas\//);
+    // (once the vault it works in is known)
+    await screen.findByRole("button", { name: "Capture settings" });
     fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
-    await waitFor(() => expect(paths()).toEqual(["Ideas/Voice note 2026-12-04 09-30", "Settings/Capture"].sort()));
-    const r = recs.get("Ideas/Voice note 2026-12-04 09-30")!;
+    await waitFor(() => expect(paths()).toEqual([expect.stringMatching(/^Ideas\/Voice note 2026-12-04 /), "Settings/Capture"]));
+    const r = recs.get(paths()[0])!;
     expect(r).toMatchObject({ types: ["task"], tags: ["captured"] });
     // its recording was attached while it was in Inbox/, where Capture may attach
     expect(vault.attach).toHaveBeenCalledWith(r.id);
@@ -221,10 +226,11 @@ describe("Sorting by hand from the list", () => {
     render(<Capture />);
     await settle();
     fireEvent.click(await screen.findByText("rye"));
-    fireEvent.click(await screen.findByRole("button", { name: "Move to…" }));
-    fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "Projects" } });
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Rye flour" } });
-    fireEvent.click(screen.getByRole("button", { name: "Move it" }));
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Move to…" }));
+    fireEvent.change(within(sheet).getByLabelText("Folder"), { target: { value: "Projects" } });
+    fireEvent.change(within(sheet).getByLabelText("Name"), { target: { value: "Rye flour" } });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Move it" }));
     await waitFor(() => expect(paths()).toEqual(["Projects/Rye flour"]));
     expect(vaults.move).toHaveBeenCalledWith(HERE, r.id, r.updatedAt, HERE, "Projects", "Rye flour");
   });
@@ -234,10 +240,11 @@ describe("Sorting by hand from the list", () => {
     render(<Capture />);
     await settle();
     fireEvent.click(await screen.findByText("The Overstory"));
-    fireEvent.click(await screen.findByRole("button", { name: "Make it a…" }));
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Make it a…" }));
     // the vault's own types are offered beside Task and Book
-    await screen.findByRole("button", { name: "Recipe" });
-    fireEvent.click(screen.getByRole("button", { name: "Book" }));
+    await within(sheet).findByRole("button", { name: "Recipe" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Book" }));
     await waitFor(() => expect(recs.get("Inbox/The Overstory")!.types).toEqual(["book"]));
     expect(vaults.update).toHaveBeenCalledWith(HERE, r.id, expect.objectContaining({ if_updated_at: r.updatedAt, types: { add: ["book"] } }));
   });
