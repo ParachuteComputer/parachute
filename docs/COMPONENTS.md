@@ -41,7 +41,7 @@ are in the applet guide, linked below.)
 | What shows when there is nothing yet: a sprig and a line | [`Empty`](#empty) |
 | The quiet line while something is read | [`Loading`](#loading) |
 | What went wrong, said once, with Try again | [`Problem`](#problem) |
-| A note's text as the app's note view draws it: markdown, and typed notes as their type | [`Note`](#note) |
+| A record's text (its `body`) as the app's note view draws it: markdown, and typed notes as their type. Not a caption: a line of help is a `<p>` | [`Note`](#note) |
 | A message's body as a good mail app draws it, its HTML made safe | [`MailBody`](#mailbody) |
 | One link to a note or a web address | [`Link`](#link) |
 | Plain text with the links in it drawn as `Link`s | [`Linked`](#linked) |
@@ -643,7 +643,7 @@ What went wrong, said once, with Try again.
 
 ### Note
 
-A note's text as the app's note view draws it: markdown, and typed notes as their type.
+A record's text (its `body`) as the app's note view draws it: markdown, and typed notes as their type. Not a caption: a line of help is a `<p>`.
 
 **When.** Showing a record's body. Give its `id` and its attached pictures are drawn; give `tags` and `fields` so a typed note draws as its type.
 

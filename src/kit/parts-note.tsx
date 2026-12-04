@@ -11,7 +11,7 @@
 // from its bytes (docs/design/PICTURES.md). Give the record's `id` and the Note asks `vault.file(id, src)` by itself (the
 // applet's own vault); or give `fetchBlob` (Vault gives `vaults.file` for a record of any vault). Without either, or in
 // an app older than `vault.file`, the note shows the picture's name in its place. A web picture is never loaded.
-import { memo, useCallback, useMemo, type MouseEvent } from "react";
+import { memo, useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
 import { NoteRenderer } from "@openparachute/surface-render/note";
 import type { WikilinkResolver } from "@openparachute/surface-render/markdown";
 import "@openparachute/surface-render/styles.css";
@@ -53,15 +53,25 @@ type Files = { file?(id: string, path: string): Promise<Blob> };
 /** The applet's own vault's `file`, where the app has one (an app before 11-23 has none). */
 const ownVault = () => { const v = (globalThis as unknown as { parachute?: { vault?: Files } }).parachute?.vault; return v && typeof v.file === "function" ? v as Required<Files> : null; };
 
+/** The plain text of what was written between a part's tags: strings and numbers, nested arrays of them. Elements
+ *  (`<b>x</b>`) are dropped: a quiet safety net, not a way to write a note. */
+const textOf = (n: ReactNode): string =>
+  typeof n === "string" || typeof n === "number" ? String(n) : Array.isArray(n) ? n.map(textOf).join("") : "";
+
 /** `tags` and `fields` (the record's) let it draw a typed note richly: a note tagged `recipe` as a recipe. Drawn again
  *  only when what it is given changes: a page that draws many notes (a journal) and re-renders on every key typed
  *  above them doesn't parse each note again (T-476: typing showed late in a long journal). */
-export const Note = memo(function Note({ id, body, path, tags, fields, onLink, fetchBlob }: {
+export const Note = memo(function Note({ id, body: given, children, path, tags, fields, onLink, fetchBlob }: {
   /** The record's id in the applet's own vault: its attached pictures are drawn (vault.file). */
-  id?: string; body: string; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void;
+  id?: string; body?: string;
+  /** Text written between the tags (`<Note>To add one, tell your AI.</Note>`): drawn as the body when there is none,
+   *  so the applet doesn't stop. Not in the applet types: AIs read "Note" as a caption (T-476 gptsim: 2 of 15 Claude
+   *  applets) and the types keep `body` required, so a check still points them to it. Elements are dropped. */
+  children?: ReactNode; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void;
   /** The bytes of a file the note links in the vault's storage, in place of `id`'s; keep it the same function between
    *  draws (useCallback). */
   fetchBlob?: (src: string) => Promise<Blob> }) {
+  const body = typeof given === "string" ? given : textOf(children);
   const own = useCallback((src: string) => ownVault()!.file(id!, src), [id]);
   const pictures = fetchBlob ?? (id && ownVault() ? own : undefined);
   const found = useMemo(() => linksIn(body), [body]);

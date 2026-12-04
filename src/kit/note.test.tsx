@@ -77,3 +77,15 @@ describe("a link to a record in a folder reads as the record's name (T-476 demo 
     expect(container.textContent).toContain("See X#A/B.");
   });
 });
+
+describe("Note written as a caption (T-476 gptsim)", () => {
+  it("with no body, draws the text between its tags instead of stopping the applet", () => {
+    const { container } = render(<Note>To add a line, just tell your AI.</Note>);
+    expect(container.textContent).toContain("To add a line, just tell your AI.");
+  });
+  it("with neither, draws nothing and doesn't throw", () => {
+    let text = "x";
+    expect(() => { text = render(<Note />).container.textContent ?? ""; }).not.toThrow();
+    expect(text).toBe("");
+  });
+});
