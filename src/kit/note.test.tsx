@@ -84,6 +84,8 @@ describe("Note written as a caption (T-476 gptsim)", () => {
     expect(container.textContent).toContain("To add a line, just tell your AI.");
   });
   it("with neither, draws nothing and doesn't throw", () => {
-    expect(() => render(<Note />)).not.toThrow();
+    let text = "x";
+    expect(() => { text = render(<Note />).container.textContent ?? ""; }).not.toThrow();
+    expect(text).toBe("");
   });
 });
