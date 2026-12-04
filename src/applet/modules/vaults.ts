@@ -15,9 +15,10 @@
 //                                              for reading (both during a tap); refused to any other applet
 //     newVault({vault?, folder?})              Parachute's own Vault only: the shell's New vault screen, during a tap;
 //                                              with a folder of a vault: Share this folder (its notes move to the new vault)
-//     move({vault, id, if_updated_at, to, folder})
-//                                              Parachute's own Vault only, during a tap: a note to another folder, or to
-//                                              another vault (a copy there, the original deleted): {id, vault, path}
+//     move({vault, id, if_updated_at, to, folder, name?})
+//                                              a note to another folder of its vault, `name` its new name if given (T-568:
+//                                              any applet; the same note, a new path); to another vault (a copy there, the
+//                                              original deleted), Parachute's own Vault only, during a tap: {id, vault, path}
 //     types({vault})                           its types and tags, with counts and declared fields
 //     query({vault, type?, tag?, search?, path?, where?, sort?, limit?, offset?})
 //                                              a page of records (no body): {records, more}
@@ -91,6 +92,8 @@ export type HeldVault = { key: string; name: string; host: string; mine: boolean
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
    *  shared with them), so Vault's screens know without asking for the others on every load */
   several?: boolean;
+  /** The vault the applet runs in (T-568): an applet held to one vault of several works in this one. */
+  here?: boolean;
   /** where an AI connects to this vault only (`<vault>/mcp`): the vault's own address, nothing secret */
   connector: string;
   /** where anyone with the link reads a published record: this plus its id (`<vault>/view/`); null where the hub has no
@@ -187,7 +190,8 @@ export type VaultsDeps = {
   openOther?(ref: string): Promise<void>;
   /** Parachute's own Vault: the shell's New vault screen (T-476), during a tap; `folder`: Share this folder, from `vault`. */
   newVault?(share?: { vault: string; folder: string }): Promise<void>;
-  /** Parachute's own Vault (T-476): it may move notes, during a tap of the person's. */
+  /** Parachute's own Vault (T-476): it may move notes to another vault, during a tap of the person's. Within a vault any
+   *  applet with `vaults` may move (and rename) a note (T-568): a new path, the same note, as a change is. */
   moves?: { tapped(): boolean };
   /** Parachute's own Vault: what the person says of a vault for their AI (its line, whether it is their main vault),
    *  kept by the vault's door; null when the door keeps none. `say` sets the line, during a tap. */
@@ -579,15 +583,22 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         run: async (p) => { if (!deps.words) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.words(p.vault) }; } },
       say: { cap: null, validate: one((p) => (hasOnly(p, ["vault", "line"]) && str(p.vault, 500) && typeof p.line === "string" && p.line.length <= 640 ? p as { vault: string; line: string } : null)),
         run: async (p) => { if (!deps.say) throw new ContractError(ERROR_CODES.notGranted); return { words: await deps.say(p.vault, p.line) }; } },
-      // T-476: Move, Parachute's own Vault only, during a tap: a note to another folder (a new path, the same note) or
-      // to another vault (a copy there, then the original deleted: vault/move.ts). Never the app's own or code, never a
+      // Move: a note to another folder of its vault, and a new name if given (T-568: any applet with `vaults`; the same
+      // note, its id, history and links kept, as a change is). To another vault (a copy there, then the original
+      // deleted: vault/move.ts), T-476: Parachute's own Vault only, during a tap. Never the app's own or code, never a
       // published note to another vault (its link would break: unpublish it first). `folder`: "" is no folder
       move: { cap: null,
-        validate: one((p) => (hasOnly(p, ["vault", "id", "if_updated_at", "to", "folder"]) && str(p.vault, 500) && typeof p.id === "string" && ID.test(p.id) && str(p.if_updated_at, 64)
-          && str(p.to, 500) && typeof p.folder === "string" && p.folder.length <= 200 ? p as { vault: string; id: string; if_updated_at: string; to: string; folder: string } : null)),
-        async run(p: { vault: string; id: string; if_updated_at: string; to: string; folder: string }, _s, ctx) {
-          if (!deps.moves) throw new ContractError(ERROR_CODES.notGranted);
-          if (!deps.moves.tapped()) throw new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
+        validate: one((p) => (hasOnly(p, ["vault", "id", "if_updated_at", "to", "folder", "name"]) && str(p.vault, 500) && typeof p.id === "string" && ID.test(p.id) && str(p.if_updated_at, 64)
+          && str(p.to, 500) && typeof p.folder === "string" && p.folder.length <= 200 && (p.name === undefined || (typeof p.name === "string" && p.name.length <= 200))
+          ? p as { vault: string; id: string; if_updated_at: string; to: string; folder: string; name?: string } : null)),
+        async run(p: { vault: string; id: string; if_updated_at: string; to: string; folder: string; name?: string }, _s, ctx) {
+          if (p.to !== p.vault) {
+            if (!deps.moves) throw new ContractError(ERROR_CODES.notGranted);
+            if (!deps.moves.tapped()) throw new ContractError(ERROR_CODES.failed, "it asks only while you tap in it");
+          }
+          // a new name: one plain name, no folder in it
+          const name = p.name === undefined ? null : p.name.trim();
+          if (name !== null && (!name || name.startsWith(".") || /[/\\\u0000-\u001f]/.test(name) || hasHidden(name))) throw refuse("that isn't a name a note can have");
           held(p.vault); held(p.to); ctx.charge(6);
           // both vaults held for writing: a move out of (or into) one held for reading is refused before anything is copied
           const lv = (k: string) => deps.list().find((x) => x.key === k)?.level ?? null;
@@ -599,9 +610,15 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: it stays where it is");
           // the version the person saw, as for any change
           if (p.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${p.vault} ${p.id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
-          const toPath = pathIn(folder, now.path);
-          if (!writablePath(toPath)) throw refuse("that isn't a place a note can move to");
+          const toPath = pathIn(folder, name ?? now.path);
+          // (never into the saved views' folder: a note of the person's isn't a view)
+          if (!writablePath(toPath) || toPath.startsWith(VIEWS)) throw refuse("that isn't a place a note can move to");
           const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
+          // within its vault, a published note keeps its link; it moves after the person's yes, as a change to it does
+          if (p.to === p.vault && isPublic(now) && toPath !== now.path) {
+            const v = held(p.vault);
+            await askFirst(deps, { title: `Move “${sheetText(now.path)}”?`, body: `It is published from ${sheetText(v.name)} (${sheetText(v.host)}): anyone with its link reads it there, and the link stays the same.`, act: "Move it" });
+          }
           if (p.to !== p.vault) {
             if (isPublic(now)) throw refuse("it is published: unpublish it first, then move it");
             // as create: never into a type that publishes what it is given there

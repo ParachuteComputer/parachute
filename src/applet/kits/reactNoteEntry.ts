@@ -9,6 +9,7 @@ import { Drawer } from "../../kit/drawer";
 import { Link, Linked, link } from "../../kit/links";
 import { MailBody } from "../../kit/parts-mail";
 import { Figure, Meter, Row, Tag } from "../../kit/parts-figures";
+import { settings, useSettings } from "../../kit/settings";
 import { setModules } from "./modules";
 
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, MailBody, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, MailBody, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings });

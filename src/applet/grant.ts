@@ -2,7 +2,7 @@
 // the person's Allow covers, and what the runtime checks, as one value. `opens` is part of it: adding or changing what
 // an applet opens asks again, and the card says it. Pure.
 
-import { inScope, stripExt } from "./contract.ts";
+import { inScope, isFolder, stripExt } from "./contract.ts";
 import type { Manifest, Reach, Rule, Verb } from "./manifest.ts";
 import type { Opens } from "./opens.ts";
 import { sha256Hex } from "./needs.ts";
@@ -74,6 +74,15 @@ const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(
 export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOptions = {}): CardLine[] {
   const out: CardLine[] = [];
   for (const r of g.allow) {
+    // one note (Settings/<Name>, T-568): its own settings when named for it, which it reads and keeps, quietly; any
+    // other is said as the note it reads or changes, stressed (another applet's choices, a note the person wrote)
+    if (!isFolder(r.path)) {
+      const writes = r.verbs.some((v) => v !== "read");
+      out.push(r.path === `Settings/${g.applet.name}`
+        ? { text: writes ? `Keep its settings in the note ${r.path}` : `Read its settings in the note ${r.path}`, stress: false }
+        : { text: `${joinWords(r.verbs.map((v, i) => (i ? VERB_WORDS[v].toLowerCase() : VERB_WORDS[v])))} the note ${r.path}`, stress: true });
+      continue;
+    }
     // as in the Uni app: a folder outside the one its note lives in (every folder, for a note at the top) is stressed
     const outside = !(ownFolder && r.path.startsWith(ownFolder));
     const verbs = joinWords(r.verbs.map((v, i) => (i ? VERB_WORDS[v].toLowerCase() : VERB_WORDS[v])));
@@ -83,7 +92,7 @@ export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOpti
   }
   for (const o of g.opens) {
     out.push({ text: `Open ${o.type} notes in ${o.path} when you tap one`, stress: false });
-    if (g.allow.some((r) => r.verbs.includes("create") && (r.path.startsWith(o.path) || o.path.startsWith(r.path)))) out.push({ text: `Tag the notes it adds in ${o.path} as ${o.type}`, stress: false });
+    if (g.allow.some((r) => r.verbs.includes("create") && isFolder(r.path) && (r.path.startsWith(o.path) || o.path.startsWith(r.path)))) out.push({ text: `Tag the notes it adds in ${o.path} as ${o.type}`, stress: false });
   }
   out.push(...appLines(g.app));
   if (g.pickOne) out.push({ text: "Work in one of your vaults at a time: the one you pick", stress: false });

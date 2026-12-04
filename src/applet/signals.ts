@@ -15,7 +15,7 @@
 //                                   applet, by someone else with `others`)
 // Opening the applet makes the count 0. `via` (a push gateway) is where the count goes, so the person's other devices
 // and closed phone have it: an opaque id for the applet, the signal's id and the number, nothing else.
-import { plain, hasOnly, hasHidden, safePrefix } from "./contract.ts";
+import { folderWithin, plain, hasOnly, hasHidden, safePrefix } from "./contract.ts";
 import type { Manifest } from "./manifest.ts";
 import { hostWords, normalUrl, type Service } from "./services.ts";
 
@@ -65,7 +65,7 @@ export function parseSignals(raw: unknown, m: Manifest, services: readonly Servi
       if (f.vault !== "here" || !hasOnly(f, ["vault", "path", "type", "others"])) return fail(`${x.id}: a vault's signal is {vault: "here", path, type?, others?}`);
       const path = safePrefix(f.path);
       if (!path || path.length > SIGNAL_LIMITS.path || hasHidden(path)) return fail(`${x.id}: from.path is a folder, like Ideas/`);
-      if (!m.allow.some((r) => r.verbs.includes("read") && path.startsWith(r.path))) return fail(`${x.id}: it can count only notes it may read (${path} isn't one of its folders)`);
+      if (!m.allow.some((r) => r.verbs.includes("read") && folderWithin([r.path], path))) return fail(`${x.id}: it can count only notes it may read (${path} isn't one of its folders)`);
       if (f.type !== undefined && (typeof f.type !== "string" || f.type.length > 60 || !TYPE.test(f.type))) return fail(`${x.id}: from.type is a tag`);
       if (f.others !== undefined && f.others !== true) return fail(`${x.id}: from.others is true or left out`);
       from = { kind: "vault", path, ...(f.type ? { type: f.type as string } : {}), ...(f.others ? { others: true as const } : {}) };

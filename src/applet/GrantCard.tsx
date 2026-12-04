@@ -12,6 +12,7 @@ import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import { Glyph } from "../ui/Glyph";
 import { siteOfHost } from "../vault/site";
 import { grantLines, type Grant } from "./grant";
+import { isFolder } from "./contract";
 import type { LineOptions } from "./services";
 import { importLines, type Imported } from "./resolveImports";
 import { alsoLine, askedOf, changeOf, DETAIL, faceOf, faceText, type FaceLine } from "./face";
@@ -57,8 +58,10 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
     const rule = notes.get(l.lead);
     if (rule) {
       const writes = rule.verbs.some((v) => v !== "read");
-      rows.push({ mark: writes ? "✎" : "◫", title: `${writes ? "Write in" : "Read"} ${folderName(rule.path)}`, line: l, text: t, detail: ({ vault, host }) => <>
-        <table className="grant-table"><thead><tr><th scope="col">Folder</th><th scope="col">Read</th><th scope="col">Create</th><th scope="col">Update</th><th scope="col">Delete</th></tr></thead>
+      // (a rule may name one note, its settings: Settings/<Name>, T-568)
+      const one = !isFolder(rule.path);
+      rows.push({ mark: writes ? "✎" : "◫", title: one ? `${writes ? "Keep" : "Read"} ${rule.path}` : `${writes ? "Write in" : "Read"} ${folderName(rule.path)}`, line: l, text: t, detail: ({ vault, host }) => <>
+        <table className="grant-table"><thead><tr><th scope="col">{one ? "Note" : "Folder"}</th><th scope="col">Read</th><th scope="col">Create</th><th scope="col">Update</th><th scope="col">Delete</th></tr></thead>
           <tbody><tr><th scope="row">{rule.path || "every folder"}</th>{(["read", "create", "update"] as const).map((v) => <td key={v}>{rule.verbs.includes(v) ? "✓" : "–"}</td>)}<td>–</td></tr></tbody></table>
         <p>Towards: <strong>{vault}</strong>{host ? <> on {host}</> : null}. Your hub's scope: <code>vault:{vault}:{writes ? "write" : "read"}</code>.</p>
       </> });

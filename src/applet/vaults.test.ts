@@ -669,3 +669,98 @@ describe("body_rev and if_body_rev on vaults (core #210)", () => {
     expect(keptReads).toHaveLength(1);
   });
 });
+
+describe("vaults.move within a vault: any applet with vaults (T-568)", () => {
+  const inbox = { id: "a", path: "Inbox/rye", body: "rye flour", types: [], tags: [], fields: {}, updatedAt: "2026-11-20T00:00:00.000Z" };
+  it("moves a note to another folder of its vault, renamed, with no tap and no Vault of its own: the same note, a new path", async () => {
+    const { call, calls } = setup(["vaults"], { a: inbox });
+    expect(await call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Projects", name: "Rye flour" })).toEqual({ id: "a", vault: "home", path: "Projects/Rye flour" });
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", path: "/records/a", body: { path: "Projects/Rye flour", if_updated_at: inbox.updatedAt } });
+    // without a name it keeps its own
+    const again = setup(["vaults"], { a: inbox });
+    expect(await again.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas" })).toMatchObject({ path: "Ideas/rye" });
+  });
+  it("to another vault it is still Parachute's own Vault's alone, and only during a tap", async () => {
+    await expect(setup(["vaults"], { a: inbox }).call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "letters", folder: "" })).rejects.toMatchObject({ code: "not_granted" });
+    const deps = { list: () => [{ key: "home", level: "write" }, { key: "letters", level: "write" }], moves: { tapped: () => false } } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    await expect(router.call("vaults", "move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "letters", folder: "" }, {}, { charge() {}, closed: () => false })).rejects.toThrow(/tap/);
+  });
+  it("a published note moves within its vault only after the person's yes (its link stays); never into the saved views' folder", async () => {
+    const published = { ...inbox, tags: ["publish"] };
+    const yes = setup(["vaults"], { a: published }, { yes: true });
+    expect(await yes.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas" })).toMatchObject({ path: "Ideas/rye" });
+    expect(yes.asked).toEqual(["Move “Inbox/rye”?"]);
+    const no = setup(["vaults"], { a: published }, { yes: false });
+    await expect(no.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas" })).rejects.toThrow(/not_confirmed/);
+    expect(no.calls.some((c) => c.method === "PATCH")).toBe(false);
+    const views = setup(["vaults"], { a: inbox });
+    await expect(views.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Parachute/Views/mine" })).rejects.toThrow();
+    expect(views.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+  it("a name with a folder in it, or none, is refused; so is a version changed since, and the app's own places", async () => {
+    const { call, calls } = setup(["vaults"], { a: inbox });
+    for (const name of ["a/b", " ", "..", ".hidden", "x\u0000"]) await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas", name })).rejects.toThrow();
+    await expect(call("move", { vault: "home", id: "a", if_updated_at: "2026-01-01T00:00:00.000Z", to: "home", folder: "Ideas" })).rejects.toThrow(/conflict/);
+    await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Applets" })).rejects.toThrow();
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+});
+
+describe("the kit's settings through vaults (settings.vaults(key), T-568), against this module", () => {
+  // a vault of records by path, behind the module's own checks: what the kit asks must pass them
+  function served() {
+    const recs = new Map<string, Record<string, unknown>>();
+    for (let i = 0; i < 30; i++) recs.set(`Settings/Other ${i}`, { id: `o${i}`, path: `Settings/Other ${i}`, body: "", types: [], tags: [], fields: {}, updatedAt: `2026-11-20T00:00:${String(i).padStart(2, "0")}.000Z` });
+    let n = 0;
+    const deps: VaultsDeps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
+      door: async () => "records",
+      applets: async () => [],
+      async request(_v, method, path, body) {
+        if (path.startsWith("/types") || path.startsWith("/tags")) return [];
+        const one = /^\/records\/([^?/]+)/.exec(path);
+        if (method === "GET" && one) { const id = decodeURIComponent(one[1]); const r = [...recs.values()].find((x) => x.id === id); if (!r) throw new Error("404 not found"); return r; }
+        if (method === "GET") {
+          const u = new URLSearchParams(path.slice(path.indexOf("?") + 1));
+          const all = [...recs.values()].filter((r) => String(r.path).startsWith(u.get("path_prefix") ?? "")).sort((a, b) => String(a.path).localeCompare(String(b.path)));
+          const off = Number(u.get("offset") ?? 0), lim = Number(u.get("limit") ?? 50);
+          return all.slice(off, off + lim);
+        }
+        const b = body as Record<string, unknown>;
+        if (method === "POST") { const r = { id: `s${++n}`, path: b.path, body: b.body, fields: b.fields ?? {}, types: [], tags: [], updatedAt: `2026-12-04T00:00:0${n}.000Z` }; recs.set(String(b.path), r); return r; }
+        if (method === "PATCH" && one) { const r = [...recs.values()].find((x) => x.id === decodeURIComponent(one[1]))!; const next = { ...r, fields: { ...(r.fields as object), ...(b.fields as object) }, body: b.body ?? r.body, updatedAt: `2026-12-04T00:01:0${++n}.000Z` }; recs.set(String(r.path), next); return next; }
+        throw new Error("unexpected");
+      },
+      watch: () => () => {},
+      access: async () => { throw new Error("unused"); },
+      revoke: async () => {},
+      readOnly: async () => {},
+      confirm: async () => "yes",
+      emit: () => {},
+    };
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const call = (method: string, params: unknown) => router.call("vaults", method, params, {}, { charge() {}, closed: () => false });
+    // the frame's `vaults`, as frameKit hands each call over
+    const vaults = {
+      query: (vault: string, q: Record<string, unknown>) => call("query", { vault, ...q }),
+      get: (vault: string, id: string) => call("get", { vault, id }),
+      create: (vault: string, rec: unknown) => call("create", { vault, bytes: enc(rec) }),
+      update: (vault: string, id: string, change: unknown) => call("update", { vault, id, bytes: enc(change) }),
+    };
+    return { recs, vaults };
+  }
+  it("reads nothing there as the defaults, saves the record, and reads it back, past a first page of other settings", async () => {
+    const { settings } = await import("../kit/settings");
+    const { recs, vaults } = served();
+    (globalThis as unknown as { parachute: unknown }).parachute = { vaults };
+    const s = settings("Zeta", { folder: "Inbox/" }, { store: settings.vaults("home") });
+    expect(await s.read()).toEqual({ values: { folder: "Inbox/" }, saved: false });
+    await s.save({ folder: "Ideas/" });
+    expect(recs.get("Settings/Zeta")).toMatchObject({ fields: { folder: "Ideas/" } });
+    expect(await s.read()).toEqual({ values: { folder: "Ideas/" }, saved: true });
+    await s.save({ folder: "Later/" });
+    expect(await s.read()).toEqual({ values: { folder: "Later/" }, saved: true });
+    expect([...recs.keys()].filter((k) => k === "Settings/Zeta")).toHaveLength(1);
+  });
+});

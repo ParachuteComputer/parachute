@@ -23,6 +23,9 @@ export const PART_LEVEL = {
   // what applets drew by hand most (T-476 appletkit, call a): a figure, a status as a word, how far along, a line of things
   // (level 12: builds of level 10 and 11, from coherence and the recorder, came out before these four)
   Figure: 12, Tag: 12, Meter: 12, Row: 12,
+  // an applet's settings (T-568, docs/WRITE-AN-APPLET.md "Its settings"): its choices in a record of their own,
+  // Settings/<Name>, which a rule may name; and `vaults.move` within a vault, for any applet, with `vaults.list`'s `here`
+  settings: 14, useSettings: 14,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;

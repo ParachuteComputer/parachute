@@ -186,7 +186,8 @@ declare module "parachute" {
 
   // ── Whole-vault / cross-vault API (requires fields.app: ["vaults"] / ["sharing"]) ──
   export const vaults: {
-    list(): Promise<{ key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null; connector: string; view: string | null; reach: "this-device" | "network" | "anyone" }[]>;
+    /** `here`: the vault the applet runs in (level 14). */
+    list(): Promise<{ key: string; name: string; host: string; mine: boolean; home: boolean; here?: boolean; level: "read" | "write" | null; connector: string; view: string | null; reach: "this-device" | "network" | "anyone" }[]>;
     hubs(): Promise<{ host: string; address: string | null; vaults: string[] }[]>;
     /** During a tap: the shell's own sheet, which vaults this applet may reach (docs/ACCESS.md proposal 5). It never
      *  sees the list picked from; after a change the applet starts again on the new pick. */
@@ -207,8 +208,10 @@ declare module "parachute" {
     openOther?(ref: string): Promise<{ ok: true }>;
     /** Parachute's own Vault: the shell's New vault screen, during a tap. */
     newVault?(share?: { vault: string; folder: string }): Promise<{ ok: true }>;
-    /** Parachute's own Vault: move a note to another folder ("" none) or vault, during a tap. */
-    move?(vault: string, id: string, ifUpdatedAt: string, to: string, folder: string): Promise<{ id: string; vault: string; path: string }>;
+    /** A note to another folder ("" none) of the same vault (`to` the vault it is in), `name` its new name if given: the
+     *  same note, a new path (level 14; before, Parachute's own Vault only). To another vault (a copy there, the original
+     *  deleted): Parachute's own Vault only, during a tap. */
+    move?(vault: string, id: string, ifUpdatedAt: string, to: string, folder: string, name?: string): Promise<{ id: string; vault: string; path: string }>;
     types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
@@ -433,6 +436,36 @@ declare module "parachute" {
   export function toast(text: string, opts?: { error?: boolean }): void;
   export function still(): boolean;
   export function useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void];
+  /** Where an applet's settings record is kept: the applet's own vault through `vault` by default. */
+  export interface SettingsStore {
+    get(path: string): Promise<{ id: string; updatedAt?: string | null; fields?: Record<string, unknown> | null; body?: string | null } | null>;
+    create(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<{ id: string }>;
+    update(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<{ id: string }>;
+  }
+  export interface SettingsOptions<T> {
+    /** What the choices mean, in plain words: the record's body under its heading. */
+    explain?: (values: T) => string;
+    /** The applet's name as the body says it (the record's name by default). */
+    title?: string;
+    /** Where the record is kept (default: this vault, through `vault`; `settings.vaults(key)`: a vault through `vaults`). */
+    store?: SettingsStore;
+  }
+  /** An applet's settings record, `Settings/<name>` (level 14): its fields hold the choices, its body says what they
+   *  mean. Ask for it in `access` like any note: `{ path: "Settings/<name>", verbs: [read, create, update] }`. Never the
+   *  applet's own record, never `useSaved` (one device only). Reading writes nothing; `save` makes or changes it. */
+  export const settings: {
+    <T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): {
+      path: string;
+      read(): Promise<{ values: T; saved: boolean }>;
+      save(values: T): Promise<T>;
+      body(values: T): string;
+    };
+    /** The store for a vault reached through `vaults` (an applet held to the vault the person picked). */
+    vaults(key: string): SettingsStore;
+  };
+  /** An applet's settings as state (level 14): the defaults, then the record's choices once read; `save` shows the new
+   *  choices at once and keeps them in `Settings/<name>`. */
+  export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }];
   export function useTheme(): Record<string, string> | null;
   export function voiceNote(recording: { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] }, create: (body: string) => Promise<{ id: string; updatedAt?: string | null; body_rev?: string | null }>): Promise<unknown>;
   export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { /** the line to show while this note waits for its words; null once they are in */ say(body: string | null | undefined): string | null; /** the note's text without the hub's marker */ strip(body: string | null | undefined): string; again(): void };

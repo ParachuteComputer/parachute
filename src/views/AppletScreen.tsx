@@ -694,6 +694,8 @@ export default function AppletScreen() {
       // Connect gives one address per door the person holds a vault on
       ...(officialOf(entry.noteId) === "vault" ? { lists: { tapped: () => tappingIn(() => frameEl.current), go: (path: string) => navRef.current(path) } } : {}),
       ...(officialOf(entry.noteId) === "connect" ? { everyHub: true } : {}),
+      // the vault it runs in, marked in its list (T-568: Capture held to one vault of the several it may work in)
+      here: rec.key,
       // the shell's own picker, as `app.pick` opens it: only while the person taps in this applet
       // (a Notion export carries its images: up to the import's own limit, not an attachment's 25 MB)
       pick: (accept, multiple) => (tappingIn(() => frameEl.current) ? device.pick(accept, multiple, IMPORT_MAX, "Parachute reads it and writes it into this vault, under Notion/.") : Promise.reject(notTapped())),

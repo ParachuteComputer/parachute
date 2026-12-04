@@ -27,6 +27,13 @@ their AI writes into their home shows in Applets, where its card asks; one their
 has written in the home vault: the vault's writers list (`GET <vault>/api/writers`) names a writer that is neither a
 person nor Parachute. Journal and Capture are in Applets, one tap to pin.
 
+**Capture works with no AI and no setup** (T-568). Written or said, a capture lands in `Inbox/`, named by its first words
+(a voice note: *Voice note* and when). Chips under the box (*Note · Task · Book · Put it in…*) change that for one
+capture; **Settings** (its top right) keeps for good where captures land, which chips show, and a type or tag for every
+one, in the vault as the note `Settings/Capture` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)). A tap on a
+capture in its list opens it, or sorts it by hand: **Move to…** (a folder, a new name) and **Make it a…** (a type).
+Beyond `Inbox/` it works through `vaults`, held to the one vault it works in.
+
 Vault, Journal, Capture, Recorder and Home are each one of Parachute's own applets (`applets/vault`, `journal`, `capture`, `recorder`, `home`), at
 `/v/<home>/a/parachute:<name>`. Settings → **Your bar** shows the chooser only when there are two or more bundles, and
 **See what a new person sees** (this device only; it writes nothing, and while it is on every change says to turn it off first).

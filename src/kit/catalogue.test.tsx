@@ -36,7 +36,7 @@ describe("the catalogue lists the kit", () => {
     }
   });
   it("most parts are drawn live: only those that need a vault, the microphone or the whole screen are not", () => {
-    expect(CATALOGUE.filter((e) => e.live === false).map((e) => e.name).sort()).toEqual(["Link", "Linked", "Page", "Pages", "Record", "link", "useTranscripts", "voiceNote"].sort());
+    expect(CATALOGUE.filter((e) => e.live === false).map((e) => e.name).sort()).toEqual(["Link", "Linked", "Page", "Pages", "Record", "link", "useTranscripts", "voiceNote", "settings", "useSettings"].sort());
   });
   it("each layout class is a rule in the kit's sheet", () => {
     const css = read("src/kit/parts.css");
