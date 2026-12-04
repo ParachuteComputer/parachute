@@ -598,7 +598,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           }
           // a new name: one plain name, no folder in it
           const name = p.name === undefined ? null : p.name.trim();
-          if (name !== null && (!name || /[/\\\u0000-\u001f]/.test(name) || hasHidden(name) || name === "." || name === "..")) throw refuse("that isn't a name a note can have");
+          if (name !== null && (!name || name.startsWith(".") || /[/\\\u0000-\u001f]/.test(name) || hasHidden(name))) throw refuse("that isn't a name a note can have");
           held(p.vault); held(p.to); ctx.charge(6);
           // both vaults held for writing: a move out of (or into) one held for reading is refused before anything is copied
           const lv = (k: string) => deps.list().find((x) => x.key === k)?.level ?? null;

@@ -680,8 +680,11 @@ describe("vaults.move within a vault: any applet with vaults (T-568)", () => {
     const again = setup(["vaults"], { a: inbox });
     expect(await again.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas" })).toMatchObject({ path: "Ideas/rye" });
   });
-  it("to another vault it is still Parachute's own Vault's alone", async () => {
+  it("to another vault it is still Parachute's own Vault's alone, and only during a tap", async () => {
     await expect(setup(["vaults"], { a: inbox }).call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "letters", folder: "" })).rejects.toMatchObject({ code: "not_granted" });
+    const deps = { list: () => [{ key: "home", level: "write" }, { key: "letters", level: "write" }], moves: { tapped: () => false } } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    await expect(router.call("vaults", "move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "letters", folder: "" }, {}, { charge() {}, closed: () => false })).rejects.toThrow(/tap/);
   });
   it("a published note moves within its vault only after the person's yes (its link stays); never into the saved views' folder", async () => {
     const published = { ...inbox, tags: ["publish"] };
@@ -697,7 +700,7 @@ describe("vaults.move within a vault: any applet with vaults (T-568)", () => {
   });
   it("a name with a folder in it, or none, is refused; so is a version changed since, and the app's own places", async () => {
     const { call, calls } = setup(["vaults"], { a: inbox });
-    for (const name of ["a/b", " ", "..", "x\u0000"]) await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas", name })).rejects.toThrow();
+    for (const name of ["a/b", " ", "..", ".hidden", "x\u0000"]) await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas", name })).rejects.toThrow();
     await expect(call("move", { vault: "home", id: "a", if_updated_at: "2026-01-01T00:00:00.000Z", to: "home", folder: "Ideas" })).rejects.toThrow(/conflict/);
     await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Applets" })).rejects.toThrow();
     expect(calls.some((c) => c.method === "PATCH")).toBe(false);

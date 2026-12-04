@@ -73,7 +73,7 @@ describe("settings", () => {
     expect(r.body).toMatch(/Capture/);
   });
 
-  it("an update names the version it read (if_updated_at), and a change made meanwhile is read again, not written over blindly", async () => {
+  it("an update names the version it read just before writing (if_updated_at): one changed since the screen read it is read again, and the save is the last word", async () => {
     const s = settings("Capture", DEFAULTS, { explain });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });
     const was = vault.recs.get("Settings/Capture")!;

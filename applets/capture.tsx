@@ -181,7 +181,7 @@ export default function Capture() {
 
   const chips = here ? c.chips : [];
   const t = now();
-  return <Page title="Capture" onRefresh={() => Promise.all([load(), state.reload()])} aside={here ? <Button small kind="quiet" aria-label="Capture settings" onClick={() => setScreen("settings")}>Settings</Button> : undefined}>
+  return <Page title="Capture" onRefresh={() => Promise.all([load(), state.reload()])} aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}>
     <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={setText} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
       <Record note={voiced} onRecorded={recorded} disabled={busy} label="Say it: record a voice note">Say it</Record>
     </Write>

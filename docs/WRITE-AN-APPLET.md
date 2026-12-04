@@ -491,8 +491,9 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
 ```
 
 - **Nothing until saved.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
-  `Settings/<Name>`, later ones change it, naming the version read (`if_updated_at`; one changed meanwhile, by the
-  person's AI or another device, is read again first).
+  `Settings/<Name>`, later ones change it. A save reads the record just before it writes and names that version
+  (`if_updated_at`, read again if it changes in between): what the person saves last is what holds, over a change
+  their AI made while the screen was open.
 - **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
   yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
   kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
