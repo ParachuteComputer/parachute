@@ -8,6 +8,7 @@ pub mod approve;
 mod cards;
 pub mod door;
 mod files;
+mod hubwindow;
 mod recorder;
 pub mod pictures;
 pub mod program;
@@ -29,18 +30,32 @@ use tauri::{Runtime, Url};
 /// this port: the shell catches the navigation in its own webview (`signin_return`) and hands the code to the app.
 pub const SIGNIN_RETURN: &str = "http://127.0.0.1:47219/oauth/callback";
 
-/// The app's own address for its sign-in callback, with the hub's query.
-fn app_callback(query: Option<&str>) -> Option<Url> {
-    let base = if tauri::is_dev() {
+/// The origin the app's own pages load from: the dev server in a debug build, else Tauri's own scheme.
+fn app_base() -> &'static str {
+    if tauri::is_dev() {
         "http://localhost:1420"
     } else if cfg!(any(target_os = "android", target_os = "windows")) {
         "https://tauri.localhost"
     } else {
         "tauri://localhost"
-    };
-    let mut url = Url::parse(&format!("{base}/oauth/callback")).ok()?;
+    }
+}
+
+/// The app's own address for `path`, with `query`.
+fn app_page(path: &str, query: Option<&str>) -> Option<Url> {
+    let mut url = Url::parse(app_base()).ok()?.join(path).ok()?;
     url.set_query(query);
     Some(url)
+}
+
+/// The app's own address for its sign-in callback, with the hub's query.
+fn app_callback(query: Option<&str>) -> Option<Url> {
+    app_page("/oauth/callback", query)
+}
+
+/// Is this one of the app's own pages? (tauri:// origins are opaque to `Url::origin`, so the parts are compared.)
+fn is_app_page(url: &Url) -> bool {
+    Url::parse(app_base()).is_ok_and(|b| b.scheme() == url.scheme() && b.host_str() == url.host_str() && b.port_or_known_default() == url.port_or_known_default())
 }
 
 /// Is this the hub sending the person back (the exact loopback address the shell registers)?
@@ -48,7 +63,8 @@ fn is_signin_return(url: &Url) -> bool {
     url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == Some(47219) && url.path() == "/oauth/callback"
 }
 
-/// Catches the hub's redirect to `SIGNIN_RETURN` in the main webview and loads the app's own callback instead.
+/// Catches the hub's redirect to `SIGNIN_RETURN` and loads the app's own callback instead. On desktop the hub's pages
+/// are in a window of their own (hubwindow.rs), which catches it there; on a phone, in the main webview.
 /// On Android, once the app's callback has loaded, the sign-in's pages (the hub's, and the app's page that went there)
 /// leave the webview's history: the phone's Back at the app's first screen then leaves the app, as Back at a phone
 /// app's first screen does, rather than stepping back into the hub's "Approve Parachute?" page (T-476 Android walk,
@@ -68,6 +84,11 @@ fn signin_return<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
         })
         .on_navigation(|webview, url| {
+            // desktop: no page from elsewhere loads in the app's window; a hub's page opens in a window of its own
+            #[cfg(desktop)]
+            if let Some(allow) = hubwindow::on_navigation(webview, url) {
+                return allow;
+            }
             if !is_signin_return(url) {
                 return true;
             }
@@ -156,84 +177,7 @@ pub fn run() {
         .manage(levels::LevelsState::default())
         .manage(notify::NotifyState::default())
         .manage(notify::SignalState::default())
-        .invoke_handler(tauri::generate_handler![
-            app_version,
-            webview_runtime,
-            updates::update_feed,
-            updates::update_install,
-            files::open_link,
-            pictures::web_picture,
-            files::save_file,
-            recorder::rec_available,
-            recorder::rec_start,
-            recorder::rec_status,
-            recorder::rec_pause,
-            recorder::rec_resume,
-            recorder::rec_stop,
-            recorder::rec_list,
-            recorder::rec_part,
-            recorder::rec_rename,
-            recorder::rec_note,
-            recorder::rec_remove,
-            saved::saved_get,
-            saved::saved_put,
-            saved::saved_file_put,
-            saved::saved_file_get,
-            saved::saved_file_drop,
-            saved::saved_file_keys,
-            approve::approval_sign,
-            approve::passcode_set,
-            levels::levels_status,
-            levels::levels_raise,
-            levels::levels_lower,
-            levels::levels_adopt,
-            levels::idle_touch,
-            levels::idle_unlock,
-            key::key_status,
-            cards::svc_card_view,
-            cards::svc_card_trust,
-            cards::svc_card_answer,
-            cards::svc_card_sent,
-            cards::svc_secret_view,
-            cards::svc_secret_send,
-            cards::svc_secret_forget,
-            keyring::keyring_status,
-            keyring::keyring_make_approval,
-            keyring::keyring_remove_approval,
-            keyring::keyring_enrollment,
-            keyring::approvers_add,
-            keyring::approvers_remove,
-            key::key_create,
-            key::key_import,
-            key::key_forget,
-            pairing::pair_start,
-            pairing::pair_confirm,
-            pairing::pair_cancel,
-            door::key_sign_in,
-            door::hub_vaults,
-            door::hub_home_records,
-            door::hub_sharing_tool,
-            door::hub_accept_invite,
-            services::svc_open,
-            services::svc_close,
-            services::svc_relay_auth,
-            services::svc_sign_event,
-            services::svc_http,
-            services::svc_upload,
-            services::svc_clean_image,
-            services::svc_media,
-            services::svc_private_open,
-            services::svc_private_save,
-            services::svc_token_set,
-            services::svc_token_has,
-            services::svc_log,
-            notify::notify_set,
-            notify::notify_open_settings,
-            notify::push_status,
-            notify::push_setup,
-            notify::push_register,
-            notify::push_signals
-        ])
+        .invoke_handler(commands())
         .setup(|app| {
             #[cfg(any(desktop, target_os = "ios"))]
             {
@@ -248,13 +192,103 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running Parachute");
+}
+
+/// The app's commands, for its own pages only: build.rs reads this list into the app's ACL manifest, and
+/// capabilities/app.json grants each to the main window's local origin (hubwindow.rs says why).
+fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        app_version,
+        webview_runtime,
+        updates::update_feed,
+        updates::update_install,
+        files::open_link,
+        pictures::web_picture,
+        files::save_file,
+        recorder::rec_available,
+        recorder::rec_start,
+        recorder::rec_status,
+        recorder::rec_pause,
+        recorder::rec_resume,
+        recorder::rec_stop,
+        recorder::rec_list,
+        recorder::rec_part,
+        recorder::rec_rename,
+        recorder::rec_note,
+        recorder::rec_remove,
+        saved::saved_get,
+        saved::saved_put,
+        saved::saved_file_put,
+        saved::saved_file_get,
+        saved::saved_file_drop,
+        saved::saved_file_keys,
+        approve::approval_sign,
+        approve::passcode_set,
+        levels::levels_status,
+        levels::levels_raise,
+        levels::levels_lower,
+        levels::levels_adopt,
+        levels::idle_touch,
+        levels::idle_unlock,
+        key::key_status,
+        cards::svc_card_view,
+        cards::svc_card_trust,
+        cards::svc_card_answer,
+        cards::svc_card_sent,
+        cards::svc_secret_view,
+        cards::svc_secret_send,
+        cards::svc_secret_forget,
+        keyring::keyring_status,
+        keyring::keyring_make_approval,
+        keyring::keyring_remove_approval,
+        keyring::keyring_enrollment,
+        keyring::approvers_add,
+        keyring::approvers_remove,
+        key::key_create,
+        key::key_import,
+        key::key_forget,
+        pairing::pair_start,
+        pairing::pair_confirm,
+        pairing::pair_cancel,
+        door::key_sign_in,
+        door::hub_vaults,
+        door::hub_home_records,
+        door::hub_sharing_tool,
+        door::hub_accept_invite,
+        hubwindow::hub_window_show,
+        hubwindow::hub_window_close,
+        services::svc_open,
+        services::svc_close,
+        services::svc_relay_auth,
+        services::svc_sign_event,
+        services::svc_http,
+        services::svc_upload,
+        services::svc_clean_image,
+        services::svc_media,
+        services::svc_private_open,
+        services::svc_private_save,
+        services::svc_token_set,
+        services::svc_token_has,
+        services::svc_log,
+        notify::notify_set,
+        notify::notify_open_settings,
+        notify::push_status,
+        notify::push_setup,
+        notify::push_register,
+        notify::push_signals
+    ]
+}
+
+/// tauri.conf.json, the app's assets and its compiled ACL (capabilities/, and the manifest build.rs made).
+fn context<R: Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
 }
 
 /// The app's version, from tauri.conf.json.
 #[tauri::command]
-fn app_version(app: tauri::AppHandle) -> String {
+fn app_version<R: Runtime>(app: tauri::AppHandle<R>) -> String {
     app.package_info().version.to_string()
 }
 
@@ -378,6 +412,43 @@ mod tests {
             "https://hub.example/oauth/callback?code=a",
         ] {
             assert!(!is_signin_return(&Url::parse(other).unwrap()), "{other}");
+        }
+    }
+
+    /// Tauri's own ACL, with this app's compiled capabilities and manifest (T-576): every app command answers the main
+    /// window's local origin only. A hub's page, in the main window (a phone) or in the hub's window (desktop), and even
+    /// an app page loaded in another window, is refused before the command runs.
+    #[test]
+    fn only_the_apps_own_pages_reach_its_commands() {
+        use tauri::{ipc::{CallbackFn, InvokeBody}, webview::InvokeRequest};
+        let app = tauri::test::mock_builder().invoke_handler(commands()).build(context()).unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let hub = tauri::WebviewWindowBuilder::new(&app, hubwindow::LABEL, Default::default()).build().unwrap();
+        let ask = |w: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, url: &str| {
+            tauri::test::get_ipc_response(w, InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: Url::parse(url).unwrap(),
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+            .map(|r| r.deserialize::<serde_json::Value>().unwrap())
+            .map_err(|e| e.to_string())
+        };
+        let local = format!("{}/", app_base());
+        assert_eq!(ask(&main, "app_version", &local), Ok(serde_json::json!(app.package_info().version.to_string())));
+        let granted: serde_json::Value = serde_json::from_str(include_str!("../capabilities/app.json")).unwrap();
+        let commands: Vec<String> = granted["permissions"].as_array().unwrap().iter()
+            .map(|p| p.as_str().unwrap().strip_prefix("allow-").unwrap().replace('-', "_")).collect();
+        assert!(commands.len() > 70 && commands.iter().any(|c| c == "key_sign_in"), "{commands:?}");
+        for cmd in &commands {
+            for (w, url) in [(&main, "https://hub.example/oauth/authorize"), (&main, "http://127.0.0.1:47219/oauth/callback"),
+                (&main, "http://localhost:1421/"), (&hub, "https://hub.example/"), (&hub, local.as_str())] {
+                let said = ask(w, cmd, url);
+                assert!(matches!(&said, Err(e) if e.contains("not allowed")), "{cmd} from {url} in {}: {said:?}", w.label());
+            }
         }
     }
 
