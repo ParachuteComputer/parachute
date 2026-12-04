@@ -1,0 +1,138 @@
+// The kit's settings record (docs/WRITE-AN-APPLET.md "Its settings"): an applet's choices live in a record of their own
+// beside it, `Settings/<Name>`: fields hold the choices, the body says what they mean. Never in the applet's record,
+// never in what this device keeps (useSaved). The vault here stands in for the shell's (the frame's `vault`); the same
+// helper through `vaults` on a picked vault is the second store.
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settings, useSettings } from "./settings";
+
+type Rec = { id: string; path: string; updatedAt: string; fields: Record<string, unknown>; body: string };
+/** A vault of records by path, as the frame's `vault` answers: null for a path that isn't there; a write that names an
+ *  older version is refused (409), as the hub does. */
+function fakeVault() {
+  const recs = new Map<string, Rec>();
+  let n = 0;
+  const stamp = () => `2026-12-04T10:00:${String(++n).padStart(2, "0")}.000Z`;
+  const v = {
+    recs,
+    getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? [...recs.values()].find((x) => x.id === ref); return r ? { ...r } : null; }),
+    createRecord: vi.fn(async (o: { path: string; body: string; fields?: Record<string, unknown> }) => {
+      if (recs.has(o.path)) throw Object.assign(new Error("conflict"), { status: 409 });
+      const r: Rec = { id: `id${n}`, path: o.path, updatedAt: stamp(), fields: { ...(o.fields ?? {}) }, body: o.body };
+      recs.set(o.path, r); return { ...r };
+    }),
+    updateRecord: vi.fn(async (id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown> }) => {
+      const r = [...recs.values()].find((x) => x.id === id);
+      if (!r) throw Object.assign(new Error("not found"), { status: 404 });
+      if (c.if_updated_at !== r.updatedAt) throw Object.assign(new Error("conflict: edited elsewhere"), { status: 409 });
+      const next: Rec = { ...r, updatedAt: stamp(), fields: { ...r.fields, ...(c.fields ?? {}) }, body: c.body ?? r.body };
+      recs.set(r.path, next); return { ...next };
+    }),
+  };
+  return v;
+}
+
+const saved = { get: vi.fn(() => undefined), set: vi.fn() };
+let vault: ReturnType<typeof fakeVault>;
+beforeEach(() => {
+  vault = fakeVault();
+  saved.get.mockClear(); saved.set.mockClear();
+  (globalThis as unknown as { parachute: unknown }).parachute = { vault, saved, storage: { set: vi.fn(), get: vi.fn() } };
+});
+afterEach(() => cleanup());
+
+const DEFAULTS = { folder: "Inbox/", chips: ["task", "book"], type: "", tag: "" };
+const explain = (v: typeof DEFAULTS) => `Captures land in ${v.folder}.`;
+
+describe("settings", () => {
+  it("reads the defaults when Settings/<Name> isn't there, and writes nothing until saved", async () => {
+    const s = settings("Capture", DEFAULTS, { explain });
+    expect(s.path).toBe("Settings/Capture");
+    const r = await s.read();
+    expect(r).toEqual({ values: DEFAULTS, saved: false });
+    expect(vault.createRecord).not.toHaveBeenCalled();
+    expect(vault.updateRecord).not.toHaveBeenCalled();
+    expect(vault.recs.size).toBe(0);
+  });
+
+  it("reads the choices from the record's fields, keeping a default for what it lacks or holds wrongly", async () => {
+    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/", chips: "not a list", other: 1 }, body: "" });
+    const r = await settings("Capture", DEFAULTS).read();
+    expect(r).toEqual({ values: { ...DEFAULTS, folder: "Ideas/" }, saved: true });
+  });
+
+  it("saves the choices in fields and what they mean in the body, as a new record the first time", async () => {
+    const s = settings("Capture", DEFAULTS, { explain });
+    await s.save({ ...DEFAULTS, folder: "Ideas/" });
+    const r = vault.recs.get("Settings/Capture")!;
+    expect(r.fields).toEqual({ ...DEFAULTS, folder: "Ideas/" });
+    expect(r.body).toContain("Captures land in Ideas/.");
+    // a plain body for people and their AI: says what the record is and where it is changed
+    expect(r.body).toMatch(/Capture/);
+  });
+
+  it("an update names the version it read (if_updated_at), and a change made meanwhile is read again, not written over blindly", async () => {
+    const s = settings("Capture", DEFAULTS, { explain });
+    await s.save({ ...DEFAULTS, folder: "Ideas/" });
+    const was = vault.recs.get("Settings/Capture")!;
+    await s.save({ ...DEFAULTS, folder: "Later/" });
+    expect(vault.updateRecord).toHaveBeenCalledWith(was.id, expect.objectContaining({ if_updated_at: was.updatedAt, fields: expect.objectContaining({ folder: "Later/" }) }));
+    // someone (an AI, another device) changes it; the next save reads it again and names the newer version
+    const now = vault.recs.get("Settings/Capture")!;
+    vault.recs.set(now.path, { ...now, updatedAt: "2026-12-04T11:00:00.000Z", fields: { ...now.fields, tag: "from-ai" } });
+    await s.save({ ...DEFAULTS, folder: "Elsewhere/" });
+    const last = vault.updateRecord.mock.calls.at(-1)!;
+    expect(last[1].if_updated_at).toBe("2026-12-04T11:00:00.000Z");
+    expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Elsewhere/");
+  });
+
+  it("never keeps choices on the device (useSaved, storage) nor writes the applet's own record", async () => {
+    const s = settings("Capture", DEFAULTS, { explain });
+    await s.read();
+    await s.save({ ...DEFAULTS, tag: "x" });
+    expect(saved.set).not.toHaveBeenCalled();
+    const paths = [...vault.createRecord.mock.calls.map((c) => c[0].path), ...vault.updateRecord.mock.calls.map((c) => [...vault.recs.values()].find((r) => r.id === c[0])?.path)];
+    expect(paths.every((p) => p === "Settings/Capture")).toBe(true);
+  });
+
+  it("a name that isn't one record's (a slash, nothing) is refused", () => {
+    expect(() => settings("Capture/x", DEFAULTS)).toThrow();
+    expect(() => settings("", DEFAULTS)).toThrow();
+  });
+
+  it("works through any store: vaults on a picked vault", async () => {
+    const made: unknown[] = [];
+    const vaults = {
+      query: vi.fn(async () => ({ records: [], more: false })),
+      get: vi.fn(),
+      create: vi.fn(async (key: string, rec: { path: string; body: string; fields: Record<string, unknown> }) => { made.push([key, rec]); return { id: "v1", path: rec.path, updatedAt: "t1", fields: rec.fields, body: rec.body }; }),
+      update: vi.fn(),
+    };
+    (globalThis as unknown as { parachute: Record<string, unknown> }).parachute.vaults = vaults;
+    const s = settings("Capture", DEFAULTS, { explain, store: settings.vaults("kitchen") });
+    expect(await s.read()).toEqual({ values: DEFAULTS, saved: false });
+    await s.save({ ...DEFAULTS, folder: "Ideas/" });
+    expect(made).toEqual([["kitchen", expect.objectContaining({ path: "Settings/Capture", fields: { ...DEFAULTS, folder: "Ideas/" } })]]);
+    expect(vault.createRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe("useSettings", () => {
+  function Shows() {
+    const [v, save, s] = useSettings("Capture", DEFAULTS, { explain });
+    return <div>
+      <p>{s.ready ? `folder ${v.folder} ${s.saved ? "saved" : "default"}` : "reading"}</p>
+      <button onClick={() => void save({ ...v, folder: "Ideas/" })}>save</button>
+    </div>;
+  }
+  it("starts on the defaults, shows the record's choices once read, and a save shows at once and lands in the record", async () => {
+    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
+    render(<Shows />);
+    await screen.findByText("folder Later/ saved");
+    await act(async () => { screen.getByText("save").click(); });
+    await screen.findByText("folder Ideas/ saved");
+    await waitFor(() => expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Ideas/"));
+    expect(saved.set).not.toHaveBeenCalled();
+  });
+});
