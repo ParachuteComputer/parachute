@@ -6,7 +6,12 @@
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
 
-test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
+// Screenshots for the walkthrough only when WALKTHROUGH_DIR is set (as e2e/mine.spec.ts does): a phone at 390 px, or with
+// WALKTHROUGH_DAYLIGHT a 1600 px screen on Daylight (black on white, for e-paper: this screen's own choice).
+const WALK = process.env.WALKTHROUGH_DIR, DAYLIGHT = !!process.env.WALKTHROUGH_DAYLIGHT;
+test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] },
+  ...(WALK ? (DAYLIGHT ? { viewport: { width: 1600, height: 1000 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 } : { viewport: { width: 390, height: 844 } }) : {}) });
+const shot = async (page: Page, name: string) => { if (!WALK) return; await page.waitForTimeout(600); await page.screenshot({ path: `${WALK}/${name}${DAYLIGHT ? "-daylight" : ""}.png` }); };
 
 type Row = { id: string; path: string; content?: string; tags?: string[]; types?: string[]; metadata?: Record<string, unknown>; fields?: Record<string, unknown> };
 const hub = () => hubState();
@@ -19,7 +24,11 @@ const clearSettings = async () => { for (const r of await under("Settings/")) if
 
 let stamp = "";
 const made = new Set<string>();
-test.beforeEach(async () => { stamp = Date.now().toString(36); await clearSettings(); });
+test.beforeEach(async ({ page }) => {
+  stamp = Date.now().toString(36);
+  await clearSettings();
+  if (DAYLIGHT) await page.addInitScript(() => { try { localStorage.setItem("parachute.screen.v1", "daylight"); } catch { /* none */ } });
+});
 test.afterEach(async () => {
   for (const p of ["Inbox/", "Ideas/", "Projects/"]) for (const r of await under(p)) if (r.path.includes(stamp) || (r.content ?? "").includes(stamp) || made.has(r.id)) await api(hub(), "DELETE", `notes/${r.id}`).catch(() => {});
   made.clear();
@@ -59,6 +68,8 @@ test("in the moment: a chip makes one capture a task; Put it in… sends one to 
   await expect(chips.getByRole("button", { name: "Note" })).toHaveAttribute("aria-pressed", "true");
 
   await chips.getByRole("button", { name: "Put it in…" }).click();
+  await app.getByRole("textbox", { name: "Write it down" }).fill("A shed on the roof");
+  await shot(page, "01-chips");
   await app.getByRole("textbox", { name: "Another folder" }).fill("Ideas");
   await app.getByRole("button", { name: "Use" }).click();
   await expect(chips.getByRole("button", { name: "In Ideas/" })).toBeVisible();
@@ -76,6 +87,7 @@ test("settings: kept in Settings/Capture (fields and a plain body), read again a
   await app.getByRole("region", { name: "Chips under the box" }).getByRole("button", { name: "Book" }).click();
   await app.getByRole("group", { name: "Every capture is a" }).getByRole("button", { name: "Task" }).click();
   await app.getByRole("textbox", { name: "Every capture gets the tag" }).fill("captured");
+  await shot(page, "02-settings");
   await app.getByRole("button", { name: "Save settings" }).click();
   await expect(app.getByText(/^Saved\. Captures land in Ideas\//)).toBeVisible();
   const s = await byPath("Settings/Capture");
@@ -91,6 +103,7 @@ test("settings: kept in Settings/Capture (fields and a plain body), read again a
   await expect(app.getByText("Saved to Ideas.")).toBeVisible();
   await expect.poll(async () => names(await byPath(`Ideas/Sketch the shed ${stamp}`))).toEqual(expect.arrayContaining(["task", "captured"]));
   await expect(app.getByRole("region", { name: "In Ideas/" })).toContainText(`Sketch the shed ${stamp}`);
+  await shot(page, "03-settings-followed");
 });
 
 test("sorting by hand from the list: Move to… a folder with a new name; Make it a… book", async ({ page }) => {
@@ -103,6 +116,7 @@ test("sorting by hand from the list: Move to… a folder with a new name; Make i
   await sheet.getByRole("button", { name: "Move to…" }).click();
   await sheet.getByRole("textbox", { name: "Folder" }).fill("Projects");
   await sheet.getByRole("textbox", { name: "Name" }).fill(`Rye flour ${stamp}`);
+  await shot(page, "04-move-to");
   await sheet.getByRole("button", { name: "Move it" }).click();
   await expect(app.getByText("Moved to Projects.")).toBeVisible();
   // the same note, a new path
@@ -111,6 +125,7 @@ test("sorting by hand from the list: Move to… a folder with a new name; Make i
   await app.getByRole("button", { name: new RegExp(`^The Overstory ${stamp}`) }).click();
   const sheet2 = app.getByRole("dialog", { name: `The Overstory ${stamp}` });
   await sheet2.getByRole("button", { name: "Make it a…" }).click();
+  await shot(page, "05-make-it-a");
   await sheet2.getByRole("group", { name: "Its type" }).getByRole("button", { name: "Book" }).click();
   await expect(app.getByText("Now a book.")).toBeVisible();
   await expect.poll(async () => names(await byPath(`Inbox/The Overstory ${stamp}`))).toContain("book");
