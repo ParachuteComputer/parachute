@@ -43,6 +43,8 @@ access:                      # what it may do, by folder, in the vault the note 
     allow:
       - path: Recipes/       # a folder, ending in /
         verbs: [read, create, update]   # any of read, create, update. Never delete.
+      - path: Settings/Recipe cards     # optional: its settings record, one note (below, "Its settings")
+        verbs: [read, create, update]
 search:                      # optional: what it offers to search
   - { what: recipes, vault: here, path: Recipes/ }
 screens:                     # optional: its screens; the first is the one that opens
@@ -317,6 +319,7 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `vaults.changes(vault, since, offset?)`, `vaults.compare(vault, id, before, after)`, `vaults.restore(vault, id, ix, ifUpdatedAt?)`, `vaults.remove(vault, id, ifUpdatedAt)` | With `vaults`, level 5 (Vault's Changes, [VAULT.md](VAULT.md)): what changed since an ISO time, newest first (`{ changes, deletes, more }`; each change `{ key, id, path, title, op: created \| changed \| deleted \| restored, at, via, kind, by, mine, before, after, gone, own }`, `before`/`after` the versions holding each side, null for none or for as it is now; `deletes: "hidden"` when the hub won't list deleted records to this app); a change's two sides (`{ before, after }`, each `{ path, body, fields, types?, tags? }` or null); putting a record back as a version holds it, a deleted one too (to the version read: `ifUpdatedAt` must be the record's, and none for a deleted one), which is a change of its own in history; and taking away a record an AI made (its tombstone is kept). The same refusals as `update`: never code, an applet's, a component's or the app's own records; what comes back published, or a change to one that is, asks the person first. |
 | `vaults.others()`, `vaults.hide(ref, hidden)`, `vaults.openOther(ref)` | Parachute's own Vault only (T-476); refused to any other applet. The vaults the person reaches that this device doesn't hold (`{ ref, name, host, mine, may, hidden, elsewhere, page }`), a vault hidden from its list or shown again, and one opened for reading (both during a tap). Its `vaults.list()` rows also carry `ref`, `may` (someone else's: what the person may do there, where its door said), `hidden` and `aiPage`. |
 | `vaults.words(vault)`, `vaults.say(vault, line)` | Parachute's own Vault only (T-476); refused to any other applet. What the person says of a vault for their AI, kept by the vault's door and repeated to an AI connected to every vault: `{ for, main, shared }`, or `null` from a door that keeps none. `say` sets the one line (empty clears it), during a tap; it throws the door's own words when the sign-in may not say it. |
+| `vaults.move(vault, id, ifUpdatedAt, to, folder, name?)` | With `vaults`, level 14: a note to another folder of the same vault (`to` the vault it is in; `folder` `""` for none), renamed to `name` when given (one plain name, no `/`): the same note, its id, history and links kept, as a change is (to the version read). `vaults.list()` marks the vault the applet runs in `here: true`. To another vault (a copy there, then the original deleted) is Parachute's own Vault's only, during a tap. The same refusals as `update`. |
 | `vaults.ask()` | With `vaults`, during a tap: the shell's own sheet, which vaults this applet may reach (Vault has no pick and no sheet). `{ changed }`; after a change the applet starts again on its new pick. It never sees the list the person picked from. An app from before 11-23 doesn't have it (check `typeof vaults.ask`). |
 | `vaults.access(vault)`, `vaults.publish(vault, id, on)`, `vaults.revoke(vault, noteId)`, `vaults.readOnly(vault)` | With `sharing`: what reaches a vault (this app's level, the applets allowed there on this device, the address an AI connects at); and, each after the person's yes on the app's own sheet over their tap (fails with `not_confirmed` otherwise): publish a record (the field `published`: anyone with its link can read it; unpublishing isn't asked; where the vault's `view` is null there is no link, and publishing fails with `out_of_scope` before any ask), take an applet's access back, or let Parachute only read the vault. `publish`/`published` is never a tag or field `vaults.update` or `create` gives or takes. A refused ask fails with `not_confirmed` (the person said no) or `needs_tap` (no live tap in the applet). |
 | `vaults.reach(vault)`, `vaults.manage(vault)`, `vaults.giveKey(vault, { name, can, types })`, `vaults.endReach(vault, id)`, `vaults.stopManaging(vault)` | With `sharing`, level 6 (Vault's "Who reaches", [VAULT.md](VAULT.md)): who reaches a vault, `{ managing, rows }`, `rows` null until Parachute manages it (each `{ id, name, who, app, can: read \| change \| manage \| backup, types (null: every type), until, lastUsed, self, member? }`; `who` is `agent` for an AI's key; a person the vault is shared with is one row, `member: { key, role }`, with all their sign-ins in it; a key such a person made says whose in `of`); `manage` asks the hub for the vault's admin for this visit (the app's sheet first, then the page goes to the hub and comes back to Vault's Sharing); `giveKey` makes a key for an AI (listed as an agent's), `can` `read` or `write`, `types` null or a list; the app shows its secret once on its own sheet, and the applet gets `{ name, until, types, address }`, never the secret; `endReach` ends one by its `id` (a person's row ends their membership, as `end` does); `stopManaging` gives the admin back now. `manage`, `giveKey` and `endReach` each ask on the app's own sheet first. |
@@ -411,7 +414,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13. A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
@@ -447,7 +450,7 @@ const [tab, setTab] = useSaved("tab", "inbox");        // where it was
   empty or on the person's tap. Clear a field when its words are sent, so a new version isn't held for nothing; keep a
   draft with `useSaved`, so it comes back in the new version.
 - **On this device only**, never synced and never in a vault. A draft that should follow the person to another device
-  is a note, written by the applet in its own folder.
+  is a note, written by the applet in its own folder. A choice of how the applet works is its settings (below).
 - **Gone with Revoke.** When the person revokes the applet (its menu, Settings, or on another device with their key) or
   signs out of its vault, what it saved here is removed: a draft isn't left on the device for whatever is allowed there
   next. A new version the person allows keeps it.
@@ -455,6 +458,47 @@ const [tab, setTab] = useSaved("tab", "inbox");        // where it was
   applet that runs has it, someone else's too; no word in `fields.app` is needed.
 - A plain `useState` is lost when the applet stops, as before. In an HTML applet, the calls are
   `parachute.saved.get(key)` (after `ready()`), `parachute.saved.set(key, value)` and `parachute.saved.flush()`.
+
+### Its settings
+
+**The one way an applet keeps the person's choices** (where things land, what shows, a default type): a record of their
+own beside it, `Settings/<Name>`. Its fields hold the choices; its body says in plain words what they mean, so the person
+reading their vault, and their AI, know what it is and can change it. Not in the applet's own record (a change there
+changes its code's fingerprint, asks to be allowed again, and an update to the applet would write over the choices),
+and not in `useSaved` (one device only: choices follow the person to every device). Level 14: give the record
+`"needs": 14`.
+
+Ask for the record in `access` like any note; a rule may name this one record (no trailing `/`), and it reaches that
+note alone, never a folder of that name or a note beside it:
+
+```yaml
+access:
+  - vault: here
+    allow:
+      - { path: Recipes/, verbs: [read, create, update] }
+      - { path: Settings/Recipe cards, verbs: [read, create, update] }
+```
+
+The kit does the rest (`settings` and `useSettings`):
+
+```tsx
+const DEFAULTS = { sort: "name", show: ["soup", "bread"] };
+const explain = (c: typeof DEFAULTS) => `Recipes are sorted by ${c.sort}; the shelf shows ${c.show.join(", ")}.`;
+const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, { explain });
+<Button onClick={() => void save({ ...choices, sort: "date" })}>Sort by date</Button>
+```
+
+- **Nothing until saved.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
+  `Settings/<Name>`, later ones change it, naming the version read (`if_updated_at`; one changed meanwhile, by the
+  person's AI or another device, is read again first).
+- **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
+  yes/no, a list); anything else there (a hand's typo, a choice the applet dropped) leaves the default.
+- **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
+  goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
+- Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.
+
+Capture is the worked case (`applets/capture.tsx`, `Settings/Capture`): where captures land, which chips show under
+the box, and a type or tag for every capture.
 
 ### Links
 
