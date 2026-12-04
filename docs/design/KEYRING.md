@@ -323,6 +323,7 @@ denial until Android removed the app). While they are off, Settings → Notifica
 
 | Threat | What stops it |
 |---|---|
+| A hub's page (a sign-in, an invite's hub) calls the key's or the approvals' commands | Refused by Tauri's ACL before they run: they answer the app's own origin only (SERVICES.md threat model, T-576). |
 | An applet declares its own key as an approver | `from` counts only for keys on the device's trusted list, added by the person behind the unlock. |
 | An applet approves on its own | Every approve needs a tap in its frame; the grace belongs to the applet that earned it and each use shows the shell's line. |
 | An applet posts Hermes's `/approve` | Only an applet with the `approvals` grant, during a tap (each time it is sent: `services.sign` won't sign one to hold, and one handed back signed needs a fresh tap), until Hermes takes sealed answers. The text is read as leniently as Hermes reads it (white space, controls, invisible characters and leading mentions such as `@Uni` dropped first). **Not closed:** while Hermes waits on a prompt it also takes bare words ("yes", "ok", "approve", 👍) as an approval, and refusing those would stop ordinary chat; any applet that may post in that room can say them. This ends when Hermes takes only sealed answers from the approval key. |

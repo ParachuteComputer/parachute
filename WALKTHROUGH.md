@@ -1,19 +1,32 @@
-# A calmer Allow card, applets that say when they stop, and `type` in queryRecords (T-476 gptsim)
+# A hub's page can't reach the app's commands, and on desktop it opens in its own window (T-576)
 
-**What is judged:** in a browser the Allow card leads with what the applet does and says the network truth quietly,
-for a browser (not Android); an applet that fails shows why and what to do instead of a blank frame or "Reading…"
-forever; `vault.queryRecords({ type: "book" })` works, inside the applet's folders only.
+**What is judged:** a page from another origin (a hub's sign-in, an invite's hub) gets "not allowed" for every app
+command; on desktop that page is in a window titled with its address, not in the app's window; the sign-in still comes
+back to the app.
 
-Run: the web build against the e2e hub, with screenshots
-(`PARACHUTE_CORE=<parachute-core> WALKTHROUGH_DIR=$PWD/walkthrough/stops npx playwright test e2e/stops.spec.ts --project=phone`).
-Phone shots, 412 px.
+## Run it
 
-1. `walkthrough/stops/01-allow-card.png`: the Allow card in a browser. "The card says what the applet reads. The
-   line about the internet is still there, but quiet, and it says browser, because that's where you are."
-2. `walkthrough/stops/02-refused-call.png`: an applet whose vault read was refused, with a note at its foot.
-   "When something the applet asks for is refused, you see it: what went wrong in plain words, and to tell the AI.
-   Before, this applet said Reading… forever."
-3. `walkthrough/stops/03-stopped.png`: an applet that crashed after it drew. "If an applet crashes, it says it
-   stopped, and why. Before, the frame went blank."
-4. `walkthrough/stops/04-by-type.png`: a list by type. "An AI can ask for records of one type, as it does over MCP.
-   You only get records from the folders the card allowed."
+```sh
+cargo build --manifest-path src-tauri/Cargo.toml        # the debug shell (loads the app from localhost:1420)
+xvfb-run -a node scripts/desktop-ipc.mjs src-tauri/target/debug/parachute --expect window
+cargo test --manifest-path src-tauri/Cargo.toml --lib only_the_apps_own_pages_reach_its_commands
+```
+
+Without xvfb: `broadwayd :7 &` then `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 node scripts/desktop-ipc.mjs …`.
+
+## Steps
+
+1. **The hub's window** (`walkthrough/t576/01-hub-window.png`, the real debug shell on Linux). The app sent the main
+   window to a stand-in hub's "Approve Parachute?". It opened in its own window, titled `http://127.0.0.1:47400`.
+   Narration: "A hub's page never loads in the app's window now. It gets its own, and the title is its address."
+2. **Same picture, the line in bold.** The page tried `app_version`, `key_sign_in` and `saved_get`.
+   Narration: "The page tried the app's commands. Each one: not allowed. That window has no permissions at all."
+3. **The app's window meanwhile** (`walkthrough/t576/02-signing-in.png`, the app's screen). "friends-hub.example is
+   open in its own window", with Show its window and Stop signing in.
+   Narration: "The app says where you're signing in. Close that window, or Stop, and you're back where you were."
+4. **Approve.** The hub sends the person back; the hub's window closes and the app's window takes the code
+   (`/oauth/callback`). The script prints `the sign-in came back to: …/oauth/callback?code=probe… (hub window open: false)`.
+   Narration: "Approve, and the sign-in lands back in the app, as before."
+
+Note: in the real Linux shell under Broadway the app's own screens draw as a narrow column (same on `next`; not this
+change), so step 3's screenshot is the app's screen in Chromium.

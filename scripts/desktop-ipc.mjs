@@ -6,7 +6,11 @@
 // Every probe is chosen to stop before it touches anything: saved_get with a subject no applet has, key_sign_in and
 // hub_sharing_tool with a hub address that isn't one. An answer from the command ("bad_request", "bad_hub") means the
 // page reached it; "not allowed" means Tauri's ACL refused it first.
-//   node scripts/desktop-ipc.mjs <path to the debug binary> [--expect refused|reached]
+// The hub page then sends the person back (the sign-in's loopback return), and the app's page says where it landed and
+// whether the hub's window is still open (hub_window_show, from the app's own page).
+//   node scripts/desktop-ipc.mjs <path to the debug binary> [--expect refused|window|reached]
+// refused: the hub page reached no command. window: that, and the desktop flow of src-tauri/src/hubwindow.rs (the hub
+// page in the "hub" window, the app's window on /hub-window meanwhile, the return in the app's window, the hub's closed).
 // It needs a display: run it under xvfb-run, or with GDK_BACKEND=broadway and a broadwayd. The app's data goes to a
 // throwaway home; D-Bus is cut off, so no key store on the machine is read.
 import { createServer } from "node:http";
@@ -17,7 +21,7 @@ import { join } from "node:path";
 
 const [bin, ...rest] = process.argv.slice(2);
 const expect = rest.includes("--expect") ? rest[rest.indexOf("--expect") + 1] : null;
-if (!bin) { console.error("usage: node scripts/desktop-ipc.mjs <binary> [--expect refused|reached]"); process.exit(2); }
+if (!bin) { console.error("usage: node scripts/desktop-ipc.mjs <binary> [--expect refused|window|reached]"); process.exit(2); }
 
 const probes = [
   ["app_version", {}],
@@ -38,7 +42,8 @@ const run = (where) => `<!doctype html><meta charset="utf-8"><title>${where}</ti
     catch (e) { out.results[cmd] = { err: typeof e === "string" ? e : JSON.stringify(e) }; }
   }
   await fetch("/report", { method: "POST", body: JSON.stringify(out) });
-  ${where === "app" ? `location.href = "HUB/hub";` : ""}
+  // (the hub's page gives the app's window two seconds to say where it is first)
+  ${where === "app" ? `location.href = "HUB/hub";` : `setTimeout(() => { location.href = "http://127.0.0.1:47219/oauth/callback?code=probe&state=s"; }, 2000);`}
 })();
 </script>`;
 
@@ -53,13 +58,16 @@ function server(port, page) {
         req.on("end", () => {
           const r = JSON.parse(body); reports.push(r); console.log(JSON.stringify(r, null, 2)); res.end("ok");
           // the app's window has a second or two to show where the hub's page went (a debug build answers slowly)
-          if (r.where === "hub") setTimeout(done, 2000);
+          if (r.where === "back") done();
         });
         return;
       }
       res.setHeader("content-type", "text/html");
       // the app's window, once the hub's page has gone to a window of its own (src/views/HubWindow.tsx in the real app)
-      if (req.url.startsWith("/hub-window")) { res.end(`<!doctype html><script>fetch("/report", { method: "POST", body: JSON.stringify({ where: "waiting", href: location.href }) })</script>`); return; }
+      // and where the sign-in comes back to: each reports, with whether the hub's window is open (a second's grace to close)
+      const at = req.url.startsWith("/hub-window") ? "waiting" : req.url.startsWith("/oauth/callback") ? "back" : null;
+      if (at) { res.end(`<!doctype html><script>setTimeout(async () => { const open = await window.__TAURI_INTERNALS__.invoke("hub_window_show").catch((e) => String(e));
+        fetch("/report", { method: "POST", body: JSON.stringify({ where: "${at}", href: location.href, hubOpen: open }) }) }, ${at === "back" ? 1000 : 0})</script>`); return; }
       res.end(page());
     }).listen(port, "127.0.0.1", () => ok(s));
   });
@@ -72,7 +80,7 @@ const home = mkdtempSync(join(tmpdir(), "desktop-ipc-"));
 const env = { ...process.env, HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache"),
   DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent", WEBKIT_DISABLE_COMPOSITING_MODE: "1" };
 const shell = spawn(bin, [], { env, stdio: ["ignore", "inherit", "inherit"] });
-const timeout = setTimeout(() => { console.error("FAIL: no report from the hub page in 60s"); done(); }, 60000);
+const timeout = setTimeout(() => { console.error("FAIL: the sign-in didn't come back to the app's page in 60s"); done(); }, 60000);
 await finished;
 clearTimeout(timeout);
 shell.kill();
@@ -87,6 +95,12 @@ const reached = probes.filter(([cmd]) => !refused(page.results[cmd])).map(([cmd]
 console.log(`\nthe app's own page: app_version -> ${JSON.stringify(local?.results.app_version)}`);
 console.log(`the hub page (${page.href}, webview ${page.label}): ${reached.length ? `REACHED ${reached.join(", ")}` : "every command refused"}`);
 const waiting = reports.find((r) => r.where === "waiting");
-console.log(`the app's window meanwhile: ${waiting ? waiting.href : "(no page of the app's reported)"}`);
-if (expect === "refused" && (reached.length || !local || !("ok" in local.results.app_version))) process.exit(1);
+const back = reports.find((r) => r.where === "back");
+console.log(`the app's window meanwhile: ${waiting ? `${waiting.href} (hub window open: ${waiting.hubOpen})` : "(no page of the app's reported)"}`);
+console.log(`the sign-in came back to: ${back ? `${back.href} (hub window open: ${back.hubOpen})` : "(nothing)"}`);
+const refusedAll = !reached.length && local && "ok" in local.results.app_version;
+const windowFlow = page.label === "hub" && waiting?.hubOpen === true && new URL(waiting.href).pathname === "/hub-window"
+  && back && new URL(back.href).pathname === "/oauth/callback" && new URL(back.href).searchParams.get("code") === "probe" && back.hubOpen === false;
+if (expect === "refused" && !refusedAll) process.exit(1);
+if (expect === "window" && !(refusedAll && windowFlow)) { console.error("FAIL: the desktop hub-window flow didn't hold"); process.exit(1); }
 if (expect === "reached" && !reached.length) process.exit(1);

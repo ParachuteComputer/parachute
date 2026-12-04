@@ -150,3 +150,9 @@ jobs:
         run: |
           mkdir -p dist && echo '<!doctype html>' > dist/index.html
           cargo test --locked --manifest-path src-tauri/Cargo.toml
+      # a hub's page in the real Linux webview: every command refused, the page in a window of its own, the sign-in back
+      # in the app's window (T-576). The debug shell loads its pages from localhost:1420, which the script serves.
+      - name: A hub's page can't reach the app's commands (real webview)
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml
+          xvfb-run -a node scripts/desktop-ipc.mjs src-tauri/target/debug/parachute --expect window
