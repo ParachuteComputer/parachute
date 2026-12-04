@@ -7,6 +7,9 @@
 //! every window shares the app's one webview data directory. On a phone the hub's pages stay in the main webview (one
 //! window), where the same capability refuses them every command, and Android's frames have no bridge (MainFrameOnly.kt).
 
+// a phone has one window: only the address check is used there (in the tests)
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Runtime, Url, Webview};
 
