@@ -35,12 +35,12 @@ describe("an attachment's markdown line", () => {
       expect(shown(line), line).toBe("");
   });
   test("the caption around it stays; several go; CRLF lines too", () => {
-    expect(shown(`Here's the take:\n![a.mp4](<${url("mp4")}>)\n[b.pdf](${url("pdf")})\nand the notes.`)).toBe("Here's the take:\n\nand the notes.");
-    expect(shown(`Caption\r\n![a.mp4](<${url("mp4")}>)\r\n![b.mp4](${url("mp4")})\r\nAfter`).replace(/\r/g, "")).toBe("Caption\n\nAfter");
+    expect(shown(`Here's the take:\n![a.mp4](<${url("mp4")}>)\n[b.pdf](${url("pdf")})\nand the notes.`)).toBe("Here's the take:\nand the notes.");
+    expect(shown(`Caption\r\n![a.mp4](<${url("mp4")}>)\r\n![b.mp4](${url("mp4")})\r\nAfter`)).toBe("Caption\r\nAfter");
     expect(shown(`Caption\r\n![a.mp4](<${url("mp4")}>)\r\n`)).toBe("Caption");
   });
   test("a link that isn't to an attachment stays", () => {
-    for (const line of [`![pic](<https://example.com/a.png>)`, `![pic](https://example.com/a.png)`, `![a](<${url("mp4", hex.slice(1))}>)`, `![a](${url("mp4", hex + "0")})`, `see ![a](<${url("mp4")}>)`])
+    for (const line of [`![pic](<https://example.com/a.png>)`, `![pic](https://example.com/a.png)`, `![a](<${url("mp4", hex.slice(1))}>)`, `![a](${url("mp4", hex + "0")})`, `see ![a](<${url("mp4")}>)`, `![a\nb](<${url("mp4")}>)`])
       expect(shown(line), line).toBe(line);
   });
   test("mismatched angle brackets aren't read as an angle-bracketed address", () => {

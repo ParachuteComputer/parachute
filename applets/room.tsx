@@ -111,12 +111,13 @@ function inline(src: string, key: string, mentionNames: string[]): any[] {
   let rest = src, i = 0;
   // plain text with the note links in it (`uni:<ULID>`) drawn by the kit
   const push = (x: any) => out.push(typeof x === "string" ? (link.find(x).length ? <Linked key={`${key}-${i++}`} text={x} /> : x) : { ...x, key: `${key}-${i++}` });
-  const RX = /(`+)([\s\S]*?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|~~([^~]+?)~~|(?<![\w*])\*([^*\n]+?)\*(?!\w)|(?<![\w_])_([^_\n]+?)_(?![\w])|\[([^\]\n]{1,1000})\]\(([^)\s]+)\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])|(@[\p{L}\p{N}_.-]+(?: [\p{Lu}][\p{L}\p{N}_.-]*)?)/u;
+  const RX = /(`+)([\s\S]*?)\1|\*\*([^*]+?)\*\*|__([^_]+?)__|~~([^~]+?)~~|(?<![\w*])\*([^*\n]+?)\*(?!\w)|(?<![\w_])_([^_\n]+?)_(?![\w])|\[([^\]\n]{1,1000})\]\((?:<([^<>\n]+)>|([^)\s]+))\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])|(@[\p{L}\p{N}_.-]+(?: [\p{Lu}][\p{L}\p{N}_.-]*)?)/u;
   while (rest) {
     const m = RX.exec(rest);
     if (!m) { push(rest); break; }
     if (m.index) push(rest.slice(0, m.index));
-    const [all, , code, b1, b2, del, em1, em2, label, href, auto, bare, mention] = m;
+    const [all, , code, b1, b2, del, em1, em2, label, angled, plain, auto, bare, mention] = m;
+    const href = angled ?? plain; // CommonMark's `[label](<address>)` too: Buzz writes its links so
     // `uni:<ULID>` in code is how agents cite a note: tappable when it leads to one
     if (code !== undefined) push(link.parse(code)?.kind === "short" ? <Link to={code.trim()}><code>{code}</code></Link> : <code>{code}</code>);
     else if (b1 || b2) push(<strong>{inline(b1 || b2, `${key}b${i}`, mentionNames)}</strong>);
@@ -188,8 +189,9 @@ function fence(content: string, name: string): any | null {
   try { const o = JSON.parse(lines.slice(opens[0] + 1, end).join("\n")); return o && typeof o === "object" && !Array.isArray(o) ? o : null; } catch { return null; }
 }
 export const withoutFences = (content: string) => content.replace(/```(?:uni-ask|uni-answer|uni-ask-close|uni-sealed-approval|uni-sealed-morning|uni-secret-request|uni-secret-stored|uni-secret-forgotten|uni-secret-refused)\n[\s\S]*?\n```/g, "").trim();
-// a line that only links an attachment (Buzz writes one per file, beside its imeta) is drawn by its player, not as text
-export const withoutMedia = (body: string) => body.replace(/^!?\[[^\]]*\]\(https?:\/\/\S+\/media\/[0-9a-f]{64}\.[a-z0-9]+\)\s*$/gm, "");
+// a line that only links an attachment (Buzz writes one per file, beside its imeta, its address often in CommonMark's
+// angle brackets) is drawn by its player, not as text
+export const withoutMedia = (body: string) => body.replace(/^!?\[[^\]\n]*\]\((?:<https?:\/\/[^\s<>]+\/media\/[0-9a-f]{64}\.[a-z0-9]+>|https?:\/\/[^\s<>]+\/media\/[0-9a-f]{64}\.[a-z0-9]+)\)[ \t\r]*(?:\n|$)/gm, "");
 export function askOf(e: Ev): Ask | null {
   const b = fence(e.content, "uni-ask");
   if (!b || b.v !== 1 || !(b.kind in KIND_WORD) || typeof b.what !== "string" || typeof b.why !== "string") return null;
