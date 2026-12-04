@@ -52,6 +52,14 @@ describe("its props are the kit's own types", () => {
       if (/^[A-Z]/.test(e.name)) { expect(shapes[e.name].kind, e.name).toBe("component"); expect(shapes[e.name].props.length, e.name).toBeGreaterThan(0); }
     }
   });
+  it("a part declared in two forms has the props of both: Record's `note` is optional, and `onRecorded` gets the sound without it", () => {
+    const props = Object.fromEntries(shapes.Record.props.map((p) => [p.name, p]));
+    expect(props.note.optional).toBe(true);
+    expect(props.note.type).not.toMatch(/undefined/);
+    expect(props.onRecorded.optional).toBe(true);
+    expect(props.onRecorded.type).toMatch(/bytes: ArrayBuffer/);
+    expect(props.onRecorded.type).toMatch(/note: R/);
+  });
   it("every example type-checks against the kit's types, as an applet's code would: props, rows, calls", () => {
     // the examples, each a function in one module (live or not), and the Parts applet as it is written
     // beside node_modules' own caches (React's types resolve from there), so nothing is written into the repo itself
@@ -107,8 +115,9 @@ describe("what is made from it is fresh", () => {
   it("applets/parts.tsx is what the catalogue makes (npm run catalogue)", () => expect(read(APPLET_PATH)).toBe(buildApplet()));
   it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
   // the site and core hand this page to an AI as one tool result (the site's docs-sync refuses one over 39,000
-  // characters): a part's finer points go in its `detail`, which the guide's table carries, not here
-  it("docs/COMPONENTS.md stays short enough to read in one tool result", () => expect(buildDocs().length).toBeLessThan(39_000));
+  // characters, after adding a header of about 900): a part's finer points go in its `detail`, which the guide's table
+  // carries, not here
+  it("docs/COMPONENTS.md stays short enough to read in one tool result on the docs site", () => expect(Buffer.byteLength(buildDocs())).toBeLessThanOrEqual(36_500));
   it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);

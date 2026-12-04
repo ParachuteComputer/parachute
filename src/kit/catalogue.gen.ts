@@ -21,10 +21,23 @@ export type Shape = { kind: "component" | "function" | "object"; signature?: str
   /** a call's parameters as the guide names them: \`text\`, \`opts?\`, or an object's own keys (\`{ error? }\`) */
   params?: string[] };
 
+/** One part's props across its declared forms: a prop optional when a form lacks it or marks it so, its types each once
+ *  (a form's `note?: undefined`, which says the prop is absent, adds none). */
+function mergeForms(a: Prop[], b: Prop[]): Prop[] {
+  const names = [...new Set([...a, ...b].map((p) => p.name))];
+  return names.map((name) => {
+    const forms = [a.find((p) => p.name === name), b.find((p) => p.name === name)];
+    const types = [...new Set(forms.flatMap((p) => (p && p.type !== "undefined" ? [p.type] : [])))];
+    const one = forms.find((p) => p && p.type !== "undefined") ?? forms.find(Boolean)!;
+    return { ...one, optional: forms.some((p) => !p || p.optional), type: types.length > 1 ? types.map((t) => (/=>/.test(t) ? `(${t})` : t)).join(" | ") : (types[0] ?? one.type) };
+  });
+}
+
 /** Each thing `declare module "parachute"` gives, by name, as its type says it (applets/parachute.d.ts). */
 export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.ts"), "utf8")): Record<string, Shape> {
   const file = ts.createSourceFile("parachute.d.ts", dts, ts.ScriptTarget.ES2022, true);
-  const text = (n: ts.Node) => n.getText(file).replace(/\s+/g, " ");
+  // a type as written, on one line, without the doc comments inside it (useTranscripts' say and strip carry theirs)
+  const text = (n: ts.Node) => n.getText(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ").trim();
   const docOf = (n: ts.Node) => {
     const d = (ts.getJSDocCommentsAndTags(n).find(ts.isJSDoc)?.comment);
     return typeof d === "string" ? d.replace(/\s+/g, " ").trim() : undefined;
@@ -49,7 +62,10 @@ export function kitShapes(dts = readFileSync(join(ROOT, "applets", "parachute.d.
       if (isPart) {
         // what a part takes beside its own props (Button: a button's own, onClick and the rest)
         const other = first.type && ts.isIntersectionTypeNode(first.type) ? first.type.types.filter((t) => !ts.isTypeLiteralNode(t)).map(text).join(" & ") : "";
-        out[n.name.text] = { kind: "component", props: members(first.type), doc: docOf(n), ...(other ? { more: other } : {}) };
+        const shape: Shape = { kind: "component", props: members(first.type), doc: docOf(n), ...(other ? { more: other } : {}) };
+        // a part declared twice (Record: with `note`, or without it) has each prop once, optional where one form lacks it
+        const before = out[n.name.text];
+        out[n.name.text] = before?.kind === "component" ? { ...shape, doc: before.doc ?? shape.doc, props: mergeForms(before.props, shape.props) } : shape;
       } else {
         const generics = n.typeParameters ? `<${n.typeParameters.map(text).join(", ")}>` : "";
         // each parameter by its name, or an optional object's own keys (opts?: { error?: boolean } is { error? }?)
@@ -243,16 +259,14 @@ export function buildDocs(shapes = kitShapes()): string {
     "",
     "<!-- MADE FROM src/kit/catalogue.ts by `npm run catalogue`. Don't edit this page: change the catalogue (the words and examples) or applets/parachute.d.ts (the props) and run it again. src/kit/catalogue.test.tsx fails when it is stale. -->",
     "",
-    "Every part an applet draws with, from `\"parachute\"`: what it is, when to use it, what to use instead, its props and",
-    "an example. Build from these and an applet looks like the rest of Parachute, in the person's look, light and dark, on",
-    "a phone and a computer, with no CSS of its own. (The calls that read and write, `vault`, `app`, `ready` and the rest,",
-    "are in the applet guide, linked below.)",
+    "Every part an applet draws with, from `\"parachute\"`: what it is, when to use it, what instead, its props and an",
+    "example. Built from these, an applet looks like the rest of Parachute, in the person's look, light and dark, on a",
+    "phone and a computer, with no CSS of its own.",
     "",
-    "- **Live:** the app draws most of these examples in your own look: Applets › Parts for building applets.",
-    "- **How an applet is made** (the record, the manifest, the calls): [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). Its parts",
-    "  table has each part's finer points, made from the same catalogue. (This page stays short enough for an AI to read",
-    "  in one go.)",
-    "- **The look and its tokens**, for what no part draws: [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
+    "- **Live:** most examples are drawn in your own look at Applets › Parts.",
+    "- **How an applet is made** (the record, the manifest, the calls `vault`, `app`, `ready`), and each part's finer",
+    "  points: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md). This page stays short enough for an AI to read in one go.",
+    "- **The look and its tokens:** [THEME.md](THEME.md). **The rules:** [DESIGN-RULES.md](DESIGN-RULES.md).",
     "",
     "## Find a part",
     "",
@@ -270,14 +284,14 @@ export function buildDocs(shapes = kitShapes()): string {
       out.push(`**When.** ${e.use}`, "");
       if (e.instead) out.push(`**Instead.** ${e.instead}`, "");
       out.push("```tsx", shownCode(e), "```", "");
-      if (e.live === false) out.push(`Not drawn in the app's Parts page, because ${e.why}.`, "");
+      if (e.live === false) out.push(`Not drawn in Parts: ${e.why}.`, "");
       if (s?.kind === "function") out.push("```ts", s.signature ?? e.name, "```", "");
       else if (s?.props.length) {
         out.push(s.kind === "component" ? "| Prop | Type |" : "| Call | Type |", "|---|---|", ...s.props.map((p) => `| \`${p.name}${p.optional ? "?" : ""}\` | \`${mdCell(p.type)}\` |`), "");
         if (s.more) out.push(/ButtonHTMLAttributes/.test(s.more) ? "It also takes a button's own attributes (`onClick`, `disabled`, `aria-label`…)." : `It also takes \`${s.more}\`.`, "");
       }
       const level = PART_LEVEL[e.name];
-      if (level > 1) out.push(`Level ${level}: an older app doesn't have it. Fall back for it, or give the record \`"needs": ${level}\` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").`, "");
+      if (level > 1) out.push(`Level ${level}: not in older apps; fall back, or set \`"needs": ${level}\` ([Older apps](WRITE-AN-APPLET.md)).`, "");
     }
   }
   out.push("## Layout", "", "Class names that lay parts out, with no CSS of yours.", "");
@@ -285,8 +299,8 @@ export function buildDocs(shapes = kitShapes()): string {
   out.push(
     "## Plain HTML",
     "",
-    "An applet written as an HTML page has no parts to import, and is drawn in the theme all the same: a heading, a",
-    "paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`. The parts' classes work there:",
+    "An applet written as an HTML page has no parts to import and is drawn in the theme all the same (a heading, a",
+    "paragraph, a link, a `<blockquote>`, a `<table>`, a bare `<button>` or `<input>`). The parts' classes work there:",
     "`<button class=\"pa-button pa-primary\">`, `<div class=\"pa-card\">`, `<ul>` inside `<div class=\"pa-list\">`.",
     "In TSX, text is fine as it is (a paragraph, a quotation, a heading under the page's title: `<h2>`, `<h3>`); the",
     "page's title is `Page`'s, and anything a part draws (a button, an input, a list, a link) is the part.",
@@ -295,23 +309,20 @@ export function buildDocs(shapes = kitShapes()): string {
     "",
     "A part is a promise to every applet written against it, so the kit grows slowly and by one path:",
     "",
-    "1. **Start in the applet.** Draw it there first, as a small component of the applet's own, on the theme's tokens",
-    "   ([THEME.md](THEME.md)). Most things stay here.",
-    "2. **Wait for the second use.** When another applet needs the same thing, or an AI keeps redrawing it, it is a",
-    "   candidate ([INVENTORY.md](INVENTORY.md) is where the first parts came from).",
-    "3. **Move it into the kit** in one change. Each of these fails the type check or a test if left out:",
-    "   - the component in `src/kit/`, drawn on the tokens only, and its `pa-` rules in `src/kit/parts.css`;",
-    "   - its name and level in `PART_LEVEL` (`src/applet/kits/modules.ts`): the next level, and `APP_LEVEL`",
-    "     (`src/applet/level.ts`) rises to it;",
-    "   - both kit entries, which hand it to applets (`src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts`), and",
-    "     `src/frame/lib.ts`, which hands it to a frame of the person's;",
-    "   - its type in `applets/parachute.d.ts` (its props here come from there);",
-    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example), with its finer points as `detail`, which",
-    "     `npm run catalogue` writes into the parts table of",
-    "     [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md); say the level it came in, there and in the guide's \"Older apps\".",
-    "4. **Run `npm run catalogue`.** This page and the Parts applet are made again. `npm test` fails until the part is in",
-    "   the catalogue, its example follows the design rules, and the three files it makes are fresh.",
-    "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if applets should no longer draw their own.",
+    "1. **Start in the applet**, as a small component of its own on the theme's tokens ([THEME.md](THEME.md)). Most",
+    "   things stay there.",
+    "2. **Wait for the second use**: another applet needs it, or an AI keeps redrawing it ([INVENTORY.md](INVENTORY.md)).",
+    "3. **Move it into the kit** in one change; the type check or a test fails if any of these is left out:",
+    "   - the component in `src/kit/`, on the tokens only, its `pa-` rules in `src/kit/parts.css`;",
+    "   - its name and the next level in `PART_LEVEL` (`src/applet/kits/modules.ts`), with `APP_LEVEL`",
+    "     (`src/applet/level.ts`) raised to it;",
+    "   - `src/applet/kits/reactEntry.ts`, `reactNoteEntry.ts` and `src/frame/lib.ts`, which hand it out;",
+    "   - its type in `applets/parachute.d.ts` (the props here come from there);",
+    "   - its entry in `src/kit/catalogue.ts` (what, when, instead, an example; `detail` for the guide's parts table),",
+    "     and its level in the guide's \"Older apps\".",
+    "4. **Run `npm run catalogue`.** It makes this page, the Parts applet and the guide's table again; `npm test` fails",
+    "   until they are fresh and the example follows the design rules.",
+    "5. **Move the applets onto it**, and add a rule to `src/kit/conformance.ts` if they should no longer draw their own.",
     "",
     "A newer prop is only ever added, never changed.",
     "",
