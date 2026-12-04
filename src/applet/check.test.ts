@@ -183,9 +183,10 @@ export async function words() {
   const rows = await vault.queryRecords({ pathPrefix: "Books/", orderBy: "rating", sort: "desc", offset: 50, fields: { rating: { gte: 4, lte: 5 }, genre: "sf", done: true }, includeLinks: true });
   const one = await vault.getRecord(rows[0]!.id, { includeLinks: true });
   const tags = await vault.listTags();
+  const books = await vault.queryRecords({ type: "Book" }), either = await vault.queryRecords({ pathPrefix: "Books/", type: ["Book", "Film"], tag: "loved" });
   const created = vault.createRecords ? await vault.createRecords([{ path: "Books/A", body: "", types: ["book"], fields: { rating: 5 } }]) : [];
   const updated = vault.updateRecords ? await vault.updateRecords([{ id: created[0]!.id, if_updated_at: created[0]!.updatedAt ?? "", fields: { rating: 4 } }]) : [];
-  return [one?.links?.[0]?.targetNote?.path, one?.links?.[0]?.fields, tags[0]?.count, updated[0]?.id];
+  return [one?.links?.[0]?.targetNote?.path, one?.links?.[0]?.fields, tags[0]?.count, updated[0]?.id, books[0]?.path, either.length];
 }
 `);
     const files = [join(root, "applets", "parachute.d.ts"), join(root, "applets", "starter.tsx"), probe];

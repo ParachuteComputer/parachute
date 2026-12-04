@@ -123,7 +123,7 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
     list: (prefix, o) => list({ ...(prefix ? { path_prefix: prefix } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.content ? { include_body: true } : {}), order_by: "updated_at", sort: "desc", limit: o.limit }),
     query: async (prefix, q: FolderQuery) => {
       const filter = fieldsFilter(q.meta);
-      return list({ path_prefix: prefix, limit: q.limit, ...(q.offset ? { offset: q.offset } : {}), ...(q.tag ? { tag: q.tag } : {}), ...(q.search ? { search: q.search } : {}),
+      return list({ path_prefix: prefix, limit: q.limit, ...(q.offset ? { offset: q.offset } : {}), ...(q.tag ? { tag: q.alsoTag ? [q.tag, q.alsoTag] : q.tag } : {}), ...(q.tag && q.alsoTag ? { tag_match: "all" } : {}), ...(q.search ? { search: q.search } : {}),
         ...(q.content ? { include_body: true } : {}), ...(q.links ? { include_links: true } : {}), ...(q.orderBy ? { order_by: q.orderBy } : {}), ...(q.sort ? { sort: q.sort } : {}),
         ...(filter ?? {}) }).catch(badQuery);
     },

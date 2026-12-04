@@ -4,7 +4,7 @@
 import { useState, type MouseEvent } from "react";
 import { Bar } from "../ui/Bar";
 import { fingerprint } from "../applet/grant";
-import { APPROVED_CODE_LINE } from "../applet/GrantCard";
+import { approvedCodeLine, whereNow } from "../applet/GrantCard";
 import { useGate } from "../applet/selftest/run";
 import { allowFrame, declineFrame } from "./frameSource";
 
@@ -31,7 +31,7 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
         <p>The note <q data-untrusted="true">{path}</q> in the <strong>{vault}</strong> vault is a frame: the screens around your notes. In place of the built-in one it would:</p>
         <ul className="grant-lines">{FRAME_LINES.map((l) => <li key={l}>{l}</li>)}</ul>
         <p className="grant-rest">{mode === "approved-code"
-          ? <><strong>{APPROVED_CODE_LINE}</strong> It never holds your sign-ins and can't allow an applet.</>
+          ? <><strong>{approvedCodeLine(whereNow())}</strong> It never holds your sign-ins and can't allow an applet.</>
           : <><strong>Nothing else.</strong> It never holds your sign-ins, can't allow an applet, and can't reach the internet.</>}</p>
         <p className="grant-meta quiet">Code <code>{fingerprint(short)}</code></p>
         {error && <p className="error" role="alert">{error}</p>}

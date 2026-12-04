@@ -32,8 +32,13 @@ It says what the applet would do by what it means to a person:
 - **Its notes**: each folder it reads or changes, as the details say it.
 - **Also**: the small everyday asks on one line: the microphone when you press record, files you pick, saving to
   Downloads, drafts and unsent files, opening notes of a type you tap, your bar.
-- **Someone else's vault** is said at the top, and on Android the card ends with *On this device an applet could send
-  what it reads to the internet: allow only code you trust.*
+- **Someone else's vault** is said at the top.
+- **Where applets run approved code only** (every browser, Android, the iPhone: the self-test finds a frame there can
+  still reach the network through WebRTC, which no CSP switches off), the card ends, quietly and after what the applet
+  does, with *Only this version runs, since in a browser an applet could still send what it reads online* (or "on
+  Android", "on an iPhone"). The whole line, with why for that place, is under Show details. (T-476 gptsim: the old
+  bold *On this device … allow only code you trust*, which named Android in a browser too, was the worst moment in 7 of
+  28 judged first days.) Sealed places (the Mac) say it can't reach the internet.
 
 Risk is marked by bold words and the words themselves (*High risk*, *As you*), never by colour alone.
 
@@ -105,7 +110,7 @@ The card says why before anything else:
 
 | Why | Heading | Line |
 |---|---|---|
-| Code changed, same asks | «Rooms» changed | …Only the version you allow runs (on Android: new code could send what it reads to the internet). *It asks for no new permissions.* Only when its card was kept, no line on it reads differently, no code from someone else's vault is new, and the device's mode held. |
+| Code changed, same asks | «Rooms» changed | …Only the version you allow runs (where it runs approved code only: *In a browser an applet could send what it reads to the internet, so only code you've approved runs*). *It asks for no new permissions.* Only when its card was kept, no line on it reads differently, no code from someone else's vault is new, and the device's mode held. |
 | It asks for something else | «Rooms» asks again | It now asks for something other than what you allowed. What is new is marked **New** (on the face, or under Show details when only a detail changed). What it no longer asks isn't listed: a reworded or widened line would read as gone while it still holds. |
 | Its year ran out | Allow «Rooms» again? («Rooms» changed, with Allow this version, when its code changed too) | A year has passed since you allowed it, so it asks again. |
 | The device moved to approved code only | Allow «Rooms»? | You allowed it when applets here were sealed… (also said beside changed code or a year run out) |
@@ -130,8 +135,8 @@ To mark what is new, a grant now keeps what its card said (`face`: the face's li
 
 The week-long sims found nine Allows in a week; by day 3 Dev tapped Allow without reading (sims FINDINGS row 11). On
 Parachute Cloud, in the web app, two taps go: the Allow on a second device, and the card after a change by the person's
-own AI that asks for nothing new. A wider ask still gets the card, and the card's *On this device an applet could send
-what it reads to the internet* stays on the first Allow and on every wider ask. Rules: `src/applet/carried.ts` (pure,
+own AI that asks for nothing new. A wider ask still gets the card, and the card's line that here an applet could still send
+what it reads online stays on the first Allow and on every wider ask. Rules: `src/applet/carried.ts` (pure,
 with a table of attacks in `carried.test.ts`); reads and writes: `carriedStore.ts`; the screen: `useCarried.ts`.
 
 **Where it applies.** Only on a Cloud door (vault/hosted.ts says `door: "cloud"`, the page is not in the shell, and the

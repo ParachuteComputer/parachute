@@ -169,6 +169,30 @@ test("someone else's vault where the person may only read: an applet that writes
   } finally { await api(there, "DELETE", `notes/${journal.id}`, undefined, ORG_VAULT).catch(() => {}); }
 });
 
+// T-476 gptsim: a link from an AI to an applet that needs the hub's yes first; after the hub, it opens, with no second tap
+test("a link from outside to an applet that needs write: Allow, the hub's yes, and it is open", async ({ page }) => {
+  test.setTimeout(120_000);
+  const hub = hubState();
+  const there = { origin: hub.origin, token: mintToken(`vault:${OTHER}:write`) };
+  const journal = await record(there, "create", appletRecord("journal"), OTHER);
+  try {
+    await signIn(page);
+    await openVault(page, OTHER);
+    await page.goto("/settings/applets");
+    await expect(page.getByRole("status").filter({ hasText: /approved code only|run sealed/ })).toBeVisible({ timeout: 45_000 });
+    // cold, as a browser opens a tapped link
+    await page.goto(`/v/${OTHER}/a/${journal.id}`);
+    const app = new URL(page.url()).origin;
+    const card = page.getByRole("region", { name: /asking for access/ });
+    await expect(card.getByRole("note").filter({ hasText: "Then your hub" })).toContainText(`change notes in ${OTHER}`);
+    await card.getByRole("button", { name: "Allow" }).click();
+    await page.waitForURL((u) => u.origin === hub.origin || u.pathname === "/oauth/callback");
+    expect(await approveUntilBack(page, hub.origin, app, undefined, `/v/${OTHER}/a/${journal.id}`)).toBe(1);
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Open Journal/ })).toHaveCount(0);
+  } finally { await api(there, "DELETE", `notes/${journal.id}`, undefined, OTHER).catch(() => {}); }
+});
+
 test("a new note asks for write in the vault the person chose, and lands there after the hub's yes", async ({ page }) => {
   test.setTimeout(90_000);
   const hub = hubState();

@@ -61,7 +61,9 @@ test("first run: four applets, four short cards; changed code says whether it as
     await expect(face(page)).toContainText("which gets your public key and where to reach this phone");
     await expect(face(page).locator("strong", { hasText: "Opens web addresses" })).toBeVisible();
     await expect(card(page).getByText("Also: the microphone when you press record, files you pick, saving to Downloads, drafts and unsent files")).toBeVisible();
-    await expect(card(page).getByText("On this device an applet could send what it reads to the internet: allow only code you trust.")).toBeVisible();
+    // in a browser: said for a browser, after what it does, never as bold as what it does
+    await expect(card(page).getByText("Only this version runs, since in a browser an applet could still send what it reads online.")).toBeVisible();
+    await expect(card(page)).not.toContainText("Android");
     // the exact lines are there, folded: hidden until Show details
     const exact = card(page).getByText(`With your everyday key: sign in to ${relayHost} on this device as you`);
     await expect(exact).toBeHidden();
@@ -99,7 +101,7 @@ test("first run: four applets, four short cards; changed code says whether it as
     await api(st, "PATCH", `notes/${made[2].id}`, { content: `${journal.content}\n// a new line of code`, if_updated_at: journal.updatedAt });
     await open(page, /Journal/);
     await expect(card(page).getByRole("heading")).toHaveText("Journal changed");
-    await expect(card(page).getByRole("status")).toHaveText("This applet's code changed since you allowed it. On this device an applet could send what it reads to the internet, so only code you've approved runs. It asks for no new permissions.");
+    await expect(card(page).getByRole("status")).toHaveText("This applet's code changed since you allowed it. In a browser an applet could send what it reads to the internet, so only code you've approved runs. It asks for no new permissions.");
     await expect(card(page).locator(".grant-new")).toHaveCount(0);
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await measure(page, "journal-code-changed");

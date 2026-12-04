@@ -27,6 +27,21 @@ test("a link from outside never starts an applet: it waits with Open, and one ta
   await expect(page.frameLocator("iframe.applet-frame:visible").locator("#opened")).toHaveText("Opened: Recipes/Tomato toast");
 });
 
+// T-476 gptsim: an AI hands the person a link to the applet it made; one tap on Allow opens it (no "is ready to open ›
+// Open" after it: the Allow was their tap)
+test("a link from outside to an applet not allowed yet: the card, and one Allow opens it", async ({ page }) => {
+  const id = await noteId("Applets/Cook mode");
+  // the addresses an AI's links carry (e2e/ailinks.spec.ts), opened cold as a browser opens a tapped link
+  for (const address of [`/v/${VAULT}/a/${id}`, `/v/${VAULT}/a/${id}?note=${await noteId("Recipes/Rice and beans")}`]) {
+    await page.goto(`/v/${VAULT}?with=vault`);
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("parachute.applets.grants")) localStorage.removeItem(k); });
+    await page.goto(address);
+    await page.getByRole("button", { name: "Allow" }).click();
+    await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toHaveCount(0);
+  }
+});
+
 test("a link to a vault this device doesn't hold is shown, not followed, with Copy", async ({ page }) => {
   const raw = link(`${hubState().origin}/surface/parachute/v/journal/n/01ABCDEF`);
   await arrive(page, raw);

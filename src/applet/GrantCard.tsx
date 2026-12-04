@@ -19,13 +19,30 @@ import { alsoLine, askedOf, changeOf, DETAIL, faceOf, faceText, type FaceLine } 
 import type { CardLine } from "./grant";
 import type { Asked } from "./grants";
 import { useSettledPress } from "../ui/press";
+import { inShell } from "../vault/oauth";
+import { platformName } from "./selftest/gate";
+import { deviceAgent } from "../shell/agent";
 
-export const CODE_CHANGED_LINE = "This applet's code changed since you allowed it. On this device an applet could send what it reads to the internet, so only code you've approved runs.";
+/** Where applets run approved code only, for the card's words: the self-test found the frame can reach the network there
+ *  (selftest/probe.ts: WebRTC, which no CSP switches off). In a browser that is every browser; in the app, Android's
+ *  webview and the iPhone's. Sealed places (the Mac app) never say it. */
+export type Where = "browser" | "android" | "ios" | "device";
+export const whereNow = (): Where => {
+  if (!inShell()) return "browser";
+  const p = platformName(deviceAgent());
+  return p === "android" ? "android" : p === "ios" ? "ios" : "device";
+};
+const AT: Record<Where, string> = { browser: "in a browser", android: "on Android", ios: "on an iPhone", device: "on this device" };
+const WHY: Record<Where, string> = { browser: "a browser can't switch WebRTC off for it", android: "Android's webview can't switch that off", ios: "the iPhone's webview can't switch that off", device: "this device's webview can't switch that off" };
+const At = (w: Where) => AT[w][0].toUpperCase() + AT[w].slice(1);
+export const codeChangedLine = (w: Where) => `This applet's code changed since you allowed it. ${At(w)} an applet could send what it reads to the internet, so only code you've approved runs.`;
 /** Sealed: the frame can't reach the internet, so the line says only what changed. */
 export const CODE_CHANGED_SEALED_LINE = "This applet's code changed since you allowed it. Only the version you allow runs.";
-export const APPROVED_CODE_LINE = "On this device an applet could send what it reads to the internet (Android's webview can't switch that off), so it is only as safe as its code. Allow it only if you trust it.";
-/** The face's short form of it. */
-export const APPROVED_CODE_SHORT = "On this device an applet could send what it reads to the internet: allow only code you trust.";
+/** The whole truth, under Show details (and on the shell's frame card). */
+export const approvedCodeLine = (w: Where) => `${At(w)} an applet could send what it reads to the internet (${WHY[w]}), so it is only as safe as its code. Allow it only if you trust it.`;
+/** The face's short form of it: after what the applet does, quiet (T-476 gptsim: the bold "allow only code you trust"
+ *  under a recipe list was the worst moment in 7 of 28 judged runs). */
+export const approvedCodeShort = (w: Where) => `Only this version runs, since ${AT[w]} an applet could still send what it reads online.`;
 export const NOTHING_NEW = "It asks for no new permissions.";
 export const MODE_CHANGED_LINE = "You allowed it when applets here were sealed. This device now runs approved code only, so it asks again.";
 export const EXPIRED_LINE = "A year has passed since you allowed it, so it asks again.";
@@ -96,8 +113,10 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
   return rows;
 }
 
-export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, history, pick }: {
+export default function GrantCard({ name, glyph, vault, whose = "mine", host, runs, place = whereNow(), grant, ownFolder, keyring = {}, imports = [], scope, code, status, was, fingerprint, expires, broughtChanged = false, onAllow, onNotNow, onBack, what = "applet", handed, settle, hubAsk = null, approvedElsewhere = null, signing = null, history, pick }: {
   name: string; glyph: string; vault: string; runs: Runs;
+  /** where it runs approved code only (browser or phone): the card says which, and why */
+  place?: Where;
   /** what it asks (grant.ts), the folder its note is in, and the keyring's names for keys: the card's lines come from these */
   grant: Grant; ownFolder: string | null; keyring?: LineOptions;
   /** the components it imports (resolveImports.ts) */
@@ -157,7 +176,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
   // "no new permissions" only when its card was kept, nothing on it reads differently, and the device's mode held
   const nothingNew = change.nothingNew ? ` ${NOTHING_NEW}` : "";
   const modeLine = change.modeMoved && change.kind !== "mode" ? ` ${MODE_CHANGED_LINE}` : "";
-  const codeLine = imports.length ? IMPORTS_CHANGED_LINE : runs === "approved-code" ? CODE_CHANGED_LINE : CODE_CHANGED_SEALED_LINE;
+  const codeLine = imports.length ? IMPORTS_CHANGED_LINE : runs === "approved-code" ? codeChangedLine(place) : CODE_CHANGED_SEALED_LINE;
   const notice = broughtChanged ? broughtChangedLine(vault, name)
     : change.kind === "code" ? `${codeLine}${modeLine}${nothingNew}`
     : change.kind === "expired" ? `${EXPIRED_LINE}${change.codeMoved ? ` ${codeLine}` : ""}${modeLine}${nothingNew}`
@@ -192,7 +211,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
         : <p className="quiet">Nothing outside itself.</p>}
       {handed && Object.keys(handed).length > 0 && <p className="grant-handed">{handedLine(handed)}</p>}
       <p className="grant-rest">{runs === "approved-code"
-        ? <><strong>{APPROVED_CODE_SHORT}</strong> It can't delete notes.</>
+        ? <>It can't delete notes. <span className="quiet">{approvedCodeShort(place)}</span></>
         : reaches ? <><strong>Nothing else.</strong> It can't delete notes.</>
         : <><strong>Nothing else.</strong> It can't delete notes or reach the internet.</>}
         {whose === "mine" && what === "component" && <> It reads only that vault.</>}</p>
@@ -211,7 +230,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
           : <p>The applet <q className="grant-name" data-untrusted="true">{name}</q> (a name from its note, not verified) would run in a sealed frame. In the <strong>{vault}</strong> vault{where} it would:</p>}
         {lines.length ? <ul className="grant-lines">{lines.map((l, i) => <li key={i} className={l.stress ? "grant-stress" : undefined}><New t={`${DETAIL}${l.text}`} />{l.text}</li>)}</ul> : <p className="quiet">Nothing outside itself.</p>}
         <p className="grant-rest">{runs === "approved-code"
-          ? <><strong>{APPROVED_CODE_LINE}</strong> It can't delete notes or change notes anywhere else.</>
+          ? <><strong>{approvedCodeLine(place)}</strong> It can't delete notes or change notes anywhere else.</>
           : reaches ? <><strong>Nothing else.</strong> It can't delete notes or change notes anywhere else, and it reaches the internet only as the lines above say.</>
           : <><strong>Nothing else.</strong> It can't delete notes, change notes anywhere else, or reach the internet.</>}</p>
         <p className="grant-meta quiet">Lasts until {day.format(expires)}, or until you revoke it · Grant <code>{fingerprint}</code></p>

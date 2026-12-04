@@ -29,7 +29,8 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
   query: async (prefix, q) => {
     const p = new URLSearchParams({ path_prefix: prefix, include_metadata: "true", limit: String(q.limit) });
     if (q.offset) p.set("offset", String(q.offset));
-    if (q.tag) p.set("tag", q.tag);
+    if (q.tag) p.set("tag", q.alsoTag ? `${q.tag},${q.alsoTag}` : q.tag);
+    if (q.tag && q.alsoTag) p.set("tag_match", "all");
     if (q.search) p.set("search", q.search);
     if (q.content) p.set("include_content", "true");
     if (q.links) p.set("include_links", "true");

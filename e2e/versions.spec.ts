@@ -73,7 +73,8 @@ test("any other failure says the first line of its error, never a stack", async 
   try {
     await openChip(page, /Empty shelf/);
     await page.getByRole("button", { name: "Allow" }).click();
-    await expect(frame(page).getByRole("alert")).toHaveText("This applet stopped: the shelf is empty");
+    await expect(frame(page).getByRole("alert").locator("strong")).toHaveText("This applet stopped");
+    await expect(frame(page).getByRole("alert")).toContainText("the shelf is emptyTell the AI that made it what this says, so it can fix it.");
     await expect(frame(page).locator("#root")).not.toContainText(/Update Parachute|applet\.tsx/);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
 });
