@@ -154,7 +154,7 @@ jobs:
         run: |
           ls -l files
           [ "$(ls files/*.apk | wc -l)" = 1 ] && [ "$(ls files/*.dmg | wc -l)" = 1 ] || { echo "the release must hold one .apk and one .dmg" >&2; exit 1; }
-      - name: Make the release (regular for v1.2.3, a pre-release for v1.2.3-rc.1; a draft on a dry run)
+      - name: Make the release (regular for a plain version, a pre-release for a hyphenated one; a draft on a dry run)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -8,7 +8,7 @@ name: Mac
 # and the dmg, each stapled) when all five Apple secrets are set: APPLE_CERTIFICATE (the .p12, base64),
 # APPLE_CERTIFICATE_PASSWORD, APPLE_API_KEY (the App Store Connect key's id), APPLE_API_ISSUER (its issuer id) and
 # APPLE_API_KEY_P8 (the .p8 file's text). With none of them, and on every pull request, it is ad-hoc signed as before
-# (macOS asks once: docs/INSTALL-MAC.md). Some but not all is an error. docs/STORES.md
+# (macOS asks once: docs/INSTALL-MAC.md). Some but not all is an error, and so is none on a release tag. docs/STORES.md
 #
 # Updates in place (T-476): every build's version is 0.9.<commit count> (scripts/mac-version.sh), and a build of next
 # with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
@@ -96,7 +96,11 @@ jobs:
         run: |
           have=0
           for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do [ -n "${!v}" ] && have=$((have+1)); done
-          if [ "$have" = 0 ]; then
+          if [ "$have" = 0 ] && [[ $GITHUB_REF == refs/tags/v* ]]; then
+            # a release says its Mac app is notarised (RELEASE-NOTES.md): never an ad-hoc one in its place
+            echo "::error::A release ($GITHUB_REF_NAME) is signed and notarised: set the five Apple secrets (docs/STORES.md)."
+            exit 1
+          elif [ "$have" = 0 ]; then
             echo "signed=" >> "$GITHUB_OUTPUT"
             echo "Ad-hoc signed: no Apple secrets here (or a pull request)." >> "$GITHUB_STEP_SUMMARY"
           elif [ "$have" = 5 ]; then

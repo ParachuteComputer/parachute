@@ -141,7 +141,7 @@ jobs:
         run: brew install xcodegen
       # Tauri imports the certificate into a keychain of its own and installs the profile; the export is for App Store
       # Connect. The build number (CFBundleVersion) is the count alone: Apple reads at most three parts of it, so
-      # Tauri's --build-number (0.1.0.<count>) would read as 0.1.0 every time.
+      # Tauri's --build-number (0.9.0.<count>) would read as 0.9.0 every time.
       - name: Build and sign for the App Store
         if: steps.sign.outputs.signed
         env:

@@ -17,7 +17,7 @@ Mac. It matches `parachute-core` 0.9. It is still early: say what you find in
 
 [Obtainium](https://github.com/ImranR98/Obtainium) installs the app from this repository's releases and offers each new
 one. In Obtainium, **Add App**, paste `https://github.com/ParachuteComputer/parachute`, and **Add**. No other settings.
-It is signed with the same key as the builds testers had before, so it installs over an older one. Or download
+It is signed with the same key as the builds testers had before, so it installs over any build older than it. Or download
 `Parachute_0.9.0_arm64.apk` from this page and open it.
 
 ## What works

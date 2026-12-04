@@ -183,7 +183,7 @@ Revisit it now that the iPhone app is on TestFlight ([iPhone](#iphone)): one Tes
   checks both with `spctl` as a download.
 - **CI:** `mac.yml` signs and notarises a build of `next`, a release or a run by hand when all five secrets are set:
   `APPLE_CERTIFICATE` (the .p12, base64), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY` (key id), `APPLE_API_ISSUER`,
-  `APPLE_API_KEY_P8` (the .p8's text). None set, and on every pull request: ad-hoc as now. Some set: the run fails.
+  `APPLE_API_KEY_P8` (the .p8's text). None set, and on every pull request: ad-hoc. Some set: the run fails; none on a release tag also fails.
 
 After the first notarised build, the Mac asks once more about the Keychain item (the signature changed from ad-hoc),
 then not again. The certificate needs renewing before it expires (check the date on the first one: Apple's page says
