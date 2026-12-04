@@ -14,7 +14,7 @@
 // key, the tagging writer or open-with see the list. Anything wrong refuses the whole list (the
 // applet then opens nothing by itself), never the applet. Pure.
 
-import { hasHidden, hasOnly, inScope, plain, safePrefix } from "./contract.ts";
+import { folderWithin, hasHidden, hasOnly, inScope, plain, safePrefix } from "./contract.ts";
 import { inReservedFolder, type Manifest } from "./manifest.ts";
 
 export type Opens = { type: string; path: string; screen?: string };
@@ -46,7 +46,7 @@ export function parseOpens(raw: unknown, m: Manifest): OpensParse {
     const path = typeof e.path === "string" && !hasHidden(e.path) ? safePrefix(e.path) : null;
     if (!path) return { ok: false, error: "a path is a plain folder that ends in /" };
     if (inReservedFolder(path)) return { ok: false, error: `${path} is the app's own folder: no applet can open notes there` };
-    if (!m.allow.some((r) => r.verbs.includes("read") && path.startsWith(r.path))) return { ok: false, error: `it would open notes in ${path}, which it can't read` };
+    if (!m.allow.some((r) => r.verbs.includes("read") && folderWithin([r.path], path))) return { ok: false, error: `it would open notes in ${path}, which it can't read` };
     const entry: Opens = { type: e.type, path };
     if (e.screen !== undefined) {
       if (typeof e.screen !== "string" || !m.screens.some((s) => s.id === e.screen)) return { ok: false, error: "screen is one of the applet's screens" };

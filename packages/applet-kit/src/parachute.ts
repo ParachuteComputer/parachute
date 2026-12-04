@@ -5,6 +5,7 @@ export { Card, Choice, Days, Empty, Field, List, Said, useSaved } from "../../..
 export { Figure, Meter, Row, Tag } from "../../../src/kit/parts-figures.tsx";
 export { Button, Loading, Page, Pages, Problem, Record, Search, still, Tabs, toast, useTranscripts, voiceNote, Write } from "../../../src/kit/screen.tsx";
 export { when } from "../../../src/kit/when.ts";
+export { settings, useSettings } from "../../../src/kit/settings.ts";
 export { Fields, Table } from "../../../src/kit/parts-data.tsx";
 export { Note } from "../../../src/kit/parts-note.tsx";
 export { MailBody } from "../../../src/kit/parts-mail.tsx";

@@ -72,3 +72,17 @@ describe("parseOpens", () => {
   });
   it("refuses a list that isn't a list", () => no({ type: "recipe" }, /must be a list/));
 });
+
+describe("a rule naming the applet's settings record (T-568)", () => {
+  const withRule = (path: unknown) => ({ ...RECIPES, access: [{ vault: "here", allow: [{ path: "Recipes/", verbs: ["read"] }, { path, verbs: ["read", "create", "update"] }] }] });
+  it("takes Settings/<Name>: one record", () => {
+    expect(ok(withRule("Settings/Recipes")).allow.map((r) => r.path)).toEqual(["Recipes/", "Settings/Recipes"]);
+    expect(ok(withRule("Settings/Recipe cards")).allow[1].path).toBe("Settings/Recipe cards");
+  });
+  it("refuses any other record, a name with a folder in it, and an empty or hidden name", () => {
+    for (const p of ["Recipes/Toast", "Settings/a/b", "Settings/..", "Settings/ x", "Settings/x​", "Settings/50%"]) refused(withRule(p), /folder that ends in \/|settings record/);
+  });
+  it("a search or a type opened can't hang off the record as if it were a folder", () => {
+    refused({ ...withRule("Settings/Recipes"), search: [{ what: "settings", vault: "here", path: "Settings/Recipes/" }] }, /can't read them/);
+  });
+});

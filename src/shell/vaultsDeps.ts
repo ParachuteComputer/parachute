@@ -125,7 +125,10 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
    *  theirs (`tapped`) a vault hidden or shown, or one not held opened for reading. */
   lists?: { tapped: () => boolean; /** to a shell screen (New vault) */ go?: (path: string) => void };
   /** Parachute's own Connect (T-476): every hub the device holds a vault on, for its one address. */
-  everyHub?: boolean }): VaultsDeps {
+  everyHub?: boolean;
+  /** The vault the applet runs in (its record's): `list` marks it `here`, so an applet held to one vault of several
+   *  knows which it works in (T-568). */
+  here?: string }): VaultsDeps {
   // a vault it wasn't given is refused as one this device doesn't hold: here too, under the module's own check
   const rec = (key: string): VaultRecord => {
     if (!opts.given(key)) throw new Error(NOT_GIVEN);
@@ -136,11 +139,11 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
     ...(opts.ask ? { ask: opts.ask } : {}),
-    list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined),
+    list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined).map((v) => (v.key === opts.here ? { ...v, here: true } : v)),
     hubs: () => heldHubs(opts.given, !!opts.everyHub),
     ...(opts.lists ? ((l) => ({
       // what the person hid, read before the list is given (signed in the main vault, or kept on this device)
-      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, shownHidden(await readHidden().catch(() => hiddenNow()))); },
+      listed: async () => { tellMain(homeVault()); return heldVaults(opts.given, shownHidden(await readHidden().catch(() => hiddenNow()))).map((v) => (v.key === opts.here ? { ...v, here: true } : v)); },
       // the list was shown at once with what this device kept: true when the read under way then changed what is hidden
       settled: () => hiddenSettled(),
       // (asked as the list shows: a vault made elsewhere a moment ago is found then, and told to the list: AppletScreen)

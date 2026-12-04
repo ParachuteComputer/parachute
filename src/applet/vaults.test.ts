@@ -669,3 +669,25 @@ describe("body_rev and if_body_rev on vaults (core #210)", () => {
     expect(keptReads).toHaveLength(1);
   });
 });
+
+describe("vaults.move within a vault: any applet with vaults (T-568)", () => {
+  const inbox = { id: "a", path: "Inbox/rye", body: "rye flour", types: [], tags: [], fields: {}, updatedAt: "2026-11-20T00:00:00.000Z" };
+  it("moves a note to another folder of its vault, renamed, with no tap and no Vault of its own: the same note, a new path", async () => {
+    const { call, calls } = setup(["vaults"], { a: inbox });
+    expect(await call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Projects", name: "Rye flour" })).toEqual({ id: "a", vault: "home", path: "Projects/Rye flour" });
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", path: "/records/a", body: { path: "Projects/Rye flour", if_updated_at: inbox.updatedAt } });
+    // without a name it keeps its own
+    const again = setup(["vaults"], { a: inbox });
+    expect(await again.call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas" })).toMatchObject({ path: "Ideas/rye" });
+  });
+  it("to another vault it is still Parachute's own Vault's alone", async () => {
+    await expect(setup(["vaults"], { a: inbox }).call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "letters", folder: "" })).rejects.toMatchObject({ code: "not_granted" });
+  });
+  it("a name with a folder in it, or none, is refused; so is a version changed since, and the app's own places", async () => {
+    const { call, calls } = setup(["vaults"], { a: inbox });
+    for (const name of ["a/b", " ", "..", "x\u0000"]) await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Ideas", name })).rejects.toThrow();
+    await expect(call("move", { vault: "home", id: "a", if_updated_at: "2026-01-01T00:00:00.000Z", to: "home", folder: "Ideas" })).rejects.toThrow(/conflict/);
+    await expect(call("move", { vault: "home", id: "a", if_updated_at: inbox.updatedAt, to: "home", folder: "Applets" })).rejects.toThrow();
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+});

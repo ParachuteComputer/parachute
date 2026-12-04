@@ -44,7 +44,7 @@
 
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
 import { attachedMedia, attachmentLists, FILE_MAX, listedPicture, mediaType, storagePath } from "../files.ts";
-import { ContractError, ERROR_CODES, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
+import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { tagsFor, type Opens } from "../opens.ts";
@@ -455,7 +455,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const asked = q.get("path_prefix");
     if (asked) {
       const sp = safePrefix(asked);
-      if (!sp || !granted.some((g) => sp.startsWith(g))) return fail(403, "out_of_scope");
+      if (!sp || !folderWithin(granted, sp)) return fail(403, "out_of_scope");
       prefixes = [sp];
     }
     const content = q.get("include_content") === "true";
@@ -763,7 +763,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!deps.watch || !opts.emit) throw new ContractError(ERROR_CODES.notGranted, "this screen can't watch the vault");
           const folders = scopes["vault.read"] ?? [];
           // a folder it reads, or one inside it: never the vault, nor a prefix that reaches past its folders
-          if (!folders.some((f) => pathPrefix.startsWith(f))) throw new ContractError(ERROR_CODES.outOfScope, "it may watch only a folder it reads");
+          if (!folderWithin(folders, pathPrefix)) throw new ContractError(ERROR_CODES.outOfScope, "it may watch only a folder it reads");
           if (watches.size >= 8) throw new ContractError(ERROR_CODES.tooManyPending, "eight watches at most");
           ctx.charge(1);
           const id = `v${++watchN}`;

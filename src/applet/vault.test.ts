@@ -1306,3 +1306,45 @@ describe("batch writes (POST /api/notes and PATCH /api/notes) and large field-on
     expect(def.body).toHaveLength(50);
   });
 });
+
+describe("an applet's settings record (T-568): a rule may name Settings/<Name>, that one record and nothing beside it", () => {
+  const withSettings = (() => {
+    const r = parseManifest({ ...RECIPES, access: [{ vault: "here", allow: [{ path: "Recipes/", verbs: ["read", "create", "update"] }, { path: "Settings/Recipes", verbs: ["read", "create", "update"] }] }] });
+    if (!r.ok) throw new Error(r.error);
+    return r.manifest;
+  })();
+  beforeEach(() => {
+    notes.push(
+      { id: "s1", path: "Settings/Recipes", content: "# Recipes settings", tags: [], metadata: { sort: "name" }, updatedAt: "2026-11-04" },
+      { id: "s2", path: "Settings/Recipes box", content: "another's", tags: [], updatedAt: "2026-11-04" },
+      { id: "s3", path: "Settings/Recipes/inside", content: "under it", tags: [], updatedAt: "2026-11-04" },
+      { id: "s4", path: "Settings/Mail", content: "mail's", tags: [], updatedAt: "2026-11-04" },
+    );
+  });
+  it("reads and changes its own settings record, by path or id", async () => {
+    const f = frame(resolvedOf(withSettings));
+    const got = await f.fetch("GET", `/api/notes?path=${encodeURIComponent("Settings/Recipes")}&include_content=true`);
+    expect(got.body.map((n: { id: string }) => n.id)).toEqual(["s1"]);
+    expect((await f.fetch("PATCH", "/api/notes/s1", { if_updated_at: "2026-11-04", content: "# changed", metadata: { sort: "date" } })).status).toBe(200);
+    expect(saved.at(-1)).toMatchObject({ id: "s1", content: "# changed", metadata: { sort: "date" } });
+  });
+  it("makes it when it isn't there yet", async () => {
+    notes = notes.filter((n) => n.id !== "s1");
+    const f = frame(resolvedOf(withSettings));
+    expect((await f.fetch("POST", "/api/notes", { path: "Settings/Recipes", content: "# Recipes settings", metadata: { sort: "name" } })).status).toBe(201);
+    expect(created.at(-1)).toMatchObject({ path: "Settings/Recipes" });
+  });
+  it("reaches no other note: not one whose name begins the same, not one under it, not another applet's settings", async () => {
+    const f = frame(resolvedOf(withSettings));
+    for (const id of ["s2", "s3", "s4"]) expect((await f.fetch("GET", `/api/notes/${id}`)).status, id).toBe(404);
+    // a folder query can't start from the record's name either
+    for (const p of ["Settings/Recipes/", "Settings/", "Settings/Recipes box/"]) expect((await f.fetch("GET", `/api/notes?path_prefix=${encodeURIComponent(p)}`)).status, p).toBe(403);
+    // a plain list never shows them
+    const all = (await f.fetch("GET", "/api/notes")).body.map((n: { path: string }) => n.path);
+    expect(all).toContain("Settings/Recipes");
+    expect(all.filter((p: string) => p.startsWith("Settings/"))).toEqual(["Settings/Recipes"]);
+    expect((await f.fetch("POST", "/api/notes", { path: "Settings/Recipes box 2", content: "x" })).status).toBe(403);
+    expect((await f.fetch("POST", "/api/notes", { path: "Settings/Recipes/x", content: "x" })).status).toBe(403);
+    expect((await f.fetch("PATCH", "/api/notes/s4", { if_updated_at: "2026-11-04", content: "x" })).status).not.toBe(200);
+  });
+});

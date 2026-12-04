@@ -1,0 +1,150 @@
+// An applet's settings (docs/WRITE-AN-APPLET.md "Its settings", T-568): the choices a person makes for how an applet
+// works live in a record of their own beside it, `Settings/<Name>`. Its fields hold the choices; its body says in plain
+// words what they mean, for the person reading their vault and for their AI. Never in the applet's own record (a change
+// there changes its code's fingerprint, asks to be allowed again, and an update would write over the choices), and
+// never in what the app keeps on one device (`useSaved`): settings follow the person to every device.
+//
+//   const s = settings("Capture", { folder: "Inbox/" }, { explain: (v) => `Captures land in ${v.folder}.` });
+//   const { values } = await s.read();   // the defaults until it is saved once; nothing is written by reading
+//   await s.save({ folder: "Ideas/" });  // the record made, or changed (naming the version read: if_updated_at)
+//   const [values, save, state] = useSettings("Capture", DEFAULTS, { explain });
+//
+// The applet asks for that record like any other: `{ path: "Settings/Capture", verbs: [read, create, update] }` in its
+// `access` (one record, not a folder). An applet working through `vaults` passes `store: settings.vaults(key)`; any
+// `{ get, create, update }` does.
+import { useCallback, useEffect, useRef, useState } from "react";
+
+/** A settings record as a store gives it back. */
+export type SettingsRecord = { id: string; path?: string; updatedAt?: string | null; fields?: Record<string, unknown> | null; body?: string | null };
+/** Where the record is kept: read by its path (null when it isn't there), made, changed. */
+export type SettingsStore = {
+  get(path: string): Promise<SettingsRecord | null>;
+  create(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+  update(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+};
+export type SettingsOptions<T> = {
+  /** What the choices mean, in plain words: the record's body under its heading. */
+  explain?: (values: T) => string;
+  /** The applet's name as the body says it (the record's name by default). */
+  title?: string;
+  /** Where the record is kept: the applet's own vault through `vault` by default. */
+  store?: SettingsStore;
+};
+export type Settings<T> = {
+  path: string;
+  /** The choices: the record's where it has one of the right kind, else the default. `saved`: the record is there. */
+  read(): Promise<{ values: T; saved: boolean }>;
+  /** Keeps these choices in the record (made the first time). Resolves what was kept. */
+  save(values: T): Promise<T>;
+  /** The body the record is given for these choices. */
+  body(values: T): string;
+};
+
+type VaultLike = {
+  getRecord(ref: string): Promise<SettingsRecord | null>;
+  createRecord(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+  updateRecord(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+};
+type VaultsLike = {
+  query(key: string, q: { path?: string; limit?: number }): Promise<{ records: (SettingsRecord & { path: string })[] }>;
+  get(key: string, id: string): Promise<SettingsRecord>;
+  create(key: string, rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+  update(key: string, id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+};
+const kit = () => (globalThis as unknown as { parachute?: { vault?: VaultLike; vaults?: VaultsLike } }).parachute;
+
+/** The applet's own vault, through `vault` (its card names the record). */
+const vaultStore: SettingsStore = {
+  get: (path) => { const v = kit()?.vault; if (!v) throw new Error("no vault here"); return v.getRecord(path); },
+  create: (rec) => { const v = kit()?.vault; if (!v) throw new Error("no vault here"); return v.createRecord(rec); },
+  update: (id, change) => { const v = kit()?.vault; if (!v) throw new Error("no vault here"); return v.updateRecord(id, change); },
+};
+
+/** A vault reached through `vaults` (an applet held to the vault the person picked): its key. */
+function vaultsStore(key: string): SettingsStore {
+  const vs = () => { const v = kit()?.vaults; if (!v) throw new Error("this app has no vaults here"); return v; };
+  return {
+    // (a list has no body: the one record of that path read whole)
+    get: async (path) => {
+      const { records } = await vs().query(key, { path, limit: 20 });
+      const hit = records.find((r) => r.path === path);
+      return hit ? vs().get(key, hit.id) : null;
+    },
+    create: (rec) => vs().create(key, rec),
+    update: (id, change) => vs().update(key, id, change),
+  };
+}
+
+const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|elsewhere/i.test(String((e as { message?: unknown })?.message ?? e));
+const kind = (x: unknown) => (Array.isArray(x) ? "list" : x === null ? "null" : typeof x);
+/** Each default's value as the record holds it, when the record holds one of the same kind (an AI or a hand may write
+ *  anything there); a choice the applet no longer has is left out. */
+function choicesOf<T extends Record<string, unknown>>(defaults: T, fields: Record<string, unknown> | null | undefined): T {
+  const out: Record<string, unknown> = { ...defaults };
+  if (fields && typeof fields === "object") for (const k of Object.keys(defaults)) if (k in fields && kind(fields[k]) === kind(defaults[k])) out[k] = fields[k];
+  return out as T;
+}
+/** The words a choice is said in, in the body's list. */
+const said = (x: unknown) => (Array.isArray(x) ? (x.length ? x.join(", ") : "none") : x === "" || x === null || x === undefined ? "none" : typeof x === "boolean" ? (x ? "yes" : "no") : String(x));
+
+/** An applet's settings record, `Settings/<name>`. */
+export function settings<T extends Record<string, unknown>>(name: string, defaults: T, o: SettingsOptions<T> = {}): Settings<T> {
+  if (typeof name !== "string" || !name.trim() || /[/\\\u0000-\u001f]/.test(name) || name.trim() !== name || name.length > 80 || name === "." || name === "..") {
+    throw new TypeError("settings takes the applet's name: one record, Settings/<name>");
+  }
+  const path = `Settings/${name}`;
+  const store = o.store ?? vaultStore;
+  const title = o.title ?? name;
+  const body = (values: T) => {
+    const lines = Object.keys(values).map((k) => `- ${k}: ${said(values[k])}`);
+    const words = o.explain ? o.explain(values).trim() : "";
+    return `# ${title} settings\n\n${words ? `${words}\n\n` : ""}${title} reads its choices from this note's fields, and changes them when you do in ${title}. You or your AI may change them here too.\n\n${lines.join("\n")}\n`;
+  };
+  const read = async () => {
+    const r = await store.get(path);
+    return { values: choicesOf(defaults, r?.fields), saved: !!r };
+  };
+  const save = async (values: T) => {
+    const fields = choicesOf(defaults, values);
+    const text = body(fields);
+    // the record as it is now, so the change names the version it changes (one changed meanwhile: read once more)
+    for (let tries = 0; ; tries++) {
+      const now = await store.get(path);
+      try {
+        if (!now) await store.create({ path, body: text, fields });
+        else await store.update(now.id, { ...(now.updatedAt ? { if_updated_at: now.updatedAt } : {}), body: text, fields });
+        return fields;
+      } catch (e) { if (!conflict(e) || tries >= 2) throw e; }
+    }
+  };
+  return { path, read, save, body };
+}
+/** The store for a vault reached through `vaults`: `settings("Capture", d, { store: settings.vaults(key) })`. */
+settings.vaults = vaultsStore;
+
+/**
+ * An applet's settings as state: the defaults at first, then the record's choices once read. `save` shows the new
+ * choices at once and keeps them in the record; a save that fails shows the ones before again, and throws.
+ *   const [choices, save, { ready, saved, error }] = useSettings("Capture", { folder: "Inbox/" }, { explain });
+ */
+export function useSettings<T extends Record<string, unknown>>(name: string, defaults: T, o: SettingsOptions<T> = {}):
+  [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload: () => Promise<void> }] {
+  // one helper for the life of the screen (the defaults and options of its first draw: a constant, as a rule)
+  const s = useRef<{ name: string; s: Settings<T> } | null>(null);
+  if (!s.current || s.current.name !== name) s.current = { name, s: settings(name, defaults, o) };
+  const [state, setState] = useState<{ values: T; ready: boolean; saved: boolean; error: unknown }>({ values: defaults, ready: false, saved: false, error: null });
+  const reload = useCallback(async () => {
+    try { const r = await s.current!.s.read(); setState({ values: r.values, ready: true, saved: r.saved, error: null }); }
+    catch (e) { setState((was) => ({ ...was, ready: true, error: e })); }
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void reload(); }, [reload]);
+  const now = useRef(state.values);
+  now.current = state.values;
+  const save = useCallback(async (next: T) => {
+    const before = now.current;
+    setState((was) => ({ ...was, values: next }));
+    try { const kept = await s.current!.s.save(next); setState({ values: kept, ready: true, saved: true, error: null }); }
+    catch (e) { setState((was) => ({ ...was, values: before, error: e })); throw e; }
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [state.values, save, { ready: state.ready, saved: state.saved, error: state.error, reload }];
+}

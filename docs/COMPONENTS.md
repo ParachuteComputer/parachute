@@ -48,6 +48,8 @@ are in the applet guide, linked below.)
 | The links as calls: open a note, follow a link, find the links in text | [`link`](#link-1) |
 | Dates and times, said one way in every applet, in the person's language | [`when`](#when) |
 | `useState` that the app keeps on this device | [`useSaved`](#usesaved) |
+| An applet's settings as state: its choices, kept in a record of their own, `Settings/<Name>` | [`useSettings`](#usesettings) |
+| An applet's settings record, `Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
 | The person's look as values: its colours, `scheme`, `density`, `motion` | [`useTheme`](#usetheme) |
 | Whether nothing should move now: reduced motion, an e-paper screen, a still theme | [`still`](#still) |
 | A recording made a note: the record is created, the sound attached, the hub asked for its words | [`voiceNote`](#voicenote) |
@@ -795,6 +797,48 @@ const [count, setCount] = useSaved("catalogue-count", 0);
 ```ts
 useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void]
 ```
+
+### useSettings
+
+An applet's settings as state: its choices, kept in a record of their own, `Settings/<Name>`.
+
+**When.** For how the applet works that the person chooses once (where things land, what shows): it follows them to every device, and their AI can read and change it.
+
+**Instead.** Not `useSaved` (one device only), and never a field on the applet's own record (a change there asks to allow it again, and an update writes over it).
+
+```tsx
+const [choices, save, state] = useSettings("Capture", { folder: "Inbox/" }, { explain: (v) => `Captures land in ${v.folder}.` });
+
+<Field label="Captures land in" value={choices.folder} onChange={(folder) => void save({ ...choices, folder })} />
+```
+
+Not drawn in the app's Parts page, because it reads and keeps the applet's settings record, so it needs a vault.
+
+```ts
+useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): [T, (next: T) => Promise<void>, { ready: boolean; saved: boolean; error: unknown; reload(): Promise<void> }]
+```
+
+Level 14: an older app doesn't have it. Fall back for it, or give the record `"needs": 14` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
+
+### settings
+
+An applet's settings record, `Settings/<Name>`, outside React: read it, save it.
+
+**When.** Where `useSettings` doesn't fit (a job, a load before the screen). `store: settings.vaults(key)` for an applet working through `vaults` on a picked vault.
+
+**Instead.** In a screen, `useSettings`.
+
+```tsx
+<Button onClick={() => void settings("Capture", DEFAULTS, { store: settings.vaults(key) }).save({ folder: "Ideas/" })}>Land in Ideas/</Button>
+```
+
+Not drawn in the app's Parts page, because it reads and keeps the applet's settings record, so it needs a vault.
+
+| Call | Type |
+|---|---|
+| `vaults` | `(key: string) => SettingsStore` |
+
+Level 14: an older app doesn't have it. Fall back for it, or give the record `"needs": 14` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md), "Older apps").
 
 ### useTheme
 

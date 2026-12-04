@@ -215,10 +215,23 @@ export function safePrefix(raw: unknown): string | null {
   return segments.some((s) => s === ".." || s === "." || s === "") ? null : raw;
 }
 
-/** Is `path` (extension ignored) strictly inside one of the folder `prefixes`? */
+/** The one settings record an applet keeps its choices in (docs/WRITE-AN-APPLET.md "Its settings", T-568):
+ *  `Settings/<Name>`, one plain name and no folder. A rule may name it in place of a folder: that record, nothing else. */
+export function settingsRecord(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.startsWith("Settings/")) return null;
+  const name = raw.slice("Settings/".length);
+  if (!name || name.length > 80 || name !== name.trim() || /[/\u0000-\u001f\\%]/.test(name) || name === "." || name === "..") return null;
+  return raw;
+}
+/** A rule's path is a folder (ends in /; "" is the whole vault, for the path checks), or else one record. */
+export const isFolder = (prefix: string) => prefix === "" || prefix.endsWith("/");
+/** Is the folder `prefix` one of the folder rules `granted`, or inside one? (A record rule holds no folder.) */
+export const folderWithin = (granted: readonly string[], prefix: string) => granted.some((g) => isFolder(g) && prefix.startsWith(g));
+
+/** Is `path` (extension ignored) strictly inside one of the folder `prefixes`, or the record one of them names? */
 export function inScope(prefixes: readonly string[], path: string | null | undefined): boolean {
   if (typeof path !== "string" || !path || /[\u0000-\u001f\\]/.test(path)) return false;
   const p = stripExt(path);
   if (p.split("/").some((s) => s === ".." || s === "." || s === "")) return false;
-  return prefixes.some((x) => p.startsWith(x) && p.length > x.length);
+  return prefixes.some((x) => (isFolder(x) ? p.startsWith(x) && p.length > x.length : p === x));
 }

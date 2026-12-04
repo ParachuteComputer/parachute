@@ -23,7 +23,7 @@
 // Doors are refused (a sealed frame holds no key). New here: an access rule under `.parachute/` is refused.
 // Pure: no React, no Tauri.
 
-import { hasHidden, hasOnly, plain, safePrefix } from "./contract.ts";
+import { folderWithin, hasHidden, hasOnly, plain, safePrefix, settingsRecord } from "./contract.ts";
 
 export const CONTRACT_V2 = 2;
 export const VERBS = ["read", "create", "update"] as const;
@@ -111,8 +111,9 @@ export function parseManifest(raw: unknown): Parse {
       // as the Uni app reads a sealed manifest: no type, and `own` only as false
       if (r.type !== undefined || (r.own !== undefined && typeof r.own !== "boolean")) return fail("a sealed applet works by folder: each rule is {path, verbs}, with no type and no own");
       if (r.own === true) return fail("a sealed applet works by folder: each rule is {path, verbs}, with no type and no own");
-      const path = pathOf(r.path);
-      if (!path) return fail("a path is a plain folder that ends in /");
+      // a folder, or the one settings record it keeps its choices in (Settings/<Name>, T-568)
+      const path = pathOf(r.path) ?? (typeof r.path === "string" && !hasHidden(r.path) ? settingsRecord(r.path) : null);
+      if (!path) return fail("a path is a plain folder that ends in /, or its settings record, Settings/<Name>");
       if (path.toLowerCase().startsWith(".parachute/")) return fail("a rule can't reach .parachute/, where the app keeps its own settings");
       if (Array.isArray(r.verbs) && r.verbs.includes("delete")) return fail("a sealed applet can't delete: its verbs are read, create and update");
       const verbs = wordsOf(r.verbs, VERBS);
@@ -143,7 +144,7 @@ export function parseManifest(raw: unknown): Parse {
       if (s.type !== undefined) { if (typeof s.type !== "string" || s.type.length > 64 || !TYPE.test(s.type)) return fail("a search's type is a tag"); offer.type = s.type; }
       const p = pathOf(s.path);
       if (!p) return fail("a search's path is a plain folder that ends in /");
-      if (!m.allow.some((r) => r.verbs.includes("read") && p.startsWith(r.path))) return fail(`it offers ${what} to search but can't read them`);
+      if (!m.allow.some((r) => r.verbs.includes("read") && folderWithin([r.path], p))) return fail(`it offers ${what} to search but can't read them`);
       offer.path = p;
     }
     m.search.push(offer);
