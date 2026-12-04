@@ -72,7 +72,8 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
         return Some(false);
     }
     // the hub's pages go where they go, but never to the app's own pages, which would load there without the app's grants
-    Some(!crate::is_app_page(url))
+    // (any of the app's addresses: a hub window on Windows serves Tauri's scheme on http://tauri.localhost)
+    Some(!(crate::is_app_page(url) || url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")))
 }
 
 /// Open `url` (a hub's page) in the hub's window, or load it there when one is open. False on a phone: the app loads it
