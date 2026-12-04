@@ -51,7 +51,7 @@ type VaultsLike = {
   create(key: string, rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
   update(key: string, id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
 };
-const kit = () => (globalThis as unknown as { parachute?: { vault?: VaultLike; vaults?: VaultsLike } }).parachute;
+const kit = () => (globalThis as unknown as { parachute?: { vault?: VaultLike; vaults?: VaultsLike; onFresh?(cb: () => void): () => void } }).parachute;
 
 /** The applet's own vault, through `vault` (its card names the record). */
 const vaultStore: SettingsStore = {
@@ -138,6 +138,9 @@ export function useSettings<T extends Record<string, unknown>>(name: string, def
     catch (e) { setState((was) => ({ ...was, ready: true, error: e })); }
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void reload(); }, [reload]);
+  // a read the app answered from what it kept, and the vault's answer differs (one saved on another device, by an AI):
+  // read again
+  useEffect(() => kit()?.onFresh?.(() => { void reload(); }), [reload]);
   const now = useRef(state.values);
   now.current = state.values;
   const save = useCallback(async (next: T) => {

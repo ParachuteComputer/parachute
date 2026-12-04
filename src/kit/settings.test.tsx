@@ -119,6 +119,19 @@ describe("settings", () => {
 });
 
 describe("useSettings", () => {
+  it("reads again when the app says a kept read was stale (onFresh): a record saved elsewhere shows", async () => {
+    let fresh: (() => void) | null = null;
+    (globalThis as unknown as { parachute: Record<string, unknown> }).parachute.onFresh = (cb: () => void) => { fresh = cb; return () => { fresh = null; }; };
+    function Line() { const [v, , s] = useSettings("Capture", DEFAULTS); return <p>{s.ready ? `folder ${v.folder}` : "reading"}</p>; }
+    render(<Line />);
+    await screen.findByText("folder Inbox/");
+    // the app answered from what it kept; the hub has it now
+    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/" }, body: "" });
+    expect(fresh).toBeTruthy();
+    await act(async () => { fresh!(); });
+    await screen.findByText("folder Ideas/");
+  });
+
   function Shows() {
     const [v, save, s] = useSettings("Capture", DEFAULTS, { explain });
     return <div>
