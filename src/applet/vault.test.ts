@@ -626,7 +626,7 @@ describe("the hub's query words, kept to the folders", () => {
     );
     const f = frameOn(hub);
     const paths = async (q: string) => { const r = await f.get(`/api/notes?${q}`); expect(r.status).toBe(200); return r.body.map((n: { path: string }) => n.path); };
-    // the folder pinned, the type as the hub's tag (it takes in subtypes): recipes/Hidden is another folder by case
+    // the folder pinned, the type as the hub's tag (this hub takes in recipe/…: subtypes are the hub's to say): recipes/Hidden is another folder by case
     expect(await paths("type=recipe")).toEqual(["Recipes/Pie", "Recipes/Soup", "Recipes/Toast"]);
     expect(asked.map((a) => [a.prefix, a.q.tag])).toEqual([["Recipes/", "recipe"]]);
     // several: any of them, newest first, each asked of the hub

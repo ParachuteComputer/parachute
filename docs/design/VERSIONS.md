@@ -46,8 +46,8 @@ whether I install the apk/dmg before or after you do the home thing".
 4. **One wording, one look.** Every screen says it with `updateLine` (`src/applet/level.ts`): the applet's screen, its
    frame, an embed and the list. On the applet's screen, in its frame and in an embed the line is a little heavier,
    with the reason quieter under it, as the shell's card draws it (`.card`, `.quiet`); the frame draws its line on
-   the same tokens (`FAILURE_STYLE` in `src/applet/code.ts`). The list says it in its own quiet notice line. Any other failure in the frame says "This applet stopped:" and the first line of the error,
-   never a stack.
+   the same tokens (`FAILURE_STYLE` in `src/applet/code.ts`). The list says it in its own quiet notice line. Any other failure in the frame says **This applet stopped**, why in plain words, the first line of
+   the error (never a stack), and to tell the AI that made it (`window.__parachuteWhy`, `src/applet/kits/frameKit.ts`).
 
 ## Adding something
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import GrantCard, { APPROVED_CODE_SHORT, CODE_CHANGED_LINE, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NOTHING_NEW } from "./GrantCard";
+import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NOTHING_NEW } from "./GrantCard";
 import { askedOf } from "./face";
 import type { Grant } from "./grant";
 
@@ -10,8 +10,8 @@ afterEach(cleanup);
 const RECIPES: Grant = { applet: { id: "recipes", name: "Recipes" }, vault: "kitchen", allow: [{ path: "Recipes/", verbs: ["read", "create"] }], opens: [], app: [] };
 const ROOMS: Grant = { ...RECIPES, allow: [], services: [{ id: "r", kind: "nostr-relay", url: "wss://buzz.example.org/", publish: [9], media: false, private: [] }] };
 type Was = { scope: string; code: string; grantedUnder: "sealed" | "approved-code"; asked: { face: string[]; others: string[] } | null } | null;
-const card = (o: { runs?: "sealed" | "approved-code"; grant?: Grant; status?: "none" | "ok" | "updated"; was?: Was; scope?: string } = {}) =>
-  render(<GrantCard name="Recipes" glyph="❀" vault="kitchen" runs={o.runs ?? "sealed"} grant={o.grant ?? RECIPES} ownFolder="Applets/" scope={o.scope ?? "s1"} code="c2" status={o.status ?? "none"} was={o.was ?? null}
+const card = (o: { runs?: "sealed" | "approved-code"; grant?: Grant; status?: "none" | "ok" | "updated"; was?: Was; scope?: string; where?: "browser" | "android" | "ios" | "device" } = {}) =>
+  render(<GrantCard name="Recipes" glyph="❀" vault="kitchen" runs={o.runs ?? "sealed"} place={o.where ?? "browser"} grant={o.grant ?? RECIPES} ownFolder="Applets/" scope={o.scope ?? "s1"} code="c2" status={o.status ?? "none"} was={o.was ?? null}
     fingerprint="9b13 b2ae" expires={new Date(2027, 0, 1)} onAllow={() => {}} onNotNow={() => {}} />).container;
 /** The face: what shows before "Show details" is tapped. */
 const face = (c: HTMLElement) => [...c.querySelectorAll("section > :not(.grant-details)")].map((e) => e.textContent).join(" ");
@@ -23,8 +23,24 @@ describe("the card's face", () => {
     expect(t).toContain("can't delete notes or reach the internet");
     expect(t).not.toContain("could send what it reads to the internet");
   });
-  it("approved code only: it says it could, on the face", () => {
-    expect(face(card({ runs: "approved-code" }))).toContain(APPROVED_CODE_SHORT);
+  // T-476 gptsim: in the web app every card said "On this device an applet could send what it reads to the internet:
+  // allow only code you trust", bold, under a recipe list the person had just asked their AI for (the worst moment in 7
+  // of 28 judged runs). Still true in a browser (its WebRTC can't be switched off for a frame), so said, but calmly and
+  // for where it runs: what it reads and writes leads, and Android isn't named in a browser.
+  it("approved code only: it says it could, on the face, calmly and for where it runs", () => {
+    const c = card({ runs: "approved-code" });
+    const t = face(c);
+    expect(t).toContain("Read and add notes in Recipes/");
+    expect(t).toContain("Nothing else. It can't delete notes.");
+    expect(t).toContain(approvedCodeShort("browser"));
+    expect(approvedCodeShort("browser")).toBe("Only this version runs, since in a browser an applet could still send what it reads online.");
+    expect(t).not.toMatch(/Android|allow only code you trust/);
+    expect([...c.querySelectorAll("section > .grant-rest strong")].map((e) => e.textContent)).toEqual(["Nothing else."]);
+    // the whole truth stays under Show details, with why for where it runs
+    expect(c.querySelector(".grant-details")!.textContent).toContain("In a browser an applet could send what it reads to the internet (a browser can't switch WebRTC off for it), so it is only as safe as its code. Allow it only if you trust it.");
+    const phone = card({ runs: "approved-code", where: "android" });
+    expect(face(phone)).toContain("since on Android an applet could still send what it reads online");
+    expect(phone.querySelector(".grant-details")!.textContent).toContain("(Android's webview can't switch that off)");
   });
   it("an applet that reaches servers isn't told it can't reach the internet", () => {
     const t = face(card({ grant: ROOMS }));
@@ -48,7 +64,7 @@ describe("asking again says why", () => {
     expect(c.querySelector("button.primary")!.textContent).toBe("Allow this version");
   });
   it("approved code only: changed code says it could reach the internet", () => {
-    expect(face(card({ runs: "approved-code", status: "updated", was: kept(RECIPES, { grantedUnder: "approved-code" }) }))).toContain(`${CODE_CHANGED_LINE} ${NOTHING_NEW}`);
+    expect(face(card({ runs: "approved-code", status: "updated", was: kept(RECIPES, { grantedUnder: "approved-code" }) }))).toContain(`${codeChangedLine("browser")} ${NOTHING_NEW}`);
   });
   it("changed code with a line that reads otherwise: never 'no new permissions' beside a New mark", () => {
     const c = card({ status: "updated", was: kept(RECIPES, { asked: { face: ["something else"], others: [] } }) });
@@ -73,7 +89,7 @@ describe("asking again says why", () => {
   });
   it("changed code on a device that moved to approved code only: both said, never 'no new permissions'", () => {
     const t = face(card({ runs: "approved-code", status: "updated", was: kept(RECIPES) }));
-    expect(t).toContain(`${CODE_CHANGED_LINE} ${MODE_CHANGED_LINE}`);
+    expect(t).toContain(`${codeChangedLine("browser")} ${MODE_CHANGED_LINE}`);
     expect(t).not.toContain(NOTHING_NEW);
   });
   it("allowed as it is (a stopped page's Review): no notice", () => {

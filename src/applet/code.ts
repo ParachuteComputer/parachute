@@ -136,9 +136,11 @@ const FAILURE = String.raw`(function () {
       box.className = "parachute-update"; box.setAttribute("role", "status"); b.textContent = window.__parachuteUpdate; p.appendChild(b);
       q.className = "quiet"; q.textContent = "It uses " + missing.join(", ") + ", which this Parachute doesn't have."; box.appendChild(q);
     } else {
-      // its own words, but only their first line, and never a stack
-      var line = String(e && e.message ? e.message : e).replace(/^\s+/, "").split("\n")[0];
-      box.className = "parachute-error"; box.setAttribute("role", "alert"); p.textContent = "This applet stopped: " + (line.length > 300 ? line.slice(0, 299).replace(/[\uD800-\uDBFF]$/, "") + "…" : line);
+      // that it stopped, why in plain words (and its own first line, never a stack), and what to do (frameKit.ts)
+      var s = document.createElement("strong");
+      box.className = "parachute-error"; box.setAttribute("role", "alert"); s.textContent = "This applet stopped"; p.appendChild(s);
+      if (typeof window.__parachuteWhy === "function") window.__parachuteWhy(box, e);
+      else { var line = String(e && e.message ? e.message : e).replace(/^\s+/, "").split("\n")[0]; var r = document.createElement("p"); r.textContent = line.length > 300 ? line.slice(0, 299) + "…" : line; box.appendChild(r); }
     }
     root.appendChild(box);
   };
@@ -147,7 +149,7 @@ const FAILURE = String.raw`(function () {
 /** The failure line's look: the text of the shell's card for the same thing (styles.css `.card`, `.quiet`, `.error`;
  *  the frame itself is the card around it), on the theme's tokens, which the frame has (frame.tsx frameSrcDoc, Embeds). */
 const FAILURE_STYLE = "<style>.parachute-update,.parachute-error{padding:12px var(--pad);font:var(--size)/var(--leading) var(--sans);color:var(--text);overflow-wrap:anywhere}"
-  + ".parachute-update p,.parachute-error p{margin:0 0 6px}.parachute-update .quiet{color:var(--muted)}.parachute-error{color:var(--danger)}</style>";
+  + ".parachute-update p,.parachute-error p{margin:0 0 6px}.parachute-update .quiet{color:var(--muted)}.parachute-error strong{color:var(--danger)}</style>";
 const LOADER_HEAD = String.raw`(function () {
   var root = document.getElementById("root"), fail = window.__parachuteFail;
   var M = window.__ParachuteModules || {};
@@ -178,11 +180,14 @@ const LOADER_HEAD = String.raw`(function () {
     if (name.indexOf("component:") === 0) throw new Error(name.slice(10) + ", which it imports, couldn't load: its code has an error");
     throw new Error("it imports " + name + ", and an applet can import only " + Object.keys(mods).concat(Object.keys(imports)).join(", "));
   }
-  var module = { exports: {} };
+  var module = { exports: {} }, begun = false;
+  // a module still waiting at its top after this long, with nothing drawn, stops: a blank frame says nothing
+  setTimeout(function () { if (!begun && !root.firstChild) fail(new Error("It was still starting after 20 seconds, and drew nothing.")); }, 20000);
   (async function (require, module, exports) {
 `;
 const LOADER_TAIL = String.raw`
   })(require, module, module.exports).then(function () {
+    begun = true;
     var C = module.exports && module.exports.default;
     // a function component, or what memo, forwardRef or lazy return
     if (typeof C !== "function" && !(C && typeof C === "object" && C.$$typeof)) throw new Error("its module has no default export to show (export default function App() …)");
@@ -195,10 +200,12 @@ const LOADER_TAIL = String.raw`
     }
     // first paint after the shell's ready, which hands back what it saved (a draft shows at once, never blank first);
     // an app that never sends ready still paints, a moment later
-    var go = function () { M["react-dom/client"].createRoot(root).render(R.createElement(WithProps)); };
+    // a throw while it draws, or in an effect, after it first drew: React takes the whole tree down, which left the frame
+    // blank; it stops with the reason instead
+    var go = function () { M["react-dom/client"].createRoot(root, { onUncaughtError: function (e) { fail(e); } }).render(R.createElement(WithProps)); };
     var once = false, start = function () { if (!once) { once = true; try { go(); } catch (e) { fail(e); } } };
     if (kit.ready) { kit.ready().then(start, start); setTimeout(start, 1500); } else start();
-  }).catch(fail);
+  }).catch(function (e) { begun = true; fail(e); });
 })();`;
 
 /** Does this module import the `Note` part (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */

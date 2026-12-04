@@ -92,7 +92,7 @@ declare module "parachute" {
   export interface RecordQuery {
     pathPrefix?: string;
     tag?: string;
-    /** A type and its subtypes (`book` finds `book/novel`); several: any of them. Only within its folders. */
+    /** A type and the types declared under it; several: any of them. Only within its folders. */
     type?: string | string[];
     /** Ranked by the hub: one page, no offset, orderBy or sort with it. */
     search?: string;

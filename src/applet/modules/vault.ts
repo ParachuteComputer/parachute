@@ -147,8 +147,7 @@ const typesOf = (q: URLSearchParams): string[] | null => {
   const names = [...new Set(q.getAll("type").flatMap((v) => v.split(",")).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
   return names.length <= MAX_TYPES && names.every((t) => t.length <= 100 && !hasHidden(t)) ? names : null;
 };
-/** Is the note of one of `types` (the type, or a subtype under it: `recipe/dessert` is a `recipe`)? */
-const ofType = (n: VaultNote, types: readonly string[]) => (n.tags ?? []).some((t) => types.some((x) => t === x || t.startsWith(`${x}/`)));
+
 const NOTE_PARAMS = ["include_content", "include_links"];
 /** The hub's query words beside the folder's: any of them asks the hub (`query`), the folder pinned. */
 const HUB_WORDS = ["order_by", "sort", "offset", "include_links"];
@@ -344,8 +343,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const byField = orderBy !== "updated_at" && orderBy !== "created_at";
     const links = rawLinks === "true";
     const tag = q.get("tag")?.replace(/^#/, "") || null;
-    // what the hub is asked: each folder, and with types each folder for each type (the type as the hub's tag, which takes
-    // in its subtypes; a tag asked beside it is judged here)
+    // what the hub is asked: each folder, and with types each folder for each type, the type as the hub's tag (which takes
+    // in its subtypes, the tags declared under it: the hub knows them, so which notes are of the type is the hub's answer;
+    // the folder is judged here, as always, and a tag asked beside it)
     const asks: [string, string | null][] = types.length ? prefixes.flatMap((p) => types.map((t): [string, string] => [p, t])) : prefixes.map((p) => [p, tag]);
     if (asks.length > 1 && byField) return fail(400, "bad_params");
     const want = offset + limit;
@@ -390,7 +390,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
           at = Math.max(at, asked + rows.length);
           for (const n of rows) {
-            if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag)) || (types.length && !ofType(n, types))) continue;
+            if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;
             seen.add(n.id); mine.push(n as VaultNote & { path: string });
           }
           if (search || rows.length < lim) break;

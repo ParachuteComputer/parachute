@@ -996,6 +996,51 @@ export const FRAME_KIT = String.raw`(function () {
       }
     };
   }
+  // ── a failure the person sees (T-476 gptsim: an applet left on "Reading…" while its AI said it was ready) ──
+  // the HTTP status of a refused call: the client's errors carry it, but not a 400's, which says it in its message
+  var statusOf = function (e) {
+    if (e && typeof e.status === "number") return e.status;
+    var m = /\bfailed \((\d{3})\)/.exec(String(e && e.message));
+    return m ? Number(m[1]) : null;
+  };
+  // why(e): what went wrong in plain words, and the error's own first line (never a stack) for the AI that wrote it
+  var why = function (e) {
+    var status = statusOf(e);
+    var raw = String(e && e.message ? e.message : e).replace(/^\s+/, "").split("\n")[0];
+    if (raw.length > 300) raw = raw.slice(0, 299).replace(/[\uD800-\uDBFF]$/, "") + "…";
+    // a refusal the app words itself (a card that doesn't name a type) is already plain: kept as it is
+    var plain = status === 400 ? "Parachute didn't take how it asked your vault for something."
+      : status === 403 && /^Vault rejected/.test(raw) ? "It asked for something its card doesn't allow."
+      : status === 404 ? "Something it asked your vault for isn't there."
+      : status === 0 ? "It couldn't reach your vault." : raw;
+    return { plain: plain, raw: plain === raw ? "" : raw };
+  };
+  var para = function (box, text, quiet) { var p = document.createElement("p"); p.textContent = text; p.style.margin = "0 0 4px"; if (quiet) p.style.color = "var(--muted)"; box.appendChild(p); return p; };
+  var HINT = "Tell the AI that made it what this says, so it can fix it.";
+  Object.defineProperty(window, "__parachuteWhy", { value: function (box, e) { var w = why(e); para(box, w.plain); if (w.raw) para(box, w.raw, true); para(box, HINT, true); } });
+  // a call the app or the hub refused, that the applet didn't catch: over what it drew, at its foot, until closed (a
+  // module that has drawn nothing yet stops instead, code.ts). Not a dropped network: the applet says that itself
+  var notice = null;
+  addEventListener("unhandledrejection", function (ev) {
+    var e = ev.reason, root = document.getElementById("root");
+    if (root && !root.firstChild && typeof window.__parachuteFail === "function") { window.__parachuteFail(e); return; }
+    if (!(statusOf(e) >= 400) || !document.body) return;
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.setAttribute("role", "alert");
+      notice.className = "parachute-notice";
+      notice.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;padding:10px 40px 8px 12px;border-radius:10px;border:1px solid var(--danger);background:var(--surface);color:var(--text);font:var(--size)/var(--leading) var(--sans);overflow-wrap:anywhere;box-shadow:0 2px 12px rgba(0,0,0,.18)";
+    }
+    notice.textContent = "";
+    var head = para(notice, ""), b = document.createElement("strong"); b.textContent = "This applet couldn't do something."; head.appendChild(b);
+    window.__parachuteWhy(notice, e);
+    var x = document.createElement("button");
+    x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", "Hide");
+    x.style.cssText = "position:absolute;top:4px;right:4px;width:32px;height:32px;border:0;background:none;color:var(--muted);font:20px/1 var(--sans);cursor:pointer";
+    x.onclick = function () { if (notice && notice.parentNode) notice.parentNode.removeChild(notice); };
+    notice.appendChild(x);
+    if (!notice.parentNode) document.body.appendChild(notice);
+  });
   Object.freeze(uni.theme);
   var kit = Object.freeze(uni);
   Object.defineProperty(window, "uni", { value: kit, writable: false, configurable: false });

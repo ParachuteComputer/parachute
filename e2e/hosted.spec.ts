@@ -63,6 +63,25 @@ test("served by a Parachute: nothing to type, sign in there, and Vault runs unde
   expect(seen.filter((s) => /^GET \/(vault|mcp)(\/|$)/.test(s))).toEqual(["GET /vault"]);
 });
 
+// T-476 gptsim, the first day on Cloud: the AI's link to the applet it made, tapped on a device not signed in yet. Sign
+// in, the card, one Allow, and the applet is open: no "is ready to open › Open" after the Allow
+test("on Cloud, an AI's link to its applet on a new device: sign in, Allow, and it is open", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const hub = hubState();
+  const id = (await api(hub, "GET", `notes?id=${encodeURIComponent("Applets/Recipes")}`)).id as string;
+  const ctx = await browser.newContext({ storageState: "e2e/.hub-session.json", viewport: { width: 412, height: 860 } });
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${origin}/v/${VAULT}/a/${id}`);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL((u) => u.origin === hub.origin);
+    await approveUntilBack(page, hub.origin, origin, async (p) => { const home = p.getByRole("radio", { name: VAULT, exact: true }); if (await home.count()) await home.check(); }, `/v/${VAULT}/a/${id}`);
+    await page.getByRole("button", { name: "Allow" }).click({ timeout: 60_000 });
+    await expect(vaultUi(page).getByRole("heading", { name: "Recipe box" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toHaveCount(0);
+  } finally { await ctx.close(); }
+});
+
 test("the console's links: /?add=<a vault's address> signs in for that vault with one ask; with redirect=/new it starts a note; held already, it just opens", async ({ page }) => {
   test.setTimeout(120_000);
   const hub = hubState();
