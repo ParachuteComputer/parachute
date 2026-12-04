@@ -25,6 +25,18 @@ export const toRecord = (n: unknown): Rec => {
   return r;
 };
 
+/** query-records' `type` on the note door, which has no such word: folded into the tag filter as core folds it (its
+ *  tag-kind.ts foldTypeFilter), a type's tag taking in its subtypes. Several types: any of them; a type and a tag: both. */
+export function foldType(q: Rec): Rec {
+  if (q.type === undefined || q.type === null) return q;
+  const { type, ...rest } = q;
+  const types = (Array.isArray(type) ? type : [type]).map(String);
+  if (rest.tag === undefined) return { ...rest, tag: types, ...(types.length > 1 ? { tagMatch: "any" } : {}) };
+  const tags = (Array.isArray(rest.tag) ? rest.tag : [rest.tag]).map(String);
+  if (types.length > 1 || tags.length > 1) throw new TypeError("type with tag finds records carrying both: pass one type and one tag. For either-or, make two queries.");
+  return { ...rest, tag: [...tags, ...types], tagMatch: "all" };
+}
+
 let client: VaultClient | null = null;
 let applet: AppletInfo = { id: "applet", name: "Applet" };
 /** Whose vault the saved state is of: the hub and vault linked, so relinking elsewhere starts afresh. */
@@ -36,7 +48,7 @@ const need = () => {
 
 /** The vault the applet reads and writes, as `import { vault } from "parachute"` gives it. */
 export const vault = {
-  queryRecords: async (q: Rec = {}) => { const rows = await need().queryNotes(renamed(q, IN) as never); return Array.isArray(rows) ? rows.map(toRecord) : rows; },
+  queryRecords: async (q: Rec = {}) => { const rows = await need().queryNotes(foldType(renamed(q, IN)) as never); return Array.isArray(rows) ? rows.map(toRecord) : rows; },
   getRecord: async (id: string, o?: { includeLinks?: boolean }) => { try { const n = await need().getNote(id, o?.includeLinks ? { includeLinks: true } : {}); return n ? toRecord(n) : null; } catch (e) { if ((e as { status?: number })?.status === 404) return null; throw e; } },
   createRecord: async (r: Rec) => toRecord(await need().createNote(renamed(r, IN) as never)),
   createRecords: async (recs: Rec[]) => {

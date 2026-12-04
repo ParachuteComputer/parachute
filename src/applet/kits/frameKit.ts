@@ -848,7 +848,18 @@ export const FRAME_KIT = String.raw`(function () {
       return r;
     };
     // orderBy, sort, offset, fields: {name: value | {op: value}} and includeLinks are the hub's own words, the folder kept
-    vc.queryRecords = function (o) { return vc.queryNotes(renamed(o || {}, IN)).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; }); };
+    // type (query-records' word): a type and its subtypes, several meaning any of them. The client doesn't know it (a typed
+    // query dropped it, a plain one sent it alone), so it is added to the words the client writes, once for each type
+    var toParams = window.__UniVC && window.__UniVC.toNotesSearchParams;
+    var withType = function (o) {
+      var q = renamed(o, IN);
+      if (q.type === undefined || q.type === null || typeof toParams !== "function") return q;
+      var t = q.type, p; delete q.type;
+      p = toParams(q);
+      (Array.isArray(t) ? t : [t]).forEach(function (x) { p.append("type", String(x)); });
+      return p;
+    };
+    vc.queryRecords = function (o) { return vc.queryNotes(withType(o || {})).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; }); };
     vc.getRecord = function (id, o) { return vc.getNote(id, o && o.includeLinks ? { includeLinks: true } : {}).then(rec); };
     vc.createRecord = function (o) { return vc.createNote(renamed(o || {}, IN)).then(rec); };
     vc.createRecords = function (list) {

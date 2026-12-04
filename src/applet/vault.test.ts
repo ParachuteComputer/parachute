@@ -370,7 +370,7 @@ describe("the hub's query words, kept to the folders", () => {
     async query(prefix, q) {
       asked.push({ prefix, q });
       const field = (n: VaultNote, f: string) => (n.metadata ?? {})[f] as number | string | undefined;
-      let rows = notes.filter((n) => (n.path ?? "").toLowerCase().startsWith(prefix.toLowerCase()) && (!q.tag || (n.tags ?? []).includes(q.tag)) && (!q.search || (n.content ?? "").includes(q.search)));
+      let rows = notes.filter((n) => (n.path ?? "").toLowerCase().startsWith(prefix.toLowerCase()) && (!q.tag || (n.tags ?? []).some((t) => t === q.tag || t.startsWith(`${q.tag}/`))) && (!q.search || (n.content ?? "").includes(q.search)));
       for (const [k, v] of q.meta) {
         const m = /^meta\[(\w+)\](?:\[(\w+)\])?$/.exec(k)!;
         rows = rows.filter((n) => m[2] === "gte" ? Number(field(n, m[1])) >= Number(v) : String(field(n, m[1])) === v);
@@ -615,6 +615,34 @@ describe("the hub's query words, kept to the folders", () => {
     expect(await paths("order_by=updated_at&sort=desc&offset=1&limit=1")).toEqual(["Recipes/Soup"]);
     // a field's order can't be put together across two folders
     expect((await f.get("/api/notes?order_by=serves")).status).toBe(400);
+  });
+
+  // T-476 gptsim: an AI writes vault.queryRecords({ type: "Book" }), as the hub's query-records takes it; it was a 400
+  it("type: a type and its subtypes, one hub ask a type, and never a record outside its folders", async () => {
+    notes.push(
+      { id: "b1", path: "Recipes/Pie", content: "pie", tags: ["recipe/dessert"], updatedAt: "2026-11-07" },
+      { id: "b2", path: "Recipes/Tea", content: "tea", tags: ["drink"], updatedAt: "2026-11-08" },
+      { id: "b3", path: "Journal/Cake", content: "a recipe kept elsewhere", tags: ["recipe"], updatedAt: "2026-11-09" },
+    );
+    const f = frameOn(hub);
+    const paths = async (q: string) => { const r = await f.get(`/api/notes?${q}`); expect(r.status).toBe(200); return r.body.map((n: { path: string }) => n.path); };
+    // the folder pinned, the type as the hub's tag (it takes in subtypes): recipes/Hidden is another folder by case
+    expect(await paths("type=recipe")).toEqual(["Recipes/Pie", "Recipes/Soup", "Recipes/Toast"]);
+    expect(asked.map((a) => [a.prefix, a.q.tag])).toEqual([["Recipes/", "recipe"]]);
+    // several: any of them, newest first, each asked of the hub
+    asked = [];
+    expect(await paths("type=drink,winter")).toEqual(["Recipes/Tea", "Recipes/Soup"]);
+    expect(asked.map((a) => a.q.tag)).toEqual(["drink", "winter"]);
+    expect(await paths("type=drink&type=recipe&limit=2")).toEqual(["Recipes/Tea", "Recipes/Pie"]);
+    // with a tag: both; a type of notes only outside its folders: none
+    expect(await paths("type=recipe&tag=winter")).toEqual(["Recipes/Soup"]);
+    expect(await paths("type=journal-secret")).toEqual([]);
+    // the record words through the kit: bodies, an order, a page
+    expect(await paths("type=recipe&include_content=true&order_by=updated_at&sort=asc&offset=1&limit=1")).toEqual(["Recipes/Soup"]);
+    // never a folder it isn't given
+    expect((await f.get("/api/notes?type=recipe&path_prefix=Journal/")).status).toBe(403);
+    expect((await f.get("/api/notes?type=a​b")).status).toBe(400);
+    expect((await f.get(`/api/notes?type=${Array.from({ length: 11 }, (_, i) => `t${i}`).join(",")}`)).status).toBe(400);
   });
 
   it("refuses the words that would reach past the folder or that it can't put together", async () => {

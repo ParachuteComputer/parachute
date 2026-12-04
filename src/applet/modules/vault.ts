@@ -139,7 +139,16 @@ const CACHE_MAX = 40;
 const CACHE_MAX_CONTENT = 200_000;
 // include_metadata (true, or a list of fields: either way, all of them) brings each note's tags and metadata (its fields):
 // one ask per folder where the host can, else note by note as a tag filter is
-const NOTES_PARAMS = ["path_prefix", "tag", "search", "limit", "id", "path", "include_content", "include_metadata", "order_by", "sort", "offset", "include_links"];
+const NOTES_PARAMS = ["path_prefix", "tag", "type", "search", "limit", "id", "path", "include_content", "include_metadata", "order_by", "sort", "offset", "include_links"];
+/** `type` (query-records' word, T-476 gptsim): a type and its subtypes; several (repeated, or by commas) mean any of them.
+ *  It only narrows: each is a hub ask of its own inside the folders the applet may read, each note judged again. */
+const MAX_TYPES = 10;
+const typesOf = (q: URLSearchParams): string[] | null => {
+  const names = [...new Set(q.getAll("type").flatMap((v) => v.split(",")).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
+  return names.length <= MAX_TYPES && names.every((t) => t.length <= 100 && !hasHidden(t)) ? names : null;
+};
+/** Is the note of one of `types` (the type, or a subtype under it: `recipe/dessert` is a `recipe`)? */
+const ofType = (n: VaultNote, types: readonly string[]) => (n.tags ?? []).some((t) => types.some((x) => t === x || t.startsWith(`${x}/`)));
 const NOTE_PARAMS = ["include_content", "include_links"];
 /** The hub's query words beside the folder's: any of them asks the hub (`query`), the folder pinned. */
 const HUB_WORDS = ["order_by", "sort", "offset", "include_links"];
@@ -310,7 +319,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
    *  further into the hub than a read from the start would, so with nothing changed it hands back just what that read
    *  would; each note comes once. A call that fails leaves where it was for a retry.
    *  Ordering by a field takes one folder (path_prefix, or a grant of one): two folders' fields can't be put together. */
-  async function hubList(q: URLSearchParams, prefixes: string[], granted: string[], limit: number, content: boolean, ctx: CallCtx, d: Reads): Promise<FetchResult> {
+  async function hubList(q: URLSearchParams, prefixes: string[], granted: string[], limit: number, content: boolean, ctx: CallCtx, d: Reads, types: readonly string[] = []): Promise<FetchResult> {
     if (!d.query) return fail(400, "bad_params");
     const rawOrder = q.get("order_by"), rawSort = q.get("sort"), rawOffset = q.get("offset"), rawLinks = q.get("include_links");
     if (rawOrder !== null && !orderable(rawOrder)) return fail(400, "bad_params");
@@ -333,16 +342,19 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const orderBy = rawOrder ?? "updated_at";
     const sort: "asc" | "desc" = rawSort === "desc" || (rawSort === null && rawOrder === null) ? "desc" : "asc";
     const byField = orderBy !== "updated_at" && orderBy !== "created_at";
-    if (prefixes.length > 1 && byField) return fail(400, "bad_params");
     const links = rawLinks === "true";
     const tag = q.get("tag")?.replace(/^#/, "") || null;
+    // what the hub is asked: each folder, and with types each folder for each type (the type as the hub's tag, which takes
+    // in its subtypes; a tag asked beside it is judged here)
+    const asks: [string, string | null][] = types.length ? prefixes.flatMap((p) => types.map((t): [string, string] => [p, t])) : prefixes.map((p) => [p, tag]);
+    if (asks.length > 1 && byField) return fail(400, "bad_params");
     const want = offset + limit;
     // a search is one page, so it is read whole (bodies and links for the notes it keeps are read after, one by one);
     // a list's page with bodies or links is smaller (what the hub sends for it is bigger)
     const later = !!search && (content || links);
     const size = !later && (content || links) ? HUB_PAGE_FULL : limit > HUB_PAGE ? HUB_PAGE_WIDE : HUB_PAGE;
     // the last page of this same list ended at this offset, a moment ago: go on from there
-    const key = prefixes.length === 1 && !search ? JSON.stringify([prefixes[0], tag, content, links, orderBy, sort, meta, d === deps.kept]) : null;
+    const key = asks.length === 1 && !search ? JSON.stringify([prefixes[0], tag, types, content, links, orderBy, sort, meta, d === deps.kept]) : null;
     const slot = key !== null ? `${key}@${offset}` : null;
     const last = slot !== null ? resumes.get(slot) : undefined;
     const go = last && now() - last.time < RESUME_TTL_MS ? last : null;
@@ -358,7 +370,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const writesAtStart = writes;
     const out: (VaultNote & { path: string })[] = [];
     try {
-      for (const p of prefixes) {
+      for (const [p, hubTag] of asks) {
         ctx.charge(pages);
         // taken once charged (before anything waits, so a second call for the same page reads from the start)
         if (go) resumes.delete(slot!);
@@ -375,10 +387,10 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const asked = go && first ? Math.max(0, at - RESUME_BACK) : at;
           const lim = Math.min(size, bound - asked);
           // a search too is asked for a whole page and cut after judging: the hub ranks it and drops offset, never limit
-          const rows = await d.query(p, { limit: lim, offset: asked, tag, search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
+          const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
           at = Math.max(at, asked + rows.length);
           for (const n of rows) {
-            if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;
+            if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag)) || (types.length && !ofType(n, types))) continue;
             seen.add(n.id); mine.push(n as VaultNote & { path: string });
           }
           if (search || rows.length < lim) break;
@@ -403,8 +415,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       // the hub refusing the words (on 0.8, a field it doesn't index): the applet's to fix, not a failure
       return (e as { status?: number })?.status === 400 ? fail(400, "bad_params") : fail(502, "failed");
     }
-    // two folders, one order: put together as the hub ordered each (by when made or changed), ties by id as the hub breaks them
-    if (prefixes.length > 1) {
+    // two folders (or types), one order: put together as the hub ordered each (by when made or changed), ties by id as the hub breaks them
+    if (asks.length > 1) {
       const key = orderBy === "created_at" ? "createdAt" : "updatedAt";
       const dir = sort === "desc" ? -1 : 1;
       out.sort((a, b) => dir * ((a[key] ?? "").localeCompare(b[key] ?? "") || a.id.localeCompare(b.id)));
@@ -476,7 +488,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       const n = await lookup(key, prefixes, content, ctx, d, links === "true" ? granted : null);
       return json(200, "OK", n ? [n] : []);
     }
-    if (HUB_WORDS.some((k) => q.has(k)) || [...q.keys()].some((k) => META.test(k))) return hubList(q, prefixes, granted, limit, content, ctx, d);
+    const types = typesOf(q);
+    if (!types) return fail(400, "bad_params");
+    if (types.length || HUB_WORDS.some((k) => q.has(k)) || [...q.keys()].some((k) => META.test(k))) return hubList(q, prefixes, granted, limit, content, ctx, d, types);
     const tagAsked = q.get("tag")?.replace(/^#/, "") || null;
     // a tag or the notes' content, without a search: one ask per granted folder, the hub filtering by tag (each note
     // still judged on its own path and tags, as any list is). Read note by note (below) where the host can't.

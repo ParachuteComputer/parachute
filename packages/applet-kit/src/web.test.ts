@@ -64,6 +64,17 @@ describe("the website's parachute", () => {
     expect(seen[2]).toMatchObject({ method: "PATCH", body: { if_updated_at: "x", content: "more spice" } });
   });
 
+  // the note door has no `type`: it goes as core folds it (tag-kind.ts foldTypeFilter), a type's tag taking in its subtypes
+  it("asks for a type as the hub's tag words: one, several (any), or with a tag (both)", async () => {
+    const seen = hub(() => []);
+    await vault.queryRecords({ type: "Book" });
+    await vault.queryRecords({ pathPrefix: "Reading/", type: ["Book", "Film"] });
+    await vault.queryRecords({ pathPrefix: "Reading/", type: "Book", tag: "loved" });
+    const words = seen.map((s) => [s.url.searchParams.get("tag"), s.url.searchParams.get("tag_match"), s.url.searchParams.has("type")]);
+    expect(words).toEqual([["Book", null, false], ["Book,Film", "any", false], ["loved,Book", "all", false]]);
+    await expect(vault.queryRecords({ type: ["Book", "Film"], tag: "loved" })).rejects.toThrow(/one type/);
+  });
+
   it("draws a picture attached to the record, as the frame does: none that isn't, none from elsewhere", async () => {
     const OWL = "2026-11-23/1763-owl.png";
     const asked: string[] = [];
