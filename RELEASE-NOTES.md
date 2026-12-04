@@ -1,16 +1,24 @@
-# Parachute 0.1.0 (pre-release)
+# Parachute 0.9.0
 
-The first build for people to try: one app for your Parachute vaults and the applets that grow on them. It is early.
-Expect rough edges and say what you find in [issues](https://github.com/ParachuteComputer/parachute/issues).
+The first public release: one app for your Parachute vaults and the applets that grow on them, for Android and the
+Mac. It matches `parachute-core` 0.9. It is still early: say what you find in
+[issues](https://github.com/ParachuteComputer/parachute/issues).
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `Parachute_0.1.0_arm64.apk` | Android 8 or newer, 64-bit ARM. Install it by opening the file (allow installs from your browser or file manager). |
-| `Parachute_0.1.<build>_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. See [docs/INSTALL-MAC.md](docs/INSTALL-MAC.md): it isn't notarised, so macOS asks once. (A Mac build's version ends in its build number, the commit count.) |
-| `Parachute_0.1.<build>_aarch64.app.tar.gz` | The same Mac app, without the dmg. |
+| `Parachute_0.9.0_arm64.apk` | Android 8 or newer, 64-bit ARM. Open the file on the phone (allow installs from your browser or file manager), or follow it with Obtainium (below). |
+| `Parachute_0.9.<build>_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. Signed with Parachute's Developer ID and notarised by Apple: open the dmg and drag Parachute to Applications ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). A Mac build's version ends in its build number, the commit count. |
+| `Parachute_0.9.<build>_aarch64.app.tar.gz` | The same Mac app, without the dmg. |
 | `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing`. |
+
+## Install and update on Android with Obtainium
+
+[Obtainium](https://github.com/ImranR98/Obtainium) installs the app from this repository's releases and offers each new
+one. In Obtainium, **Add App**, paste `https://github.com/ParachuteComputer/parachute`, and **Add**. No other settings.
+It is signed with the same key as the builds testers had before, so it installs over an older one. Or download
+`Parachute_0.9.0_arm64.apk` from this page and open it.
 
 ## What works
 
@@ -78,13 +86,11 @@ Expect rough edges and say what you find in [issues](https://github.com/Parachut
 
 ## What doesn't yet
 
-- **Editing notes in the app.** The plain view reads; applets can write. Write from your agent or another client.
-- **Stores and updates.** Not on Google Play or the App Store. The APK is signed with a play-test key, and the Mac app
-  is ad-hoc signed and not notarised. A release has no update channel: download the next release by hand. (Builds of
-  next have one, and there the Mac app updates itself in place: docs/LAUNCH.md §3.) After a Mac
-  update, macOS asks once whether Parachute may use the key in your Keychain.
-- **Other platforms.** No iPhone, iPad, Windows or Linux download. Linux builds from source (`npm run tauri build`);
-  Windows is untested.
+- **Stores and updates.** Not on Google Play or the App Store yet. The APK is signed with Parachute's own key (not
+  Play's); Obtainium keeps it up to date (above). The Mac app from a release doesn't update itself: download the next
+  release. (Builds of next do, in place: docs/LAUNCH.md §3.)
+- **Other platforms.** No iPhone, iPad, Windows or Linux download (iPhone and iPad are on TestFlight, for internal
+  testers only). Linux builds from source (`npm run tauri build`); Windows is untested.
 - **Key sign-in everywhere.** A hub needs the key door (`parachute-core` 0.8 and later). Parachute Cloud signs you in on
   its own page for now. A hub's owner has to link your key to your account first.
 - **Scanning on a Mac.** The Mac has no QR scan for pairing: copy the pairing link and paste it.

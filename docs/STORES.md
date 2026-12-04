@@ -3,14 +3,15 @@
 Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
 
 - **Android:** Google Play **internal testing** first (up to 100 testers by email, no review), then **closed testing**.
-  The APK from aero stays, for GrapheneOS without Google and for anyone who'd rather not use Play.
-- **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised**, so it opens with no
-  Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
+  The APK on this repository's GitHub releases stays, for GrapheneOS without Google and for anyone who'd rather not use
+  Play; Obtainium follows the releases and updates it.
+- **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised** (every build of `next` and
+  every release; checked 12-04), so it opens with no Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
 - **iPhone:** **TestFlight**, built and uploaded by `.github/workflows/ios.yml` (most testers use iPhones; Aaron,
   11-24). On TestFlight since 11-29: app "Parachute: Connected Thinking" (Apple id 6840772843), build 0.1.0 (545)
   ready for internal testing in the group "Parachute testers" ([iPhone](#iphone)).
-- Built and waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the Mac signing
-  and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`), the privacy policy
+- Working: the Mac signing and notarisation (`.github/workflows/mac.yml`, `scripts/mac-notarise-dmg.sh`). Built and
+  waiting: the Play bundle (`scripts/android-build.sh --play`, `.github/workflows/play.yml`), the privacy policy
   ([PRIVACY.md](PRIVACY.md)), the listing and screenshots (`store/`).
 - Secrets: the App Store Connect key and the Developer ID certificate are set (checked 11-29 with `gh secret list`); the Play
   service account key isn't yet. Aaron's Play Console steps are in FOR-AARON.
@@ -46,7 +47,7 @@ testing doesn't count toward it. An organisation account (D-U-N-S number) doesn'
   permission is back. The Android TV launcher entry is gone from both builds (Play would list the app as a TV app).
 - **Target SDK 36**: what Play requires of new apps and updates since 31 Aug 2026.
 - **Version code**: the number of commits behind the built commit (`scripts/play-version-code.sh`, 513 on 11-24, 514 with this change).
-  The Mac app's version takes the same count as its patch, 0.1.<count> (`scripts/mac-version.sh`), so its updater sees
+  The Mac app's version takes the same count as its patch, 0.9.<count> since 0.9.0 (`scripts/mac-version.sh`), so its updater sees
   each build of next as newer (docs/LAUNCH.md §3).
   Two builds of one commit agree, each commit on `next` counts one more, and
   squash merges never take a commit away, so it only rises. It stays small: Play's ceiling is 2,100,000,000 and a used
@@ -222,8 +223,8 @@ working whenever Apple has a new agreement the Account Holder hasn't accepted.
   a Mac of your own, build for a device with `--debug` (a release build there wants the `IOS_*` certificate and
   profile, which live only on uni and in the repository's secrets).
 - **Build number** (CFBundleVersion): the commit count alone, as Play's version code (`scripts/play-version-code.sh`),
-  beside the version 0.1.0. Not Tauri's `--build-number`, which makes 0.1.0.<count>: Apple reads at most three parts,
-  so every build would read as 0.1.0. Build from `next`: a feature branch's count could outrun later builds of `next`,
+  beside the version (0.9.0; 0.1.0 before 12-04). Not Tauri's `--build-number`, which makes 0.9.0.<count>: Apple reads at
+  most three parts, so every build would read as 0.9.0. Build from `next`: a feature branch's count could outrun later builds of `next`,
   and TestFlight takes each number once. `ios.yml` checks the number inside the .ipa.
 
 ### CI
@@ -299,7 +300,6 @@ The Play upload key is ours, not Aaron's: Uni makes it, before Aaron's first upl
 | What | Who |
 |---|---|
 | Before Aaron's first upload: the four `PLAY_UPLOAD_*` secrets are set (checked 11-29); build the `.aab` on aero (`scripts/android-build.sh --play`) and give it to Aaron | Uni |
-| Run Mac by hand on `next` (its five Apple secrets are set); check the summary says notarised | Uni |
 | A reviewer account on a hub with a password (App access) | Uni |
 | Report and block in rooms (user-generated content) | an app worker |
 | The foreground-service video (emulator, 30 s) | Uni |

@@ -1,12 +1,13 @@
 # What a public launch still needs
 
-0.1.0 can go out as a GitHub pre-release today (`.github/workflows/release.yml`). These are what stand between that and
-a launch for people who won't read install notes. Each has a recommendation; none is done yet.
+0.9.0 is the first public GitHub release (`.github/workflows/release.yml`): a tag with a plain version (`v0.9.0`) makes
+a regular release, which Obtainium follows with no extra settings.
+These are what stand between that and a launch for people who won't read install notes.
 
 ## 1. Android signing for Google Play
 
 **Now:** the APK is signed with a play-test key. Locally it is described by `~/.config/parachute-playtest/keystore.properties`;
-in CI it comes from four repository secrets, which are **not set yet**:
+in CI it comes from four repository secrets (set; checked 12-04):
 
 | Secret | What |
 |---|---|
@@ -23,13 +24,10 @@ left are in [STORES.md](STORES.md).
 
 ## 2. Apple notarisation
 
-**Now:** the Mac app is ad-hoc signed. macOS asks once before opening it (docs/INSTALL-MAC.md), and after each update
-asks again whether Parachute may use its Keychain item, because every build has a new signature.
-
-**Wired, waiting for the keys:** `mac.yml` signs with a Developer ID certificate and notarises the app and the dmg once
-the five Apple secrets are set; [STORES.md](STORES.md) says which, and why a notarised dmg rather than the Mac App Store
-for now. Notarised, the app opens with no Gatekeeper step, and a stable signature ends the Keychain question after
-updates.
+**Done:** `mac.yml` signs a release and every build of `next` with the Developer ID certificate and notarises and
+staples the app and the dmg (the five Apple secrets are set; checked on the 12-04 build of next). It opens with no
+Gatekeeper step, and the stable signature ends the Keychain question after updates. Pull-request builds stay ad-hoc
+signed. [STORES.md](STORES.md) says which secrets, and why a notarised dmg rather than the Mac App Store for now.
 
 ## 3. An update channel
 
@@ -51,7 +49,7 @@ signature). The trust is the updater key: `mac.yml` signs each build of next wit
 `_PASSWORD`, repository secrets), and the app checks the signature against the public half in `tauri.conf.json`
 (`plugins.updater.pubkey`, `requireSignedVersion`), bound to the version the feed announces, so an older build's
 signature can't be passed off as a newer one. The updater takes only a higher version, so each Mac build's version is
-0.1.<commit count> (`scripts/mac-version.sh`). A feed without the Mac's entry (an older publish, or a run without the
+<major>.<minor>.<commit count> of `tauri.conf.json`, 0.9.<count> since 0.9.0 (`scripts/mac-version.sh`). A feed without the Mac's entry (an older publish, or a run without the
 key) still opens the dmg in the browser. The feed names files on its own
 origin only, and nothing from a vault or an applet can change where a build looks (src-tauri/src/updates.rs,
 src/shell/updates.ts). `scripts/update-feed.sh` writes the feed with each file's sha256, last, after the files are in
@@ -65,7 +63,8 @@ the signed update is stapled and passes Gatekeeper, so an update doesn't bring b
 Android, Google Play once the app is there; its build drops `REQUEST_INSTALL_PACKAGES` and has no feed
 ([STORES.md](STORES.md)). The feed above is for builds made by
 hand or from next (the release workflow passes none, and GitHub's release downloads answer with a redirect, which the
-app doesn't follow); until then testers can point Obtainium at this repository's releases.
+app doesn't follow); outside Play, people install and update the APK with Obtainium pointed at this repository's
+releases (RELEASE-NOTES.md).
 
 ## 4. Crash reporting
 

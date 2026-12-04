@@ -1,8 +1,9 @@
 # Parachute on a Mac
 
-For Macs with Apple Silicon (M1 and later), macOS 11 or newer. Builds are notarised by Apple once the project's
-Apple keys are in place (docs/STORES.md); such a build opens after macOS's usual "downloaded from the internet" question,
-and section 3 doesn't apply. Until then a build is not notarised, so macOS asks once before it opens it.
+For Macs with Apple Silicon (M1 and later), macOS 11 or newer. A release and every build of `next` are signed with
+Parachute's Developer ID and notarised by Apple (docs/STORES.md): it opens after macOS's usual "downloaded from the
+internet" question, and section 3 doesn't apply. Only a build that isn't notarised (a pull request's, or one made
+without the Apple keys) needs it.
 
 ## 1. Download
 

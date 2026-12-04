@@ -34,7 +34,7 @@ const [at, commit, files, sums, update, base, dir] = process.argv.slice(1);
 const feed = { v: 1, at: Number(at), commit, files: JSON.parse(files), sha256: JSON.parse(sums) };
 if (update) {
   const signature = require("fs").readFileSync(`${dir}/${update}.sig`, "utf8").trim();
-  // the trusted comment (signed with the file): "timestamp:…\tfile:…\tversion:0.1.612"
+  // the trusted comment (signed with the file): "timestamp:…\tfile:…\tversion:0.9.620"
   const comment = Buffer.from(signature, "base64").toString("utf8").split("\n").find((l) => l.startsWith("trusted comment: ")) ?? "";
   const version = /(?:^|\t)version:(\d+\.\d+\.\d+)(?:\t|$)/.exec(comment.slice("trusted comment: ".length))?.[1];
   if (!version) { console.error(`${update}.sig names no version: sign it with the version (tauri signer sign --app-version, or tauri build)`); process.exit(2); }

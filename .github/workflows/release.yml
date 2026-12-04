@@ -1,7 +1,10 @@
 name: Release
-# A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS, and makes a GitHub pre-release with
-# RELEASE-NOTES.md as its notes. Run by hand (workflow_dispatch) it is a dry run: the same build, a *draft* release
-# that nobody sees until it is published or deleted. It also builds the bundle for Google Play (play.yml), kept as the
+# A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS, and makes a GitHub release with
+# RELEASE-NOTES.md as its notes: a plain version (v0.9.0) is a regular release, the one Obtainium and GitHub's "latest"
+# take; a version with a hyphen (v0.9.1-rc.1) is a pre-release. Run by hand (workflow_dispatch) it is a dry run: the
+# same build, a *draft* release that nobody sees until it is published or deleted. The version must end in .0 (the Mac's patch
+# is the commit count: scripts/mac-version.sh), so today a release is v0.9.0, v0.10.0, … and regular; a hyphenated
+# version waits for mac-version.sh to take one. It also builds the bundle for Google Play (play.yml), kept as the
 # run's artifact. docs/STORES.md says how the app reaches the stores; docs/LAUNCH.md what a public launch still needs.
 #
 # The APK is signed with the play-test key, from four repository secrets (names in docs/LAUNCH.md):
@@ -146,13 +149,19 @@ jobs:
           merge-multiple: true
       - name: SHA256SUMS
         run: cd files && sha256sum * | tee SHA256SUMS
-      - name: Make the release (a pre-release on a tag; a draft on a dry run)
+      # one .apk and one .dmg, so Obtainium (and a person) can't pick the wrong file
+      - name: One APK, one dmg
+        run: |
+          ls -l files
+          [ "$(ls files/*.apk | wc -l)" = 1 ] && [ "$(ls files/*.dmg | wc -l)" = 1 ] || { echo "the release must hold one .apk and one .dmg" >&2; exit 1; }
+      - name: Make the release (regular for v1.2.3, a pre-release for v1.2.3-rc.1; a draft on a dry run)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            gh release create "$GITHUB_REF_NAME" files/* --prerelease --verify-tag --title "Parachute $version" --notes-file RELEASE-NOTES.md
+            case "$GITHUB_REF_NAME" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+            gh release create "$GITHUB_REF_NAME" files/* "$kind" --verify-tag --title "Parachute $version" --notes-file RELEASE-NOTES.md
           else
             tag="dry-run-$version.$GITHUB_RUN_ID"  # outside v*: publishing it by mistake starts no release
             gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Parachute $version (dry run, draft)" --notes-file RELEASE-NOTES.md

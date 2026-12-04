@@ -11,7 +11,7 @@
 //   { "v": 1, "at": <the build's commit time, seconds>, "commit": "3656d68",
 //     "files": { "android": "parachute-3656d68-arm64.apk", "mac": "parachute-3656d68.dmg" },
 //     "sha256": { "android": "<64 hex>", "mac": "<64 hex>" },
-//     "version": "0.1.612", "pub_date": "…", "platforms": { "darwin-aarch64": { "url": "…app.tar.gz", "signature": "…" } } }
+//     "version": "0.9.620", "pub_date": "…", "platforms": { "darwin-aarch64": { "url": "…app.tar.gz", "signature": "…" } } }
 // (the last three are Tauri's updater's, for the Mac; scripts/update-feed.sh --mac-update)
 // A file is named relative to the feed, or by an address on the feed's own origin; any other is ignored. `sha256` came
 // later: a feed without it still offers its files, and the app says it couldn't check the download.
