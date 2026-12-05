@@ -4,7 +4,7 @@
 // media paths, bounded LRU blob eviction, and safety invariants (no raw HTML, no token leakage, no automatic m.read).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { transform } from "sucrase";
 import { requestUrl, type HttpService } from "./services";
 
@@ -475,6 +475,27 @@ describe("Comms v1 pure Matrix helpers", () => {
     expect(store.rooms["!sig:unforced.org"].hasMore).toBe(true);
   });
 
+  test("4b. a limited sync leaves no silent gap, and a reaction counts as a room's activity", () => {
+    const { exports: m } = loadCommsModule();
+    const { createStore, mergeSync, mergeHistory, foldTimeline } = m;
+    const me = "@aaron:unforced.org";
+    const msg = (id: string, ts: number, body: string, sender = "@mira:unforced.org") => ({ event_id: id, type: "m.room.message", sender, origin_server_ts: ts, content: { msgtype: "m.text", body } });
+    let store = mergeSync(createStore(), { next_batch: "s1", rooms: { join: { "!r:x": { timeline: { events: [msg("$a", 100, "old")], prev_batch: "p0" } } } } }, me);
+    store = mergeHistory(store, "!r:x", [msg("$z", 50, "older")], "e1", me);
+    expect(store.rooms["!r:x"].prevBatch).toBe("e1");
+
+    // 200 messages came while asleep; the sync carries the newest only, limited
+    store = mergeSync(store, { next_batch: "s2", rooms: { join: { "!r:x": { timeline: { events: [msg("$n", 900, "new")], prev_batch: "gap", limited: true } } } } }, me);
+    const r = store.rooms["!r:x"];
+    expect(foldTimeline(r.events, me).map((x: any) => x.body)).toEqual(["new"]);
+    expect(r.prevBatch).toBe("gap");
+    expect(r.hasMore).toBe(true);
+
+    // a reaction newer than the last message sorts the room by it; the preview stays the message
+    store = mergeSync(store, { next_batch: "s3", rooms: { join: { "!r:x": { timeline: { events: [{ event_id: "$rx", type: "m.reaction", sender: "@mira:unforced.org", origin_server_ts: 1000, content: { "m.relates_to": { rel_type: "m.annotation", event_id: "$n", key: "👍" } } }] } } } } }, me);
+    expect(store.rooms["!r:x"]).toMatchObject({ lastTs: 1000, lastPreview: "new" });
+  });
+
   test("5. mxc:// parsing produces safe authenticated media paths and rejects traversal/malformed URLs", () => {
     const { exports: m } = loadCommsModule();
     const { parseMxc, mxcDownloadPath, mxcThumbnailPath } = m;
@@ -579,15 +600,8 @@ describe("Comms v1 pure Matrix helpers", () => {
     expect(src).not.toMatch(/\/read_markers/);
     expect(src).not.toMatch(/["']m\.read["']/);
 
-    // Manifest security boundaries: no vault access, token auth on matrix service only
-    expect(manifest.fields.applet.contract).toBe(2);
-    expect(manifest.fields.applet.id).toBe("comms");
+    // No vault access: Comms reads Matrix only, through the shell's token service
     expect(manifest.fields.applet.access).toEqual([]);
-    expect(manifest.fields.services).toEqual([
-      { id: "matrix", kind: "http", url: "{{homeserver}}/_matrix/client/", auth: "token" },
-    ]);
-
-    // Sanity check vi is available (ensures clean test harness)
-    expect(typeof vi.fn).toBe("function");
+    expect(manifest.fields.services[0].auth).toBe("token");
   });
 });

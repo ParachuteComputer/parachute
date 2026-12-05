@@ -570,7 +570,9 @@ function recomputeRoom(room: RoomRecord, me: string): RoomRecord {
 
   const folded = foldTimeline(room.events, me);
   const last = folded.length ? folded[folded.length - 1] : null;
-  const lastTs = last ? last.ts : room.lastTs;
+  // a room sorts by its newest activity (a reaction too), its preview by its newest message
+  const newestTs = room.events.reduce((t, e) => Math.max(t, e.origin_server_ts ?? 0), 0);
+  const lastTs = Math.max(last ? last.ts : room.lastTs, newestTs);
   const lastSender = last ? last.sender : room.lastSender;
   const lastSenderName = !lastSender
     ? ""
@@ -664,10 +666,16 @@ export function mergeSync(store: CommsStore, sync: SyncResponse, me: string): Co
     }
 
     const msgEvents = tlEvents.filter((e) => e.type === "m.room.message" || e.type === "m.room.redaction" || e.type === "m.reaction");
-    next.events = mergeEventsDedup(next.events, msgEvents);
-
-    if (!next.historyLoaded && typeof joined.timeline?.prev_batch === "string" && joined.timeline.prev_batch) {
-      next.prevBatch = joined.timeline.prev_batch;
+    const prevBatch = typeof joined.timeline?.prev_batch === "string" && joined.timeline.prev_batch ? joined.timeline.prev_batch : null;
+    if (joined.timeline?.limited && prev && prevBatch) {
+      // more came than this sync carries: what we held is cut off from it, so start again from here and let
+      // Load older page back through the gap (never older messages shown right next to new ones)
+      next.events = mergeEventsDedup([], msgEvents);
+      next.prevBatch = prevBatch;
+      next.hasMore = true;
+    } else {
+      next.events = mergeEventsDedup(next.events, msgEvents);
+      if (!next.historyLoaded && prevBatch) next.prevBatch = prevBatch;
     }
 
     rooms[roomId] = recomputeRoom(next, me);
@@ -847,6 +855,8 @@ async function mxBytes(path: string): Promise<{ bytes: ArrayBuffer; contentType:
 }
 
 const roomSeg = (id: string) => encodeURIComponent(id);
+// /messages with the members of the senders it returns (its `state`), so older senders show their names
+const MESSAGES_FILTER = encodeURIComponent(JSON.stringify({ lazy_load_members: true }));
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 // Bounded media + avatar caches (revoked cleanly on eviction and applet unmount)
@@ -854,35 +864,22 @@ const avatarCache = createBlobCache(80);
 const mediaCache = createBlobCache(48);
 const inFlightBytes = new Map<string, Promise<string>>();
 
-// Gentle avatar fetch limiter so scrolling 700+ rooms never crowds /sync or send
+// A few avatar fetches at a time, so scrolling 700+ rooms never crowds /sync or send. Every queued one runs.
 let avatarInFlight = 0;
 const avatarQueue: (() => void)[] = [];
-const avatarWindow: number[] = [];
 const AVATAR_MAX_CONCURRENT = 3;
-const AVATAR_WINDOW_LIMIT = 24;
 
-function runAvatarSlot<T>(task: () => Promise<T>): Promise<T | null> {
-  return new Promise((resolve) => {
+function runAvatarSlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
     const start = () => {
-      const now = Date.now();
-      while (avatarWindow.length && now - avatarWindow[0] > 10_000) avatarWindow.shift();
-      if (avatarWindow.length >= AVATAR_WINDOW_LIMIT) {
-        resolve(null);
-        return;
-      }
       avatarInFlight++;
-      avatarWindow.push(now);
-      task()
-        .then(resolve, () => resolve(null))
-        .finally(() => {
-          avatarInFlight--;
-          const next = avatarQueue.shift();
-          if (next) next();
-        });
+      task().then(resolve, reject).finally(() => {
+        avatarInFlight--;
+        avatarQueue.shift()?.();
+      });
     };
     if (avatarInFlight < AVATAR_MAX_CONCURRENT) start();
-    else if (avatarQueue.length < 24) avatarQueue.push(start);
-    else resolve(null);
+    else avatarQueue.push(start);
   });
 }
 
@@ -899,7 +896,7 @@ function fetchCachedBlob(cache: BlobCache, path: string, fallbackMime: string, i
     return url;
   };
 
-  const p = (isAvatar ? runAvatarSlot(load).then((u) => { if (!u) throw new Error("throttled"); return u; }) : load())
+  const p = (isAvatar ? runAvatarSlot(load) : load())
     .finally(() => { inFlightBytes.delete(path); });
   inFlightBytes.set(path, p);
   return p;
@@ -1023,6 +1020,7 @@ function Avatar({ mxcUrl, initials, label, small }: { mxcUrl: string | null; ini
       setUrl(cached);
       return () => avatarCache.release(thumbPath);
     }
+    setUrl(null);
     if (!visible) return;
     let active = true;
     let acquired = false;
@@ -1053,11 +1051,14 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
   const [url, setUrl] = useState<string | null>(() => (path ? mediaCache.get(path) ?? null : null));
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // a picture loads as the thread opens; a video or voice message only when the person plays it
+  const [wanted, setWanted] = useState(media.kind === "image");
   const fileBytes = useRef<ArrayBuffer | null>(null);
 
   useEffect(() => {
     if (!path || media.kind === "file") return;
     const cached = mediaCache.get(path);
+    if (!cached && !wanted) return;
     if (cached) {
       mediaCache.acquire(path);
       setUrl(cached);
@@ -1078,7 +1079,7 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
       active = false;
       if (acquired) mediaCache.release(path);
     };
-  }, [path, media.kind, media.mimetype]);
+  }, [path, media.kind, media.mimetype, wanted]);
 
   const saveFile = async () => {
     if (!path) return;
@@ -1116,6 +1117,17 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
     );
   }
 
+  if (!url && !wanted) {
+    const what = media.kind === "video" ? "video" : "voice message";
+    const secs = media.duration ? Math.round(media.duration / 1000) : 0;
+    const len = secs ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : media.size ? ` · ${fmtSize(media.size)}` : "";
+    return (
+      <div className="comms-media">
+        <Button kind="plain" small onClick={() => setWanted(true)}>{`Play ${what}${len}`}</Button>
+        {media.caption && <div className="comms-caption">{media.caption}</div>}
+      </div>
+    );
+  }
   if (failed) return <div className="comms-media comms-quiet">{media.kind === "image" ? "Photo" : "Media"} unavailable</div>;
   if (!url) {
     if (media.kind === "image" && media.w && media.h) {
@@ -1139,14 +1151,14 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
   if (media.kind === "video") {
     return (
       <div className="comms-media">
-        <video className="comms-video" src={url} controls playsInline />
+        <video className="comms-video" src={url} controls playsInline autoPlay={wanted} />
         {media.caption && <div className="comms-caption">{media.caption}</div>}
       </div>
     );
   }
   return (
     <div className="comms-media">
-      <audio className="comms-audio" src={url} controls aria-label={media.filename} />
+      <audio className="comms-audio" src={url} controls autoPlay={wanted} aria-label={media.filename} />
       {media.caption && <div className="comms-caption">{media.caption}</div>}
     </div>
   );
@@ -1201,7 +1213,7 @@ function ThreadView({
     let active = true;
     setLoadingHistory(true);
     setHistoryProblem(null);
-    mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40`)
+    mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40&filter=${MESSAGES_FILTER}`)
       .then((res) => {
         if (!active) return;
         const chunk = Array.isArray(res?.chunk) ? (res.chunk as MxEvent[]) : [];
@@ -1245,7 +1257,7 @@ function ThreadView({
     setLoadingOlder(true);
     setHistoryProblem(null);
     try {
-      const res = await mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40&from=${encodeURIComponent(room.prevBatch)}`);
+      const res = await mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40&from=${encodeURIComponent(room.prevBatch)}&filter=${MESSAGES_FILTER}`);
       const chunk = Array.isArray(res?.chunk) ? (res.chunk as MxEvent[]) : [];
       const state = Array.isArray(res?.state) ? (res.state as MxEvent[]) : [];
       onHistory(chunk, typeof res?.end === "string" ? res.end : null, state);
@@ -1463,7 +1475,7 @@ export default function Comms() {
         const userId = String(who?.user_id ?? "");
         setMe(userId);
 
-        const initFilter = encodeURIComponent(JSON.stringify(buildSyncFilter(5)));
+        const initFilter = encodeURIComponent(JSON.stringify(buildSyncFilter(10)));
         const first = (await mxJson(`v3/sync?timeout=0&filter=${initFilter}`)) as SyncResponse;
         if (!alive) return;
         let since = first.next_batch ?? "";
@@ -1481,7 +1493,7 @@ export default function Comms() {
             backoffMs = 3000;
           } catch (e: any) {
             if (!alive) return;
-            if (e instanceof NoTokenError || /token/i.test(String(e?.message ?? ""))) {
+            if (e instanceof NoTokenError) {
               setProblem("The homeserver needs a token. Give this applet one in Settings → Applets → Comms: the app keeps it, never the applet.");
               return;
             }
@@ -1491,7 +1503,8 @@ export default function Comms() {
         }
       } catch (e: any) {
         if (!alive) return;
-        const missingToken = e instanceof NoTokenError || /token/i.test(String(e?.message ?? ""));
+        // the shell sends no token it doesn't hold, so the homeserver's 401 is the one sign of a missing token
+        const missingToken = e instanceof NoTokenError;
         setProblem(
           missingToken
             ? "The homeserver needs a token. Give this applet one in Settings → Applets → Comms: the app keeps it, never the applet."
@@ -1642,6 +1655,7 @@ export default function Comms() {
           <section className="comms-pane-thread" aria-label="Active conversation">
             {openRoomRecord ? (
               <ThreadView
+                key={openRoomRecord.id}
                 room={openRoomRecord}
                 me={me}
                 draft={drafts[openRoomRecord.id] ?? ""}
@@ -1667,6 +1681,7 @@ export default function Comms() {
       <Page className="comms-thread-page">
         <style>{CSS}</style>
         <ThreadView
+          key={openRoomRecord.id}
           room={openRoomRecord}
           me={me}
           draft={drafts[openRoomRecord.id] ?? ""}
