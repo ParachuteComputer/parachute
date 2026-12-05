@@ -1,35 +1,31 @@
-# A hub's page can't reach the app's commands, and on desktop it opens in its own window (T-576)
+# Comms v1: your bridged messages in one calm inbox (T-580)
 
-**What is judged:** a page from another origin (a hub's sign-in, an invite's hub) gets "not allowed" for every app
-command, in any window; on desktop the app opens it in a window titled with its address; the sign-in still comes back
-to the app.
+**What is judged:** one list of every conversation across Signal, Telegram, WhatsApp, SMS, Instagram, Messenger and
+Matrix, with a tab per network; human names, a small network mark and a clear "needs reply" dot; a thread that shows
+edits, deletions, reactions, replies and photos; and a composer that says which network the message goes out on.
+Look at the names (no `@signal_…` ids), the marks, and the two-pane layout at Daylight width.
 
 ## Run it
 
-```sh
-cargo build --manifest-path src-tauri/Cargo.toml        # the debug shell (loads the app from localhost:1420)
-xvfb-run -a node scripts/desktop-ipc.mjs src-tauri/target/debug/parachute
-cargo test --manifest-path src-tauri/Cargo.toml --lib only_the_apps_own_pages_reach_its_commands
-```
+Screenshots are from the real web build against a stand-in homeserver seeded with bridged rooms
+(`walkthrough/comms/fake-matrix.mjs`; CI runs `e2e/comms.spec.ts` against a real tuwunel):
 
-Without xvfb: `broadwayd :7 &` then `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 node scripts/desktop-ipc.mjs …`.
+```sh
+node walkthrough/comms/fake-matrix.mjs 18039 /tmp/comms-tokens &      # alice.token, bob.token
+mkdir -p /tmp/comms-keys && openssl rand -hex 32 > /tmp/comms-keys/alice.hex
+MATRIX_HS=http://127.0.0.1:18039 MATRIX_TOKENS=/tmp/comms-tokens BUZZ_KEYS=/tmp/comms-keys \
+  npx playwright test e2e/comms.spec.ts --project=phone
+```
 
 ## Steps
 
-1. **The hub's window** (`walkthrough/t576/01-hub-window.png`, the real debug shell on Linux). The app opened a
-   stand-in hub's "Approve Parachute?" the way a sign-in does. It is in its own window, titled `http://127.0.0.1:47400`.
-   Narration: "Signing in to a hub opens its page in a window of its own now, and the title is its address."
-2. **Same picture, the line in bold.** The page tried `app_version`, `key_sign_in` and `saved_get`.
-   Narration: "The page tried the app's commands. Each one: not allowed. That window has no permissions at all."
-3. **The app's window meanwhile** (`walkthrough/t576/02-signing-in.png`, the app's screen). "friends-hub.example is
-   open in its own window", with Show its window and Stop signing in.
-   Narration: "The app says where you're signing in. Close that window, or Stop, and you're back where you were."
-4. **Approve.** The hub sends the person back; the hub's window closes and the app's window takes the code
-   (`/oauth/callback`), in place of the "Signing in" screen. The script prints `the sign-in came back to:
-   …/oauth/callback?code=probe… (hub window open: false)`.
-   Narration: "Approve, and the sign-in lands back in the app, as before."
-5. **A hub page in the app's own window** (the script's last step, as a link or redirect could load one): every
-   command refused there too. Narration: "And if a hub's page ever lands in the app's own window, it gets nothing."
-
-Note: in the real Linux shell under Broadway the app's own screens draw as a narrow column (same on `next`; not this
-change), so step 3's screenshot is the app's screen in Chromium.
+1. **No token yet** (`walkthrough/comms/00-no-token-390.png`). Comms never asks for a password or token. It says
+   where to give one: Settings → Applets → Comms. The app keeps the token, not the applet.
+2. **The inbox** (`01-list-390.png`). Every conversation, newest first. Each row has a small mark (SIG, TG, WA,
+   SMS, IG, MSG, MX) and a rust dot when the last word isn't yours. "Needs reply · 5" filters to just those.
+3. **A network tab** (`02-signal-tab-390.png`). Tap Signal and only Signal is left; the bridge's own bot room sits
+   here too. Switching tabs keeps your place.
+4. **A thread** (`03-thread-390.png`). Mira's photo, her reply quoting it, an edit marked "(edited)", a 👍 on your
+   message. The composer reads "Message Mira Holt (Signal)". Nothing is marked read for you.
+5. **Daylight** (`04-daylight-1600.png`, `05-daylight-sent-1600.png`). List on the left, thread on the right. A
+   deleted message shows as "Message deleted"; reactions fold into one pill. Sending shows your message at once.
