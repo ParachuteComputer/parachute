@@ -194,7 +194,7 @@ export function RecordingList({ r }: { r: Recorder }) {
   return <>
     {shown.length > 0 && <List label="Recordings on this device" rows={shown.map((x) => ({
       key: x.id, title: titleOf(x), aside: when.short(new Date(x.started)), onPress: () => r.setOpenId(x.id),
-      meta: `${long(x.seconds)} · ${size(x.bytes)}`, under: x.sent?.done && !sending[x.id] ? undefined : stateOf(x, sending[x.id]), badge: x.sent?.done ? "sent" : undefined,
+      meta: `${long(x.seconds)} · ${size(x.bytes)}`, under: x.sent?.done && !x.sent.elsewhere && !sending[x.id] ? undefined : stateOf(x, sending[x.id]), badge: x.sent?.done ? "sent" : undefined,
     }))} />}
     <Drawer open={!!opened} onClose={() => r.setOpenId(null)} title={opened ? titleOf(opened) : ""}>
       {opened && <div className="rec-open">
@@ -205,7 +205,7 @@ export function RecordingList({ r }: { r: Recorder }) {
           {opened.sent?.elsewhere ? null : opened.sent?.done
             ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
             : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
-          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (opened.sent?.done ? "Remove it from this device?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
+          <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (opened.sent?.done ? "Remove it from this device?" : opened.sent ? "The rest isn't sent. Remove it?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
         </div>}
       </div>}
     </Drawer>
