@@ -7,12 +7,13 @@ import { inShell } from "./oauth";
  *  (views/HubWindow.tsx); on a phone (one window) and on the web it loads here. `replace`: in place of this page in
  *  the history, as `location.replace`. Off the shell it navigates at once, before returning. */
 export async function goTo(url: string, replace = false): Promise<void> {
-  if (inShell() && fromElsewhere(url) && await invoke<boolean>("hub_window_open", { url }).catch((e: unknown) => { console.warn("hub window refused", new URL(url).origin, e); return false; }))
-    url = `/hub-window?at=${encodeURIComponent(new URL(url).origin)}`;
+  const page = elsewhere(url);
+  if (page && inShell() && await invoke<boolean>("hub_window_open", { url: page.href }).catch((e: unknown) => { console.warn("hub window refused", page.origin, e); return false; }))
+    url = `/hub-window?at=${encodeURIComponent(page.origin)}`;
   if (replace) window.location.replace(url); else window.location.assign(url);
 }
 
-/** An http(s) page on another origin than the app's. */
-function fromElsewhere(url: string): boolean {
-  try { const u = new URL(url, window.location.href); return (u.protocol === "https:" || u.protocol === "http:") && u.origin !== window.location.origin; } catch { return false; }
+/** The address, made whole, when it is an http(s) page on another origin than the app's. */
+function elsewhere(url: string): URL | null {
+  try { const u = new URL(url, window.location.href); return (u.protocol === "https:" || u.protocol === "http:") && u.origin !== window.location.origin ? u : null; } catch { return null; }
 }

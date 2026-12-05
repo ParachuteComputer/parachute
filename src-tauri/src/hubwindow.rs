@@ -91,7 +91,7 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
     }
     // the hub's pages go where they go, but never to the app's own addresses
     if app_address(url) {
-        log::warn!("hub window: a page went for one of the app's own addresses ({}); refused", url.origin().ascii_serialization());
+        log::warn!("hub window: a page went for one of the app's own addresses ({}://{}); refused", url.scheme(), url.host_str().unwrap_or(""));
         return Some(false);
     }
     Some(true)
