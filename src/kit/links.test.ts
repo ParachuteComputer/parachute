@@ -22,9 +22,4 @@ describe("the shipped applets link through the kit", () => {
     expect(src, "the shell's link calls, not the kit's parts").not.toMatch(home ? /\bapp\s*\.\s*(openLink|follow|links|address)\s*\(/ : /\bapp\s*\.\s*(open|openLink|follow|links|address)\s*\(/);
     expect(src, "the frame moved").not.toMatch(/\b(window\.open|location\s*\.\s*(href|assign|replace))\b/);
   });
-  it("Room draws Uni's note links with the kit, in its markdown", () => {
-    const src = code("room.tsx");
-    expect(src).toMatch(/import \{[^}]*\bLink\b[^}]*\} from "parachute"/);
-    expect(src).toMatch(/<Linked\b/);
-  });
 });

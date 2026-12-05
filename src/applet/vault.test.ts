@@ -818,7 +818,7 @@ describe("vault.file: a picture attached to a record in the applet's folders, an
     expect((await mkAudio(OGG_BYTES, "audio/ogg")(`/api/storage/${OGG}`)).type).toBe("audio/ogg");
     // HTML disguised as audio/webm is refused by magic-byte check
     await expect(mkAudio(FAKE_BYTES, "audio/webm")(`/api/storage/${SPOOF}`)).rejects.toMatchObject({ code: "out_of_scope" });
-    // a sentence's sound, 900 KB, is handed over (LANGUAGES.md slice 5: 512 KB was tight for sentences)
+    // a sentence's sound, 900 KB, is handed over (512 KB was tight for a spoken sentence)
     const sentence = new Uint8Array(900 * 1024);
     sentence.set([0x1a, 0x45, 0xdf, 0xa3]);
     expect((await mkAudio(sentence, "audio/webm")(`/api/storage/${CLIP}`)).bytes.byteLength).toBe(900 * 1024);

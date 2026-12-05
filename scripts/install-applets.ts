@@ -3,22 +3,19 @@
 // nothing unless asked (--apply). Run with Node (it strips the types):
 //
 //   node scripts/install-applets.ts --hub https://hub.example --vault home --token-file ~/token \
-//     --applet rooms --applet mail --applet journal --set relay=wss://relay.example --set mail=https://mail.example/mail/ \
-//     --bar rooms,mail,journal --start rooms --service "Rooms=nostr-relay:wss://relay.example" \
-//     --service "Mail=http:https://mail.example/mail/" [--apply]
+//     --applet starter --applet parts --applet journal \
+//     --bar starter,journal --start starter [--apply]
 //
-// A component an applet imports (`import Room from "component:room"`, applets/room.json) goes in with it, before it; so do the applet's own files
+// A component an applet imports (`import Foo from "component:foo"`, applets/foo.json) goes in with it, before it; so do the applet's own files
 // (applets/<name>/, `Applets/<Name>/<file>`). A file later removed from that folder stays in the vault, unused.
 // --bar and --start go in a bundle record (docs/design/APP-RECORD.md): --bundle's, else the one the settings note names,
-// else Everything. --bundle uni [--bundle-name Uni] makes Parachute/Bundles/uni if it isn't there: every applet in the
+// else Everything. --bundle my-bundle [--bundle-name "My bundle"] makes Parachute/Bundles/my-bundle if it isn't there: every applet in the
 // vault (and each --source: "*" for every vault on the hub, a vault, or vault/applet path), and makes it the bundle a
 // device opens. A bundle the app ships (src/shell/default-bundles.json) is written with only what changes (and its
 // name); the rest stays the app's. --parachute vault (or vault,connect, or all) has the bundle offer Parachute's own
 // applets of those names (docs/design/PARACHUTE-SOURCE.md): they come with the app, so nothing is written for them but
 // the bundle's `publishers` line; --parachute none takes it out. On --bar and --start, `parachute:vault` names one. As the app does, a new record takes the names the vault already uses (the older
 // ones, which builds from before 11-20 read, until one is under the newer). (--app and --app-name are their older names, read until 2026-12-20.)
-// An area's applet (applets/area.json) is one per area: --applet area --set area=Garden --set area_id=garden
-// --set area_room=<the room's id> (with relay and uni), again with other values for the next area.
 //
 // The token is a vault write token (`parachute auth mint-token --scope vault:<vault>:write`). A record already at an
 // applet's path is updated in place (its code and fields), so running it again changes only what changed. Each applet

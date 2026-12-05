@@ -221,3 +221,20 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
   expect(install()).toContain("bundle simple: unchanged");
   if (!hadCapture) for (const n of await tagged("applet")) if (n.path.startsWith("Applets/Capture")) await api(hubState(), "DELETE", `notes/${n.id}`);
 });
+
+test("scripts/install-applets.ts --parachute: filters Parachute's own applets in the bundle record", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "install-applets-parachute-"));
+  writeFileSync(join(dir, "token"), hubState().token);
+  const run = (...more: string[]) => execFileSync("node", ["scripts/install-applets.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), ...more]).toString();
+  const base = ["--bundle", "custom", "--bundle-name", "Custom", "--source", "*", "--parachute", "vault"];
+  expect(run(...base)).toContain("Nothing written");
+  expect(await tagged("parachute-app")).toEqual([]);
+  const pub = "https://parachute.computer/applets/";
+  expect(run(...base, "--apply")).toContain(`"publishers":[{"url":"${pub}","applets":["vault"]}]`);
+  const [rec] = await tagged("parachute-app");
+  expect(rec.metadata.app.publishers).toEqual([{ url: pub, applets: ["vault"] }]);
+  expect(run(...base, "--apply")).toContain("bundle custom: unchanged");
+  expect(run("--bundle", "custom", "--parachute", "connect", "--parachute", "vault", "--apply")).toContain(`"applets":["vault","connect"]`);
+  expect(run("--bundle", "custom", "--parachute", "connect", "--parachute", "none", "--apply")).toContain(`"publishers":[]`);
+  expect(() => run("--bundle", "custom", "--parachute", "prism")).toThrow(/--parachute is all, none, or names from notes, journal, capture, recorder, vault, connect, home \(not prism\)/);
+});

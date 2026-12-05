@@ -798,7 +798,7 @@ def made_on(root, rel):
     return time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(os.path.join(root, rel))))
 
 
-# ---------- the Library pack's types: src/kit/packs/library.json in the app, word for word (keep the two the same) ----------
+# ---------- the Library pack's types: as the Library pack (in the vault) defines them, word for word (keep the two the same) ----------
 TYPES = {
     "book": ("A book you want to read, are reading, or have read. One you own can hold its chapters in its folder.", {
         "author": {"type": "string"},

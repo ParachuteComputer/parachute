@@ -20,8 +20,18 @@ const HERE = join(import.meta.dirname, "fixtures", "jobs");
 const SHOTS = process.env.JOBS_SHOTS || "";
 const shot = async (page: Page, name: string) => { if (!SHOTS) return; mkdirSync(SHOTS, { recursive: true }); await page.waitForTimeout(250); await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const hasJobs = spawnSync(BIN, ["jobs", "--help"], { stdio: "pipe" }).status === 0;
-const pack = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", `${name}.json`), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
-const library = pack("library"), languages = pack("languages");
+// the types the runner and the applet write, as the packs that once shipped them defined them: the vault is shared with
+// the other specs, so these must match (book is the Reading list pack's, src/kit/packs/reading.json), or a field clashes
+const reading = JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", "reading.json"), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
+const JOB_TYPES: Record<string, Record<string, unknown>> = {
+  job: { do: { type: "string" }, kind: { type: "string" }, target: { type: "reference", cardinality: "one" }, input: { type: "string" },
+    status: { type: "string", enum: ["uploading", "waiting", "working", "done", "failed"], default: "waiting" }, by: { type: "string" },
+    taken: { type: "date" }, until: { type: "date" }, attempts: { type: "integer" }, after: { type: "date" },
+    result: { type: "reference", cardinality: "one" }, note: { type: "string" } },
+  book: reading.types.book!.fields,
+  summary: { of: { type: "reference", cardinality: "one" }, sources: { type: "reference", cardinality: "many" }, by: { type: "string" }, made: { type: "date" } },
+  word: { language: { type: "string" }, sound: { type: "string" }, state: { type: "string" }, sound_by: { type: "string" }, sound_text: { type: "string" } },
+};
 
 /** The fixture applet's record: words and books to read, its own Jobs/ folder to leave jobs in. */
 const helpers = () => ({
@@ -47,9 +57,7 @@ test.describe("jobs", () => {
   test("an applet leaves a word-sound and a summarize-book job; a runner on the box takes each within seconds; the applet shows the sound and the summary", async ({ page }) => {
     const h = hubState();
     const admin = { ...h, token: mintToken(`vault:${VAULT}:admin`) };
-    // the types, as Library's and Languages' packs make them (the vault is shared with the other specs: the same
-    // definitions, or a field would clash)
-    for (const [name, fields] of Object.entries({ job: library.types.job!.fields, book: library.types.book!.fields, summary: library.types.summary!.fields, word: languages.types.word!.fields })) {
+    for (const [name, fields] of Object.entries(JOB_TYPES)) {
       await api(admin, "PUT", `types/${name}`, { kind: "type", fields });
     }
     const made: string[] = [];

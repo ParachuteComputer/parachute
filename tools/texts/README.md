@@ -1,6 +1,6 @@
 # texts: a text you practise into a Parachute vault
 
-T-557 ([SACRED-TEXTS.md](../../docs/design/SACRED-TEXTS.md)). One JSON file and its recordings become one record,
+T-557 (its design note left the repo with Library and Languages in T-582; see git history). One JSON file and its recordings become one record,
 `Texts/<title>` (type `practice-text`), for Library and Languages.
 
 ```sh

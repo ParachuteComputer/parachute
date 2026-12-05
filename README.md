@@ -69,14 +69,13 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
   model, [docs/design/EMBED.md](docs/design/EMBED.md).
 - **Open with.** A note's type is its tag. Tap a note and it opens in the applet that claims its type, or in the plain
   vault view, which opens anything. When two applets claim a type, Parachute asks once. Your choices stay on your device.
-- **Servers, through the app.** An applet can name the servers it talks to (a Nostr relay, a mail gateway, a Matrix
-  homeserver); its card says each one and what the app will sign there as you. The app talks to them for it and signs
-  with your key, which the applet never holds ([docs/design/SERVICES.md](docs/design/SERVICES.md)). `applets/` has
-  the first ones: Rooms (a Buzz relay), Mail (a mail gateway), Journal and Matrix; `scripts/install-applets.ts` puts
-  them into a vault and lays out the bar around them. What they cover of the Uni app: [docs/PARITY.md](docs/PARITY.md).
+- **Servers, through the app.** An applet can name the servers it talks to (a Nostr relay, an HTTP service, a token-authenticated
+  server); its card says each one and what the app will sign there as you. The app talks to them for it and signs
+  with your key, which the applet never holds ([docs/design/SERVICES.md](docs/design/SERVICES.md)). `scripts/install-applets.ts` puts
+  applets from `applets/` into a vault and lays out the bar around them.
 - **Techne, one permission at a time.** An applet can act on Techne as you with your key: it reads on its card, and
   asks you the first time it would post or follow; you can take each back in Settings
-  ([docs/design/TECHNE.md](docs/design/TECHNE.md)). `applets/techne.tsx` is the first.
+  ([docs/design/TECHNE.md](docs/design/TECHNE.md)).
 
 It runs on Android and desktop (Tauri 2); releases are built for Android and Apple Silicon Macs
 ([.github/workflows/release.yml](.github/workflows/release.yml), [docs/LAUNCH.md](docs/LAUNCH.md) for what a public

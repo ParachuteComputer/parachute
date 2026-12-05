@@ -3,9 +3,8 @@
 # person would: the e2e hubs on loopback (e2e/android/world.ts), a debug APK installed on a clean phone, then a walk
 # (e2e/android/<walk>.ts) through the app's WebView devtools, with screenshots from the phone itself. Taps are the
 # devtools' own input events, which the WebView takes as a person's (a picker opens on one).
-#   scripts/android-drive.sh <debug.apk> <walk> [<folder>]      e.g. scripts/android-drive.sh app-universal-debug.apk libfirst shots
-# DRIVE_PORTS: more of the host's loopback ports the phone reaches, as <phone port>:<host port>[,…] (a relay, or a
-# pass-through in front of it the walk can cut: e2e/android/unsent.ts).
+#   scripts/android-drive.sh <debug.apk> <walk> [<folder>]      e.g. scripts/android-drive.sh app-universal-debug.apk notes shots
+# DRIVE_PORTS: more of the host's loopback ports the phone reaches, as <phone port>:<host port>[,…] (a relay, say).
 # CF_RUN: another copy of the images (its own lock), and CF_INSTANCE (2, 3, …): a second phone beside one already running
 # (each needs a number of its own: the phones share the host's vsock).
 # Needs PARACHUTE_CORE (a parachute-core binary), podman with the uni-cuttlefish image and the images in

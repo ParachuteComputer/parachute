@@ -17,7 +17,7 @@ fn broker(name: &str, keys: &Keys, services: &[Value]) -> Broker {
     b
 }
 /// The calendar door (CAL_DOOR, `uni-cal serve` from ~/Code/uni-calendar on a throwaway vault; CAL_KEY a file with the
-/// hex key it maps to its owner): a GET with a query and a POST op, as applets/calendar.tsx sends them, signed here.
+/// hex key it maps to its owner): a GET with a query and a POST op, as a calendar applet sends them, signed here.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_calendar_door_takes_what_the_native_side_signs() {
     let (Ok(door), Ok(file)) = (std::env::var("CAL_DOOR"), std::env::var("CAL_KEY")) else { eprintln!("skipped: CAL_DOOR/CAL_KEY unset"); return };

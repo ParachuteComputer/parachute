@@ -188,9 +188,8 @@ bundle's record as the long-press is.
 A home applet is an ordinary applet that asks the app for a little more: the newest notes across your vaults, what is
 on your bar, and a way to take you somewhere on a tap (an applet at a room too: `?room=…&event=…`, the launch a
 notification's tap carries). The app's own screens hold no home content: what the first screen shows is the home
-applet's. Two ship with the app: `applets/home` (the starting layout's starter: a line into Inbox, your newest notes,
-your pins) and `applets/today` (for a person with rooms and a journal: the greeting in the sky, what wants you as one card, Today (Uni's lines and the journal, the newest first), and a line
-for today's journal under its pages). Guide: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#a-home-applet). Components can sit under its
+applet's. One ships with the app: `applets/home` (the starting layout's starter: a line into Inbox, your newest notes,
+your pins); any applet in a vault can be one. Guide: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#a-home-applet). Components can sit under its
 own content, each in its own frame: **Add to home** on a component in the list ([OTHER-PARACHUTES.md](OTHER-PARACHUTES.md)).
 
 ## A way back

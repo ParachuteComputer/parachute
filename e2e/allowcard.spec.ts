@@ -5,7 +5,7 @@
 // and its unlock (e2eNative.ts). SHOTS=<dir>: the cards at a desktop's width, for the PR.
 import { expect, test, type Page } from "./test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { VAULT } from "./hub";
+import { api, hubState, record, VAULT } from "./hub";
 import { installApplet, ui } from "./helpers";
 import { startRelay } from "./services/servers";
 import { makeCard, sealPub } from "../src/services/e2eCards";
@@ -15,7 +15,49 @@ const SHOTS = process.env.SHOTS;
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const unlocks = (page: Page) => page.evaluate(() => (window as unknown as { __parachuteE2EUnlocks?: string[] }).__parachuteE2EUnlocks ?? []);
 
-test("Approve on Uni's powerful card is a tap; the device unlock that follows is what confirms it", async ({ page }) => {
+const CARD_PROBE = `import { useEffect, useState } from "react";
+import { Button, Page, services } from "parachute";
+type Row = { rid: string; scope: string; answer?: { decision: string; until?: number | null } | null };
+type View = { refused: string | null; rows: Row[] };
+export default function CardProbe() {
+  const [ev, setEv] = useState<unknown>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    const relay = services.relay("rooms");
+    return relay.subscribe([{ kinds: [9] }], (evs) => {
+      const hit = evs.find((e) => typeof e.content === "string" && e.content.includes("uni-sealed-approval"));
+      if (!hit) return;
+      setEv(hit);
+      void services.card("rooms", hit).then((v) => setView(v as View));
+    });
+  }, []);
+  const approve = async () => {
+    if (!ev || !view?.rows.length) return;
+    setErr(null);
+    try {
+      await services.answer("rooms", ev, "approve", [view.rows[0].rid]);
+      setDone("Approved · open until now");
+    } catch (e) {
+      setErr(String((e as Error)?.message ?? e));
+    }
+  };
+  return (
+    <Page title="Card probe">
+      {view?.rows[0] && (
+        <section role="group" aria-label="Approval card">
+          <p>{view.rows[0].scope}</p>
+          {err && <p role="alert">{err}</p>}
+          {done ? <p>{done}</p> : <Button onClick={() => void approve()}>Approve</Button>}
+        </section>
+      )}
+    </Page>
+  );
+}
+`;
+
+test("Approve on a powerful sealed card is a tap; the device unlock that follows is what confirms it", async ({ page }) => {
   test.setTimeout(120_000);
   const relay = await startRelay();
   const sk = generateSecretKey(), me = getPublicKey(sk), uniSk = generateSecretKey();
@@ -29,17 +71,19 @@ test("Approve on Uni's powerful card is a tap; the device unlock that follows is
     const w = window as unknown as Record<string, unknown>;
     w.__parachuteE2EKey = k; w.__parachuteE2EApprovers = [{ name: "Uni", pubkey: u }]; w.__parachuteE2EUnlock = "fail";
   }, [hex(sk), getPublicKey(uniSk)] as const);
-  const made = await installApplet("rooms", { relay: relay.url, uni: getPublicKey(uniSk) });
+  const note = await record(hubState(), "create", {
+    path: "Applets/Card probe", extension: "tsx", tags: ["applet"], body: CARD_PROBE,
+    fields: { applet: { contract: 2, id: "card-probe", name: "Card probe", glyph: "◈", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: relay.url, publish: [9], approvals: { from: [getPublicKey(uniSk)] } }] },
+  });
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
-    await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();
+    await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Card probe/ }).click();
     await page.getByRole("button", { name: "Allow" }).click();
     const app = page.frameLocator("iframe.applet-frame:visible");
-    await app.getByRole("region", { name: "Your rooms" }).getByRole("button", { name: /Ops/ }).click({ timeout: 30_000 });
-    const sealed = app.getByRole("log").getByRole("group", { name: "Uni asks to use a credential" });
+    const sealed = app.getByRole("group", { name: "Approval card" });
     await expect(sealed).toContainText("All of example.org", { timeout: 20_000 });
     if (SHOTS) { await page.setViewportSize({ width: 1280, height: 800 }); await sealed.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/allow-uni-card-desktop.png` }); }
-    // one way to approve: the same Approve a routine card has, no hold
+    // one way to approve: a plain Approve tap, no hold
     await expect(sealed.getByRole("button", { name: /hold/i })).toHaveCount(0);
     const approve = sealed.getByRole("button", { name: "Approve", exact: true });
     // a plain tap asks for the unlock at once; a failed unlock sends nothing
@@ -53,7 +97,7 @@ test("Approve on Uni's powerful card is a tap; the device unlock that follows is
     await expect(sealed).toContainText(/Approved · open until/, { timeout: 20_000 });
     expect(await unlocks(page)).toEqual(["powerful cloudflare-dns", "powerful cloudflare-dns"]);
   } finally {
-    await made.remove();
+    await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
     await relay.close();
   }
 });

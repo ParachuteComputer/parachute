@@ -1,5 +1,5 @@
 # The throwaway servers the services specs run against (e2e/services/README.md): a Buzz relay with production's auth
-# settings, a Stalwart with a copy of the Uni app's mail gateway in front of it, and a Matrix homeserver. Loopback only.
+# settings, a Stalwart with a copy of the Uni app's mail gateway in front of it. Loopback only.
 # Started and seeded by e2e/services/up.sh, which also writes the keys and passwords (all made up per run). The project
 # name (-p) keeps two runs on one machine apart; the ports come from the environment up.sh sets.
 x-labels: &labels
@@ -89,22 +89,6 @@ services:
       interval: 2s
       retries: 60
 
-  # ── Matrix ───────────────────────────────────────────────────────────────────────────────────────────────────────
-  matrix:
-    image: ghcr.io/matrix-construct/tuwunel@sha256:3dde1e9b3503c68218f95415ec3ebff522bd945065ba76019d408543540d1730
-    labels: *labels
-    ports: ["127.0.0.1:${MATRIX_PORT:-18008}:8008"]
-    environment:
-      TUWUNEL_SERVER_NAME: matrix.test
-      TUWUNEL_PORT: "8008"
-      TUWUNEL_ADDRESS: 0.0.0.0
-      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
-      TUWUNEL_ALLOW_REGISTRATION: "true"
-      TUWUNEL_REGISTRATION_TOKEN: throwaway-registration
-      TUWUNEL_ALLOW_FEDERATION: "false"
-    volumes: [matrix-data:/var/lib/tuwunel]
-
 volumes:
   stalwart-etc:
   stalwart-data:
-  matrix-data:

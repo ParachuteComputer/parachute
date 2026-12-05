@@ -1,4 +1,4 @@
-// vCard text: lines, values and the small rules People already uses (applets/people.tsx). Copied from there, not
+// vCard text: lines, values and the small rules the People applet uses (it now lives in a vault, not this repo). Copied, not
 // imported, so the bridge runs alone on Node with no build step; where a rule is the applet's, the comment says so and
 // a card means the same thing in both. vCard 2.1, 3.0 and 4.0 are read; 3.0 is written (card.ts says why).
 

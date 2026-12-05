@@ -76,25 +76,34 @@ describe("an applet's signals", () => {
   });
 });
 
-describe("the shipped records", () => {
-  const read = (name: string, vars: Record<string, string>) => {
-    const r = appletRecord(name, vars);
-    const a = readApplet({ id: "01X", path: r.path, tags: r.tags, metadata: r.fields }, "home");
+describe("reading signal declarations on applet records", () => {
+  const readRec = (path: string, fields: Record<string, unknown>) => {
+    const a = readApplet({ id: "01X", path, tags: ["applet"], metadata: fields }, "home");
     if (!a.ok) throw new Error(a.error);
     return a.entry;
   };
-  const vars = { relay: "wss://relay.example", uni: "a".repeat(64), mail: "https://mail.example/mail/" };
-  it("Rooms counts mentions and Uni's messages through its push gateway; with no gateway it declares none", () => {
-    const on = read("rooms", { ...vars, push: GW });
+  const relayRecord = (withGateway: boolean) => readRec("Applets/Rooms", {
+    applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] },
+    services: [{ id: "rooms", kind: "nostr-relay", url: "wss://relay.example", notify: { mentions: true, from: ["a".repeat(64)], ...(withGateway ? { gateway: GW } : {}) } }],
+    ...(withGateway ? { signals: [{ id: "for-you", name: "mentions and messages", from: { service: "rooms" } }] } : {}),
+  });
+  const feedRecord = (withGateway: boolean) => readRec("Applets/Mail", {
+    applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] },
+    services: [{ id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98" }],
+    signals: [{ id: "unread", name: "unread mail", from: { service: "mail", feed: "unread" }, ...(withGateway ? { via: GW } : {}) }],
+  });
+  it("a relay applet counts through its push gateway; with no gateway it declares none", () => {
+    const on = relayRecord(true);
     expect(on.signalsError).toBeUndefined();
-    expect(on.signals).toEqual([{ id: "for-you", name: "mentions and messages from Uni", from: { kind: "relay", service: "rooms" }, via: GW }]);
-    const off = read("rooms", vars);
+    expect(on.signals).toEqual([{ id: "for-you", name: "mentions and messages", from: { kind: "relay", service: "rooms" }, via: GW }]);
+    const off = relayRecord(false);
     expect([off.signals, off.signalsError]).toEqual([[], undefined]);
   });
-  it("Mail counts unread mail, sent to the gateway when there is one; Journal counts nothing", () => {
-    expect(read("mail", { ...vars, push: GW }).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" }, via: GW }]);
-    expect(read("mail", vars).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" } }]);
-    expect(read("journal", vars).signals).toEqual([]);
+  it("an http-feed applet counts unread items, sent to the gateway when there is one; Journal counts nothing", () => {
+    expect(feedRecord(true).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" }, via: GW }]);
+    expect(feedRecord(false).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" } }]);
+    const j = appletRecord("journal", {});
+    expect(readRec(j.path, j.fields).signals).toEqual([]);
   });
 });
 
