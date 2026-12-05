@@ -505,6 +505,18 @@ describe("Comms v1 pure Matrix helpers", () => {
     store = mergeSync(store, { next_batch: "s4", rooms: { join: { "!r:x": { timeline: { events: [msg("$mine", 1100, "on my way", me), msg("$theirs", 1200, "great")] } } } } }, me);
     expect(store.rooms["!r:x"]).toMatchObject({ lastPreview: "great", needsReply: true });
 
+    // history carries older state: it fills what the room lacks and never brings back an older name
+    store = mergeSync(store, { next_batch: "s5", rooms: { join: { "!r:x": { state: { events: [
+      { type: "m.room.member", state_key: "@mira:unforced.org", content: { membership: "join", displayname: "Mira Chen" } },
+    ] } } } } }, me);
+    const renamed = mergeHistory(store, "!r:x", [
+      { event_id: "$m1", type: "m.room.member", state_key: "@mira:unforced.org", sender: "@mira:unforced.org", origin_server_ts: 60, content: { membership: "join", displayname: "Mira" } },
+      { event_id: "$m2", type: "m.room.name", state_key: "", sender: "@mira:unforced.org", origin_server_ts: 59, content: { name: "Old name" } },
+    ], "e2", me, [{ type: "m.room.member", state_key: "@sam:unforced.org", content: { membership: "join", displayname: "Sam" } }]);
+    expect(renamed.rooms["!r:x"].members["@mira:unforced.org"].displayname).toBe("Mira Chen");
+    expect(renamed.rooms["!r:x"].members["@sam:unforced.org"].displayname).toBe("Sam");
+    expect(renamed.rooms["!r:x"].roomName).toBe("Old name");
+
     // history asked for before the gap (an older epoch) is dropped, so the gap stays pageable
     const before = mergeHistory(store, "!r:x", [msg("$old", 80, "from before")], "stale", me, [], 0);
     expect(before.rooms["!r:x"].prevBatch).toBe("gap");

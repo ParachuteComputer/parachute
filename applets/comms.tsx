@@ -525,8 +525,17 @@ export function createStore(): CommsStore {
   return { nextBatch: null, directRooms: new Set(), rooms: {} };
 }
 
-function applyStateEvent(room: RoomRecord, ev: MxEvent): void {
+/** `fillOnly`: state from history (older than what the room holds) fills what it lacks, never replacing it. */
+function applyStateEvent(room: RoomRecord, ev: MxEvent, fillOnly = false): void {
   const c = ev.content ?? {};
+  if (fillOnly) {
+    const known = ev.type === "m.room.member" ? Boolean(ev.state_key && room.members[ev.state_key])
+      : ev.type === "m.room.name" ? room.roomName !== null
+      : ev.type === "m.room.canonical_alias" ? room.canonicalAlias !== null
+      : ev.type === "m.room.avatar" ? room.roomAvatar !== null
+      : room.bridge !== null;
+    if (known) return;
+  }
   if (ev.type === "m.room.name") {
     room.roomName = typeof c.name === "string" && c.name.trim() ? c.name.trim() : null;
   } else if (ev.type === "m.room.canonical_alias") {
@@ -722,8 +731,9 @@ export function mergeHistory(
   // asked for before a limited sync started the timeline again: it belongs before a gap, so it is dropped
   if (epoch !== undefined && epoch !== prev.epoch) return store;
   const next: RoomRecord = { ...prev, members: { ...prev.members }, heroes: [...prev.heroes] };
-  for (const ev of stateEvents) applyStateEvent(next, ev);
-  for (const ev of chunk) if (typeof ev.state_key === "string") applyStateEvent(next, ev);
+  // newest first, and older than what sync gave: the first seen of each fills a gap, nothing is replaced
+  for (const ev of stateEvents) applyStateEvent(next, ev, true);
+  for (const ev of chunk) if (typeof ev.state_key === "string") applyStateEvent(next, ev, true);
   const msgEvents = chunk.filter((e) => e.type === "m.room.message" || e.type === "m.room.redaction" || e.type === "m.reaction");
   next.events = mergeEventsDedup(next.events, msgEvents);
   next.prevBatch = typeof endToken === "string" && endToken ? endToken : null;
@@ -1504,7 +1514,7 @@ export default function Comms() {
         const userId = String(who?.user_id ?? "");
         setMe(userId);
 
-        const initFilter = encodeURIComponent(JSON.stringify(buildSyncFilter(10)));
+        const initFilter = encodeURIComponent(JSON.stringify(buildSyncFilter(20)));
         const first = (await mxJson(`v3/sync?timeout=0&filter=${initFilter}`)) as SyncResponse;
         if (!alive) return;
         let since = first.next_batch ?? "";
