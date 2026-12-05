@@ -32,9 +32,27 @@ static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 /// What the app's window hears when the person closes the hub's window before the hub sent them back.
 const CLOSED_EVENT: &str = "parachute-hub-window-closed";
 
-/// A page for the hub's window: http(s), not the app's own, and not the hub sending the person back.
+/// A page for the hub's window: http(s), none of the app's addresses, and not the hub sending the person back.
 fn from_elsewhere(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && !crate::is_app_page(url) && !crate::is_signin_return(url)
+    matches!(url.scheme(), "http" | "https") && !app_address(url) && !crate::is_signin_return(url)
+}
+
+/// The protocols Tauri serves the app's own content on: `<name>://localhost` on macOS, iOS and Linux, and
+/// `http(s)://<name>.localhost` on Windows and Android. On Windows, WebView2 hands the app any address that starts
+/// `http(s)://<name>.` (wry's custom_protocol_workaround), whatever follows. `isolation` only with Tauri's isolation
+/// pattern. The app registers none of its own: a new `register_uri_scheme_protocol` adds its name here.
+const APP_PROTOCOLS: [&str; 4] = ["tauri", "ipc", "asset", "isolation"];
+
+/// Any address the app serves itself, on any platform: its pages' origin (the dev server in a debug build) and Tauri's
+/// protocols. Never a page for the hub's window: it would load there without the app's grants.
+fn app_address(url: &Url) -> bool {
+    // Windows: wry's own test, on the address as written (so `https://tauri.@elsewhere/` is the app's too)
+    let served = if cfg!(windows) {
+        APP_PROTOCOLS.iter().any(|n| url.as_str().starts_with(&format!("{}://{n}.", url.scheme())))
+    } else {
+        url.host_str().and_then(|h| h.trim_end_matches('.').strip_suffix(".localhost")).is_some_and(|n| APP_PROTOCOLS.contains(&n))
+    };
+    crate::is_app_page(url) || APP_PROTOCOLS.contains(&url.scheme()) || served
 }
 
 /// The navigation hook (lib.rs `signin_return`) for a hub window: `Some(allow)`. `None` for any other webview.
@@ -71,9 +89,12 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
         });
         return Some(false);
     }
-    // the hub's pages go where they go, but never to the app's own pages, which would load there without the app's grants
-    // (any of the app's addresses: a hub window on Windows serves Tauri's scheme on http://tauri.localhost)
-    Some(!(crate::is_app_page(url) || url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")))
+    // the hub's pages go where they go, but never to the app's own addresses
+    if app_address(url) {
+        log::warn!("hub window: a page went for one of the app's own addresses ({}://{}); refused", url.scheme(), url.host_str().unwrap_or(""));
+        return Some(false);
+    }
+    Some(true)
 }
 
 /// Open `url` (a hub's page) in the hub's window, or load it there when one is open. False on a phone: the app loads it
@@ -186,7 +207,7 @@ mod tests {
 
     #[test]
     fn only_a_hubs_pages_open_in_its_window() {
-        for elsewhere in ["https://hub.example/oauth/authorize?x=1", "http://127.0.0.1:8080/", "http://localhost:1421/", "https://tauri.localhost.evil.example/"] {
+        for elsewhere in ["https://hub.example/oauth/authorize?x=1", "http://127.0.0.1:8080/", "http://localhost:1421/", "https://mytauri.example/"] {
             assert!(from_elsewhere(&Url::parse(elsewhere).unwrap()), "{elsewhere}");
         }
         for here in ["http://127.0.0.1:47219/oauth/callback?code=a", "about:blank", "data:text/html,x", "blob:http://localhost:1420/x", "file:///etc/passwd", "tauri://localhost/"] {
@@ -194,5 +215,27 @@ mod tests {
         }
         // the app's own origin (a test build is a debug build: the dev server)
         assert!(!from_elsewhere(&Url::parse(&format!("{}/settings", crate::app_base())).unwrap()));
+        // the app's addresses on other platforms and builds
+        for app in ["https://tauri.localhost/settings", "http://tauri.localhost/", "https://tauri.localhost./x", "https://asset.localhost/x", "http://ipc.localhost/cmd"] {
+            assert!(!from_elsewhere(&Url::parse(app).unwrap()), "{app}");
+        }
+    }
+
+    #[test]
+    fn a_hub_window_never_goes_to_the_apps_own_addresses() {
+        for app in ["tauri://localhost/", "http://tauri.localhost/", "https://tauri.localhost/settings", "https://tauri.localhost./x",
+            "asset://localhost/x", "https://asset.localhost/x", "ipc://localhost/cmd", "http://ipc.localhost/cmd", "https://isolation.localhost/"] {
+            assert!(app_address(&Url::parse(app).unwrap()), "{app}");
+        }
+        assert!(app_address(&Url::parse(&format!("{}/", crate::app_base())).unwrap()));
+        // a hub's pages, its links out (mail, another app) and a hub on a *.localhost name of its own go as they would
+        for hub in ["https://hub.example/oauth/authorize", "https://mytauri.example/", "http://127.0.0.1:1939/",
+            "http://localhost:1944/", "http://hub.localhost:1939/", "about:blank", "mailto:help@hub.example", "zoommtg://join"] {
+            assert!(!app_address(&Url::parse(hub).unwrap()), "{hub}");
+        }
+        // what WebView2 hands the app on Windows (any host that starts with a protocol's name); a hub's own elsewhere
+        for windows in ["https://tauri.localhost.evil.example/", "http://tauri.evil.example/settings", "https://asset.cdn.example/x", "https://tauri.@evil.example/x"] {
+            assert_eq!(app_address(&Url::parse(windows).unwrap()), cfg!(windows), "{windows}");
+        }
     }
 }
