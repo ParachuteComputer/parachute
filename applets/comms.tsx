@@ -53,6 +53,8 @@ export type MediaAttachment = {
   w: number | null;
   h: number | null;
   duration: number | null;
+  /** A recorded voice message (MSC3245), not any audio file. */
+  voice: boolean;
 };
 
 export type ReactionSummary = { key: string; count: number; mine: boolean };
@@ -88,6 +90,8 @@ export type RoomRecord = {
   members: Record<string, MxMember>;
   events: MxEvent[];
   prevBatch: string | null;
+  /** Goes up when a limited sync starts the timeline again: history asked for before that is dropped. */
+  epoch: number;
   historyLoaded: boolean;
   hasMore: boolean;
   notificationCount: number;
@@ -325,6 +329,7 @@ function extractMedia(content: Record<string, any>): MediaAttachment | null {
     w: typeof info.w === "number" && info.w > 0 ? Math.round(info.w) : null,
     h: typeof info.h === "number" && info.h > 0 ? Math.round(info.h) : null,
     duration: typeof info.duration === "number" && info.duration >= 0 ? info.duration : null,
+    voice: kind === "audio" && (content["org.matrix.msc3245.voice"] !== undefined || content["m.voice"] !== undefined),
   };
 }
 
@@ -487,7 +492,7 @@ export function foldTimeline(events: readonly MxEvent[], me: string): FoldedMess
 export function previewTextOf(msg: FoldedMessage): string {
   if (msg.redacted) return "Message deleted";
   if (msg.media) {
-    const label = msg.media.kind === "image" ? "Photo" : msg.media.kind === "audio" ? "Voice message" : msg.media.kind === "video" ? "Video" : msg.media.filename;
+    const label = msg.media.kind === "image" ? "Photo" : msg.media.kind === "audio" ? (msg.media.voice ? "Voice message" : "Audio") : msg.media.kind === "video" ? "Video" : msg.media.filename;
     return msg.body ? `${label}: ${msg.body}` : label;
   }
   return msg.body.replace(/\s+/g, " ").trim();
@@ -571,7 +576,7 @@ function recomputeRoom(room: RoomRecord, me: string): RoomRecord {
   const folded = foldTimeline(room.events, me);
   const last = folded.length ? folded[folded.length - 1] : null;
   // a room sorts by its newest activity (a reaction too), its preview by its newest message
-  const newestTs = room.events.reduce((t, e) => Math.max(t, e.origin_server_ts ?? 0), 0);
+  const newestTs = room.events.reduce((t, e) => (e.type === "m.redaction" || e.type === "m.room.redaction" ? t : Math.max(t, e.origin_server_ts ?? 0)), 0);
   const lastTs = Math.max(last ? last.ts : room.lastTs, newestTs);
   const lastSender = last ? last.sender : room.lastSender;
   const lastSenderName = !lastSender
@@ -608,6 +613,7 @@ function emptyRoom(id: string, isDirect: boolean): RoomRecord {
     members: {},
     events: [],
     prevBatch: null,
+    epoch: 0,
     historyLoaded: false,
     hasMore: true,
     notificationCount: 0,
@@ -673,6 +679,7 @@ export function mergeSync(store: CommsStore, sync: SyncResponse, me: string): Co
       next.events = mergeEventsDedup([], msgEvents);
       next.prevBatch = prevBatch;
       next.hasMore = true;
+      next.epoch = prev.epoch + 1;
     } else {
       next.events = mergeEventsDedup(next.events, msgEvents);
       if (!next.historyLoaded && prevBatch) next.prevBatch = prevBatch;
@@ -703,9 +710,12 @@ export function mergeHistory(
   endToken: string | null | undefined,
   me: string,
   stateEvents: readonly MxEvent[] = [],
+  epoch?: number,
 ): CommsStore {
   const prev = store.rooms[roomId];
   if (!prev) return store;
+  // asked for before a limited sync started the timeline again: it belongs before a gap, so it is dropped
+  if (epoch !== undefined && epoch !== prev.epoch) return store;
   const next: RoomRecord = { ...prev, members: { ...prev.members }, heroes: [...prev.heroes] };
   for (const ev of stateEvents) applyStateEvent(next, ev);
   for (const ev of chunk) if (typeof ev.state_key === "string") applyStateEvent(next, ev);
@@ -834,6 +844,12 @@ class NoTokenError extends Error {
   constructor() { super("NO_TOKEN"); }
 }
 
+/** A missing token: the homeserver's 401, or the app refusing to send without one (`no_token`, "Give it a token
+ *  first."). Not any error that merely says "token" (a stale sync token is a 400 to retry). */
+export function isNoToken(e: any): boolean {
+  return e instanceof NoTokenError || e?.code === "no_token" || /\bno_token\b|give it a token|the token kept/i.test(String(e?.message ?? ""));
+}
+
 async function mxJson(path: string, init: { method?: string; body?: unknown } = {}): Promise<any> {
   const r: any = await services.fetch("matrix", path, {
     method: init.method ?? "GET",
@@ -864,18 +880,20 @@ const avatarCache = createBlobCache(80);
 const mediaCache = createBlobCache(48);
 const inFlightBytes = new Map<string, Promise<string>>();
 
-// A few avatar fetches at a time, so scrolling 700+ rooms never crowds /sync or send. Every queued one runs.
+// A few avatar fetches at a time, so scrolling 700+ rooms never crowds /sync or send. The newest asked for goes first
+// (the rows on screen now), and one whose row has gone is dropped when its turn comes; every promise settles.
 let avatarInFlight = 0;
 const avatarQueue: (() => void)[] = [];
 const AVATAR_MAX_CONCURRENT = 3;
 
-function runAvatarSlot<T>(task: () => Promise<T>): Promise<T> {
+function runAvatarSlot<T>(task: () => Promise<T>, wanted: () => boolean): Promise<T> {
   return new Promise((resolve, reject) => {
     const start = () => {
+      if (!wanted()) { reject(new Error("gone")); avatarQueue.pop()?.(); return; }
       avatarInFlight++;
       task().then(resolve, reject).finally(() => {
         avatarInFlight--;
-        avatarQueue.shift()?.();
+        avatarQueue.pop()?.();
       });
     };
     if (avatarInFlight < AVATAR_MAX_CONCURRENT) start();
@@ -883,7 +901,7 @@ function runAvatarSlot<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
-function fetchCachedBlob(cache: BlobCache, path: string, fallbackMime: string, isAvatar: boolean): Promise<string> {
+function fetchCachedBlob(cache: BlobCache, path: string, fallbackMime: string, wanted?: () => boolean): Promise<string> {
   const hit = cache.get(path);
   if (hit) return Promise.resolve(hit);
   const existing = inFlightBytes.get(path);
@@ -896,7 +914,7 @@ function fetchCachedBlob(cache: BlobCache, path: string, fallbackMime: string, i
     return url;
   };
 
-  const p = (isAvatar ? runAvatarSlot(load) : load())
+  const p = (wanted ? runAvatarSlot(load, wanted) : load())
     .finally(() => { inFlightBytes.delete(path); });
   inFlightBytes.set(path, p);
   return p;
@@ -1024,7 +1042,7 @@ function Avatar({ mxcUrl, initials, label, small }: { mxcUrl: string | null; ini
     if (!visible) return;
     let active = true;
     let acquired = false;
-    fetchCachedBlob(avatarCache, thumbPath, "image/jpeg", true)
+    fetchCachedBlob(avatarCache, thumbPath, "image/jpeg", () => active)
       .then((u) => {
         if (!active) return;
         avatarCache.acquire(thumbPath);
@@ -1054,6 +1072,10 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
   // a picture loads as the thread opens; a video or voice message only when the person plays it
   const [wanted, setWanted] = useState(media.kind === "image");
   const fileBytes = useRef<ArrayBuffer | null>(null);
+  const player = useRef<HTMLMediaElement | null>(null);
+  useEffect(() => {
+    if (url && wanted && media.kind !== "image") player.current?.play().catch(() => { /* its controls are there */ });
+  }, [url, wanted, media.kind]);
 
   useEffect(() => {
     if (!path || media.kind === "file") return;
@@ -1067,7 +1089,7 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
     let active = true;
     let acquired = false;
     setFailed(false);
-    fetchCachedBlob(mediaCache, path, media.mimetype, false)
+    fetchCachedBlob(mediaCache, path, media.mimetype)
       .then((u) => {
         if (!active) return;
         mediaCache.acquire(path);
@@ -1118,7 +1140,7 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
   }
 
   if (!url && !wanted) {
-    const what = media.kind === "video" ? "video" : "voice message";
+    const what = media.kind === "video" ? "video" : media.voice ? "voice message" : "audio";
     const secs = media.duration ? Math.round(media.duration / 1000) : 0;
     const len = secs ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : media.size ? ` · ${fmtSize(media.size)}` : "";
     return (
@@ -1151,14 +1173,14 @@ function MediaBlock({ media }: { media: MediaAttachment }) {
   if (media.kind === "video") {
     return (
       <div className="comms-media">
-        <video className="comms-video" src={url} controls playsInline autoPlay={wanted} />
+        <video ref={(el) => { player.current = el; }} className="comms-video" src={url} controls playsInline />
         {media.caption && <div className="comms-caption">{media.caption}</div>}
       </div>
     );
   }
   return (
     <div className="comms-media">
-      <audio className="comms-audio" src={url} controls autoPlay={wanted} aria-label={media.filename} />
+      <audio ref={(el) => { player.current = el; }} className="comms-audio" src={url} controls aria-label={media.filename} />
       {media.caption && <div className="comms-caption">{media.caption}</div>}
     </div>
   );
@@ -1181,7 +1203,7 @@ function ThreadView({
   draft: string;
   onDraft: (text: string) => void;
   onSent: (ev: MxEvent) => void;
-  onHistory: (chunk: MxEvent[], endToken: string | null, state: MxEvent[]) => void;
+  onHistory: (chunk: MxEvent[], endToken: string | null, state: MxEvent[], epoch: number) => void;
   onBackPress?: () => void;
   showBack: boolean;
 }) {
@@ -1213,12 +1235,13 @@ function ThreadView({
     let active = true;
     setLoadingHistory(true);
     setHistoryProblem(null);
+    const epoch = room.epoch;
     mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40&filter=${MESSAGES_FILTER}`)
       .then((res) => {
         if (!active) return;
         const chunk = Array.isArray(res?.chunk) ? (res.chunk as MxEvent[]) : [];
         const state = Array.isArray(res?.state) ? (res.state as MxEvent[]) : [];
-        onHistoryRef.current(chunk, typeof res?.end === "string" ? res.end : null, state);
+        onHistoryRef.current(chunk, typeof res?.end === "string" ? res.end : null, state, epoch);
       })
       .catch((e) => { if (active) setHistoryProblem(e); })
       .finally(() => { if (active) setLoadingHistory(false); });
@@ -1256,11 +1279,12 @@ function ThreadView({
     pinnedBottom.current = false;
     setLoadingOlder(true);
     setHistoryProblem(null);
+    const epoch = room.epoch;
     try {
       const res = await mxJson(`v3/rooms/${roomSeg(room.id)}/messages?dir=b&limit=40&from=${encodeURIComponent(room.prevBatch)}&filter=${MESSAGES_FILTER}`);
       const chunk = Array.isArray(res?.chunk) ? (res.chunk as MxEvent[]) : [];
       const state = Array.isArray(res?.state) ? (res.state as MxEvent[]) : [];
-      onHistory(chunk, typeof res?.end === "string" ? res.end : null, state);
+      onHistory(chunk, typeof res?.end === "string" ? res.end : null, state, epoch);
       requestAnimationFrame(() => {
         if (el) el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
       });
@@ -1372,7 +1396,7 @@ function ThreadView({
                       <span className="comms-redacted">Message deleted</span>
                     ) : (
                       <>
-                        {msg.media && <MediaBlock media={msg.media} />}
+                        {msg.media && <MediaBlock key={msg.media.mxcUrl} media={msg.media} />}
                         {!msg.media && (
                           <span className={isEmote ? "comms-emote" : undefined}>
                             {isEmote ? `* ${senderName(msg.sender)} ${msg.body}` : msg.body}
@@ -1493,7 +1517,7 @@ export default function Comms() {
             backoffMs = 3000;
           } catch (e: any) {
             if (!alive) return;
-            if (e instanceof NoTokenError) {
+            if (isNoToken(e)) {
               setProblem("The homeserver needs a token. Give this applet one in Settings → Applets → Comms: the app keeps it, never the applet.");
               return;
             }
@@ -1503,8 +1527,7 @@ export default function Comms() {
         }
       } catch (e: any) {
         if (!alive) return;
-        // the shell sends no token it doesn't hold, so the homeserver's 401 is the one sign of a missing token
-        const missingToken = e instanceof NoTokenError;
+        const missingToken = isNoToken(e);
         setProblem(
           missingToken
             ? "The homeserver needs a token. Give this applet one in Settings → Applets → Comms: the app keeps it, never the applet."
@@ -1545,8 +1568,8 @@ export default function Comms() {
   const closeRoomRef = useRef(closeRoom);
   closeRoomRef.current = closeRoom;
 
-  const handleHistory = useCallback((roomId: string) => (chunk: MxEvent[], endToken: string | null, state: MxEvent[]) => {
-    setStore((prev) => mergeHistory(prev, roomId, chunk, endToken, me, state));
+  const handleHistory = useCallback((roomId: string) => (chunk: MxEvent[], endToken: string | null, state: MxEvent[], epoch: number) => {
+    setStore((prev) => mergeHistory(prev, roomId, chunk, endToken, me, state, epoch));
   }, [me]);
 
   const handleSent = useCallback((roomId: string) => (ev: MxEvent) => {

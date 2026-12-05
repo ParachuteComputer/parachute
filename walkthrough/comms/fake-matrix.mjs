@@ -74,7 +74,7 @@ const sms = room("!sms1:matrix.test", { bridge: bridge("gmessages", "Google Mess
 ev(sms.id, "@gmessages_1_7205550199:matrix.test", { msgtype: "m.text", body: "Reminder: your appointment is Tue 10:30. Reply C to confirm." }, 20 * min);
 
 const ig = room("!ig1:matrix.test", { bridge: bridge("instagram", "Instagram", "instagrambot"), members: { [A]: "Aaron", "@instagram_998:matrix.test": "sam.makes" }, direct: true });
-ev(ig.id, "@instagram_998:matrix.test", { msgtype: "m.audio", body: "voice.ogg", url: `mxc://${HS}/voice`, info: { mimetype: "audio/ogg", duration: 4000 } }, 2 * 24 * 60 * min);
+ev(ig.id, "@instagram_998:matrix.test", { msgtype: "m.audio", body: "voice.ogg", url: `mxc://${HS}/voice`, info: { mimetype: "audio/ogg", duration: 4000 }, "org.matrix.msc3245.voice": {} }, 2 * 24 * 60 * min);
 
 const fb = room("!fb1:matrix.test", { bridge: bridge("facebook", "Messenger", "facebookbot"), members: { [A]: "Aaron", "@facebook_5:matrix.test": "Aunt Ruth" }, direct: true });
 ev(fb.id, A, { msgtype: "m.text", body: "Happy birthday Ruth!" }, 3 * 24 * 60 * min);
