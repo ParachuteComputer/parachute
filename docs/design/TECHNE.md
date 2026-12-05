@@ -273,11 +273,10 @@ applet, `fields.techne` or not. One key for Parachute and Techne links the two (
   input})` for the frame. The shell opens a broker of its own with one service per capability (`auth: "program"`, which
   an applet can't declare or name), so `services.fetch` never reaches Techne. `src/services/programSignIn.ts`: the
   sign-in itself, pure. Kit level 8.
-- `applets/techne.tsx` (+ `.json`): reads your profile and recent posts; **Post** asks the first time. Install with
-  `scripts/install-applets.ts techne --set techne=<AppView origin>`.
+- `e2e/fixtures/techne-minimal.tsx`: minimal fixture applet that reads your profile and circle posts and posts/deletes in a circle.
 - `e2e/services/techne.ts`: a local PDS and AppView in one: the program sign-in as documented (challenge, 27237
   proof, DPoP nonce, token scope) and the real method shapes, with a key-to-account table and the `programs` switch.
-  `src/services/programSignIn.test.ts` runs the sign-in against it over HTTP. `e2e/techne.spec.ts`: the card, read, the first
+  `src/services/programSignIn.test.ts` runs the sign-in against it over HTTP. `e2e/service-techne.spec.ts`: the card, read, the first
   Post's sheet, the post landing, a second capability still asking, a method nobody listed never reaching the AppView,
   and Take back.
 - `src-tauri/src/program.rs` (12-01): the same sign-in on a device. The services broker takes `auth: "program"` with

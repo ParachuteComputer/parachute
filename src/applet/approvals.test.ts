@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, circlesIn, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
 import { sortPick } from "./vaultPick";
-import { appletRecord } from "../../applets/record";
 import { readApplet } from "./discovery";
 
 const me = generateSecretKey(), stranger = generateSecretKey(), root = generateSecretKey(), next = generateSecretKey();
@@ -120,9 +119,16 @@ describe("the floor a Revoke leaves", () => {
 // device's own hubs is refused. A phone that left the servers out signed an approval that a laptop, where the vault is
 // the person's own, took as covering them, with no card. Each device now hashes what it left out too.
 describe("an approval covers what the approving device's card showed, not what another device reads into the note", () => {
-  const vars = { relay: "wss://buzz.example.org", mail: "https://mail.example.org/mail/", uni: "a".repeat(64), push: "https://push.example.org/" };
-  const r = appletRecord("rooms", vars);
-  const note = { id: "01ROOMS", path: r.path, tags: r.tags, metadata: r.fields as Record<string, unknown> };
+  const note = {
+    id: "01ROOMS",
+    path: "Applets/Rooms",
+    tags: ["applet"],
+    metadata: {
+      applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [], reach: ["voice"] },
+      app: ["links", "open", "save", "attach", "storage"],
+      services: [{ id: "rooms", kind: "nostr-relay", url: "wss://buzz.example.org", publish: [9, 5], media: true, approvals: { from: ["a".repeat(64)] }, notify: { mentions: true, from: ["a".repeat(64)], gateway: "https://push.example.org/" } }],
+    } as Record<string, unknown>,
+  };
   const read = (theirs: boolean, isHub: (o: string) => boolean = () => false) => { const a = readApplet(note, "team", theirs, isHub); if (!a.ok) throw new Error(a.error); return a.entry; };
   const asks = (e: ReturnType<typeof read>) => asksOf({ ...subject, vault: "team" }, e, note.metadata, []);
 

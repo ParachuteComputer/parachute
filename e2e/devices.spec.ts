@@ -9,9 +9,22 @@ import { join } from "node:path";
 import { expect, test, type Page } from "./test";
 import { getPublicKey } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
-import { installApplet, ui } from "./helpers";
+import { ui } from "./helpers";
 import { person } from "./services/client";
 import { appletRecord } from "../applets/record.ts";
+
+const DEVICE_PROBE = readFileSync(new URL("./fixtures/device-probe.tsx", import.meta.url), "utf8");
+async function installDeviceProbe(relay: string) {
+  const r = await record(hubState(), "create", {
+    path: "Applets/Rooms", extension: "tsx", tags: ["applet"], body: DEVICE_PROBE,
+    fields: {
+      applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [], reach: ["voice"] },
+      app: ["links", "save", "attach", "storage"],
+      services: [{ id: "rooms", kind: "nostr-relay", url: relay, publish: [9], media: true }],
+    },
+  });
+  return { id: r.id, remove: async () => { await api(hubState(), "DELETE", `notes/${r.id}`).catch(() => {}); } };
+}
 
 const RELAY = process.env.BUZZ_RELAY;
 const KEYS = process.env.BUZZ_KEYS ?? "";
@@ -51,7 +64,7 @@ test("rooms on a real relay: a voice note, a link, a saved file, an attached fil
     w.__opened = [];
     window.open = (url?: string | URL) => { w.__opened.push(String(url)); return null; };
   }, secret("alice"));
-  const made = await installApplet("rooms", { relay: RELAY!, uni: bob.pubkey });
+  const made = await installDeviceProbe(RELAY!);
   try {
     // bob posts a link and a PDF (a file that isn't a picture, a video or a voice note)
     expect((await bob.publish({ kind: 9, content: `The seed list is at https://example.org/seeds-${stamp} for now.`, tags: [["h", g]] })).ok).toBe(true);
@@ -217,7 +230,7 @@ test.describe(`on a phone 390 by ${height}, while recording`, () => {
     await new Promise((r) => setTimeout(r, 1100));
     expect((await bob.publish({ kind: 9, content: `The newest line ${stamp}`, tags: [["h", g]] })).ok).toBe(true);
     await page.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, secret("alice"));
-    const made = await installApplet("rooms", { relay: RELAY!, uni: bob.pubkey });
+    const made = await installDeviceProbe(RELAY!);
     try {
       await page.goto(`/v/${VAULT}?with=vault`);
       await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();

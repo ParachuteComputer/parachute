@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { api, hubState, VAULT } from "./hub";
+import { api, hubState, record, VAULT } from "./hub";
 import { installApplet, ui } from "./helpers";
 import { startHttp, startRelay } from "./services/servers";
 
@@ -47,9 +47,27 @@ test("first run: four applets, four short cards; changed code says whether it as
   const sk = generateSecretKey(); const uni = getPublicKey(generateSecretKey());
   await page.addInitScript(([k, u]) => { if (window !== window.top) return; const w = window as unknown as Record<string, unknown>; w.__parachuteE2EKey = k; w.__parachuteE2EApprovers = [{ name: "Uni", pubkey: u }]; }, [hex(sk), uni] as const);
   const vars = { relay: relay.url, mail: `${http.origin}/mail/`, uni, push: `${http.origin}/push/` };
+  const body = `import { Page } from "parachute"; export default function A() { return <Page title="ok"><p>ok</p></Page>; }\n`;
+  const mk = async (path: string, fields: Record<string, unknown>) => {
+    const r = await record(hubState(), "create", { path, extension: "tsx", tags: ["applet"], body, fields });
+    return { id: r.id, remove: async () => { await api(hubState(), "DELETE", `notes/${r.id}`).catch(() => {}); } };
+  };
   const made: { id: string; remove: () => Promise<void> }[] = [];
   try {
-    for (const n of ["rooms", "mail", "journal", "accounts"]) made.push(await installApplet(n, vars));
+    made.push(await mk("Applets/Rooms", {
+      applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [], reach: ["voice"] },
+      app: ["links", "open", "save", "attach", "storage"],
+      services: [{ id: "rooms", kind: "nostr-relay", url: vars.relay, publish: [9, 7, 5, 40003, 20002], media: true, private: [{ kind: 30078, d: "read-state:", t: "read-state" }], approvals: { from: [vars.uni] }, notify: { mentions: true, from: [vars.uni], gateway: vars.push } }],
+    }));
+    made.push(await mk("Applets/Mail", {
+      applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] },
+      app: ["links", "save", "storage"],
+      services: [{ id: "mail", kind: "http", url: vars.mail, auth: "nip98", approve: { field: "op", ops: ["send.approve"] } }],
+    }));
+    made.push(await installApplet("journal"));
+    made.push(await mk("Applets/Claude accounts", {
+      applet: { contract: 2, id: "accounts", name: "Claude accounts", glyph: "◐", access: [{ vault: "here", allow: [{ path: "System/", verbs: ["read"] }] }] },
+    }));
     const relayHost = new URL(relay.url.replace(/^ws/, "http")).host;
 
     // Rooms: what it does as you, the approvals and the push gateway each on a line of their own, in bold words

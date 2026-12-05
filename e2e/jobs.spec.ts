@@ -20,8 +20,12 @@ const HERE = join(import.meta.dirname, "fixtures", "jobs");
 const SHOTS = process.env.JOBS_SHOTS || "";
 const shot = async (page: Page, name: string) => { if (!SHOTS) return; mkdirSync(SHOTS, { recursive: true }); await page.waitForTimeout(250); await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const hasJobs = spawnSync(BIN, ["jobs", "--help"], { stdio: "pipe" }).status === 0;
-const pack = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", `${name}.json`), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
-const library = pack("library"), languages = pack("languages");
+const JOB_TYPES: Record<string, Record<string, unknown>> = {
+  job: { kind: { type: "string" }, state: { type: "string" }, target: { type: "reference" }, result: { type: "reference" }, error: { type: "string" }, by: { type: "string" } },
+  book: { author: { type: "string" }, status: { type: "string" } },
+  summary: { book: { type: "reference" } },
+  word: { language: { type: "string" }, sound: { type: "string" } },
+};
 
 /** The fixture applet's record: words and books to read, its own Jobs/ folder to leave jobs in. */
 const helpers = () => ({
@@ -47,9 +51,7 @@ test.describe("jobs", () => {
   test("an applet leaves a word-sound and a summarize-book job; a runner on the box takes each within seconds; the applet shows the sound and the summary", async ({ page }) => {
     const h = hubState();
     const admin = { ...h, token: mintToken(`vault:${VAULT}:admin`) };
-    // the types, as Library's and Languages' packs make them (the vault is shared with the other specs: the same
-    // definitions, or a field would clash)
-    for (const [name, fields] of Object.entries({ job: library.types.job!.fields, book: library.types.book!.fields, summary: library.types.summary!.fields, word: languages.types.word!.fields })) {
+    for (const [name, fields] of Object.entries(JOB_TYPES)) {
       await api(admin, "PUT", `types/${name}`, { kind: "type", fields });
     }
     const made: string[] = [];

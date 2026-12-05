@@ -5,10 +5,9 @@ to ensure they are all consistent." This is where each applet did its own thing,
 and the one kit part that replaces it. `src/kit/conformance.ts` turns each row into a rule; `conformance.test.ts` fails
 a shipped applet that goes around the kit.
 
-The applets: Rooms (`applets/rooms.tsx`, its room view `applets/room.tsx`), Journal, Mail, Area, Capture, Accounts,
-Matrix (`applets/*.tsx`); Notes, Connect and Vault are Parachute's own applets (`applets/notes.tsx`, `connect.tsx`,
-`vault.tsx`; the frame keeps `NotesHome.tsx`, `VaultView.tsx` and `Launcher.tsx` as the way back). Ideas lives only in a vault (Uni made it in `playground`); it isn't
-in this repo, so it moves when Uni rewrites it against the guide.
+The shipped applets in `applets/` are Parachute's own (`home`, `notes`, `journal`, `capture`, `recorder`, `vault`,
+`connect`) plus `parts` and `starter` (the frame keeps `NotesHome.tsx`, `VaultView.tsx` and `Launcher.tsx` as the way
+back). The historical table below records the patterns originally collected across applets when building the kit.
 
 | Concern | Before (each its own) | The kit |
 |---|---|---|
@@ -33,11 +32,9 @@ in this repo, so it moves when Uni rewrites it against the guide.
 | Opening notes | `Link` with addresses gathered first (capture.tsx:70-75), `onOpen` (journal.tsx:77) | `link.open`, `onOpen` |
 | Storage | `storage` for what Rooms last showed (rooms.tsx:14): one way already | `storage`, `useSaved` |
 
-## Where it stands (11-20)
+## Where it stands
 
-Every applet in `applets/` is written on the kit and the check holds it (`npm test`): Journal and Capture (#68), Mail,
-Area, Accounts, Matrix (#72), Rooms and its room view (#75), Home and Today (written on the kit from the start, #73).
-The starting layout's screens (Notes, a vault's notes, Connect) are drawn with the same parts and held to the same rules,
-less the page. What an applet keeps of its own is named, with why, in `EXCEPTIONS` (`src/kit/conformance.test.ts`):
-Room's @-name listbox and its live lines (Uni's turn, the composer's), and Rooms' note about what the list shows. The
-guide's own examples are checked too. Ideas lives only in a vault (`playground`); it moves when it is next rewritten.
+Every applet in `applets/` is written on the kit and the check holds it (`npm test`). The starting layout's screens
+(Notes, a vault's notes, Connect) are drawn with the same parts and held to the same rules, less the page. Any
+intentional exceptions are listed in `EXCEPTIONS` (`src/kit/conformance.test.ts`), and the guide's own examples are
+checked too.

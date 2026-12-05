@@ -40,7 +40,6 @@ phone and a computer, with no CSS of its own.
 | The quiet line while something is read | [`Loading`](#loading) |
 | What went wrong, said once, with Try again | [`Problem`](#problem) |
 | A record's `body` as the app's note view draws it: markdown, typed notes as their type. Not a caption (that is a `<p>`) | [`Note`](#note) |
-| A message's body as a good mail app draws it, its HTML made safe | [`MailBody`](#mailbody) |
 | One link to a note or a web address | [`Link`](#link) |
 | Plain text with the links in it drawn as `Link`s | [`Linked`](#linked) |
 | The links as calls: open a note, follow a link, find the links in text | [`link`](#link-1) |
@@ -662,26 +661,6 @@ A record's `body` as the app's note view draws it: markdown, typed notes as thei
 | `fields?` | `Record<string, unknown>` |
 | `onLink?` | `(target: string) => void` |
 | `fetchBlob?` | `(src: string) => Promise<Blob>` |
-
-### MailBody
-
-A message's body as a good mail app draws it, its HTML made safe.
-
-**When.** Mail, or any text or HTML from someone else: addresses become links (`links` on the card), a quoted reply folds, web pictures wait for the person's yes.
-
-```tsx
-<MailBody text={"Hello Dana,\n\nThe proofs are ready. Tell me which cover you want.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
-```
-
-| Prop | Type |
-|---|---|
-| `html?` | `string \| null` |
-| `text?` | `string \| null` |
-| `pictures?` | `boolean` |
-| `onShowPictures?` | `() => void` |
-| `inline?` | `(cid: string) => Promise<Blob \| null>` |
-
-Level 9: not in older apps; fall back, or set `"needs": 9` ([Older apps](WRITE-AN-APPLET.md)).
 
 ### Link
 

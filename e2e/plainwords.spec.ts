@@ -6,15 +6,11 @@
 // phone's width and a computer's, and fails on a ULID, an address with a port, a run of 16 or more hex digits, a
 // `Parachute/` path, a raw scope or a piece of a key (`fd3fd141…`, `npub1…`) in any text on screen outside a Details tap (<details>).
 // PLAIN_SHOTS=<dir>: also a picture of each screen, light, dark and Daylight (the before and after shots of T-476).
-import { createServer } from "node:http";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
+import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { account, api, hubState, mintToken, record, VAULT } from "./hub";
-import { installApplet } from "./helpers";
-import { startCalendar, startRelay } from "./services/servers";
-import { appletRecord } from "../applets/record.ts";
 
 test.use({ storageState: "e2e/.signed-in.json", actionTimeout: 10_000 });
 
@@ -73,7 +69,7 @@ async function see(page: Page, text: string | RegExp, tries = 30): Promise<void>
     const allow = page.getByRole("button", { name: "Allow", exact: true });
     if (await allow.isVisible().catch(() => false)) await allow.click().catch(() => {});
     // an applet stopped here (another screen took its place): opened again, as a person does
-    const open = page.getByRole("button", { name: /^Open (Home|Vault|Journal|Rooms|Mail|Calendar|Habits)$/ }).first();
+    const open = page.getByRole("button", { name: /^Open (Home|Vault|Journal|Habits)$/ }).first();
     if (await open.isVisible().catch(() => false)) await open.click().catch(() => {});
     await page.waitForTimeout(500);
   }
@@ -83,35 +79,6 @@ async function see(page: Page, text: string | RegExp, tries = 30): Promise<void>
 const pad = (n: number) => String(n).padStart(2, "0");
 const day = (back: number) => { const d = new Date(Date.now() - back * 86_400_000); return `${d.getFullYear()}/${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const vaultApplet = (page: Page) => page.frameLocator('iframe.applet-frame[title="Vault"]');
-
-/** A mail gateway with one inbox (the Uni app's bridge, as Mail reads it: its session, JMAP reads, no held sends). */
-async function fakeMail() {
-  const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
-  const mails = [
-    { id: "m1", threadId: "t1", mailboxIds: { inbox: true }, keywords: {}, from: [{ name: "Mira Okafor", email: "mira@example.org" }], to: [{ email: "me@example.org" }], subject: "Friday's reading group", receivedAt: at(2), preview: "Bring the chapter on the mother tree, and bread if you can." },
-    { id: "m2", threadId: "t2", mailboxIds: { inbox: true }, keywords: { $seen: true }, from: [{ name: "The lumber yard", email: "orders@yard.example" }], to: [{ email: "me@example.org" }], subject: "Your quote for the shed roof", receivedAt: at(26), preview: "Cedar shakes, 40 square feet, with flashing." },
-  ];
-  const server = createServer(async (req, res) => {
-    res.setHeader("access-control-allow-origin", "*");
-    res.setHeader("access-control-allow-headers", "authorization, content-type");
-    if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-    const send = (x: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(x));
-    if (req.url?.endsWith("/session")) return send({ account: "a1", primaryAccounts: { "urn:ietf:params:jmap:mail": "a1" }, accounts: { a1: { name: "Me" } }, roles: { a1: "owner" }, operations: { a1: ["mark_seen", "draft.save", "draft.review", "send"] } });
-    if (req.url?.endsWith("/op")) return send({ parked: [] });
-    const out = (body.calls ?? []).map(([name, , tag]: [string, unknown, string]) => {
-      if (name === "Mailbox/get") return [name, { list: [{ id: "inbox", name: "Inbox", role: "inbox", unreadEmails: 1, totalEmails: 2 }, { id: "sent", name: "Sent", role: "sent", unreadEmails: 0, totalEmails: 0 }] }, tag];
-      if (name === "Email/query") return [name, { ids: mails.map((m) => m.id) }, tag];
-      return [name, { list: mails }, tag];
-    });
-    send({ methodResponses: out });
-  });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
-  const port = (server.address() as { port: number }).port;
-  return { url: `http://127.0.0.1:${port}/mail/`, close: () => new Promise<void>((r) => server.close(() => r())) };
-}
 
 /** Habits, as a cold agent wrote it from the docs: a box to tick on each row, one not done today. */
 const HABITS = `import { useState } from "react";
@@ -133,7 +100,7 @@ export default function Habits() {
 }
 `;
 
-type World = { key: string; relay: Awaited<ReturnType<typeof startRelay>>; mail: Awaited<ReturnType<typeof fakeMail>>; cal: Awaited<ReturnType<typeof startCalendar>>;
+type World = { key: string;
   ids: Record<string, string>; undo: (() => Promise<unknown>)[];
   /** the hub lists types (0.9 on; 0.8 has none) */
   types: boolean };
@@ -141,7 +108,6 @@ let world: World;
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
-  const sk = Uint8Array.from(Buffer.from(hubState().key, "hex")), me = getPublicKey(sk);
   const undo: World["undo"] = [];
   const w = { ...hubState(), token: mintToken(`vault:${VAULT}:write`) };
   const admin = { ...hubState(), token: mintToken(`vault:${VAULT}:admin`) };
@@ -173,41 +139,13 @@ test.beforeAll(async () => {
   const friend = getPublicKey(generateSecretKey());
   await account(hubState(), "grant-access", { pubkey: friend, vault: VAULT, role: "read" });
   undo.push(() => account(hubState(), "revoke-access", { pubkey: friend, vault: VAULT }).catch(() => {}));
-  // the official applets' servers: a relay with three rooms (one person named, one not), a mail gateway, a calendar door
-  const relay = await startRelay();
-  const hostKey = generateSecretKey(), mira = generateSecretKey(), stranger = generateSecretKey(), now = Math.floor(Date.now() / 1000);
-  relay.events.push(finalizeEvent({ kind: 0, created_at: now - 9000, content: JSON.stringify({ name: "Mira" }), tags: [] }, mira));
-  const rooms = [["Garden", ["The beans are up along the fence.", "Frost tonight: cover the kale?"]], ["Reading group", ["Friday at six, at Mira's.", "I'll bring bread."]], ["Kitchen", ["Rye starter is lively this week."]]] as const;
-  for (const [i, [name, lines]] of rooms.entries()) {
-    const id = crypto.randomUUID();
-    if (i === 0) ids.room = id;
-    relay.events.push(finalizeEvent({ kind: 39002, created_at: now - 8000, content: "", tags: [["d", id], ["p", me], ["p", getPublicKey(mira)], ["p", getPublicKey(stranger)]] }, hostKey));
-    relay.events.push(finalizeEvent({ kind: 39000, created_at: now - 8000, content: "", tags: [["d", id], ["name", name]] }, hostKey));
-    lines.forEach((l, k) => relay.events.push(finalizeEvent({ kind: 9, created_at: now - 3000 + i * 100 + k, content: l, tags: [["h", id]] }, k % 2 ? stranger : mira)));
-  }
-  const mail = await fakeMail();
-  const cal = await startCalendar(me);
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(10, 0, 0, 0);
-  void cal; // events go in through the door's own op below
   const rec = async (r: Record<string, unknown>) => { const x = await record(hubState(), "create", r); undo.push(() => api(hubState(), "DELETE", `notes/${x.id}`).catch(() => {})); return x.id as string; };
-  for (const [name, vars] of [["rooms", { relay: relay.url, uni: getPublicKey(generateSecretKey()) }], ["mail", { mail: mail.url }]] as const) {
-    const m = await installApplet(name, vars);
-    ids[name] = m.id;
-    undo.push(m.remove);
-  }
-  ids.calendar = await rec(appletRecord("calendar", { calendar: `${cal.origin}/cal/v1/` }));
   ids.habits = await rec({ path: "Applets/Habits", extension: "tsx", tags: ["applet"], body: HABITS, fields: { applet: { contract: 2, id: "habits", name: "Habits", glyph: "✓", note: "tick what you did today", access: [] } } });
-  world = { key: hubState().key, relay, mail, cal, ids, undo, types: !!listed };
-  // one event tomorrow, put in as the owner (the door's own op, signed)
-  const { createHash, randomBytes } = await import("node:crypto");
-  const url = `${cal.origin}/cal/v1/op`, raw = JSON.stringify({ op: "create", opId: "seed-1", fields: { title: "Seed swap at the library", start: tomorrow.toISOString(), end: new Date(tomorrow.getTime() + 3_600_000).toISOString(), location: "The library" } });
-  const ev = finalizeEvent({ kind: 27235, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["u", url], ["method", "POST"], ["nonce", randomBytes(8).toString("hex")], ["payload", createHash("sha256").update(raw).digest("hex")]] }, sk);
-  await fetch(url, { method: "POST", headers: { authorization: `Nostr ${Buffer.from(JSON.stringify(ev)).toString("base64")}`, "content-type": "application/json" }, body: raw });
+  world = { key: hubState().key, ids, undo, types: !!listed };
 });
 
 test.afterAll(async () => {
   for (const u of (world?.undo ?? []).reverse()) await u();
-  await world?.relay.close(); await world?.mail.close(); await world?.cal.close?.();
 });
 
 type Stop = { name: string; go: (page: Page) => Promise<void> };
@@ -240,10 +178,6 @@ const STOPS: Stop[] = [
   { name: "the app's record", go: async (p) => { await p.goto(`/v/${VAULT}/n/${world.ids.untitled}?with=vault`); await see(p, "roofer"); } },
   { name: "settings", go: async (p) => { await p.goto("/settings/applets"); await see(p, /approved code only|run sealed/); } },
   { name: "journal", go: async (p) => { await p.goto(official("journal")); await see(p, "gate latch"); } },
-  { name: "rooms", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.rooms}`); await see(p, "Reading group"); } },
-  { name: "a room", go: async (p) => { await p.frameLocator("iframe.applet-frame:visible").getByRole("button", { name: /Garden/ }).first().click(); await see(p, "cover the kale"); } },
-  { name: "mail", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.mail}`); await see(p, "shed roof"); } },
-  { name: "calendar", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.calendar}`); await see(p, "Seed swap"); } },
   { name: "habits", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.habits}`); await see(p, "Water the plants"); } },
 ];
 
@@ -267,14 +201,18 @@ async function walk(page: Page, size: keyof typeof SIZES, look: "light" | "dark"
 // holds every stressed fact on the face, the port too; a server on its default port shows none). Everything else on the
 // card is plain words: the vault by its name, its hub out of the sentence.
 test("the Allow card says what an applet asks for in plain words", async ({ page }) => {
-  const m = await installApplet("mail", { mail: world.mail.url }, (r) => ({ ...r, path: "Applets/Post office" }));
+  const url = "http://127.0.0.1:29999/mail/";
+  const m = await record(hubState(), "create", {
+    path: "Applets/Post office", extension: "tsx", tags: ["applet"], body: `import { Page } from "parachute"; export default function Post() { return <Page title="Post office"><p>ok</p></Page>; }\n`,
+    fields: { applet: { contract: 2, id: "post-office", name: "Post office", glyph: "✉", access: [] }, app: ["links", "save", "storage"], services: [{ id: "mail", kind: "http", url, auth: "nip98", approve: { field: "op", ops: ["send.approve"] } }] },
+  });
   try {
     await page.goto(`/v/${VAULT}/a/${m.id}`);
     await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible({ timeout: 20_000 });
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "allow-card-phone-light.png") });
-    const granted = new URL(world.mail.url).host;
+    const granted = new URL(url).host;
     expect(machineWords(await onScreen(page)).filter((w) => !w.includes(`"${granted}"`))).toEqual([]);
-  } finally { await m.remove(); }
+  } finally { await api(hubState(), "DELETE", `notes/${m.id}`).catch(() => {}); }
 });
 
 test("a box not ticked is the same circle as a ticked one, empty, and every row's title lines up", async ({ page }) => {

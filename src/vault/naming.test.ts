@@ -1,5 +1,5 @@
-// How Journal and Home name an entry (applets/journal.tsx, applets/today.tsx `entryWords`): the two copies are the same,
-// and the rule gives a name that reads as the start of what was written.
+// How Journal names an entry (applets/journal.tsx `entryWords`): the rule gives a name that reads as the start of what
+// was written.
 import { readFileSync } from "node:fs";
 import { transform } from "sucrase";
 import { describe, expect, it } from "vitest";
@@ -12,9 +12,8 @@ const copy = (file: string) => {
 const entryWords = new Function(`${transform(copy("journal.tsx"), { transforms: ["typescript"] }).code}; return entryWords;`)() as (t: string) => string;
 
 describe("an entry's name", () => {
-  it("is the same rule in Journal and Home, and both name entries by it", () => {
-    expect(copy("today.tsx")).toBe(copy("journal.tsx"));
-    for (const f of ["journal.tsx", "today.tsx"]) expect(readFileSync(`${process.cwd()}/applets/${f}`, "utf8")).toMatch(/const words = entryWords\(text\);/);
+  it("is how Journal names entries", () => {
+    expect(readFileSync(`${process.cwd()}/applets/journal.tsx`, "utf8")).toMatch(/const words = entryWords\(text\);/);
   });
   it.each([
     ["Walked to the bakery. The new rye is good.", "Walked to the bakery"],

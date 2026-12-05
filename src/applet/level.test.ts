@@ -10,9 +10,30 @@ import { APP_LEVEL } from "./level";
 import { bundleOf, followed, newerBundle, placeOf } from "../shell/bundles";
 import { componentNewer, readComponent } from "./component";
 
-const vars = { relay: "wss://relay.example", mail: "https://mail.example/mail/", uni: "a".repeat(64), push: "https://push.example/" };
+const FIXTURES: Record<string, { path: string; extension: string; tags: string[]; fields: Record<string, unknown> }> = {
+  today: {
+    path: "Applets/Home", extension: "tsx", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "home", name: "Home", glyph: "⌂", access: [{ vault: "here", allow: [{ path: "Journal/", verbs: ["read", "create"] }] }] }, services: [{ id: "rooms", kind: "nostr-relay", url: "wss://relay.example" }] },
+  },
+  rooms: {
+    path: "Applets/Rooms", extension: "tsx", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: "wss://relay.example", publish: [9] }] },
+  },
+  mail: {
+    path: "Applets/Mail", extension: "tsx", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] }, services: [{ id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98" }] },
+  },
+  accounts: {
+    path: "Applets/Claude accounts", extension: "tsx", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "accounts", name: "Claude accounts", glyph: "◐", access: [{ vault: "here", allow: [{ path: "System/", verbs: ["read"] }] }] } },
+  },
+  room: {
+    path: "Components/Room", extension: "tsx", tags: ["component"],
+    fields: { component: { contract: 1, id: "room", name: "Room", glyph: "◈", access: [] } },
+  },
+};
 const row = (name: string, i: number, change: (f: Record<string, unknown>) => Record<string, unknown> = (f) => f) => {
-  const r = appletRecord(name, vars);
+  const r = FIXTURES[name] ?? appletRecord(name, {});
   return { id: `01NOTE${i}`, path: r.path, tags: r.tags, metadata: change(r.fields) };
 };
 const names = ["today", "rooms", "mail", "journal", "accounts"];
@@ -71,7 +92,7 @@ describe("an older app opening a newer record set", () => {
   });
 
   it("a component made for a newer app is found by its id, takes nothing and reaches nothing, and says why", () => {
-    const room = appletRecord("room", vars);
+    const room = FIXTURES.room;
     const rowOf = (fields: Record<string, unknown>) => ({ id: "01ROOM", path: room.path, tags: room.tags, extension: room.extension, metadata: fields });
     expect(componentNewer(room.fields)).toBeNull();
     const now = readComponent(rowOf(room.fields), "home");

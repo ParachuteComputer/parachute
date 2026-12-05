@@ -3,7 +3,7 @@
 // throwaway key linked to the owner, and signed approvals as the app writes them (src/applet/approvals.ts). Nothing
 // here touches any other hub. Exports start() → state, and stop(state).
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,9 +49,54 @@ async function rest(state, method, path, body) {
 
 /** An applet record, as the app installs one (REST: create-record takes no extension, and the kind is the extension). */
 const putApplet = (state, path, extension, content, applet, more = {}) => rest(state, "POST", "notes", { path, content, extension, tags: ["applet"], metadata: { applet, ...more } });
-const fromRepo = (stem) => { const m = JSON.parse(readFileSync(`${REPO}applets/${stem}.json`, "utf8")); const { applet, ...more } = m.fields; return { path: m.path, extension: m.extension, content: readFileSync(`${REPO}applets/${stem}.${m.extension}`, "utf8"), applet, more }; };
-/** An applet's own files from the repo (applets/<stem>/: applets/record.ts filesOfApplet), as records in its folder. */
-const filesFromRepo = (stem, path) => { const dir = `${REPO}applets/${stem}/`; return existsSync(dir) ? readdirSync(dir).sort().flatMap((f) => { const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f); return m ? [{ path: `${path}/${m[1]}`, extension: m[2], body: readFileSync(dir + f, "utf8") }] : []; }) : []; };
+
+/** Minimal fixture applets for the applet-host e2e: People (single file, read + write merge) and Library (folder of 4 files). */
+const FIXTURE_APPLETS = {
+  people: {
+    path: "Applets/People", extension: "tsx",
+    applet: { contract: 2, id: "people", name: "People", glyph: "☺", access: [{ vault: "here", allow: [{ path: "People/", verbs: ["read", "create", "update"] }] }], screens: [{ id: "home", name: "People" }] },
+    more: { opens: [{ type: "person", path: "People/" }] },
+    content: `import { useEffect, useState } from "react";
+import { Button, List, Page, vault, type AppletRecord } from "parachute";
+export default function People() {
+  const [rows, setRows] = useState<AppletRecord[]>([]);
+  const [sel, setSel] = useState<AppletRecord | null>(null);
+  const load = () => void vault.queryRecords({ pathPrefix: "People/", includeFields: true }).then(setRows);
+  useEffect(load, []);
+  const fav = async (r: AppletRecord) => {
+    const next = await vault.updateRecord(r.id, { fields: { favorite: true }, ifUpdatedAt: r.updatedAt ?? undefined });
+    setSel(next); load();
+  };
+  if (sel) return <Page title={sel.path.split("/").pop() ?? "Person"}><Button onClick={() => void fav(sel)}>☆ Favorite</Button></Page>;
+  return <Page title="People"><List rows={rows.map((r) => ({ key: r.id, title: r.path.split("/").pop() ?? r.path, onPress: () => setSel(r) }))} /></Page>;
+}
+`,
+    files: [],
+  },
+  library: {
+    path: "Applets/Library", extension: "tsx",
+    applet: { contract: 2, id: "library", name: "Library", glyph: "▤", access: [{ vault: "here", allow: [{ path: "Books/", verbs: ["read"] }] }], screens: [{ id: "home", name: "Library" }] },
+    more: { opens: [{ type: "book", path: "Books/" }] },
+    content: `import { useEffect, useState } from "react";
+import { Page, vault, type AppletRecord } from "parachute";
+import { titleOf } from "./helpers";
+import { BookList } from "./parts";
+import { mark } from "./dom";
+import "./styles.css";
+export default function Library() {
+  const [books, setBooks] = useState<AppletRecord[]>([]);
+  useEffect(() => { mark(); void vault.queryRecords({ pathPrefix: "Books/", includeFields: true }).then(setBooks); }, []);
+  return <Page title="Library"><BookList items={books.map((b) => ({ id: b.id, title: titleOf(b.path) }))} /></Page>;
+}
+`,
+    files: [
+      { path: "Applets/Library/dom", extension: "tsx", body: `export function mark() { return true; }\n` },
+      { path: "Applets/Library/helpers", extension: "tsx", body: `export const titleOf = (p: string) => p.split("/").pop() ?? p;\n` },
+      { path: "Applets/Library/parts", extension: "tsx", body: `import { List } from "parachute";\nexport function BookList({ items }: { items: { id: string; title: string }[] }) { return <List rows={items.map((x) => ({ key: x.id, title: x.title }))} />; }\n` },
+      { path: "Applets/Library/styles", extension: "css", body: `.lib-fixture { display: block; }\n` },
+    ],
+  },
+};
 
 /** The asks hash as the app computes it when a person approves (src/views/AppletScreen.tsx: readApplet as their own
  *  vault, the role tags out of what it opens, asksOf), from the app's own modules, bundled for node once. Not the
@@ -186,12 +231,11 @@ export async function start(opts = {}) {
   const books = [{ path: "Books/The Seed Keepers", types: ["book"], fields: { author: "Ana Ruiz", status: "reading", kind: "book" }, body: "A made-up book about seed libraries." },
     { path: "Books/Slow Tools", types: ["book"], fields: { author: "Theo Lind", status: "finished", kind: "book", rating: 4 }, body: "A made-up book about hand tools." }];
   await tool(state, "create-record", { records: [...people, ...books, { path: "Notes/Keep me", body: "The hostile applet must not delete this." }] });
-  // the applets: the app's own two, and the e2e's
+  // the applets: single-file People and multi-file folder Library fixtures, plus the e2e's probes
   const made = {};
   for (const stem of ["people", "library"]) {
-    const a = fromRepo(stem);
-    // its own files first (Library is a folder: its main module and four files), as the app's installer writes them
-    for (const f of filesFromRepo(stem, a.path)) await rest(state, "POST", "notes", { path: f.path, content: f.body, extension: f.extension });
+    const a = FIXTURE_APPLETS[stem];
+    for (const f of a.files) await rest(state, "POST", "notes", { path: f.path, content: f.body, extension: f.extension });
     made[stem] = { ...(await putApplet(state, a.path, a.extension, a.content, a.applet, a.more)), kind: a.extension, content: a.content, applet: a.applet.id, path: a.path };
   }
   made.hostile = { ...(await putApplet(state, "Applets/Hostile", "tsx", HOSTILE, HOSTILE_APPLET)), kind: "tsx", content: HOSTILE, applet: "hostile" };
