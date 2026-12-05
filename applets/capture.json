@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "path": "Applets/Capture",
   "extension": "tsx",
   "tags": ["applet"],
@@ -9,15 +9,17 @@
       "id": "capture",
       "name": "Capture",
       "glyph": "◉",
-      "note": "write it down or say it: it lands in Inbox/, or where you choose",
+      "note": "write it down, say it, or record as long as you like: it lands in Inbox/, or where you choose",
       "access": [{ "vault": "here", "allow": [
         { "path": "Inbox/", "verbs": ["read", "create", "update"] },
-        { "path": "Settings/Capture", "verbs": ["read", "create", "update"] }
+        { "path": "Settings/Capture", "verbs": ["read", "create", "update"] },
+        { "path": "Recordings/", "verbs": ["read", "create", "update"] }
       ] }],
       "reach": ["voice"]
     },
     "needs": 14,
     "pick": "one",
-    "app": ["open", "vaults"]
+    "app": ["open", "vaults"],
+    "opens": [{ "type": "recording", "path": "Recordings/" }]
   }
 }

@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHold } from "../ui/hold";
 import { Link, useLocation } from "react-router";
 import { move, pinApplet, setStart, useSettings, type Found, type Pin, type Place } from "./homeSettings";
-import { homeFace, type AppPlace } from "./bundles";
+import { CONNECT_FACE, homeFace, type AppPlace } from "./bundles";
 import { chooseStart, forgetStart } from "./start";
 import { clearMark } from "../open/mark";
 import { homeVault } from "./frameSource";
@@ -79,7 +79,7 @@ export default function BottomBar() {
   // a bundle whose home is the list (`look: "launcher"`): its home is Applets, held at the edge, so not drawn twice
   const listHome = bundle.look !== "notes";
   // an applet no place on the bar is for (opened from the list): its place is Applets, lit while it is in front
-  const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? officialPath(homeKey, "connect") : listHome ? null : officialPath(homeKey, SIMPLE_HOME));
+  const own = (e: AppPlace) => (!homeKey ? null : "shipped" in e ? officialPath(homeKey, e.shipped) : e.screen === "connect" ? CONNECT_FACE.href : listHome ? null : officialPath(homeKey, SIMPLE_HOME));
   const onBar = bar.entries.some((e) => ("href" in e ? here(e.href) : own(e) === pathname)) || fresh.some((p) => here(p.href));
   const inApplet = /^\/v\/[^/]+\/a\/[^/]+$/.test(pathname) && !onBar;
   return (
@@ -119,12 +119,12 @@ export default function BottomBar() {
 }
 
 /** One of the app's own places a bundle's bar names (docs/SIMPLE.md): its home screen (Notes, or the list), Connect an
- *  AI, or one of Parachute's own applets, Journal, Capture or Vault (docs/design/PARACHUTE-SOURCE.md). */
+ *  AI, or one of Parachute's own applets, Vault or Capture (docs/design/PARACHUTE-SOURCE.md). */
 function AppPlaceLink({ place, notes: face, pathname }: { place: AppPlace; notes: ReturnType<typeof homeFace>; pathname: string }) {
   const home = homeVault(useVaults());
   if ("shipped" in place) return <ShippedPlace which={place.shipped} pathname={pathname} />;
-  // Connect is Parachute's own applet now (docs/design/PARACHUTE-SOURCE.md)
-  if (place.screen === "connect") return <ShippedPlace which="connect" pathname={pathname} />;
+  // Connect an AI: the shell's own screen (views/ConnectAI.tsx)
+  if (place.screen === "connect") return <Link className="home-bar-place" to={CONNECT_FACE.href} aria-current={pathname === CONNECT_FACE.href ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={CONNECT_FACE.glyph} /></span><span className="home-bar-name">{CONNECT_FACE.name}</span></Link>;
   // the home: "/", which opens Parachute's own Vault in the starting layout (shell/App.tsx), or the list
   const at = pathname === "/" || (face.vault && !!home && (pathname === officialPath(home.key, SIMPLE_HOME) || pathname === `/${SIMPLE_HOME}`));
   return <Link className="home-bar-place" to="/" aria-current={at ? "page" : undefined}><span className="home-bar-glyph" aria-hidden="true"><Glyph g={face.glyph} /></span><span className="home-bar-name">{face.name}</span></Link>;

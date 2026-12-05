@@ -8,8 +8,15 @@ import type { Live, Rec, Sent } from "./types";
 import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
 
-/** Whether a recording going is this applet's: the native recorder says its subject in plain text (native.ts). */
-const isOf = (l: Live | null, subject: string): l is Live => !!l && plainSubject(l.subject) === plainSubject(subject);
+/** Whether a recording going is this applet's (or one it took over: `inherits`): the native recorder says its subject
+ *  in plain text (native.ts). */
+const isOf = (l: Live | null, subject: string, inherits: readonly string[] = []): l is Live => !!l && [subject, ...inherits].some((s) => plainSubject(l.subject) === plainSubject(s));
+/** Which of these subjects holds the recording `id` (the applet's own first); null when none does. */
+async function holder(subjects: readonly string[], id: string): Promise<{ of: string; rec: Rec } | null> {
+  const r = await deviceRecorder();
+  for (const of of subjects) { const rec = (await r.list(of)).find((x) => x.id === id); if (rec) return { of, rec }; }
+  return null;
+}
 
 export const toKept = (r: Rec): Kept => {
   // (`sealed` is the shell's own: how far a send may go while it records)
@@ -19,19 +26,23 @@ export const toKept = (r: Rec): Kept => {
 };
 const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
 
-/** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't. */
-export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error): LongDeps {
-  const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return isOf(l, subject) ? toGoing(l, await recordsInBackground()) : null; };
-  const own = () => isOf(liveNow(), subject);
+/** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't.
+ *  `inherits`: the subjects of applets whose recordings this one took over (Capture: Recorder's, retired in T-582), listed
+ *  with its own and theirs to play, name, send and remove, so a recording kept on the device before is never lost. */
+export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error, inherits: readonly string[] = []): LongDeps {
+  const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return isOf(l, subject, inherits) ? toGoing(l, await recordsInBackground()) : null; };
+  const own = () => isOf(liveNow(), subject, inherits);
+  const liveOf = () => plainSubject(liveNow()?.subject ?? "") === plainSubject(subject) ? subject : inherits.find((s) => plainSubject(liveNow()?.subject ?? "") === plainSubject(s)) ?? subject;
+  const by = async (id: string) => (await holder([subject, ...inherits], id))?.of ?? subject;
   return {
     async start(name) {
       if (!tapped()) throw notTapped();
       return toGoing(await startRecording(subject, name), await recordsInBackground());
     },
     // (checked here, and again by the recorder itself, which is told whose call it is)
-    async pause() { if (own()) await pauseRecording(subject); return mine(); },
-    async resume() { if (own()) await resumeRecording(subject); return mine(); },
-    async stop() { if (!(await mine())) return null; const r = await stopRecording(subject); return r ? toKept(r) : null; },
+    async pause() { if (own()) await pauseRecording(liveOf()); return mine(); },
+    async resume() { if (own()) await resumeRecording(liveOf()); return mine(); },
+    async stop() { if (!(await mine())) return null; const r = await stopRecording(liveOf()); return r ? toKept(r) : null; },
     // a quick sheet's recording, handed over for its note, that the applet couldn't make into one (its note() failed):
     // its screen keeps it again
     async unsent(id) {
@@ -41,10 +52,10 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
       if (rec && !sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id);
     },
     now: mine,
-    recordings: async () => (await (await deviceRecorder()).list(subject)).map(toKept),
-    part: async (id, n) => (await deviceRecorder()).part(subject, id, n),
-    rename: async (id, name) => (await deviceRecorder()).rename(subject, id, name),
-    remove: async (id) => (await deviceRecorder()).remove(subject, id),
+    recordings: async () => { const r = await deviceRecorder(); return (await Promise.all([subject, ...inherits].map((s) => r.list(s).catch(() => [] as Rec[])))).flat().map(toKept); },
+    part: async (id, n) => (await deviceRecorder()).part(await by(id), id, n),
+    rename: async (id, name) => (await deviceRecorder()).rename(await by(id), id, name),
+    remove: async (id) => (await deviceRecorder()).remove(await by(id), id),
   };
 }
 
@@ -68,14 +79,13 @@ const sentWhileGoing = new Map<string, Sent>();
 
 /** One of this applet's recordings, for a send to `vault` (null: not one of its own). One still going can be sent
  *  too: the parts that are whole (vault.attachRecording, as a note made with the quick recorder fills while it goes). */
-export async function recordingSource(subject: string, id: string, vault: string): Promise<RecordingSource | null> {
+export async function recordingSource(subject: string, id: string, vault: string, inherits: readonly string[] = []): Promise<RecordingSource | null> {
   const r = await deviceRecorder();
-  // its own, or one its quick sheet made for a note (the sheet's own subject: never in its list, and let go here once
-  // it is sent)
-  let of = subject;
-  let found = (await r.list(subject)).find((x) => x.id === id);
-  if (!found) { of = sheetOf(subject); found = (await r.list(of)).find((x) => x.id === id); }
-  if (!found) return null;
+  // its own (or one it took over: `inherits`), or one its quick sheet made for a note (the sheet's own subject: never in
+  // its list, and let go here once it is sent)
+  const h = await holder([subject, ...inherits, sheetOf(subject)], id);
+  if (!h) return null;
+  const of = h.of, found = h.rec;
   const going = found.state !== "done", sheet = of !== subject;
   // what this page sent is the newest it knows (every send's note lands here first; one on the device may have failed)
   const mem = sentWhileGoing.get(id);
@@ -99,13 +109,13 @@ export async function recordingSource(subject: string, id: string, vault: string
 
 /** Tells an applet of its own recording as it goes (`voice.live`): each change with the levels since the last one
  *  told, and null once when it ends. The way to stop telling. */
-export function tellLive(subject: string, emit: (going: Going | null) => void): () => void {
+export function tellLive(subject: string, emit: (going: Going | null) => void, inherits: readonly string[] = []): () => void {
   let told: { id: string; seq: number } | null = null;
   let background = false;
   void recordsInBackground().then((b) => { background = b; }, () => {});
   return watchLive(() => {
     const l = liveNow();
-    if (!isOf(l, subject)) { if (told) { told = null; emit(null); } return; }
+    if (!isOf(l, subject, inherits)) { if (told) { told = null; emit(null); } return; }
     const fresh = told && told.id === l.id ? Math.min(l.levels.length, Math.max(0, l.seq - told.seq)) : l.levels.length;
     told = { id: l.id, seq: l.seq };
     emit(toGoing(l, background, fresh ? l.levels.slice(-fresh) : []));

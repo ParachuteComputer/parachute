@@ -14,7 +14,8 @@ import OpenLink, { LinksIn } from "../links/LinksIn";
 import AppletScreen from "../views/AppletScreen";
 import Settings from "../views/Settings";
 import { gateNow, SelfTestRunner } from "../applet/selftest/run";
-import { officialPath, SIMPLE_HOME } from "../applet/parachuteSource";
+import { officialPath, retiredAddress, SIMPLE_HOME } from "../applet/parachuteSource";
+import ConnectAI from "../views/ConnectAI";
 import { arrived, installTapListener } from "../open/mark";
 import { useVaults } from "../vault/hooks";
 import { listVaults } from "../vault/store";
@@ -289,6 +290,10 @@ function ShellRoutes() {
   const homeKey = homeVault(vaults)?.key;
   if (location.pathname === "/" && !location.search.includes("with=vault") && !(asksHost(location) && (hosted === undefined || hosted?.cloud)) && !shell && homeKey && openBundleNow().look === "notes" && offersOwn(openBundleNow(), SIMPLE_HOME))
     return <Navigate to={ownHome(homeKey) ?? officialPath(homeKey, SIMPLE_HOME)} replace />;
+  // an address of one of Parachute's own retired in T-582 (a bookmark, a link an AI handed over, a bar made before):
+  // where its work is done now (parachuteSource.ts RETIRED), with what it was asked to open
+  const retired = retiredAddress(location.pathname, location.search);
+  if (retired) return <Navigate to={retired} replace />;
   const bar = withBar(location.pathname, shell) && vaults.length > 0;
   const own = keptId(location) !== null;
   return (
@@ -308,9 +313,10 @@ function ShellRoutes() {
         <Route path="/settings/:page" element={<Settings key={location.pathname} />} />
         <Route path="/vaults/new" element={<NewVault />} />
         <Route path="/parts" element={<Parts />} />
-        <Route path="/connect" element={<OfficialRoute key="connect" which="connect" />} />
+        <Route path="/connect" element={<ConnectAI />} />
         <Route path="/capture" element={<OfficialRoute key="capture" which="capture" />} />
-        <Route path="/journal" element={<OfficialRoute key="journal" which="journal" />} />
+        {/* Journal retired in T-582: its entries are notes in the vault, where Vault opens them */}
+        <Route path="/journal" element={<OfficialRoute key="journal" which="vault" />} />
         <Route path="/vault" element={<OfficialRoute key={`vault${location.search}`} which="vault" />} />
         <Route path="/v/:vault/new" element={<NoteEdit key={location.key} />} />
         <Route path="/v/:vault/n/:id/edit" element={<NoteEdit key={location.key} />} />

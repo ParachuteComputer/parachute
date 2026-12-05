@@ -128,7 +128,7 @@ function OwnReaches({ keeps }: { keeps: boolean }) {
   const own = OFFICIAL_NAMES.filter((n) => { const p = parseApp(BUNDLED[n].record.fields.app); const k = (KEEPS_NOTES as readonly string[]).includes(n); return n !== LISTS_ALL && k === keeps && ((p.ok && asksVaults(p.app)) || k); });
   return <>{own.map((n) => {
     const m = BUNDLED[n].record.fields.applet as { id: string; name: string };
-    return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} one={n === "journal"} keeps={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
+    return <li key={n} className="line"><ReachLine subject={approvalSubject(h, officialId(n), m.id)} name={m.name} own={null} href={officialPath(h.key, n)} keeps={(KEEPS_NOTES as readonly string[]).includes(n)} /></li>;
   })}</>;
 }
 

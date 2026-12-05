@@ -3,7 +3,7 @@
 // replaces the app's own copy.
 import { describe, expect, it } from "vitest";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
-import { BUNDLED, INDEX_D, INDEX_KIND, officialImports, officialNow, officialOf, inParachuteSpace, readIndex, syncParachuteSource, type Storage, OFFICIAL_NAMES } from "./parachuteSource";
+import { BUNDLED, INDEX_D, INDEX_KIND, officialImports, officialNow, officialOf, inParachuteSpace, readIndex, retiredAddress, retiredOf, syncParachuteSource, type Storage, OFFICIAL_NAMES } from "./parachuteSource";
 import { sha256Hex } from "./needs";
 import { discoverApplets, readApplet } from "./discovery";
 import { execFileSync } from "node:child_process";
@@ -223,5 +223,19 @@ describe("scripts/publish-applets.ts", () => {
         expect(a.files.map((f) => [f.name, f.extension, readFileSync(join(dir, "out", `${f.sha256}.${f.extension}`), "utf8")])).toEqual(BUNDLED[name].files.map((f) => [f.name, f.extension, f.body]));
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("Parachute's own retired in T-582: where an address made before goes now", () => {
+  it("Connect is the app's screen, Recorder Capture, Notes, Home and Journal Vault, in the vault the address names", () => {
+    expect(retiredAddress("/v/home/a/parachute%3Aconnect")).toBe("/connect");
+    expect(retiredAddress("/v/home/a/parachute:recorder", "?x=1")).toBe(`/v/home/a/${encodeURIComponent("parachute:capture")}?x=1`);
+    for (const n of ["notes", "home", "journal"]) expect(retiredAddress(`/v/kitchen/a/parachute:${n}`), n).toBe(`/v/kitchen/a/${encodeURIComponent("parachute:vault")}`);
+  });
+  it("leaves every other address alone: the two kept, one this build doesn't know, a vault's own applet, another screen", () => {
+    for (const p of ["/v/home/a/parachute:vault", "/v/home/a/parachute:capture", "/v/home/a/parachute:later", "/v/home/a/01JNOTE", "/v/home/a/recorder", "/connect", "/v/home/n/parachute:notes", "/v/%E0%A4%A/a/parachute:notes"])
+      expect(retiredAddress(p), p).toBeNull();
+    expect(retiredOf("parachute:constructor")).toBeNull();
+    expect(retiredOf("toString")).toBeNull();
   });
 });

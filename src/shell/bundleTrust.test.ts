@@ -35,21 +35,26 @@ describe("an unsigned bundle record", () => {
   });
   it("can name which of Parachute's own it offers (`applets`): only those, and naming never widens", () => {
     const uni = (applets: unknown) => bundleOf({ contract: 1, id: "uni", name: "Uni", publishers: [{ url: PARACHUTE_PUBLISHER, applets }] }, "Parachute/Bundles/uni", "01UNI")!;
-    // Aaron's `uni` bundle has its own Home and Journal: it takes Vault alone
+    // a bundle with a Capture of its own takes Vault alone
     const vault = uni(["vault"]);
     expect(OFFICIAL_NAMES.filter((n) => offersOwn(vault, n))).toEqual(["vault"]);
     // what the app writes for it (a copy of the bundle) keeps the names
     expect(recordOf(vault).publishers).toEqual([{ url: PARACHUTE_PUBLISHER, applets: ["vault"] }]);
     expect(OFFICIAL_NAMES.filter((n) => offersOwn(bundleOf(recordOf(vault), "Parachute/Bundles/uni", "01UNI")!, n))).toEqual(["vault"]);
     // a name this build doesn't know is left out; a list that isn't names, or names nothing known, offers none
-    expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(["vault", "prism", "connect"]), n))).toEqual(["vault", "connect"]);
+    expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(["vault", "prism", "capture"]), n))).toEqual(["vault", "capture"]);
+    // one retired since (T-582) counts as the one that does its work now: Recorder is Capture, Notes Vault; Connect,
+    // a screen of the app's own, is none
+    expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(["recorder"]), n))).toEqual(["capture"]);
+    expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(["notes", "journal"]), n))).toEqual(["vault"]);
+    expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(["connect"]), n))).toEqual([]);
     for (const bad of [[], "vault", "*", ["*"], [["vault"]], [{ name: "vault" }], null, 6, ["prism"], ["vault", 6], ["vault", null]]) expect(OFFICIAL_NAMES.filter((n) => offersOwn(uni(bad), n))).toEqual([]);
     // none named: all of them, as before
     const all = bundleOf({ contract: 1, id: "uni", name: "Uni", publishers: [{ url: PARACHUTE_PUBLISHER }] }, "Parachute/Bundles/uni", "01UNI")!;
     expect(OFFICIAL_NAMES.filter((n) => offersOwn(all, n))).toEqual([...OFFICIAL_NAMES]);
     expect(recordOf(all).publishers).toEqual([{ url: PARACHUTE_PUBLISHER }]);
     // a default's own record that names some narrows the default
-    expect(OFFICIAL_NAMES.filter((n) => offersOwn(bundleOf({ contract: 1, id: "simple", publishers: [{ url: PARACHUTE_PUBLISHER, applets: ["notes", "vault"] }] }, "Parachute/Bundles/simple", "01S")!, n))).toEqual(["notes", "vault"]);
+    expect(OFFICIAL_NAMES.filter((n) => offersOwn(bundleOf({ contract: 1, id: "simple", publishers: [{ url: PARACHUTE_PUBLISHER, applets: ["capture"] }] }, "Parachute/Bundles/simple", "01S")!, n))).toEqual(["capture"]);
   });
   it("scripts/install-applets.ts names the same publisher and applets as the app (it can't import the app's build)", () => {
     const script = readFileSync("scripts/install-applets.ts", "utf8");

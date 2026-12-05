@@ -6,9 +6,13 @@ import vaultHelpers from "../../applets/vault/helpers.tsx?raw";
 import vaultPacks from "../../applets/vault/packs.tsx?raw";
 import vaultSharing from "../../applets/vault/sharing.tsx?raw";
 import vaultStyles from "../../applets/vault/styles.css?raw";
+import captureRecordings from "../../applets/capture/recordings.tsx?raw";
 import type { OfficialFile } from "./parachuteSource";
 
 export const OFFICIAL_FILES: Partial<Record<string, OfficialFile[]>> = {
+  capture: [
+    { name: "recordings", extension: "tsx", body: captureRecordings },
+  ],
   vault: [
     { name: "changes", extension: "tsx", body: vaultChanges },
     { name: "helpers", extension: "tsx", body: vaultHelpers },

@@ -59,7 +59,7 @@ export const reachOf = (pick: readonly VaultRef[] | null, home: VaultRef | null,
 export const LISTS_ALL = "vault" as const;
 
 /** Parachute's own that work in one vault (`here`), and come from no vault: they ask which, as a pick of one. */
-export const KEEPS_NOTES = ["journal", "capture"] as const;
+export const KEEPS_NOTES = ["capture"] as const;
 
 /** Of the vaults this device holds, the ones a reach names (by hub and name). */
 export function heldIn<V extends { issuer: string; vault: string }>(held: readonly V[], reach: readonly VaultRef[], originOf: (issuer: string) => string): V[] {

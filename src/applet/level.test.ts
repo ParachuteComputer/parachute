@@ -29,6 +29,10 @@ const FIXTURES: Record<string, { path: string; extension: string; tags: string[]
     path: "Applets/Claude accounts", extension: "tsx", tags: ["applet"],
     fields: { applet: { contract: 2, id: "accounts", name: "Claude accounts", glyph: "◐", access: [{ vault: "here", allow: [{ path: "System/", verbs: ["read"] }] }] } },
   },
+  journal: {
+    path: "Applets/Journal", extension: "tsx", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "journal", name: "Journal", glyph: "✎", access: [{ vault: "here", allow: [{ path: "Journal/", verbs: ["read", "create", "update"] }] }], reach: ["voice"] }, app: ["open"], opens: [{ type: "journal", path: "Journal/" }] },
+  },
   room: {
     path: "Components/Room", extension: "tsx", tags: ["component"],
     fields: { component: { contract: 1, id: "room", name: "Room", glyph: "◈", access: [] } },

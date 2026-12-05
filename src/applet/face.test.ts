@@ -12,6 +12,10 @@ const UNI = "a".repeat(64);
 const trusted: LineOptions = { approverName: (h) => (h === UNI ? "Uni" : null) };
 
 const FIXTURES: Record<string, { path: string; tags: string[]; fields: Record<string, unknown> }> = {
+  journal: {
+    path: "Applets/Journal", tags: ["applet"],
+    fields: { applet: { contract: 2, id: "journal", name: "Journal", glyph: "✎", access: [{ vault: "here", allow: [{ path: "Journal/", verbs: ["read", "create", "update"] }] }], reach: ["voice"] }, app: ["open"], opens: [{ type: "journal", path: "Journal/" }] },
+  },
   rooms: {
     path: "Applets/Rooms", tags: ["applet"],
     fields: {

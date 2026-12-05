@@ -69,8 +69,8 @@ export function useVaultPick(o: { rec: VaultRecord | null; entry: AppletEntry | 
   const keeps = !!name && (KEEPS_NOTES as readonly string[]).includes(name);
   // Vault lists every vault the person holds: no pick, every vault given (LISTS_ALL)
   const asks = !!o.entry && name !== LISTS_ALL && (asksVaults(o.entry.app) || keeps);
-  // Journal works in one vault; Capture may work in several of the person's own (T-476: its "to" line), so ticks
-  const one = name === "journal" || (!keeps && !!o.entry?.pickOne);
+  // Capture may work in several of the person's own (T-476: its "to" line), so ticks
+  const one = !keeps && !!o.entry?.pickOne;
   const [n, setN] = useState(0);
   const again = () => setN((x) => x + 1);
   useEffect(() => onDevicePick(again), []);
@@ -175,7 +175,7 @@ export async function reachersNow(): Promise<Map<string, string[]>> {
   for (const n of OFFICIAL_NAMES) {
     const r = BUNDLED[n].record.fields, p = parseApp(r.app), keeps = (KEEPS_NOTES as readonly string[]).includes(n);
     if (n === LISTS_ALL) continue;
-    if ((p.ok && asksVaults(p.app)) || keeps) items.push({ name: (r.applet as { name: string }).name, subject: ownSubject(n, home), own: null, one: n === "journal" });
+    if ((p.ok && asksVaults(p.app)) || keeps) items.push({ name: (r.applet as { name: string }).name, subject: ownSubject(n, home), own: null, one: false });
   }
   const g = deviceGrants();
   for (const v of listVaults()) {

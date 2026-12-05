@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
 
-const NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"];
+const NAMES = ["vault", "capture"];
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const keyFile = arg("--key-file"), out = arg("--out");
 if (!keyFile || !out) { console.error("usage: node scripts/publish-applets.ts --key-file <file> --out <dir> [--n <number>]"); process.exit(2); }

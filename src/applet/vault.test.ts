@@ -10,7 +10,6 @@ import { createThemeModule } from "./modules/theme";
 import { parseManifest } from "./manifest";
 import { resolvedOf } from "./discovery";
 import { RECIPES } from "./fixtures";
-import homeRecord from "../../applets/home.json";
 import { LIMITS, type HostMessage } from "./contract";
 import { Blob as NodeBlob } from "node:buffer";
 
@@ -1021,8 +1020,8 @@ describe("vault.attachRecording: one of its long recordings, carried onto a reco
   });
 });
 
-describe("an applet granted only to add, in one folder (Home's line into Inbox/)", () => {
-  const home = (() => { const r = parseManifest((homeRecord as { fields: { applet: unknown } }).fields.applet); if (!r.ok) throw new Error(r.error); return r.manifest; })();
+describe("an applet granted only to add, in one folder (a line into Inbox/)", () => {
+  const home = (() => { const r = parseManifest({ contract: 2, id: "inbox-line", name: "Inbox line", glyph: "⌂", access: [{ vault: "here", allow: [{ path: "Inbox/", verbs: ["create"] }] }] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
   it("adds a record there", async () => {
     const r = await frame(resolvedOf(home)).fetch("POST", "/api/notes", { path: "Inbox/Call the plumber", content: "Call the plumber" });
     expect(r.status).toBe(201);

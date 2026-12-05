@@ -25,7 +25,7 @@ import { plain, stripExt } from "../applet/contract";
 import { APP_LEVEL, tooNew } from "../applet/level";
 import { askedOf, stricterAsked, type Asked } from "./levelRules";
 import defaults from "./default-bundles.json";
-import { OFFICIAL_NAMES, officialFace, PARACHUTE_PUBLISHER, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
+import { OFFICIAL_NAMES, officialFace, PARACHUTE_PUBLISHER, retiredOf, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 
 export const BUNDLE_TAG = "parachute-bundle";
 export const BUNDLE_FOLDER = "Parachute/Bundles/";
@@ -37,9 +37,11 @@ export type Look = "launcher" | "notes";
 
 /** One applet, as the bar names it today: its vault's name (and hub's origin, when not the home's) and its note's path or id. */
 export type Place = { hub?: string; vault: string; applet: string };
-/** A place on the bar that is the app's own: `home` (the bundle's home screen: Notes or the list, by its `look`),
- *  `connect` (Connect an AI), or an applet the app ships (`capture`, `journal`, `recorder`, `vault`: the home vault's copy, or the screen that adds it). */
-export type AppPlace = { screen: "home" | "connect" } | { shipped: "capture" | "journal" | "recorder" | "vault" | "notes" | "connect" | "home" };
+/** A place on the bar that is the app's own: `home` (the bundle's home screen: Vault or the list, by its `look`),
+ *  `connect` (Connect an AI, the shell's screen at /connect), or an applet the app ships (`vault`, `capture`: the home
+ *  vault's). A bar written before T-582 may name one retired since (parachuteSource.ts RETIRED): `connect` is the
+ *  screen, `recorder` is Capture, and `notes`, `home` and `journal` are left out (the home is on every bar already). */
+export type AppPlace = { screen: "home" | "connect" } | { shipped: OfficialName };
 export type BarEntry = Place | AppPlace;
 export const isAppPlace = (e: BarEntry): e is AppPlace => "screen" in e || "shipped" in e;
 /** Where applets come from: one applet, `applet: "*"` for every applet in a vault, `vault: "*"` (with a hub) for every vault there. */
@@ -88,8 +90,10 @@ const only = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).ever
 function appPlaceOf(x: unknown): AppPlace | null {
   if (!plain(x)) return null;
   if (only(x, ["screen"]) && (x.screen === "home" || x.screen === "connect")) return { screen: x.screen };
-  if (only(x, ["shipped"]) && (["capture", "journal", "recorder", "vault", "notes", "connect", "home"] as unknown[]).includes(x.shipped)) return { shipped: x.shipped as "capture" };
-  return null;
+  if (!only(x, ["shipped"]) || typeof x.shipped !== "string") return null;
+  if ((OFFICIAL_NAMES as readonly string[]).includes(x.shipped)) return { shipped: x.shipped as OfficialName };
+  const now = retiredOf(x.shipped);
+  return now === "/connect" ? { screen: "connect" } : now === "capture" ? { shipped: now } : null;
 }
 /** One entry of a bar as a record writes it: one of the app's own places, or an applet's; else null. */
 export const barEntryOf = (x: unknown): BarEntry | null => appPlaceOf(x) ?? placeOf(x);
@@ -161,13 +165,15 @@ export function bundleOf(raw: unknown, path: string | null, noteId: string | nul
 
 /** What a record's `publishers` says of Parachute's own applets: all of them, the ones its entry names (`applets`), or
  *  none. Naming only narrows, so it is read strictly: a list that isn't names is none, and a name this build doesn't
- *  know (a newer app's applet) is left out. A build from before this (#241) doesn't read `applets` and offers all six. */
+ *  know (a newer app's applet) is left out. A build from before this (#241) doesn't read `applets` and offers all of its own. */
 function ownOf(publishers: unknown, d: Bundle | null): { parachute: boolean; own: OfficialName[] | null } {
   if (!Array.isArray(publishers)) return { parachute: d?.parachute ?? false, own: d?.own ?? null };
   const entry = publishers.slice(0, 20).find((p) => plain(p) && p.url === PARACHUTE_PUBLISHER) as Record<string, unknown> | undefined;
   if (!entry) return { parachute: false, own: null };
   if (entry.applets === undefined) return { parachute: true, own: null };
-  const own = Array.isArray(entry.applets) && entry.applets.every((n) => typeof n === "string") ? OFFICIAL_NAMES.filter((n) => (entry.applets as string[]).includes(n)) : [];
+  // (a name retired in T-582 counts as the one that does its work now: Recorder is Capture, Notes Vault)
+  const named = Array.isArray(entry.applets) && entry.applets.every((n) => typeof n === "string") ? (entry.applets as string[]).map((n) => { const r = retiredOf(n); return r && r !== "/connect" ? r : n; }) : [];
+  const own = OFFICIAL_NAMES.filter((n) => named.includes(n));
   return own.length ? { parachute: true, own } : { parachute: false, own: null };
 }
 /** Does this bundle offer this one of Parachute's own applets (listed, pinnable, where a record opens)? */
@@ -181,6 +187,9 @@ export function homeFace(b: Pick<Bundle, "look" | "parachute" | "own">): { glyph
   const face = officialFace(SIMPLE_HOME);
   return { glyph: face.glyph, name: face.name, vault: true };
 }
+
+/** How the bar names Connect an AI, the shell's screen at /connect (until T-582 the Connect applet). */
+export const CONNECT_FACE = { name: "Connect", glyph: "⌁", href: "/connect" } as const;
 
 /** Stands for every hub, from `everywhere` only: no source can say it (`hubOk` refuses it). */
 export const ANY_HUB = "*";
@@ -281,7 +290,7 @@ export function barNames(b: Bundle, pins: readonly BarEntry[] = [], nameOf: (p: 
   const home = homeFace(b).name;
   const entries = b.bar ?? [...b.base, ...pins];
   const names = entries.map((e) => (!isAppPlace(e) ? nameOf(e) ?? stripExt(e.applet.split("/").pop() ?? e.applet)
-    : "shipped" in e ? officialFace(e.shipped).name : e.screen === "connect" ? officialFace("connect").name : home));
+    : "shipped" in e ? officialFace(e.shipped).name : e.screen === "connect" ? CONNECT_FACE.name : home));
   // the home is on every bar, named there or added last (a name said twice is one place: Vault beside a home that is Vault)
   return [...new Set([...names, home])];
 }

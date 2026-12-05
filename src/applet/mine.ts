@@ -21,9 +21,9 @@ import { filesOf } from "./imports";
 import { readFiles } from "./resolveImports";
 import type { VaultRecord } from "../vault/store";
 
-/** Which of Parachute's own may be made one's own: the ones a person uses as an applet (Connect is a setting; Notes
- *  stays only for bars that name it). */
-export const MINE_NAMES: readonly OfficialName[] = ["vault", "journal", "capture", "recorder", "home"];
+/** Which of Parachute's own may be made one's own: both of them. A copy made of one retired since (T-582: Journal,
+ *  Recorder, Home) is read as an applet of the person's own like any other (copiedFromOf: none of this build's). */
+export const MINE_NAMES: readonly OfficialName[] = ["vault", "capture"];
 export type CopiedFrom = { publisher: string; applet: OfficialName; version: number; at: string | null };
 
 /** A record's `copied_from`, read strictly: Parachute's publisher, one of its applets this build knows, a version. */

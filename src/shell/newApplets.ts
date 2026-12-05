@@ -8,13 +8,12 @@
 // vault of the person's own. The vault's list of writers (`GET <vault>/api/writers`, core after 0.9.0-pre.2) says what
 // each key is: one of kind `person` is the person's own Parachute app on another device, not an AI. A hub without the
 // list (404) is read by the rule alone. Never one the app ships (Parachute's own, a copy of one, the app's own folders).
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { madeByOwnAi, maybeOwnAi, type Writer, type Writers } from "./ownAi";
 export { madeByOwnAi, type Writer, type Writers };
 import { officialCopyOf } from "../applet/parachuteSource";
 import { appletsNow, subscribeApplets } from "../applet/useApplets";
 import { clientFor } from "../vault/client";
-import { onFresh } from "../vault/readCache";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { isMine } from "../vault/whose";
 import { userOf } from "../services/signals";
@@ -127,54 +126,5 @@ export function useNewPlaces(): NewPlace[] {
     const key = `${rev}|${places.map((p) => `${p.vault} ${p.noteId} ${p.name} ${p.glyph} ${p.who ?? ""}`).join("|")}`;
     if (key !== shown.key) shown = { key, places };
     return shown.places;
-  });
-}
-
-// ── Connect, at the top of Vault (T-476, 11-30): Connect left the bar; one line at the top of Vault says to connect an
-// AI until one has written in the home vault (its writers, read above, name one that is no person's and not Parachute),
-// or the person hides the line on this device. A hub without the list of writers can't say: the line shows until hidden.
-
-const AI_LINE_KEY = "parachute.vault.connect-line.v1";
-const lineHiddenFor = (vault: string) => { try { return (JSON.parse(localStorage.getItem(AI_LINE_KEY) ?? "[]") as unknown[]).includes(vault); } catch { return false; } };
-/** Hide the Connect line in this vault's Vault, on this device. */
-export function hideConnectLine(vault: string) {
-  try { const was = JSON.parse(localStorage.getItem(AI_LINE_KEY) ?? "[]") as unknown; localStorage.setItem(AI_LINE_KEY, JSON.stringify([...(Array.isArray(was) ? was : []), vault].slice(-20))); } catch { /* this session */ }
-  bump();
-}
-/** Has an AI written in this vault, as its writers say: true, false, or undefined while they are read (or can't be). */
-export function aiWrote(writers: Writers | undefined): boolean | undefined {
-  if (writers === undefined) return undefined;
-  if (writers === null) return false;
-  return [...writers.values()].some((w) => (w.kind === "app" || w.kind === "agent") && !/^parachute\b/i.test(w.name ?? ""));
-}
-/** Ask again whether an AI has written here, when the line shows (the person's own vault, not hidden) and the writers
- *  as read say none has (and the hub lists them): what was read stands meanwhile, so the line doesn't blink. */
-const rereading = new Set<string>();
-function writersAgain(rec: VaultRecord) {
-  if (!isMine(rec) || lineHiddenFor(rec.key)) return;
-  const was = writersRead.get(rec.key);
-  if (was?.state !== "read" || !was.writers || aiWrote(was.writers) !== false || rereading.has(rec.key)) return;
-  rereading.add(rec.key);
-  void askWriters(rec).then((body) => { writersRead.set(rec.key, { state: "read", writers: writersFrom(body) }); bump(); }, () => { /* what was read stands */ })
-    .finally(() => rereading.delete(rec.key));
-}
-/** While the line shows, it is asked again at the two moments an AI may have just written (T-476 walk: it stayed after
- *  the AI wrote, until a reload): the person coming back to the app (from their AI, where they connected it), and a
- *  read of the vault whose answer changed (notes arriving). Never on a timer. */
-function watchForAi(rec: VaultRecord | null, f: () => void): () => void {
-  const off = subscribeNewPlaces(f);
-  if (!rec || typeof document === "undefined") return off;
-  const back = () => { if (document.visibilityState !== "hidden") writersAgain(rec); };
-  document.addEventListener("visibilitychange", back);
-  addEventListener("focus", back);
-  const offFresh = onFresh((vault) => { if (vault === rec.key) writersAgain(rec); });
-  return () => { off(); offFresh(); document.removeEventListener("visibilitychange", back); removeEventListener("focus", back); };
-}
-/** Whether the Connect line shows at the top of Vault in this vault: never while its writers are being read. */
-export function useConnectLine(rec: VaultRecord | null): boolean {
-  const subscribe = useCallback((f: () => void) => watchForAi(rec, f), [rec?.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return useSyncExternalStore(subscribe, () => {
-    if (!rec || !isMine(rec) || lineHiddenFor(rec.key)) return false;
-    return aiWrote(readWriters(rec)) === false;
   });
 }
