@@ -7,8 +7,8 @@ Reading list), not five. Library and Languages are gone. Look at that list.
 ## Run it
 
 ```sh
-PARACHUTE_CORE=<parachute-core 0.9 binary> WALKTHROUGH_DIR=walkthrough/t582 \
-  npx playwright test e2e/packs.spec.ts
+PARACHUTE_CORE=<parachute-core 0.9 binary> WALKTHROUGH_DIR=$PWD/walkthrough/t582 \
+  npx playwright test --project=setup --project=packs --no-deps "auth\.setup|packs\.spec"
 ```
 
 ## Steps
