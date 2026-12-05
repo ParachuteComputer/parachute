@@ -1,0 +1,17 @@
+{
+  "path": "Applets/Comms",
+  "extension": "tsx",
+  "tags": ["applet"],
+  "fields": {
+    "applet": {
+      "contract": 2,
+      "id": "comms",
+      "name": "Comms",
+      "glyph": "◈",
+      "note": "your bridged messages on a Matrix homeserver",
+      "access": []
+    },
+    "app": ["save"],
+    "services": [{ "id": "matrix", "kind": "http", "url": "{{homeserver}}/_matrix/client/", "auth": "token" }]
+  }
+}
