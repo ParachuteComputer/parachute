@@ -550,7 +550,8 @@ function mergeEventsDedup(existing: readonly MxEvent[], incoming: readonly MxEve
   if (!incoming.length) return [...existing];
   const byId = new Map<string, MxEvent>();
   for (const e of existing) if (e.event_id) byId.set(e.event_id, e);
-  for (const e of incoming) if (e.event_id && !byId.has(e.event_id)) byId.set(e.event_id, e);
+  // the server's copy wins over ours (a sent message is stamped with this device's clock until sync brings it)
+  for (const e of incoming) if (e.event_id) byId.set(e.event_id, e);
   return [...byId.values()].sort((a, b) => (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0));
 }
 

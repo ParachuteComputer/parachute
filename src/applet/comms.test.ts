@@ -495,10 +495,15 @@ describe("Comms v1 pure Matrix helpers", () => {
     store = mergeSync(store, { next_batch: "s3", rooms: { join: { "!r:x": { timeline: { events: [{ event_id: "$rx", type: "m.reaction", sender: "@mira:unforced.org", origin_server_ts: 1000, content: { "m.relates_to": { rel_type: "m.annotation", event_id: "$n", key: "👍" } } }] } } } } }, me);
     expect(store.rooms["!r:x"]).toMatchObject({ lastTs: 1000, lastPreview: "new" });
 
+    // my message, stamped by a clock running ahead, is replaced by the server's copy when sync brings it
+    store = m.appendSentMessage(store, "!r:x", msg("$mine", 5000, "on my way", me), me);
+    store = mergeSync(store, { next_batch: "s4", rooms: { join: { "!r:x": { timeline: { events: [msg("$mine", 1100, "on my way", me), msg("$theirs", 1200, "great")] } } } } }, me);
+    expect(store.rooms["!r:x"]).toMatchObject({ lastPreview: "great", needsReply: true });
+
     // history asked for before the gap (an older epoch) is dropped, so the gap stays pageable
     const before = mergeHistory(store, "!r:x", [msg("$old", 80, "from before")], "stale", me, [], 0);
     expect(before.rooms["!r:x"].prevBatch).toBe("gap");
-    expect(foldTimeline(before.rooms["!r:x"].events, me).map((x: any) => x.body)).toEqual(["new"]);
+    expect(foldTimeline(before.rooms["!r:x"].events, me).map((x: any) => x.body)).toEqual(["new", "on my way", "great"]);
   });
 
   test("5. mxc:// parsing produces safe authenticated media paths and rejects traversal/malformed URLs", () => {
