@@ -360,6 +360,11 @@ describe("Comms v1 pure Matrix helpers", () => {
     expect(filter.room.state.types).toEqual(expect.arrayContaining(["m.bridge", "m.room.name", "m.room.canonical_alias", "m.room.avatar", "m.room.member"]));
     expect(filter.account_data.types).toContain("m.direct");
     expect(filter.room.timeline.limit).toBe(5);
+    // a name set within the timeline's window comes only in the timeline: the filter must let it through
+    expect(filter.room.timeline.types).toEqual(expect.arrayContaining(filter.room.state.types));
+    expect(mergeSync(createStore(), { next_batch: "n", rooms: { join: { "!g:x": { timeline: { events: [
+      { event_id: "$n", type: "m.room.name", state_key: "", sender: me, origin_server_ts: 1, content: { name: "Garden" } },
+    ] } } } } }, me).rooms["!g:x"].displayName).toBe("Garden");
     const syncPath = `v3/sync?timeout=0&filter=${encodeURIComponent(JSON.stringify(filter))}`;
     expect(requestUrl(HTTP_SVC, syncPath).ok).toBe(true);
 

@@ -82,19 +82,22 @@ ev(fb.id, A, { msgtype: "m.text", body: "Happy birthday Ruth!" }, 3 * 24 * 60 * 
 const bot = room("!bot1:matrix.test", { bridge: { bridgebot: `@signalbot:${HS}`, protocol: { id: "signal", displayname: "Signal" } }, members: { [A]: "Aaron", "@signalbot:matrix.test": "Signal bridge bot" }, direct: true });
 ev(bot.id, "@signalbot:matrix.test", { msgtype: "m.notice", body: "Logged in as +1 303 555 0100" }, 6 * 24 * 60 * min);
 
-const garden = room("!garden:matrix.test", { name: "Garden", members: { [A]: "Aaron", [users.bob]: "Bob" } });
+// Garden's name is set late, so (as tuwunel does) it comes in the timeline only, not in `state`
+const garden = room("!garden:matrix.test", { members: { [A]: "Aaron", [users.bob]: "Bob" } });
+ev(garden.id, users.bob, { name: "Garden" }, 9 * 60 * min, "m.room.name", { state_key: "" });
 ev(garden.id, users.bob, { msgtype: "m.text", body: "The peas are up" }, 8 * 60 * min);
 
 const strip = ({ _pos, room_id, ...e }) => e;
 const direct = { [users.bob]: [...rooms.values()].filter((r) => r.direct).map((r) => r.id) };
 const joinedBy = (u) => [...rooms.values()].filter((r) => u === A || r.members.includes(u));
 
-function syncBody(user, since, limit) {
+function syncBody(user, since, limit, types) {
   const join = {};
   for (const r of joinedBy(user)) {
     const fresh = r.timeline.filter((e) => e._pos > since);
     if (since && !fresh.length) continue;
-    const tl = since ? fresh : r.timeline.slice(-limit);
+    // the window is taken first, then the filter's types (an event of another type is in neither section)
+    const tl = (since ? fresh : r.timeline.slice(-limit)).filter((e) => !types || types.includes(e.type));
     const others = r.members.filter((u) => u !== user && !r.state.some((s) => s.type === "m.room.name"));
     join[r.id] = {
       summary: { "m.heroes": others.slice(0, 5) },
@@ -123,16 +126,17 @@ createServer(async (req, res) => {
   if (path === "v3/joined_rooms") return send(200, { joined_rooms: joinedBy(user).map((r) => r.id) });
   if (path === "v3/sync") {
     const since = Number(url.searchParams.get("since") ?? 0);
-    const limit = (() => { try { return JSON.parse(url.searchParams.get("filter") ?? "{}").room?.timeline?.limit ?? 10; } catch { return 10; } })();
+    const tf = (() => { try { return JSON.parse(url.searchParams.get("filter") ?? "{}").room?.timeline ?? {}; } catch { return {}; } })();
+    const limit = tf.limit ?? 10;
     const timeout = Number(url.searchParams.get("timeout") ?? 0);
     if (since && pos <= since && timeout > 0) {
       await new Promise((resolve) => { const w = () => { waiters.delete(w); clearTimeout(t); resolve(); }; const t = setTimeout(w, timeout); waiters.add(w); });
     }
-    return send(200, syncBody(user, since, limit));
+    return send(200, syncBody(user, since, limit, tf.types));
   }
   if ((m = path.match(/^v3\/rooms\/([^/]+)\/state\/m\.room\.name\/?$/))) {
     const r = rooms.get(decodeURIComponent(m[1]));
-    const n = r?.state.find((s) => s.type === "m.room.name");
+    const n = [...(r?.state ?? []), ...(r?.timeline ?? [])].filter((s) => s.type === "m.room.name").pop();
     return n ? send(200, n.content) : send(404, { errcode: "M_NOT_FOUND", error: "no name" });
   }
   if ((m = path.match(/^v3\/rooms\/([^/]+)\/messages$/))) {

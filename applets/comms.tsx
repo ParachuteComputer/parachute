@@ -498,6 +498,10 @@ export function previewTextOf(msg: FoldedMessage): string {
   return msg.body.replace(/\s+/g, " ").trim();
 }
 
+// the state Comms reads. It goes in the timeline filter too: a name or a member set within the timeline's window comes
+// only there (a homeserver leaves it out of `state`), and a filter without it would drop it altogether
+const STATE_TYPES = ["m.room.name", "m.room.canonical_alias", "m.room.avatar", "m.room.member", "m.bridge", "uk.half-shot.bridge"];
+
 export function buildSyncFilter(timelineLimit = 5) {
   return {
     presence: { not_types: ["*"] },
@@ -507,11 +511,11 @@ export function buildSyncFilter(timelineLimit = 5) {
       account_data: { not_types: ["*"] },
       state: {
         lazy_load_members: true,
-        types: ["m.room.name", "m.room.canonical_alias", "m.room.avatar", "m.room.member", "m.bridge", "uk.half-shot.bridge"],
+        types: STATE_TYPES,
       },
       timeline: {
         limit: timelineLimit,
-        types: ["m.room.message", "m.room.redaction", "m.reaction"],
+        types: ["m.room.message", "m.room.redaction", "m.reaction", ...STATE_TYPES],
       },
     },
   };
