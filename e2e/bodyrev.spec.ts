@@ -5,7 +5,7 @@
 // Against a real core: one with #210 (core's next); an older hub has nothing to check it with, and the spec skips.
 import { createServer, type Server } from "node:http";
 import { expect, test } from "./test";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 import { api, hubState, mintToken, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });

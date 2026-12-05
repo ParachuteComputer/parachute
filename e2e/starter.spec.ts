@@ -4,7 +4,7 @@
 // if_updated_at), and the hub has it; the app's Back closes an open note, and an edit in progress survives it.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 import { api, hubState, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });

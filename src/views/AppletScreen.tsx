@@ -184,8 +184,6 @@ type Loaded = { state: "loading" } | { state: "error"; error: string; failure: F
       asks: string;
       /** that hash with a pick in it (docs/ACCESS.md proposal 5): the pick is read from the approval first */
       asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string>;
-      /** the vault its `here` folders are in, when not this one (Home's Inbox/ line: Capture's vault) */
-      here?: string | null;
       /** its note as the hub says it is now: its content's hash, who made it and wrote it last (applet/changedBy.ts) */
       now: NoteNow };
 
@@ -289,9 +287,6 @@ export default function AppletScreen() {
         // space is never asked of the hub), and loaded from the Parachute source (docs/design/PARACHUTE-SOURCE.md)
         const which = officialOf(appletId);
         if (inParachuteSpace(appletId) && !which) { if (on) setLoaded({ state: "newer", entry: { manifest: { contract: 2, id: "newer-parachute", name: "this applet", glyph: "·", allow: [], search: [], screens: [{ id: "home", name: "this applet" }] }, vault: rec.key, noteId: appletId, path: "", opens: [], app: [], embeds: [], services: [], signals: [], newer: true, newerWhy: "it is one of Parachute's own that this Parachute doesn't have" } }); return; }
-        // Home's line into Inbox/ is Capture's inbox: it adds there in Capture's vault
-        // (null: Capture's vault isn't on this device, or its pick can't be confirmed: Home adds nowhere meanwhile)
-        let here: string | null | undefined;
         if (which) {
           const h = homeVault();
           if (!h) { if (on) setLoaded({ state: "refused", error: "it runs in your main vault, and this device has none yet" }); return; }
@@ -359,7 +354,7 @@ export default function AppletScreen() {
         // drawn from the copy kept of it, whose record now hands its embeds other props, say)
         const prev = was.current.loaded.state === "ok" ? was.current.loaded : null;
         const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
-        if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote && prev?.here === here) return;
+        if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote) return;
         if (code.compiled && !code.compiled.ok) { setLoaded({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
         let page: string | null = null;
         if (kind === "html") page = source;
@@ -375,7 +370,7 @@ export default function AppletScreen() {
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
         if (!quiet) { setSigned(null); setWaitedFor(null); }
-        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, ...(here !== undefined ? { here } : {}) });
+        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now });
         setKeys({ scope, html: hash });
         setBrought(pointer);
       } catch (e) {
@@ -726,12 +721,11 @@ export default function AppletScreen() {
   // its folders' live watches (vault.watch) end with the router they were asked of, and with the frame that asked
   const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
   const router = useMemo(() => (rec && entry && reader ? createRouter([
-    // its `here`: this vault, or for Home's Inbox/ line Capture's (none to add to while that isn't here: no create)
-    ((h, add) => (vaultModRef.current = createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
+    // its `here`: this vault
+    ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
       { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
         // its own long recordings (voice.recordings), for attachRecording
-        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key, inheritsOf(entry.noteId)) } : {}) })))(
-      loaded.state === "ok" && loaded.here ? findVault(loaded.here) ?? rec : rec, !(loaded.state === "ok" && loaded.here === null)),
+        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key, inheritsOf(entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
@@ -781,7 +775,7 @@ export default function AppletScreen() {
     ...(vaultsModule ? [vaultsModule] : []),
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
-  ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key]); // eslint-disable-line react-hooks/exhaustive-deps
   resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends

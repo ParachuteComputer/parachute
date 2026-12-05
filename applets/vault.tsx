@@ -502,7 +502,7 @@ const GUIDE = "https://parachute.computer/docs/use/start/";
  *  is for, the first things to do, each a tap (Capture where it adds: the main vault), and the guide. A note, and it
  *  goes. The app's plain view says the same (src/frame/views/EmptyVault.tsx). */
 function Welcome({ v, write }: { v: Held; write: () => void }) {
-  // Parachute's own applets run where they belong whatever vault names them (Capture in its vault, Connect for every one)
+  // Parachute's own Capture runs where it belongs whatever vault names it (in its vault); Connect an AI is the app's own screen
   const own = (name: string) => `/v/${encodeURIComponent(v.key)}/a/${encodeURIComponent(`parachute:${name}`)}`;
   const go = (href: string) => { app.open(href).catch((e: unknown) => quiet(e, "That didn't open")); };
   return (
@@ -511,7 +511,7 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
       <List label="Start here" rows={[
         { key: "write", glyph: "✎", title: "Write a note", meta: "A thought, a list, a page", onPress: write },
         ...(v.home && v.mine ? [{ key: "capture", glyph: "◉", title: "Capture", meta: "Say it or jot it down; it lands in Inbox", onPress: () => go(own("capture")) }] : []),
-        { key: "connect", glyph: "⌁", title: "Connect your AI", meta: "Claude or ChatGPT reads and writes here with you", onPress: () => go(own("connect")) },
+        { key: "connect", glyph: "⌁", title: "Connect your AI", meta: "Claude, ChatGPT or Gemini reads and writes here with you", onPress: () => go("/connect") },
         { key: "applets", glyph: "⁂", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more", onPress: () => go("/applets") },
       ]} />
       <p><Link to={GUIDE}>Read the five-minute guide</Link></p>

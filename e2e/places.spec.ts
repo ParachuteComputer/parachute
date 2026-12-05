@@ -279,10 +279,10 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
   // an applet takes the whole page beside the sidebar, at 1440 and wider: no bands of another colour beside its own sky
   for (const width of [1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto(`/v/${VAULT}/a/parachute:journal`);
+    await page.goto(`/v/${VAULT}/a/parachute:capture`);
     const frame = (await page.locator("iframe.applet-frame:visible").boundingBox({ timeout: 20_000 }))!;
     expect(Math.abs(frame.x - (side.x + side.width))).toBeLessThan(2);
     expect(frame.x + frame.width).toBeGreaterThan(width - 2);
-    if (width === 1440) { await page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Journal" }).waitFor({ timeout: 20_000 }); await oneSky(page, "Journal"); }
+    if (width === 1440) { await page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" }).waitFor({ timeout: 20_000 }); await oneSky(page, "Capture"); }
   }
 });

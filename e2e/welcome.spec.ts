@@ -55,7 +55,8 @@ test("an empty vault welcomes you with the first things to do; one note and the 
   // and Connect is Connect
   await page.goto(`/vault?vault=${ATTIC}`);
   await v.getByRole("region", { name: "Start here" }).getByRole("button", { name: /^Connect your AI/ }).click();
-  await expect(page).toHaveURL(/\/a\/parachute%3Aconnect/);
+  await expect(page).toHaveURL(/\/connect$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Connect an AI" })).toBeVisible();
   // Write a note opens a new one, ready to type in
   await page.goto(`/vault?vault=${ATTIC}`);
   await v.getByRole("region", { name: "Start here" }).getByRole("button", { name: /^Write a note/ }).click();

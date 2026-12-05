@@ -214,7 +214,7 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
   // the vault holds no record under the newer names: the new one goes under the older, which builds from before 11-20 read
   expect(out).toContain("add the bundle simple at Parachute/Apps/simple");
   const [rec] = await tagged("parachute-app");
-  expect(rec.metadata.app).toEqual({ contract: 1, id: "simple", name: "Vault, Journal and Capture", bar: [{ screen: "home" }, { shipped: "journal" }, { shipped: "capture" }, { screen: "connect" }, { vault: VAULT, applet: "Applets/Capture" }], start: { vault: VAULT, applet: "Applets/Capture" } });
+  expect(rec.metadata.app).toEqual({ contract: 1, id: "simple", name: "Vault and Capture", bar: [{ screen: "home" }, { shipped: "capture" }, { screen: "connect" }, { vault: VAULT, applet: "Applets/Capture" }], start: { vault: VAULT, applet: "Applets/Capture" } });
   const settings = (await tagged("parachute-settings"))[0].metadata.parachute;
   expect([settings.bar, settings.start]).toEqual([undefined, undefined]);
   // again: nothing changes (Simplified's own places stay first)
@@ -234,7 +234,9 @@ test("scripts/install-applets.ts --parachute: filters Parachute's own applets in
   const [rec] = await tagged("parachute-app");
   expect(rec.metadata.app.publishers).toEqual([{ url: pub, applets: ["vault"] }]);
   expect(run(...base, "--apply")).toContain("bundle custom: unchanged");
-  expect(run("--bundle", "custom", "--parachute", "connect", "--parachute", "vault", "--apply")).toContain(`"applets":["vault","connect"]`);
-  expect(run("--bundle", "custom", "--parachute", "connect", "--parachute", "none", "--apply")).toContain(`"publishers":[]`);
-  expect(() => run("--bundle", "custom", "--parachute", "prism")).toThrow(/--parachute is all, none, or names from notes, journal, capture, recorder, vault, connect, home \(not prism\)/);
+  expect(run("--bundle", "custom", "--parachute", "capture", "--parachute", "vault", "--apply")).toContain(`"applets":["vault","capture"]`);
+  expect(run("--bundle", "custom", "--parachute", "capture", "--parachute", "none", "--apply")).toContain(`"publishers":[]`);
+  expect(() => run("--bundle", "custom", "--parachute", "prism")).toThrow(/--parachute is all, none, or names from vault, capture \(not prism\)/);
+  // one retired in T-582 is no name of Parachute's own any more
+  expect(() => run("--bundle", "custom", "--parachute", "journal")).toThrow(/\(not journal\)/);
 });

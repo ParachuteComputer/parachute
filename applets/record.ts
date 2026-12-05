@@ -8,8 +8,8 @@ import { importsOf } from "../src/applet/imports.ts";
 
 export type AppletRecord = { path: string; extension: string; tags: string[]; fields: Record<string, unknown>; body: string };
 
-export function appletRecord(name: string, vars: Record<string, string> = {}): AppletRecord {
-  const dir = new URL("./", import.meta.url);
+/** `dir`: the folder it is in (this one; the end-to-end tests keep applets of their own in e2e/fixtures/applets/). */
+export function appletRecord(name: string, vars: Record<string, string> = {}, dir: URL = new URL("./", import.meta.url)): AppletRecord {
   const meta = JSON.parse(readFileSync(new URL(`${name}.json`, dir), "utf8")) as Omit<AppletRecord, "body">;
   const file = ["tsx", "jsx", "html"].map((e) => new URL(`${name}.${e}`, dir)).find((u) => existsSync(u));
   if (!file) throw new Error(`no code for ${name}`);
@@ -33,8 +33,8 @@ export function appletRecord(name: string, vars: Record<string, string> = {}): A
 
 /** An applet's own files (src/applet/imports.ts), here as <name>/<file>.tsx|jsx|css: each the record it is in a vault,
  *  beside the applet's (`Applets/Library/helpers`), with no tags and no fields. Empty for an applet of one file. */
-export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">): AppletRecord[] {
-  const dir = new URL(`./${name}/`, import.meta.url);
+export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">, from: URL = new URL("./", import.meta.url)): AppletRecord[] {
+  const dir = new URL(`./${name}/`, from);
   if (!existsSync(dir)) return [];
   return readdirSync(dir).sort().flatMap((f) => {
     const m = /^([a-z0-9][a-z0-9-]*)\.(tsx|jsx|css)$/.exec(f);
@@ -44,11 +44,11 @@ export function filesOfApplet(name: string, applet: Pick<AppletRecord, "path">):
 
 /** An applet's own files, then the components it imports (each from this folder, its id is its file's name), then the
  *  applet itself. */
-export function withImports(name: string, vars: Record<string, string> = {}): AppletRecord[] {
-  const applet = appletRecord(name, vars);
+export function withImports(name: string, vars: Record<string, string> = {}, dir: URL = new URL("./", import.meta.url)): AppletRecord[] {
+  const applet = appletRecord(name, vars, dir);
   // what it imports is there before it is read
-  return [...filesOfApplet(name, applet), ...importsOf(applet.body).map((id) => {
-    const c = appletRecord(id, vars);
+  return [...filesOfApplet(name, applet, dir), ...importsOf(applet.body).map((id) => {
+    const c = appletRecord(id, vars, dir);
     if (!c.tags.includes("component") || (c.fields.component as { id?: unknown } | undefined)?.id !== id) throw new Error(`${name} imports ${id}, and applets/${id}.json isn't the component ${id}`);
     return c;
   }), applet];

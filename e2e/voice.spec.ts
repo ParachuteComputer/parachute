@@ -4,7 +4,7 @@
 // voice entry on the hub alone, with Chromium's fake microphone (docs/design/KEYRING.md "Voice, files, links, storage").
 import { expect, test } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 test.use({ storageState: "e2e/.signed-in.json", launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 

@@ -5,7 +5,7 @@ import { expect, test } from "./test";
 test.use({ storageState: "e2e/.signed-in.json" });
 
 test("while the keyboard is up the bar steps aside and the applet reaches the foot", async ({ page }) => {
-  await page.goto("/journal");
+  await page.goto("/capture");
   const bar = page.getByRole("navigation", { name: "Bar" });
   await expect(bar).toBeVisible();
   const frame = page.locator("iframe.applet-frame:visible");

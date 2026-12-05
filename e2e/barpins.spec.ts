@@ -82,8 +82,8 @@ test("on the old bar (simple, read until 2027-01-31), the bar's own places are l
   await page.goto("/settings/you");
   const onBar = page.getByRole("group", { name: "On the bar" });
   // Vault is the home (it opens on your notes): once on the bar, first
-  await expect(onBar.getByRole("list", { name: "On the bar now" }).getByRole("listitem")).toHaveText([/Vault/, /Journal/, /Capture/, /Connect/]);
+  await expect(onBar.getByRole("list", { name: "On the bar now" }).getByRole("listitem")).toHaveText([/Vault/, /Capture/, /Connect/]);
   await onBar.getByText("Pin another applet").click();
-  for (const name of ["Journal", "Capture", "Vault", "Connect"]) await expect(onBar.getByRole("button", { name: `Pin ${name}` })).toHaveCount(0);
-  await expect(onBar.getByRole("button", { name: "Pin Home" })).toBeVisible();
+  for (const name of ["Capture", "Vault", "Connect"]) await expect(onBar.getByRole("button", { name: `Pin ${name}` })).toHaveCount(0);
+  await expect(onBar.getByRole("button", { name: "Pin Recipe box" })).toBeVisible();
 });

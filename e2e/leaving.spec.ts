@@ -6,7 +6,7 @@
 import { devices, expect, test, type BrowserContext, type Page } from "./test";
 import { api, hubState, record } from "./hub";
 import { signIn } from "./helpers";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 import { entries, journal, micOpen, voiced } from "./voiceHelpers";
 
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });

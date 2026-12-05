@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 import { ui } from "./helpers";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 

@@ -81,14 +81,11 @@ test("a new vault: Back skips the sign-in's return page; Start here leads to Vau
     const u = new URL(page.url());
     expect(u.origin === appAt && u.pathname === "/oauth/callback", `Back landed on ${u.pathname}`).toBe(false);
   }
-  // Vault first, with one line to connect an AI (nothing but the person has written here yet: T-476, 11-30)
+  // Vault first, with no line over it (T-582: Connect an AI is in Settings and Start here, not a banner on Vault)
   await page.goto("/");
   await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
-  const connectLine = page.getByRole("status").filter({ hasText: "Your AI isn't connected yet" });
-  await expect(connectLine).toBeVisible({ timeout: 30_000 });
-  await shot(page, "00-connect-line");
-  await connectLine.getByRole("link", { name: "Connect it" }).click();
-  await expect(page).toHaveURL(/\/connect$|parachute%3Aconnect$/);
+  await expect(page.frameLocator('iframe.applet-frame[title="Vault"]:visible').getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Your AI isn't connected yet")).toHaveCount(0);
   // Start here is at the top of Applets
   await page.goto("/applets");
   const start = ui(page).getByRole("region", { name: "Start here" });
@@ -98,7 +95,8 @@ test("a new vault: Back skips the sign-in's return page; Start here leads to Vau
 
   // Connect: one address, and what to choose so the AI can save
   await start.getByRole("link", { name: /Connect your AI/ }).click();
-  await expect(frame(page).getByText(/Write.*so it can (remember|save)/)).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/connect$/);
+  await expect(page.getByText(/Write.*so it can (remember|save)/)).toBeVisible({ timeout: 30_000 });
   await page.goto("/applets");
 
   const hub = hubState();

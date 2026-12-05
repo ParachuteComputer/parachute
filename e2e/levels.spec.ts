@@ -8,7 +8,7 @@ import { devices, expect, test, type Browser, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 import { newKey } from "./keys";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 const { defaultBrowserType: _b, ...phone } = devices["Pixel 7"];
 async function device(browser: Browser, key: string): Promise<Page> {

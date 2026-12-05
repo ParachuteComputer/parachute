@@ -3,8 +3,8 @@
 // nothing unless asked (--apply). Run with Node (it strips the types):
 //
 //   node scripts/install-applets.ts --hub https://hub.example --vault home --token-file ~/token \
-//     --applet starter --applet parts --applet journal \
-//     --bar starter,journal --start starter [--apply]
+//     --applet starter --applet parts \
+//     --bar starter,parts --start starter [--apply]
 //
 // A component an applet imports (`import Foo from "component:foo"`, applets/foo.json) goes in with it, before it; so do the applet's own files
 // (applets/<name>/, `Applets/<Name>/<file>`). A file later removed from that folder stays in the vault, unused.

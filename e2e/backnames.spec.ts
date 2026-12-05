@@ -110,19 +110,19 @@ test("an applet sits under the one bar: ‹ Applets · its name · ⋯, the Appl
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   await page.goto("/applets");
-  await ui(page).getByRole("link", { name: /Journal/ }).first().click();
-  await expect(page).toHaveURL(/\/a\/parachute%3Ajournal$/);
+  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Capture/ }).first().click();
+  await expect(page).toHaveURL(/\/a\/parachute%3Acapture$/);
   const title = page.locator("main.applet-screen:visible > header.bar .bar-title");
   await expect(title).toBeVisible();
-  await expect(title).toContainText("Journal");
+  await expect(title).toContainText("Capture");
   await expect(back(page)).toHaveAccessibleName("Back to Applets");
   await expect(bar(page).getByRole("link", { name: "Applets", exact: true })).toHaveAttribute("aria-current", "page");
-  // its menu is a sheet: Escape closes it, and Journal stays
+  // its menu is a sheet: Escape closes it, and Capture stays
   await page.locator("main.applet-screen:visible").getByRole("button", { name: "Menu" }).click();
-  await expect(page.getByRole("dialog", { name: "Journal menu" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Capture menu" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "Journal menu" })).toHaveCount(0);
-  await expect(page).toHaveURL(/\/a\/parachute%3Ajournal$/);
+  await expect(page.getByRole("dialog", { name: "Capture menu" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/a\/parachute%3Acapture$/);
   // its tab, lit for it, is still the way to the list
   await bar(page).getByRole("link", { name: "Applets", exact: true }).click();
   await expect(page).toHaveURL(/\/applets$/);

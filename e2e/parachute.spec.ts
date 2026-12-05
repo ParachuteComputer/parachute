@@ -98,13 +98,13 @@ test("an update of Parachute's own that imports from a vault is left: the app's 
 });
 
 test("a hub that answers a note's read with another id (one of Parachute's own) runs nothing", async ({ page }) => {
-  const copy = await api(hub(), "POST", "notes", { path: "Applets/Not journal", content: body, tags: record.tags, metadata: { ...record.fields, applet: { ...(record.fields.applet as object), id: "not-journal" } }, extension: record.extension });
+  const copy = await api(hub(), "POST", "notes", { path: "Applets/Not capture", content: body, tags: record.tags, metadata: { ...record.fields, applet: { ...(record.fields.applet as object), id: "not-capture" } }, extension: record.extension });
   copies.push(copy.id);
-  // the hub (or something between) says the note asked for is parachute:journal
+  // the hub (or something between) says the note asked for is parachute:capture
   await page.route((u) => u.href.startsWith(hub().origin) && u.href.includes(copy.id), async (r) => {
     const res = await r.fetch();
     const text = await res.text();
-    await r.fulfill({ response: res, body: text.split(copy.id).join("parachute:journal") });
+    await r.fulfill({ response: res, body: text.split(copy.id).join("parachute:capture") });
   });
   await page.goto(`/v/${VAULT}/a/${copy.id}`);
   await expect(page.getByRole("alert")).toContainText("the hub answered with another note than the one asked for");
