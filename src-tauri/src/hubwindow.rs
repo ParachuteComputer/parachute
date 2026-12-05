@@ -37,18 +37,18 @@ fn from_elsewhere(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && !app_address(url) && !crate::is_signin_return(url)
 }
 
-/// Any address the app serves itself, on any platform: its pages' origin (the dev server in a debug build), and Tauri's
-/// protocols (`tauri:`, `ipc:`, `asset:`, a plugin's; on Windows and Android each is `http(s)://<name>.localhost`).
-fn app_address(url: &Url) -> bool {
-    crate::is_app_page(url)
-        || !matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob")
-        || url.host_str().is_some_and(|h| h.ends_with(".localhost"))
-}
+/// The protocols Tauri serves the app's own content on: `<name>://localhost` on macOS, iOS and Linux, and
+/// `http(s)://<name>.localhost` on Windows and Android. The app registers none of its own (a new
+/// `register_uri_scheme_protocol` adds its name here).
+const APP_PROTOCOLS: [&str; 3] = ["tauri", "ipc", "asset"];
 
-/// Where a page in the hub's window may go: anywhere but the app's own addresses, which would load there without the
-/// app's grants.
-fn hub_may_go(url: &Url) -> bool {
-    !app_address(url)
+/// Any address the app serves itself, on any platform: its pages' origin (the dev server in a debug build) and Tauri's
+/// protocols. Never a page for the hub's window: it would load there without the app's grants.
+fn app_address(url: &Url) -> bool {
+    let host = url.host_str().map(|h| h.trim_end_matches('.'));
+    crate::is_app_page(url)
+        || APP_PROTOCOLS.contains(&url.scheme())
+        || host.and_then(|h| h.strip_suffix(".localhost")).is_some_and(|name| APP_PROTOCOLS.contains(&name))
 }
 
 /// The navigation hook (lib.rs `signin_return`) for a hub window: `Some(allow)`. `None` for any other webview.
@@ -86,7 +86,7 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
         return Some(false);
     }
     // the hub's pages go where they go, but never to the app's own addresses
-    Some(hub_may_go(url))
+    Some(!app_address(url))
 }
 
 /// Open `url` (a hub's page) in the hub's window, or load it there when one is open. False on a phone: the app loads it
@@ -208,20 +208,22 @@ mod tests {
         // the app's own origin (a test build is a debug build: the dev server)
         assert!(!from_elsewhere(&Url::parse(&format!("{}/settings", crate::app_base())).unwrap()));
         // the app's addresses on other platforms and builds
-        for app in ["https://tauri.localhost/settings", "http://tauri.localhost/", "https://asset.localhost/x", "http://ipc.localhost/cmd"] {
+        for app in ["https://tauri.localhost/settings", "http://tauri.localhost/", "https://tauri.localhost./x", "https://asset.localhost/x", "http://ipc.localhost/cmd"] {
             assert!(!from_elsewhere(&Url::parse(app).unwrap()), "{app}");
         }
     }
 
     #[test]
     fn a_hub_window_never_goes_to_the_apps_own_addresses() {
-        for app in ["tauri://localhost/", "http://tauri.localhost/", "https://tauri.localhost/settings", "asset://localhost/x",
-            "https://asset.localhost/x", "ipc://localhost/cmd", "http://ipc.localhost/cmd", "parachute://open"] {
-            assert!(!hub_may_go(&Url::parse(app).unwrap()), "{app}");
+        for app in ["tauri://localhost/", "http://tauri.localhost/", "https://tauri.localhost/settings", "https://tauri.localhost./x",
+            "asset://localhost/x", "https://asset.localhost/x", "ipc://localhost/cmd", "http://ipc.localhost/cmd"] {
+            assert!(app_address(&Url::parse(app).unwrap()), "{app}");
         }
-        assert!(!hub_may_go(&Url::parse(&format!("{}/", crate::app_base())).unwrap()));
-        for hub in ["https://hub.example/oauth/authorize", "https://tauri.localhost.evil.example/", "http://127.0.0.1:1939/", "http://localhost:1944/", "about:blank"] {
-            assert!(hub_may_go(&Url::parse(hub).unwrap()), "{hub}");
+        assert!(app_address(&Url::parse(&format!("{}/", crate::app_base())).unwrap()));
+        // a hub's pages, its links out (mail, another app) and a hub on a *.localhost name of its own go as they would
+        for hub in ["https://hub.example/oauth/authorize", "https://tauri.localhost.evil.example/", "http://127.0.0.1:1939/",
+            "http://localhost:1944/", "http://hub.localhost:1939/", "about:blank", "mailto:help@hub.example", "zoommtg://join"] {
+            assert!(!app_address(&Url::parse(hub).unwrap()), "{hub}");
         }
     }
 }
