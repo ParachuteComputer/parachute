@@ -64,7 +64,7 @@ the shell's own field or sheet. Two guards stay, because they cost a person noth
 (`useSettledPress`, `LINK_OUT_HOLD_MS`), so the second tap of a double tap that opened the applet, or a tap something
 slid under the finger, can't answer it. Until then Allow is marked `aria-disabled`.
 
-The hold lived in one place: Rooms' answer to Uni's powerful credential card (`applets/room.tsx`, as the Uni app had
+The hold lived in one place: answering a powerful credential card inside a rooms applet (as the Uni app had
 it). It was drawn inside the applet's frame, so it never kept the applet itself from anything; the unlock after it did.
 Now that row's Approve is the same button as a routine row's.
 

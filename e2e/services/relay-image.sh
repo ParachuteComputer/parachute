@@ -2,7 +2,7 @@
 # Builds the Buzz relay our production runs, once, and prints its image name (--tag: only its tag, no build): upstream
 # Buzz at BASE with our voice patches
 # (relay/voice.patch: audio-only Opus/WebM voice notes, per-kind duration limits, an audio's length). Stock Buzz answers a
-# voice note with 415, so rooms.spec and devices.spec need these. A cold build takes 10 to 25 minutes; CI keeps the image
+# voice note with 415, so devices.spec needs these. A cold build takes 10 to 25 minutes; CI keeps the image
 # in its cache (.github/workflows/services.yml). Move BASE and the patch together, to what production runs.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

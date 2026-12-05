@@ -32,7 +32,7 @@
 //   uni.app.follow(link, {from, choose}) → (open) open what a note link leads to, during a tap: whether it went
 //   uni.app.address(noteId)          → (open) the note's address in the applet's own vault: how a link to it is written
 //   uni.app.openLink(url)            → (links) an http/https/mailto address in the browser, during a tap: whether it went
-//   uni.app.picture(url)             → (pictures) a web picture the shell fetched: {type, bytes} (the kit's MailBody)
+//   uni.app.picture(url)             → (pictures) a web picture the shell fetched: {type, bytes}
 //   uni.app.save(name, bytes, type)  → (save) a file into Downloads, during a tap: {saved: name}
 //   uni.app.pick({accept, multiple}) → (attach) the shell's own picker, during a tap: [{name, type, bytes}], [] for none;
 //                                    with bytes: false, [{name, type, size, file}] (`file` a handle, for vault.upload)

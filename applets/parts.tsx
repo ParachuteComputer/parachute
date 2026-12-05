@@ -4,7 +4,7 @@
 // this file is stale. The app shows it at Applets › Parts for building applets; it asks for nothing of the vault (the
 // app hands it the names of the person's own components in `ready`).
 import { type ReactNode, useEffect, useState } from "react";
-import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, MailBody, Meter, Note, Page, Problem, ready, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
+import { Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Figure, List, Loading, Meter, Note, Page, Problem, ready, Row, Said, Search, still, Table, Tabs, Tag, toast, useSaved, useTheme, when, Write } from "parachute";
 
 function TabsExample() {
   const [tab, setTab] = useState("reading");
@@ -238,14 +238,6 @@ function NoteExample() {
   );
 }
 
-function MailBodyExample() {
-  return (
-    <>
-      <MailBody text={"Hello Dana,\n\nThe proofs are ready. Tell me which cover you want.\n\n> On Monday you wrote:\n> Send them when they're ready."} />
-    </>
-  );
-}
-
 function whenCallExample() {
   const t = Date.now() - 26 * 60 * 60 * 1000;
   return (
@@ -420,10 +412,6 @@ const PARTS: Part[] = [
     code: "<Note path=\"Recipes/Rye bread\" body={\"## Rye bread\\n\\nMix 500 g rye with water and **rest it overnight**.\\n\\n- [ ] Feed the starter\\n- [x] Buy caraway\"} />",
     props: [["id?","string"],["body","string"],["path?","string"],["tags?","readonly string[]"],["fields?","Record<string, unknown>"],["onLink?","(target: string) => void"],["fetchBlob?","(src: string) => Promise<Blob>"]],
     Example: NoteExample },
-  { name: "MailBody", group: "Notes and links", level: 9, what: "A message's body as a good mail app draws it, its HTML made safe.", use: "Mail, or any text or HTML from someone else: addresses become links (`links` on the card), a quoted reply folds, web pictures wait for the person's yes.", instead: "", detail: "A message's body as a good mail app draws it ([design/MAIL-READING.md](design/MAIL-READING.md)). `html`: cleaned (DOMPurify, vendored, and the kit's own rules) and drawn in a shadow root inside another, so its CSS and the app's don't meet and nothing in it leaves its box; as tall as it is, narrowed to fit a phone when the sender made it wider; on paper when it sets colours of its own, in the app's look when it doesn't. No script, form, frame or media runs; its links open in the browser (the applet needs `links`), showing where they go while pointed at or held. Web pictures and CSS backgrounds wait for `pictures` (with the app's `pictures`); until then it draws \"Show pictures\" when it has some and `onShowPictures` is given (Mail remembers the sender). Tracking pixels (drawn 3 px or less, or hidden on the picture) never load. `inline(cid)`: one of the message's own parts as a `Blob`, for an inline (`cid:`) picture, shown at once. `text` (when there is no `html`): wrapped, its web and mail addresses links, a quoted reply at its end folded. Level 9.", why: "",
-    code: "<MailBody text={\"Hello Dana,\\n\\nThe proofs are ready. Tell me which cover you want.\\n\\n> On Monday you wrote:\\n> Send them when they're ready.\"} />",
-    props: [["html?","string | null"],["text?","string | null"],["pictures?","boolean"],["onShowPictures?","() => void"],["inline?","(cid: string) => Promise<Blob | null>"]],
-    Example: MailBodyExample },
   { name: "Link", group: "Notes and links", level: 1, what: "One link to a note or a web address.", use: "Naming a note inside your own words. A note opens in the app; a web address in the browser (with `links`).", instead: "Never an anchor of your own. To open a row's record, `link.open(record)` in its `onPress`.", detail: "One link: a note's address, `<vault>:<ULID>`, `[[target]]` (with `from`, the path of the note it is in) or a web address. See [Links](#links).", why: "it asks the app where a note lives (`open` on its card)",
     code: "<p>See <Link to=\"[[Rye bread]]\" from=\"Recipes/Index\">the rye bread</Link> for the timings.</p>",
     props: [["to","string"],["from?","string"],["children?","ReactNode"]],

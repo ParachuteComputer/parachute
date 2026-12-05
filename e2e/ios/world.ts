@@ -8,7 +8,24 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure
 import globalSetup, { globalTeardown, hubState, record } from "../hub";
 import { pubOf } from "../keys";
 import { startRelay } from "../services/servers";
-import { withImports } from "../../applets/record.ts";
+
+const ROOMS_FIXTURE = `import { useEffect, useState } from "react";
+import { Page, services } from "parachute";
+export default function Rooms() {
+  const [rooms, setRooms] = useState<string[]>([]);
+  const [msgs, setMsgs] = useState<string[]>([]);
+  useEffect(() => {
+    const r = services.relay("rooms");
+    return r.subscribe([{ kinds: [39000] }, { kinds: [9] }], (evs) => {
+      for (const e of evs) {
+        if (e.kind === 39000) { const n = e.tags?.find((t: string[]) => t[0] === "name")?.[1]; if (n) setRooms((p) => (p.includes(n) ? p : [...p, n])); }
+        if (e.kind === 9 && e.content) setMsgs((p) => (p.includes(e.content) ? p : [...p, e.content]));
+      }
+    });
+  }, []);
+  return <Page title="Rooms">{rooms.map((n) => <h2 key={n}>{n}</h2>)}{msgs.map((m) => <p key={m}>{m}</p>)}</Page>;
+}
+`;
 
 const out = process.argv[2];
 if (!out) throw new Error("usage: world.ts <out.json>");
@@ -21,7 +38,10 @@ relay.events.push(finalizeEvent({ kind: 0, created_at: now - 9000, content: JSON
 relay.events.push(finalizeEvent({ kind: 39002, created_at: now - 8000, content: "", tags: [["d", id], ["p", pubOf(state.key)], ["p", getPublicKey(mira)]] }, host));
 relay.events.push(finalizeEvent({ kind: 39000, created_at: now - 8000, content: "", tags: [["d", id], ["name", room]] }, host));
 relay.events.push(finalizeEvent({ kind: 9, created_at: now - 3000, content: "The beans are up along the fence.", tags: [["h", id]] }, mira));
-for (const r of withImports("rooms", { relay: relay.url, uni: getPublicKey(generateSecretKey()) })) await record(state, "create", r);
+await record(state, "create", {
+  path: "Applets/Rooms", extension: "tsx", tags: ["applet"], body: ROOMS_FIXTURE,
+  fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", note: "your rooms on a Buzz relay", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: relay.url, publish: [9] }] },
+});
 writeFileSync(out, JSON.stringify({ hub: state.origin, key: state.key, room, relay: relay.url }), { mode: 0o600 });
 console.log(`world: hub ${state.origin}, relay ${relay.url}, room ${room}`);
 const stop = async () => { await relay.close().catch(() => {}); await globalTeardown(); process.exit(0); };

@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The upload's own logic (upload.ts): pieces, what a second try keeps, retries and what stops it. The hub here is a
-// small stand-in with the real hub's merge-on-a-version rule; the end-to-end run is e2e/libraryadd.spec.ts.
+// small stand-in with the real hub's merge-on-a-version rule; the end-to-end run is e2e/uploads.spec.ts.
 import { describe, expect, it } from "vitest";
 import { asManifest, chosenFiles, PART, sha256Hex, uploadInParts, UploadError, type Manifest, type UploadIo } from "./upload";
 

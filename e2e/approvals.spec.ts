@@ -1,19 +1,31 @@
 // Approvals inside an applet (docs/design/KEYRING.md), against our real Buzz relay: a synthetic Uni posts a powerful
-// sealed card and a secret request; alice answers both from the Rooms applet. The answer is opened and checked the way
+// sealed card and a secret request; alice answers both from a small room applet
+// (e2e/fixtures/approvals-probe.tsx). The answer is opened and checked the way
 // Uni checks it (e2eCards.openAnswer: the seal is alice's, rumor 46042 naming the card, rid and digest). The web build
 // has no Rust: its test signer stands in for the native side (e2eNative.ts), with the device's trusted list and the
 // unlock set by the test. The native side's own checks are cargo's (src-tauri/src/approvals), and the emulator's.
-// Services workflow only, as rooms.spec.ts: BUZZ_RELAY and BUZZ_KEYS (owner.hex, alice.hex, bob.hex).
+// Services workflow only: BUZZ_RELAY and BUZZ_KEYS (owner.hex, alice.hex, bob.hex).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import * as nip44 from "nostr-tools/nip44";
 import * as nip19 from "nostr-tools/nip19";
-import { VAULT } from "./hub";
-import { installApplet, ui } from "./helpers";
+import { api, hubState, record, VAULT } from "./hub";
+import { ui } from "./helpers";
 import { person } from "./services/client";
 import { makeCard, openAnswer, sealPub } from "../src/services/e2eCards";
+
+const PROBE = readFileSync(new URL("./fixtures/approvals-probe.tsx", import.meta.url), "utf8");
+async function installProbe(opts: { relay: string; uni: string; withApprovals?: boolean; path?: string }) {
+  const svc: Record<string, unknown> = { id: "rooms", kind: "nostr-relay", url: opts.relay, publish: [9] };
+  if (opts.withApprovals !== false) svc.approvals = { from: [opts.uni] };
+  const r = await record(hubState(), "create", {
+    path: opts.path ?? "Applets/Rooms", extension: "tsx", tags: ["applet"], body: PROBE,
+    fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] }, services: [svc] },
+  });
+  return { id: r.id, remove: async () => { await api(hubState(), "DELETE", `notes/${r.id}`).catch(() => {}); } };
+}
 
 const RELAY = process.env.BUZZ_RELAY;
 const KEYS = process.env.BUZZ_KEYS ?? "";
@@ -62,7 +74,7 @@ test("the rooms applet approves Uni's powerful card behind the unlock, gives a s
     w.__parachuteE2EApprovers = [{ name: "Uni", pubkey: u }];
     w.__parachuteE2EUnlock = "fail";
   }, [secret("alice"), getPublicKey(uniSk)] as const);
-  const made = await installApplet("rooms", { relay: RELAY!, uni: getPublicKey(uniSk) });
+  const made = await installProbe({ relay: RELAY!, uni: getPublicKey(uniSk) });
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();
@@ -157,11 +169,7 @@ test("an applet without the approvals grant answers no card and can't post a bot
   expect((await uni.send(card.event)).ok).toBe(true);
   expect((await uni.publish({ kind: 9, content: "**Hermes wants to run a command that needs your OK**\n```\nls\n```\nWhy it was flagged: test\n\nReply `/approve` to run it once, or `/deny` to cancel.", tags: [["h", room]] })).ok).toBe(true);
   await page.addInitScript(([k, u]) => { if (window === window.top) Object.assign(window, { __parachuteE2EKey: k, __parachuteE2EApprovers: [{ name: "Uni", pubkey: u }], __parachuteE2EUnlock: "pass" }); }, [secret("alice"), getPublicKey(uniSk)] as const);
-  // the Rooms applet without its approvals line
-  const made = await installApplet("rooms", { relay: RELAY!, uni: getPublicKey(uniSk) }, (r) => {
-    delete (r.fields.services as { approvals?: unknown }[])[0].approvals;
-    return { ...r, path: `Applets/Plain rooms ${stamp}` };
-  });
+  const made = await installProbe({ relay: RELAY!, uni: getPublicKey(uniSk), withApprovals: false, path: `Applets/Plain rooms ${stamp}` });
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).last().click();
@@ -209,7 +217,7 @@ test("on a device that doesn't trust Uni's key yet, Uni's card says so and offer
   expect((await bob.send(forged.event)).ok).toBe(true);
   // a fresh install: nothing on the device's trusted list
   await page.addInitScript((k) => { if (window === window.top) Object.assign(window, { __parachuteE2EKey: k, __parachuteE2EApprovers: [], __parachuteE2EUnlock: "pass" }); }, secret("alice"));
-  const made = await installApplet("rooms", { relay: RELAY!, uni: getPublicKey(uniSk) });
+  const made = await installProbe({ relay: RELAY!, uni: getPublicKey(uniSk) });
   try {
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Rooms/ }).click();

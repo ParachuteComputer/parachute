@@ -49,8 +49,8 @@ async fn the_relay_takes_a_file_and_gives_it_back() {
     let got = b.media(&k, "s", "rooms", &sha, "png").await.unwrap();
     assert_eq!(B64.decode(got.body).unwrap(), png);
 
-    // a screenshot as a Mac saves it (iCCP, pHYs, iDOT, eXIf, iTXt, tIME), which the relay refuses as it is: Rooms'
-    // path (applets/room.tsx `forTheRoom`) cleans it (services.cleanImage) and uploads that, read back by the hash of the
+    // a screenshot as a Mac saves it (iCCP, pHYs, iDOT, eXIf, iTXt, tIME), which the relay refuses as it is: an
+    // applet that sends pictures to other people cleans it (services.cleanImage) and uploads that, read back by the hash of the
     // cleaned bytes. Its pixels are new each run, so it is a real upload.
     let mut img = images::gradient(64, 40, 0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_le_bytes();

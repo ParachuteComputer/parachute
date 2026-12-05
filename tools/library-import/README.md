@@ -1,7 +1,7 @@
 # library-import: a book into a Parachute vault
 
-T-476. One book, as records, into a vault, for the Library applet (`applets/library.*`) and its pack
-(`src/kit/packs/library.json`). It runs by hand on a file, or from a **job** someone left with Library's **Add a book**
+T-476. One book, as records, into a vault, for the Library applet and its pack (both now live in a vault,
+not in this repo; T-582). It runs by hand on a file, or from a **job** someone left with Library's **Add a book**
 ([UPLOADS.md](../../docs/design/UPLOADS.md)).
 
 ```sh
@@ -58,7 +58,7 @@ Under `Books/<Title>/`, one folder per book:
 | `Books/<Title>/Summaries/<NN> <Chapter>` | `summary` | **of**, by, made | a folder's chapter guides, part summaries, `book-summary.md` and `reading-paths.md`, their links turned into `[[links]]` |
 
 It defines the Library pack's four types (`book`, `chapter`, `quote`, `summary`) when the vault lacks them, with the
-fields of `src/kit/packs/library.json` in the app repo (keep `TYPES` here and that file the same). A type the vault
+fields the Library pack gives them (keep `TYPES` here and the pack the same). A type the vault
 already has keeps every field; only missing fields are added. A name the vault keeps as a plain tag (an older vault, or
 one Library wrote to before the pack) stays a tag, and the import writes it on its records as a tag.
 
@@ -140,9 +140,9 @@ next, stays his.
   vault and then a real one; a second run changed nothing (every `updatedAt` the same).
 - The made-up sūtra book (`make_test_epub.py --sutras`, T-531): imported by the old importer, then by this one, then
   with `--prune`, into a throwaway hub: 9 records became 13, the 6 old paths were pruned, a third run changed nothing.
-  Read in Library in `e2e/libraryreading.spec.ts`.
+  (Read in Library, which now lives in a vault.)
 - A made-up epub (`make_test_epub.py`: parts, footnotes, endnotes, a picture, cross-references), drawn in Vault with
-  its picture; and from a job, end to end, in `e2e/libraryadd.spec.ts`.
+  its picture. A picked file carried onto a job record in parts is `e2e/uploads.spec.ts`.
 
 **The epub parser's known limits** (from review; none of them hit the folder import above): text in a
 blockquote outside its paragraphs (a `<cite>` after the last `<p>`) comes before the quote; nested lists are

@@ -38,7 +38,7 @@ The bridge adds these fields to a record:
   doesn't show them.
 - `on_phone`: `false` keeps the person off the phone.
 
-This mapping is the same as the People applet's vCard import and export (`applets/people.tsx`), with three changes so a
+This mapping is the same as the People applet's vCard import and export (which lives in a vault, not in this repo), with three changes so a
 card returns unchanged. The address keeps its line breaks. `ORG` and `TITLE` stay in `vcard_extra` instead of becoming
 the summary. `tags` don't cross.
 

@@ -1,5 +1,5 @@
-"""The loader's plan (T-557): run with `python3 -I tools/texts/test_load_text.py`. Writing to a vault, and writing
-nothing the second time, is tested end to end against a real core in e2e/texts.spec.ts."""
+"""The loader's plan (T-557): run with `python3 -I tools/texts/test_load_text.py`. (Its end-to-end spec left the repo
+with Library and Languages, T-582.)"""
 import json, os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,10 +11,13 @@ FIX = os.path.join(ROOT, "e2e", "fixtures", "texts")
 
 
 class Plan(unittest.TestCase):
-    def test_types_are_the_library_packs(self):
-        with open(os.path.join(ROOT, "src", "kit", "packs", "library.json"), encoding="utf-8") as f: pack = json.load(f)
+    def test_types_are_well_formed(self):
+        self.assertIn("practice-text", L.TYPES)
         for name, (desc, fields) in L.TYPES.items():
-            self.assertEqual(pack["types"][name], {"description": desc, "fields": fields}, name)
+            self.assertIsInstance(desc, str, name)
+            self.assertTrue(fields, name)
+            for fname, fdef in fields.items():
+                self.assertIn("type", fdef, f"{name}.{fname}")
 
     def test_a_compound_holds_every_lemma_in_it(self):
         p = L.plan(L.read_input(os.path.join(FIX, "food-prayer.json")), FIX)

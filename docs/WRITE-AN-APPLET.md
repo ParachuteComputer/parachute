@@ -104,8 +104,7 @@ sign-ins, wallets, zaps, bids and paid jobs, room, relay and community admin, gi
 Buzz's commands, and the app's own approvals. A declaration that names one is refused.
 
 A Parachute hub is never a server here (the app refuses it), and an applet in someone else's vault reaches none. The
-rules, the deny list, and why, are in [design/SERVICES.md](design/SERVICES.md). Applets that do it: `applets/rooms.tsx`,
-`applets/area.tsx` and `applets/mail.tsx` in this repository.
+rules, the deny list, and why, are in [design/SERVICES.md](design/SERVICES.md).
 
 A relay service may also name (all optional, each a line on the card; [design/KEYRING.md](design/KEYRING.md)):
 
@@ -124,8 +123,8 @@ const clean = await services.cleanImage(bytes);         // the picture without i
 const d = await services.upload("rooms", clean, type);  // { url, sha256, size, type, … } of the cleaned bytes
 ```
 
-Rooms does this for every file it sends, with `fitToServer` so a picture the server says is too large goes smaller
-rather than not at all (`forTheRoom` in `applets/room.tsx`). A file attached to the person's own
+Pass `{ fitToServer: true }` to `services.upload` so a picture the server says is too large goes smaller
+rather than not at all. A file attached to the person's own
 vault (`vault.attach`, `vault.upload`) keeps every byte.
 
 `approvals` counts only for keys the person trusts on this device (Settings → Approvals). The applet hands a card's
@@ -145,7 +144,7 @@ person, with their key, one permission at a time ([design/TECHNE.md](design/TECH
 write (`post`, `follow`) is asked the first time it is used, on the app's own sheet during a tap in the applet, and the
 person's yes is signed for that one thing. Call `techne.me()` for who it acts as, and `techne.call(method, { params,
 input })` for a method in TECHNE.md's table; any other method is refused. Techne's AppView can't be one of its
-`services`. Level 8. A worked one: `applets/techne.tsx`.
+`services`. Level 8. See `e2e/fixtures/techne-minimal.tsx` for a minimal example.
 
 A circle's posts need `circles`: `"circles": [{ "id": "did:plc:…", "name": "Garden" }]`, each circle's collective DID
 and your name for it. The person ticks which ones it may use, on its card. A circle method (`listCirclePosts`,
@@ -226,7 +225,6 @@ when this device read the approvals before). The section keeps the most room it 
 taken while Settings is open, even when its frame stops or goes or the applet leaves the list, so nothing above it moves under a tap. Only an applet in a vault of the person's own, offered by the open bundle, has one; an HTML applet,
 or one that imports a component or has embeds, gets a line saying it can't. A bad `settings` costs the applet its
 section, not the applet. Older apps leave the field out and show nothing ([design/VERSIONS.md](design/VERSIONS.md)).
-Example: `applets/accounts.tsx` and `applets/accounts.json`.
 
 ### Write it on the kit
 
@@ -289,7 +287,7 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `app.open(href)` | With `open`: take the person to a note or an applet, or to `/applets`, the app's list of every applet (an `href` from the calls above; an applet at a room with `?room=<id>[&event=<id>]`, which it hears as its launch, or `app.changes()`'s `href`, Vault at a vault's Changes), while they tap inside the applet. Resolves to whether it went. |
 | `app.links(links, from)`, `app.follow(link, { from, choose })`, `app.address(noteId)` | With `open`: the calls under the kit's note links. Use `Link`, `Linked`, `Note` and `link` (see [Links](#links)) rather than these. |
 | `app.openLink(url)` | With `links`: an `http`, `https` or `mailto` address in the person's browser, while they tap, at most one a second. Resolves to whether it went. |
-| `app.picture(url)` | With `pictures` (its card says it, stressed: the picture's site sees when, and from where): a picture on the web, fetched by the app, never the frame (whose CSP lets no web address in). Only `http` or `https` on the public internet (never this device, the local network or the tailnet: the app resolves each name itself and dials only public addresses, redirects too), 10 MB at most, a PNG, JPEG, GIF or WebP by its first bytes, no cookies or referrer, 120 a minute and 6 at once. No tap is needed, so what the applet reads could leave in an address it asks: the card says so. Resolves `{ type, bytes }`. In a browser (the web build) only a picture whose server allows it (CORS), with no redirect, comes. `MailBody` asks it by itself. An app from before level 9 doesn't have it. |
+| `app.picture(url)` | With `pictures` (its card says it, stressed: the picture's site sees when, and from where): a picture on the web, fetched by the app, never the frame (whose CSP lets no web address in). Only `http` or `https` on the public internet (never this device, the local network or the tailnet: the app resolves each name itself and dials only public addresses, redirects too), 10 MB at most, a PNG, JPEG, GIF or WebP by its first bytes, no cookies or referrer, 120 a minute and 6 at once. No tap is needed, so what the applet reads could leave in an address it asks: the card says so. Resolves `{ type, bytes }`. In a browser (the web build) only a picture whose server allows it (CORS), with no redirect, comes. An app from before level 9 doesn't have it. |
 | `app.save(name, bytes, type)` | With `save`: a file (an `ArrayBuffer`, 25 MB at most) into the person's Downloads, while they tap. The name is made bare (no folder, no leading dot, 100 characters at most) and the app picks a free one. Resolves `{ saved: name }`. |
 | `app.pick({ accept, multiple })` | With `attach`: the app's own picker, while they tap (`accept`: like `"image/*,.pdf"`). Resolves the files chosen, `[{ name, type, bytes }]` (25 MB each, 10 at most), or `[]`. With `bytes: false`, no bytes: `[{ name, type, size, file }]`, up to 2 GB each, where `file` is a handle for `vault.upload` (the app keeps the file; the applet never holds it). An app from before 11-24 refuses `bytes: false` (bad params): check `typeof vault.upload` first. |
 | `voice.record({ max_s })` | With `reach: [voice]`: the app's own recorder, opened by their tap, at the foot of the screen below the applet: it records at once, and Send or Cancel ends it. The applet stays readable and scrolls meanwhile; its frame gets shorter, so keep your foot in view on a resize (as long as the person records, unless `max_s` asks for a most; the person leaving your screen stops it and keeps it for them, as does the app going to the background where the device can't record there (a browser); on Android it goes on with the screen off; leaving never sends it and never loses it). The sound is kept on the device as it is heard. Resolves `{ bytes, type, duration }` on Send, `bytes` the whole recording as one file (a long one also `parts`, the pieces it was kept in, for a place that takes sound a few minutes at a time, as Buzz does), `null` on Cancel. With `note: (body) => record` (what the kit's `Record` does with its `note`), the record is made once a part of it is whole and each part is sent as it is, so a long note's words are mostly there by Send; it then resolves `{ note, type, duration, parts }`. The applet never touches the microphone. |
@@ -382,7 +380,6 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `<Loading>…</Loading>` | The quiet line while something is read: by itself it says Reading, unless you give it words. ([example](COMPONENTS.md#loading)) |
 | `<Problem error? onRetry?>…</Problem>` | What went wrong, said once: your words, Try again with `onRetry`, and the error's own words (an address, a code, the hub's answer) under Details. With no words of yours, the error's are said. ([example](COMPONENTS.md#problem)) |
 | `<Note id? body path? tags? fields? onLink? fetchBlob? />` | A record's text (give it the record's `body`) as the app's note view draws it: markdown, and rich notes (a recipe with servings and timers, tasks, logs, callouts, charts from tables); give the record's `tags` and `fields` so a typed note (tagged `recipe`) draws as its type, and its `path`, which tells one note from the next. Its links are the kit's ([Links](#links)): a `[[wikilink]]`, a `<vault>:<ULID>` and a note's address open the note in the app, a web address the browser. With `onLink(target)` a tap goes there instead, with a wikilink's target as written (`[[Green herb rice]]` gives `Green herb rice`), the `<vault>:<ULID>` or the address: open it yourself, or hand it to `link.follow`. Give the record's `id` and it draws the pictures attached to it that its words link (`![owl](/api/storage/…)`), from `vault.file`. `fetchBlob(src)` (a `Blob` for a `/api/storage/…` src, kept the same between draws: `useCallback`) takes `id`'s place: Vault gives `src => vaults.file(vault, id, src)` for a record of any vault. Without either, or in an app from before 11-23, each picture's name shows in its place; a picture linked but not attached to the record says so; a web picture is never loaded (it shows as a link). The renderer is large, so the app loads it only for an applet that imports `Note`. It is drawn again only when what it is given changes, so a page of many notes stays quick to type in: keep `tags`, `fields`, `onLink` and `fetchBlob` the same between draws (the record's own arrays; `useCallback`). ([example](COMPONENTS.md#note)) |
-| `<MailBody html? text? pictures? onShowPictures? inline? />` | A message's body as a good mail app draws it ([design/MAIL-READING.md](design/MAIL-READING.md)). `html`: cleaned (DOMPurify, vendored, and the kit's own rules) and drawn in a shadow root inside another, so its CSS and the app's don't meet and nothing in it leaves its box; as tall as it is, narrowed to fit a phone when the sender made it wider; on paper when it sets colours of its own, in the app's look when it doesn't. No script, form, frame or media runs; its links open in the browser (the applet needs `links`), showing where they go while pointed at or held. Web pictures and CSS backgrounds wait for `pictures` (with the app's `pictures`); until then it draws "Show pictures" when it has some and `onShowPictures` is given (Mail remembers the sender). Tracking pixels (drawn 3 px or less, or hidden on the picture) never load. `inline(cid)`: one of the message's own parts as a `Blob`, for an inline (`cid:`) picture, shown at once. `text` (when there is no `html`): wrapped, its web and mail addresses links, a quoted reply at its end folded. Level 9. ([example](COMPONENTS.md#mailbody)) |
 | `<Link to from?>…</Link>` | One link: a note's address, `<vault>:<ULID>`, `[[target]]` (with `from`, the path of the note it is in) or a web address. See [Links](#links). ([example](COMPONENTS.md#link)) |
 | `<Linked text web? />` | Plain text with its note links drawn as `Link`s: a message, a mail. With `web`, its other web addresses too (they open only with `links`). ([example](COMPONENTS.md#linked)) |
 | `link (.to, .follow, .open, .parse, .find)` | The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text. ([example](COMPONENTS.md#link-1)) |
@@ -868,15 +865,14 @@ export default function Home() {
 
 ## An applet for an area
 
-A page for one area of your life (the garden, a client, a class) where you talk with Uni about it beside its notes:
-the area's room on the relay, and its folder in the vault. Two columns on a wide screen, the room kept in view; one
-column on a phone (the area's note, the room, then the other notes). `applets/area.tsx` and `applets/area.json` in this
-repository are the worked example; `e2e/area.spec.ts` runs it against a real relay.
+A page for one area of your life (the garden, a client, a class) where you talk about it beside its notes:
+the area's room on a relay, and its folder in the vault. Two columns on a wide screen, the room kept in view; one
+column on a phone (the area's note, the room, then the other notes).
 
 ### What it declares
 
-The record for the area Garden. `<…>` are the values for this person: the relay, Garden's room (its NIP-29 id) and
-Uni's key (hex). The body is `applets/area.tsx`, unchanged for every area.
+The record for an area Garden. `<…>` are the values for this person: the relay, Garden's room (its NIP-29 id) and
+a trusted key (hex).
 
 ```json
 {
@@ -920,12 +916,10 @@ import Room from "component:room";
 <Room service="rooms" room={roomId} name="Garden" />
 ```
 
-`Components/Room` (`applets/room.json`, tagged `component`, id `room`) must be in the same vault; it runs inside the
-applet's own frame, with its services and nothing more, so the scope above holds for it. The Rooms applet imports the
-same component, so a room looks and works the same in both. Its props: `service` (the relay service's id), `room`,
-`name` (shown until the relay's own name comes), `at` (a message to open at, marked), and, for a list like Rooms,
-`readAt`, `onRead` and `onBack`. `applets/area.tsx` reads the room and the folder from `ready()` (`services`, `access`):
-the page keeps nothing of its own that could drift from its card.
+`Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
+applet's own frame, with its services and nothing more, so the scope above holds for it. A rooms applet and area
+applets can import the same component, so a room looks and works the same in both. Reading the room and the folder from
+`ready()` (`services`, `access`) keeps the page from drifting from its card.
 
 ### What the card says
 
@@ -945,19 +939,9 @@ it is what is enforced.
 
 ### Another area
 
-Each area is its own applet record, with its own card: the same code, other values. With the installer:
-
-```sh
-node scripts/install-applets.ts --hub https://hub.example --vault home --token-file ~/token --applet area \
-  --set relay=wss://relay.example --set uni=<Uni's key, hex> \
-  --set area=Kitchen --set area_id=kitchen --set area_room=<the Kitchen room's id> [--apply]
-```
-
-It puts `Components/Room` in first if the vault doesn't have it, then `Applets/Kitchen`. When `area.tsx` or `room.tsx`
-changes, run it again once per area; each area's card asks again. By an agent, it is two `create-record` calls: the component once per vault
-(`applets/room.json`'s fields, `applets/room.tsx` as the body), then the applet (the record above with the Kitchen's
-values, `applets/area.tsx` as the body). The room must exist on the relay with the person in it; the folder may be
-empty, and the page says what to write first.
+Each area is its own applet record, with its own card: the same code, other values. Put `Components/Room` in first if
+the vault doesn't have it, then each area's applet record with its own room id and folder. The room must exist on the
+relay with the person in it; the folder may be empty, and the page says what to write first.
 
 ## What the person sees
 

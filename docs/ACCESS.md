@@ -179,8 +179,8 @@ Parachute's own applets keep their notes, and 5 changes what an approval holds. 
      doesn't read).
    - **Changed later.** Settings → Applets gets a line for each, *Journal · Works in: journal · Change*, and the
      long-press in the list offers the same. A change moves nothing already written: notes made before stay where they
-     are, and the applet opens on the new vault. An applet of the person's that reads `Journal/` in its own vault (Aaron's
-     Home, `applets/today.json`) doesn't see a journal that moved; it would say so, or name the vault it reads.
+     are, and the applet opens on the new vault. A vault applet that reads `Journal/` in its own vault doesn't see a
+     journal that moved; it would say so, or name the vault it reads.
    - **What it holds.** Choosing a vault the device doesn't hold asks the hub for write on that one vault (`askVault`;
      one page, or none with the device's key), as an applet's card does now. The home-plus-asks rule above holds.
      `here` for Journal and Capture becomes "the vault chosen for it, else the home", and the address

@@ -128,7 +128,7 @@ test("a served card read back is the same record: nothing to change", () => {
   assert.deepEqual(patchFor(stored.fields, readPhoneCard(served)), {});
 });
 
-// Every field docs/PEOPLE.md lists as the vault's own, and the body.
+// Every field a People record keeps to the vault, and the body.
 const VAULT_ONLY = { relation: "SECRET-relation", status: "SECRET-status", tags: ["SECRET-tag"], ways_of_working: ["SECRET-wow"], source: "SECRET-source",
   favorite: true, how_we_met: "SECRET-met-at", met: "SECRET-met", talked: "SECRET-talked", keep_in_touch: "SECRET-kit", on_phone: true, some_future_field: "SECRET-future" };
 

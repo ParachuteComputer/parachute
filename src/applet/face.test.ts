@@ -9,11 +9,41 @@ import { importLines } from "./resolveImports";
 import type { LineOptions } from "./services";
 
 const UNI = "a".repeat(64);
-const vars = { relay: "wss://buzz.example.org", mail: "https://mail.example.org/mail/", uni: UNI, push: "https://push.example.org/" };
 const trusted: LineOptions = { approverName: (h) => (h === UNI ? "Uni" : null) };
 
+const FIXTURES: Record<string, { path: string; tags: string[]; fields: Record<string, unknown> }> = {
+  rooms: {
+    path: "Applets/Rooms", tags: ["applet"],
+    fields: {
+      applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [], reach: ["voice"] },
+      app: ["links", "open", "save", "attach", "storage"],
+      services: [{
+        id: "rooms", kind: "nostr-relay", url: "wss://buzz.example.org",
+        publish: [9, 7, 5, 40003, 20002], media: true,
+        private: [{ kind: 30078, d: "read-state:", t: "read-state" }],
+        approvals: { from: [UNI] },
+        notify: { mentions: true, from: [UNI], gateway: "https://push.example.org/" },
+      }],
+    },
+  },
+  mail: {
+    path: "Applets/Mail", tags: ["applet"],
+    fields: {
+      applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] },
+      app: ["links", "save", "storage", "pictures"],
+      services: [{ id: "mail", kind: "http", url: "https://mail.example.org/mail/", auth: "nip98", approve: { field: "op", ops: ["send.approve"] } }],
+    },
+  },
+  accounts: {
+    path: "Applets/Claude accounts", tags: ["applet"],
+    fields: {
+      applet: { contract: 2, id: "accounts", name: "Claude accounts", glyph: "◐", access: [{ vault: "here", allow: [{ path: "System/", verbs: ["read"] }] }] },
+    },
+  },
+};
+
 function grantFor(name: string, change: (f: Record<string, unknown>) => Record<string, unknown> = (f) => f): { g: Grant; folder: string | null } {
-  const r = appletRecord(name, vars);
+  const r = FIXTURES[name] ?? appletRecord(name, {});
   const a = readApplet({ id: "n1", path: r.path, tags: r.tags, metadata: change(r.fields) }, "v");
   if (!a.ok) throw new Error(a.error);
   const e = a.entry;

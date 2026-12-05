@@ -253,7 +253,7 @@ alone are refused. Not room-scoped, said on the card's notes: media on that rela
   Rust.
 - **Pictures** (`pictures`): `app.picture(url)`: a web picture the shell fetches (Rust in the app: public addresses only,
   resolved there; 10 MB; PNG, JPEG, GIF or WebP by its first bytes), 120 a minute; no tap needed, so stressed on the
-  card. Mail's MailBody asks it once the person shows a sender's pictures ([MAIL-READING.md](MAIL-READING.md)).
+  card.
 - **Save** (`save`): `app.save(name, bytes, type)`: Android MediaStore Downloads; desktop the Downloads folder, a free
   name. At most 25 MB.
 - **Attach** (`attach`): `app.pick({accept, multiple})` shows the shell's own file picker; the applet gets the files the
