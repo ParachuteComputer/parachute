@@ -142,7 +142,7 @@ next, stays his.
   with `--prune`, into a throwaway hub: 9 records became 13, the 6 old paths were pruned, a third run changed nothing.
   (Read in Library, which now lives in a vault.)
 - A made-up epub (`make_test_epub.py`: parts, footnotes, endnotes, a picture, cross-references), drawn in Vault with
-  its picture. A picked file carried onto a job record in parts is `e2e/uploads.spec.ts`.
+  its picture.
 
 **The epub parser's known limits** (from review; none of them hit the folder import above): text in a
 blockquote outside its paragraphs (a `<cite>` after the last `<p>`) comes before the quote; nested lists are

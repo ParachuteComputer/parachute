@@ -15,8 +15,10 @@ export default function Uploads() {
     setSending({ sent: 0, size: f.size });
     try {
       await vault.upload!(rec.id, f, { onProgress: (p) => setSending({ sent: p.sent, size: p.size }) });
-      const fresh = (await vault.getRecord(rec.id)) as Rec;
-      await vault.updateRecord(rec.id, { if_updated_at: fresh.updatedAt ?? "", fields: { status: "waiting" } });
+      const fresh = (await vault.getRecord(rec.id)) as Rec | null;
+      // (no version to change from: left "uploading", as a failed send is)
+      if (!fresh?.updatedAt) throw new Error("its record has no version to change from");
+      await vault.updateRecord(rec.id, { if_updated_at: fresh.updatedAt, fields: { status: "waiting" } });
     } catch { /* left "uploading": Pick it again goes on */ }
     setSending(null);
     await load();
@@ -24,7 +26,13 @@ export default function Uploads() {
   const add = async () => {
     const [f] = await app.pick({ bytes: false });
     if (!f) return;
-    const rec = (await vault.createRecord({ path: `Uploads/${f.name}`, body: "", fields: { status: "uploading" } })) as Rec;
+    // a record of that name left from before (an earlier run, a send never finished) is the one it goes on
+    const path = `Uploads/${f.name}`;
+    const rec = ((await vault.createRecord({ path, body: "", fields: { status: "uploading" } }).catch(async (e: unknown) => {
+      const was = await vault.getRecord(path);
+      if (!was) throw e;
+      return was;
+    })) as Rec);
     await load();
     await send(rec, f);
   };

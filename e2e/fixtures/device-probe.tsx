@@ -19,6 +19,8 @@ export default function DeviceProbe() {
   // frame gets shorter (the shell's recorder opening); a finger that scrolls up unsticks it
   useLayoutEffect(() => { const el = log.current; if (el && stuck.current) el.scrollTop = el.scrollHeight; }, [evs, media]);
   useEffect(() => {
+    // another room opens at its newest
+    stuck.current = true;
     const el = log.current;
     if (!el) return;
     const onScroll = () => { stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; };

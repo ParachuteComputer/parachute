@@ -64,7 +64,8 @@ export default function People() {
   const load = () => void vault.queryRecords({ pathPrefix: "People/", includeFields: true }).then(setRows);
   useEffect(load, []);
   const fav = async (r: AppletRecord) => {
-    const next = await vault.updateRecord(r.id, { fields: { favorite: true }, if_updated_at: r.updatedAt ?? "" });
+    if (!r.updatedAt) return;
+    const next = await vault.updateRecord(r.id, { fields: { favorite: true }, if_updated_at: r.updatedAt });
     setSel(next); load();
   };
   if (sel) return <Page title={sel.path.split("/").pop() ?? "Person"}><Button onClick={() => void fav(sel)}>☆ Favorite</Button></Page>;
