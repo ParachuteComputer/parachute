@@ -32,9 +32,23 @@ static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 /// What the app's window hears when the person closes the hub's window before the hub sent them back.
 const CLOSED_EVENT: &str = "parachute-hub-window-closed";
 
-/// A page for the hub's window: http(s), not the app's own, and not the hub sending the person back.
+/// A page for the hub's window: http(s), none of the app's addresses, and not the hub sending the person back.
 fn from_elsewhere(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && !crate::is_app_page(url) && !crate::is_signin_return(url)
+    matches!(url.scheme(), "http" | "https") && !app_address(url) && !crate::is_signin_return(url)
+}
+
+/// Any address the app serves itself, on any platform: its pages' origin (the dev server in a debug build), and Tauri's
+/// protocols (`tauri:`, `ipc:`, `asset:`, a plugin's; on Windows and Android each is `http(s)://<name>.localhost`).
+fn app_address(url: &Url) -> bool {
+    crate::is_app_page(url)
+        || !matches!(url.scheme(), "http" | "https" | "about" | "data" | "blob")
+        || url.host_str().is_some_and(|h| h.ends_with(".localhost"))
+}
+
+/// Where a page in the hub's window may go: anywhere but the app's own addresses, which would load there without the
+/// app's grants.
+fn hub_may_go(url: &Url) -> bool {
+    !app_address(url)
 }
 
 /// The navigation hook (lib.rs `signin_return`) for a hub window: `Some(allow)`. `None` for any other webview.
@@ -71,9 +85,8 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
         });
         return Some(false);
     }
-    // the hub's pages go where they go, but never to the app's own pages, which would load there without the app's grants
-    // (any of the app's addresses: a hub window on Windows serves Tauri's scheme on http://tauri.localhost)
-    Some(!(crate::is_app_page(url) || url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")))
+    // the hub's pages go where they go, but never to the app's own addresses
+    Some(hub_may_go(url))
 }
 
 /// Open `url` (a hub's page) in the hub's window, or load it there when one is open. False on a phone: the app loads it
@@ -194,5 +207,21 @@ mod tests {
         }
         // the app's own origin (a test build is a debug build: the dev server)
         assert!(!from_elsewhere(&Url::parse(&format!("{}/settings", crate::app_base())).unwrap()));
+        // the app's addresses on other platforms and builds
+        for app in ["https://tauri.localhost/settings", "http://tauri.localhost/", "https://asset.localhost/x", "http://ipc.localhost/cmd"] {
+            assert!(!from_elsewhere(&Url::parse(app).unwrap()), "{app}");
+        }
+    }
+
+    #[test]
+    fn a_hub_window_never_goes_to_the_apps_own_addresses() {
+        for app in ["tauri://localhost/", "http://tauri.localhost/", "https://tauri.localhost/settings", "asset://localhost/x",
+            "https://asset.localhost/x", "ipc://localhost/cmd", "http://ipc.localhost/cmd", "parachute://open"] {
+            assert!(!hub_may_go(&Url::parse(app).unwrap()), "{app}");
+        }
+        assert!(!hub_may_go(&Url::parse(&format!("{}/", crate::app_base())).unwrap()));
+        for hub in ["https://hub.example/oauth/authorize", "https://tauri.localhost.evil.example/", "http://127.0.0.1:1939/", "http://localhost:1944/", "about:blank"] {
+            assert!(hub_may_go(&Url::parse(hub).unwrap()), "{hub}");
+        }
     }
 }
