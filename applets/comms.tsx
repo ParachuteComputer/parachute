@@ -181,6 +181,27 @@ export function mxcThumbnailPath(url: unknown, width = 96, height = 96, method: 
   return `v1/media/thumbnail/${encodeURIComponent(p.server)}/${encodeURIComponent(p.mediaId)}?width=${w}&height=${h}&method=${m}`;
 }
 
+function networkOf(id: string, name = ""): NetworkId | null {
+  const protoId = id.toLowerCase().trim();
+  const protoName = name.toLowerCase().trim();
+  if (protoId.includes("signal") || protoName.includes("signal")) return "signal";
+  if (protoId.includes("telegram") || protoName.includes("telegram")) return "telegram";
+  if (protoId.includes("whatsapp") || protoName.includes("whatsapp")) return "whatsapp";
+  if (
+    protoId === "sms" || protoId === "rcs" || protoId === "phone" || protoId.includes("gmessages") || protoId.includes("googlemessages") || protoId.includes("androidsms") ||
+    protoName.includes("google messages") || /\bsms\b/.test(protoName) || /\brcs\b/.test(protoName)
+  ) return "sms";
+  if (protoId === "ig" || protoId.includes("instagram") || protoName.includes("instagram")) return "instagram";
+  if (protoId === "fb" || protoId.includes("facebook") || protoId.includes("messenger") || protoName.includes("facebook") || protoName.includes("messenger")) return "messenger";
+  return null;
+}
+
+/** The network a bridge bot works for, from its name (`@signalbot`, `@mautrix-whatsappbot`): its management room sits
+ *  under that network's tab. A bot whose name says none (`@metabot`, `@bridgebot`) is plain Matrix. */
+function botNetwork(userId: string): NetworkId | null {
+  return networkOf(localpartOf(userId).replace(/^mautrix[-_]?/i, "").replace(/bot$/i, ""));
+}
+
 export function classifyNetwork(input: {
   bridge?: MxBridgeContent | null;
   heroes?: string[];
@@ -193,35 +214,14 @@ export function classifyNetwork(input: {
 
   const candidateIds = (input.heroes && input.heroes.length ? input.heroes : Object.keys(input.members ?? {})).filter((u) => u && u !== me);
   const onlyBridgeBots = candidateIds.length > 0 && candidateIds.every((u) => isBridgeBotUser(u, bridgebot));
+  const fromBridge = bridge ? networkOf(String(bridge.protocol?.id ?? ""), String(bridge.protocol?.displayname ?? "")) : null;
 
-  if (!bridge) {
-    return { network: "matrix", isBridgeBot: onlyBridgeBots };
+  // A room with only a bridge bot in it (no m.bridge, or one with no channel) is that bridge's management room
+  if (onlyBridgeBots && !bridge?.channel?.id) {
+    return { network: fromBridge ?? botNetwork(candidateIds[0]) ?? "matrix", isBridgeBot: true };
   }
-
-  // An m.bridge event with no channel and only the bridgebot present is a management room
-  const hasChannel = Boolean(bridge.channel?.id);
-  if (!hasChannel && onlyBridgeBots) {
-    return { network: "matrix", isBridgeBot: true };
-  }
-
-  const protoId = String(bridge.protocol?.id ?? "").toLowerCase().trim();
-  const protoName = String(bridge.protocol?.displayname ?? "").toLowerCase().trim();
-
-  if (protoId.includes("signal") || protoName.includes("signal")) return { network: "signal", isBridgeBot: false };
-  if (protoId.includes("telegram") || protoName.includes("telegram")) return { network: "telegram", isBridgeBot: false };
-  if (protoId.includes("whatsapp") || protoName.includes("whatsapp")) return { network: "whatsapp", isBridgeBot: false };
-  if (
-    protoId === "sms" || protoId === "rcs" || protoId === "phone" || protoId.includes("gmessages") || protoId.includes("googlemessages") || protoId.includes("androidsms") ||
-    protoName.includes("google messages") || /\bsms\b/.test(protoName) || /\brcs\b/.test(protoName)
-  ) {
-    return { network: "sms", isBridgeBot: false };
-  }
-  if (protoId === "ig" || protoId.includes("instagram") || protoName.includes("instagram")) return { network: "instagram", isBridgeBot: false };
-  if (protoId === "fb" || protoId.includes("facebook") || protoId.includes("messenger") || protoName.includes("facebook") || protoName.includes("messenger")) {
-    return { network: "messenger", isBridgeBot: false };
-  }
-
-  return { network: "matrix", isBridgeBot: onlyBridgeBots };
+  if (!bridge) return { network: "matrix", isBridgeBot: onlyBridgeBots };
+  return { network: fromBridge ?? "matrix", isBridgeBot: fromBridge ? false : onlyBridgeBots };
 }
 
 export function initialsOf(name: string): string {
@@ -775,10 +775,10 @@ export function createBlobCache(maxSize: number, revoke: (url: string) => void =
   const entries = new Map<string, string>();
   const refs = new Map<string, number>();
 
-  const evict = () => {
+  const evict = (keep?: string) => {
     for (const [k, url] of entries) {
       if (entries.size <= maxSize) break;
-      if ((refs.get(k) ?? 0) > 0) continue;
+      if (k === keep || (refs.get(k) ?? 0) > 0) continue;
       entries.delete(k);
       revoke(url);
     }
@@ -798,7 +798,7 @@ export function createBlobCache(maxSize: number, revoke: (url: string) => void =
       if (prev && prev !== url) revoke(prev);
       entries.delete(key);
       entries.set(key, url);
-      evict();
+      evict(key);
     },
     acquire(key: string) {
       refs.set(key, (refs.get(key) ?? 0) + 1);
@@ -1181,6 +1181,9 @@ function ThreadView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const pinnedBottom = useRef(true);
+  // the parent hands a fresh callback each render (every live sync); the history load must not restart on that
+  const onHistoryRef = useRef(onHistory);
+  onHistoryRef.current = onHistory;
 
   const folded = useMemo(() => foldTimeline(room.events, me), [room.events, me]);
   const net = NETWORK_META[room.network];
@@ -1203,12 +1206,12 @@ function ThreadView({
         if (!active) return;
         const chunk = Array.isArray(res?.chunk) ? (res.chunk as MxEvent[]) : [];
         const state = Array.isArray(res?.state) ? (res.state as MxEvent[]) : [];
-        onHistory(chunk, typeof res?.end === "string" ? res.end : null, state);
+        onHistoryRef.current(chunk, typeof res?.end === "string" ? res.end : null, state);
       })
       .catch((e) => { if (active) setHistoryProblem(e); })
       .finally(() => { if (active) setLoadingHistory(false); });
     return () => { active = false; };
-  }, [room.id, room.historyLoaded, onHistory]);
+  }, [room.id, room.historyLoaded]);
 
   // Stick to bottom when opening a room, receiving new messages, or as media finishes sizing while near the bottom
   useLayoutEffect(() => {
@@ -1315,7 +1318,7 @@ function ThreadView({
             </div>
           )}
           {loadingHistory && folded.length === 0 && <Loading>Reading messages…</Loading>}
-          {historyProblem ? <Problem error={historyProblem}>Couldn't load older messages</Problem> : null}
+          {historyProblem ? <Problem error={historyProblem}>Couldn't load messages</Problem> : null}
           {!loadingHistory && folded.length === 0 && <Empty>No messages in this conversation yet.</Empty>}
 
           {folded.map((msg, idx) => {
@@ -1440,10 +1443,11 @@ export default function Comms() {
     mediaCache.clear();
   }, []);
 
-  // Native/app Back button returns from thread to list on phone
+  // The app's Back (its bar, a phone's back) returns from a thread to the list, at the same place; an older app
+  // without onBack gets the thread's own Back button instead
   useEffect(() => {
     if (wide || !openRoomId || typeof onBack !== "function") return;
-    return onBack(() => setOpenRoomId(null), "Comms");
+    return onBack(() => closeRoomRef.current(), "Comms");
   }, [wide, openRoomId]);
 
   // Initial single filtered /sync + continuous long-poll /sync
@@ -1525,6 +1529,8 @@ export default function Comms() {
     setOpenRoomId(null);
     requestAnimationFrame(() => window.scrollTo(0, phoneScrollY.current));
   };
+  const closeRoomRef = useRef(closeRoom);
+  closeRoomRef.current = closeRoom;
 
   const handleHistory = useCallback((roomId: string) => (chunk: MxEvent[], endToken: string | null, state: MxEvent[]) => {
     setStore((prev) => mergeHistory(prev, roomId, chunk, endToken, me, state));
@@ -1538,7 +1544,8 @@ export default function Comms() {
 
   const listRows = useMemo(() => visibleRooms.map((r) => {
     const net = NETWORK_META[r.network];
-    const previewPrefix = r.lastSenderName && r.lastPreview ? `${r.lastSenderName}: ` : "";
+    // "You:" always; another's name only where it isn't the conversation's own (a group, not a DM)
+    const previewPrefix = r.lastSenderName && r.lastPreview && r.lastSenderName !== r.displayName ? `${r.lastSenderName}: ` : "";
     const preview = r.lastPreview ? `${previewPrefix}${r.lastPreview}` : "No messages yet";
     return {
       key: r.id,
@@ -1667,7 +1674,7 @@ export default function Comms() {
           onSent={handleSent(openRoomRecord.id)}
           onHistory={handleHistory(openRoomRecord.id)}
           onBackPress={closeRoom}
-          showBack
+          showBack={typeof onBack !== "function"}
         />
       </Page>
     );

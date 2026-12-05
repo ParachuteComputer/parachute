@@ -8,7 +8,7 @@
 | `e2e/rooms.spec.ts`, `roomlinks`, `area`, `today`, `devices`, `approvals`, `unsent` | `BUZZ_RELAY` (a Buzz relay), `BUZZ_KEYS` (a folder with `owner.hex`, `alice.hex`, `bob.hex`) |
 | `e2e/mail.spec.ts` | `MAIL_BRIDGE` (the Uni app's mail gateway in front of a Stalwart), `BUZZ_KEYS` (also `unibot.hex`) |
 | `e2e/mailread.spec.ts` | the mail stack as above, and `STALWART` with `MAIL_SECRETS` (up.sh writes them): fixture messages are put straight into alice's Inbox |
-| `e2e/matrix.spec.ts` | `MATRIX_HS` (a Matrix homeserver), `MATRIX_TOKENS` (a folder with `alice.token`, `bob.token`), `BUZZ_KEYS` |
+| `e2e/matrix.spec.ts`, `comms` | `MATRIX_HS` (a Matrix homeserver), `MATRIX_TOKENS` (a folder with `alice.token`, `bob.token`), `BUZZ_KEYS` |
 | `e2e/airecipe.spec.ts` | no server: `PARACHUTE_CORE` from parachute-core's next (#180 on), whose hub hands an AI the applet recipe. It runs here because this workflow follows core's next; on an npm core without the recipe it skips |
 | `src-tauri/tests/services_real.rs` | `BUZZ_RELAY`, `MAIL_BRIDGE`, `BUZZ_KEYS` (the native side, not the browser) |
 
@@ -23,7 +23,7 @@ and on every pull request that changes more than docs. A skip there fails the ru
 ```sh
 e2e/services/up.sh                      # starts and seeds every server; writes e2e/.services/env
 set -a; . e2e/.services/env; set +a
-npx playwright test e2e/{airecipe,approvals,area,devices,mail,mailread,matrix,roomlinks,rooms,today,unsent}.spec.ts --project=phone
+npx playwright test e2e/{airecipe,approvals,area,devices,comms,mail,mailread,matrix,roomlinks,rooms,today,unsent}.spec.ts --project=phone
 cargo test --manifest-path src-tauri/Cargo.toml --test services_real
 e2e/services/down.sh                    # removes the containers, their volumes and e2e/.services
 ```

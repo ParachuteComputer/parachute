@@ -83,14 +83,18 @@ describe("Comms v1 pure Matrix helpers", () => {
       },
     })).toEqual({ network: "signal", isBridgeBot: false });
 
-    // Bridge-bot management room (no m.bridge, sole non-me hero is a bridge bot)
-    for (const bot of ["@signalbot:unforced.org", "@whatsappbot:unforced.org", "@telegrambot:unforced.org", "@gmessagesbot:unforced.org", "@metabot:unforced.org", "@instagrambot:unforced.org"]) {
+    // Bridge-bot management room (no m.bridge, sole non-me hero is a bridge bot): under the bot's own network
+    for (const [bot, network] of [
+      ["@signalbot:unforced.org", "signal"], ["@whatsappbot:unforced.org", "whatsapp"], ["@telegrambot:unforced.org", "telegram"],
+      ["@gmessagesbot:unforced.org", "sms"], ["@metabot:unforced.org", "matrix"], ["@instagrambot:unforced.org", "instagram"],
+      ["@mautrix-facebookbot:unforced.org", "messenger"],
+    ]) {
       expect(classifyNetwork({
         bridge: null,
         me: "@aaron:unforced.org",
         heroes: [bot],
         members: { [bot]: { displayname: "Bridge bot" } },
-      }), bot).toEqual({ network: "matrix", isBridgeBot: true });
+      }), bot).toEqual({ network, isBridgeBot: true });
     }
 
     // Bridge-bot management room where m.bridge exists without a channel and only bridgebot is present
@@ -99,7 +103,7 @@ describe("Comms v1 pure Matrix helpers", () => {
       me: "@aaron:unforced.org",
       heroes: ["@signalbot:unforced.org"],
       members: { "@signalbot:unforced.org": { displayname: "Signal bridge bot" } },
-    })).toEqual({ network: "matrix", isBridgeBot: true });
+    })).toEqual({ network: "signal", isBridgeBot: true });
   });
 
   test("2. room display name and avatar resolution follows strict priority order", () => {
@@ -422,11 +426,11 @@ describe("Comms v1 pure Matrix helpers", () => {
     expect(ordered.map((r: any) => r.id)).toEqual(["!bot:unforced.org", "!wa:unforced.org", "!sig:unforced.org"]);
     expect(store.rooms["!sig:unforced.org"]).toMatchObject({ displayName: "Mira", network: "signal", needsReply: true, lastPreview: "Are you free?" });
     expect(store.rooms["!wa:unforced.org"]).toMatchObject({ displayName: "Sam", network: "whatsapp", needsReply: false, lastPreview: "On my way!" });
-    expect(store.rooms["!bot:unforced.org"]).toMatchObject({ network: "matrix", isBridgeBot: true, needsReply: false });
+    expect(store.rooms["!bot:unforced.org"]).toMatchObject({ network: "signal", isBridgeBot: true, needsReply: false });
 
-    // Tabs only include networks present in rooms (All, Signal, WhatsApp, Matrix — no Telegram/SMS/Instagram/Messenger)
+    // Tabs only include networks present in rooms (All, Signal, WhatsApp: the bot room sits under Signal)
     const tabs = availableNetworkTabs(ordered);
-    expect(tabs.map((t: any) => t.key)).toEqual(["all", "signal", "whatsapp", "matrix"]);
+    expect(tabs.map((t: any) => t.key)).toEqual(["all", "signal", "whatsapp"]);
     expect(tabs[0].count).toBe(1);
 
     // Search + tab + needsReply filtering
@@ -539,6 +543,15 @@ describe("Comms v1 pure Matrix helpers", () => {
     expect(cache.get("k3")).toBe("blob:3");
     cache.set("k4", "blob:4");
     expect(revoked).toEqual(["blob:2", "blob:1"]);
+
+    // An entry just put in is never the one evicted, even when every older one is still shown
+    const held: string[] = [];
+    const small = createBlobCache(1, (u: string) => held.push(u));
+    small.set("a", "blob:a");
+    small.acquire("a");
+    small.set("b", "blob:b");
+    expect(held).toEqual([]);
+    expect(small.get("b")).toBe("blob:b");
 
     // Clear on unmount revokes remaining URLs
     cache.clear();
