@@ -155,7 +155,7 @@ const startedByTap = new Map<string, boolean>();
 /** The entries a start led to (start.ts), and whether the person chose that applet as home on this device. */
 const startedAtStart = new Map<string, { chosen: boolean; vault: string; noteId: string }>();
 /** Whose the device's long recordings are, for an applet in vault `key` (shell/recorder/forApplet.ts longSubjects). */
-const longSubjectsOf = (key: string, noteId: string) => longSubjects(key, noteId, homeVault()?.key ?? null, officialOf(noteId) === "capture");
+const longSubjectsOf = (key: string, noteId: string) => longSubjects(key, noteId, listVaults().map((v) => v.key), officialOf(noteId) === "capture");
 
 /** The entries a start ran by itself (the home chosen here), with no tap: they stop if the settings stop naming it. */
 const startedAsHome = new Set<string>();
@@ -736,7 +736,7 @@ export default function AppletScreen() {
       record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
         ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
-      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits))(longSubjectsOf(rec.key, entry.noteId)) }),
+      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind

@@ -165,10 +165,11 @@ and carries the sound onto it (`vault.attachRecording`) as one file with its wor
 lists them as a table. Parachute's own applets aren't offered by open-with, so a recording's note tapped in the app opens
 in Vault, as it did with Recorder; a copy of Capture made one's own is offered it, and shows its words and the sound
 while the device still has it (`ready().open`, `onOpen`). The sound is kept on the device as heard (`voice.start`) until
-removed. The recordings are the home vault's Capture's on the device, whichever vault Capture works in (its pick, its
-"to" line), so its list is the same from every vault; it also lists the ones the old Recorder kept on a device and any
-made under Capture in another vault before (`src/shell/recorder/forApplet.ts` `longSubjects`, passed to `longDepsFor`
-and `recordingSource` as `inherits`). There is no box for tags of the person's own:
+removed. Capture keeps its long recordings on the device under one subject of its own (`CAPTURE_RECORDINGS`), no
+vault's, so its list is the same whichever vault it works in (its pick, its "to" line) and whichever vault is home; its
+quick voice notes stay under the vault it works in. It also lists the ones the old Recorder kept on a device, looked for
+under every vault the device holds, since Recorder kept them under the home vault of the day
+(`src/shell/recorder/forApplet.ts` `longSubjects`, passed to `longDepsFor` and `recordingSource` as `inherits`). There is no box for tags of the person's own:
 an applet may give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a
 line in `opens` for someone who makes it their own, and any tag is one tap away in Vault. In a browser it says "Keep
 Parachute in front while it records". Make it mine copies Capture like the others.

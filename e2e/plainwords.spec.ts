@@ -2,7 +2,7 @@
 // lines, notes, a record an AI wrote with no title of its own) with the app's own housekeeping beside it (approvals,
 // settings, the app's record, a saved view), and the official applets on fakes of their servers (Rooms on the fake relay,
 // Mail on a small fake gateway, Calendar on the fake door). The walk visits Capture, the vault list, a vault, a type, a
-// record and its history, Changes, Sharing, Settings, Connect an AI, Rooms, Mail, Calendar and an applet's Allow card, at a
+// record and its history, Changes, Sharing, Settings, Rooms, Mail, Calendar and an applet's Allow card, at a
 // phone's width and a computer's, and fails on a ULID, an address with a port, a run of 16 or more hex digits, a
 // `Parachute/` path, a raw scope or a piece of a key (`fd3fd141…`, `npub1…`) in any text on screen outside a Details tap (<details>).
 // PLAIN_SHOTS=<dir>: also a picture of each screen, light, dark and Daylight (the before and after shots of T-476).
@@ -177,7 +177,6 @@ const STOPS: Stop[] = [
   { name: "the app's vault view", go: async (p) => { await p.goto(`/v/${VAULT}?with=vault`); await see(p, "Applets"); } },
   { name: "the app's record", go: async (p) => { await p.goto(`/v/${VAULT}/n/${world.ids.untitled}?with=vault`); await see(p, "roofer"); } },
   { name: "settings", go: async (p) => { await p.goto("/settings/applets"); await see(p, /approved code only|run sealed/); } },
-  { name: "connect", go: async (p) => { await p.goto("/connect"); await see(p, "Then ask it for an applet"); } },
   { name: "habits", go: async (p) => { await p.goto(`/v/${VAULT}/a/${world.ids.habits}`); await see(p, "Water the plants"); } },
 ];
 

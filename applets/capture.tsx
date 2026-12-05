@@ -57,8 +57,14 @@ async function make(create: (path: string) => Promise<Rec>, path: string, at = n
   }
   throw new Error("no free name");
 }
-// (a capture made before it was named by its words starts with the time: shown without it)
-const nameOf = (r: Rec) => r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "") || "Note";
+// (a capture made before it was named by its words starts with the time: shown without it; one an AI wrote with no
+// name of its own, its id for a path, is named by its first words)
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const nameOf = (r: Rec) => {
+  const n = r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "");
+  if (n && !ULID.test(n)) return n;
+  return (r.body ?? r.preview ?? "").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80) || "Note";
+};
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const Title = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const aOr = (t: string) => (/^[aeiou]/i.test(t) ? "an" : "a");

@@ -9,14 +9,16 @@ import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
 import { subjectOf } from "../../applet/grants";
 
-/** Whose the device's long recordings are, for an applet `noteId` running in vault `key`: its own subject; but
- *  Parachute's Capture (`capture`) keeps them under the home vault's, whichever vault it works in (its pick, its "to"
- *  line), so its list is the same from every vault (T-582). `inherits`: the ones it lists too: Recorder's, retired into
- *  Capture (the home vault's `parachute:recorder`), so none kept on a device before is lost, and its own in this vault. */
-export function longSubjects(key: string, noteId: string, homeKey: string | null, capture: boolean): { subject: string; inherits: string[] } {
-  if (!homeKey || !capture) return { subject: subjectOf(key, noteId), inherits: [] };
-  const here = subjectOf(key, noteId), home = subjectOf(homeKey, noteId);
-  return { subject: home, inherits: [subjectOf(homeKey, "parachute:recorder"), ...(here !== home ? [here] : [])] };
+/** Where Parachute's Capture keeps its long recordings on the device: one subject of its own, no vault's, so its list is
+ *  the same whichever vault it works in (its pick, its "to" line) and whichever vault is home (T-582). */
+export const CAPTURE_RECORDINGS = subjectOf("parachute", "parachute:capture");
+/** Whose the device's long recordings are, for an applet `noteId` running in vault `key`: its own subject; Parachute's
+ *  Capture (`capture`) keeps them under CAPTURE_RECORDINGS. `inherits`: the ones it lists too: Recorder's, retired into
+ *  Capture, which kept them under the home vault of the day (`<vault>|parachute:recorder`): looked for under every vault
+ *  this device holds (`held`), so none kept before is lost whichever vault is home now. */
+export function longSubjects(key: string, noteId: string, held: readonly string[], capture: boolean): { subject: string; inherits: string[] } {
+  if (!capture) return { subject: subjectOf(key, noteId), inherits: [] };
+  return { subject: CAPTURE_RECORDINGS, inherits: [...new Set(held)].map((k) => subjectOf(k, "parachute:recorder")) };
 }
 
 /** Whether a recording going is this applet's (or one it took over: `inherits`): the native recorder says its subject
@@ -40,7 +42,7 @@ const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ i
 /** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't.
  *  `inherits`: the subjects of applets whose recordings this one took over (Capture: Recorder's, retired in T-582), listed
  *  with its own and theirs to play, name, send and remove, so a recording kept on the device before is never lost. */
-export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error, inherits: readonly string[] = []): LongDeps {
+export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error, inherits: readonly string[] = [], sheetFor: string = subject): LongDeps {
   const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return isOf(l, subject, inherits) ? toGoing(l, await recordsInBackground()) : null; };
   const own = () => isOf(liveNow(), subject, inherits);
   const liveOf = () => plainSubject(liveNow()?.subject ?? "") === plainSubject(subject) ? subject : inherits.find((s) => plainSubject(liveNow()?.subject ?? "") === plainSubject(s)) ?? subject;
@@ -57,7 +59,8 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     // a quick sheet's recording, handed over for its note, that the applet couldn't make into one (its note() failed):
     // its screen keeps it again
     async unsent(id) {
-      const of = sheetOf(subject);
+      // (its quick sheet records under `sheetFor`: the vault's own subject when its long recordings are kept elsewhere)
+      const of = sheetOf(sheetFor);
       const rec = (await (await deviceRecorder()).list(of)).find((x) => x.id === id && x.state === "done");
       // (still being sent by the shell, the frame having stopped waiting: not given back while it goes)
       if (rec && !sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id);

@@ -1,8 +1,8 @@
 // An applet's own view of the device's recorder (forApplet.ts): only its recording, told as it goes.
 import { afterEach, describe, expect, it } from "vitest";
-import { tellLive, longDepsFor, longSubjects, recordingSource, toKept } from "./forApplet";
+import { CAPTURE_RECORDINGS, tellLive, longDepsFor, longSubjects, onSheetSendFailed, recordingSource, toKept } from "./forApplet";
 import { nativeRecorder } from "./native";
-import { refreshLive, setRecorderBackend } from "./index";
+import { refreshLive, setRecorderBackend, sheetOf } from "./index";
 import type { Live, RecorderBackend } from "./types";
 
 const NUL = "\u0000";
@@ -91,14 +91,15 @@ describe("Capture's long recordings (T-582: Recorder folded into Capture)", () =
     return { ...backend(() => null), list: async (s) => held[s] ?? [],
       rename: async (s, id) => { asked.push(`rename ${s} ${id}`); }, remove: async (s, id) => { asked.push(`remove ${s} ${id}`); } };
   }
-  it("are kept under the home vault's Capture whichever vault it works in, and list Recorder's and its own in that vault", () => {
-    expect(longSubjects("letters", "parachute:capture", "kitchen", true)).toEqual({ subject: `kitchen${NUL}parachute:capture`, inherits: [`kitchen${NUL}parachute:recorder`, `letters${NUL}parachute:capture`] });
-    expect(longSubjects("kitchen", "parachute:capture", "kitchen", true)).toEqual({ subject: `kitchen${NUL}parachute:capture`, inherits: [`kitchen${NUL}parachute:recorder`] });
+  it("are kept under one subject of Capture's own, whichever vault it works in or is home, and list what Recorder kept under any vault held here", () => {
+    const fromLetters = longSubjects("letters", "parachute:capture", ["kitchen", "letters"], true);
+    expect(fromLetters).toEqual({ subject: CAPTURE_RECORDINGS, inherits: [`kitchen${NUL}parachute:recorder`, `letters${NUL}parachute:recorder`] });
+    expect(longSubjects("kitchen", "parachute:capture", ["letters", "kitchen"], true).subject).toBe(CAPTURE_RECORDINGS);
     // any other applet: its own subject, in the vault it runs in
-    expect(longSubjects("letters", "01APPLET", "kitchen", false)).toEqual({ subject: `letters${NUL}01APPLET`, inherits: [] });
+    expect(longSubjects("letters", "01APPLET", ["kitchen", "letters"], false)).toEqual({ subject: `letters${NUL}01APPLET`, inherits: [] });
   });
   it("list what Recorder kept on the device with Capture's own, and name or remove each where it is kept", async () => {
-    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", "kitchen", true);
+    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", ["kitchen"], true);
     setRecorderBackend(device({ [subject]: [rec("r1capture")], [inherits[0]]: [rec("r2recorder")] }));
     const deps = longDepsFor(subject, () => true, () => new Error("no tap"), inherits);
     expect((await deps.recordings()).map((r) => r.id)).toEqual(["r1capture", "r2recorder"]);
@@ -107,12 +108,23 @@ describe("Capture's long recordings (T-582: Recorder folded into Capture)", () =
     expect(asked).toEqual([`rename ${inherits[0]} r2recorder`, `remove ${subject} r1capture`]);
   });
   it("send one Recorder kept as a recording of its own: kept on the device once sent, never let go as a quick sheet's is", async () => {
-    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", "kitchen", true);
+    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", ["kitchen"], true);
     setRecorderBackend(device({ [inherits[0]]: [rec("r2recorder")] }));
     const src = await recordingSource(subject, "r2recorder", "kitchen", inherits);
     expect(src).not.toBeNull();
     expect(src!.failed).toBeUndefined();
     await src!.keep({ note: "n1", vault: "kitchen", parts: [], done: true, transcribe: true } as never);
     expect(asked.filter((a) => a.startsWith("remove"))).toEqual([]);
+  });
+  it("give back a quick note's recording its send failed, from the sheet of the vault it was said in", async () => {
+    const { subject, inherits } = longSubjects("letters", "parachute:capture", ["kitchen", "letters"], true);
+    const sheet = sheetOf(`letters${NUL}parachute:capture`);
+    setRecorderBackend(device({ [sheet]: [rec("r3sheet")] }));
+    const told: string[] = [];
+    const off = onSheetSendFailed((of, id) => told.push(`${of === sheet ? "sheet" : of} ${id}`));
+    try {
+      await longDepsFor(subject, () => true, () => new Error("no tap"), inherits, `letters${NUL}parachute:capture`).unsent!("r3sheet");
+      expect(told).toEqual(["sheet r3sheet"]);
+    } finally { off(); }
   });
 });

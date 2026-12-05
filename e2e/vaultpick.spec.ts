@@ -254,7 +254,7 @@ test("Capture's vault not on this device (a pick of a vault it doesn't hold): Ca
   try {
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await expect(frame(page).getByRole("heading", { name: "Capture" })).toBeVisible();
-    await page.evaluate((hub) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); for (const k of Object.keys(all)) if (k.endsWith("|parachute:capture")) all[k] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, new URL(hubState().origin).origin);
+    await page.evaluate(({ hub, home }) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); all[`${hub}|${home}|parachute:capture`] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, { hub: new URL(hubState().origin).origin, home: VAULT });
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await expect(page.getByText("Capture works in attic, which isn't on this device yet.")).toBeVisible();
   } finally {

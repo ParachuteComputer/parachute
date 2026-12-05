@@ -139,6 +139,13 @@ beforeEach(() => { recs = new Map(); keptHere.clear(); n = 0; });
 afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
 
 describe("Capture with nothing set", () => {
+  it("names a note an AI wrote with no name of its own (its id for a path) by its first words, never the id", async () => {
+    make({ path: "Inbox/01KQ7Z3V9M4T2B8XJ6R5N1C0HD", body: "Call the roofer about the flashing" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    expect(list.textContent).toContain("Call the roofer about the flashing");
+    expect(list.textContent).not.toContain("01KQ7Z3V9M4T2B8XJ6R5N1C0HD");
+  });
   it("saves to Inbox/<first words>, as ever, and writes no settings record", async () => {
     render(<Capture />);
     await settle();
