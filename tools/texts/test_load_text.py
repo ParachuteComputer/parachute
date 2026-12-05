@@ -1,5 +1,5 @@
-"""The loader's plan (T-557): run with `python3 -I tools/texts/test_load_text.py`. Writing to a vault, and writing
-nothing the second time, is tested end to end against a real core in e2e/texts.spec.ts."""
+"""The loader's plan (T-557): run with `python3 -I tools/texts/test_load_text.py`. (Its end-to-end spec left the repo
+with Library and Languages, T-582.)"""
 import json, os, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

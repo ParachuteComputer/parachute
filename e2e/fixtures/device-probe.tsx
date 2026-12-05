@@ -31,7 +31,8 @@ export default function DeviceProbe() {
   useEffect(() => {
     void services.me().then((m) => setMe(m.pubkey));
     const r = services.relay("rooms");
-    return r.subscribe([{ kinds: [39000] }], (list: Ev[]) => {
+    return r.subscribe([{ kinds: [39000] }], (got: unknown[]) => {
+      const list = got as Ev[];
       setRooms((prev) => {
         const m = new Map(prev.map((x) => [x.id, x]));
         for (const e of list) {
@@ -49,7 +50,8 @@ export default function DeviceProbe() {
     setEvs([]);
     void storage.get(`draft:${room.id}`).then((v) => { if (typeof v === "string") setDraft(v); });
     const r = services.relay("rooms");
-    return r.subscribe([{ kinds: [9], "#h": [room.id] }], (list: Ev[]) => {
+    return r.subscribe([{ kinds: [9], "#h": [room.id] }], (got: unknown[]) => {
+      const list = got as Ev[];
       setEvs((prev) => {
         const m = new Map(prev.map((x) => [x.id, x]));
         for (const e of list) m.set(e.id, e);
