@@ -26,7 +26,7 @@
 //                 if_updated_at; applets can't (their writes are content-only, and they can't tag a note parachute-*).
 //   open on start the shell's rule, in start.ts: never on the record alone.
 import { failureNow, type Failure } from "../vault/failure";
-import { officialFace, officialId, officialOf, officialPath, SIMPLE_HOME } from "../applet/parachuteSource";
+import { officialFace, officialId, officialNowOf, officialOf, officialPath, SIMPLE_HOME } from "../applet/parachuteSource";
 import { useSyncExternalStore } from "react";
 import { appletsNow, refreshApplets, subscribeApplets } from "../applet/useApplets";
 import { plain, stripExt } from "../applet/contract";
@@ -119,8 +119,9 @@ export function placeFor(rec: VaultRecord, appletPath: string, list: readonly Va
 /** The applet a place names, as this device last read that vault's applets; null when it isn't there (or not read yet). */
 function findLive(p: Place): Found | null {
   const rec = vaultFor(p);
-  const which = officialOf(p.applet);
-  // one of Parachute's own (parachuteSource.ts): in the home vault only, named as this app names it
+  // one of Parachute's own (parachuteSource.ts): in the home vault only, named as this app names it; a pin of one retired
+  // since (T-582) is the one that does its work (Recorder: Capture), or none (Connect, a screen of the app's own)
+  const which = officialOf(p.applet) ?? officialNowOf(p.applet);
   if (which) { const home = homeVault(); return rec && home && rec.key === home.key && offersOwn(openBundleNow(), which) ? { vault: rec.key, noteId: officialId(which), name: officialFace(which).name, glyph: officialFace(which).glyph, href: officialPath(rec.key, which) } : null; }
   if (!rec) return null;
   const a = appletsNow(rec.key);
@@ -419,7 +420,7 @@ export type Pin = Found & { place: Place };
  *  screen of a bundle whose look is "notes" and offers it): on the bar already, but not pins, so they
  *  offer no Pin. */
 export function barOwnIds(entries: readonly (Pin | AppPlace)[], bundle: Pick<Bundle, "look" | "parachute" | "own">): string[] {
-  return entries.flatMap((e) => ("href" in e ? [] : "shipped" in e ? [officialId(e.shipped)] : e.screen === "connect" ? [officialId("connect")]
+  return entries.flatMap((e) => ("href" in e ? [] : "shipped" in e ? [officialId(e.shipped)] : e.screen === "connect" ? []
     : homeFace(bundle).vault ? [officialId(SIMPLE_HOME)] : []));
 }
 /** The bar as this device can show it, in the bundle's order: the app's own places as written, and the pins it can find,
@@ -427,11 +428,15 @@ export function barOwnIds(entries: readonly (Pin | AppPlace)[], bundle: Pick<Bun
  *  applets alone. */
 export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { start: Pin | null; pins: Pin[]; entries: (Pin | AppPlace)[] } {
   const start = s.start ? find(s.start) : null;
+  // a pin of one retired since (T-582) that stands for a place the bar has already (Recorder's beside Capture's, Notes'
+  // beside Vault as the home) is that place: shown once, and not counted as a pin
+  const own = new Set(barOwnIds(s.bar.filter(isAppPlace), openBundleNow()));
   const pins: Pin[] = [], entries: (Pin | AppPlace)[] = [];
   for (const p of s.bar) {
     if (isAppPlace(p)) { if (!entries.some((e) => JSON.stringify(e) === JSON.stringify(p))) entries.push(p); continue; }
     if (pins.length === MAX_PLACES) continue;
     const f = find(p);
+    if (f && officialNowOf(p.applet) && own.has(f.noteId)) continue;
     if (f && !pins.some((x) => x.vault === f.vault && x.noteId === f.noteId)) { pins.push({ ...f, place: p }); entries.push(pins[pins.length - 1]); }
   }
   return { start: start && s.start ? { ...start, place: s.start } : null, pins, entries };

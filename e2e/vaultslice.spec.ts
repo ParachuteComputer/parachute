@@ -102,12 +102,14 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   expect(recs.find((r) => r.vault === "podcast")?.scope).toContain("vault:podcast:write");
 });
 
-test("Journal and Capture each say on their own row which vault they work in, with Change; no 'home'", async ({ page }) => {
+test("Capture says on its own row which vault it works in, with Change; no 'home'", async ({ page }) => {
   await signIn(page);
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Applets/ }).click();
   const own = page.getByRole("list", { name: "Parachute's applets" });
-  for (const name of ["Journal", "Capture"]) {
+  // (Journal too, until it retired in T-582)
+  await expect(own.locator(".own-applet").filter({ hasText: "Journal" })).toHaveCount(0);
+  for (const name of ["Capture"]) {
     const line = own.locator(".own-applet").filter({ hasText: name });
     await expect(line).toContainText(`${name} Parachute's applet`);
     await expect(line).toContainText(`Works in: ${VAULT}`);

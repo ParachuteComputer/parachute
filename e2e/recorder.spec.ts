@@ -1,5 +1,5 @@
 // The long recorder in a browser (docs/design/RECORDER.md; Aaron, 12-01: "a really good voice recorder … doesnt lead to
-// things being dropped"): Parachute's own Recorder on the web build, with Chromium's fake microphone, the browser's
+// things being dropped"): Capture's long recording (Parachute's own Recorder until T-582) on the web build, with Chromium's fake microphone, the browser's
 // real MediaRecorder and IndexedDB, and a real hub. One tap records and the app says so on its own line; Stop keeps it
 // and Send carries it to the vault in numbered parts; a page that dies mid-recording loses nothing.
 import { expect, test } from "./test";
@@ -20,16 +20,17 @@ test.beforeEach(() => { test.setTimeout(120_000); });
 test.afterEach(async () => { for (const n of await kept()) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {}); });
 
 async function recorder(page: Page) {
-  await page.goto(`/v/${VAULT}/a/parachute:recorder`);
+  await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const app = page.frameLocator("iframe.applet-frame:visible");
-  await expect(app.getByRole("heading", { name: "Recorder" })).toBeVisible({ timeout: 30_000 });
+  await expect(app.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
   return app;
 }
+const RECORD = { name: /^Long recording/ };
 const seconds = (clock: string) => clock.trim().split(":").map(Number).reduce((a, n) => a * 60 + n, 0);
 
 test("one tap records with its time and shape, and the app says so on its own line; Stop keeps it; Send carries it to the vault in numbered parts", async ({ page }) => {
   const app = await recorder(page);
-  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await app.getByRole("button", RECORD).click();
   const timer = app.getByRole("timer");
   await expect(timer).toHaveText("0:02", { timeout: 15_000 });
   await expect(app.locator("svg.rec-shape rect").first()).toBeAttached();
@@ -76,17 +77,17 @@ test("one tap records with its time and shape, and the app says so on its own li
 
 test("the page dies mid-recording: on the next open the recording is there, recovered, with what was heard", async ({ page }) => {
   const app = await recorder(page);
-  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await app.getByRole("button", RECORD).click();
   await expect(app.getByRole("timer")).toHaveText("0:04", { timeout: 20_000 });
   // no Stop: the page is thrown away as a crash or a closed tab would
   await page.reload();
   const again = page.frameLocator("iframe.applet-frame:visible");
-  await expect(again.getByRole("heading", { name: "Recorder" })).toBeVisible({ timeout: 30_000 });
+  await expect(again.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
   const row = again.getByRole("button", { name: /Recording \d{4}/ });
   await expect(row).toContainText("Recovered: it was cut off while recording", { timeout: 15_000 });
   // nothing is recording now, and nothing says it is
   await expect(page.getByRole("complementary", { name: "Recording" })).toBeHidden();
-  await expect(again.getByRole("button", { name: "Record", exact: true })).toBeVisible();
+  await expect(again.getByRole("button", RECORD)).toBeVisible();
   await row.click();
   const open = again.getByRole("dialog");
   // at least the four seconds seen on the clock, less the one being written when it died
@@ -99,9 +100,9 @@ test("the page dies mid-recording: on the next open the recording is there, reco
   expect(await audio.evaluate((a: HTMLAudioElement) => a.error)).toBeNull();
 });
 
-test("it goes on while another screen is open, and Pause holds the time; Stop on the app's line keeps it for Recorder's list", async ({ page }) => {
+test("it goes on while another screen is open, and Pause holds the time; Stop on the app's line keeps it for Capture's list", async ({ page }) => {
   const app = await recorder(page);
-  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await app.getByRole("button", RECORD).click();
   await expect(app.getByRole("timer")).toHaveText("0:01", { timeout: 15_000 });
   // another screen, by the bar (a page loaded afresh would be a new page: the test above)
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Settings" }).click();
@@ -119,14 +120,14 @@ test("it goes on while another screen is open, and Pause holds the time; Stop on
   await line.getByRole("button", { name: "Stop" }).click();
   await expect(line).toContainText("The recording is kept");
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().click();
+  await ui(page).getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Capture\b/ }).first().click();
   const back = page.frameLocator("iframe.applet-frame:visible");
   await expect(back.getByRole("button", { name: /Recording \d{4}/ })).toContainText("On this device");
 });
 
 test("a second tab of the same browser leaves a recording going in the first alone: not recovered, not removable; the first keeps all of it", async ({ page, context }) => {
   const app = await recorder(page);
-  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await app.getByRole("button", RECORD).click();
   await expect(app.getByRole("timer")).toHaveText("0:03", { timeout: 15_000 });
   // the second tab: the same IndexedDB, and the browser's own Web Locks say the first holds it
   const other = await context.newPage();
@@ -162,7 +163,7 @@ test("a long recording in the browser: a new part every ten minutes, and all of 
   const log: string[] = [];
   const say = (l: string) => { log.push(`${new Date().toISOString().slice(11, 19)} ${l}`); writeFileSync(join(out, "run.log"), `${log.join("\n")}\n`); };
   const app = await recorder(page);
-  await app.getByRole("button", { name: "Record", exact: true }).click();
+  await app.getByRole("button", RECORD).click();
   const timer = app.getByRole("timer");
   await expect(timer).toHaveText("0:01", { timeout: 20_000 });
   const t0 = Date.now();

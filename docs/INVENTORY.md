@@ -20,7 +20,7 @@ back). The historical table below records the patterns originally collected acro
 | Lists | own `<ul className="rows">` and row CSS: rooms.tsx:95-106 and :289-301, mail.tsx:193, :202, matrix.tsx:93, capture.tsx:133, area.tsx:89, accounts.tsx:48; More by hand: journal.tsx:157, room.tsx:684 | `List` (badge, strong, current, under, data; rows off screen not drawn; `more`) |
 | Pull to refresh | none anywhere | `Page onRefresh` |
 | Loading | "Reading…" lines: journal.tsx:143, capture.tsx:132, mail.tsx:172 and :201, accounts.tsx:42, area.tsx:68 ("Opening…"), room.tsx:297; NotesHome.tsx:83 | `Loading` |
-| Empty | `Empty` in Journal and Capture; plain lines elsewhere: rooms.tsx:206, mail.tsx:192 and :201, area.tsx:82 | `Empty` |
+| Empty | `Empty` in Capture; plain lines elsewhere: rooms.tsx:206, mail.tsx:192 and :201, area.tsx:82 | `Empty` |
 | Errors | own `.err` lines and `role="alert"`: mail.tsx:172, room.tsx:841, journal.tsx:136, capture.tsx:130; status lines in rooms.tsx:290, area.tsx:88 | `Problem` (with Try again) for a screen; `toast(…, { error: true })` after an action |
 | Toasts | each its own "said" line: capture.tsx:116 and :130, mail.tsx:315 and :387, journal.tsx:136 | `toast` |
 | Motion | room.tsx's fresh message on a curve and time of its own (0.4 s); nothing else moved | the theme's curves and times (`--ease-*`, `--t-*`), still under reduce-motion; `List` brings in a new row; `Drawer`, `toast` (docs/DESIGN-RULES.md) |

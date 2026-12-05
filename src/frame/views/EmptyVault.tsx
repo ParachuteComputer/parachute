@@ -15,7 +15,7 @@ export default function EmptyVault({ v }: { v: FrameVault }) {
       <NoteRows label="Start here" rows={[
         { key: "write", to: `/v/${encodeURIComponent(v.key)}/new`, title: "Write a note", meta: "A thought, a list, a page" },
         ...(v.home ? [{ key: "capture", to: "/capture", title: "Capture", meta: "Say it or jot it down; it lands in Inbox" }] : []),
-        { key: "connect", to: "/connect", title: "Connect your AI", meta: "Claude or ChatGPT reads and writes here with you" },
+        { key: "connect", to: "/connect", title: "Connect your AI", meta: "Claude, ChatGPT or Gemini reads and writes here with you" },
         { key: "applets", to: "/applets", title: "Open Applets", meta: "Small tools for your notes. Your AI can make more" },
       ]} />
       <p className="quiet"><a href={GUIDE} rel="noreferrer noopener" onClick={(e) => { e.preventDefault(); void call("link.out", { url: GUIDE }); }}>Read the five-minute guide</a></p>

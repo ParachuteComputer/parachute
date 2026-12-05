@@ -7,7 +7,6 @@ import { grantKey, grantOf } from "./grant";
 import { asksHash } from "./approvals";
 import { readApplet } from "./discovery";
 import { faceOf } from "./face";
-import { appletRecord } from "../../applets/record";
 
 const manifest = (allow: unknown[] = [{ vault: "here", allow: [{ path: "Ideas/", verbs: ["read", "create"] }] }]): Manifest => {
   const m = parseManifest({ contract: 2, id: "ideas", name: "Ideas", glyph: "✦", access: allow });
@@ -102,8 +101,8 @@ describe("reading signal declarations on applet records", () => {
   it("an http-feed applet counts unread items, sent to the gateway when there is one; Journal counts nothing", () => {
     expect(feedRecord(true).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" }, via: GW }]);
     expect(feedRecord(false).signals).toEqual([{ id: "unread", name: "unread mail", from: { kind: "feed", service: "mail", feed: "unread" } }]);
-    const j = appletRecord("journal", {});
-    expect(readRec(j.path, j.fields).signals).toEqual([]);
+    // (a journal applet, as Parachute's own Journal was until T-582)
+    expect(readRec("Applets/Journal", { applet: { contract: 2, id: "journal", name: "Journal", glyph: "✎", access: [{ vault: "here", allow: [{ path: "Journal/", verbs: ["read", "create", "update"] }] }], reach: ["voice"] }, app: ["open"], opens: [{ type: "journal", path: "Journal/" }] }).signals).toEqual([]);
   });
 });
 

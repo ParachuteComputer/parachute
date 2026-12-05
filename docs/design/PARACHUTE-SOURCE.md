@@ -14,7 +14,7 @@ nothing to swap.
 
 | | Where its code comes from | Card |
 |---|---|---|
-| Parachute's own: Notes, Journal, Capture, Recorder, Vault, Connect, Home | the app's copy, or a signed update newer than it | none |
+| Parachute's own: Vault and Capture (Notes, Journal, Home, Recorder and Connect were retired 12-05, T-582) | the app's copy, or a signed update newer than it | none |
 | The person's own, an AI's, someone else's | a note in a vault | asks, as before; again when the code changes |
 
 **Why no card for Parachute's own.** The person trusted Parachute's code when they installed the app: the shell that
@@ -28,15 +28,17 @@ Parachute signs in (docs/design/SCOPES.md).
 
 At `/v/<home>/a/parachute:<id>`, in the home vault. `parachute:` can't be a note id (the hub makes ULIDs), and the
 applet screen decides by the address before it reads anything from a vault: the hub is never asked for a note of that
-name. Elsewhere than the home, the address goes to the home's; Journal and Capture run in the vault picked for their
-notes instead (`/v/<that vault>/a/parachute:journal`, [ACCESS.md](../ACCESS.md) proposal 5), and their picks, like
+name. Elsewhere than the home, the address goes to the home's; Capture runs in the vault picked for its
+notes instead (`/v/<that vault>/a/parachute:capture`, [ACCESS.md](../ACCESS.md) proposal 5), and its pick, like
 every pick of Parachute's own, are kept in the home as approvals named `parachute:<id>`. Their saved state, counts and drafts are kept as any
 applet's, under that address. They start without a tap (the person's own code waits for one), and whatever the
 sandbox self-test found (it guards against code the person hasn't trusted), also while it runs: a frame beside it
 knows the refusal of its navigation probe (a made-up loopback address) for the self-test's own and isn't stopped for
 it, so a device's first start doesn't wait its seconds (T-476, 12-01). It runs once there is a vault, not on the
 sign-in pages. Applets shows them
-first, in the home (all but Connect, a setting: Settings → Your AI); a vault's own list doesn't (they aren't in it).
+first, in the home; a vault's own list doesn't (they aren't in it).
+
+**Retired ones** (T-582, 12-05). `RETIRED` in `src/applet/parachuteSource.ts` says where an old address, pin or record goes: `parachute:connect` to the Connect screen (`/connect`, `src/views/ConnectAI.tsx`, a plain shell screen, no iframe); `parachute:recorder` to Capture (Recorder's long recording is now Capture's, [RECORDER.md](RECORDER.md)); `parachute:notes`, `parachute:home` and `parachute:journal` to Vault (`/v/<k>/a/parachute:<name>` redirects, `retiredAddress` in `src/shell/App.tsx`; `/journal` goes to Vault). A saved bar's `{ "shipped": "connect" }` reads as the Connect screen, `recorder` as Capture, and `journal`, `notes` and `home` entries are left out. A pin of a retired one is its successor's place. A bundle's `publishers[].applets` naming a retired one counts as the one that does its work (recorder as capture; notes, journal and home as vault; connect as none). A copy a person made earlier of a retired one is an ordinary applet of their own.
 
 ## Updates
 
@@ -79,9 +81,9 @@ more. Until then, a `publishers` entry other than Parachute's is read as nothing
 
 **Some of them.** The entry may name which it takes: `{ "url": "https://parachute.computer/applets/", "applets":
 ["vault"] }` offers Vault and none of the others (not listed, not pinnable, not the starting layout's home). It is for a bundle
-with its own Home and Journal, as Aaron's `uni` is: two applets called Journal in one list is one too many. Naming only
+with its own home and journal applets of its own, as Aaron's `uni` is: two of a kind in one list is one too many. Naming only
 narrows: a list that isn't names offers none, and a name the app doesn't know is left out (`bundleTrust.test.ts`). A
-build from before this (#241) doesn't read `applets` and offers all six. `scripts/install-applets.ts --parachute vault`
+build from before this (#241) doesn't read `applets` and offers every one. `scripts/install-applets.ts --parachute vault`
 writes it (`--parachute all` for every one, `none` to take the entry out).
 
 ## What it holds against
@@ -102,7 +104,7 @@ writes it (`--parachute all` for every one, `none` to take the entry out).
 Parachute's own applets can't be changed in place: their code is the app's. To change one, a person (or their AI, asked)
 copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell/makeMine.ts`.
 
-- **Where.** On one of Parachute's own (Vault, Journal, Capture, Recorder, Home): the ⋯ menu on the applet, or its row in Applets, which
+- **Where.** On one of Parachute's own (Vault, Capture): the ⋯ menu on the applet, or its row in Applets, which
   links to `/v/<home>/a/parachute:<name>?mine=1`. One sheet: *Make Vault yours? A copy goes into <vault> as your own
   applet…*. On yes, the app writes `Applets/<Name>` (or the next free path, `Applets/Vault 2`) in the home vault: the
   record's fields, plus `copied_from: { publisher: "https://parachute.computer/applets/", applet, version, at }`. A folder
@@ -125,10 +127,10 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
 
 | Was in the shell | Now | Goes |
 |---|---|---|
-| Notes (the frame's `NotesHome.tsx`) as the starting layout's home | Parachute's Notes applet | now; the frame's stays only at `/?with=vault`, the way back |
-| Parachute's Notes applet as the home (a list that sent each note to Vault) | Vault, which opens on a vault's notes (T-476, 11-28) | now; Notes stays one of Parachute's own, for bars and records that name it, until 2026-12-20 |
-| Connect (`src/views/Connect.tsx`, its own copy button) | Parachute's Connect applet; `copy` an app word, on a tap | now (deleted) |
-| **Add Capture**, **Add Journal**, **Add Vault**: a write into the home, then a card (`src/applet/shipped.ts`, `src/views/ShippedEntry.tsx`) | Parachute's own, no write, no card; to change one, **Make it mine** (below), whose copy is a write the person asks for | now (deleted); `/capture`, `/journal`, `/vault`, `/connect` lead to the applet |
+| Notes (the frame's `NotesHome.tsx`) as the starting layout's home | Vault (first a Notes applet, retired 12-05) | now; the frame's stays only at `/?with=vault`, the way back |
+| Parachute's Notes applet as the home (a list that sent each note to Vault) | Vault, which opens on a vault's notes (T-476, 11-28) | now; the Notes applet was retired 12-05 (T-582): a bar or record that names it opens Vault |
+| Connect (`src/views/Connect.tsx`, its own copy button) | Parachute's Connect applet (11-30), then a plain shell screen again, `src/views/ConnectAI.tsx` (12-05, T-582) | now (old screen deleted) |
+| **Add Capture**, **Add Journal**, **Add Vault**: a write into the home, then a card (`src/applet/shipped.ts`, `src/views/ShippedEntry.tsx`) | Parachute's own, no write, no card; to change one, **Make it mine** (below), whose copy is a write the person asks for | now (deleted); `/capture`, `/vault` lead to the applet, `/journal` to Vault, `/connect` to the Connect screen |
 | A note opening in the plain note view, Edit in the shell's editor (`NoteEdit.tsx`, Keep mine / Use theirs) | Vault, Edit words (a conflict reads the note again and keeps the words) | now; plain view and editor stay at `?with=vault` |
 | A vault's address opening the plain vault view | Vault | now; plain at `?with=vault` |
 | "Add Vault" in the list, and the line over plain views that adds it | nothing to add | now |
@@ -142,4 +144,4 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
 Until Cloud runs its PR (the Parachute app's reserved client, ParachuteComputer/parachute-cloud): its two pages, *see
 your vaults* and *read and write your home*, say "Connect Vault app on Android" (or "on a Mac", and so on) under "Unverified app", because the
 app registers itself there. With it, they say "Connect Parachute" and nothing about unverified (the app reads Cloud's
-`app_client_id`). No card and no third page after that: Capture, Journal and Notes save at once.
+`app_client_id`). No card and no third page after that: Vault and Capture save at once.

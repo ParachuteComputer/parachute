@@ -5,12 +5,12 @@ import type { VaultRecord } from "../vault/store";
 import { BUNDLED, PARACHUTE_PUBLISHER } from "./parachuteSource";
 
 const AT = new Date("2026-11-30T12:00:00Z");
-const copy = (name: "vault" | "journal" | "capture" = "vault") => copyNoteOf(BUNDLED[name], `Applets/${name}`, AT);
+const copy = (name: "vault" | "capture" = "vault") => copyNoteOf(BUNDLED[name], `Applets/${name}`, AT);
 
 describe("Make it mine: a copy runs with no card only while it is, byte for byte, what the app ships", () => {
   it("the copy Make it mine writes is Parachute's own code", () => {
     expect(shippedCopy(copy(), [BUNDLED.vault])).toBe("vault");
-    expect(shippedCopy(copy("journal"), [BUNDLED.journal])).toBe("journal");
+    expect(shippedCopy(copy("capture"), [BUNDLED.capture])).toBe("capture");
   });
   it("the order of a record's keys doesn't matter; its values do", () => {
     const c = copy();
@@ -29,15 +29,15 @@ describe("Make it mine: a copy runs with no card only while it is, byte for byte
     expect(shippedCopy({ ...c, extension: "html" }, [BUNDLED.capture])).toBeNull();
   });
   it("it names another applet than the code it holds, or none, or another publisher: not a copy", () => {
-    const c = copy("journal");
-    expect(shippedCopy({ ...c, metadata: { ...c.metadata, copied_from: { ...(c.metadata.copied_from as object), applet: "vault" } } }, [BUNDLED.vault, BUNDLED.journal])).toBeNull();
+    const c = copy("capture");
+    expect(shippedCopy({ ...c, metadata: { ...c.metadata, copied_from: { ...(c.metadata.copied_from as object), applet: "vault" } } }, [BUNDLED.vault, BUNDLED.capture])).toBeNull();
     const { copied_from: _, ...bare } = c.metadata;
-    expect(shippedCopy({ ...c, metadata: bare }, [BUNDLED.journal])).toBeNull();
-    expect(shippedCopy({ ...c, metadata: { ...c.metadata, copied_from: { publisher: "https://example.com/applets/", applet: "journal", version: 2 } } }, [BUNDLED.journal])).toBeNull();
+    expect(shippedCopy({ ...c, metadata: bare }, [BUNDLED.capture])).toBeNull();
+    expect(shippedCopy({ ...c, metadata: { ...c.metadata, copied_from: { publisher: "https://example.com/applets/", applet: "capture", version: 2 } } }, [BUNDLED.capture])).toBeNull();
   });
-  it("Connect is a setting, not an applet to make one's own", () => {
-    const c = copyNoteOf(BUNDLED.connect, "Applets/Connect", AT);
-    expect(shippedCopy(c, [BUNDLED.connect])).toBeNull();
+  it("a copy made of one retired since (T-582: Journal, Recorder, Home, Connect) is an applet of the person's own like any other", () => {
+    for (const applet of ["journal", "recorder", "home", "connect", "notes"]) expect(copiedFromOf({ publisher: PARACHUTE_PUBLISHER, applet, version: 2, at: null }), applet).toBeNull();
+    expect(copiedFromOf({ publisher: PARACHUTE_PUBLISHER, applet: "capture", version: 2, at: null })).toMatchObject({ applet: "capture" });
   });
   it("after an app update changes Parachute's own code, an untouched copy is no longer what the app ships", () => {
     const c = copy();

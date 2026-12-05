@@ -17,8 +17,10 @@ import * as KitScreen from "../kit/screen";
 import * as KitData from "../kit/parts-data";
 import * as KitFigures from "../kit/parts-figures";
 import * as KitSettings from "../kit/settings";
+import * as KitNote from "../kit/parts-note";
 import { Drawer } from "../kit/drawer";
 import { when } from "../kit/when";
+import { RECORD_GONE } from "./modules/vault";
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -29,7 +31,7 @@ let n = 0;
 const stamp = () => `2026-12-04T10:${String(Math.floor(++n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`;
 const conflict = () => Object.assign(new Error("conflict: edited elsewhere"), { status: 409 });
 const byId = (id: string) => [...recs.values()].find((r) => r.id === id);
-const inFolders = (path: string) => path.startsWith("Inbox/") || path === "Settings/Capture";
+const inFolders = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Settings/Capture";
 function make(o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }): Rec {
   if (recs.has(o.path)) throw conflict();
   const at = stamp();
@@ -101,20 +103,28 @@ const voice = {
   }),
 };
 const kit: Record<string, unknown> = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, Drawer, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when,
   link: { open: vi.fn() },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({})),
   onBack: vi.fn(() => () => {}),
+  onLaunch: vi.fn(() => () => {}),
+  onOpen: vi.fn(() => () => {}),
   vault, vaults,
 };
 (globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice };
 
-const compiled = await transpile(readFileSync(join(process.cwd(), "applets", "capture.tsx"), "utf8"), "tsx");
-if (!compiled.ok) throw new Error(`applets/capture.tsx failed to compile: ${compiled.error}`);
-const loaded: Record<string, unknown> = {};
-new Function("require", "exports", compiled.js)((id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()), loaded);
-const Capture = loaded.default as React.ComponentType;
+/** Capture's module, and its own files (applets/capture/), loaded as the sealed frame loads them. */
+async function load(file: string): Promise<Record<string, unknown>> {
+  const compiled = await transpile(readFileSync(join(process.cwd(), "applets", file), "utf8"), "tsx");
+  if (!compiled.ok) throw new Error(`applets/${file} failed to compile: ${compiled.error}`);
+  const own = new Map<string, Record<string, unknown>>();
+  for (const m of compiled.js.matchAll(/require\(['"]\.\/([a-z-]+)['"]\)/g)) own.set(`./${m[1]}`, await load(`capture/${m[1]}.tsx`));
+  const loaded: Record<string, unknown> = {};
+  new Function("require", "exports", compiled.js)((id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : own.get(id) ?? (() => { throw new Error(id); })()), loaded);
+  return loaded;
+}
+const Capture = (await load("capture.tsx")).default as React.ComponentType;
 
 const box = () => screen.getByLabelText("Write it down");
 async function capture(text: string) {
@@ -129,6 +139,13 @@ beforeEach(() => { recs = new Map(); keptHere.clear(); n = 0; });
 afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
 
 describe("Capture with nothing set", () => {
+  it("names a note an AI wrote with no name of its own (its id for a path) by its first words, never the id", async () => {
+    make({ path: "Inbox/01KQ7Z3V9M4T2B8XJ6R5N1C0HD", body: "Call the roofer about the flashing" });
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    expect(list.textContent).toContain("Call the roofer about the flashing");
+    expect(list.textContent).not.toContain("01KQ7Z3V9M4T2B8XJ6R5N1C0HD");
+  });
   it("saves to Inbox/<first words>, as ever, and writes no settings record", async () => {
     render(<Capture />);
     await settle();
@@ -320,6 +337,119 @@ describe("Capture on an app without vaults (older, or none given)", () => {
       await capture("Plain as before");
       expect(paths()).toEqual(["Inbox/Plain as before"]);
     } finally { kit.vaults = was; }
+  });
+});
+// ── Long recordings (T-582: Parachute's own Recorder until then, folded into Capture) ──
+// What it promises a person: "Send the rest" goes on onto the note it began on (a moment with the vault out of reach
+// doesn't start the send over on a second note); a recording still being made in another window can't be sent or
+// removed from this one (REVIEW-claude-2 S1, S3); and a recording's note opened in the app shows its words and its sound.
+type Kept = Record<string, unknown> & { id: string };
+let kept: Kept[] = [];
+const attachRecording = vi.fn(async (_note: string, _id: string, _o?: unknown) => ({ parts: 6 }));
+const removeKept = vi.fn(async () => null);
+const long = {
+  ...voice,
+  start: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), now: vi.fn(async () => null), onLive: () => () => {},
+  recordings: vi.fn(async () => kept), part: vi.fn(async () => ({ bytes: new ArrayBuffer(8), type: "audio/ogg" })), rename: vi.fn(async () => null), remove: removeKept,
+};
+const keptRec = (o: Partial<Kept> = {}): Kept => ({ id: "r1abcdefg", name: "Bee course", started: Date.parse("2026-12-01T10:00:00Z"), seconds: 3600, parts: 6, bytes: 9_000_000, type: "audio/ogg", state: "done", ...o });
+
+describe("Capture's long recordings", () => {
+  beforeEach(() => {
+    kit.voice = long; (kit.vault as typeof vault & { attachRecording?: unknown }).attachRecording = attachRecording;
+    URL.createObjectURL = vi.fn(() => "blob:x"); URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => { delete kit.voice; delete (kit.vault as { attachRecording?: unknown }).attachRecording; kept = []; });
+
+  it("Long recording starts the device's recorder, on the tap", async () => {
+    long.start.mockResolvedValueOnce({ id: "r9", name: "", state: "recording", held: "", seconds: 0, levels: [], background: false });
+    render(<Capture />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Long recording/ }));
+    await screen.findByRole("timer", { name: "Recording time" });
+    expect(long.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Long recording/ })).toBeNull();
+  });
+
+  it("an app without the long recorder has only the quick voice note", async () => {
+    delete kit.voice;
+    render(<Capture />);
+    await screen.findByText("Nothing captured yet.");
+    expect(screen.queryByRole("button", { name: /^Long recording/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Say it/ })).toBeTruthy();
+  });
+
+  it("Send to your vault makes one note in Recordings/ and sends the recording onto it", async () => {
+    kept = [keptRec()];
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalled());
+    const note = [...recs.values()].find((r) => r.path.startsWith("Recordings/"))!;
+    expect(note.path).toMatch(/^Recordings\/2026\/12-01\/\d{2}-\d{2} Bee course$/);
+    expect(attachRecording.mock.calls.map((c) => c[0])).toEqual([note.id]);
+    expect(attachRecording.mock.calls[0][2]).toMatchObject({ transcribe: true });
+  });
+
+  it("Send the rest goes on onto the note it began on, even when that note can't be read just now", async () => {
+    kept = [keptRec({ sent: { note: "n-first", parts: 3, done: false, transcribe: true } })];
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send the rest" }));
+    await waitFor(() => expect(toasts.some((t) => /Sent to your vault/.test(t.text))).toBe(true));
+    expect(attachRecording.mock.calls.map((c) => c[0])).toEqual(["n-first"]);
+    expect(paths().filter((x) => x.startsWith("Recordings/"))).toEqual([]);
+  });
+
+  it("a note that is gone gets a new one; the vault out of reach makes none, and says Send goes on", async () => {
+    kept = [keptRec({ sent: { note: "n-first", parts: 3, done: false, transcribe: true } })];
+    attachRecording.mockRejectedValueOnce(new Error(RECORD_GONE));
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send the rest" }));
+    await waitFor(() => expect(attachRecording).toHaveBeenCalledTimes(2));
+    const note = [...recs.values()].find((r) => r.path.startsWith("Recordings/"))!;
+    expect(attachRecording.mock.calls.map((c) => c[0])).toEqual(["n-first", note.id]);
+    cleanup(); toasts.length = 0; recs = new Map(); attachRecording.mockClear();
+
+    attachRecording.mockRejectedValueOnce(new Error("the vault couldn't be read just now"));
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send the rest" }));
+    await waitFor(() => expect(toasts.some((t) => t.error)).toBe(true));
+    expect(paths().filter((x) => x.startsWith("Recordings/"))).toEqual([]);
+    expect(toasts.find((t) => t.error)!.text).toContain("Send goes on from where it stopped");
+  });
+
+  it("one sent from Capture in another vault says so, and opens or sends nothing here (its note is that vault's)", async () => {
+    kept = [keptRec({ sent: { note: "n-letters", parts: 3, done: false, transcribe: true, elsewhere: true } })];
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    await screen.findAllByText(/open Capture there to send the rest/);
+    expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open its note" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  });
+
+  it("a recording still being made in another window says so, and offers neither Send nor Remove", async () => {
+    kept = [keptRec({ state: "recording", parts: 1, bytes: 0 })];
+    render(<Capture />);
+    expect(await screen.findByText("Recording now")).toBeTruthy();
+    fireEvent.click(screen.getByText("Bee course"));
+    await screen.findAllByText(/Recording now/);
+    expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+    expect(removeKept).not.toHaveBeenCalled();
+  });
+
+  it("a recording's note handed to it (open-with, as for a copy of Capture) shows its words, and its sound when this device has it", async () => {
+    const note = make({ path: "Recordings/2026/12-01/10-00 Bee course", body: "# Bee course\n\nThe queen lays in spring.", types: ["recording"] });
+    kept = [keptRec({ sent: { note: note.id, parts: 6, done: true, transcribe: true } })];
+    (kit.ready as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ open: { note: { id: note.id, path: note.path }, screen: "home" } });
+    render(<Capture />);
+    const drawer = await screen.findByRole("dialog");
+    await within(drawer).findByText("The queen lays in spring.");
+    expect(await within(drawer).findByLabelText("Play Bee course")).toBeTruthy();
   });
 });
 void act;

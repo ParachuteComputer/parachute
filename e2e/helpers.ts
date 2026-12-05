@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { api, hubState, record, VAULT } from "./hub";
-import { withImports, type AppletRecord } from "../applets/record.ts";
+import { withImports, type AppletRecord } from "./applets.ts";
 import { keyDoor } from "./keys";
 
 /** The app back from the hub with every vault kept: on the list of applets (once `vault`'s are read: they, or the

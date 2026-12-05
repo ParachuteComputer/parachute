@@ -3,8 +3,8 @@
 // nothing unless asked (--apply). Run with Node (it strips the types):
 //
 //   node scripts/install-applets.ts --hub https://hub.example --vault home --token-file ~/token \
-//     --applet starter --applet parts --applet journal \
-//     --bar starter,journal --start starter [--apply]
+//     --applet starter --applet parts \
+//     --bar starter,parts --start starter [--apply]
 //
 // A component an applet imports (`import Foo from "component:foo"`, applets/foo.json) goes in with it, before it; so do the applet's own files
 // (applets/<name>/, `Applets/<Name>/<file>`). A file later removed from that folder stays in the vault, unused.
@@ -27,7 +27,7 @@ const shipped = defaults.map((b) => b.id);
 // Parachute's own applets and where they are published: as src/applet/parachuteSource.ts has them (it imports the
 // app's build, so it can't be read from here; src/shell/bundleTrust.test.ts holds the two in step)
 const PARACHUTE_PUBLISHER = "https://parachute.computer/applets/";
-const OFFICIAL_NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"];
+const OFFICIAL_NAMES = ["vault", "capture"];
 
 type Args = { hub: string; vault: string; token: string; applets: string[]; vars: Record<string, string>; bar: string[] | null; start: string | null; services: { name: string; kind: string; url: string }[]; apply: boolean; bundle: string | null; bundleName: string | null; sources: string[]; parachute: string[] | "all" | null };
 
@@ -147,7 +147,7 @@ async function main() {
     const publishers = a.parachute === null ? null : [...(Array.isArray(body.publishers) ? body.publishers as { url?: unknown }[] : []).filter((x) => x?.url !== PARACHUTE_PUBLISHER),
       ...(a.parachute === "all" ? [{ url: PARACHUTE_PUBLISHER }] : a.parachute.length ? [{ url: PARACHUTE_PUBLISHER, applets: OFFICIAL_NAMES.filter((n) => a.parachute!.includes(n)) }] : [])];
     const bundle = { ...body, ...made, ...(a.bundleName ? { name: a.bundleName } : {}), ...(a.sources.length ? { sources } : {}), ...(publishers ? { publishers } : {}),
-      // a bundle the app ships keeps its own places (Notes, Journal, Connect…) before the pins, as the app shows them,
+      // a bundle the app ships keeps its own places (Capture, Connect…) before the pins, as the app shows them,
       // every run (so running it again changes nothing)
       ...(a.bar ? { bar: [...(defaults.find((d) => d.id === id)?.bar ?? []), ...a.bar.map((n) => (own(n) ? { shipped: own(n) } : place(n)))] } : {}), ...(a.start ? { start: place(a.start) } : {}) };
     if (had && same(body, bundle)) console.log(`bundle ${id}: unchanged`);

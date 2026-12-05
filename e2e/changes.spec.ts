@@ -1,5 +1,5 @@
 // Changes (T-476, docs/VAULT.md "Changes"): an AI with its own write key changes three records and deletes one over MCP,
-// as an AI connected to the vault does. Home says so in a line; Vault's Changes shows all four under the AI's name, each
+// as an AI connected to the vault does. Vault's Changes shows all four under the AI's name, each
 // with its before and after; Put all back puts them back, the deleted one too; and the record's history shows the put
 // back as a change of its own. Against the real hub: what the hub holds is read back after each step.
 // Deletes need a hub that lists deleted records to write access (core T-476). On an older hub (CI installs core from
@@ -50,14 +50,8 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   const deletes = (await fetch(`${hub.origin}/vault/${VAULT}/api/history/deleted?limit=1`, { headers: { authorization: `Bearer ${hub.token}` } })).status === 200;
 
   await signIn(page);
-  // Home: the quiet line names the AI, and opens Vault's Changes
-  await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-  const home = page.frameLocator('iframe.applet-frame[title="Home"]');
-  const line = home.locator("p.changed").filter({ hasText: /changed \d+\+? things? today/ });
-  await expect(line).toBeVisible({ timeout: 30_000 });
-  await expect(line).toContainText(ai);
-  await home.getByRole("button", { name: "See what changed" }).click();
-  await expect(page).toHaveURL(/\/a\/parachute%3Avault\?vault=kitchen&show=changes/);
+  // Vault's Changes (Home's line that led here retired in T-582)
+  await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&show=changes`);
   const vault: FrameLocator = page.frameLocator('iframe.applet-frame[title="Vault"]');
   await expect(vault.getByRole("heading", { level: 1, name: "Changes" })).toBeVisible({ timeout: 30_000 });
 
@@ -272,8 +266,4 @@ test("apps connected by OAuth read by the name the person approved: Claude, and 
   await shot(page, "b-03-claude-by-name");
   // no run is named by a client id, a key, a channel
   for (const who of await vault.locator(".run .who").allInnerTexts()) expect(who).not.toMatch(/An app \(|\bkey\b|\bvia\b|\bMCP\b/);
-  // Home's line names it too
-  await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-  const home = page.frameLocator('iframe.applet-frame[title="Home"]');
-  await expect(home.locator("p.changed").filter({ hasText: /changed \d+\+? things? today/ })).toContainText("Claude (an app)", { timeout: 30_000 });
 });

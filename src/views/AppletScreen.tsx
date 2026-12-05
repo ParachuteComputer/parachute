@@ -65,7 +65,7 @@ import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
-import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
+import { longDepsFor, longSubjects, recordingSource, tellLive } from "../shell/recorder/forApplet";
 import { liveNow, sheetOf, sheetRecording } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
@@ -119,7 +119,6 @@ import { useKept } from "../shell/kept";
 import { BUNDLED, inParachuteSpace, officialFace, officialImports, officialNow, officialOf, officialPath, type OfficialName } from "../applet/parachuteSource";
 import { copiedDay, copiedFromOf, MINE_NAMES, sameFiles, shippedWith, type CopyNote } from "../applet/mine";
 import MineSheet from "./MineSheet";
-import { hideConnectLine, useConnectLine } from "../shell/newApplets";
 import { ContractError, ERROR_CODES, plain } from "../applet/contract";
 import { failureNow, settled, type Failure } from "../vault/failure";
 import { OtherHomes } from "./HomeChoice";
@@ -155,6 +154,9 @@ export const APPROVALS_WAIT_MS = 1500;
 const startedByTap = new Map<string, boolean>();
 /** The entries a start led to (start.ts), and whether the person chose that applet as home on this device. */
 const startedAtStart = new Map<string, { chosen: boolean; vault: string; noteId: string }>();
+/** Whose the device's long recordings are, for an applet in vault `key` (shell/recorder/forApplet.ts longSubjects). */
+const longSubjectsOf = (key: string, noteId: string) => longSubjects(key, noteId, listVaults().map((v) => v.key), officialOf(noteId) === "capture");
+
 /** The entries a start ran by itself (the home chosen here), with no tap: they stop if the settings stop naming it. */
 const startedAsHome = new Set<string>();
 /** The applets the person stopped (its menu's Stop, or Revoke) this session, by vault and note: only those say "is
@@ -181,8 +183,6 @@ type Loaded = { state: "loading" } | { state: "error"; error: string; failure: F
       asks: string;
       /** that hash with a pick in it (docs/ACCESS.md proposal 5): the pick is read from the approval first */
       asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string>;
-      /** the vault its `here` folders are in, when not this one (Home's Inbox/ line: Capture's vault) */
-      here?: string | null;
       /** its note as the hub says it is now: its content's hash, who made it and wrote it last (applet/changedBy.ts) */
       now: NoteNow };
 
@@ -248,7 +248,6 @@ export default function AppletScreen() {
   // Make it mine, just done (MineSheet's onDone, below): one line on the copy says so, until hidden
   const [madeHidden, setMadeHidden] = useState(() => madeDone.has(location.key));
   useEffect(() => () => { if ((location.state as { mine?: unknown } | null)?.mine === "made") madeDone.add(location.key); }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const connectAsk = useConnectLine(rec ?? null);
   // Make it mine, or Go back from a copy (views/MineSheet.tsx): from the ⋯ menu, or the list's link (`?mine=1`, `?mine=back`)
   const [mineAsk, setMineAsk] = useState<"make" | "back" | null>(() => (params.get("mine") === "1" ? "make" : params.get("mine") === "back" ? "back" : null));
   const [, setBump] = useState(0);
@@ -287,9 +286,6 @@ export default function AppletScreen() {
         // space is never asked of the hub), and loaded from the Parachute source (docs/design/PARACHUTE-SOURCE.md)
         const which = officialOf(appletId);
         if (inParachuteSpace(appletId) && !which) { if (on) setLoaded({ state: "newer", entry: { manifest: { contract: 2, id: "newer-parachute", name: "this applet", glyph: "·", allow: [], search: [], screens: [{ id: "home", name: "this applet" }] }, vault: rec.key, noteId: appletId, path: "", opens: [], app: [], embeds: [], services: [], signals: [], newer: true, newerWhy: "it is one of Parachute's own that this Parachute doesn't have" } }); return; }
-        // Home's line into Inbox/ is Capture's inbox: it adds there in Capture's vault
-        // (null: Capture's vault isn't on this device, or its pick can't be confirmed: Home adds nowhere meanwhile)
-        let here: string | null | undefined;
         if (which) {
           const h = homeVault();
           if (!h) { if (on) setLoaded({ state: "refused", error: "it runs in your main vault, and this device has none yet" }); return; }
@@ -310,7 +306,6 @@ export default function AppletScreen() {
           if (!on) return;
           const to = toHere ? rec : at && "rec" in at ? at.rec : there ? rec : h;
           if (to.key !== rec.key) { setLoaded({ state: "home", to: `/v/${encodeURIComponent(to.key)}/a/${encodeURIComponent(appletId)}${location.search}` }); return; }
-          if (which === "home") { const k = await keptIn("capture"); if (!on) return; if (k && "rec" in k) { if (k.rec.key !== rec.key) here = k.rec.key; } else if (k) here = null; }
         }
         const o = which ? await officialNow(which) : null;
         const n = o ? ({ id: appletId, path: o.record.path, content: o.body, tags: o.record.tags, metadata: o.record.fields, extension: o.record.extension } as unknown as Note) : await c.getNote(appletId);
@@ -358,7 +353,7 @@ export default function AppletScreen() {
         // drawn from the copy kept of it, whose record now hands its embeds other props, say)
         const prev = was.current.loaded.state === "ok" ? was.current.loaded : null;
         const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
-        if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote && prev?.here === here) return;
+        if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote) return;
         if (code.compiled && !code.compiled.ok) { setLoaded({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
         let page: string | null = null;
         if (kind === "html") page = source;
@@ -374,7 +369,7 @@ export default function AppletScreen() {
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
         if (!quiet) { setSigned(null); setWaitedFor(null); }
-        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, ...(here !== undefined ? { here } : {}) });
+        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now });
         setKeys({ scope, html: hash });
         setBrought(pointer);
       } catch (e) {
@@ -694,7 +689,6 @@ export default function AppletScreen() {
       // Parachute's own Vault lists every vault the person reaches, and hides one or opens one during a tap (T-476);
       // Connect gives one address per door the person holds a vault on
       ...(officialOf(entry.noteId) === "vault" ? { lists: { tapped: () => tappingIn(() => frameEl.current), go: (path: string) => navRef.current(path) } } : {}),
-      ...(officialOf(entry.noteId) === "connect" ? { everyHub: true } : {}),
       // the vault it runs in, marked in its list (T-568: Capture held to one vault of the several it may work in)
       here: rec.key,
       // the shell's own picker, as `app.pick` opens it: only while the person taps in this applet
@@ -726,12 +720,11 @@ export default function AppletScreen() {
   // its folders' live watches (vault.watch) end with the router they were asked of, and with the frame that asked
   const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
   const router = useMemo(() => (rec && entry && reader ? createRouter([
-    // its `here`: this vault, or for Home's Inbox/ line Capture's (none to add to while that isn't here: no create)
-    ((h, add) => (vaultModRef.current = createVaultModule(((d) => (add ? d : { ...d, create: undefined }))(vaultDeps(clientFor(h), h === rec ? reader.client : keptReaderFor(h).client)),
+    // its `here`: this vault
+    ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
       { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
         // its own long recordings (voice.recordings), for attachRecording
-        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key) } : {}) })))(
-      loaded.state === "ok" && loaded.here ? findVault(loaded.here) ?? rec : rec, !(loaded.state === "ok" && loaded.here === null)),
+        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
@@ -743,7 +736,7 @@ export default function AppletScreen() {
       record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
         ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
-      long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped) }),
+      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits, subjectOf(rec.key, entry.noteId), rec.key))(longSubjectsOf(rec.key, entry.noteId)) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind
@@ -781,12 +774,13 @@ export default function AppletScreen() {
     ...(vaultsModule ? [vaultsModule] : []),
     // as the person on Techne, one capability at a time (docs/design/TECHNE.md)
     ...(techne ? [createTechneModule(entry.techne ?? null, techne)] : []),
-  ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key, loaded.state === "ok" ? loaded.here : undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  ]) : null), [rec?.key, rec?.issuer, rec?.vault, allowedKey, vaultsModule, reader, techne, pickNow.key]); // eslint-disable-line react-hooks/exhaustive-deps
   resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
-  const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;
-  useEffect(() => (voiceSubject ? tellLive(voiceSubject, (going) => sessionNow.current?.sendEvent("voice.live", going)) : undefined), [voiceSubject]);
+  const voice = rec && entry?.manifest.reach?.includes("voice") ? longSubjectsOf(rec.key, entry.noteId) : null;
+  const voiceKey = voice ? [voice.subject, ...voice.inherits].join("\n") : null;
+  useEffect(() => (voice ? tellLive(voice.subject, (going) => sessionNow.current?.sendEvent("voice.live", going), voice.inherits) : undefined), [voiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the note it is handed: one it claims, never its own note, and only to the code that was allowed
   const note = loaded.state === "ok" ? loaded.note : null;
@@ -1057,7 +1051,6 @@ export default function AppletScreen() {
   // Connect left the bar: at the top of Vault (Parachute's, or the person's copy), one line until an AI has written here
   const missing = bundleMissing(), missingNewer = missing ? bundleNewer(missing) : null;
   const missingLine = !!missing && (officialOf(entry.noteId) === "vault" || entry.copiedFrom?.applet === "vault") && rec.key === homeVault()?.key;
-  const connectLine = connectAsk && (officialOf(entry.noteId) === "vault" || entry.copiedFrom?.applet === "vault") && rec.key === homeVault()?.key;
   // which of Parachute's own this screen is, or the copy of: what Make it mine and Go back act on
   const mineOf = officialOf(entry.noteId);
   const canMake = !!mineOf && MINE_NAMES.includes(mineOf) && !!homeVault() && isMine(homeVault()!);
@@ -1167,8 +1160,7 @@ export default function AppletScreen() {
   const closeMenu = () => setMenu(false);
   // over it, one line at most: a vault it was opened on that it wasn't given (Home's count of changes), a vault it was
   // given that this device doesn't hold, or, for one of Parachute's own with no pick yet, what it reaches
-  // `quiet`: leave out the line that only says what it reaches (the Connect line comes first for a new person)
-  const pickLines = (quiet = false) => {
+  const pickLines = () => {
     if (!pickNow.asks || !approvalAt) return null;
     const launched = launch && "vault" in launch ? findVault(launch.vault) : null;
     if (launched && !pickNow.given(launched.key)) {
@@ -1184,9 +1176,9 @@ export default function AppletScreen() {
     }
     if (pickNow.missing.length) return <MissingLine refs={pickNow.missing} onOpen={openPicked} />;
     const d = dOf(approvalAt);
-    // Journal and Capture: a choice among the person's own vaults only
+    // Capture: a choice among the person's own vaults only
     const choices = pickChoices().filter((c) => !(ownName && (KEEPS_NOTES as readonly string[]).includes(ownName)) || !c.theirs);
-    if (!quiet && official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
+    if (official && pickNow.read && pickNow.pick === null && !lineHidden(d) && choices.length > 1)
       return <PickLine text={reachLine(name, pickNow.reach, undefined, pickNow.one)} onChange={() => setPicking({ add: null })} onDismiss={() => { hideLine(d); setLineGone((x) => x + 1); }} />;
     return null;
   };
@@ -1203,9 +1195,8 @@ export default function AppletScreen() {
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
     {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
-    {connectLine && !missingLine && <p className="pick-line" role="status"><span>Your AI isn't connected yet</span> · <Link className="link-button" to="/connect">Connect it</Link><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => hideConnectLine(rec.key)}>×</button></p>}
     {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
-    {pickLines(connectLine && !missingLine)}
+    {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
     {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}

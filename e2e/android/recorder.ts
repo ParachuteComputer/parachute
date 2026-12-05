@@ -1,5 +1,5 @@
 // The long recorder on the phone (T-476, docs/design/RECORDER.md; Aaron, 12-01: "a really good voice recorder … record
-// in the background … doesnt lead to things being dropped"). A person signs in, opens Recorder and records with the
+// in the background … doesnt lead to things being dropped"). A person signs in, opens Capture's long recording and records with the
 // screen off; a call takes the microphone; the app is swiped away and it goes on; the recorder's own process is killed
 // mid-recording and what it heard is there; the storage fills; then it goes to their vault part by part. Each claim is
 // checked against the files the service wrote (pulled off the phone into the folder, for ffprobe) and the hub, not
@@ -88,11 +88,12 @@ const toApplets = async () => {
   await until("the list of applets didn't show", () => visible(list as never), 30);
 };
 const openRecorder = async () => {
-  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().click();
-  await until("Recorder didn't open", () => visible(applet().getByRole("heading", { level: 1, name: "Recorder" }) as never), 60);
+  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Capture\b/ }).first().click();
+  // (Capture's long recording: Parachute's own Recorder until T-582)
+  await until("Capture didn't open", () => visible(applet().getByRole("heading", { level: 1, name: "Capture" }) as never), 60);
 };
 const record = async () => {
-  await applet().getByRole("button", { name: "Record", exact: true }).click();
+  await applet().getByRole("button", { name: /^Long recording/ }).click();
   // the first time, Android asks for the microphone, then for notifications
   for (let i = 0; i < 20 && !(await visible(applet().getByRole("timer") as never)); i++) {
     await tapSystem(/^(While using the app|Allow)$/i, 1);
@@ -139,7 +140,7 @@ for (let i = 0; i < 90; i++) {
 await until("not signed in", () => visible(p().locator("nav[aria-label=Bar]")), 60);
 say("signed in");
 
-// 2. Recorder: one tap records
+// 2. Capture's long recording: one tap records
 await toApplets();
 await openRecorder();
 await wait(600);
@@ -260,10 +261,10 @@ if (STAGES.has("swipe")) {
   await ph.shot("opened-again-still-recording");
   await toApplets();
   await openRecorder();
-  await until("Recorder doesn't show the recording going", async () => secondsOf(await timer()) > 0, 30);
+  await until("Capture doesn't show the recording going", async () => secondsOf(await timer()) > 0, 30);
   const t1 = secondsOf(await timer()); await wait(4000);
   if (secondsOf(await timer()) <= t1) await fail("the recording found again isn't going on");
-  say(`opened again: Recorder shows it going, ${await timer()}`);
+  say(`opened again: Capture shows it going, ${await timer()}`);
 }
 
 // 5. Stop: the recording is kept, named, and its files are whole
@@ -309,7 +310,7 @@ if (STAGES.has("kill")) {
   const dead = (await onDisk()).at(-1)!;
   say(`after the kill, on disk: ${JSON.stringify(dead.meta)} ${JSON.stringify(dead.parts)}; recorder process ${(await sh(`pidof ${PKG}:recorder`)).trim() || "gone"}; app process ${(await sh(`pidof ${PKG}`)).trim() || "gone"}`);
   await pull(dead.id, "killed-raw");
-  // the app is still here: its line goes, and Recorder lists what was heard as recovered
+  // the app is still here: its line goes, and Capture lists what was heard as recovered
   await until("the recording isn't listed as recovered", () => visible(applet().getByText("Recovered: it was cut off while recording") as never), 60);
   if (await visible(p().locator(".recording-line button"))) await fail("the app still says it is recording");
   const rec = (await onDisk()).find((r) => r.id === dead.id)!;
@@ -339,7 +340,7 @@ if (STAGES.has("storage")) {
   await sh("cmd statusbar expand-notifications"); await wait(1500); await ph.shot("storage-notification"); await sh("cmd statusbar collapse"); await wait(800);
   // and with no room, Record says so and starts nothing
   const n = (await onDisk()).length;
-  await applet().getByRole("button", { name: "Record", exact: true }).click().catch(() => {});
+  await applet().getByRole("button", { name: /^Long recording/ }).click().catch(() => {});
   await wait(4000);
   await ph.shot("storage-refused");
   if ((await service()).running || (await onDisk()).length !== n) await fail("it started with no room");
@@ -365,7 +366,7 @@ if (sentNote) {
   }
   say(`the note now: ${body.split(/\s+/).length} words; parts still waiting ${(body.match(/_Transcript pending/g) ?? []).length}, unavailable ${(body.match(/_Transcription unavailable/g) ?? []).length}; ${JSON.stringify(body.slice(0, 240))}`);
 }
-// two more screens for the walkthrough, never a reason to fail: the note with its words, and Recorder among the applets
+// two more screens for the walkthrough, never a reason to fail: the note with its words, and Capture among the applets
 try {
   if (sentNote) {
     await applet().getByRole("button", { name: /Bee course/ }).first().click();
@@ -376,7 +377,7 @@ try {
     await wait(1500);
   }
   await toApplets();
-  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Recorder\b/ }).first().scrollIntoViewIfNeeded();
+  await p().frameLocator("iframe.app-frame").getByRole("list", { name: "From Parachute" }).getByRole("link", { name: /^Capture\b/ }).first().scrollIntoViewIfNeeded();
   await wait(800);
   await ph.shot("among-the-applets");
 } catch (e) { say(`(no extra screens: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)})`); }

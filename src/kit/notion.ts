@@ -247,7 +247,7 @@ export function notionDate(raw: string): string | null {
  *  named Journal or Diary (T-476 demo snag 1: a journal moved from Notion showed nowhere in Journal). */
 export const JOURNAL_ROOT = "Journal/";
 const JOURNAL_NAME = /^(journal|diary|daily journal|daily notes)$/i;
-/** A page's title that starts with a real day, in a form Journal reads a date from (applets/journal.tsx `dayOf`):
+/** A page's title that starts with a real day (the forms the retired Journal applet read a date from, `dayOf`):
  *  "2026-09-22", "2026-09-22 Rode out", "@October 4, 2026". Not "2026-02-31", not "2026/09/22" or a time. */
 const isDayTitle = (title: string) => {
   const m = /^@?(\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2}, \d{4})(?:\s|$)/.exec(title);

@@ -1,4 +1,5 @@
-// Parachute's own applets (docs/design/PARACHUTE-SOURCE.md): Notes, Journal, Capture, Recorder, Vault, Connect and Home. They load
+// Parachute's own applets (docs/design/PARACHUTE-SOURCE.md): Vault and Capture (since T-582; Notes, Journal, Recorder,
+// Connect and Home were retired then: see RETIRED below). They load
 // from the Parachute source and never from a vault: the copy built into the app, or a newer one published on
 // parachute.computer, signed with a key on PARACHUTE_KEYS, checked here when it is taken and again each time it loads.
 // The applet screen decides by the address alone (`parachute:<name>`) before anything is read from a vault, so nothing a
@@ -6,18 +7,8 @@
 // this code when they installed the app.
 import captureRecord from "../../applets/capture.json";
 import captureBody from "../../applets/capture.tsx?raw";
-import journalRecord from "../../applets/journal.json";
-import journalBody from "../../applets/journal.tsx?raw";
-import recorderRecord from "../../applets/recorder.json";
-import recorderBody from "../../applets/recorder.tsx?raw";
 import vaultRecord from "../../applets/vault.json";
 import vaultBody from "../../applets/vault.tsx?raw";
-import homeRecord from "../../applets/home.json";
-import homeBody from "../../applets/home.tsx?raw";
-import notesRecord from "../../applets/notes.json";
-import notesBody from "../../applets/notes.tsx?raw";
-import connectRecord from "../../applets/connect.json";
-import connectBody from "../../applets/connect.tsx?raw";
 import { verifyEvent } from "nostr-tools/pure";
 import { plain } from "./contract";
 import { sha256Hex } from "./needs";
@@ -41,7 +32,7 @@ export const PARACHUTE_PUBLISHER = "https://parachute.computer/applets/";
 export const INDEX_KIND = 30481;
 export const INDEX_D = "parachute-applets";
 
-export const OFFICIAL_NAMES = ["notes", "journal", "capture", "recorder", "vault", "connect", "home"] as const;
+export const OFFICIAL_NAMES = ["vault", "capture"] as const;
 export type OfficialName = (typeof OFFICIAL_NAMES)[number];
 export type OfficialRecord = { path: string; extension: "tsx" | "jsx" | "html"; tags: string[]; fields: Record<string, unknown> };
 /** One of an official applet's own files (a folder applet, src/applet/imports.ts): `applets/<name>/<file>.<extension>`,
@@ -51,11 +42,30 @@ export type OfficialFile = { name: string; extension: "tsx" | "jsx" | "css"; bod
 export type Official = { name: OfficialName; version: number; record: OfficialRecord; body: string; files: OfficialFile[]; from: "app" | "update" };
 
 /** The applet that is the home of a bundle whose `look` is "notes" (the starting layout): Vault, which opens on
- *  a vault's notes (T-476, 11-28; until then it was Notes, which listed notes and sent each one to Vault to be read).
- *  Notes stays among Parachute's own for bars and records that name it, until 2026-12-20. */
+ *  a vault's notes (T-476, 11-28; until then it was Notes, which listed notes and sent each one to Vault to be read). */
 export const SIMPLE_HOME: OfficialName = "vault";
 
 const PREFIX = "parachute:";
+
+/** Parachute's own applets retired in T-582 (12-05), and where an address, a bar or a saved bundle that names one goes
+ *  now: Connect is the shell's screen at /connect; Recorder's long recordings are Capture's; Notes, Home and Journal
+ *  are Vault's (their notes are in the vault, where Vault opens them). Read for links and bars made before. */
+export const RETIRED = { connect: "/connect", recorder: "capture", notes: "vault", home: "vault", journal: "vault" } as const satisfies Record<string, OfficialName | "/connect">;
+export type RetiredName = keyof typeof RETIRED;
+/** Where a retired one of Parachute's own goes, by its name or its address (`parachute:<name>`); null for any other. */
+export function retiredOf(nameOrId: string | null | undefined): OfficialName | "/connect" | null {
+  if (!nameOrId) return null;
+  const n = nameOrId.startsWith(PREFIX) ? nameOrId.slice(PREFIX.length) : nameOrId;
+  return Object.prototype.hasOwnProperty.call(RETIRED, n) ? RETIRED[n as RetiredName] : null;
+}
+/** The one of Parachute's own a retired one's address (`parachute:recorder`) stands for now; null for any other, and for
+ *  Connect, which is a screen of the app's own (/connect). */
+export function officialNowOf(noteId: string | null | undefined): OfficialName | null {
+  if (!noteId || !noteId.startsWith(PREFIX)) return null;
+  const r = retiredOf(noteId);
+  return r && r !== "/connect" ? r : null;
+}
+
 /** An official applet's note id in its address: `parachute:<name>`. A hub's note ids are ULIDs, never this. */
 export const officialId = (name: OfficialName) => `${PREFIX}${name}`;
 /** The official applet an address names, from the address alone; null for every other id. */
@@ -75,12 +85,7 @@ const own = (name: OfficialName, r: Shipped, body: string): Official => ({
 /** The copies built into this app: the floor, offline and on a first run. */
 export const BUNDLED: Record<OfficialName, Official> = {
   capture: own("capture", captureRecord as Shipped, captureBody),
-  journal: own("journal", journalRecord as Shipped, journalBody),
-  recorder: own("recorder", recorderRecord as Shipped, recorderBody),
   vault: own("vault", vaultRecord as Shipped, vaultBody),
-  home: own("home", homeRecord as Shipped, homeBody),
-  notes: own("notes", notesRecord as Shipped, notesBody),
-  connect: own("connect", connectRecord as Shipped, connectBody),
 };
 
 export type SignedIndex = { id: string; pubkey: string; created_at: number; kind: number; tags: string[][]; content: string; sig: string };
@@ -245,4 +250,16 @@ export function officialCopyOf(manifestId: string): { name: OfficialName; shown:
     if (a?.id === manifestId) return { name: n, shown: a.name ?? n };
   }
   return null;
+}
+
+/** Where an applet address of one of Parachute's own retired in T-582 goes now (`/v/<k>/a/parachute:recorder` → Capture
+ *  in that vault, `parachute:notes`, `home` and `journal` → Vault, `parachute:connect` → /connect); null for any other. */
+export function retiredAddress(pathname: string, search = ""): string | null {
+  const m = /^\/v\/([^/]+)\/a\/([^/]+)$/.exec(pathname);
+  if (!m) return null;
+  let id: string, key: string;
+  try { id = decodeURIComponent(m[2]); key = decodeURIComponent(m[1]); } catch { return null; }
+  if (officialOf(id) || !inParachuteSpace(id)) return null;
+  const to = retiredOf(id);
+  return !to ? null : to === "/connect" ? to : `${officialPath(key, to)}${search}`;
 }

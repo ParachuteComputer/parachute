@@ -107,6 +107,7 @@ test.describe("several vaults", () => {
   });
 });
 
+// Connect an AI: the shell's own screen (views/ConnectAI.tsx; Parachute's own Connect applet until T-582)
 test.describe("Connect", () => {
   test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -125,15 +126,15 @@ test.describe("Connect", () => {
     const hub = hubState().origin;
     await asCloud(page, false);
     await page.goto("/connect");
-    const list = applet(page).getByRole("region", { name: "Your vaults' addresses" });
+    const list = page.getByRole("region", { name: "Your vaults' addresses" });
     await expect(list).toContainText(`${hub}/vault/${VAULT}/mcp`);
-    await expect(applet(page).getByText("All your vaults")).toHaveCount(0);
+    await expect(page.getByText("All your vaults")).toHaveCount(0);
 
     await page.unrouteAll();
     const fresh = await page.context().newPage();
     await asCloud(fresh, true);
     await fresh.goto("/connect");
-    const one = applet(fresh).getByRole("region", { name: "Your address for AIs" });
+    const one = fresh.getByRole("region", { name: "Your address for AIs" });
     await expect(one).toContainText("All your vaults");
     await expect(one).toContainText(`${hub}/account/mcp`);
     await fresh.close();
@@ -143,7 +144,7 @@ test.describe("Connect", () => {
     test.setTimeout(150_000);
     await signInWithKey(page, techneState(), ORG_VAULT);
     await page.goto("/connect");
-    const one = applet(page).getByRole("region", { name: "Your address for AIs" });
+    const one = page.getByRole("region", { name: "Your address for AIs" });
     await expect(one).toContainText(`All your vaults on ${new URL(hubState().origin).host}`);
     await expect(one).toContainText(`All your vaults on ${new URL(techneState().origin).host}`);
   });
@@ -169,17 +170,17 @@ test.describe("one vault of your own", () => {
     await expect(vaultUi(page).getByRole("heading", { level: 1 })).toHaveText("Notes");
     await expect(vaultUi(page).locator(".whosees")).toHaveCount(0);
     await expect(vaultUi(page).getByRole("button", { name: /Vaults/ })).toHaveCount(0);
-    // an applet that may reach across vaults (Connect) has no "Vaults it reaches" in its menu
-    await page.goto("/connect");
-    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
+    // an applet that may reach across vaults (Capture) has no "Vaults it reaches" in its menu
+    await page.goto("/capture");
+    await expect(applet(page).getByRole("heading", { name: "Capture" })).toBeVisible();
     await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
-    await expect(page.getByRole("dialog", { name: "Connect menu" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Capture menu" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Vaults it reaches" })).toHaveCount(0);
 
     // a second vault of theirs shown again (a new sign-in offers what was waved away): the words come back
     await page.evaluate(() => { const k = JSON.parse(localStorage.getItem("parachute.newvaults.v1") ?? "{}"); k.dismissed = []; localStorage.setItem("parachute.newvaults.v1", JSON.stringify(k)); });
-    await page.goto("/connect");
-    await expect(applet(page).getByRole("heading", { name: "Connect an AI" })).toBeVisible();
+    await page.goto("/capture");
+    await expect(applet(page).getByRole("heading", { name: "Capture" })).toBeVisible();
     await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
     await expect(page.getByRole("button", { name: "Vaults it reaches" })).toBeVisible();
     await page.goto("/settings/vaults");

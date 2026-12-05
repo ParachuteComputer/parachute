@@ -634,3 +634,11 @@ main.settings-page .settings-group:only-of-type > h2 { position: absolute; width
 main.settings-page .pa-list { margin-top: var(--s3); }
 main.settings-page .settings-none { margin: var(--s3) 0; }
 }
+
+/* Connect an AI (views/ConnectAI.tsx) */
+@layer parachute.app {
+.connect-ai .cnx-addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.connect-ai .cnx-how { margin: calc(var(--gap, 12px) * 1.5) 0 0; }
+.connect-ai .cnx-how h2 { margin: 0 0 4px; font: 600 var(--fs-body) var(--sans); }
+.connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
+}

@@ -15,7 +15,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/settings` | Settings: always the bar's last place. |
 | `/parts` | **Parts for building applets**: every part of the kit drawn live, and the person's own components. Its way in is a line on Applets; Back goes there. |
 | `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). `?mine=back` is **Go back** to Parachute's. |
-| `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Notes, Journal, Capture, Recorder, Vault, Connect, Home. `/connect`, `/capture`, `/journal` and `/vault` lead there. |
+| `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Vault and Capture (Notes, Journal, Home and Recorder were retired 12-05: their addresses open Vault, or Capture for Recorder). `/capture`, `/journal` and `/vault` lead there; `/connect` is the app's Connect screen, not an applet. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
 ### Addresses that stay: what an AI hands a person
@@ -82,7 +82,7 @@ Three layers, from what no record can touch to what is most yours.
    elsewhere. Otherwise
    vaults are in Settings (**Your Parachutes**, one line each saying what Parachute holds of it and what for, with **Open**),
    and in a Vault applet when the bundle lists one. Nor is Connect an AI on the bar: it is a setting (Settings → **Your AI**), a first
-   step in Start here on a new vault, and one line at the top of Vault (*Your AI isn't connected yet · Connect it*, hideable) until an AI has written in the home vault. On Parachute Cloud, what the account
+   step in Start here on a new vault, and a row in an empty Vault. On Parachute Cloud, what the account
    holds is in Settings → **Your account** (T-476 sims). **Download everything** is done there, in the app: one button
    for each vault this device reads on that Parachute, which saves that vault's own export (`<vault>-export-<date>.tar`,
    Markdown files and attachments). The installed app saves a file up to 25 MB; a larger vault says so and offers
@@ -100,7 +100,7 @@ Three layers, from what no record can touch to what is most yours.
    opened, there is no step back: the app's Back goes to the place that screen names (the list, or Settings for a
    screen of Settings'), in its place, and says so, and the phone's Back leaves the app. A dead end ("Not here", a
    link that can't be opened) always goes to the list, in its place. An applet's own screens (a note in Vault, a day
-   in Journal) are steps of the same history: the app's ‹, the browser's and the phone's Back close them first, and
+   in an applet's own journal) are steps of the same history: the app's ‹, the browser's and the phone's Back close them first, and
    the ‹ names the screen under them (the kit's `onBack`, [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)); an applet draws
    no back link of its own. With a sheet up (an applet's ⋯ menu, Make it mine, the shell's own yes or no) Escape and
    the phone's Back close the sheet, and only the sheet; the browser's Back leaves the screen as before.
@@ -163,7 +163,7 @@ never do. At most three at once, the newest first.
 
 ## A running applet's menu
 
-An applet sits under the app's one bar: *‹ Applets · Journal · ⋯*, Back with where it goes, the applet's name in the
+An applet sits under the app's one bar: *‹ Applets · Capture · ⋯*, Back with where it goes, the applet's name in the
 bar's type, and ⋯ (its own big head may stay inside its page). The top bar's **⋯** on a running applet opens its menu:
 how it runs (sealed, or approved code only), the note in the vault view when it was handed one, **Stop**, **Revoke**
 and **Settings**. The menu is a sheet: Escape or the phone's Back closes it, and the applet stays. Nothing sits
@@ -174,7 +174,7 @@ between the bar and the applet. Stopped or still asking, ⋯ goes to Settings as
 Any applet in a vault of yours can be your **home**, the screen the app opens on (an applet in someone else's vault never opens by itself:
 [OTHER-PARACHUTES.md](OTHER-PARACHUTES.md)): it opens when the app starts. With no home, the app opens on the list. While the home vault holds nothing of the person's (only the hub's guide notes
 and Parachute's own records), the list starts with **Start here**: *Bring in what you have* (Vault: Import from Notion,
-or a starter pack) and *Connect your AI* (Connect). A record of theirs, or a pack they added, and it is gone (read across the vault, past Parachute's own records and the guide notes, not from the 200 newest alone; a vault with over 2,000 of those and none of theirs shows no Start here). It is read before the list draws (and kept per vault), so
+or a starter pack) and *Connect your AI* (the Connect screen). A record of theirs, or a pack they added, and it is gone (read across the vault, past Parachute's own records and the guide notes, not from the 200 newest alone; a vault with over 2,000 of those and none of theirs shows no Start here). It is read before the list draws (and kept per vault), so
 it never pushes the list down. The starting layout opens on Vault at your notes, not the list, so it has no Start here. An applet opens on start by itself only when two things hold on this device: you allowed its code
 (its card), and you chose it as home here (the long-press, or the Open button the app shows the first time). If the
 choice came from somewhere else (your agent wrote it, or a frame of your own set it), the first start shows the
@@ -188,8 +188,7 @@ bundle's record as the long-press is.
 A home applet is an ordinary applet that asks the app for a little more: the newest notes across your vaults, what is
 on your bar, and a way to take you somewhere on a tap (an applet at a room too: `?room=…&event=…`, the launch a
 notification's tap carries). The app's own screens hold no home content: what the first screen shows is the home
-applet's. One ships with the app: `applets/home` (the starting layout's starter: a line into Inbox, your newest notes,
-your pins); any applet in a vault can be one. Guide: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#a-home-applet). Components can sit under its
+applet's. The app's own `applets/home` was retired 12-05 (Vault is the starting layout's home now); any applet in a vault can be one. Guide: [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#a-home-applet). Components can sit under its
 own content, each in its own frame: **Add to home** on a component in the list ([OTHER-PARACHUTES.md](OTHER-PARACHUTES.md)).
 
 ## A way back
@@ -245,7 +244,7 @@ New again.
 `bundle` says which bundle a new device opens: the id of one of your bundle records (below), or `"start"`, the starting
 layout ([SIMPLE.md](SIMPLE.md)). Left out, the starting layout: nobody is given a bundle at sign-in (until 11-30 a new
 person on Parachute Cloud got `"simple"`). Settings → **Your bar** changes it, when there is more than one to choose.
-The old ids `"simple"` (now named *Vault, Journal and Capture*) and `"everything"` (*Applets first*) are still read for people
+The old ids `"simple"` (now named *Vault and Capture*) and `"everything"` (*Applets first*) are still read for people
 already on them, until 2027-01-31; after it a choice of one opens `start`, unless you have a record of that id of your own. Until 2026-12-20 write it under its older name `app` too, with the same id: builds from before
 11-20 read only `app`, and `app` is read first (a build of those changes it alone).
 
@@ -287,7 +286,7 @@ scripts/migrate-bundles.ts` moves them all once no device of yours runs such a b
   its code changes.
 - **`bar` and `start`** are this bundle's, and live nowhere else. A pin or an Open on start made while this bundle is
   open goes to its record (made the first time). A place on the bar is an applet or one of the app's own: `{"screen":
-  "home"}` (Vault at your notes, or the list, by `look`), `{"screen": "connect"}`, `{"shipped": "journal"}`, `{"shipped": "capture"}`.
+  "home"}` (Vault at your notes, or the list, by `look`), `{"screen": "connect"}`, `{"shipped": "capture"}`. An older record's `{"shipped": "connect"}` reads as the Connect screen and `{"shipped": "recorder"}` as Capture; `journal`, `notes` and `home` entries are left out.
   When nothing on it leads home, the app adds that one place at the end, so a record can't take the way back away.
 - **`opens`** says which applet opens a kind of note, for every device; `"applet": null` is the plain view. This
   device's own **Always** still wins here.

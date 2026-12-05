@@ -2,7 +2,7 @@
 // the real hub's three vaults (kitchen, the main vault; letters; pantry), in the web build: Parachute's own Vault, which
 // has no pick since T-476 and lists every vault, with a vault hidden kept on a device without the key and signed into
 // the main vault on two devices with one key (the second follows it); a test applet with a card, whose ticks decide what
-// it reaches, and which is refused pantry through `vaults` and `sharing`; and Journal and Capture, a pick of one. The
+// it reaches, and which is refused pantry through `vaults` and `sharing`; and Capture, a pick of one. The
 // second lock (every word, each call) is src/shell/vaultPick.test.ts.
 import { readFileSync } from "node:fs";
 import { devices, expect, test, type Browser, type Page } from "./test";
@@ -22,9 +22,6 @@ const sheet = (page: Page) => page.getByRole("dialog", { name: /^Which vaults ma
 /** A device with no picks kept on it (the shared start ticked every vault for Parachute's own): `key`, the person's. */
 async function device(browser: Browser, key?: string): Promise<Page> {
   const ctx = await browser.newContext({ ...phone, storageState: PICK_SIGNED_IN });
-  // (Vault's line to connect an AI hidden here, as a person does with its ×: on a hub without the list of writers it
-  // shows until hidden, and these walks are about the line of what Vault reaches, which comes after it)
-  await ctx.addInitScript(() => { try { localStorage.setItem("parachute.vault.connect-line.v1", JSON.stringify(["kitchen", "letters", "pantry"])); } catch { /* none */ } });
   await ctx.addInitScript(() => { if (window === window.top && !sessionStorage.getItem("picks-cleared")) { localStorage.removeItem("parachute.picks.v1"); sessionStorage.setItem("picks-cleared", "1"); } });
   if (key) await ctx.addInitScript((k) => { if (window === window.top) (window as unknown as { __parachuteE2EKey: string }).__parachuteE2EKey = k; }, key);
   const page = await ctx.newPage();
@@ -214,54 +211,7 @@ test("an applet allowed with a pick and a section of Settings stays allowed when
   }
 });
 
-// Journal and Capture keep their notes in one vault: a pick of one, among the person's own vaults (the next step of
-// proposal 5). Home's line into Inbox/ is Capture's inbox, so it follows Capture.
-test("Journal works in the vault you pick: the line names the main vault; picked letters, a line written lands there, and it opens there from then on", async ({ browser }) => {
-  test.setTimeout(150_000);
-  const stamp = Date.now().toString(36);
-  const page = await device(browser);
-  const letters = { origin: hubState().origin, token: mintToken("vault:letters:write") };
-  const inLetters = async () => ((await api(letters, "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&limit=100`, undefined, "letters")) as { id: string; content?: string }[]).filter((n) => n.content?.includes(stamp));
-  try {
-    await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-    await expect(line(page)).toContainText(`Works in: ${VAULT}`);
-    await line(page).getByRole("button", { name: "Change" }).click();
-    await expect(sheet(page)).toHaveAccessibleName("Where does Journal work?");
-    await expect(sheet(page).getByRole("radio", { name: new RegExp(`^${VAULT}\\b`) })).toBeChecked();
-    await pick(page, { letters: true });
-    await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Ajournal/);
-    const app = frame(page);
-    await app.getByLabel("Write in your journal").fill(`Kept in letters ${stamp}.`);
-    await app.getByRole("button", { name: "Save" }).click();
-    await expect(app.getByText(`Kept in letters ${stamp}.`)).toBeVisible();
-    await expect.poll(async () => (await inLetters()).length).toBe(1);
-    const inKitchen = ((await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&limit=100`)) as { content?: string }[]).filter((n) => n.content?.includes(stamp));
-    expect(inKitchen).toEqual([]);
-    // opened from the home's address (the bar, the list): it goes where its notes are
-    await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-    await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Ajournal/);
-    // an address naming another vault and a note that isn't there doesn't move it either (review: ?note= skipped the pick)
-    await page.goto(`/v/pantry/a/parachute%3Ajournal?note=01KA3Z9V6B2W8XQJ4M7N5P0R1S`);
-    await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Ajournal/);
-    // nor does a note there that isn't Journal's; a journal note there opens where it is (written before, it stays)
-    const pantry = { origin: hubState().origin, token: mintToken("vault:pantry:write") };
-    const recipe = await api(pantry, "POST", "notes", { path: `Recipes/Soup ${stamp}`, content: "soup" }, "pantry") as { id: string };
-    const old = await api(pantry, "POST", "notes", { path: `Journal/2026/11-01/08-00 Older ${stamp}`, tags: ["journal"], content: `Older ${stamp}` }, "pantry") as { id: string };
-    try {
-      await page.goto(`/v/pantry/a/parachute%3Ajournal?note=${recipe.id}`);
-      await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Ajournal/);
-      await page.goto(`/v/pantry/a/parachute%3Ajournal?note=${old.id}`);
-      await expect(frame(page).getByRole("heading", { name: "Journal" })).toBeVisible();
-      await expect(page).toHaveURL(new RegExp(`/v/pantry/a/parachute%3Ajournal\\?note=${old.id}`));
-    } finally {
-      for (const id of [recipe.id, old.id]) await api(pantry, "DELETE", `notes/${id}`, undefined, "pantry").catch(() => {});
-    }
-  } finally {
-    for (const n of await inLetters()) await api(letters, "DELETE", `notes/${n.id}`, undefined, "letters").catch(() => {});
-    await page.context().close();
-  }
-});
-
+// Capture keeps its notes in one vault of the person's own: a pick (the next step of proposal 5).
 test("Capture working in two vaults: one line 'to kitchen ▾' where it writes; a note sent to letters lands there; opened again it starts on the main vault", async ({ browser }) => {
   test.setTimeout(150_000);
   const stamp = Date.now().toString(36);
@@ -298,45 +248,16 @@ test("Capture working in two vaults: one line 'to kitchen ▾' where it writes; 
   }
 });
 
-test("Capture picked into letters: Home's line into Inbox/ lands in letters too", async ({ browser }) => {
+test("Capture's vault not on this device (a pick of a vault it doesn't hold): Capture says so", async ({ browser }) => {
   test.setTimeout(150_000);
-  const stamp = Date.now().toString(36);
   const page = await device(browser);
-  const at = (vault: string) => (vault === VAULT ? hubState() : { origin: hubState().origin, token: mintToken(`vault:${vault}:write`) });
-  const inbox = async (vault: string) => ((await api(at(vault), "GET", `notes?path_prefix=${encodeURIComponent("Inbox/")}&include_content=true&limit=100`, undefined, vault)) as { id: string; content?: string }[]).filter((n) => n.content?.includes(stamp));
   try {
-    // Home's line into Inbox/ adds in the main vault while Capture works there
-    await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-    await frame(page).getByLabel("Write something down").fill(`At home first ${stamp}`);
-    await frame(page).getByRole("button", { name: "Save" }).click();
-    await expect(frame(page).getByText(/Saved to Inbox|Not saved/)).toHaveText(/Saved to Inbox/);
-    await expect.poll(async () => (await inbox(VAULT)).length).toBe(1);
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
-    await line(page).getByRole("button", { name: "Change" }).click();
-    // (ticks since T-476: letters alone)
-    await pick(page, { letters: true, [VAULT]: false });
-    await expect(page).toHaveURL(/\/v\/letters\/a\/parachute%3Acapture/);
-    await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-    const app = frame(page);
-    await app.getByLabel("Write something down").fill(`Into the inbox ${stamp}`);
-    await app.getByRole("button", { name: "Save" }).click();
-    await expect(app.getByText(/Saved to Inbox|Not saved/)).toHaveText(/Saved to Inbox/);
-    await expect.poll(async () => (await inbox("letters")).length).toBe(1);
-    // the one written before stays in the home; nothing new lands there
-    expect((await inbox(VAULT)).length).toBe(1);
-    // Capture's vault not on this device (kept here as a pick of a vault it doesn't hold): Capture says so, and Home's
-    // line adds nowhere, never in the home meanwhile
-    await page.evaluate((hub) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); for (const k of Object.keys(all)) if (k.endsWith("|parachute:capture")) all[k] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, new URL(hubState().origin).origin);
+    await expect(frame(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await page.evaluate(({ hub, home }) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); all[`${hub}|${home}|parachute:capture`] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, { hub: new URL(hubState().origin).origin, home: VAULT });
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await expect(page.getByText("Capture works in attic, which isn't on this device yet.")).toBeVisible();
-    await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-    await app.getByLabel("Write something down").fill(`Nowhere ${stamp}`);
-    await app.getByRole("button", { name: "Save" }).click();
-    await expect(app.getByText(/Saved to Inbox|Not saved/)).toHaveText(/Not saved/);
-    expect((await inbox(VAULT)).length).toBe(1);
   } finally {
-    for (const n of await inbox("letters")) await api(at("letters"), "DELETE", `notes/${n.id}`, undefined, "letters").catch(() => {});
-    for (const n of await inbox(VAULT)) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
     await page.context().close();
   }
 });

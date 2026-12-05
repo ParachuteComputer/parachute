@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "./test";
 import { api, cli, hubState, MORE_VAULTS, mintToken, ORG_VAULT, record, techneState, VAULT, type HubState } from "./hub";
 import { approveUntilBack, fromAppletMenu, held, moreVaults, openVault, signIn, signInWithKey, ui } from "./helpers";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 const OTHER = MORE_VAULTS[0].vault; // letters
 /** A token on another hub of the tests, as its operator. */

@@ -93,7 +93,7 @@ history the vault already keeps, not a second record of it (`src/applet/changes.
   record as the hub has it now; a record the AI made is deleted (`vaults.remove`; its tombstone is kept). The vault
   records it as a restore by this app's key, so the record's history shows "Put back by You, here" beside
   the AI's change. Nothing in history is rewritten.
-- **Names.** One rule wherever a writer shows (Changes, a record's History, its made and changed by, Home's line;
+- **Names.** One rule wherever a writer shows (Changes, a record's History, its made and changed by, a home applet's line;
   changes.ts `writer`). This device's Parachute is "You, here". An app connected over OAuth writes as a key of its own
   (`key:<client id>`), and the vault lists its writers (`GET /api/writers`, read once a minute at most per vault: each
   stamp with the name the person approved on the consent page and its kind), so it reads "Claude (an app)". A name is

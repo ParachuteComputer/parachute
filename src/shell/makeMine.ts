@@ -21,7 +21,8 @@ export function standsFor(e: BarEntry, name: OfficialName, homeIsVault: boolean)
   if (!isAppPlace(e)) return e.applet === officialId(name);
   if ("shipped" in e) return e.shipped === name;
   if (e.screen === "home") return homeIsVault && name === SIMPLE_HOME;
-  return e.screen === "connect" && name === "connect";
+  // (Connect an AI is a screen of the app's own, never an applet to copy)
+  return false;
 }
 
 /** The copy's note, made: where it is. Then the bar: the copy where Parachute's was. A bar someone else offers (theirs

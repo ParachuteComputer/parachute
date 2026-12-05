@@ -9,7 +9,7 @@ import { finalizeEvent } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
 import { fromAppletMenu, ui } from "./helpers";
 import { newKey } from "./keys";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 const { defaultBrowserType: _b, ...phone } = devices["Pixel 7"];
 async function device(browser: Browser, key: string): Promise<Page> {

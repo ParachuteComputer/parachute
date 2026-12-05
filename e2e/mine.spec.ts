@@ -33,13 +33,13 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await bar.getByRole("link", { name: "Applets" }).click();
     await expect(page).toHaveURL(/\/applets$/);
     const list = ui(page).getByRole("list", { name: "From Parachute" });
-    await expect(list.getByRole("link", { name: /Journal/ }).first()).toBeVisible();
+    await expect(list.getByRole("link", { name: /Capture/ }).first()).toBeVisible();
     await expect(list.getByRole("link", { name: /Connect/ })).toHaveCount(0);
     await shot(page, "02-applets");
     // a pin writes the person's own record of the starting layout
-    await list.getByRole("button", { name: /Pin Journal/ }).click();
-    await expect(bar.getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
-    await shot(page, "03-journal-pinned");
+    await list.getByRole("button", { name: /Pin Capture/ }).click();
+    await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
+    await shot(page, "03-capture-pinned");
     // (under the older names while the vault holds no record under the newer: builds from before 11-20 read only those)
     const records = async () => [...await api(hub, "GET", "notes?tag=parachute-bundle&include_metadata=true") as Row[], ...await api(hub, "GET", "notes?tag=parachute-app&include_metadata=true") as Row[]];
     await expect.poll(async () => (await records()).map((n) => n.path)).toContainEqual(expect.stringMatching(/^Parachute\/(Bundles|Apps)\/start$/));
@@ -72,7 +72,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     expect(page.url()).toContain(encodeURIComponent(copy.id));
     const copyAt = new URL(page.url()).pathname;
     // it took Vault's place on the bar, and is the home now
-    await expect(bar.getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
+    await expect(bar.getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
     await expect(bar.getByRole("link", { name: "Vault" })).toHaveAttribute("href", new RegExp(encodeURIComponent(copy.id)));
     const rec = (await records()).find((n) => /^Parachute\/(Bundles|Apps)\/start$/.test(n.path))!;
     const body = (rec.metadata!.bundle ?? rec.metadata!.app) as { bar: unknown[]; start: unknown };

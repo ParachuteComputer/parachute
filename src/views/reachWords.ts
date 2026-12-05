@@ -13,7 +13,7 @@ export type ReachFacts = {
   /** Applets are allowed here but this device hasn't read them (yet, or they are a newer app's): what they need is unknown. */
   unknown?: boolean;
   /** Applets that reach it because it is in their pick (docs/ACCESS.md proposal 5): Parachute's own that read across
-   *  vaults, Journal and Capture where they keep notes, and applets allowed here that ask; by name. */
+   *  vaults, Capture where it keeps notes, and applets allowed here that ask; by name. */
   across?: readonly string[];
   /** The person let Parachute change notes here for a change of their own. */
   own: boolean;
@@ -36,9 +36,9 @@ export const holds = (level: Level | null) => (level === "write" ? "reads and ch
 
 /** What it holds it for: the home, the applets allowed there, the person's own change; else nothing (`idle`). */
 export function why(f: ReachFacts): { short: string; long: string; idle: boolean } {
-  if (f.home && f.alone) return { short: "", idle: false, long: "Your settings and bundle are kept here, and Parachute's own applets (Journal, Capture) write here." };
+  if (f.home && f.alone) return { short: "", idle: false, long: "Your settings and bundle are kept here, and Parachute's own Capture writes here." };
   if (f.home) return { short: "your main vault", idle: false,
-    long: "Your main vault: your settings and bundle are kept here, and Parachute's own applets (Journal, Capture) write here." };
+    long: "Your main vault: your settings and bundle are kept here, and Parachute's own Capture writes here." };
   const one = new Set(f.applets).size === 1;
   if (f.applets.length) return { short: `for ${names(f.applets)}`, idle: false,
     long: `${names(f.applets)} ${one ? "reaches" : "reach"} it, as you allowed on ${one ? "its card" : "their cards"}. Revoking one in Applets gives back what it needed.` };

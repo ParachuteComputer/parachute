@@ -40,11 +40,12 @@ export type Recording = { bytes: ArrayBuffer; type: string; duration: number; pa
 /** A recording made for a note and longer than a part (`voice.record({id})`): kept on this device, for
  *  vault.attachRecording, which sends what wasn't sent while it was heard. */
 export type RecordingKept = { recording: string; type: string; duration: number; parts: number };
-/** A long recording as an applet is told of it. `sent`: the record it was sent to, and how many parts are there. */
+/** A long recording as an applet is told of it. `sent`: the record it was sent to, and how many parts are there;
+ *  `elsewhere`: that record is in another vault than the one the applet runs in now (Capture keeps one list for all). */
 export type Kept = {
   id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
   state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];
-  sent?: { note: string; parts: number; done: boolean; transcribe: boolean };
+  sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true };
 };
 /** The one going now. `background`: it goes on with the screen off (Android); else only while this page is in front. */
 export type Going = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };

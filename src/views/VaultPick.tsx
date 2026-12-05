@@ -39,7 +39,7 @@ export function namesOf(refs: readonly VaultRef[], choices: readonly Choice[] = 
 export const unconfirmedLine = (applet: string) => `${applet} reaches no vault here until you pick its vaults again`;
 export const reachLine = (applet: string, refs: readonly VaultRef[], choices?: readonly Choice[], one = false) =>
   (one ? worksIn(refs, choices) : `${applet} reaches ${namesLine(namesOf(refs, choices))}`);
-/** Where one of Parachute's own works (Journal, Capture: T-476), as its row in Settings says it. */
+/** Where one of Parachute's own works (Capture: T-476), as its row in Settings says it. */
 export const worksIn = (refs: readonly VaultRef[], choices?: readonly Choice[]) => `Works in: ${refs.length ? namesLine(namesOf(refs, choices)) : "your main vault"}`;
 
 /** The ticks: one per vault on offer; `one`: a choice of one. */

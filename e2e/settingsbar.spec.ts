@@ -48,7 +48,6 @@ test("Settings is on the bar at every place, in reach with a full bar, at a phon
       ["a note", `/v/${VAULT}/n/${await idOf("Welcome")}`],
       ["an applet", `/v/${VAULT}/a/${await idOf("Applets/Recipes")}`],
       ["Capture", "/capture"],
-      ["Journal", "/journal"],
       ["Connect", "/connect"],
       ["Vault", "/vault"],
     ];
@@ -98,10 +97,10 @@ test("a bundle whose bar is empty, or names only its own places, still ends with
   await writeBundle({ bar: [] });
   await page.goto("/");
   await expect(bar(page).getByRole("link")).toHaveText([/Applets/, /Settings/]);
-  await writeBundle({ bar: [{ screen: "home" }, { shipped: "journal" }, { screen: "settings" }] });
+  await writeBundle({ bar: [{ screen: "home" }, { shipped: "capture" }, { screen: "settings" }] });
   await page.goto("/");
   // a record can't name, move or hide Settings: an entry that says so is left out, and the shell's own is last
   // (its home is Vault, the starting layout's: the record of `start` says so where it doesn't)
-  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Journal/, /Applets/, /Settings/]);
+  await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Capture/, /Applets/, /Settings/]);
   await settingsInReach(page, "Vault");
 });

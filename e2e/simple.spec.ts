@@ -1,13 +1,13 @@
 // Parachute Simplified (docs/SIMPLE.md), as a person whose settings choose it signs in on a new device: they land on
 // Vault at their notes, find a note, change it (kept as it is written), write a new one, copy the hub's one address and a vault's own, capture a
-// line into Inbox/ and write a Journal entry, both Parachute's own applets with no card. Against the real hub: what the app writes is read back.
+// line into Inbox/ with Capture, Parachute's own applet with no card. Connect is the app's own screen (T-582). Against the real hub: what the app writes is read back.
 import { expect, test } from "./test";
 import { moreVaults, signIn } from "./helpers";
 import { api, hubState, VAULT } from "./hub";
 
 type Row = { id: string; path: string; content?: string; tags?: string[] };
 
-test("Parachute Simplified: sign in → Vault, at your notes → find, edit and write a note → Connect → Capture a line → Journal", async ({ page, context }) => {
+test("Parachute Simplified: sign in → Vault, at your notes → find, edit and write a note → Connect → Capture a line", async ({ page, context }) => {
   // one walk through five screens and a sign-in: 25-30 s on its own, past 30 s after a long run of specs
   test.setTimeout(60_000);
   const hub = hubState();
@@ -24,7 +24,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
   try {
     await signIn(page);
     // Vault, Parachute's own applet (docs/design/PARACHUTE-SOURCE.md), no card, is the home: it opens on the home vault's
-    // notes; the bar says Vault, Journal, Capture, Connect (Vault once: it is the home)
+    // notes; the bar says Vault, Capture, Connect (Vault once: it is the home)
     const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
     await expect(vault.getByRole("heading", { level: 1, name: VAULT })).toBeVisible();
     await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
@@ -87,8 +87,9 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     // door it names), then the vault's own under "Just one vault"; each to copy
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await bar.getByRole("link", { name: "Connect" }).click();
-    // Parachute's own applet, no card
-    const connect = page.frameLocator('iframe.applet-frame[title="Connect"]');
+    // the app's own screen (T-582), no applet frame
+    await expect(page).toHaveURL(/\/connect$/);
+    const connect = page.locator("main.connect-ai");
     const said = await (await fetch(`${hub.origin}/.well-known/parachute-account`)).json() as { mcp_endpoint?: string; account_mcp_endpoint?: string };
     const one = said.mcp_endpoint ?? said.account_mcp_endpoint;
     expect(one, "the hub names an address for every vault").toBeTruthy();
@@ -139,18 +140,8 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     // the bar goes straight to Parachute's own Capture
     await expect(bar.getByRole("link", { name: "Capture" })).toHaveAttribute("href", /\/v\/[^/]+\/a\/parachute%3Acapture$/);
 
-    // Journal: Parachute's own, the same applet the Uni app runs, no card; an entry lands in Journal/, by day
-    await bar.getByRole("link", { name: "Journal" }).click();
-    const jr = page.frameLocator("iframe.applet-frame[title=\"Journal\"]");
-    await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
-    await jr.getByRole("textbox", { name: "Write in your journal" }).fill(`Planted the garlic ${stamp}`);
-    await jr.getByRole("button", { name: "Save" }).click();
-    await expect(jr.getByText("Saved to Journal.")).toBeVisible();
-    await expect.poll(async () => ((await api(hub, "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&limit=30`)) as Row[])
-      .filter((r) => (r.content ?? "").includes(`Planted the garlic ${stamp}`)).map((r) => r.path)).toEqual([expect.stringMatching(/^Journal\/\d{4}\/\d{2}-\d{2}\//)]);
-    for (const r of (await api(hub, "GET", `notes?path_prefix=${encodeURIComponent("Journal/")}&include_content=true&limit=30`)) as Row[]) if ((r.content ?? "").includes(stamp)) made.push(r.id);
     // nothing was written into the vault to add them
-    expect([...await api(hub, "GET", `notes?path_prefix=${encodeURIComponent("Applets/")}&limit=50`) as Row[]].filter((r) => /^Applets\/(Capture|Journal)/.test(r.path))).toEqual([]);
+    expect([...await api(hub, "GET", `notes?path_prefix=${encodeURIComponent("Applets/")}&limit=50`) as Row[]].filter((r) => /^Applets\/Capture/.test(r.path))).toEqual([]);
   } finally {
     for (const id of made) await api(hub, "DELETE", `notes/${id}`).catch(() => {});
   }

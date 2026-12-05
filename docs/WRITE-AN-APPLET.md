@@ -283,8 +283,8 @@ there (`EXCEPTIONS` in `conformance.test.ts`). The guide's own examples below ar
 | `app.recent({ limit })` | With `recent`: the newest notes across the vaults the person gave the applet (its pick: [ACCESS.md](ACCESS.md) proposal 5), newest first: `{ vaultName, title, updatedAt, href }`. Titles only: no folder, never content. `limit` up to 40. |
 | `app.pins()` | With `pins`: what is on the person's bar: `{ name, glyph, href, home }`. |
 | `app.copy(text)` | With `copy`: puts text on the clipboard while the person taps in the applet (up to 2,000 characters). Resolves to whether it went. |
-| `app.changes()` | With `changes` (level 5, Home's line, [VAULT.md](VAULT.md) "Changes"): what others (an AI, another app) changed since midnight in the first six vaults the person gave the applet: `{ count, names, more, href }`. `names` are the writers, the one who wrote last first, never what changed; `more` says there may be more than `count` (a vault couldn't be read, or a read hit its cap); `href` opens Vault's Changes for the vault with the most (`app.open(href)`), null when nothing changed or the device has no home vault. |
-| `app.open(href)` | With `open`: take the person to a note or an applet, or to `/applets`, the app's list of every applet (an `href` from the calls above; an applet at a room with `?room=<id>[&event=<id>]`, which it hears as its launch, or `app.changes()`'s `href`, Vault at a vault's Changes), while they tap inside the applet. Resolves to whether it went. |
+| `app.changes()` | With `changes` (level 5, a home applet's line, [VAULT.md](VAULT.md) "Changes"): what others (an AI, another app) changed since midnight in the first six vaults the person gave the applet: `{ count, names, more, href }`. `names` are the writers, the one who wrote last first, never what changed; `more` says there may be more than `count` (a vault couldn't be read, or a read hit its cap); `href` opens Vault's Changes for the vault with the most (`app.open(href)`), null when nothing changed or the device has no home vault. |
+| `app.open(href)` | With `open`: take the person to a note or an applet, or to `/applets`, the app's list of every applet, or `/connect`, the app's Connect an AI screen (an `href` from the calls above; an applet at a room with `?room=<id>[&event=<id>]`, which it hears as its launch, or `app.changes()`'s `href`, Vault at a vault's Changes), while they tap inside the applet. Resolves to whether it went. |
 | `app.links(links, from)`, `app.follow(link, { from, choose })`, `app.address(noteId)` | With `open`: the calls under the kit's note links. Use `Link`, `Linked`, `Note` and `link` (see [Links](#links)) rather than these. |
 | `app.openLink(url)` | With `links`: an `http`, `https` or `mailto` address in the person's browser, while they tap, at most one a second. Resolves to whether it went. |
 | `app.picture(url)` | With `pictures` (its card says it, stressed: the picture's site sees when, and from where): a picture on the web, fetched by the app, never the frame (whose CSP lets no web address in). Only `http` or `https` on the public internet (never this device, the local network or the tailnet: the app resolves each name itself and dials only public addresses, redirects too), 10 MB at most, a PNG, JPEG, GIF or WebP by its first bytes, no cookies or referrer, 120 a minute and 6 at once. No tap is needed, so what the applet reads could leave in an address it asks: the card says so. Resolves `{ type, bytes }`. In a browser (the web build) only a picture whose server allows it (CORS), with no redirect, comes. An app from before level 9 doesn't have it. |
@@ -817,10 +817,7 @@ The next time the app starts, it opens on Home and shows its card; once the pers
 They can also choose it in Settings → **Your bar** → **Opens on** (it lists the applets on the bar), or long-press it in Applets
 and tap **Open on start**, and pin it first on the bar.
 
-Two home applets ship with the app, in `applets/`: `home` (the starting layout's starter: a line into `Inbox/`, the
-newest notes, the pins) and `today` (for a person with rooms and a journal: what wants you in your rooms (an open ask, or
-a line that names you since you last read or wrote there, by the read state Rooms keeps), the latest from one key,
-today's journal and a line for it; it reads again each time it is shown; `--set relay=… --set uni=<hex key>`). `app.open` also takes an applet
+No home applet ships with the app: Parachute's own `home` was retired on 12-05 (T-582; Vault is the starting layout's home), and the personal `today` applet is gone from the app. `app.open` also takes an applet
 at a room, `/v/<vault>/a/<applet>?room=<id>[&event=<id>]`: the applet hears it as its launch (`onLaunch`), as from a
 notification's tap. The installer fills a quoted `"{{name}}"` in an applet's code from `--set` (`applets/record.ts`), so
 such a value is part of the code the person approves.
@@ -960,10 +957,10 @@ the same at the foot of what it drew, which stays. Catch what you can say better
 
 ## Changing one of Parachute's own
 
-Vault, Journal, Capture, Recorder and Home are Parachute's, and their code is the app's: an AI can't edit them in place. When a
-person asks you to change Parachute's Vault (or Journal, Capture, Recorder, Home), ask them to tap **Make it mine** (on the applet's ⋯
+Vault and Capture are Parachute's, and their code is the app's: an AI can't edit them in place. When a
+person asks you to change Parachute's Vault (or Capture), ask them to tap **Make it mine** (on the applet's ⋯
 menu, or its row in Applets). That writes a copy of their own, `Applets/<Name>` in the home vault. Change that copy.
-Vault is a folder (its main record and its own files, `Applets/Vault/helpers`, `…/sharing`, `…/styles` …): the copy
+Vault and Capture are folders (a main record and their own files, `Applets/Vault/helpers`, `…/sharing`, `…/styles` …): the copy
 is too, so change the file that holds what you're changing, as for any [applet of several files](#an-applet-of-several-files).
 
 The copy's record carries `copied_from`, in its fields, beside `applet`:

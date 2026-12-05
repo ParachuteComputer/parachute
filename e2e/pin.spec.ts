@@ -54,13 +54,14 @@ test("an applet's own screen: the same Pin in its top bar, before it runs and wh
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveCount(0);
   await expect.poll(pinsOfRecord).toEqual([]);
   // Parachute's own applets pin the same way
-  await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-  await page.locator("header.bar").getByRole("button", { name: "Pin Journal to the bar" }).click();
-  await expect(bar(page).getByRole("link", { name: /Journal/ })).toBeVisible();
-  await expect.poll(pinsOfRecord).toEqual(["parachute:journal"]);
+  await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
+  await page.locator("header.bar").getByRole("button", { name: "Pin Capture to the bar" }).click();
+  await expect(bar(page).getByRole("link", { name: /Capture/ })).toBeVisible();
+  await expect.poll(pinsOfRecord).toEqual(["parachute:capture"]);
 });
 
 test("a full bar keeps Applets in reach beside Settings on a phone, and brings the place you are in into view", async ({ page }) => {
+  // (pins of Journal and Notes, retired in T-582, are Vault's place now: one Vault on the bar)
   await writeBundle({ bar: ["Recipes", "Cook mode"].map((a) => ({ vault: VAULT, applet: `Applets/${a}` }))
     .concat([{ vault: VAULT, applet: "parachute:journal" }, { vault: VAULT, applet: "parachute:capture" }, { vault: VAULT, applet: "parachute:vault" }, { vault: VAULT, applet: "parachute:notes" }]) });
   await start(page);
@@ -98,12 +99,10 @@ test("no Pin where a tap couldn't pin: a bar someone else offers, and one of Par
     await list.getByRole("link", { name: /Recipe box/ }).click();
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
     await expect(page.locator("header.bar").getByRole("button", { name: /to the bar/ })).toHaveCount(0);
-    // Parachute Simplified: Journal is the bundle's own place on its bar, not a pin, so it offers none; Home isn't on it
+    // Parachute Simplified: Capture is the bundle's own place on its bar, not a pin, so it offers none
     await api(hubState(), "PATCH", `notes/${settings.id}`, { metadata: { parachute: { bundle: "simple" } }, if_updated_at: (await api(hubState(), "GET", `notes/${settings.id}`)).updatedAt });
-    await page.goto(`/v/${VAULT}/a/parachute%3Ajournal`);
-    await expect(bar(page).getByRole("link", { name: /Journal/ })).toHaveAttribute("aria-current", "page");
+    await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
+    await expect(bar(page).getByRole("link", { name: /Capture/ })).toHaveAttribute("aria-current", "page");
     await expect(page.locator("header.bar").getByRole("button", { name: /to the bar/ })).toHaveCount(0);
-    await page.goto(`/v/${VAULT}/a/parachute%3Ahome`);
-    await expect(page.locator("header.bar").getByRole("button", { name: "Pin Home to the bar" })).toBeVisible();
   } finally { await api(hubState(), "DELETE", `notes/${theirs.id}`).catch(() => {}); }
 });

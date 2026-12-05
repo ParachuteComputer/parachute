@@ -1,5 +1,5 @@
 // Capture: Parachute's quick way in (docs/SIMPLE.md). Write a line or say it; it lands in Inbox/ of this vault as a note
-// of its own, named by its first words (a voice note: "Voice note" and when), where Notes, the vault and your AI read it.
+// of its own, named by its first words (a voice note: "Voice note" and when), where Vault and your AI read it.
 // Nothing to set up and no AI needed. Below the box, the latest captures; a tap shows one, to open it, move it or give
 // it a type.
 //
@@ -10,8 +10,14 @@
 // What goes past Inbox/ (another folder, a type) is done through `vaults`, held to the vault Capture works in.
 // Written on the kit: a voice note is recorded on the app's own sheet (Record) and made a note the hub writes the words
 // into (Record with note, useTranscripts); it is made in Inbox/, where its recording is attached, then typed and moved.
+//
+// And long recordings (T-582: Parachute's own Recorder until then, folded in here; ./recordings): Long recording keeps
+// what it hears on this device as it goes, with no length but the storage's; Stop names it and sends it to Recordings/
+// as one note with its words and one sound file. A recording's note handed to it (open-with, for a copy of Capture in a
+// vault, through `opens`) shows here with its words.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Empty, Field, link, List, Loading, onBack, Page, Problem, ready, Record, Row, Said, toast, useSaved, useSettings, useTranscripts, vault, vaults, when, Write } from "parachute";
+import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useSaved, useSettings, useTranscripts, vault, vaults, when, Write } from "parachute";
+import { LiveRecording, OpenedRecording, RECORDING_CSS, RecordingList, useRecorder } from "./recordings";
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[] };
 type Choices = { folder: string; chips: string[]; put: boolean; type: string; tag: string };
@@ -51,8 +57,14 @@ async function make(create: (path: string) => Promise<Rec>, path: string, at = n
   }
   throw new Error("no free name");
 }
-// (a capture made before it was named by its words starts with the time: shown without it)
-const nameOf = (r: Rec) => r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "") || "Note";
+// (a capture made before it was named by its words starts with the time: shown without it; one an AI wrote with no
+// name of its own, its id for a path, is named by its first words)
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const nameOf = (r: Rec) => {
+  const n = r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "");
+  if (n && !ULID.test(n)) return n;
+  return (r.body ?? r.preview ?? "").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80) || "Note";
+};
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const Title = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const aOr = (t: string) => (/^[aeiou]/i.test(t) ? "an" : "a");
@@ -96,6 +108,9 @@ export default function Capture() {
   const [putting, setPutting] = useState(false);
   const [open, setOpen] = useState<Rec | null>(null);
   const [screen, setScreen] = useState<"capture" | "settings">("capture");
+  // the long recorder, and a recording's note the app opened here (a tap on one in Vault, a link)
+  const rec = useRecorder();
+  const [opened, setOpened] = useState<string | null>(null);
 
   const listed = here && c.folder !== INBOX ? c.folder : INBOX;
   const load = async () => {
@@ -106,6 +121,15 @@ export default function Capture() {
     setFailed(null);
   };
   const start = () => ready().then(load).catch((e: unknown) => setFailed(e));
+  useEffect(() => {
+    // a recording's note handed over: as open-with does (`opens`: a copy of Capture in a vault is offered recording
+    // notes), or as a launch naming a record
+    const take = (l: { record?: string } | null | undefined) => { if (l?.record) setOpened(l.record); };
+    const given = (o: { note?: { id: string } } | null | undefined) => { if (o?.note?.id) setOpened(o.note.id); };
+    ready().then((r: { launch?: { record?: string }; open?: { note: { id: string } } }) => { take(r.launch); given(r.open); return rec.start(); }, () => {});
+    const offs = [onLaunch(take), onOpen(given)];
+    return () => offs.forEach((off) => off());
+  }, []);
   useEffect(() => {
     // the vault it works in: the one it runs in, which `vaults` marks here, and only to write. Given another (a copy's
     // pick of one), it stays with Inbox/ here: never half its captures in one vault and half in another
@@ -181,9 +205,12 @@ export default function Capture() {
 
   const chips = here ? c.chips : [];
   const t = now();
-  return <Page title="Capture" onRefresh={() => Promise.all([load(), state.reload()])} aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}>
+  return <Page title="Capture" onRefresh={() => Promise.all([load(), state.reload(), rec.load()])} aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}>
+    <style>{RECORDING_CSS}</style>
+    <LiveRecording r={rec} />
     <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={setText} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
-      <Record note={voiced} onRecorded={recorded} disabled={busy} label="Say it: record a voice note">Say it</Record>
+      <Record note={voiced} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
+      {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
     </Write>
     {here && (chips.length > 0 || c.put) && <>
       <div className="pa-actions" role="group" aria-label="Make it a">
@@ -194,6 +221,7 @@ export default function Capture() {
       {putting && !put && <PutIn folders={folders} here={c.folder} choose={(f) => { setPut(f === c.folder ? null : f); setPutting(false); }} />}
     </>}
     {here && lineOf(c) !== lineOf(DEFAULTS) && <Row quiet>{lineOf(c)}.</Row>}
+    <RecordingList r={rec} />
     {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {listed.replace(/\/$/, "")}</Problem>
       : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
       // a tap shows the capture: open it in the app, move it, give it a type
@@ -207,6 +235,7 @@ export default function Capture() {
     {open && here && <Sort r={open} types={[...new Set([...OFFERED, ...types])]} close={() => setOpen(null)}
       move={async (folder, name) => { await moveTo(open.id, folder, name === open.path.slice(open.path.lastIndexOf("/") + 1) ? undefined : name); setOpen(null); toast(`Moved to ${folder.replace(/\/$/, "")}.`); await load().catch(() => {}); }}
       type={async (type) => { await typeIt(open, type, [...new Set([...OFFERED, ...types])]); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
+    {opened && <OpenedRecording id={opened} r={rec} close={() => setOpened(null)} />}
   </Page>;
 }
 

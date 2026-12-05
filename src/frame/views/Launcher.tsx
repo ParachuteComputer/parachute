@@ -14,13 +14,9 @@ import { when } from "../../kit/when";
 import { appletPath } from "../../open/paths";
 import { PinButton } from "../../ui/PinButton";
 
-/** Connect an AI: a setting (Settings → Your AI) and a first step (Start here), not an applet in the list. (Its address
- *  is written out: the frame imports nothing of the shell's applet code, src/frame/boundary.test.ts.) */
-const CONNECT = "parachute:connect";
-/** Notes: Parachute's own until 2026-12-20 for bars that name it; Vault does its work. Not offered in the list. */
-const NOTES = "parachute:notes";
-/** Parachute's own that Make it mine copies into the home (applet/mine.ts MINE_NAMES, written out as above). */
-const MINE = ["parachute:vault", "parachute:journal", "parachute:capture", "parachute:recorder", "parachute:home"];
+/** Parachute's own that Make it mine copies into the home (applet/mine.ts MINE_NAMES, written out: the frame imports
+ *  nothing of the shell's applet code, src/frame/boundary.test.ts). */
+const MINE = ["parachute:vault", "parachute:capture"];
 
 /** A day inside a line of words: "today", "yesterday", "Monday, November 17". */
 const inLine = (day: string) => (day === "Today" || day === "Yesterday" ? day.toLowerCase() : day);
@@ -49,7 +45,7 @@ export default function Launcher() {
   // what the person's AI just made is listed once, under New, until Pin or Not now: not again under Yours (T-476 walk)
   const newOnes = home.newApplets ?? [];
   const newIn = (key: string) => new Set(newOnes.filter((p) => p.vault === key).map((p) => p.noteId));
-  const anyApplets = !!home.official?.some((a) => a.noteId !== CONNECT && a.noteId !== NOTES) || newOnes.length > 0 || vaults.some((v) => (counts[v.key] ?? 0) > 0);
+  const anyApplets = !!home.official?.length || newOnes.length > 0 || vaults.some((v) => (counts[v.key] ?? 0) > 0);
   // nothing of theirs but what is under New: no Yours over an empty list
   const onlyNew = read && newOnes.length > 0 && vaults.every((v) => (counts[v.key] ?? 0) === 0);
   const many = vaults.length > 1;
@@ -69,7 +65,7 @@ export default function Launcher() {
   const toOpen = (home.parachutes ?? []).filter((p) => p.fresh?.length);
   // Parachute's own, in the home vault: listed after the person's own (Connect is in Settings; Notes is Vault's now)
   const h0 = vaults.find((v) => v.home);
-  const ownOnes = h0 ? (home.official ?? []).filter((a) => a.noteId !== CONNECT && a.noteId !== NOTES) : [];
+  const ownOnes = h0 ? (home.official ?? []) : [];
   return (
     <main className="screen launcher">
       <h1 className="launcher-title">Applets</h1>
@@ -204,8 +200,9 @@ function useFresh(v: FrameVault | undefined, loaded: boolean): boolean | undefin
 function StartHere({ v }: { v: FrameVault }) {
   const home = useHome();
   const own = (name: string) => (home.official ?? []).find((a) => a.manifest.name === name);
-  const vault = own("Vault"), connect = own("Connect");
-  if (!vault && !connect) return null;
+  const vault = own("Vault");
+  // (a bundle that offers none of Parachute's own: no Start here, as before)
+  if (!vault) return null;
   const row = (a: FrameApplet, name: string, life: string, ask = "") => (
     <li><Link className="entry" to={`${appletPath(v.key, a.noteId)}${ask}`}>
       <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
@@ -218,8 +215,13 @@ function StartHere({ v }: { v: FrameVault }) {
       <h2 className="lately-label">Start here</h2>
       <ol className="entries start-here">
         {/* Vault opens on a vault's notes; importing and packs are one step from them, and this row leads straight there */}
-        {vault && row(vault, "Bring in what you have", "Import from Notion, or start from a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
-        {connect && row(connect, "Connect your AI", "one address for Claude or ChatGPT; choose Write so it can save here")}
+        {row(vault, "Bring in what you have", "Import from Notion, or start from a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
+        {/* Connect an AI is the app's own screen (/connect, views/ConnectAI.tsx) */}
+        <li><Link className="entry" to="/connect">
+          <span className="entry-glyph" aria-hidden="true"><Glyph g="⌁" /></span>
+          <span className="entry-name">Connect your AI</span>
+          <span className="entry-life">one address for Claude, ChatGPT or Gemini; choose Write so it can save here</span>
+        </Link></li>
       </ol>
     </section>
   );

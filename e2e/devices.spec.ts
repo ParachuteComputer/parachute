@@ -11,7 +11,7 @@ import { getPublicKey } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 import { person } from "./services/client";
-import { appletRecord } from "../applets/record.ts";
+import { appletRecord } from "./applets.ts";
 
 const DEVICE_PROBE = readFileSync(new URL("./fixtures/device-probe.tsx", import.meta.url), "utf8");
 async function installDeviceProbe(relay: string) {

@@ -76,11 +76,12 @@ test("Settings › Accept an invite › Back lands on Settings where it was", as
   await expect(accept).toBeInViewport();
 });
 
-test("Settings › Connect an AI › Back lands on Settings where it was (an applet opened from Settings)", async ({ page }) => {
+test("Settings › Connect an AI › Back lands on Settings where it was (the app's own screen, opened from Settings)", async ({ page }) => {
   const connect = await settingsAt(page, "Your AI", "Connect an AI");
   const was = await top(connect);
   await connect.click();
-  await expect(page).toHaveURL(/\/a\/parachute%3Aconnect$/);
+  await expect(page).toHaveURL(/\/connect$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Connect an AI" })).toBeVisible();
   await back(page).click();
   await expect(page).toHaveURL(/\/settings\/ai$/);
   await sameHeight(connect, was);
