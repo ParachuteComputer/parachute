@@ -169,7 +169,9 @@ removed. Capture keeps its long recordings on the device under one subject of it
 vault's, so its list is the same whichever vault it works in (its pick, its "to" line) and whichever vault is home; its
 quick voice notes stay under the vault it works in. It also lists the ones the old Recorder kept on a device, looked for
 under every vault the device holds, since Recorder kept them under the home vault of the day
-(`src/shell/recorder/forApplet.ts` `longSubjects`, passed to `longDepsFor` and `recordingSource` as `inherits`). There is no box for tags of the person's own:
+(`src/shell/recorder/forApplet.ts` `longSubjects`, passed to `longDepsFor` and `recordingSource` as `inherits`). A
+recording sent from Capture in another vault says so (`sent.elsewhere`, never which vault) and offers only Remove there:
+its note, and the rest of its send, are that vault's. There is no box for tags of the person's own:
 an applet may give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a
 line in `opens` for someone who makes it their own, and any tag is one tap away in Vault. In a browser it says "Keep
 Parachute in front while it records". Make it mine copies Capture like the others.

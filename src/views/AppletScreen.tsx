@@ -736,7 +736,7 @@ export default function AppletScreen() {
       record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
         ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
-      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) }),
+      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits, subjectOf(rec.key, entry.noteId), rec.key))(longSubjectsOf(rec.key, entry.noteId)) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind

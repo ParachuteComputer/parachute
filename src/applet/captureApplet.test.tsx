@@ -421,6 +421,16 @@ describe("Capture's long recordings", () => {
     expect(toasts.find((t) => t.error)!.text).toContain("Send goes on from where it stopped");
   });
 
+  it("one sent from Capture in another vault says so, and opens or sends nothing here (its note is that vault's)", async () => {
+    kept = [keptRec({ sent: { note: "n-letters", parts: 3, done: false, transcribe: true, elsewhere: true } })];
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    await screen.findAllByText(/open Capture there to send the rest/);
+    expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open its note" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
+  });
+
   it("a recording still being made in another window says so, and offers neither Send nor Remove", async () => {
     kept = [keptRec({ state: "recording", parts: 1, bytes: 0 })];
     render(<Capture />);

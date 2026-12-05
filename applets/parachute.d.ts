@@ -279,12 +279,12 @@ declare module "parachute" {
   /** A long recording kept on this device (`voice.recordings`). `parts`: the files it is kept in, each ending in a
    *  pause (about 2 MB at the most). `stopped`: why it ended when
    *  not by Stop (`recovered`: it was cut off while recording; what was heard is kept). `sent`: the record it was sent
-   *  to and how many parts are there. `state` other than "done": still being made in another tab of this browser (it
+   *  to and how many parts are there; `elsewhere`: that record is in another vault than the one the applet runs in now. `state` other than "done": still being made in another tab of this browser (it
    *  can be played, not sent or removed from here). */
   export type KeptRecording = {
     id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string;
     state: "recording" | "paused" | "done"; stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[];
-    sent?: { note: string; parts: number; done: boolean; transcribe: boolean };
+    sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true };
   };
   /** The recording going now. `levels`: how loud each tenth of a second was, 0 to 1. `held`: "call" while something
    *  else has the microphone. `background`: it goes on with the screen off (Android); else only while the app is in front. */

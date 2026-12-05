@@ -4,8 +4,9 @@
 // T-476): the AI then reaches every vault the person gives it on the hub's page, names one on each call, and may make
 // new ones. Each vault's own address (`<vault>/mcp`) stays, under "Just one vault". A hub with no one address (an older
 // hub, an older Cloud) shows each vault's own, as before. The AI asks the person on their hub's page, so nothing here
-// grants anything: it reads only the vaults this device holds and their hubs' descriptions (vaultsDeps heldVaults,
-// heldHubs), and copies on a tap.
+// grants anything. It reads each hub the device holds a vault on (heldHubs: its one address reaches only what the person
+// may reach there) and the person's own vaults for their own addresses (a vault someone else shared is listed by no
+// address of its own: T-582), and copies on a tap.
 import { useEffect, useRef, useState } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { List, type Row } from "../kit/parts";
@@ -40,7 +41,9 @@ export default function ConnectAI() {
   const keys = vaults.map((v) => v.key).join(" ");
   useEffect(() => {
     let on = true;
-    heldHubs(undefined, true).then((h) => { if (on) setHubs(h); }, () => { if (on) setHubs([]); });
+    const mine = new Set(heldVaults().filter((v) => v.mine).map((v) => v.key));
+    // every door, its vaults named only where they are the person's own (Connect's one address per door, T-476)
+    heldHubs((k) => mine.has(k), true).then((h) => { if (on) setHubs(h); }, () => { if (on) setHubs([]); });
     return () => { on = false; };
   }, [keys]);
   const canCopy = typeof navigator !== "undefined" && !!navigator.clipboard;
@@ -56,7 +59,7 @@ export default function ConnectAI() {
   if (!vaults.length) return <main className="screen connect-ai">{bar}<p className="quiet">Sign in to a vault of yours first.</p></main>;
   if (!hubs) return <main className="screen connect-ai">{bar}<Loading /></main>;
 
-  const { ones, rest, single, own } = addressesOf(heldVaults(), hubs);
+  const { ones, rest, single, own } = addressesOf(heldVaults().filter((v) => v.mine), hubs);
   const row = (key: string, title: string, address: string, label: string): Row => ({
     key, title,
     meta: <span className="cnx-addr">{address}</span>,

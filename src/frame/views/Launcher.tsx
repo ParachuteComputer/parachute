@@ -201,6 +201,8 @@ function StartHere({ v }: { v: FrameVault }) {
   const home = useHome();
   const own = (name: string) => (home.official ?? []).find((a) => a.manifest.name === name);
   const vault = own("Vault");
+  // (a bundle that offers none of Parachute's own: no Start here, as before)
+  if (!vault) return null;
   const row = (a: FrameApplet, name: string, life: string, ask = "") => (
     <li><Link className="entry" to={`${appletPath(v.key, a.noteId)}${ask}`}>
       <span className="entry-glyph" aria-hidden="true"><Glyph g={a.manifest.glyph} /></span>
@@ -213,7 +215,7 @@ function StartHere({ v }: { v: FrameVault }) {
       <h2 className="lately-label">Start here</h2>
       <ol className="entries start-here">
         {/* Vault opens on a vault's notes; importing and packs are one step from them, and this row leads straight there */}
-        {vault && row(vault, "Bring in what you have", "Import from Notion, or start from a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
+        {row(vault, "Bring in what you have", "Import from Notion, or start from a pack: clients and sessions, a reading list, people and projects", `?${new URLSearchParams({ vault: v.key, show: "tables" })}`)}
         {/* Connect an AI is the app's own screen (/connect, views/ConnectAI.tsx) */}
         <li><Link className="entry" to="/connect">
           <span className="entry-glyph" aria-hidden="true"><Glyph g="⌁" /></span>

@@ -27,22 +27,24 @@ const isOf = (l: Live | null, subject: string, inherits: readonly string[] = [])
 /** Which of these subjects holds the recording `id` (the applet's own first); null when none does. */
 async function holder(subjects: readonly string[], id: string): Promise<{ of: string; rec: Rec } | null> {
   const r = await deviceRecorder();
-  for (const of of subjects) { const rec = (await r.list(of)).find((x) => x.id === id); if (rec) return { of, rec }; }
+  // (one that can't be read is passed over: a store of one it took over never stands in the way of its own)
+  for (const of of subjects) { const rec = (await r.list(of).catch(() => [] as Rec[])).find((x) => x.id === id); if (rec) return { of, rec }; }
   return null;
 }
 
-export const toKept = (r: Rec): Kept => {
+/** `here`: the vault the applet runs in now; a record sent to in another is said `elsewhere` (never which vault). */
+export const toKept = (r: Rec, here?: string): Kept => {
   // (`sealed` is the shell's own: how far a send may go while it records)
   const { sent, sealed: _s, ...rest } = r;
   // (sent only when every part it has now is there: one recovered late may hold more than was sent)
-  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe } } : {}) };
+  return { ...rest, ...(sent ? { sent: { note: sent.note, parts: sent.parts.length, done: sent.done && sent.parts.length >= r.parts, transcribe: sent.transcribe, ...(here && sent.vault !== here ? { elsewhere: true as const } : {}) } } : {}) };
 };
 const toGoing = (l: Live, background: boolean, levels = l.levels): Going => ({ id: l.id, name: l.name, state: l.state, held: l.held, seconds: l.seconds, levels, background });
 
 /** `tapped`: whether the call comes during the person's tap in the applet; `notTapped`: the error when it doesn't.
  *  `inherits`: the subjects of applets whose recordings this one took over (Capture: Recorder's, retired in T-582), listed
  *  with its own and theirs to play, name, send and remove, so a recording kept on the device before is never lost. */
-export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error, inherits: readonly string[] = [], sheetFor: string = subject): LongDeps {
+export function longDepsFor(subject: string, tapped: () => boolean, notTapped: () => Error, inherits: readonly string[] = [], sheetFor: string = subject, here?: string): LongDeps {
   const mine = async (): Promise<Going | null> => { const l = await refreshLive(); return isOf(l, subject, inherits) ? toGoing(l, await recordsInBackground()) : null; };
   const own = () => isOf(liveNow(), subject, inherits);
   const liveOf = () => plainSubject(liveNow()?.subject ?? "") === plainSubject(subject) ? subject : inherits.find((s) => plainSubject(liveNow()?.subject ?? "") === plainSubject(s)) ?? subject;
@@ -55,7 +57,7 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     // (checked here, and again by the recorder itself, which is told whose call it is)
     async pause() { if (own()) await pauseRecording(liveOf()); return mine(); },
     async resume() { if (own()) await resumeRecording(liveOf()); return mine(); },
-    async stop() { if (!(await mine())) return null; const r = await stopRecording(liveOf()); return r ? toKept(r) : null; },
+    async stop() { if (!(await mine())) return null; const r = await stopRecording(liveOf()); return r ? toKept(r, here) : null; },
     // a quick sheet's recording, handed over for its note, that the applet couldn't make into one (its note() failed):
     // its screen keeps it again
     async unsent(id) {
@@ -67,7 +69,7 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     },
     now: mine,
     // (its own list failing says so; one it took over that can't be read is left out)
-    recordings: async () => { const r = await deviceRecorder(); return [...await r.list(subject), ...(await Promise.all(inherits.map((s) => r.list(s).catch(() => [] as Rec[])))).flat()].map(toKept); },
+    recordings: async () => { const r = await deviceRecorder(); return [...await r.list(subject), ...(await Promise.all(inherits.map((s) => r.list(s).catch(() => [] as Rec[])))).flat()].map((x) => toKept(x, here)); },
     part: async (id, n) => (await deviceRecorder()).part(await by(id), id, n),
     rename: async (id, name) => (await deviceRecorder()).rename(await by(id), id, name),
     remove: async (id) => (await deviceRecorder()).remove(await by(id), id),

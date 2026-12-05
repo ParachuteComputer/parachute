@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when } from "parachute";
 
 export type Kept = { id: string; name: string; started: number; seconds: number; parts: number; bytes: number; type: string; state: "recording" | "paused" | "done";
-  stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean } };
+  stopped?: "storage" | "mic" | "recovered"; gaps?: { at: number; why: string }[]; sent?: { note: string; parts: number; done: boolean; transcribe: boolean; elsewhere?: true } };
 type Live = { id: string; name: string; state: "recording" | "paused"; held: string; seconds: number; levels: number[]; background: boolean };
 type Sending = Record<string, { sent: number; parts: number }>;
 
@@ -36,6 +36,8 @@ export const recordingPath = (r: { name: string; started: number }) => {
 export const stateOf = (r: Kept, sending?: { sent: number; parts: number } | null) => {
   if (r.state !== "done") return "Recording now";
   if (sending) return `Sending part ${Math.min(sending.parts, sending.sent + 1)} of ${sending.parts}`;
+  // (one list in every vault Capture works in: a recording sent from another is that vault's to open or finish)
+  if (r.sent?.elsewhere) return r.sent.done ? "In another vault" : "Sent in part to another vault: open Capture there to send the rest";
   if (r.sent?.done) return "In your vault";
   if (r.sent) return `Sent ${r.sent.parts} of ${r.parts} parts`;
   if (r.stopped === "recovered") return "Recovered: it was cut off while recording";
@@ -200,7 +202,7 @@ export function RecordingList({ r }: { r: Recorder }) {
         <Player rec={opened} />
         <Field label="Name" placeholder="What is it?" value={name} onChange={setName} action="Rename" onAction={(t: string) => void r.rename(opened, t)} clearOnAction={false} />
         {opened.state === "done" && <div className="rec-actions">
-          {opened.sent?.done
+          {opened.sent?.elsewhere ? null : opened.sent?.done
             ? <Button kind="primary" onClick={() => void link.open(opened.sent!.note)}>Open its note</Button>
             : <Button kind="primary" busy={!!sending[opened.id]} onClick={() => void r.send(opened, name)}>{opened.sent ? "Send the rest" : "Send to your vault"}</Button>}
           <Button kind="quiet" disabled={!!sending[opened.id]} onClick={() => { if (!sure) setSure(true); else void r.remove(opened); }}>{sure ? (opened.sent?.done ? "Remove it from this device?" : "It isn't in your vault. Remove it?") : "Remove"}</Button>
@@ -221,7 +223,7 @@ export function OpenedRecording({ id, r, close }: { id: string; r: Recorder; clo
     vault.getRecord(id).then((x: { id: string; path: string; body?: string } | null) => { if (on) setRec(x); }, (e: unknown) => { if (on) setFailed(e); });
     return () => { on = false; };
   }, [id]);
-  const kept = r.recs?.find((x) => x.sent?.note === id) ?? null;
+  const kept = r.recs?.find((x) => x.sent?.note === id && !x.sent.elsewhere) ?? null;
   const title = rec ? rec.path.slice(rec.path.lastIndexOf("/") + 1) : "Recording";
   return <Drawer open onClose={close} title={title}>
     <div className="rec-open">

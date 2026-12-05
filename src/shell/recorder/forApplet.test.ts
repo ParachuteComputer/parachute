@@ -127,4 +127,9 @@ describe("Capture's long recordings (T-582: Recorder folded into Capture)", () =
       expect(told).toEqual(["sheet r3sheet"]);
     } finally { off(); }
   });
+  it("say a recording was sent to another vault than the one it runs in, never which", () => {
+    const r = { ...rec("r4"), sent: { vault: "letters", note: "n1", parts: ["p0"], transcribe: true, done: true } };
+    expect(toKept(r as never, "letters").sent).toEqual({ note: "n1", parts: 1, done: true, transcribe: true });
+    expect(toKept(r as never, "kitchen").sent).toEqual({ note: "n1", parts: 1, done: true, transcribe: true, elsewhere: true });
+  });
 });
