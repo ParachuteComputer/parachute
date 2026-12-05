@@ -132,7 +132,7 @@ export default function DeviceProbe() {
   }
 
   return (
-    <div className="room" style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+    <div className="room" style={{ position: "fixed", inset: 0, display: "flex", flexDirection: "column" }}>
       <style>{`.room .scroll { flex: 1; min-height: 0; overflow-y: auto; }`}</style>
       {status && <p role="status">{status}</p>}
       <div className="scroll" role="log" ref={log}>

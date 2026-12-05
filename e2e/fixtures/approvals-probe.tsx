@@ -35,7 +35,8 @@ export default function ApprovalsProbe() {
       if (e.content.includes("uni-sealed-approval")) {
         void services.card("rooms", e).then(
           (v) => setViews((p) => ({ ...p, [e.id]: v as View })),
-          (err) => setViews((p) => ({ ...p, [e.id]: { refused: String((err as Error)?.message ?? err), rows: [] } })),
+          // the shell refuses an applet without the approvals grant by code: said here as Rooms said it
+          (err) => setViews((p) => ({ ...p, [e.id]: { refused: (err as { code?: string })?.code === "not_granted" ? "This applet isn't allowed to answer approvals." : String((err as Error)?.message ?? err), rows: [] } })),
         );
       }
     }
