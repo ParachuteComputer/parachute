@@ -17,11 +17,13 @@ const FIXTURES: Record<string, { path: string; extension: string; tags: string[]
   },
   rooms: {
     path: "Applets/Rooms", extension: "tsx", tags: ["applet"],
-    fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: "wss://relay.example", publish: [9] }] },
+    fields: { applet: { contract: 2, id: "rooms", name: "Rooms", glyph: "◈", access: [] }, services: [{ id: "rooms", kind: "nostr-relay", url: "wss://relay.example", publish: [9], notify: { mentions: true, gateway: "https://push.example/up/" } }],
+      signals: [{ id: "for-you", name: "mentions and messages", from: { service: "rooms" } }] },
   },
   mail: {
     path: "Applets/Mail", extension: "tsx", tags: ["applet"],
-    fields: { applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] }, services: [{ id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98" }] },
+    fields: { applet: { contract: 2, id: "mail", name: "Mail", glyph: "✉", access: [] }, services: [{ id: "mail", kind: "http", url: "https://mail.example/mail/", auth: "nip98" }],
+      signals: [{ id: "unread", name: "unread mail", from: { service: "mail", feed: "unread" }, via: "https://push.example/up/" }] },
   },
   accounts: {
     path: "Applets/Claude accounts", extension: "tsx", tags: ["applet"],
@@ -43,6 +45,8 @@ describe("an older app opening a newer record set", () => {
     const found = discoverApplets(names.map((n, i) => row(n, i)), "home");
     expect(found.skipped).toBe(0);
     expect(found.entries.map((e) => [e.manifest.name, !!e.newer])).toEqual([["Claude accounts", false], ["Home", false], ["Journal", false], ["Mail", false], ["Rooms", false]]);
+    // the signals the next test sees dropped are read here
+    expect(found.entries.map((e) => [e.manifest.name, e.signals.length, e.signalsError ?? ""]).filter((x) => x[0] === "Mail" || x[0] === "Rooms")).toEqual([["Mail", 1, ""], ["Rooms", 1, ""]]);
   });
 
   it("records that need a later app are listed by name, with nothing asked, allowed or run", () => {

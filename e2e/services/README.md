@@ -34,7 +34,7 @@ a setup that failed part way, or volumes removed by hand, run `down.sh` first.
 ## The Buzz relay
 
 Production's relay: upstream Buzz with our voice patches (`relay/voice.patch`: audio-only Opus/WebM voice notes, per-kind
-duration limits, an audio's length). Stock Buzz answers a voice note with 415, so `rooms.spec` and `devices.spec` need
+duration limits, an audio's length). Stock Buzz answers a voice note with 415, so `devices.spec` needs
 them. `relay-image.sh` builds it once (10 to 25 minutes) at the upstream commit it names; move that commit and the patch
 together, to what production runs. `BUZZ_IMAGE` names another image instead.
 

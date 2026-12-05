@@ -1,7 +1,8 @@
 // Nostr relay + `component:` import + attachment upload + `services.cleanImage` end to end in the web build against
 // the fake relay (e2e/services/servers.ts): an applet imports a vault component (`component:relay-box`), the card names
-// both the component and the relay, the component subscribes/publishes on the relay and cleans + uploads an image
-// picked via the shell's picker (stripping EXIF metadata before upload).
+// both the component and the relay, the component subscribes/publishes on the relay and passes an image picked via the
+// shell's picker through services.cleanImage before uploading it. The web build's cleanImage hands the bytes back as
+// they are (src/services/e2eNative.ts); the EXIF stripping itself is Rust's (src-tauri/tests/media_relay.rs).
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";

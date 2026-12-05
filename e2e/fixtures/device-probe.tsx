@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { app, Button, Linked, Page, services, storage, voice } from "parachute";
 
 type Ev = { id: string; kind: number; pubkey: string; content: string; tags: string[][]; created_at: number };
@@ -13,6 +13,20 @@ export default function DeviceProbe() {
   const [media, setMedia] = useState<Record<string, string>>({});
   const [recording, setRecording] = useState(false);
   const [status, setStatus] = useState("");
+  const log = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  // as a chat does: the newest message in view when one arrives, and kept there while the log is at its foot and the
+  // frame gets shorter (the shell's recorder opening); a finger that scrolls up unsticks it
+  useLayoutEffect(() => { const el = log.current; if (el && stuck.current) el.scrollTop = el.scrollHeight; }, [evs, media]);
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    const onScroll = () => { stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; };
+    const ro = new ResizeObserver(() => { if (stuck.current) el.scrollTop = el.scrollHeight; });
+    el.addEventListener("scroll", onScroll);
+    ro.observe(el);
+    return () => { el.removeEventListener("scroll", onScroll); ro.disconnect(); };
+  }, [room]);
 
   useEffect(() => {
     void services.me().then((m) => setMe(m.pubkey));
@@ -119,7 +133,7 @@ export default function DeviceProbe() {
     <div className="room" style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
       <style>{`.room .scroll { flex: 1; min-height: 0; overflow-y: auto; }`}</style>
       {status && <p role="status">{status}</p>}
-      <div className="scroll" role="log">
+      <div className="scroll" role="log" ref={log}>
         {evs.map((e) => {
           const im = e.tags.find((t) => t[0] === "imeta");
           const fname = im?.find((p) => p.startsWith("filename "))?.slice(9) ?? "file";

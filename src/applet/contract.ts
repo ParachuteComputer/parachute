@@ -41,7 +41,7 @@ export const LIMITS = {
   maxTapRequests: 10,
   /** What an applet keeps on this device itself (`storage.*`: drafts, unsent messages) has 60 per 10 s of its own: a room
    *  busy with its relay's reads must not starve them until the kit gives them up (T-476: next refused storage.set ten
-   *  times in one rooms.spec run, and on CI a draft was lost). The kit's own `saved.*` stays on the shared 60: it puts a
+   *  times in one run of the Rooms spec, and on CI a draft was lost). The kit's own `saved.*` stays on the shared 60: it puts a
    *  refused save back in line itself. */
   maxDeviceRequests: 60,
   /** The kit's own word to the shell about its screen (`back.hold`, `editing.now`) has 60 per 10 s of its own: it reaches

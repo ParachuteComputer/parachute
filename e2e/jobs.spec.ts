@@ -20,11 +20,17 @@ const HERE = join(import.meta.dirname, "fixtures", "jobs");
 const SHOTS = process.env.JOBS_SHOTS || "";
 const shot = async (page: Page, name: string) => { if (!SHOTS) return; mkdirSync(SHOTS, { recursive: true }); await page.waitForTimeout(250); await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
 const hasJobs = spawnSync(BIN, ["jobs", "--help"], { stdio: "pipe" }).status === 0;
+// the types the runner and the applet write, as the packs that once shipped them defined them: the vault is shared with
+// the other specs, so these must match (book is the Reading list pack's, src/kit/packs/reading.json), or a field clashes
+const reading = JSON.parse(readFileSync(join(import.meta.dirname, "..", "src", "kit", "packs", "reading.json"), "utf8")) as { types: Record<string, { fields: Record<string, unknown> }> };
 const JOB_TYPES: Record<string, Record<string, unknown>> = {
-  job: { kind: { type: "string" }, state: { type: "string" }, target: { type: "reference" }, result: { type: "reference" }, error: { type: "string" }, by: { type: "string" } },
-  book: { author: { type: "string" }, status: { type: "string" } },
-  summary: { book: { type: "reference" } },
-  word: { language: { type: "string" }, sound: { type: "string" } },
+  job: { do: { type: "string" }, kind: { type: "string" }, target: { type: "reference", cardinality: "one" }, input: { type: "string" },
+    status: { type: "string", enum: ["uploading", "waiting", "working", "done", "failed"], default: "waiting" }, by: { type: "string" },
+    taken: { type: "date" }, until: { type: "date" }, attempts: { type: "integer" }, after: { type: "date" },
+    result: { type: "reference", cardinality: "one" }, note: { type: "string" } },
+  book: reading.types.book!.fields,
+  summary: { of: { type: "reference", cardinality: "one" }, sources: { type: "reference", cardinality: "many" }, by: { type: "string" }, made: { type: "date" } },
+  word: { language: { type: "string" }, sound: { type: "string" }, state: { type: "string" }, sound_by: { type: "string" }, sound_text: { type: "string" } },
 };
 
 /** The fixture applet's record: words and books to read, its own Jobs/ folder to leave jobs in. */
