@@ -8,12 +8,12 @@ look stays. How each part is built:
 (the rules a part or an applet keeps), [NAVIGATION.md](NAVIGATION.md) (where things are).
 
 **Where it stands (T-476):** in: the sky, the faces and coral; motion and still; the tabs; places that scroll; Home,
-the rooms, Settings and the app's own screens, and every official applet on them (Journal, Capture, Notes, Vault,
-Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
+the rooms, Settings and the app's own screens, and every official applet on them (Capture, Vault, the
+Connect screen, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
 
 ## Structure
 
-- **The places are on the bar, and the one you are in is a tab.** Each place on it (Home, Rooms, Journal, Vault, … and
+- **The places are on the bar, and the one you are in is a tab.** Each place on it (Home, Rooms, Capture, Vault, … and
   Applets) is its mark and its name on the desk's colour; the place you are in is a paper tab the colour of the page,
   joined to it. One tap goes to any place. (Until 11-29 every place was a boxed tab: a row of boxes. One tab reads
   calmer, and says the same thing. The Daylight keeps every place outlined, the one you are in black.) On a Mac the
@@ -21,8 +21,8 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
   under them, so at a page's head the window is one sky (beside a place that scrolls in its frame, the sky stays in the corner above the places), and the
   place you are in is a quiet wash (`--tint`), every place the same shape so nothing moves as it changes (11-29: the grey
   sidebar read as a slab beside the page). The Daylight draws a 2 px rule at its edge, the place you are in black.
-- **Marks are one drawn set.** The characters Parachute's own applets name as their marks (▦ Vault, ✎ Journal, ◉ Capture,
-  ⌁ Connect, ⛭ Settings, ⁂ Applets, ⌂ Home, ¶ Notes, ✉ Mail, ◎ Rooms, ☺ People, ❧ Library) are drawn as line icons of
+- **Marks are one drawn set.** The characters Parachute's own applets and screens name as their marks (▦ Vault, ◉ Capture,
+  ⌁ Connect, ⛭ Settings, ⁂ Applets, ✉ Mail, ◎ Rooms, ☺ People, ❧ Library) are drawn as line icons of
   one weight, in the text's colour (`src/ui/Glyph.tsx`), in the shell and the launcher: as characters they were drawn by
   whatever font a device had, in five sizes. The set goes by the character, so another applet that names one of them
   gets the same icon; any other character is shown as text. A list an applet draws itself (the kit's `List`) keeps
@@ -31,7 +31,7 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
   (the app's, or the phone's) goes back. The app's ‹ says where it goes (*‹ Settings*, *‹ Kitchen*), in the bar's own
   type beside the arrow. A screen an applet opens holds that Back (`onBack`), and the bar names it: Vault draws no
   "← Notes" of its own (Library's and Pieces' screens still draw their older `Page back` beside it, for now). Over a running
-  applet the bar reads *‹ Applets · Journal · ⋯*. Nothing turns sideways and there is no "2 of 3".
+  applet the bar reads *‹ Applets · Capture · ⋯*. Nothing turns sideways and there is no "2 of 3".
 - **The sky sits at the head.** The hour's colour is at the top of a place, behind its name in the big serif
   (Fraunces), and fades into the paper under it.
 - **Home opens at its top**, every time: the greeting, what wants you (the one white card with light on it) and the
@@ -40,7 +40,7 @@ Connect, Mail, Calendar, Matrix, Claude accounts, Sessions, Area).
   newest lines while you are at the foot; scrolled up to read, a new line doesn't move you, and what you send takes you
   to the newest. Back in a room you left partway up, you are where you left it. The rooms are a row at the head of
   every room: room to room is one tap, never back through a list.
-- **What you write in is pinned at the foot.** Home's line for today and a room's reply sit in a strip at the foot of
+- **What you write in is pinned at the foot.** A home applet's line for today and a room's reply sit in a strip at the foot of
   the screen, so they are always in reach as the place scrolls under them.
 
 ### Phone and Mac

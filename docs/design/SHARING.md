@@ -89,8 +89,8 @@ it. The slice changes no stamp; the app names `by` through `names`.
   owner's account-MCP calls above (a fixed list of tools), and `accept {code}`. Native in `door.rs` beside
   `list-vaults`; the e2e signer (`e2eNative.ts`) answers the same calls in tests. The web build has no key: it says
   to use the app on a phone or Mac.
-- **Names in Changes, History and Home's line**: one rule (`changes.ts` `writer`), at every place a writer is named (Changes, the
-  record's History in `modules/vaults.ts`, Home's line):
+- **Names in Changes, History and a home applet's line**: one rule (`changes.ts` `writer`), at every place a writer is named (Changes, the
+  record's History in `modules/vaults.ts`, a home applet's line):
   - this device's sign-in wrote it: "You, here";
   - another person: their name ("Bo"), through their own Parachute too; their AI, "Bo's claude" ("Bo's Claude" where
     the vault names its writers);

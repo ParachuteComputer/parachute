@@ -11,7 +11,7 @@
 // their record of it (`Parachute/Bundles/start`). Other bundles are records someone writes: their AI, Uni, an
 // organisation's. Two older ids are still read for the people already on them, until OLD_UNTIL, and offered to nobody
 // new (`offeredBundles`):
-//   simple      Vault, Journal, Capture and Connect on the bar (new Cloud people's, 11-18 to 11-30)
+//   simple      Vault, Capture and Connect on the bar (new Cloud people's, 11-18 to 11-30; Journal until T-582)
 //   everything  opens on the list of every applet
 // The person's record of the same id is read over a default: what it doesn't say, the default says. Nothing here or in
 // the shell asks which id a bundle has; what a bundle does is what its record says. A bundle someone else offers is a record of theirs that the
@@ -69,7 +69,7 @@ export type Bundle = {
    *  key: Parachute's keys are the app's own. */
   parachute: boolean;
   /** Which of Parachute's own it offers, when its publisher entry names them (`"applets": ["vault"]`); null: all of
-   *  them. A bundle of the person's own that has its own Home and Journal takes only Vault this way. Read with
+   *  them. A bundle of the person's own that has its own Capture takes only Vault this way. Read with
    *  `offersOwn`. */
   own: OfficialName[] | null;
   /** An app someone else offers, followed live: where its record is. */

@@ -24,7 +24,7 @@ Cloud), and the relays, push services and sites your applets name. What you writ
 - **Pairing.** When you pair your key from another device, it comes over the relay named in the pairing link,
   encrypted end to end. The relay can't read it.
 - **Applets.** An applet can reach only the services you allowed on its card, and it asks before it uses a new one.
-- **Parachute's own applets** (Notes, Journal and the rest) come inside the app; nothing is fetched for them. If a later
+- **Parachute's own applets** (Vault and Capture) come inside the app; nothing is fetched for them. If a later
   version checks parachute.computer for newer signed copies, this page will say so first.
 - **Updates (only builds downloaded outside the app stores).** Such a build may check its update list on the site it
   came from. That request carries nothing about you. Builds from Google Play or Apple are updated by the store.

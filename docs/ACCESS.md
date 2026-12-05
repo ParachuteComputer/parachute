@@ -9,11 +9,16 @@ What was wrong was older sign-ins and a Settings screen that didn't say it. Both
 in this change. **Since 11-23 an applet that reaches across vaults reaches only the vaults you tick for it** (proposal 5,
 [built](#built-proposal-5-applets-hold-only-the-vaults-you-tick)).
 
+**Since 12-05 (T-582) Parachute's own applets are Vault and Capture.** Notes, Journal, Home, Recorder and Connect were
+retired, so the sections below that name them (Journal's pick, Home's line, Connect's addresses) are what was built, not what
+ships: Capture keeps the pick of one that Journal had, Vault keeps the cross-vault words, the Connect screen is the app's
+own (no applet, no pick). Where a retired address now goes: [design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#where-they-run).
+
 ## What the app holds, and how it got it
 
 | How | What the app holds at the hub | Code |
 |---|---|---|
-| Signing in to a Parachute | the names of your vaults (the token that listed them is ended at once; the names stay on this device, to offer them), and read and write of **the home** (Parachute's own Notes, Journal and Capture write there) | `vault/signInFlow.ts` |
+| Signing in to a Parachute | the names of your vaults (the token that listed them is ended at once; the names stay on this device, to offer them), and read and write of **the home** (Parachute's own Vault and Capture write there) | `vault/signInFlow.ts` |
 | You tap **Open letters** in Settings | read of letters, that one vault | `vault/newVaults.ts` |
 | You allow an applet on its card | its vault: write if its manifest adds or changes notes, else read | `vault/reach.ts` `appletLevel` |
 | You save a change of your own there | write of that vault, after the hub's yes | `shell/WriteAsk.tsx` |
@@ -333,8 +338,8 @@ proposal 4's `keepsIn` is not to be built. Older builds keep the old reach until
 
 Parachute's own applets and where they work, the main vault and Capture's "to" line, as shipped (app PRs #287, #289, #291).
 
-- **Works in.** Journal and Capture each have a row in Settings → Applets under *Parachute's applets*: *Journal ·
-  Parachute's applet / Works in: kitchen · Change*. The sheet asks *Where does Journal work?*; the applet's menu says
+- **Works in.** Capture has a row in Settings → Applets under *Parachute's applets* (Journal had one until 12-05): *Capture ·
+  Parachute's applet / Works in: kitchen · Change*. The sheet asks *Where does Capture work?*; the applet's menu says
   **Where it works**. The wording *keeps its notes in* and *reaches home* is gone, and so is *Vaults it reaches* for
   Parachute's own applets.
 - **Main vault, signed.** Choosing the main vault in Settings signs the choice with the person's key and keeps it in

@@ -8,8 +8,8 @@ Tauri app".) Until 11-27 the web build was only what the tests drove.
 ## What differs from the app on a device
 
 A browser tab holds no key. So in a browser there is no sign-in with your key, no approving Uni's cards, no Rooms, Mail,
-Calendar or Matrix (they sign with the key), no notifications while closed, no unlock. Vault, Notes, Journal, Capture,
-Recorder (while its tab is in front), Connect, applets your AI writes, Changes and Sharing all work. Sign-in is the hub's own page (on Cloud, an emailed
+Calendar or Matrix (they sign with the key), no notifications while closed, no unlock. Vault, Capture (its long recording
+while its tab is in front), the Connect screen, applets your AI writes, Changes and Sharing all work. Sign-in is the hub's own page (on Cloud, an emailed
 link), and the sign-in is kept in the browser's storage for that address.
 
 ## What a host does

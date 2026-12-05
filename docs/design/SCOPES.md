@@ -49,11 +49,11 @@ person's own, and goes back as before. Code: `src/applet/vaultPick.ts`, `src/vie
    the person runs, the same screen asks which vaults are theirs, as before. On someone else's Parachute: *Which vault
    do you want to open?*
 3. **Read and write the home.** One page: `vault:<home>:read vault:<home>:write` (read alone before 11-20). That's the
-   sign-in. Parachute's own applets (Notes, Journal, Capture) write there, so the person's first Save saves; the home is
+   sign-in. Parachute's own applets (Vault, Capture) write there, so the person's first Save saves; the home is
    never narrowed back to read (`reach.ts` `neededLevel`), and Vault offers no **Read only** for it.
 
 So a person with a key approves once; without a key, twice. Every other vault the hub listed is a line in Settings
-(and, since 11-20, there only: the starting layout's Notes is Parachute's own applet, which offers none): **Open letters** · *Not now*. A tap is one page: `vault:letters:read`.
+(and, since 11-20, there only: the starting layout's Vault is Parachute's own applet, which offers none): **Open letters** · *Not now*. A tap is one page: `vault:letters:read`.
 
 The hub's own pages, as they read on core 0.9 (`spike/`, the throwaway hubs):
 

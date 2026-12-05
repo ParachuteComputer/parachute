@@ -5,7 +5,7 @@ making sure we can record in the background and we're creating something really 
 being dropped … people can make it their own."
 
 **What is judged here:** whether a recording survives everything a phone does to an app, and whether the three layers
-(the device's recorder, what applets may ask of it, Parachute's own Recorder) are the right cut.
+(the device's recorder, what applets may ask of it, Parachute's own long recording, in Capture) are the right cut.
 
 ## No ten minutes (12-01)
 
@@ -22,7 +22,7 @@ Now the sheet records on this recorder (below), so the constant is gone: no leng
 - **The sound is never in memory.** The sheet's recording is on the device as it is heard, in parts: Android's
   service, else the page's spool. On Android it goes on with the screen off.
 - **Words while you speak.** An applet that makes a note of it (`voice.record({id})`; the kit's `Record` with `note`,
-  as Capture and Journal do) is told each time a part is whole (event `voice.part`). It makes the note then, the first
+  as Capture does) is told each time a part is whole (event `voice.part`). It makes the note then, the first
   time, and sends the part with `vault.attachRecording`, which now sends the whole parts of a recording still going.
   On Send only the last part is left to go. A short note (one part) goes as it always did: the bytes, then
   `voiceNote`.
@@ -154,15 +154,21 @@ await vault.attachRecording(note.id, rec, { transcribe: true, onProgress: ({ sen
 - `live.background` says whether this device keeps recording with the screen off, so an applet can say so honestly.
 - An applet that needs these says `needs: 11` (the app's level rose to 11 with them).
 
-### 3. Recorder, Parachute's own applet (`applets/recorder.tsx`)
+### 3. Long recording in Capture (`applets/capture/recordings.tsx`)
 
-One big Record button; then the time, the shape, Pause and Stop. Stop opens the recording: play it, name it, Send to
-your vault. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>`, typed `recording` (its record's
-`opens`), and the hub writes each part's words into it. There is no box for tags of the person's own: an applet may
-give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a line in
-`opens` for someone who makes it their own, and any tag is one tap away in Vault. The list says where each recording is: on this device, sent, recovered. It stays on the device
-until removed. In a browser it says "Keep Parachute in front while it records". Make it mine copies it like the
-others; the folder, the note's shape and what Stop does are all in that one file.
+Parachute's own Recorder applet (`applets/recorder.tsx`) was folded into Capture on 12-05 (T-582): Parachute's own
+applets are Vault and Capture now. Capture is a folder applet; this file is its long recording. Next to **Say it** is a
+**Long recording** button; while it records, the time, the shape, Pause and Stop. Stop opens the recording: play it,
+name it, **Send to your vault**. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>`, typed `recording`,
+and carries the sound onto it (`vault.attachRecording`) as one file with its words. Capture's record has access to
+`Recordings/` and `opens: [{ type: "recording", path: "Recordings/" }]`, so a recording's note tapped in the app opens in
+Capture (its words, and the sound while the device still has it). The sound is kept on the device as heard
+(`voice.start`) until removed. The list says where each recording is: on this device, sent, recovered, and it includes
+the ones the old Recorder kept on a device: the shell passes Recorder's old subject as `inherits`
+(`src/shell/recorder/forApplet.ts`, `longDepsFor` and `recordingSource`). There is no box for tags of the person's own:
+an applet may give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a
+line in `opens` for someone who makes it their own, and any tag is one tap away in Vault. In a browser it says "Keep
+Parachute in front while it records". Make it mine copies Capture like the others.
 
 ## Limits, said plainly
 
@@ -214,7 +220,7 @@ others; the folder, the note's shape and what Stop does are all in that one file
   let a stop say "stopped" while it recorded on); the shell asks again and never takes that as gone. `DeviceSheets.test.tsx`
   also: Send while the recorder answers late hands over the recording, not nothing. `DeviceSheets.test.tsx`: a
   look for whole parts that is never answered doesn't stop the next part being told. `forApplet.test.ts`: only its own, said as its own; sent only when every part is.
-- `src/applet/recorderApplet.test.tsx`: Send the rest goes on onto the same note; a recording in another tab can't be
+- `src/applet/captureApplet.test.tsx` "Capture's long recordings" (once `recorderApplet.test.tsx`): Send the rest goes on onto the same note; a recording in another tab can't be
   sent or removed there.
 - `src/shell/recorder/web.test.ts`: killed mid-recording, a new recorder finds it; parts; pause and a frozen page add
   no time; an applet touches only its own; storage refusing a write.
@@ -229,12 +235,12 @@ others; the folder, the note's shape and what Stop does are all in that one file
 - `src/shell/recorder/web.test.ts` also: a part ends at a pause in its last half minute, never before; talking
   without a pause, at its most; `sealed` says when a part is whole. `send.test.ts`: a recording still going sends its
   whole parts, each place after the last on one line.
-- `e2e/voice.spec.ts` "a long entry": Journal's sheet with Chromium's fake microphone and six-second parts (the test
+- `e2e/voice.spec.ts` "a long entry": the quick sheet with Chromium's fake microphone and six-second parts (the test
   build's `parachute.e2e.partSeconds`): the note is made and its parts land while it records, no "of" on the time,
   every part in order after Send, one paragraph, nothing left on the device.
-- `e2e/recorder.spec.ts`: the real browser recorder against a real hub: record, the shell's line, send, a reload
+- `e2e/recorder.spec.ts` (drives Capture's long recording): the real browser recorder against a real hub: record, the shell's line, send, a reload
   mid-recording, another screen, a second tab while the first records (Web Locks).
-- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`): the phone: pause and resume (the app; the
+- `e2e/android/recorder.ts` (`scripts/android-drive.sh <apk> recorder`; drives Capture): the phone: pause and resume (the app; the
   notification's buttons where the walk's tap lands on them), screen off with Doze forced, a call, the app swiped away, `kill -9` of the recorder mid-recording, the
   storage filled, sent to the vault. It checks the files the
   service wrote, not the screen.

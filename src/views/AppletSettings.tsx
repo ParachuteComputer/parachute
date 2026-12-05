@@ -98,7 +98,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
 /** What one applet reaches: its pick (signed, or kept here), else the home and its own vault; Change opens the shell's
  *  sheet over the applet. */
 function ReachLine({ subject, name, own, href, one = false, keeps = false }: { subject: Subject; name: string; own: VaultRef | null; href: string; one?: boolean;
-  /** Journal or Capture: one of Parachute's own applets, on a row of its own with where it works */ keeps?: boolean }) {
+  /** Capture: one of Parachute's own applets, on a row of its own with where it works */ keeps?: boolean }) {
   const [read, setRead] = useState<PickRead | undefined>(undefined);
   const d = dOf(subject);
   useEffect(() => {
@@ -109,7 +109,7 @@ function ReachLine({ subject, name, own, href, one = false, keeps = false }: { s
   if (read === undefined) return null;
   const h = homeVault();
   const change = <Link className="link-button" to={`${href}?vaults=change`} aria-label={keeps ? `Change where ${name} works` : undefined}>Change</Link>;
-  // Journal and Capture: one of Parachute's own applets, and the vault it works in as its own setting (T-476)
+  // Capture: one of Parachute's own applets, and the vault it works in as its own setting (T-476)
   if (keeps) return (
     <span className="reach-line own-applet"><strong>{name}</strong> <span className="quiet small">Parachute's applet</span><br />
       <span className="quiet">{"unconfirmed" in read ? unconfirmedLine(name) : worksIn(reachOf(read.pick, h ? refOf(h) : null, own, one))}</span> · {change}</span>
@@ -119,8 +119,8 @@ function ReachLine({ subject, name, own, href, one = false, keeps = false }: { s
   );
 }
 
-/** Parachute's own that reach across vaults (Notes, Connect): what each reaches (`keeps`: false); or Journal and
- *  Capture, each with the vault it works in (`keeps`: true). Their picks are kept in the main vault. */
+/** Parachute's own that reach across vaults, but Vault (none since T-582): what each reaches (`keeps`: false); or
+ *  Capture, with the vault it works in (`keeps`: true). Their picks are kept in the main vault. */
 function OwnReaches({ keeps }: { keeps: boolean }) {
   const h = homeVault();
   if (!h) return null;

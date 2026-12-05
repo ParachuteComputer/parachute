@@ -49,7 +49,7 @@ export function defaultReach(home: VaultRef | null, own: VaultRef | null): Vault
   return sortPick(out);
 }
 
-/** The vaults it reaches: the pick, else the default. `one`: a pick of one (Journal and Capture, or a record's
+/** The vaults it reaches: the pick, else the default. `one`: a pick of one (a record's
  *  `pick: "one"`): the first picked, else its own vault, else the home. */
 export const reachOf = (pick: readonly VaultRef[] | null, home: VaultRef | null, own: VaultRef | null, one = false): VaultRef[] =>
   (one ? (pick?.length ? [sortPick(pick)[0]] : own ? [own] : home ? [home] : []) : pick ? sortPick(pick) : defaultReach(home, own));

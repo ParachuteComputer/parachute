@@ -9,7 +9,7 @@ Parachute app with a smaller set of screens. Its id is `start`; it has no name o
 **Which applets, and why.** Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): they
 come with the app, run with no card and write nothing into a vault to be added. Vault is on the bar. **Applets**
 (`/applets`, always last on the bar before Settings, on every bundle) lists every applet: **New** first, then the
-person's own, newest first, then **From Parachute** (Vault, Journal, Capture, Recorder, Home), each with **Pin** and **Make it
+person's own, newest first, then **From Parachute** (Vault and Capture), each with **Pin** and **Make it
 mine** ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). It leaves out **Rooms** and approval
 cards (they need a relay, a key and an agent), **Mail** (a mail gateway that checks a key's signature; a Cloud account
 has neither), the agent's applets (accounts, areas), Matrix, and the key and pairing screens. An applet the person or
@@ -19,13 +19,14 @@ their AI writes into their home shows in Applets, where its card asks; one their
 
 | | Where | What it does |
 |---|---|---|
-| **Vault** | the home (`/`) | Parachute's own viewer ([VAULT.md](VAULT.md)), opening on the home vault's notes as a notes app does: the folders that hold plain notes (each reads its own notes when opened), then the rest newest first with their first words, a search, **New note** (one tap; kept as you write; its first line names it), a tap to read a note and a tap in its words to write. One step away: types and tables, Changes (what your AI changed, with **Put it back**), Sharing, and the applets in the vault. With more vaults ticked for it, **Your vaults** and a search across them come first. Each vault the sign-in didn't read is a line in Settings, not here. Until an AI has written in the home vault, a line at the top says *Your AI isn't connected yet · Connect it* (it can be hidden). |
+| **Vault** | the home (`/`) | Parachute's own viewer ([VAULT.md](VAULT.md)), opening on the home vault's notes as a notes app does: the folders that hold plain notes (each reads its own notes when opened), then the rest newest first with their first words, a search, **New note** (one tap; kept as you write; its first line names it), a tap to read a note and a tap in its words to write. One step away: types and tables, Changes (what your AI changed, with **Put it back**), Sharing, and the applets in the vault. With more vaults ticked for it, **Your vaults** and a search across them come first. Each vault the sign-in didn't read is a line in Settings, not here. |
 | **Applets** | the bar | Every applet, as above. Pin the ones you want on the bar. |
 | **Settings** | the bar | **Your AI** (the hub's one address for an AI, `https://…/mcp`: every vault you give it there, with **Copy**, how to add it to Claude and ChatGPT, what to ask it for next, and each vault's own address under **Just one vault**), **Your bar**, your Parachutes, and each vault the sign-in didn't read (**Open letters**). |
 
-**Connect is not on the bar.** It is Settings → **Your AI**, plus the one line at the top of Vault. The line shows until an AI
-has written in the home vault: the vault's writers list (`GET <vault>/api/writers`) names a writer that is neither a
-person nor Parachute. Journal and Capture are in Applets, one tap to pin.
+**Connect is a screen, not an applet** (`src/views/ConnectAI.tsx`, `/connect`). It opens from Settings → **Your AI**, from the
+*Connect your AI* row in an empty Vault, from Start here in Applets, and from a bar's `{ "screen": "connect" }`. It shows the
+hub's one address with **Copy** and the steps for Claude, ChatGPT and Gemini. The old line at the top of Vault (*Your AI isn't
+connected yet*) is gone. Capture is in Applets, one tap to pin.
 
 **Capture works with no AI and no setup** (T-568). Written or said, a capture lands in `Inbox/`, named by its first words
 (a voice note: *Voice note* and when). Chips under the box (*Note · Task · Book · Put it in…*) change that for one
@@ -34,7 +35,7 @@ one, in the vault as the note `Settings/Capture` ([WRITE-AN-APPLET.md](WRITE-AN-
 capture in its list opens it, or sorts it by hand: **Move to…** (a folder, a new name) and **Make it a…** (a type).
 Beyond `Inbox/` it works through `vaults`, held to the one vault it works in.
 
-Vault, Journal, Capture, Recorder and Home are each one of Parachute's own applets (`applets/vault`, `journal`, `capture`, `recorder`, `home`), at
+Vault and Capture are Parachute's own applets (`applets/vault`, `applets/capture`), at
 `/v/<home>/a/parachute:<name>`. Settings → **Your bar** shows the chooser only when there are two or more bundles, and
 **See what a new person sees** (this device only; it writes nothing, and while it is on every change says to turn it off first).
 
@@ -51,7 +52,7 @@ settings note's `bundle` is left out. The first pin (or unpin, or reorder) write
 
 **Before 11-30.** A new person on Parachute Cloud got `bundle: "simple"` at their first sign-in (Vault, Journal, Capture
 and Connect on the bar, called Parachute Simplified); the app's other bundle was `everything` (opens on the list of every
-applet). Both ids stay in `src/shell/default-bundles.json`, now named **Vault, Journal and Capture** and **Applets first**,
+applet). Both ids stay in `src/shell/default-bundles.json`, now named **Vault and Capture** (bar: home, Capture, the Connect screen) and **Applets first**,
 and are read for people already on them until 2027-01-31 (`OLD_UNTIL` in `src/shell/bundles.ts`). Nobody new is offered
 them: the Settings chooser lists them only for someone on one. After that date a choice of one opens `start`, unless the
 person has their own record of that id. A person who never chose and pinned before 11-30 has a record of `everything`:
@@ -64,12 +65,12 @@ and the note made later says so; nothing sets the flag any more. The name "Parac
 
 - **The applets** load from the Parachute source (`src/applet/parachuteSource.ts`): the copy built into the app, or a
   newer one signed with Parachute's release key. Each runs sealed in its frame and is held to its manifest like any
-  applet; only the card goes. Vault and Connect see the vaults you give each of them through the `vaults` word
-  (`src/applet/modules/vaults.ts`): the home until you tick more ([ACCESS.md](ACCESS.md) proposal 5); Connect copies on a tap with `copy`; Vault opens a note with `open`; Vault also follows a link in a note's words on a tap (`links`: another note by its short form or address, a web page, a mail address), as Mail and Rooms do.
+  applet; only the card goes. Vault sees the vaults you give it through the `vaults` word
+  (`src/applet/modules/vaults.ts`): the home until you tick more ([ACCESS.md](ACCESS.md) proposal 5); Vault opens a note with `open`; Vault also follows a link in a note's words on a tap (`links`: another note by its short form or address, a web page, a mail address), as Mail and Rooms do.
 - **The home** `/` goes to Vault when the open bundle's `look` is `"notes"` and it offers Vault from Parachute's
   source (`src/shell/App.tsx`, `SIMPLE_HOME`). `/?with=vault` is the frame's own Notes
-  (`src/frame/views/NotesHome.tsx`), the way back if Vault won't run. The Notes applet stays among Parachute's own
-  for bars and records that name it, until 2026-12-20.
+  (`src/frame/views/NotesHome.tsx`), the way back if Vault won't run. The Notes, Journal and Home applets are retired
+  (T-582, 12-05): an old address, pin or bar entry that names one opens Vault.
 - **Editing** is in Vault: a tap in a note's words, kept as you write (each save names the version it changes, so
   words an AI changed meanwhile are never written over unasked: yours stay, with **Keep mine** and **Use theirs**,
   and are kept as a note of their own if you leave with neither chosen).
@@ -89,10 +90,10 @@ and the bar's places still open what they name.
 
 | Was | Now | Goes |
 |---|---|---|
-| Notes as the frame's screen (`NotesHome.tsx`) | Parachute's Notes applet | now; the frame's stays only at `/?with=vault` |
-| Connect as a shell screen (`src/views/Connect.tsx`) | Parachute's Connect applet | now (deleted) |
+| Notes as the frame's screen (`NotesHome.tsx`) | Vault (first Parachute's Notes applet, retired 12-05) | now; the frame's stays only at `/?with=vault` |
+| Connect as a shell screen (`src/views/Connect.tsx`) | Parachute's Connect applet (11-30), then a plain shell screen again, `ConnectAI.tsx` (T-582, 12-05) | now (old screen deleted) |
 | **Add Capture / Add Journal / Add Vault**: a write into the home, then a card (`shipped.ts`, `ShippedEntry`) | Parachute's own, no write, no card | now (deleted) |
 | The first Save asking the hub for write, then "do it again" | the home held at write from the sign-in | now |
 | A note opening plain, with **Edit** | Vault, with **Edit words** | now; plain at `?with=vault` |
 | **Simplified** and **Everything** as the two bundles a person picks between, `simple` set at a new Cloud person's sign-in, the `simple-here` flag, `more=1` | one starting layout, nothing written at sign-in | 11-30; the old ids are read until 2027-01-31 |
-| **Connect** on the bar | Settings → Your AI and a line in Vault; Applets, with Pin and Make it mine | 11-30 |
+| **Connect** on the bar | Settings → Your AI, Vault's empty-vault row, Start here (the Connect screen); the line at the top of Vault went 12-05 | 11-30 |
