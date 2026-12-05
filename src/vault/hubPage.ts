@@ -7,7 +7,7 @@ import { inShell } from "./oauth";
  *  (views/HubWindow.tsx); on a phone (one window) and on the web it loads here. `replace`: in place of this page in
  *  the history, as `location.replace`. Off the shell it navigates at once, before returning. */
 export async function goTo(url: string, replace = false): Promise<void> {
-  if (inShell() && fromElsewhere(url) && await invoke<boolean>("hub_window_open", { url }).catch(() => false))
+  if (inShell() && fromElsewhere(url) && await invoke<boolean>("hub_window_open", { url }).catch((e: unknown) => { console.warn("hub window refused", url, e); return false; }))
     url = `/hub-window?at=${encodeURIComponent(new URL(url).origin)}`;
   if (replace) window.location.replace(url); else window.location.assign(url);
 }
