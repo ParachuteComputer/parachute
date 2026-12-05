@@ -435,7 +435,11 @@ export function barNow(s: Settings = effective(settingsNow(), bundlesNow())): { 
     const f = find(p);
     if (f && !pins.some((x) => x.vault === f.vault && x.noteId === f.noteId)) { pins.push({ ...f, place: p }); entries.push(pins[pins.length - 1]); }
   }
-  return { start: start && s.start ? { ...start, place: s.start } : null, pins, entries };
+  // a pin of one retired since (T-582) that stands for a place the bar has already (Recorder's beside Capture's, Notes'
+  // beside Vault as the home) is that place: shown once
+  const own = new Set(barOwnIds(entries.filter((e): e is AppPlace => isAppPlace(e as BarEntry)), openBundleNow()));
+  const dup = (p: Pin) => !!officialNowOf(p.place.applet) && own.has(p.noteId);
+  return { start: start && s.start ? { ...start, place: s.start } : null, pins: pins.filter((p) => !dup(p)), entries: entries.filter((e) => !("href" in e) || !dup(e)) };
 }
 
 // ── bundles (shell/bundles.ts): the records, which one is open here, and the bar and home it gives ──

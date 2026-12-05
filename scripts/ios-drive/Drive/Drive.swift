@@ -156,9 +156,9 @@ final class Drive: XCTestCase {
         wait("Vaults", 30)
         let tab = app.links.matching(NSPredicate(format: "label == %@", "Applets")).firstMatch
         XCTAssert(tab.waitForExistence(timeout: 20), "no Applets on the bar")
-        let list = any("label CONTAINS %@ OR value CONTAINS %@", "write a line, see your days", "write a line, see your days")
+        let list = any("label CONTAINS %@ OR value CONTAINS %@", "write it down, say it, or record as long as you like", "write it down, say it, or record as long as you like")
         for _ in 0..<3 where !list.exists { tab.tap(); _ = list.waitForExistence(timeout: 20) }
-        wait("write a line, see your days", 30)
+        wait("write it down, say it, or record as long as you like", 30)
         shot("05-applets")
         footOnTheBottom()
 

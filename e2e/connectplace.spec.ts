@@ -57,13 +57,15 @@ test("an address of a retired one of Parachute's own lands where its work is now
   await expect(page).toHaveURL(official("vault"));
 });
 
-test("a saved bar that names retired ones opens: Connect is the app's screen, Recorder is Capture, the rest are left out", async ({ page }) => {
+test("a saved bar that names retired ones opens: Connect is the app's screen, Recorder is Capture, the rest are left out or are Vault, once", async ({ page }) => {
   const tagged = async (tag: string) => (await api(hubState(), "GET", `notes?tag=${tag}&limit=50`)) as { id: string }[];
   for (const t of ["parachute-settings", "parachute-bundle"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`);
   const settings = await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "old-bar" } } }) as { id: string };
   const bundle = await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/old-bar", content: "a bar saved before T-582", tags: ["parachute-bundle"], metadata: { bundle: {
     contract: 1, id: "old-bar", name: "Old bar", look: "notes", publishers: [{ url: "https://parachute.computer/applets/", applets: ["notes", "journal", "recorder", "vault", "connect", "home"] }],
-    bar: [{ screen: "home" }, { shipped: "journal" }, { shipped: "recorder" }, { shipped: "notes" }, { shipped: "home" }, { screen: "connect" }] } } }) as { id: string };
+    bar: [{ screen: "home" }, { shipped: "journal" }, { shipped: "recorder" }, { shipped: "notes" }, { shipped: "home" }, { screen: "connect" },
+      // pins of retired ones: Recorder's is Capture's place, Notes' and Journal's Vault's, each shown once
+      { vault: VAULT, applet: "parachute:recorder" }, { vault: VAULT, applet: "parachute:notes" }, { vault: VAULT, applet: "parachute:journal" }] } } }) as { id: string };
   try {
     await page.goto("/");
     const bar = page.getByRole("navigation", { name: "Bar" });

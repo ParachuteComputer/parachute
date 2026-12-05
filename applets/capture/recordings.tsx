@@ -6,7 +6,8 @@
 // the type Capture's record names in `opens`, so Vault lists them as a table) and the app carries the sound onto it part
 // by part (vault.attachRecording); the hub writes each part's words into the note, and once stopped the note keeps it as
 // one file. A send cut off goes on from where it stopped. Each recording stays on this device until it is removed.
-// A recording's note, tapped anywhere in the app, opens here (`opens`): its words, and the sound when this device has it.
+// A recording's note handed to Capture (open-with offers it to a copy of Capture through `opens`; Parachute's own are
+// not open-with's to offer, so there it opens in Vault) shows here: its words, and the sound when this device has it.
 import { useEffect, useRef, useState } from "react";
 import { Button, Drawer, Field, link, List, Loading, Note, Problem, toast, vault, voice, when } from "parachute";
 
@@ -209,8 +210,8 @@ export function RecordingList({ r }: { r: Recorder }) {
   </>;
 }
 
-/** A recording's note, opened here from anywhere in the app (`opens`: a `recording` in Recordings/): its words as the
- *  hub wrote them, and its sound when this device still has the recording. */
+/** A recording's note handed to Capture (`opens`: a `recording` in Recordings/): its words as the hub wrote them, and
+ *  its sound when this device still has the recording. */
 export function OpenedRecording({ id, r, close }: { id: string; r: Recorder; close: () => void }) {
   const [rec, setRec] = useState<{ id: string; path: string; body?: string } | null | undefined>(undefined);
   const [failed, setFailed] = useState<unknown>(null);

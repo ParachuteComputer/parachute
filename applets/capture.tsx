@@ -13,9 +13,10 @@
 //
 // And long recordings (T-582: Parachute's own Recorder until then, folded in here; ./recordings): Long recording keeps
 // what it hears on this device as it goes, with no length but the storage's; Stop names it and sends it to Recordings/
-// as one note with its words and one sound file. A recording's note, tapped anywhere in the app, opens here (`opens`).
+// as one note with its words and one sound file. A recording's note handed to it (open-with, for a copy of Capture in a
+// vault, through `opens`) shows here with its words.
 import { useEffect, useRef, useState } from "react";
-import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, Page, Problem, ready, Record, Row, Said, toast, useSaved, useSettings, useTranscripts, vault, vaults, when, Write } from "parachute";
+import { Button, Drawer, Empty, Field, link, List, Loading, onBack, onLaunch, onOpen, Page, Problem, ready, Record, Row, Said, toast, useSaved, useSettings, useTranscripts, vault, vaults, when, Write } from "parachute";
 import { LiveRecording, OpenedRecording, RECORDING_CSS, RecordingList, useRecorder } from "./recordings";
 
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[] };
@@ -115,9 +116,13 @@ export default function Capture() {
   };
   const start = () => ready().then(load).catch((e: unknown) => setFailed(e));
   useEffect(() => {
+    // a recording's note handed over: as open-with does (`opens`: a copy of Capture in a vault is offered recording
+    // notes), or as a launch naming a record
     const take = (l: { record?: string } | null | undefined) => { if (l?.record) setOpened(l.record); };
-    ready().then((r: { launch?: { record?: string } }) => { take(r.launch); return rec.start(); }, () => {});
-    return onLaunch(take);
+    const given = (o: { note?: { id: string } } | null | undefined) => { if (o?.note?.id) setOpened(o.note.id); };
+    ready().then((r: { launch?: { record?: string }; open?: { note: { id: string } } }) => { take(r.launch); given(r.open); return rec.start(); }, () => {});
+    const offs = [onLaunch(take), onOpen(given)];
+    return () => offs.forEach((off) => off());
   }, []);
   useEffect(() => {
     // the vault it works in: the one it runs in, which `vaults` marks here, and only to write. Given another (a copy's

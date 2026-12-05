@@ -65,7 +65,7 @@ import { createThemeModule } from "../applet/modules/theme";
 import { tokensNow } from "../theme/store";
 import { createAppModule, notTapped } from "../applet/modules/app";
 import { createVoiceModule } from "../applet/modules/voice";
-import { longDepsFor, recordingSource, tellLive } from "../shell/recorder/forApplet";
+import { longDepsFor, longSubjects, recordingSource, tellLive } from "../shell/recorder/forApplet";
 import { liveNow, sheetOf, sheetRecording } from "../shell/recorder";
 import { createVaultsModule } from "../applet/modules/vaults";
 import { MAX_TOTAL as IMPORT_MAX } from "../kit/zip";
@@ -154,9 +154,8 @@ export const APPROVALS_WAIT_MS = 1500;
 const startedByTap = new Map<string, boolean>();
 /** The entries a start led to (start.ts), and whether the person chose that applet as home on this device. */
 const startedAtStart = new Map<string, { chosen: boolean; vault: string; noteId: string }>();
-/** The device's recordings an applet took over from one retired (T-582): Capture lists, plays and sends the ones
- *  Recorder kept (its subject: the home vault's `parachute:recorder`), so none made before is lost. */
-const inheritsOf = (noteId: string): string[] => { const h = homeVault(); return h && officialOf(noteId) === "capture" ? [subjectOf(h.key, "parachute:recorder")] : []; };
+/** Whose the device's long recordings are, for an applet in vault `key` (shell/recorder/forApplet.ts longSubjects). */
+const longSubjectsOf = (key: string, noteId: string) => longSubjects(key, noteId, homeVault()?.key ?? null, officialOf(noteId) === "capture");
 
 /** The entries a start ran by itself (the home chosen here), with no tap: they stop if the settings stop naming it. */
 const startedAsHome = new Set<string>();
@@ -725,7 +724,7 @@ export default function AppletScreen() {
     ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
       { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
         // its own long recordings (voice.recordings), for attachRecording
-        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => recordingSource(subjectOf(rec.key, entry.noteId), id, h.key, inheritsOf(entry.noteId)) } : {}) })))(rec),
+        ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),
     createAppModule(entry.app, appDeps((href) => navRef.current(href), () => frameEl.current,
       { pick: device.pick, choose: async (accept, multiple) => (await device.choose(accept, multiple)).map((f) => ({ name: f.name, type: f.type, size: f.size, file: chosen.current.add(f) })) },
@@ -737,7 +736,7 @@ export default function AppletScreen() {
       record: (max, id) => (liveNow() && sheetRecording() !== sheetOf(subjectOf(rec.key, entry.noteId)) ? Promise.reject(new ContractError(ERROR_CODES.failed, "a recording is going: stop it first")) : tappingIn(() => frameEl.current)
         ? device.record(max, id ? (sealed, recording) => sessionNow.current?.sendEvent("voice.part", { id, recording, sealed }) : undefined) : Promise.reject(notTapped())),
       // the long recorder (docs/design/RECORDER.md): its own recordings, kept on this device as they are heard
-      long: longDepsFor(subjectOf(rec.key, entry.noteId), () => tappingIn(() => frameEl.current), notTapped, inheritsOf(entry.noteId)) }),
+      long: ((l) => longDepsFor(l.subject, () => tappingIn(() => frameEl.current), notTapped, l.inherits))(longSubjectsOf(rec.key, entry.noteId)) }),
     createStorageModule(entry.app.includes("storage"), storageFor(subjectOf(rec.key, entry.noteId))),
     // what the kit saves as the person goes (drafts, where it was): every applet's, the same store as `storage`
     // only while it is allowed: a frame still going for a moment after Revoke leaves nothing behind
@@ -779,8 +778,9 @@ export default function AppletScreen() {
   resendRef.current = router ? (note, id) => router.call("vault", "attachRecording", { noteId: note, recording: id, transcribe: true }, grant) : null;
   useEffect(() => { const m = vaultModRef.current; return () => m?.stop(); }, [router]);
   // its own long recording as it goes (`voice.live`): the time, the levels, and when it ends
-  const voiceSubject = rec && entry?.manifest.reach?.includes("voice") ? subjectOf(rec.key, entry.noteId) : null;
-  useEffect(() => (voiceSubject && entry ? tellLive(voiceSubject, (going) => sessionNow.current?.sendEvent("voice.live", going), inheritsOf(entry.noteId)) : undefined), [voiceSubject]); // eslint-disable-line react-hooks/exhaustive-deps
+  const voice = rec && entry?.manifest.reach?.includes("voice") ? longSubjectsOf(rec.key, entry.noteId) : null;
+  const voiceKey = voice ? [voice.subject, ...voice.inherits].join("\n") : null;
+  useEffect(() => (voice ? tellLive(voice.subject, (going) => sessionNow.current?.sendEvent("voice.live", going), voice.inherits) : undefined), [voiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the note it is handed: one it claims, never its own note, and only to the code that was allowed
   const note = loaded.state === "ok" ? loaded.note : null;

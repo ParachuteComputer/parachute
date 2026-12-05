@@ -7,6 +7,17 @@ import { deviceRecorder, liveNow, sheetOf, pauseRecording, recordsInBackground, 
 import type { Live, Rec, Sent } from "./types";
 import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
+import { subjectOf } from "../../applet/grants";
+
+/** Whose the device's long recordings are, for an applet `noteId` running in vault `key`: its own subject; but
+ *  Parachute's Capture (`capture`) keeps them under the home vault's, whichever vault it works in (its pick, its "to"
+ *  line), so its list is the same from every vault (T-582). `inherits`: the ones it lists too: Recorder's, retired into
+ *  Capture (the home vault's `parachute:recorder`), so none kept on a device before is lost, and its own in this vault. */
+export function longSubjects(key: string, noteId: string, homeKey: string | null, capture: boolean): { subject: string; inherits: string[] } {
+  if (!homeKey || !capture) return { subject: subjectOf(key, noteId), inherits: [] };
+  const here = subjectOf(key, noteId), home = subjectOf(homeKey, noteId);
+  return { subject: home, inherits: [subjectOf(homeKey, "parachute:recorder"), ...(here !== home ? [here] : [])] };
+}
 
 /** Whether a recording going is this applet's (or one it took over: `inherits`): the native recorder says its subject
  *  in plain text (native.ts). */
@@ -52,7 +63,8 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
       if (rec && !sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id);
     },
     now: mine,
-    recordings: async () => { const r = await deviceRecorder(); return (await Promise.all([subject, ...inherits].map((s) => r.list(s).catch(() => [] as Rec[])))).flat().map(toKept); },
+    // (its own list failing says so; one it took over that can't be read is left out)
+    recordings: async () => { const r = await deviceRecorder(); return [...await r.list(subject), ...(await Promise.all(inherits.map((s) => r.list(s).catch(() => [] as Rec[])))).flat()].map(toKept); },
     part: async (id, n) => (await deviceRecorder()).part(await by(id), id, n),
     rename: async (id, name) => (await deviceRecorder()).rename(await by(id), id, name),
     remove: async (id) => (await deviceRecorder()).remove(await by(id), id),
@@ -79,14 +91,15 @@ const sentWhileGoing = new Map<string, Sent>();
 
 /** One of this applet's recordings, for a send to `vault` (null: not one of its own). One still going can be sent
  *  too: the parts that are whole (vault.attachRecording, as a note made with the quick recorder fills while it goes). */
-export async function recordingSource(subject: string, id: string, vault: string, inherits: readonly string[] = []): Promise<RecordingSource | null> {
+export async function recordingSource(subject: string, id: string, vault: string, inherits: readonly string[] = [], sheetFor: string = subject): Promise<RecordingSource | null> {
   const r = await deviceRecorder();
   // its own (or one it took over: `inherits`), or one its quick sheet made for a note (the sheet's own subject: never in
   // its list, and let go here once it is sent)
-  const h = await holder([subject, ...inherits, sheetOf(subject)], id);
+  // (`sheetFor`: the subject its quick sheet records under, when its long recordings are kept under another)
+  const h = await holder([subject, ...inherits, sheetOf(sheetFor)], id);
   if (!h) return null;
   const of = h.of, found = h.rec;
-  const going = found.state !== "done", sheet = of !== subject;
+  const going = found.state !== "done", sheet = of === sheetOf(sheetFor);
   // what this page sent is the newest it knows (every send's note lands here first; one on the device may have failed)
   const mem = sentWhileGoing.get(id);
   const rec = mem ? { ...found, sent: mem } : found;

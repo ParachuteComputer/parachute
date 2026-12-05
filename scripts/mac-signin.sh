@@ -105,7 +105,7 @@ ax wait "Open work" 20 || fail "the other vault isn't offered to open"
 shot 14b-settings-vaults
 ax dump > "$out/14-settings-ui.txt" 2>&1 || true
 ax press-link "Applets" || fail "no Applets on the bar"
-ax wait "write a line, see your days" 40 || fail "the list of applets didn't open"
+ax wait "write it down, say it, or record as long as you like: it lands in Inbox/, or where you choose" 40 || fail "the list of applets didn't open"
 sleep 2
 shot 14-list
 # the sidebar (docs/LOOK.md): a window as wide as the screen stands the bar down the left edge; light, then dark

@@ -1,6 +1,6 @@
 // An applet's own view of the device's recorder (forApplet.ts): only its recording, told as it goes.
 import { afterEach, describe, expect, it } from "vitest";
-import { tellLive, longDepsFor, toKept } from "./forApplet";
+import { tellLive, longDepsFor, longSubjects, recordingSource, toKept } from "./forApplet";
 import { nativeRecorder } from "./native";
 import { refreshLive, setRecorderBackend } from "./index";
 import type { Live, RecorderBackend } from "./types";
@@ -81,5 +81,38 @@ describe("the native recorder's calls", () => {
     const r = nativeRecorder(async <T,>(cmd: string, args?: Record<string, unknown>) => { calls.push([cmd, args]); return null as T; });
     await r.pause(`home${NUL}n1`); await r.resume(null); await r.stop(null); await r.stop(`home${NUL}n1`);
     expect(calls).toEqual([["rec_pause", { subject: "home | n1" }], ["rec_resume", { subject: null }], ["rec_stop", { subject: null }], ["rec_stop", { subject: "home | n1" }]]);
+  });
+});
+
+describe("Capture's long recordings (T-582: Recorder folded into Capture)", () => {
+  const rec = (id: string) => ({ id, name: id, started: 1, seconds: 3, parts: 1, bytes: 9, type: "audio/ogg", state: "done" as const });
+  /** A device holding recordings by subject; removes and renames say which subject they were asked of. */
+  function device(held: Record<string, ReturnType<typeof rec>[]>): RecorderBackend {
+    return { ...backend(() => null), list: async (s) => held[s] ?? [],
+      rename: async (s, id) => { asked.push(`rename ${s} ${id}`); }, remove: async (s, id) => { asked.push(`remove ${s} ${id}`); } };
+  }
+  it("are kept under the home vault's Capture whichever vault it works in, and list Recorder's and its own in that vault", () => {
+    expect(longSubjects("letters", "parachute:capture", "kitchen", true)).toEqual({ subject: `kitchen${NUL}parachute:capture`, inherits: [`kitchen${NUL}parachute:recorder`, `letters${NUL}parachute:capture`] });
+    expect(longSubjects("kitchen", "parachute:capture", "kitchen", true)).toEqual({ subject: `kitchen${NUL}parachute:capture`, inherits: [`kitchen${NUL}parachute:recorder`] });
+    // any other applet: its own subject, in the vault it runs in
+    expect(longSubjects("letters", "01APPLET", "kitchen", false)).toEqual({ subject: `letters${NUL}01APPLET`, inherits: [] });
+  });
+  it("list what Recorder kept on the device with Capture's own, and name or remove each where it is kept", async () => {
+    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", "kitchen", true);
+    setRecorderBackend(device({ [subject]: [rec("r1capture")], [inherits[0]]: [rec("r2recorder")] }));
+    const deps = longDepsFor(subject, () => true, () => new Error("no tap"), inherits);
+    expect((await deps.recordings()).map((r) => r.id)).toEqual(["r1capture", "r2recorder"]);
+    await deps.rename("r2recorder", "Bee course");
+    await deps.remove("r1capture");
+    expect(asked).toEqual([`rename ${inherits[0]} r2recorder`, `remove ${subject} r1capture`]);
+  });
+  it("send one Recorder kept as a recording of its own: kept on the device once sent, never let go as a quick sheet's is", async () => {
+    const { subject, inherits } = longSubjects("kitchen", "parachute:capture", "kitchen", true);
+    setRecorderBackend(device({ [inherits[0]]: [rec("r2recorder")] }));
+    const src = await recordingSource(subject, "r2recorder", "kitchen", inherits);
+    expect(src).not.toBeNull();
+    expect(src!.failed).toBeUndefined();
+    await src!.keep({ note: "n1", vault: "kitchen", parts: [], done: true, transcribe: true } as never);
+    expect(asked.filter((a) => a.startsWith("remove"))).toEqual([]);
   });
 });

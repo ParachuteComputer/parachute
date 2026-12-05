@@ -109,6 +109,7 @@ const kit: Record<string, unknown> = {
   ready: vi.fn(async () => ({})),
   onBack: vi.fn(() => () => {}),
   onLaunch: vi.fn(() => () => {}),
+  onOpen: vi.fn(() => () => {}),
   vault, vaults,
 };
 (globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice };
@@ -424,10 +425,10 @@ describe("Capture's long recordings", () => {
     expect(removeKept).not.toHaveBeenCalled();
   });
 
-  it("a recording's note the app opens here shows its words, and its sound when this device has it", async () => {
+  it("a recording's note handed to it (open-with, as for a copy of Capture) shows its words, and its sound when this device has it", async () => {
     const note = make({ path: "Recordings/2026/12-01/10-00 Bee course", body: "# Bee course\n\nThe queen lays in spring.", types: ["recording"] });
     kept = [keptRec({ sent: { note: note.id, parts: 6, done: true, transcribe: true } })];
-    (kit.ready as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ launch: { record: note.id } });
+    (kit.ready as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ open: { note: { id: note.id, path: note.path }, screen: "home" } });
     render(<Capture />);
     const drawer = await screen.findByRole("dialog");
     await within(drawer).findByText("The queen lays in spring.");

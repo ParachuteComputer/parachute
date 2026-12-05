@@ -161,11 +161,14 @@ applets are Vault and Capture now. Capture is a folder applet; this file is its 
 **Long recording** button; while it records, the time, the shape, Pause and Stop. Stop opens the recording: play it,
 name it, **Send to your vault**. Sending makes a note in `Recordings/<year>/<month-day>/<time> <name>`, typed `recording`,
 and carries the sound onto it (`vault.attachRecording`) as one file with its words. Capture's record has access to
-`Recordings/` and `opens: [{ type: "recording", path: "Recordings/" }]`, so a recording's note tapped in the app opens in
-Capture (its words, and the sound while the device still has it). The sound is kept on the device as heard
-(`voice.start`) until removed. The list says where each recording is: on this device, sent, recovered, and it includes
-the ones the old Recorder kept on a device: the shell passes Recorder's old subject as `inherits`
-(`src/shell/recorder/forApplet.ts`, `longDepsFor` and `recordingSource`). There is no box for tags of the person's own:
+`Recordings/` and `opens: [{ type: "recording", path: "Recordings/" }]`: its notes there are typed `recording`, so Vault
+lists them as a table. Parachute's own applets aren't offered by open-with, so a recording's note tapped in the app opens
+in Vault, as it did with Recorder; a copy of Capture made one's own is offered it, and shows its words and the sound
+while the device still has it (`ready().open`, `onOpen`). The sound is kept on the device as heard (`voice.start`) until
+removed. The recordings are the home vault's Capture's on the device, whichever vault Capture works in (its pick, its
+"to" line), so its list is the same from every vault; it also lists the ones the old Recorder kept on a device and any
+made under Capture in another vault before (`src/shell/recorder/forApplet.ts` `longSubjects`, passed to `longDepsFor`
+and `recordingSource` as `inherits`). There is no box for tags of the person's own:
 an applet may give a note only the types its card names (`src/applet/modules/vault.ts` `unnamed`), so more types are a
 line in `opens` for someone who makes it their own, and any tag is one tap away in Vault. In a browser it says "Keep
 Parachute in front while it records". Make it mine copies Capture like the others.
