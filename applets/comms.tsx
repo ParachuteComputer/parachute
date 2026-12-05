@@ -525,17 +525,11 @@ export function createStore(): CommsStore {
   return { nextBatch: null, directRooms: new Set(), rooms: {} };
 }
 
-/** `fillOnly`: state from history (older than what the room holds) fills what it lacks, never replacing it. */
+/** `fillOnly`: state from history, older than what the room holds. Sync always sends a room's current name, alias,
+ *  avatar and bridge, so history adds only a member sync hasn't loaded (a lazy-loaded older sender). */
 function applyStateEvent(room: RoomRecord, ev: MxEvent, fillOnly = false): void {
   const c = ev.content ?? {};
-  if (fillOnly) {
-    const known = ev.type === "m.room.member" ? Boolean(ev.state_key && room.members[ev.state_key])
-      : ev.type === "m.room.name" ? room.roomName !== null
-      : ev.type === "m.room.canonical_alias" ? room.canonicalAlias !== null
-      : ev.type === "m.room.avatar" ? room.roomAvatar !== null
-      : room.bridge !== null;
-    if (known) return;
-  }
+  if (fillOnly && (ev.type !== "m.room.member" || !ev.state_key || room.members[ev.state_key])) return;
   if (ev.type === "m.room.name") {
     room.roomName = typeof c.name === "string" && c.name.trim() ? c.name.trim() : null;
   } else if (ev.type === "m.room.canonical_alias") {
