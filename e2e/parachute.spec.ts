@@ -48,6 +48,9 @@ test("Parachute's own Capture runs with no card, and the hub is never asked for 
 
 test("a vault's note that copies Capture exactly (path, manifest, name, code) is an ordinary applet: its card asks", async ({ page }) => {
   // what a vault writer (an AI, a token, the hub) can do: put Parachute's own words in the vault
+  // (its own file too, Applets/Capture/recordings: Capture is a folder applet since T-582)
+  const file = await api(hub(), "POST", "notes", { path: `${record.path}/recordings`, content: readFileSync(join(root, "applets/capture/recordings.tsx"), "utf8"), tags: [], extension: "tsx" });
+  copies.push(file.id);
   const copy = await api(hub(), "POST", "notes", { path: record.path, content: body, tags: record.tags, metadata: record.fields, extension: record.extension });
   copies.push(copy.id);
   await page.goto(`/v/${VAULT}/a/${copy.id}`);
