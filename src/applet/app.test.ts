@@ -53,6 +53,9 @@ describe("metadata.app", () => {
       expect(appHref(bad), bad).toBe(false);
     for (const bad of ["/v/home/n/01X?room=parachute", "/?room=x", "/v/home/a/01R?screen=x", "/v/home/a/01R?room=", "/v/home/a/01R?room=a/b", `/v/home/a/01R?event=${ev}&room=x`,
       "/v/home/a/01R?room=x&event=zz", "/v/home/a/01R?room=x&next=/settings", "/v/home/a/01R?room=x#h", "/v/home/a/../../settings?room=x", "/v/home/a/01R??room=x"]) expect(appHref(bad), bad).toBe(false);
+    // Connect an AI, the app's own screen (T-582), exactly: nothing under it, no query
+    expect(appHref("/connect")).toBe(true);
+    for (const bad of ["/connect/x", "/connect?x=1", "/connect/", "/connected"]) expect(appHref(bad), bad).toBe(false);
     for (const bad of ["//evil.example", "https://evil.example", "/settings", "/add", "/applets/x", "/applets?x=1", "/v/k/n/x?y=1", "/v/k/x/y", "/oauth/callback", "javascript:alert(1)",
       // what the browser would read as another address: a backslash, encoded or plain dot segments, a stripped tab
       "/v/kitchen/n/a\\..\\..\\..\\..\\settings", "/v/%2e%2e/n/x", "/v/%2E%2E", "/v/k/n/..", "/v/../a/x", "/v/k/n/a\t", "/v/k/n/a\n"]) expect(appHref(bad), bad).toBe(false);
