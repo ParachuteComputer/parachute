@@ -35,6 +35,7 @@ import { notTapped } from "../applet/modules/app";
 import { frontOf, mayIn, toWriteIn } from "../vault/newVaults";
 import { aiPageFor, openOtherVault, otherVaults } from "./vaultList";
 import { relistVaults, SOON_MS } from "../vault/newVaults";
+import { goTo } from "../vault/hubPage";
 
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
 const doors = new Map<string, Promise<"records" | "notes">>();
@@ -163,12 +164,12 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       newVault: async (share?: { vault: string; folder: string }) => {
         if (!l.tapped()) throw notTapped();
         const to = share ? `/vaults/new?${new URLSearchParams({ share: share.vault, folder: share.folder })}` : "/vaults/new";
-        if (l.go) l.go(to); else window.location.assign(to);
+        if (l.go) l.go(to); else await goTo(to);
       },
       moves: { tapped: l.tapped },
       openOther: async (ref: string) => {
         if (!l.tapped()) throw notTapped();
-        window.location.assign(await openOtherVault(ref, opts.back()));
+        await goTo(await openOtherVault(ref, opts.back()));
       },
     }))(opts.lists) : {}),
     // this device's Parachute signed in as an app: its writes are its key's, named for this client id (core keys.ts)
@@ -279,7 +280,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       // to Sharing, not to a record Vault was opened on
       back.searchParams.delete("record");
       back.searchParams.set("show", "sharing");
-      window.location.assign(await askManage(rec(key), `${back.pathname}${back.search}`, applet));
+      await goTo(await askManage(rec(key), `${back.pathname}${back.search}`, applet));
     },
     async giveKey(key, k) {
       const v = rec(key);

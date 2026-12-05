@@ -106,7 +106,9 @@ Three layers, from what no record can touch to what is most yours.
    the phone's Back close the sheet, and only the sheet; the browser's Back leaves the screen as before.
    On Android, the sign-in's pages (the hub's) leave the webview's history once the app has its answer
    (`src-tauri/src/lib.rs`, `signin_return`), so the phone's Back at the first screen leaves the app rather than
-   showing the hub's "Approve Parachute?" page. `e2e/back.spec.ts` and `e2e/backnames.spec.ts` hold it.
+   showing the hub's "Approve Parachute?" page. `e2e/back.spec.ts` and `e2e/backnames.spec.ts` hold it. On desktop the
+   hub's pages are never in the app's history: they open in a window of their own (`src/vault/hubPage.ts`), the app
+   shows "Signing in" meanwhile, the return takes that screen's place, and Back to one left behind steps on past it.
    **Not held yet: the same spot on Settings.** Settings is drawn again when you come back to it, and each engine
    restores its scroll in its own way: Chrome gets it right (the spec checks it there), Android's WebView came back
    about 390 px lower (the 12-01 walk on a virtual phone), WebKit sometimes lands short (seen once in CI). That is for

@@ -7,6 +7,7 @@ import { useLocation } from "react-router";
 import { askOwnWrite } from "../vault/reach";
 import { clearWriteAsk, markDraftReturn, onWriteAsk } from "../vault/writeAsk";
 import { findVault, hostOf } from "../vault/store";
+import { goTo } from "../vault/hubPage";
 
 export default function WriteAsk() {
   const [key, setKey] = useState<string | null>(null);
@@ -28,7 +29,7 @@ export default function WriteAsk() {
       const to = await askOwnWrite(key, `${location.pathname}${location.search}`);
       // from a note's editor, the words typed come back with the person (views/NoteEdit.tsx)
       markDraftReturn(/^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(location.pathname));
-      window.location.assign(to);
+      await goTo(to);
     }
     catch (e) { setBusy(false); setError(e instanceof Error ? e.message : "Your hub didn't answer."); }
   };

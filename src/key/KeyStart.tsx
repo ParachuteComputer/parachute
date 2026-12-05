@@ -5,6 +5,7 @@ import { createKey, errorText, importKey, type KeyInfo } from "./key";
 import { Npub } from "./Npub";
 import { CLOUD, CLOUD_NAME } from "../vault/parachute";
 import { signInWords, startSignIn } from "../vault/signInFlow";
+import { goTo } from "../vault/hubPage";
 
 /** Getting a key into the app, in the order most people need: pair it from a device that has it, make a new one, or
  *  (advanced) paste it. On first run this is the first screen, and the two ways in that need no key come first:
@@ -22,7 +23,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
     setBusy(true); setError(null);
     try {
       const next = await startSignIn(CLOUD, "mine", false);
-      if ("go" in next) window.location.assign(next.go); else nav("/add");
+      if ("go" in next) await goTo(next.go); else nav("/add");
     } catch (e) { setError(signInWords(e)); setBusy(false); }
   }
   async function make() {

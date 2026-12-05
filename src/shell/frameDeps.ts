@@ -29,6 +29,7 @@ import { barOwnIds, bundleMissing, bundleNewer, barNow, openBundleNow, pinApplet
 import { offered, offersIn, offersOwn, namesApplet, type Bundle } from "./bundles";
 import { chooseStart, forgetStart, START_WAIT_MS } from "./start";
 import { parachutesNow } from "./parachutes";
+import { goTo } from "../vault/hubPage";
 
 /** The bar and the home as the frame may see them, and the two changes it may ask for on a tap. A frame's tap can't
  *  tell which of its elements was tapped, so a frame of the person's (from their vault) only writes the settings note:
@@ -100,7 +101,7 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
     // only a vault the shell itself found on offer: the sheet below never words what a frame made up
     if (!newVaultsOn(hub).includes(vault)) throw new Error("not_allowed");
     await confirmed(from, { title: `Add ${vault}?`, body: `Your frame asks to add the vault ${vault} from ${hostOf(hub)}. Your hub asks you to approve it first, unless you already have.`, act: "Add it" });
-    window.location.assign(await startAddVault(hub, vault));
+    await goTo(await startAddVault(hub, vault));
   },
   dismissVault: (hub, vault) => dismissVault(hub, vault),
   // pinning one the person's AI just made answers it too (shell/newApplets.ts)

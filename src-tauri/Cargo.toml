@@ -13,6 +13,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
+# build.rs reads capabilities/app.json to hold it to the app's commands
+serde_json = "1"
 
 [dependencies]
 # Pinned to the Tauri and wry versions the Android webview overrides (gen/android/.../RustWebView.kt, Ipc.kt) were

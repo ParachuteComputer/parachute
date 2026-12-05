@@ -124,6 +124,7 @@ import { ContractError, ERROR_CODES, plain } from "../applet/contract";
 import { failureNow, settled, type Failure } from "../vault/failure";
 import { OtherHomes } from "./HomeChoice";
 import { siteOf } from "../vault/site";
+import { goTo } from "../vault/hubPage";
 
 const grants = deviceGrants();
 
@@ -925,7 +926,7 @@ export default function AppletScreen() {
   }
   // a vault picked that this device doesn't hold: its hub is asked for read (write, where Journal or Capture keeps notes)
   const openPicked = (r: VaultRef, level: "read" | "write" = ownName && pickNow.one ? "write" : "read") => void askVault({ issuer: r.hub, vault: r.vault }, level, "open", `${location.pathname}${location.search}`)
-    .then((url) => window.location.assign(url), (e: unknown) => setPickError(e instanceof Error ? e.message : "Its hub didn't answer."));
+    .then((url) => goTo(url), (e: unknown) => setPickError(e instanceof Error ? e.message : "Its hub didn't answer."));
   const savePick = (ticked: VaultRef[]) => void (async () => {
     setPickError(null);
     let mine: Content | null;
@@ -1119,7 +1120,7 @@ export default function AppletScreen() {
               // tapped on the screen a start led to: their choice of it as home, recorded with the grant when the hub says
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
-              .then((url) => window.location.assign(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your hub didn't answer."));
+              .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your hub didn't answer."));
             return;
           }
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);

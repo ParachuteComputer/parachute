@@ -16,6 +16,7 @@ import { findVault, listVaults, type VaultRecord } from "./store";
 import { homeVault } from "../shell/frameSource";
 export { canWrite, clearWriteAsk, forgetOwnWrite, needWrite, NeedsWriteError, noteOwnWrite, onWriteAsk, ownWrite, pendingWriteAsk } from "./writeAsk";
 import { ownWrite } from "./writeAsk";
+import { goTo } from "./hubPage";
 
 /** What an applet needs of its vault at the hub: write when its manifest adds or changes notes, else read. */
 export const appletLevel = (m: Pick<Manifest, "allow">): Level => (m.allow.some((r) => r.verbs.some((v) => v !== "read")) ? "write" : "read");
@@ -65,7 +66,7 @@ export async function narrowIfWider(key: string, back: string): Promise<string |
  *  at once), and come back to `back`. */
 export async function giveBack(key: string, back: string): Promise<void> {
   const url = await narrowIfWider(key, back).catch(() => null);
-  if (url) window.location.assign(url);
+  if (url) await goTo(url);
 }
 
 // ── asking for write, for a change the person makes ──
