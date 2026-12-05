@@ -219,7 +219,8 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
   expect([settings.bar, settings.start]).toEqual([undefined, undefined]);
   // again: nothing changes (Simplified's own places stay first)
   expect(install()).toContain("bundle simple: unchanged");
-  if (!hadCapture) for (const n of await tagged("applet")) if (n.path.startsWith("Applets/Capture")) await api(hubState(), "DELETE", `notes/${n.id}`);
+  // (Capture's own files too, Applets/Capture/<file>: records of no tag)
+  if (!hadCapture) for (const n of (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Applets/Capture")}&limit=50`)) as Row[]) await api(hubState(), "DELETE", `notes/${n.id}`);
 });
 
 test("scripts/install-applets.ts --parachute: filters Parachute's own applets in the bundle record", async () => {
