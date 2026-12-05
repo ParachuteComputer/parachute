@@ -2,7 +2,7 @@
 // as a person would in the web build: a voice note recorded on the shell's own sheet (Chromium's fake microphone, in
 // this file's own launch options), sent to a real Buzz relay and played back; a link opened; a file saved; a file
 // picked on the shell's picker and uploaded; a draft kept across reopening the applet; and a journal voice entry
-// attached to its note with transcription asked. The rooms test needs our Buzz relay (e2e/services/README.md); the
+// attached to its note with transcription asked. The room test (e2e/fixtures/device-probe.tsx) needs our Buzz relay (e2e/services/README.md); the
 // journal test runs on any hub.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -5,7 +5,6 @@
 //   node seed.mjs mail <dir>            alice, bob and uni@test.test; Uni's mail shared with alice; the gateway's config
 //   node seed.mjs relay <dir>           the relay's owner lets alice, bob and Uni's key (unibot) in, as on a relay
 //                                       people use: a spec connects them before it makes its rooms
-//   node seed.mjs matrix <dir>          alice and bob on the homeserver, the Garden and Kitchen rooms, their tokens
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { randomBytes } from "node:crypto";
@@ -14,11 +13,10 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure
 import WebSocket from "ws";
 
 const [step, dir] = process.argv.slice(2);
-if (!step || !dir) throw new Error("usage: node seed.mjs <keys|mail-bootstrap|mail|relay|matrix> <dir>");
+if (!step || !dir) throw new Error("usage: node seed.mjs <keys|mail-bootstrap|mail|relay> <dir>");
 const env = (k, d) => process.env[k] || d;
 const STALWART = `https://127.0.0.1:${env("STALWART_PORT", "18443")}`;
 const SETUP = `http://127.0.0.1:${env("STALWART_SETUP_PORT", "18080")}`;
-const MATRIX = `http://127.0.0.1:${env("MATRIX_PORT", "18008")}`;
 const RELAY = `ws://localhost:${env("RELAY_PORT", "3871")}`;
 const MAIL_URL = `http://127.0.0.1:${env("MAIL_PORT", "19951")}`;
 const CORE = "urn:ietf:params:jmap:core", MAIL = "urn:ietf:params:jmap:mail", STAL = "urn:stalwart:jmap";
@@ -53,7 +51,7 @@ const jmap = async (user, pw, calls, using = [CORE, MAIL, STAL, "urn:ietf:params
   return out;
 };
 
-const keysDir = join(dir, "keys"), mailDir = join(dir, "mail"), mxDir = join(dir, "matrix");
+const keysDir = join(dir, "keys"), mailDir = join(dir, "mail");
 const PEOPLE = ["owner", "alice", "bob", "unibot"];
 const pub = (n) => getPublicKey(Uint8Array.from(Buffer.from(read(join(keysDir, `${n}.hex`)), "hex")));
 
@@ -146,32 +144,4 @@ if (step === "keys") {
   await challenged; // resolves with the sign-in's answer
   for (const n of ["alice", "bob", "unibot"]) await send("EVENT", finalizeEvent({ kind: 9030, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["p", pub(n)]] }, sk));
   ws.close();
-} else if (step === "matrix") {
-  const C = `${MATRIX}/_matrix/client/v3`;
-  const j = async (m, p, tok, body) => {
-    const r = await fetch(C + p, { method: m, headers: { "content-type": "application/json", ...(tok && { authorization: `Bearer ${tok}` }) }, body: body && JSON.stringify(body) });
-    const t = await r.json(); if (!r.ok) throw new Error(`${m} ${p} ${r.status} ${t.errcode}: ${t.error}`); return t;
-  };
-  await until("the homeserver", async () => (await fetch(`${MATRIX}/_matrix/client/versions`)).ok);
-  if (existsSync(join(mxDir, "bob.token"))) {
-    const ok = await fetch(`${C}/account/whoami`, { headers: { authorization: `Bearer ${read(join(mxDir, "bob.token"))}` } });
-    if (ok.ok) process.exit(0);
-  }
-  const user = async (name) => {
-    const pw = hex(16);
-    const first = await (await fetch(`${C}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json();
-    const r = await j("POST", "/register", null, { username: name, password: pw, initial_device_display_name: "e2e",
-      auth: { type: "m.login.registration_token", token: "throwaway-registration", session: first.session } });
-    put(join(mxDir, `${name}.token`), r.access_token);
-    return { id: r.user_id, tok: r.access_token };
-  };
-  const a = await user("alice"), b = await user("bob");
-  const rooms = {};
-  for (const n of ["Garden", "Kitchen"]) {
-    const c = await j("POST", "/createRoom", b.tok, { name: n, preset: "private_chat", invite: [a.id] });
-    await j("POST", `/join/${encodeURIComponent(c.room_id)}`, a.tok, {});
-    rooms[n] = c.room_id;
-  }
-  for (const t of ["Hello from bob", "Second message from bob"])
-    await j("PUT", `/rooms/${encodeURIComponent(rooms.Garden)}/send/m.room.message/${hex(6)}`, b.tok, { msgtype: "m.text", body: t });
 } else throw new Error(`no step ${step}`);

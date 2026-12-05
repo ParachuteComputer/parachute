@@ -1,14 +1,11 @@
 # The services tests against real servers
 
-`e2e/services.spec.ts` runs in CI against fakes with real checks (`servers.ts`), and so does `e2e/manyrooms.spec.ts`
-(rooms put straight into the fake relay's store). These need real servers, and skip themselves when theirs isn't named:
+`e2e/services.spec.ts` runs in CI against fakes with real checks (`servers.ts`), and so do `e2e/service-nostr.spec.ts`,
+`e2e/service-http.spec.ts` and `e2e/service-techne.spec.ts`. These need real servers, and skip themselves when theirs isn't named:
 
 | Spec | Needs |
 |---|---|
-| `e2e/rooms.spec.ts`, `roomlinks`, `area`, `today`, `devices`, `approvals`, `unsent` | `BUZZ_RELAY` (a Buzz relay), `BUZZ_KEYS` (a folder with `owner.hex`, `alice.hex`, `bob.hex`) |
-| `e2e/mail.spec.ts` | `MAIL_BRIDGE` (the Uni app's mail gateway in front of a Stalwart), `BUZZ_KEYS` (also `unibot.hex`) |
-| `e2e/mailread.spec.ts` | the mail stack as above, and `STALWART` with `MAIL_SECRETS` (up.sh writes them): fixture messages are put straight into alice's Inbox |
-| `e2e/matrix.spec.ts`, `comms` | `MATRIX_HS` (a Matrix homeserver), `MATRIX_TOKENS` (a folder with `alice.token`, `bob.token`), `BUZZ_KEYS` |
+| `e2e/devices.spec.ts`, `approvals` | `BUZZ_RELAY` (a Buzz relay), `BUZZ_KEYS` (a folder with `owner.hex`, `alice.hex`, `bob.hex`) |
 | `e2e/airecipe.spec.ts` | no server: `PARACHUTE_CORE` from parachute-core's next (#180 on), whose hub hands an AI the applet recipe. It runs here because this workflow follows core's next; on an npm core without the recipe it skips |
 | `src-tauri/tests/services_real.rs` | `BUZZ_RELAY`, `MAIL_BRIDGE`, `BUZZ_KEYS` (the native side, not the browser) |
 
@@ -23,13 +20,13 @@ and on every pull request that changes more than docs. A skip there fails the ru
 ```sh
 e2e/services/up.sh                      # starts and seeds every server; writes e2e/.services/env
 set -a; . e2e/.services/env; set +a
-npx playwright test e2e/{airecipe,approvals,area,devices,comms,mail,mailread,matrix,roomlinks,rooms,today,unsent}.spec.ts --project=phone
+npx playwright test e2e/{airecipe,approvals,devices}.spec.ts --project=phone
 cargo test --manifest-path src-tauri/Cargo.toml --test services_real
 e2e/services/down.sh                    # removes the containers, their volumes and e2e/.services
 ```
 
 `up.sh` runs `compose.yml` as its own compose project (`SERVICES_PROJECT`, default `parachute-e2e`) on loopback ports
-(`RELAY_PORT` 3871, `STALWART_PORT` 18443, `STALWART_SETUP_PORT` 18080, `MAIL_PORT` 19951, `MATRIX_PORT` 18008); set
+(`RELAY_PORT` 3871, `STALWART_PORT` 18443, `STALWART_SETUP_PORT` 18080, `MAIL_PORT` 19951); set
 them to keep two sets on one machine apart. Every key and password is made up per run (`seed.mjs`) and kept in
 `SERVICES_DIR` (default `e2e/.services`, mode 700). Run again on a running set, it starts what stopped; after
 a setup that failed part way, or volumes removed by hand, run `down.sh` first.
@@ -63,13 +60,8 @@ Stalwart (the version production runs; its first setup and accounts are `seed.mj
 steps) with alice, bob and `uni@test.test`, and in front of it `mail/gateway.py`: a copy of the Uni app's mail gateway,
 which isn't in this repo (its header says what differs). Alice's and bob's keys map to their mailboxes (role `owner`),
 `unibot`'s to Uni's (role `uni`); Uni's mail is shared with alice, and Uni's outbound rules hold mail to bob for her.
-The browser can't call the gateway directly (it sends no CORS headers; the app's native side doesn't need them), so the
-spec starts a pass-through on `127.0.0.1:19952`, which the gateway accepts as an alias.
-
-## The Matrix homeserver
-
-tuwunel, registration by a throwaway token, federation off; alice and bob, in rooms named Garden and Kitchen. Matrix
-servers send CORS headers, so the browser reaches it directly.
+The native side (`src-tauri/tests/services_real.rs`) signs its requests to it; no browser spec uses it now that the
+Mail applet lives in a vault.
 
 ## The canary: the real services, daily
 

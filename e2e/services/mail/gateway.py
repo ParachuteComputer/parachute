@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A COPY of the Uni app's mail gateway, for the services specs only (e2e/mail.spec.ts, e2e/services/README.md). The
+# A COPY of the Uni app's mail gateway, for the services specs only (src-tauri/tests/services_real.rs, e2e/services/README.md). The
 # original runs on Uni's box; this copy differs only in: example hosts and addresses and the owner's name in the docs
 # below, UNI_MAIL_HOST (the address it listens on, so it can run in a container) and a loopback default for "public_url".
 # Its outbound rules' outcome ("needs-aaron") and refusal ("want Aaron to approve") are the original's, as the app sees

@@ -1,6 +1,6 @@
 // A People record ↔ a vCard. Only card facts cross; everything else on the record, and its body, stays in the vault.
 //
-// The card facts (docs/PEOPLE.md) and where they go:
+// The card facts (README.md, "What crosses") and where they go:
 //   phones    TEL (label → TYPE=cell/work/home, any other label as Apple/Android `itemN.X-ABLabel`)
 //   email     EMAIL;TYPE=pref (the primary), emails → more EMAIL
 //   address   ADR (the whole address in the street part, its lines kept)
