@@ -1,7 +1,7 @@
 // An applet from the person's own vault, opened while the self-test is still deciding (T-590): after every start or update
 // the screen said "Applets are off on this device until its self-test passes. See Settings." for the seconds it took,
 // and the app looked broken. It says it is checking; a pass opens it with no tap; only a run that fails says off, with
-// Try again and the way to Settings. The screen, the self-test runner, its gate, the vault client and the store are real.
+// the way to Settings, and Try again where a run can start. The screen, the self-test runner, its gate, the vault client and the store are real.
 // Faked: the network (the vault's answers) and the probe frames (jsdom has no sandboxed iframe or CSP to probe), which
 // answer as a sealed webview's would when the test lets them.
 // @vitest-environment jsdom

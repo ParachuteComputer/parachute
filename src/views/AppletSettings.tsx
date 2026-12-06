@@ -152,6 +152,8 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
   const run = useSelfTestRun();
   const [, setN] = useState(0);
   const failed = run.last?.checks.filter((c) => !c.ok) ?? [];
+  // the shell didn't say its version or webview: no run can start here, so none is offered
+  const cantRun = run.known && (!run.version || !run.runtime);
   // what each reaches is a choice only with more than one vault (vault/several.ts)
   const several = useSeveral();
   return (
@@ -162,10 +164,11 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
           : run.last ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`
+          : cantRun ? "Applets are off on this device: the self-test couldn't run (the app couldn't read its version or webview)."
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Run again</button>
+      {!cantRun && <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Run again</button>}
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
       {several && <><h4 className="settings-sub">Parachute's applets</h4>
