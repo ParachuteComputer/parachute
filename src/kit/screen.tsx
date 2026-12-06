@@ -424,7 +424,8 @@ export async function voiceNote<R extends Rec>(recording: Recording, create: (bo
 
 /** While a voice note waits for its words: `reload` every 10 seconds, twelve times, not for ever. `say(body)` is the
  *  line to show under a note still waiting (or null), `strip(body)` the note's text without the marker, and `again()`
- *  starts the count over (after a new recording). */
+ *  starts the count over (after a new recording, or a "Check again" by hand). `stalled`: the count ran out with a note
+ *  still waiting (no more reads by themselves): show a way to check again, which calls `again()` and reads once. */
 export function useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, { every = 10_000, times = 12 } = {}) {
   const [looks, setLooks] = useState(0);
   const waiting = bodies.some((b) => PENDING_ANY.test(b ?? ""));
@@ -437,9 +438,10 @@ export function useTranscripts(bodies: readonly (string | null | undefined)[], r
     return () => clearTimeout(t);
   }, [waiting, looks, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
-    say: (body: string | null | undefined) => (PENDING_ANY.test(body ?? "") ? (looks >= times ? "Still transcribing. It shows here once the hub has it." : "Transcribing…") : null),
+    say: (body: string | null | undefined) => (PENDING_ANY.test(body ?? "") ? (looks >= times ? "No words yet: still transcribing, or this hub doesn't transcribe" : "Transcribing…") : null),
     strip: (body: string | null | undefined) => (body ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, "").trim(),
     again: () => setLooks(0),
+    stalled: waiting && looks >= times,
   };
 }
 

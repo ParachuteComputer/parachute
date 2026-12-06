@@ -107,11 +107,13 @@ export async function readChanges(opts: {
   const raw = await get(`/${door}?${u.toString()}`);
   const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
   const page = all.slice(0, CHANGES_RECORDS).filter(plain) as Record<string, unknown>[];
+  // a live record's first line, as the hub's list carries it: one named by its id is called by it, as the notes list does
+  const words = new Map<string, { displayTitle: string | null; preview: string | null; types: string[] }>();
   const add = (c: Omit<Change, "key" | "mine" | "title" | "who" | "own" | "unnamed" | "from">, kind: "code" | "app" | null) => {
     const mine = self(c.via);
     // this device's Parachute keeping its own records (settings, approvals, saved views) isn't a change to show
     if (kind === "app" && mine) return;
-    out.push({ ...c, own: kind !== null, key: `${c.id}:${c.before ?? "new"}`, title: noteTitle({ id: c.id, path: c.path, createdAt: c.made ?? null, updatedAt: c.at }), mine, who: writerName(c.via, mine, { by: c.by, account }), from: writerKey(c.via, c.by, mine), unnamed: isUnnamed(c.via, mine, c.by, account) });
+    out.push({ ...c, own: kind !== null, key: `${c.id}:${c.before ?? "new"}`, title: noteTitle({ id: c.id, path: c.path, createdAt: c.made ?? null, updatedAt: c.at, ...(words.get(c.id) ?? {}) }), mine, who: writerName(c.via, mine, { by: c.by, account }), from: writerKey(c.via, c.by, mine), unnamed: isUnnamed(c.via, mine, c.by, account) });
   };
   /** A record's kept versions, newest first, as changes since then. */
   const fromRows = (id: string, path: string, rows: Row[], kind: "code" | "app" | null, gone: boolean, seen: string | null) => rows.forEach((v, i) => {
@@ -128,6 +130,7 @@ export async function readChanges(opts: {
     const id = r.id, path = typeof r.path === "string" ? r.path : id;
     const names = [...(Array.isArray(r.types) ? r.types : []), ...(Array.isArray(r.tags) ? r.tags : [])].filter((t): t is string => typeof t === "string");
     const kind = own({ path, extension: strOr(r.extension), names });
+    words.set(id, { displayTitle: strOr(r.displayTitle), preview: strOr(r.preview), types: (Array.isArray(r.types) ? r.types : []).filter((t): t is string => typeof t === "string") });
     const rows = rowsOf(await get(`/${door}/${encodeURIComponent(id)}/versions?limit=${VERSIONS}`).catch(() => null));
     fromRows(id, path, rows, kind, false, strOr(r.updatedAt));
     const created = strOr(r.createdAt);

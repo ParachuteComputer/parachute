@@ -15,9 +15,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, Other, PAGE, PLAIN, ReadProblem, Rec, Spec, TypeRow, VIEWS, View, Where, aOrAn, clean, dayOf, folderOf, isNotesFolder, isRef, kindOf, label, mayChange, mergeHead, opensWithItsName, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, aOrAn, clean, dayOf, folderOf, isNotesFolder, isRef, kindOf, label, listedIn, mayChange, mergeHead, opensWithItsName, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing } from "./sharing";
-import { ChangeView, ChangesScreen, Line, historyRows, opWord, same } from "./changes";
+import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
 import "./styles.css";
 
@@ -26,6 +26,13 @@ export default function Vault() {
   const [failed, setFailed] = useState<unknown>(null);
   const [at, setAt] = useSaved<At>("at", { vault: null, type: null, record: null });
   const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, ...next }));
+  // a [[wikilink]] followed from one note to another (this session): the note it came from, and where it was read, is a
+  // step under the one it leads to, so Back goes to it, at that place. Opening a note any other way starts it over
+  const [trail, setTrail] = useState<Step[]>([]);
+  const [readAt, setReadAt] = useState<{ id: string; scroll: number } | null>(null);
+  const trailTo = useRef<string | null>(null);
+  useEffect(() => { if (at.record !== trailTo.current) { trailTo.current = null; setTrail([]); setReadAt(null); } }, [at.record, at.vault]);
+  const follow = (to: string, from: Step) => { trailTo.current = to; setReadAt(null); setTrail((t) => [...t, from]); setAt((a: At) => ({ ...a, record: to, fresh: null })); };
   // one call a load (an applet has 60 calls in 10 s, contract.ts LIMITS: a screen busy with its own reads must not wait
   // behind Vault asking for its list's extras); the vaults not held and what is hidden are the list's own to ask
   // (each read numbered: an answer that comes after a newer read's is dropped, the newer one wins)
@@ -62,6 +69,10 @@ export default function Vault() {
     if (at.type || at.packs) steps.push({ label: "Types and tables", close: () => go({ type: null, record: null, tables: true }) });
     if (at.type && at.record) steps.push({ label: label(at.type), close: () => go({ record: null }) });
   } else if (v && (at.record || at.fresh)) steps.push({ label: notes, close: () => go({ record: null, fresh: null }) });
+  // (each note a wikilink was followed from, the newest on top: Back reads it again where it was left)
+  if (v && at.record && !at.sharing && !at.changes && !at.applets) trail.forEach((t, i) => steps.push({ label: t.title, close: () => {
+    trailTo.current = t.id; setTrail((was) => was.slice(0, i)); setReadAt({ id: t.id, scroll: t.scroll }); setAt((a: At) => ({ ...a, record: t.id, fresh: null }));
+  } }));
   // (held once for each, by its name; each Back calls the close of the screen on top now)
   const closes = useRef(steps);
   closes.current = steps;
@@ -89,11 +100,11 @@ export default function Vault() {
   if (at.changes) return <ChangesScreen v={v} open={(record) => go({ record, type: null, tables: false, fresh: null })} />;
   if (at.applets) return <AppletsScreen v={v} />;
   if (at.packs) return <Packs v={v} openType={(type) => go({ type, record: null })} />;
-  if (at.type) return <TypeScreen key={`${v.key}|${at.type}`} v={v} type={at.type} record={at.record} open={(record) => go({ record })} />;
+  if (at.type) return <TypeScreen key={`${v.key}|${at.type}`} v={v} type={at.type} record={at.record} open={(record) => go({ record })} follow={follow} readAt={readAt} />;
   // one step from the notes: the vault's types and tables (a search hit there opens among the notes)
   if (at.tables && !at.record) return <VaultScreen v={v} openType={(type) => go({ type, record: null })} open={(record) => go({ record, tables: false, fresh: null })}
     packs={() => setAt((a: At) => ({ ...a, packs: true }))} />;
-  return <NotesScreen v={v} alone={one && v.mine} vaults={one ? undefined : toList} record={at.record} fresh={at.fresh ?? null} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })}
+  return <NotesScreen v={v} alone={one && v.mine} vaults={one ? undefined : toList} record={at.record} fresh={at.fresh ?? null} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })} follow={follow} readAt={readAt}
     made={(record) => setAt((a: At) => ({ ...a, record }))} tables={() => go({ tables: true, record: null, fresh: null })}
     sharing={() => setAt((a: At) => ({ ...a, sharing: true }))} changes={() => setAt((a: At) => ({ ...a, changes: true }))} applets={() => setAt((a: At) => ({ ...a, applets: true }))} />;
 }
@@ -225,6 +236,23 @@ async function notesFrom(vault: string, offset: number, where: { path?: string; 
   return { rows, next: more ? offset : null };
 }
 
+/** A note a [[wikilink]] was followed from: its name (Back says it) and how far down it was read. */
+type Step = { id: string; title: string; scroll: number };
+/** Follow a wikilink to the note `to`, from the note open now. */
+type Follow = (to: string, from: Step) => void;
+
+/** Is the frame narrower than a phone held long ways (a table of many columns reads as a list there)? */
+function useNarrow(): boolean {
+  const q = "(max-width: 639px)";
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === "function" && matchMedia(q).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(q), on = () => setNarrow(m.matches);
+    on(); m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 /** Is the frame as wide as a computer's page, where the open note sits beside the list? Follows the window. */
 function useWide(): boolean {
   const q = "(min-width: 900px)";
@@ -243,8 +271,8 @@ const freshKey = () => `new-${Date.now().toString(36)}${Math.random().toString(3
 
 /** A vault's first screen: its notes. A calm list, newest first; a search; New note in one tap; the open note beside the
  *  list on a computer, in its place on a phone. Types and tables, Changes and Sharing are one step away. */
-function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, made, tables, sharing, changes, applets }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null;
-  open: (id: string | null) => void; write: (fresh: string) => void; made: (id: string) => void; tables: () => void; sharing: () => void; changes: () => void; applets: () => void }) {
+function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, made, tables, sharing, changes, applets, follow, readAt }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null;
+  open: (id: string | null) => void; write: (fresh: string) => void; made: (id: string) => void; tables: () => void; sharing: () => void; changes: () => void; applets: () => void; follow?: Follow; readAt?: { id: string; scroll: number } | null }) {
   const [rows, setRows] = useState<Rec[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -432,7 +460,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const note = openNow
-    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} open={(id) => open(id)}
+    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
         onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
           const f = folderOfPath(n.path);
           setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, k === f ? { ...p, rows: withSaved(p.rows, n) } : { ...p, rows: p.rows.filter((r) => r.id !== n.id) }])));
@@ -441,7 +469,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   // a phone: the open note takes the list's place
   if (note && !wide) return <Page className="vlt"><div className="paper">{note}</div></Page>;
   // under Today and Yesterday a row says its time (the stretch already says the day); in a folder or further back, Today says its time and older notes say their day
-  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: wordsOf(r),
+  const row = (r: Rec, day?: string) => ({ key: r.id, title: r.title, meta: [listedIn(r.path), wordsOf(r)].filter(Boolean).join(" · "),
     aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
     current: r.id === shown, onPress: () => open(r.id) });
   /** A folder: the folders in it (each the same, by its own name under its parent's), then its own notes. */
@@ -520,29 +548,37 @@ function Welcome({ v, write }: { v: Held; write: () => void }) {
 }
 
 /** Move a note (T-476): to another folder of its vault (the same note, a new path), or to another vault the person may
- *  change (a copy there, then this one deleted: its links from here stop working, its history stays here). */
+ *  change (a copy there, then this one deleted: its links from here stop working, its history stays here). And a new
+ *  name, where it has one of its own (a note named by its first words, its path an id, keeps being named by them). */
 function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: string; name: string; id: string; path: string }) => void }) {
   const [on, setOn] = useState(false);
   const [list, setList] = useState<Held[] | null>(null);
   const [to, setTo] = useState(v.key);
   const [folder, setFolder] = useState(() => folderOf(r.path).replace(/\/$/, ""));
+  const was = r.path.slice(r.path.lastIndexOf("/") + 1);
+  const named = pathTitle(r.path) === was;
+  const [name, setName] = useState(named ? was : "");
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (on && !list) vaults.list().then((l: Held[]) => setList(l), () => setList([v])); }, [on]);
   if (typeof (vaults as any).move !== "function") return null;
-  if (!on) return <Button small kind="quiet" onClick={() => setOn(true)}>Move</Button>;
+  if (!on) return <Button small kind="quiet" onClick={() => setOn(true)}>Move or rename</Button>;
   const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && x.level === "write"));
   const there = targets.find((x) => x.key === to) ?? v;
   const go = () => {
+    const n = clean(name);
+    if (named && !n) { toast("A note needs a name.", { error: true }); return; }
+    if (/[/\\]/.test(name)) { toast("A name has no slash in it.", { error: true }); return; }
     setBusy(true);
-    (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim()).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
+    (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim(), ...(named && n !== was ? [n] : [])).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
       (e: unknown) => quiet(e, "Not moved")).finally(() => setBusy(false));
   };
   return (
     <section className="move" aria-label="Move this note">
-      <p className="sect">Move to</p>
+      <p className="sect">Move or rename</p>
       {targets.length > 1 && <div className="acts" role="group" aria-label="Vault">{targets.map((x) => (
         <Button key={x.key} small kind={x.key === to ? "primary" : "quiet"} aria-pressed={x.key === to} onClick={() => setTo(x.key)}>{x.key === v.key ? `${x.name} (here)` : x.name}</Button>))}</div>}
       <Field label="Folder" value={folder} onChange={setFolder} placeholder="No folder" />
+      {named && <Field label="Name" value={name} onChange={setName} placeholder="Its name" />}
       {to !== v.key && <p className="note-meta">In {there.name} it is a new note: links to it from {v.name} stop working, and its history stays in {v.name}.{!there.mine ? ` Everyone in ${there.name} reads it.` : ""}</p>}
       <div className="acts"><Button small kind="primary" busy={busy} onClick={go}>Move it</Button> <Button small kind="quiet" disabled={busy} onClick={() => setOn(false)}>Cancel</Button></div>
     </section>
@@ -658,7 +694,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
 }
 
 /** A type's records (or a tag's, `#tag`): a table or a list, sorted, filtered and grouped, with saved views. */
-function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: string | null; open: (id: string | null) => void }) {
+function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: string; record: string | null; open: (id: string | null) => void; follow?: Follow; readAt?: { id: string; scroll: number } | null }) {
   const isTag = type.startsWith("#");
   const name = isTag ? type.slice(1) : type;
   const [spec, setSpec] = useState<TypeRow | null>(null);
@@ -744,13 +780,18 @@ function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: 
   const saveView = async (title: string) => {
     const n = clean(title);
     if (!n) return;
-    const { id: _i, name: _n, ...body } = view;
+    const { id: _i, name: _n, picked: _p, ...body } = view;
     try { await vaults.create(v.key, { path: `${VIEWS}${clean(type) || "_"}/${n}`, body: "", tags: ["parachute-view"], fields: { view: { ...body, contract: 1 } } }); toast(`Saved the view ${n}.`); setView({ ...view, name: n }); void readViews(); }
     catch (e) { toast(`The view wasn't saved: ${said(e)}`, { error: true }); throw e; }
   };
-  const columns = [{ key: "title", label: "Name", width: 22, sortable: false }, ...cols.map((c) => ({ key: c, label: label(c), align: ["number"].includes(kindOf(spec?.fields?.[c])) ? "end" as const : "start" as const })), { key: "updated", label: "Updated", width: 9 }];
+  // a phone: a type of more than three fields reads as a list until the person picks Table (its cells would be cut to a
+  // letter or two); beside an open record, the table keeps three of its fields, so each still says something
+  const narrow = useNarrow();
+  const layout = view.layout === "table" && narrow && cols.length > 3 && !view.picked ? "list" : view.layout;
+  const shownCols = record ? cols.slice(0, 3) : cols;
+  const columns = [{ key: "title", label: "Name", width: 22, sortable: false }, ...shownCols.map((c) => ({ key: c, label: label(c), align: ["number"].includes(kindOf(spec?.fields?.[c])) ? "end" as const : "start" as const })), { key: "updated", label: "Updated", width: 9 }];
   const tableRow = (r: Rec) => ({ key: r.id, current: r.id === record, label: `Open ${r.title}`, onPress: () => open(r.id),
-    cells: { title: r.title, updated: when.short(r.updatedAt), ...Object.fromEntries(cols.map((c) => [c, shownAs(spec?.fields?.[c], r.fields[c])])) } });
+    cells: { title: r.title, updated: when.short(r.updatedAt), ...Object.fromEntries(shownCols.map((c) => [c, shownAs(spec?.fields?.[c], r.fields[c])])) } });
   // the rows read, narrowed by the text filters (above)
   const shownRows = rows && words.length ? rows.filter((r) => words.every((w) => shown(r.fields[w.field]).toLocaleLowerCase().includes(w.value))) : rows;
   // each value once, in the order it first comes (a search's order isn't the group's)
@@ -771,7 +812,7 @@ function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: 
         <div className="grow"><Search label={`Search ${label(name)}`} placeholder={`Search ${label(name)}`} onSearch={setTerm} live={300} /></div>
         <Button small kind={panel === "filter" || view.where.length ? "primary" : "plain"} onClick={() => setPanel(panel === "filter" ? "" : "filter")}>{view.where.length ? `Filter · ${view.where.length}` : "Filter"}</Button>
         <Button small kind={panel === "group" || view.group ? "primary" : "plain"} onClick={() => setPanel(panel === "group" ? "" : "group")}>{view.group ? `Group · ${label(view.group)}` : "Group"}</Button>
-        <Button small onClick={() => setView((w: View) => ({ ...w, layout: w.layout === "table" ? "list" : "table" }))}>{view.layout === "table" ? "List" : "Table"}</Button>
+        <Button small onClick={() => setView((w: View) => ({ ...w, layout: layout === "table" ? "list" : "table", picked: true }))}>{layout === "table" ? "List" : "Table"}</Button>
       </div>
       {panel === "filter" && <Fields label="Show only records where" fields={cols.map((c) => ({ name: c, kind: kindOf(spec?.fields?.[c]) === "list" ? "text" : kindOf(spec?.fields?.[c]), choices: (spec?.fields?.[c]?.enum ?? []).map(String), value: where[c] ?? null }))}
         onSave={(f, val) => setWhere(f, val)} />}
@@ -782,7 +823,7 @@ function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: 
             : rows === null || shownRows === null ? <Loading />
             : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${label(name)} records yet.`}</Empty>
               {more && <div className="acts"><Button small onClick={next} disabled={busy}>Read more</Button></div>}</>
-            : view.layout === "list"
+            : layout === "list"
               ? <List label={label(name)} hideLabel rows={shownRows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />
               : <Table label={label(name)} columns={columns} sort={view.group ? undefined : view.sort ?? undefined} onSort={(k) => sortBy(k === "updated" ? "updated" : k)}
@@ -794,7 +835,7 @@ function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: 
           {canWrite && template && <p className="note-meta">A new {label(name)} starts from the template {template.title}.</p>}
           {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
         </section>
-        {record && <aside className="side"><div className="paper"><RecordView key={record} v={v} id={record} open={(id) => open(id)} /></div></aside>}
+        {record && <aside className="side"><div className="paper"><RecordView key={record} v={v} id={record} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === record ? readAt.scroll : null} /></div></aside>}
       </div>
     </Page>
   );
@@ -839,7 +880,9 @@ type Place = { line: number; offset: number };
 const blocksIn = (el: Element) => [...el.querySelectorAll<HTMLElement>("[data-line]")].filter((b) => !b.querySelector("[data-line]"));
 
 /** One record: its fields, types and tags, words, links both ways, and history. */
-function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
+function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow, scrollTo = null }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
+  /** a [[wikilink]] in its words followed: Back comes to this note again (absent: it opens as any other) */ follow?: Follow;
+  /** come back to by Back from a note it linked to: read from where it was left */ scrollTo?: number | null;
   /** among the vault's notes: its fields, links and history wait under one line unless it is a record of a type */ notes?: boolean;
   /** it stands beside the vault's notes (a computer's page) */ beside?: boolean;
   onMade?: (id: string) => void; /** its words were kept: the record as it is now */ onSaved?: (r: Rec) => void }) {
@@ -850,7 +893,10 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const r: Rec | null = got ?? (id ? null : NEW_NOTE);
   const [spec, setSpec] = useState<Record<string, Spec>>({});
   const [failed, setFailed] = useState<unknown>(null);
-  const [editing, setEditing] = useState<string | null>(given === null ? "" : null);
+  // a new note's words, kept on this device until the vault has them (its first save failed: offline): they come back in
+  // the next new note, never lost
+  const [newDraft, setNewDraft] = useSaved<string | null>(`draft:${v.key}:new`, null);
+  const [editing, setEditing] = useState<string | null>(given === null ? newDraft ?? "" : null);
   const [busy, setBusy] = useState(false);
   // the words as you write them are kept as you go (a new note is made with its first words): what the vault has now,
   // whether a save is under way, and one waiting behind it
@@ -868,6 +914,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const [histFailed, setHistFailed] = useState<unknown>(null);
   const [puts, setPuts] = useSaved<string[]>(`puts:${v.key}`, []);
   const readHistory = () => vaults.history(v.key, id!).then((h: typeof history) => { setHistory(h); setHistFailed(null); }, setHistFailed);
+  // what each of its latest versions changed, in a word or two ("the words", "status"), read a few at a time behind the list
+  const [what, setWhat] = useState<Record<string, string>>({});
   const editingRef = useRef(editing);
   editingRef.current = editing;
   // its pictures, from the files attached to it (a Parachute before 11-22 has no vaults.file: their names show in their place)
@@ -876,7 +924,15 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const top = useRef<HTMLElement | null>(null);
   // a record opened from a long table comes into view
   // (beside the list its place doesn't move: nothing to bring into view, and the page's head stays)
-  useEffect(() => { if (!beside) top.current?.scrollIntoView?.({ block: "start" }); }, [id]);
+  useEffect(() => { if (!beside && scrollTo === null) top.current?.scrollIntoView?.({ block: "start" }); }, [id]);
+  // back from a note it linked to: where it was read, once its words are drawn
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current || scrollTo === null || !got || !top.current) return;
+    placed.current = true;
+    const el = top.current;
+    requestAnimationFrame(() => requestAnimationFrame(() => { scrollerOf(el).scrollTop = scrollTo; }));
+  }, [got, scrollTo]);
   const shownRef = useRef<Rec | null>(null);
   // a read that fails once the record shows says so and keeps it (the next change reads it again)
   // the latest read or save wins: a read that lands after a later one (reads can land out of order) changes nothing
@@ -892,6 +948,18 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
+  useEffect(() => {
+    if (!history || !rRef.current || editing !== null || typeof vaults.compare !== "function") return;
+    let on = true;
+    const want = historyRows(rRef.current, history).filter((c) => c.op === "changed" && c.before !== null && !(c.key in what)).slice(0, 5);
+    (async () => {
+      for (const c of want) {
+        if (!on) return;
+        try { const d: Sides = await vaults.compare(v.key, c.id, c.before, c.after); if (on) setWhat((w) => ({ ...w, [c.key]: summaryOf(c, d) })); } catch { return; }
+      }
+    })();
+    return () => { on = false; };
+  }, [history]);
   useEffect(() => { if (!r) return; vaults.types(v.key).then((t: TypeRow[]) => setSpec(Object.assign({}, ...t.filter((x) => r.types.includes(x.name)).map((x) => x.fields ?? {}))), () => {}); }, [r?.types.join(",")]);
   // shown from what was read before, at once: read again when the vault's answer differs (and not while it is written in)
   // (a Parachute from before 11-21 has no onFresh, and reads the vault each time)
@@ -938,6 +1006,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
         idRef.current = x.id; kept.current = text; ++seq.current; shownRef.current = n; rRef.current = n;
         // left before it was made (Back within a moment of typing): it is in the vault, and the list shows it; nothing
         // here opens it again
+        setNewDraft(null);
         if (!gone.current) { setR(n); setMadeId(x.id); onMade?.(x.id); } else onSaved?.(n);
       } else {
         const x: Rec = await vaults.update(v.key, idRef.current, { if_updated_at: rRef.current?.updatedAt, ...(rRef.current?.body_rev ? { if_body_rev: rRef.current.body_rev } : {}), body: text });
@@ -972,7 +1041,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const [draft, setDraft] = useSaved<{ text: string; at: string | null } | null>(`draft:${v.key}:${id ?? ""}`, null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const [restored, setRestored] = useState(false);
+  const [restored, setRestored] = useState(given === null && !!newDraft);
   // a published note's Cancel (or Escape, or Back) with words not saved asks first
   const [asking, setAsking] = useState(false);
   // Back while writing in a note that was there before closes the writing, not the note
@@ -1028,6 +1097,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   }, [editing, auto]);
   // each change kept on this device as it is written (the app gathers them: one write a second at most)
   useEffect(() => {
+    // (a new note: its words as they are, until it is made)
+    if (!idRef.current && editing !== null) { setNewDraft(editing.trim() ? editing : null); return; }
     if (!idRef.current || editing === null || kept.current === null) return;
     if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
     // (under "It changed somewhere else" the copy keeps the version it was written over: the next open asks again,
@@ -1153,6 +1224,9 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
   const links = r.links ?? [];
   const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in");
+  /** The note a [[wikilink]]'s target names, among its links: by its path or its name, any case, with or without .md. */
+  const bare = (x: string) => x.trim().toLowerCase().replace(/\.md$/, "");
+  const linkTo = (target: string) => { const t = bare(target); return links.find((l) => bare(l.path) === t || bare(l.path.split("/").pop() ?? "") === t) ?? null; };
   // public as the hub judges it: the field, or its default publish tag (a vault that names another tag isn't known here)
   const published = r.fields.published === true || [...r.types, ...r.tags].some((t) => t === "publish");
   // its link: the hub's page for it, as the app names it (none where the hub has no such page)
@@ -1200,15 +1274,18 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
         : <>
             {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
             <div className={`words${saysItsName(r) && opensWithItsName(r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
-              {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onLink={(target) => {
-                const hit = links.find((l) => l.path === target || l.path.split("/").pop() === target);
-                if (hit) { open(hit.id); return; }
+              {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
+                const hit = linkTo(target);
+                // (followed: Back comes back here, where it was read)
+                if (hit) { if (follow && hit.id !== r.id) follow(hit.id, { id: r.id, title: r.title, scroll: top.current ? scrollerOf(top.current).scrollTop : 0 }); else open(hit.id); return; }
                 // a note named by its short form or its address (in any vault), a web page, a mail address: the app
                 // opens it, as it would from a room (a name that is none of the record's own links leads nowhere)
-                if (links_.parse(target) || /^(https?:|mailto:)/i.test(target)) void links_.follow(target);
+                if (links_.parse(target) || /^(https?:|mailto:)/i.test(target)) { void links_.follow(target); return; }
+                // a [[name]] of no note here yet: said, not a tap that does nothing
+                toast(`No note named “${target}” yet.`);
               }} /> : canWrite ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
+            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Fields, links, history, sharing</summary>
@@ -1239,7 +1316,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
       <p className="sect">History</p>
       {histFailed ? <Problem error={histFailed} onRetry={readHistory}>Its history couldn't be read</Problem>
         : history === null ? <Loading />
-        : <List label="Versions" hideLabel rows={[...historyRows(r, history).map((c) => ({ key: c.key, title: `${opWord(c)} by ${c.who}`, meta: when.full(c.at), current: opened?.key === c.key,
+        : <List label="Versions" hideLabel rows={[...historyRows(r, history).map((c) => ({ key: c.key, title: `${opWord(c)} by ${c.who}`, meta: [when.full(c.at), what[c.key]].filter(Boolean).join(" · "), current: opened?.key === c.key,
             label: `${opWord(c)} by ${c.who}, ${when.full(c.at)}: see what changed`, onPress: () => setOpened(opened?.key === c.key ? null : c) }))]} />}
       {history !== null && !history.length && !r.createdAt && <p className="note-meta">No earlier versions kept.</p>}
       {opened && <div className="old"><ChangeView v={v} c={opened} all={historyRows(r, history ?? [])} canWrite={canWrite} puts={puts} put={(keys) => setPuts((p: string[]) => [...keys, ...p].slice(0, 500))} done={() => { setOpened(null); void load(); }} /></div>}
