@@ -947,7 +947,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
         if (!gone.current) setR(n);
         onSaved?.(n);
       }
-      if (!gone.current) { setState("saved"); if (text === editingRef.current) setDraft(null); }
+      // (the vault has these words: the device's copy goes, or, with more written since, it is over the version now)
+      if (!gone.current) { setState("saved"); const now = editingRef.current; if (text === now) setDraft(null); else if (idRef.current && now !== null) setDraft({ text: now, at: rRef.current?.updatedAt ?? null }); }
       return true;
     } catch (e) {
       const m = said(e);
@@ -1003,7 +1004,11 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const write = () => {
     const cur = rRef.current;
     toWrite.current = readingPlace();
-    kept.current = cur?.body ?? ""; stuck.current = false; setState(""); setRestored(false); setAsking(false); setEditing(cur?.body ?? "");
+    kept.current = cur?.body ?? ""; stuck.current = false; setState(""); setRestored(false); setAsking(false);
+    // (words kept on this device that the vault doesn't have yet, a save that failed as Back was tapped: they are what
+    // is written in, not the vault's older words)
+    const d = idRef.current && cur ? draftRef.current : null;
+    if (d && d.text !== (cur?.body ?? "")) openDraft(d, cur!); else setEditing(cur?.body ?? "");
     // (held in the tap that opened it, as the app asks)
     if (idRef.current && !backOff.current && typeof onBack === "function") backOff.current = onBack(() => leaveRef.current(), rRef.current?.title ?? "The note");
   };
@@ -1027,6 +1032,12 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
     setDraft({ text: editing, at: rRef.current?.updatedAt ?? null });
   }, [editing]);
+  /** Write in the words kept on this device, over the record as the vault has it; over a version changed since they
+   *  were written, Keep mine or Use theirs first. */
+  const openDraft = (d: { text: string; at: string | null }, over: Rec) => {
+    setEditing(d.text); setRestored(true);
+    if (d.at !== over.updatedAt) { stuck.current = true; setState("changed"); }
+  };
   // opened with words kept from before that the vault doesn't have: back in the box, said, and (kept as you go) saved
   // again. Over a version changed since, it asks Keep mine or Use theirs first
   const checked = useRef(false);
@@ -1036,8 +1047,9 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     const d = draftRef.current;
     if (!d || editingRef.current !== null) return;
     if (d.text === (got.body ?? "")) { setDraft(null); return; }
-    kept.current = got.body ?? ""; setState(""); setAsking(false); setEditing(d.text); setRestored(true);
-    if (d.at !== got.updatedAt) { stuck.current = true; setState("changed"); }
+    // (a vault this person may no longer change: the words stay kept, not opened in a box that can't save)
+    if (!canWrite) return;
+    kept.current = got.body ?? ""; setState(""); setAsking(false); openDraft(d, got);
     if (typeof onBack === "function" && !backOff.current) backOff.current = onBack(() => leaveRef.current(), got.title);
   }, [got, id]);
   // leaving it (another note, back, the app hidden) keeps what was written. Under "It changed somewhere else", with
@@ -1112,7 +1124,9 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     // (under "It changed somewhere else", leaving with neither chosen is what it always was: theirs stands, and the
     // words written here are kept as a note of their own)
     if (stuck.current) { useTheirs(); return; }
-    if (autoRef.current) { void done(); return; }
+    // (kept as you go: saved, then read; a save that fails (offline) still leaves: the words stay on this device, and
+    // Edit, or opening the note again, brings them back. Back never holds the person in a note)
+    if (autoRef.current) { void saveWords().then((ok) => { if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; } if (!ok && !stuck.current) toast("Not saved yet. Your words are kept on this device.", { error: true }); if (!stuck.current) { toReading(); setState(""); if (ok) void load(); } }); return; }
     if (editingRef.current !== null && editingRef.current !== kept.current) { setAsking(true); return; }
     setDraft(null); toReading();
   };
@@ -1154,8 +1168,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
     : state === "saving" || busy ? "Saving…"
+    : restored && dirty ? (auto ? "Restored unsaved draft" : "Restored unsaved draft · Save to update")
     : !auto ? (dirty ? "Published · Save to update" : "Published")
-    : restored && dirty ? "Restored unsaved draft"
     : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "Editing";
   const acts = !canWrite ? null
     : editing === null ? <Button small onClick={write}>Edit</Button>

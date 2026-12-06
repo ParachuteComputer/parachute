@@ -106,6 +106,24 @@ describe("Vault: reading and writing a note", () => {
     expect(backs.length).toBe(held - 1);
   });
 
+  it("Back with the vault out of reach still leaves the writing; Edit brings the words kept on this device back", async () => {
+    updateFn.mockReset().mockRejectedValue(new Error("network down"));
+    render(<Vault />);
+    await screen.findByText("Beans first.");
+    const held = backs.length;
+    const b = await edit();
+    fireEvent.change(b, { target: { value: "Beans first. Offline words." } });
+    await waitFor(() => expect(saved.get(DRAFT)).toMatchObject({ text: "Beans first. Offline words." }));
+    act(() => backs[backs.length - 1]());
+    await waitFor(() => expect(box()).toBeNull());
+    expect(saved.get(DRAFT)).toMatchObject({ text: "Beans first. Offline words." });
+    // the hold on Back is let go: the next Back leaves the note
+    expect(backs.length).toBe(held);
+    const again = await edit();
+    expect(again.value).toBe("Beans first. Offline words.");
+    expect(screen.getByText("Restored unsaved draft")).toBeTruthy();
+  });
+
   it("words that didn't save are kept on this device, and come back with the note, said, and saved again", async () => {
     updateFn.mockReset().mockRejectedValue(new Error("network down"));
     const first = render(<Vault />);

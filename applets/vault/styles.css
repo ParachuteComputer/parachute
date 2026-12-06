@@ -87,7 +87,7 @@
 .vlt .rbar-say.heed { font-style: normal; font-family: var(--sans); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 .vlt .rbar-acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 /* the caret brought into view while writing stays clear of the bar */
-.vlt .paper, .vlt .side { scroll-padding-top: 44px; }
+.vlt .paper, .vlt .side, :root:has(.pa-page.vlt > .paper) { scroll-padding-top: 44px; }
 /* a note named by its first line: that line is its title, as a note's name is drawn anywhere (.pa-title) */
 .vlt .paper .words.named .pa-note > .prose-note > p:first-child { margin: 0 0 .35em; font: var(--title-weight) var(--fs-title)/1.12 var(--display, var(--serif)); letter-spacing: -.015em; text-wrap: balance; }
 .vlt .paper .words a, .vlt .paper .words button, .vlt .paper .words summary { cursor: pointer; }
