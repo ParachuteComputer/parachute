@@ -1,7 +1,7 @@
 // An applet from the person's own vault, opened while the self-test is still deciding (T-590): after every start or update
 // the screen said "Applets are off on this device until its self-test passes. See Settings." for the seconds it took,
 // and the app looked broken. It says it is checking; a pass opens it with no tap; only a run that fails says off, with
-// Try again and the way to Settings. The screen, the self-test runner, its gate, the vault client and the store are real.
+// the way to Settings, and Try again where a run can start. The screen, the self-test runner, its gate, the vault client and the store are real.
 // Faked: the network (the vault's answers) and the probe frames (jsdom has no sandboxed iframe or CSP to probe), which
 // answer as a sealed webview's would when the test lets them.
 // @vitest-environment jsdom
@@ -87,6 +87,17 @@ describe("an applet opened while the self-test is still deciding", () => {
     expect(run.selfTestChecking(run.selfTestNow())).toBe(true);
     await pass();
     expect(await screen.findByRole("region", { name: "Counter is asking for access" }, { timeout: 20000 })).toBeTruthy();
+  }, 60000);
+
+  it("a shell that doesn't say its version: off, the way to Settings, and no Try again that couldn't start a run", async () => {
+    // the shell's answer is outside the app (Tauri's invoke): faked as a shell that didn't answer
+    vi.doMock("../applet/selftest/runtime", () => ({ runtimeFacts: () => Promise.resolve({ version: null, runtime: null }) }));
+    try {
+      await open();
+      expect(await screen.findByText("Applets are off on this device: the sandbox check couldn't run.", undefined, { timeout: 20000 })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Applets settings" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } finally { vi.doUnmock("../applet/selftest/runtime"); }
   }, 60000);
 
   it("Applets settings goes to the Applets page", async () => {

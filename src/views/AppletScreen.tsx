@@ -1000,7 +1000,7 @@ export default function AppletScreen() {
   if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking this device's sandbox…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status">
     <p>Applets are off on this device: {selfTest.last ? `the sandbox check didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the sandbox check couldn't run"}.</p>
-    <p className="selftest-actions"><button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button><Link to="/settings/applets">Applets settings</Link></p>
+    <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own
