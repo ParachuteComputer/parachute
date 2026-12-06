@@ -22,8 +22,8 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
   const [error, setError] = useState<string | null>(null);
   const tap = (f: () => void) => (e: MouseEvent) => { if (e.isTrusted) f(); };
   // Use it reads every vault on the device: as the applet card's Allow (GrantCard), it counts only once the card has
-  // settled, again after anything that changes what it says (another version, another reason, another mode)
-  const press = useSettledPress(LINK_OUT_HOLD_MS, `${hash}|${changed}|${mode}`);
+  // settled, again after anything that changes what it says (another record or version, another reason, another mode)
+  const press = useSettledPress(LINK_OUT_HOLD_MS, `${vault}|${noteId}|${hash}|${changed}|${mode}`);
   const use = (e: MouseEvent) => { if (press.counts(e)) void allowFrame(vault, noteId, hash).then((r) => { if (!r.ok) setError(r.error); }); };
   const short = hash.replace(/^[a-z]+:/, "");
   return (
