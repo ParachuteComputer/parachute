@@ -7,6 +7,9 @@ import { expect, test, type Page } from "./test";
 import { api, hubState } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
+// walkthrough shots (WALKTHROUGH.md), only when WALKTHROUGH_DIR is set
+const WALK = process.env.WALKTHROUGH_DIR;
+const shot = async (page: Page, name: string) => { if (WALK) await page.screenshot({ path: `${WALK}/${name}.png` }); };
 const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 type Row = { id: string; path: string; content?: string };
@@ -54,10 +57,10 @@ const look = (page: Page) => vaultUi(page).locator("article").first().evaluate((
 const tap = (target: ReturnType<ReturnType<typeof vaultUi>["locator"]>) => target.dispatchEvent("click");
 /** Scroll so a paragraph sits a little under the bar. */
 const scrollTo = (page: Page, text: string) => vaultUi(page).getByText(text, { exact: false }).first().evaluate((el) => {
-  el.scrollIntoView({ block: "start" });
+  // (the note's own scroller only, as a reader's wheel or finger does: scrollIntoView would move the page around it too)
   let sc: HTMLElement = document.scrollingElement as HTMLElement;
   for (let x = el.parentElement; x && x !== document.body; x = x.parentElement) { const o = getComputedStyle(x).overflowY; if (o === "auto" || o === "scroll") { sc = x; break; } }
-  sc.scrollTop -= 80;
+  sc.scrollTop += el.getBoundingClientRect().top - (sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top) - 80;
 });
 
 async function readEditRead(page: Page, where: string) {
@@ -81,6 +84,13 @@ async function readEditRead(page: Page, where: string) {
   expect(before.scrollTop).toBeGreaterThan(500);
   // the bar is held at the top of the view
   expect(Math.abs(before.barTop)).toBeLessThan(4);
+  await shot(page, `${where}-1-reading`);
+  // (on a computer the note's head, its bar, stays in view beside the list, wherever the page around it is scrolled)
+  if (where === "computer") {
+    // (scrolled to the page's end, as a wheel over a short list leaves it)
+    const held = await note.evaluate((a) => { window.scrollTo(0, document.documentElement.scrollHeight); const p = a.closest(".paper")!.getBoundingClientRect(); return { top: Math.round(p.top), y: scrollY }; });
+    expect(held.top, JSON.stringify(held)).toBeGreaterThanOrEqual(0);
+  }
   await tap(note.getByRole("button", { name: "Edit", exact: true }));
   await expect(box).toBeFocused();
   const editing = await look(page);
@@ -89,6 +99,7 @@ async function readEditRead(page: Page, where: string) {
   expect(editing.after).toBe(before.top);
   // (the Markdown is taller than the note drawn, blank lines and all: the same line in the same place is further down)
   expect(editing.scrollTop).toBeGreaterThanOrEqual(before.scrollTop);
+  await shot(page, `${where}-2-writing`);
 
   // 3. typing stays at that paragraph: no jump
   await box.pressSequentially("Note: ");
@@ -151,6 +162,7 @@ test.describe("Vault: reading a note, and writing in it", () => {
     await note.getByRole("button", { name: "Cancel" }).click();
     await expect(note.getByText("Discard changes?")).toBeVisible();
     await expect(box).toHaveValue(/And soup\./);
+    await shot(page, "published-discard");
     await note.getByRole("button", { name: "Keep editing" }).click();
     await expect(box).toHaveValue(/And soup\./);
     await box.press("Escape");

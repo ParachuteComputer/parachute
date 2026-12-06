@@ -34,9 +34,11 @@
 .vlt .ldiff .same { color: var(--muted); }
 .vlt .ldiff .gap { color: var(--muted); font: italic var(--fs-small) var(--serif); }
 .vlt .ldiff .sign { display: inline-block; width: 1.2em; font-family: var(--mono); }
+/* (the note beside the list is a screen tall less the page's foot: at the page's end it is still held whole, its bar in
+   view; its own scroll stops at its ends, never moving the page under it) */
 /* the vault's notes: a calm list (a title, its first words on one line, when), the open note beside it on a computer */
 .vlt .np { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--gap) * 2); }
-@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px); max-height: calc(100vh - 16px); overflow: auto; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
+@media (min-width: 900px) { .vlt .np.pair { grid-template-columns: minmax(260px, 22rem) minmax(0, 1fr); align-items: start; } .vlt .np.pair > .paper { position: sticky; top: 8px; box-sizing: border-box; min-height: calc(100vh - 16px - var(--pad) * 4); max-height: calc(100vh - 16px - var(--pad) * 4); overflow: auto; overscroll-behavior: contain; padding-left: calc(var(--gap) * 2); border-left: 1px solid var(--line); } }
 .vlt .np .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vlt .np .pa-list { margin-bottom: calc(var(--gap) * 1.25); }
 /* every row keeps one inset, in the list's own gutter (the list is that much wider: a row can't draw outside its li,
@@ -82,7 +84,7 @@
 .vlt .rbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 0 8px; padding: 4px 0; background: var(--bg, var(--paper, transparent)); border-bottom: 1px solid var(--line); }
 /* (one line, so the bar keeps its height as what it says changes; a warning wraps, it must be read whole) */
 .vlt .rbar-say { flex: 1; min-width: 0; margin: 0; font: italic var(--fs-small) var(--serif); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vlt .rbar-say.warn { font-style: normal; font-family: var(--sans); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.vlt .rbar-say.heed { font-style: normal; font-family: var(--sans); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 .vlt .rbar-acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 /* the caret brought into view while writing stays clear of the bar */
 .vlt .paper, .vlt .side { scroll-padding-top: 44px; }

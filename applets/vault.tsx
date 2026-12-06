@@ -1105,9 +1105,14 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
     if (ok) { toReading(); setState(""); void load(); }
   };
+  // (their version read; the words written here, not in it, kept as a note of their own: nothing is lost unasked)
+  const useTheirs = () => { const text = editingRef.current; if (text !== null && text.trim() && text !== kept.current) keepAside(text); stuck.current = false; setState(""); setDraft(null); toReading(); void load(); };
   /** Leave writing: Done where it is kept as you go; a published note's words not saved, asked first. */
   const leave = () => {
-    if (autoRef.current) { if (!stuck.current) void done(); return; }
+    // (under "It changed somewhere else", leaving with neither chosen is what it always was: theirs stands, and the
+    // words written here are kept as a note of their own)
+    if (stuck.current) { useTheirs(); return; }
+    if (autoRef.current) { void done(); return; }
     if (editingRef.current !== null && editingRef.current !== kept.current) { setAsking(true); return; }
     setDraft(null); toReading();
   };
@@ -1138,8 +1143,6 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const link = v.view ? `${v.view}${encodeURIComponent(r.id)}` : null;
   const canCopy = typeof (app as { copy?: unknown }).copy === "function";
   const keepMine = async () => { try { const now: Rec = await vaults.get(v.key, idRef.current!); rRef.current = now; kept.current = now.body ?? ""; stuck.current = false; if (await saveWords()) setRestored(false); } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } };
-  // (their version read; the words written here, not in it, kept as a note of their own: nothing is lost unasked)
-  const useTheirs = () => { const text = editingRef.current; if (text !== null && text.trim() && text !== kept.current) keepAside(text); stuck.current = false; setState(""); setDraft(null); toReading(); void load(); };
   const saveNow = async () => {
     setBusy(true);
     try { await change({ body: editing }, "Saved."); setDraft(null); toReading(); } catch { /* the words stay */ }
@@ -1153,7 +1156,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     : state === "saving" || busy ? "Saving…"
     : !auto ? (dirty ? "Published · Save to update" : "Published")
     : restored && dirty ? "Restored unsaved draft"
-    : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "";
+    : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "Editing";
   const acts = !canWrite ? null
     : editing === null ? <Button small onClick={write}>Edit</Button>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
@@ -1164,7 +1167,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     <article aria-label={r.title} ref={top}>
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
       <div className={`rbar${editing !== null ? " writing" : ""}`} ref={bar}>
-        <p className={`rbar-say${state === "failed" || state === "changed" || asking ? " warn" : ""}`} role={editing !== null ? "status" : undefined}>{say}</p>
+        <p className={`rbar-say${state === "failed" || state === "changed" || asking ? " heed" : ""}`} role={editing !== null ? "status" : undefined}>{say}</p>
         {acts && <div className="rbar-acts">{acts}</div>}
       </div>
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}

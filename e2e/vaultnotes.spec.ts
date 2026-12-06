@@ -361,10 +361,16 @@ test.describe("Vault's notes", () => {
     await words.press("Control+End");
     await words.pressSequentially(" Mine, from the phone.");
     await expect(note.getByText("It changed somewhere else while you wrote. Your words are still here.")).toBeVisible({ timeout: 10_000 });
-    // Done doesn't write over the other change
-    await note.getByRole("button", { name: "Done" }).click();
+    // the choice is Keep mine or Use theirs: no Done that would write over the other change (T-593: it did nothing)
+    await expect(note.getByRole("button", { name: "Keep mine" })).toBeVisible();
+    await expect(note.getByRole("button", { name: "Done" })).toHaveCount(0);
     expect((await under("Garden/Compost log"))[0]?.content).toBe("An AI rewrote this meanwhile.");
-    // leaving with neither chosen: the other change stands, and mine are a note of their own
+    // leaving with neither chosen: the other change stands, and mine are a note of their own (Back closes the writing
+    // first, T-593, then the note)
+    await expect(page.locator("header.bar .bar-back:visible")).toHaveAccessibleName("Back to Compost log");
+    await page.locator("header.bar .bar-back:visible").click();
+    await expect(note.getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
+    await expect(note).toContainText("An AI rewrote this meanwhile.");
     await backToList(page);
     await expect.poll(async () => (await under("Notes/")).map((n) => n.content), { timeout: 10_000 }).toEqual(["Turned the pile on Sunday. It steams. Mine, from the phone."]);
     expect((await under("Garden/Compost log"))[0]?.content).toBe("An AI rewrote this meanwhile.");
