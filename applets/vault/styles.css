@@ -72,8 +72,17 @@
 .vlt .whosees.shared { color: var(--ok, var(--accent)); }
 .vlt .readonly { font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .vlt .hint { margin: 18vh 0 0; text-align: center; font: italic var(--fs-body) var(--serif); color: var(--muted); }
-/* a note's words as a page to write on: no box, the page's own type, as tall as what is written */
-.vlt .paper .words { cursor: text; min-height: 4em; margin-bottom: var(--gap); }
+/* a note's words as a page to read: a tap selects or follows a link, never writes (Edit, at the head, does) */
+.vlt .paper .words { min-height: 4em; margin-bottom: var(--gap); }
+.vlt .paper .words .start { margin-top: 4px; }
+/* the note's head: one quiet bar held at the top as the note scrolls (beside the list, beside a table, a phone's page),
+   so Edit and Done are always in reach and a phone's keyboard never covers them */
+.vlt .rbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 0 8px; padding: 4px 0; background: var(--bg, var(--paper, transparent)); border-bottom: 1px solid var(--line); }
+.vlt .rbar-say { flex: 1; min-width: 0; margin: 0; font: italic var(--fs-small) var(--serif); color: var(--muted); overflow-wrap: anywhere; }
+.vlt .rbar-say.warn { font-style: normal; font-family: var(--sans); color: var(--text); }
+.vlt .rbar-acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+/* the caret brought into view while writing stays clear of the bar */
+.vlt .paper, .vlt .side { scroll-padding-top: 56px; }
 /* a note named by its first line: that line is its title, as a note's name is drawn anywhere (.pa-title) */
 .vlt .paper .words.named .pa-note > .prose-note > p:first-child { margin: 0 0 .35em; font: var(--title-weight) var(--fs-title)/1.12 var(--display, var(--serif)); letter-spacing: -.015em; text-wrap: balance; }
 .vlt .paper .words a, .vlt .paper .words button, .vlt .paper .words summary { cursor: pointer; }
@@ -82,8 +91,6 @@
 /* (no ring around the page, and no rule beside it: the caret, in the colour of the next thing, says where you are) */
 .vlt .paper .pa-write-box { caret-color: var(--primary); }
 .vlt .paper .pa-write-box:focus, .vlt .paper .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: none; }
-.vlt .paper .pa-write-row { position: sticky; bottom: 0; padding: 8px 0; background: var(--bg, var(--paper, transparent)); }
-.vlt .paper .state { font: italic var(--fs-small) var(--serif); color: var(--muted); }
 .vlt .paper details.more { margin-top: calc(var(--gap) * 2); }
 /* what a change did fills in after the list shows: one line, so a row never grows under the finger */
 .vlt .chg .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -10,7 +10,7 @@
 // back: putting back is a change of its own, kept in history (docs/VAULT.md "Changes").
 // It asks the app for the vaults the person gives it (`vaults`; docs/ACCESS.md proposal 5) and what reaches them (`sharing`).
 // An ordinary applet otherwise: a note in your vault (Applets/Vault); change it, or ask your AI to.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Table, Fields and the vaults calls are level 3, Changes' calls (vaults.changes, compare, restore, remove) level 5, and
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
@@ -794,11 +794,47 @@ function TypeScreen({ v, type, record, open }: { v: Held; type: string; record: 
           {canWrite && template && <p className="note-meta">A new {label(name)} starts from the template {template.title}.</p>}
           {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
         </section>
-        {record && <aside className="side"><RecordView key={record} v={v} id={record} open={(id) => open(id)} /></aside>}
+        {record && <aside className="side"><div className="paper"><RecordView key={record} v={v} id={record} open={(id) => open(id)} /></div></aside>}
       </div>
     </Page>
   );
 }
+
+/** The box that scrolls a note: the paper beside the list, the side of a table, else the page. */
+function scrollerOf(el: Element | null): HTMLElement {
+  for (let x = el?.parentElement ?? null; x && x !== document.body && x !== document.documentElement; x = x.parentElement) {
+    const o = getComputedStyle(x).overflowY;
+    if (o === "auto" || o === "scroll") return x;
+  }
+  return (document.scrollingElement ?? document.documentElement) as HTMLElement;
+}
+/** Where a scroller's view starts on the screen. */
+const topOf = (sc: HTMLElement) => (sc === document.scrollingElement || sc === document.documentElement ? 0 : sc.getBoundingClientRect().top);
+/** How far down a box each of its lines starts (index 0: line 1), from a copy of the box laid out as it is: the box
+ *  draws no lines of its own to ask. */
+function lineTops(box: HTMLTextAreaElement): number[] {
+  const cs = getComputedStyle(box);
+  const m = document.createElement("div");
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "letterSpacing", "wordSpacing", "lineHeight", "textTransform", "textIndent", "tabSize",
+    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderStyle"] as const) m.style[k] = cs[k];
+  Object.assign(m.style, { position: "absolute", visibility: "hidden", top: "0", left: "0", boxSizing: "border-box", width: `${box.offsetWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: cs.wordBreak });
+  const marks = box.value.split("\n").map((line, i, all) => {
+    const mark = document.createElement("span");
+    mark.textContent = "\u200b";
+    m.append(mark, line + (i < all.length - 1 ? "\n" : ""));
+    return mark;
+  });
+  document.body.append(m);
+  const tops = marks.map((x) => x.offsetTop);
+  m.remove();
+  return tops;
+}
+/** Where line `n` (from 1) starts in a text. */
+const lineStart = (text: string, n: number) => { let at = 0; for (let i = 1; i < n; i++) { const nl = text.indexOf("\n", at); if (nl < 0) return text.length; at = nl + 1; } return at; };
+/** A reading place: the source line of the block at the top of the view, and how far below the view's top it starts. */
+type Place = { line: number; offset: number };
+/** A rendered note's blocks that hold no others (a paragraph, a list's item, a table's row), each with its line. */
+const blocksIn = (el: Element) => [...el.querySelectorAll<HTMLElement>("[data-line]")].filter((b) => !b.querySelector("[data-line]"));
 
 /** One record: its fields, types and tags, words, links both ways, and history. */
 function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
@@ -909,7 +945,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
         if (!gone.current) setR(n);
         onSaved?.(n);
       }
-      if (!gone.current) setState("saved");
+      if (!gone.current) { setState("saved"); if (text === editingRef.current) setDraft(null); }
       return true;
     } catch (e) {
       const m = said(e);
@@ -928,12 +964,48 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     chain.current = next.catch(() => false);
     return next;
   };
-  const write = () => { const cur = rRef.current; kept.current = cur?.body ?? ""; stuck.current = false; setState(""); setEditing(cur?.body ?? ""); };
+  // the words being written are kept on this device too, until the vault has them: a save that fails, the app closed,
+  // a published note left with Cancel unasked: they come back the next time it opens (`at`: the version written over)
+  const [draft, setDraft] = useSaved<{ text: string; at: string | null } | null>(`draft:${v.key}:${id ?? ""}`, null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const [restored, setRestored] = useState(false);
+  // a published note's Cancel (or Escape, or Back) with words not saved asks first
+  const [asking, setAsking] = useState(false);
+  // Back while writing in a note that was there before closes the writing, not the note
+  const backOff = useRef<(() => void) | null>(null);
+  const letBack = () => { backOff.current?.(); backOff.current = null; };
+  useEffect(() => letBack, []);
+  // the reading place, carried across Edit and Done (the words and the box stand in the same place on the page)
+  const words = useRef<HTMLDivElement | null>(null);
+  const bar = useRef<HTMLDivElement | null>(null);
+  const toWrite = useRef<Place | null>(null);
+  const toRead = useRef<{ line: number; tops: number[]; offset: number } | null>(null);
+  /** The place being read: the first block not under the bar, or (a note the rich view draws, with no lines) as far
+   *  through the words as the view is. */
+  const readingPlace = (): Place | null => {
+    const el = words.current;
+    if (!el) return null;
+    const sc = scrollerOf(el), top = topOf(sc), floor = Math.max(top, bar.current?.getBoundingClientRect().bottom ?? top);
+    for (const b of blocksIn(el)) { const at = b.getBoundingClientRect(); if (at.bottom > floor + 1) return { line: Number(b.dataset.line) || 1, offset: at.top - top }; }
+    const all = el.getBoundingClientRect(), lines = (rRef.current?.body ?? "").split("\n").length;
+    if (all.height <= 0 || all.top >= floor) return null;
+    return { line: Math.min(lines, Math.max(1, Math.round(((floor - all.top) / all.height) * lines) + 1)), offset: floor - top };
+  };
+  const write = () => {
+    const cur = rRef.current;
+    toWrite.current = readingPlace();
+    kept.current = cur?.body ?? ""; stuck.current = false; setState(""); setRestored(false); setAsking(false); setEditing(cur?.body ?? "");
+    // (held in the tap that opened it, as the app asks)
+    if (idRef.current && !backOff.current && typeof onBack === "function") backOff.current = onBack(() => leaveRef.current(), rRef.current?.title ?? "The note");
+  };
   // a published record asks on the app's own sheet at each change: its words are saved when you say, not as you go
   const publishedNow = !!r && (r.fields.published === true || [...r.types, ...r.tags].some((t) => t === "publish"));
   const auto = !publishedNow;
   const autoRef = useRef(auto);
   autoRef.current = auto;
+  // what is written and not yet in the vault (a new note: anything written)
+  const dirty = editing !== null && (idRef.current ? kept.current !== null && editing !== kept.current : !!editing.trim());
   useEffect(() => {
     if (editing === null || !auto || stuck.current) return;
     if (idRef.current ? editing === kept.current : !editing.trim()) return;
@@ -941,6 +1013,25 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
     const t = setTimeout(() => { void saveWords(); }, 800);
     return () => clearTimeout(t);
   }, [editing, auto]);
+  // each change kept on this device as it is written (the app gathers them: one write a second at most)
+  useEffect(() => {
+    if (!idRef.current || editing === null || kept.current === null) return;
+    if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
+    setDraft({ text: editing, at: rRef.current?.updatedAt ?? null });
+  }, [editing]);
+  // opened with words kept from before that the vault doesn't have: back in the box, said, and (kept as you go) saved
+  // again. Over a version changed since, it asks Keep mine or Use theirs first
+  const checked = useRef(false);
+  useEffect(() => {
+    if (checked.current || !got || !id || got.id !== id) return;
+    checked.current = true;
+    const d = draftRef.current;
+    if (!d || editingRef.current !== null) return;
+    if (d.text === (got.body ?? "")) { setDraft(null); return; }
+    kept.current = got.body ?? ""; setState(""); setAsking(false); setEditing(d.text); setRestored(true);
+    if (d.at !== got.updatedAt) { stuck.current = true; setState("changed"); }
+    if (typeof onBack === "function" && !backOff.current) backOff.current = onBack(() => leaveRef.current(), got.title);
+  }, [got, id]);
   // leaving it (another note, back, the app hidden) keeps what was written. Under "It changed somewhere else", with
   // neither Keep mine nor Use theirs chosen, leaving keeps the words as a note of their own
   useEffect(() => {
@@ -956,16 +1047,77 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   }, []);
   // (a box is one note's: handed a record it didn't make and never began writing in, it is that record, read)
   useEffect(() => { if (given !== null && given !== madeId && kept.current === null && editingRef.current !== null) setEditing(null); }, [given]);
-  // the box is the page: it takes the caret when writing starts, and is as tall as what is written
+  // the box is the page: as tall as what is written, so the page scrolls, never the box. Grown before it is drawn, and
+  // the page kept where it was while it is measured (a box set to "auto" for a moment would pull the page up)
   const writing = editing !== null;
-  useEffect(() => { const el = box.current; if (writing && el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } }, [writing]);
-  useEffect(() => { const el = box.current; if (!el || !writing || !notes) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; }, [editing, writing]);
+  const grow = (el: HTMLTextAreaElement) => {
+    const sc = scrollerOf(el), was = sc.scrollTop;
+    el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`;
+    if (sc.scrollTop !== was) sc.scrollTop = was;
+  };
+  useLayoutEffect(() => { const el = box.current; if (el && writing) grow(el); }, [editing, writing]);
+  // writing starts where the person was reading: the caret at the start of the line on top, and that line where the
+  // block stood. A new note (nothing to read) takes the caret at its end
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!writing || !el) return;
+    const at = toWrite.current;
+    toWrite.current = null;
+    if (!at || !idRef.current) { el.focus({ preventScroll: !!idRef.current }); if (!idRef.current) el.setSelectionRange(el.value.length, el.value.length); else el.setSelectionRange(0, 0); return; }
+    grow(el);
+    const sc = scrollerOf(el), tops = lineTops(el), line = Math.min(at.line, tops.length);
+    sc.scrollTop += el.getBoundingClientRect().top + (tops[line - 1] ?? 0) - topOf(sc) - at.offset;
+    el.focus({ preventScroll: true });
+    const i = lineStart(el.value, line);
+    el.setSelectionRange(i, i);
+  }, [writing]);
+  /** Out of the box, back to reading at the caret's line, where it stood on the page. */
+  const toReading = () => {
+    const el = box.current;
+    if (el) {
+      const sc = scrollerOf(el), tops = lineTops(el), line = el.value.slice(0, el.selectionStart).split("\n").length;
+      toRead.current = { line, tops, offset: el.getBoundingClientRect().top - topOf(sc) };
+    }
+    letBack(); setAsking(false); setRestored(false); setEditing(null);
+  };
+  useLayoutEffect(() => {
+    const at = toRead.current, el = words.current;
+    if (writing || !at || !el) return;
+    toRead.current = null;
+    const blocks = blocksIn(el);
+    let b: HTMLElement | null = null;
+    for (const x of blocks) { if ((Number(x.dataset.line) || 0) <= at.line) b = x; else break; }
+    if (!b) return;
+    const sc = scrollerOf(el), line = Number(b.dataset.line) || 1;
+    sc.scrollTop += b.getBoundingClientRect().top - topOf(sc) - (at.offset + (at.tops[line - 1] ?? 0));
+  }, [writing]);
   const done = async () => {
     if (!autoRef.current) return;
     const ok = await saveWords();
     if (!idRef.current) { if (!editingRef.current?.trim()) open(null); return; }
-    if (ok) { setEditing(null); setState(""); void load(); }
+    if (ok) { toReading(); setState(""); void load(); }
   };
+  /** Leave writing: Done where it is kept as you go; a published note's words not saved, asked first. */
+  const leave = () => {
+    if (autoRef.current) { if (!stuck.current) void done(); return; }
+    if (editingRef.current !== null && editingRef.current !== kept.current) { setAsking(true); return; }
+    setDraft(null); toReading();
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const discard = () => { setDraft(null); toReading(); };
+  // E reads to writing where the person is reading (a computer's keyboard; not while typing elsewhere)
+  useEffect(() => {
+    if (editing !== null || !canWrite || !r) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "e" || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
+      const t = (e.target as HTMLElement | null) ?? null;
+      if (t && (t.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])") || t.isContentEditable)) return;
+      e.preventDefault(); write();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [editing === null, canWrite, !!r]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -977,43 +1129,58 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   // its link: the hub's page for it, as the app names it (none where the hub has no such page)
   const link = v.view ? `${v.view}${encodeURIComponent(r.id)}` : null;
   const canCopy = typeof (app as { copy?: unknown }).copy === "function";
+  const keepMine = async () => { try { const now: Rec = await vaults.get(v.key, idRef.current!); rRef.current = now; kept.current = now.body ?? ""; stuck.current = false; if (await saveWords()) setRestored(false); } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } };
+  // (their version read; the words written here, not in it, kept as a note of their own: nothing is lost unasked)
+  const useTheirs = () => { const text = editingRef.current; if (text !== null && text.trim() && text !== kept.current) keepAside(text); stuck.current = false; setState(""); setDraft(null); toReading(); void load(); };
+  const saveNow = async () => {
+    setBusy(true);
+    try { await change({ body: editing }, "Saved."); setDraft(null); toReading(); } catch { /* the words stay */ }
+    setBusy(false);
+  };
+  // the line at the note's head: what it is while it is read; while it is written, where the words are
+  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${r.changedBy}` : ""}`)
+    : asking ? "Discard changes?"
+    : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
+    : state === "failed" ? `Not saved yet: ${why}`
+    : state === "saving" || busy ? "Saving…"
+    : !auto ? (dirty ? "Published · Save to update" : "Published")
+    : restored && dirty ? "Restored unsaved draft"
+    : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "";
+  const acts = !canWrite ? null
+    : editing === null ? <Button small onClick={write}>Edit</Button>
+    : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
+    : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
+    : !auto ? <><Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
+    : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
   return (
     <article aria-label={r.title} ref={top}>
+      {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
+      <div className={`rbar${editing !== null ? " writing" : ""}`} ref={bar}>
+        <p className={`rbar-say${state === "failed" || state === "changed" || asking ? " warn" : ""}`} role={editing !== null ? "status" : undefined}>{say}</p>
+        {acts && <div className="rbar-acts">{acts}</div>}
+      </div>
       {/* its name, unless its words say it: a note named by its first line, or one that opens with its name as a heading */}
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
-      <p className="note-meta">{isNew ? `A new note in ${v.name}` : <>{whereOf(r) ? `${whereOf(r)} · ` : ""}changed {when.ago(r.updatedAt)}{r.changedBy ? ` · ${r.changedBy}` : ""}</>}</p>
+      {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
       <div className="chips">
-        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && <Button small kind="quiet" onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
-        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
-        ? (auto
-          // kept as you write: no Save. Done reads it as written
-          ? <Write label="The note's words" value={editing} onChange={setEditing} placeholder={isNew ? "Write. The first line names it." : undefined} inputRef={box} send="Done" canSend onSend={done}>
-              {state === "changed"
-                ? <><span className="state">It changed somewhere else while you wrote. Your words are still here.</span>
-                    <Button small onClick={async () => { try { const now: Rec = await vaults.get(v.key, idRef.current!); rRef.current = now; kept.current = now.body ?? ""; stuck.current = false; await saveWords(); } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } }}>Keep mine</Button>
-                    <Button small kind="quiet" onClick={() => { stuck.current = false; setState(""); setEditing(null); void load(); }}>Use theirs</Button></>
-                : <span className="state">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : state === "failed" ? `Not saved yet: ${why}` : ""}</span>}
-              {state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}
-            </Write>
-          : <Write label="The note's words" value={editing} onChange={setEditing} inputRef={box} send={busy ? "Saving…" : "Save"} busy={busy} onSend={async () => {
-              setBusy(true);
-              try { await change({ body: editing }, "Saved."); setEditing(null); } catch { /* the words stay */ }
-              setBusy(false);
-            }}><Button kind="quiet" onClick={() => setEditing(null)}>Cancel</Button></Write>)
+        // no button under the words: Done (or Save) is at the head. Escape leaves, Ctrl or ⌘ Enter too
+        ? <Write label="The note's words" value={editing} onChange={setEditing} placeholder={isNew ? "Write. The first line names it." : undefined} inputRef={box} onEscape={leave}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); if (auto) void done(); else if (!busy) void saveNow(); } }} />
         : <>
-            {/* a tap in the words writes in them (a link, a picture and a selection keep their own tap) */}
-            <div className={saysItsName(r) && opensWithItsName(r.body ?? "") ? "words named" : "words"} onClick={canWrite ? (e) => { if ((e.target as HTMLElement).closest('a, [role="link"], button, summary, label, input, img, video, audio') || String(getSelection?.() ?? "")) return; write(); } : undefined}>
+            {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
+            <div className={saysItsName(r) && opensWithItsName(r.body ?? "") ? "words named" : "words"} ref={words}>
               {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onLink={(target) => {
                 const hit = links.find((l) => l.path === target || l.path.split("/").pop() === target);
                 if (hit) { open(hit.id); return; }
                 // a note named by its short form or its address (in any vault), a web page, a mail address: the app
                 // opens it, as it would from a room (a name that is none of the record's own links leads nowhere)
                 if (links_.parse(target) || /^(https?:|mailto:)/i.test(target)) void links_.follow(target);
-              }} /> : <p className="note-meta">No words yet.</p>}
+              }} /> : canWrite ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {canWrite && <Button small onClick={write}>Edit words</Button>}
             {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>

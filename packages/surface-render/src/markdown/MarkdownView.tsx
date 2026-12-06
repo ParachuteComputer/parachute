@@ -1,3 +1,4 @@
+import type { Element, ElementContent, Root } from "hast";
 import type { ComponentType, ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -164,6 +165,25 @@ function codeText(children: ReactNode): string {
   return children == null ? "" : String(children);
 }
 
+/**
+ * Mark each block with the source line it starts on (`data-line`): the
+ * top-level blocks (paragraphs, headings, lists, code, quotes, tables) and,
+ * inside them, list items and table rows. A surface that swaps a rendered note
+ * for its source (an editor) maps what is on screen to a line by it, and back
+ * (parachute (T-593): Vault keeps the reading place across Edit and Done).
+ */
+export function rehypeSourceLines() {
+  const mark = (n: ElementContent, top: boolean) => {
+    if (n.type !== "element") return;
+    const line = n.position?.start?.line;
+    if (typeof line === "number" && (top || n.tagName === "li" || n.tagName === "tr")) n.properties = { ...n.properties, dataLine: line };
+    for (const c of (n as Element).children) mark(c, false);
+  };
+  return (tree: Root) => {
+    for (const c of tree.children) if (c.type === "element") mark(c, true);
+  };
+}
+
 export function MarkdownView({
   content,
   resolve,
@@ -256,7 +276,7 @@ export function MarkdownView({
     <div className={className}>
       <ReactMarkdown
         remarkPlugins={remark}
-        rehypePlugins={rehypePlugins}
+        rehypePlugins={[rehypeSourceLines, ...(rehypePlugins ?? [])]}
         components={mergedComponents}
       >
         {content}
