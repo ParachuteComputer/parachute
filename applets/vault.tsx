@@ -950,18 +950,21 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
+  // (only once the person opens its history: each is two of the frame's reads, and a record opened beside a busy table, or
+  // just made, must not wait behind them: an applet has 60 calls in 10 s, contract.ts LIMITS)
   useEffect(() => {
-    if (!history || !rRef.current || editing !== null || typeof vaults.compare !== "function") return;
+    if (more !== true || !history || !rRef.current || editing !== null || typeof vaults.compare !== "function") return;
     let on = true;
-    const want = historyRows(rRef.current, history).filter((c) => c.op === "changed" && c.before !== null && !(c.key in what)).slice(0, 5);
+    const want = historyRows(rRef.current, history).filter((c) => c.op === "changed" && c.before !== null && !(c.key in what)).slice(0, 3);
     (async () => {
       for (const c of want) {
         if (!on) return;
         try { const d: Sides = await vaults.compare(v.key, c.id, c.before, c.after); if (on) setWhat((w) => ({ ...w, [c.key]: summaryOf(c, d) })); } catch { return; }
+        await new Promise((r) => setTimeout(r, 500));
       }
     })();
     return () => { on = false; };
-  }, [history]);
+  }, [history, more]);
   useEffect(() => { if (!r) return; vaults.types(v.key).then((t: TypeRow[]) => setSpec(Object.assign({}, ...t.filter((x) => r.types.includes(x.name)).map((x) => x.fields ?? {}))), () => {}); }, [r?.types.join(",")]);
   // shown from what was read before, at once: read again when the vault's answer differs (and not while it is written in)
   // (a Parachute from before 11-21 has no onFresh, and reads the vault each time)

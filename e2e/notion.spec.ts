@@ -90,6 +90,9 @@ test.describe.serial("Import from Notion", () => {
     // a relation reads as the names of the rows it links in the table; on the record it is its paths, as a list
     await page.getByRole("button", { name: "Back to Types and tables" }).click();
     await app.getByText("projects", { exact: true }).first().click({ timeout: 30_000 });
+    // (a phone reads a type of many fields as a list: its table is a tap away)
+    const table = app.getByRole("button", { name: "Table", exact: true });
+    if (await table.isVisible().catch(() => false)) await table.click();
     const harbor = app.getByRole("row", { name: /Harbor Books cover/ });
     await expect(harbor).toContainText("Send Harbor Books three sketches");
     await expect(harbor).not.toContainText("Notion/");
