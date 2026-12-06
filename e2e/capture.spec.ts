@@ -24,6 +24,8 @@ const clearSettings = async () => { for (const r of await under("Settings/")) if
 
 let stamp = "";
 const made = new Set<string>();
+/** Does the hub keep types (core 0.9)? Core 0.8 has none: every name is a tag there, so Capture shows no type chips. */
+const hasTypes = async () => { try { await api(hub(), "GET", "types"); return true; } catch (e) { if (/\b404\b/.test(String(e))) return false; throw e; } };
 /** Types in the vault, as a vault that has some: Capture's chips are the vault's own types (none on a vault with none). */
 const seedTypes = async (...types: string[]) => { for (const t of types) { const r = await api(hub(), "POST", "notes", { path: `Projects/A ${t} ${stamp}`, content: `a ${t}`, types: [t] }) as Row; made.add(r.id); } };
 test.beforeEach(async ({ page }) => {
@@ -62,13 +64,17 @@ test("with nothing set: a line lands in Inbox/<first words>, a plain note, and n
 });
 
 test("in the moment: a chip makes one capture a task; Put it in… sends one to another folder; the next is as before", async ({ page }) => {
-  await seedTypes("task", "book");
+  const typed = await hasTypes();
+  if (typed) await seedTypes("task", "book");
   const app = await open(page);
   const chips = app.getByRole("group", { name: "Make it a" });
-  await chips.getByRole("button", { name: "Task" }).click();
-  await capture(page, `Call the plumber ${stamp}`);
-  await expect.poll(async () => names(await byPath(`Inbox/Call the plumber ${stamp}`))).toContain("task");
-  await expect(chips.getByRole("button", { name: "Note" })).toHaveAttribute("aria-pressed", "true");
+  // (a type chip only where the vault has types: none on core 0.8)
+  if (typed) {
+    await chips.getByRole("button", { name: "Task" }).click();
+    await capture(page, `Call the plumber ${stamp}`);
+    await expect.poll(async () => names(await byPath(`Inbox/Call the plumber ${stamp}`))).toContain("task");
+    await expect(chips.getByRole("button", { name: "Note" })).toHaveAttribute("aria-pressed", "true");
+  } else await expect(chips.getByRole("button", { name: "Task" })).toHaveCount(0);
 
   await chips.getByRole("button", { name: "Put it in…" }).click();
   await app.getByRole("textbox", { name: "Write it down" }).fill("A shed on the roof");
@@ -83,12 +89,15 @@ test("in the moment: a chip makes one capture a task; Put it in… sends one to 
 });
 
 test("settings: kept in Settings/Capture (fields and a plain body), read again after a reload, and followed", async ({ page }) => {
-  await seedTypes("task", "book");
+  if (await hasTypes()) await seedTypes("task", "book");
   const app = await open(page);
   await app.getByRole("button", { name: "Capture settings" }).click();
   await expect(app.getByRole("heading", { name: "Capture settings" })).toBeVisible();
   await app.getByRole("textbox", { name: "Captures land in" }).fill("Ideas");
-  await app.getByRole("region", { name: "Chips under the box" }).getByRole("button", { name: "Book" }).click();
+  // Task on, Book off, whatever the vault's types made them to start with
+  const chipRows = app.getByRole("region", { name: "Chips under the box" });
+  if ((await chipRows.getByRole("button", { name: "Task" }).getAttribute("aria-pressed")) !== "true") await chipRows.getByRole("button", { name: "Task" }).click();
+  if ((await chipRows.getByRole("button", { name: "Book" }).getAttribute("aria-pressed")) === "true") await chipRows.getByRole("button", { name: "Book" }).click();
   await app.getByRole("group", { name: "Every capture is a" }).getByRole("button", { name: "Task" }).click();
   await app.getByRole("textbox", { name: "Every capture gets the tag" }).fill("captured");
   await shot(page, "02-settings");
@@ -162,7 +171,8 @@ test("a voice note follows the settings: typed, tagged and moved where captures 
 });
 
 test("on a vault with no types, no made-up chips: the box, Save, Say it and Put it in…", async ({ page }) => {
-  const types = (await api(hub(), "GET", "types")) as { name: string; count?: number }[] | { types: { name: string }[] };
+  // (core 0.8 has no types at all: the same as a vault with none)
+  const types = (await hasTypes() ? await api(hub(), "GET", "types") : []) as { name: string; count?: number }[] | { types: { name: string }[] };
   const list = Array.isArray(types) ? types : types.types;
   test.skip(list.some((t) => ["task", "book"].includes(t.name)), "the shared vault has a task or a book by now");
   const app = await open(page);

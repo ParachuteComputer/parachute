@@ -45,7 +45,7 @@ test("an address of a retired one of Parachute's own lands where its work is now
 
   await page.goto(`/v/${VAULT}/a/parachute%3Arecorder`);
   await expect(page).toHaveURL(official("capture"));
-  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
 
   for (const name of ["notes", "home", "journal"]) {
     await page.goto(`/v/${VAULT}/a/parachute%3A${name}`);
@@ -74,7 +74,7 @@ test("a saved bar that names retired ones opens: Connect is the app's screen, Re
     await expect(page).toHaveURL(/\/connect$/);
     await expect(page.getByRole("heading", { level: 1, name: "Connect an AI" })).toBeVisible();
     await bar.getByRole("link", { name: "Capture" }).click();
-    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   } finally {
     for (const id of [bundle.id, settings.id]) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
   }
