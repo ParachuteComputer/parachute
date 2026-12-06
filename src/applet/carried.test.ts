@@ -101,12 +101,13 @@ describe("what reaches only the vault it lives in (an allowlist)", () => {
 
 const v = (before: string | null, via: string | null, by: string | null = ME, at = "2026-11-29T11:59:00Z"): Version => ({ content_hash: before, via, actor: by, superseded_at: at });
 describe("(c) a change by the person's own AI that asks nothing new runs with a quiet line", () => {
-  const base: QuietIn = { cloud: true, was: { code: "c1", src: "s1", from: "card", scopeSame: true, held: [] }, code: "c2", src: "s2", change: { kind: "code", nothingNew: true }, reach: true,
+  const base: QuietIn = { runs: "sealed", cloud: true, was: { code: "c1", src: "s1", from: "card", scopeSame: true, held: [] }, code: "c2", src: "s2", change: { kind: "code", nothingNew: true }, reach: true,
     versions: [v("s1", CLAUDE)], writers: WRITERS, account: ME, live: { createdBy: ME, createdVia: CLAUDE, updatedBy: ME, updatedVia: CLAUDE } };
   const cases: [string, QuietIn, boolean][] = [
     ["Claude (connected by OAuth) changed it, nothing new", base, true],
     ["two changes, both Claude's, one only of fields between", { ...base, versions: [v("s1b", CLAUDE), v("s1b", CLAUDE), v("s1", CLAUDE)] }, true],
     ["not on Cloud", { ...base, cloud: false }, false],
+    ["applets run as approved code here (a browser: the new code could send what it reads out)", { ...base, runs: "approved-code" }, false],
     ["never allowed here or carried", { ...base, was: null }, false],
     ["the version allowed came without a card (a copy the app made)", { ...base, was: { ...base.was!, from: null } }, false],
     ["an older grant, its source unknown", { ...base, was: { ...base.was!, src: null } }, false],

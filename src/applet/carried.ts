@@ -10,7 +10,8 @@
 // (c) `quietChange`: when the applet's code changed since it was allowed and the change asks for nothing new, reaches only
 //     the vault it lives in, and every write of its code since the allowed version was made for the person's own
 //     account by an AI they connected by OAuth (`key:<client UUID>`, kind `app`), it runs with a quiet line instead of
-//     the card.
+//     the card. Only where applets run sealed: where they run as approved code (a browser, the hosted web app) new code
+//     could send what it reads out of the page, so every change asks on the card there.
 //
 // Neither applies off Cloud (a box stamps kind `person` for any key the person minted), where the device checks signed
 // approvals (approvals.ts: those already carry), or for one of Parachute's own.
@@ -168,6 +169,9 @@ export type Was = { code: string; src: string | null; from: "card" | null; scope
  *  card kept, no line new, no import from someone else's vault new, the device's mode where it was); `kind`: its kind
  *  (only "code": not a year run out, not other asks). */
 export type QuietIn = {
+  /** how applets run on this device now (the self-test's gate). Only `sealed` (no WebRTC, no way out but the shell)
+   *  may change quietly: in `approved-code` a changed applet could send what it reads anywhere, so it asks on the card */
+  runs: "sealed" | "approved-code";
   cloud: boolean; was: Was | null; code: string; src: string;
   change: { kind: string; nothingNew: boolean };
   reach: boolean; versions: readonly Version[] | null; writers: readonly Writer[] | null; account: string | null;
@@ -178,6 +182,7 @@ export type QuietIn = {
 export type Quiet = { quiet: true; name: string | null; at: string } | { quiet: false; why: string };
 export function quietChange(i: QuietIn): Quiet {
   if (!i.cloud) return { quiet: false, why: "not on Parachute Cloud" };
+  if (i.runs !== "sealed") return { quiet: false, why: "applets aren't sealed here" };
   const w = i.was;
   if (!w) return { quiet: false, why: "never allowed" };
   if (w.from !== "card") return { quiet: false, why: "the version allowed wasn't allowed on a card" };

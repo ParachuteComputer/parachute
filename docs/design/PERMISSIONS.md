@@ -192,7 +192,9 @@ untrusted record stops nothing), as cross-device revoke is for a device without 
 
 When an applet's code changed since this device allowed it (or since the record in (b)), it runs at once with one
 line, *Claude changed this just now* (the writer's name from `/api/writers`, shown as plain words only and cut short;
-*Your AI* when there is none), and **Stop it**, only when all hold: on Cloud, as above; the version allowed was allowed
+*Your AI* when there is none), and **Stop it**, only when all hold: on Cloud, as above; applets run sealed on this
+device (the self-test's gate is `sealed`: in approved code, a browser or the hosted web app, every change shows the
+card); the version allowed was allowed
 by the person on a card (or carried from one, or a quiet change on top of one: never a version the app allowed by
 itself, so a copy the app might one day make without a card can't feed this; the first change to such a copy must
 always show the card); its raw source is known on this device; the change asks for nothing new (face.ts `changeOf`:
@@ -232,15 +234,13 @@ version as before (a draft kept with `useSaved` comes back in it).
   the person's account (Claude, ChatGPT, or anything else they approved on Cloud's consent page). Code it changes
   quietly gets everything the grant already gives, with no tap: the notes in its folders, writes stamped as the person
   (through the app's sign-in), the files the person picks in it, the clipboard when they tap in it, saving to
-  Downloads, its storage on the device (never the microphone: an applet that asks for it always shows the card). And where the device's webview can't block the network (approved code only:
-  Android, and the web app itself wherever its self-test finds frames can reach the network, as on Cloud's own page
-  today, whose card carries the internet line), a change of code inside the same grant can add a send of what the applet reads to the internet, and
-  `nothingNew` won't see it: the grant is the same, only the code differs. The AI could already read that data itself
-  through its own access, so nothing new is exposed to the AI; but a prompt-injected AI (one that read hostile words
-  somewhere) could now make an applet send what it reads without a tap on any of the person's devices. **The residual
-  is accepted** (Aaron's call, pick 5): calm over a stop the person no longer reads. Dev stopped reading the card by
-  day 3, so the tap no longer protected against this case in practice; a wider ask still shows the card, with the line
-  about the internet.
+  Downloads, its storage on the device (never the microphone: an applet that asks for it always shows the card). Where the device's webview can't block the network
+  (approved code: Android, and the web app itself wherever its self-test finds frames can reach the network, as on
+  Cloud's own page today), a change of code inside the same grant could add a send of what the applet reads to the
+  internet, and `nothingNew` wouldn't see it: the grant is the same, only the code differs. A prompt-injected AI (one
+  that read hostile words somewhere) could then make an applet send what it reads without a tap. So there a change
+  never runs quietly: it shows the card, with its line about the internet (T-576, 2026-12-06 audit; this replaces the
+  residual accepted in pick 5). Quiet changes happen only where applets run sealed.
 
 What the server must guarantee for this to hold (relied on, not checked by the app): the writes a person or an app
 makes to a note (its body, fields, tags, or path, a move or a restore) restamp `lastUpdatedBy`/`lastUpdatedVia` from

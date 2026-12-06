@@ -89,7 +89,7 @@ export function useCarried(o: {
         expires = c.expires;
       }
       const reach = ownVaultOnly(at.grant, { imports: at.imports, embeds: at.embeds, mine: true, brought: o.brought });
-      const q = quietChange({ cloud: true, was, code: keys.html, src: at.src, change, reach, versions, writers, account: accountOf(rec), live: at.live });
+      const q = quietChange({ runs, cloud: true, was, code: keys.html, src: at.src, change, reach, versions, writers, account: accountOf(rec), live: at.live });
       // a change this device can name (allowed here, then changed by the person's AI) says so, even when another device
       // already took it; else the version allowed elsewhere, else the card
       if (!q.quiet || !o.hubCovers || !was || (!local && b.ok)) return carry();

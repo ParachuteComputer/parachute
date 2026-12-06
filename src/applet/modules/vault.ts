@@ -21,7 +21,7 @@
 // values only, never `published`), and give or take away the types its card names for that folder (what it opens
 // there, `fields.opens`: "Open book notes in Books/"), so what an applet changes is what an AI reads back. No other
 // type or tag (a tag can publish a note to the web: the vault's `publish`, or one its owner named), no links, move or
-// force. A new note also gets the tag of the type the applet opens there (opens.ts `tagsFor`). A write never touches a
+// force. A new note also gets the type the applet opens there (opens.ts `typesFor`), sent as a type. A write never touches a
 // code note (HTML, TSX, JSX) or a note tagged `applet`, `component` or `parachute-pointer` (an applet can't rewrite itself, another, a component or a pointer),
 // never gives or takes away one of those names or any `parachute-*` one, never changes the fields or tags of a note
 // carrying a `parachute-*` name (the app's own: its settings), and is judged on the note as it is read now. A session
@@ -47,7 +47,7 @@ import { attachedMedia, attachmentLists, FILE_MAX, listedPicture, mediaType, sto
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
-import { tagsFor, type Opens } from "../opens.ts";
+import { typesFor, type Opens } from "../opens.ts";
 import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
 import type { Manifest, Progress } from "../upload.ts";
@@ -195,6 +195,13 @@ const NOT_CHANGEABLE = "That record is not in a folder this applet may change";
 const APPS_OWN = "That record is the app's own: no applet changes its fields, types or tags";
 const APPS_NAME = "applet, component and parachute-* are the app's own names: no applet gives a record one";
 const CODE = "That record is an applet's code: no applet changes it";
+/** The vault refused a name for its kind (core 0.9: 422 `tag_kind`) even as the vault holds it (vault/records.ts sends it
+ *  again so): said plainly, with the vault's own words after it for whoever debugs it. */
+const KIND = "The vault wouldn't add this record: it keeps one of its names as a type and the other as a tag. A type goes in types, a plain tag in tags";
+const kindRefused = (e: unknown): FetchResult | null => {
+  const said = `${(e as { body?: unknown })?.body ?? ""} ${(e as Error)?.message ?? e}`;
+  return /tag_kind/.test(said) ? fail(422, "bad_params", `${KIND} (${said.replace(/\s+/g, " ").trim().slice(0, 300)})`) : null;
+};
 /** The refusal for types or tags a write gives: one of the app's own names, or one the card doesn't name there. */
 const unnamed = (names: string[], named: Set<string>) => (names.some(appsOwnName) ? fail(403, "not_granted", APPS_NAME) : names.some((t) => !named.has(t)) ? fail(403, "not_granted", NOT_NAMED) : null);
 const notFound = () => fail(404, "not_found");
@@ -576,8 +583,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const named = namesFor(opens, raw.path);
     const refused = unnamed([...types, ...tags], named);
     if (refused) return { ok: false, err: refused };
-    const more = types.length || (metadata && Object.keys(metadata).length) ? { ...(types.length ? { types } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined;
-    return { ok: true, item: { path: raw.path, content: raw.content, tags: [...new Set([...tagsFor(opens, raw.path), ...tags])], ...(more ? { more } : {}) } };
+    // the types its card says it opens there go in `types` (core 0.9 refuses a type's name in `tags`: 422 tag_kind),
+    // with any it named; a name sent as a type isn't sent again as a tag. Only names `unnamed` let through, so nothing
+    // widens: the transport (vault/records.ts) sends a name as the vault holds it when the vault refuses its kind
+    const all = [...new Set([...typesFor(opens, raw.path), ...types])];
+    const more = all.length || (metadata && Object.keys(metadata).length) ? { ...(all.length ? { types: all } : {}), ...(metadata && Object.keys(metadata).length ? { metadata } : {}) } : undefined;
+    return { ok: true, item: { path: raw.path, content: raw.content, tags: [...new Set(tags)].filter((t) => !all.includes(t)), ...(more ? { more } : {}) } };
   }
 
   const UPDATE_KEYS = ["content", "if_updated_at", "if_body_rev", "metadata", "types", "tags"] as const;
@@ -646,6 +657,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         if (e instanceof ContractError) throw e;
         const st = (e as { status?: number })?.status;
         if (st === 413) return fail(413, "too_large");
+        const kind = kindRefused(e);
+        if (kind) return kind;
         return st === 409 || /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
       }
     }
@@ -661,7 +674,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       return json(201, "Created", publicNote({ ...note, path: note.path ?? it.path }, false, null, true));
     } catch (e) {
       if (e instanceof ContractError) throw e;
-      return (e as { status?: number })?.status === 409 || /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed");
+      return kindRefused(e) ?? ((e as { status?: number })?.status === 409 || /exist|conflict/i.test(String(e)) ? fail(409, "conflict") : fail(502, "failed"));
     }
   }
 
