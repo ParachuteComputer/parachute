@@ -3,6 +3,7 @@ export {
   type MarkdownViewProps,
   type LinkComponent,
   type LinkComponentProps,
+  rehypeSourceLines,
 } from "./MarkdownView.js";
 export {
   remarkWikilinks,

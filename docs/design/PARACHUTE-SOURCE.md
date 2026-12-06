@@ -131,7 +131,7 @@ copies it into their home vault (T-476, 11-30). `src/applet/mine.ts`, `src/shell
 | Parachute's Notes applet as the home (a list that sent each note to Vault) | Vault, which opens on a vault's notes (T-476, 11-28) | now; the Notes applet was retired 12-05 (T-582): a bar or record that names it opens Vault |
 | Connect (`src/views/Connect.tsx`, its own copy button) | Parachute's Connect applet (11-30), then a plain shell screen again, `src/views/ConnectAI.tsx` (12-05, T-582) | now (old screen deleted) |
 | **Add Capture**, **Add Journal**, **Add Vault**: a write into the home, then a card (`src/applet/shipped.ts`, `src/views/ShippedEntry.tsx`) | Parachute's own, no write, no card; to change one, **Make it mine** (below), whose copy is a write the person asks for | now (deleted); `/capture`, `/vault` lead to the applet, `/journal` to Vault, `/connect` to the Connect screen |
-| A note opening in the plain note view, Edit in the shell's editor (`NoteEdit.tsx`, Keep mine / Use theirs) | Vault, Edit words (a conflict reads the note again and keeps the words) | now; plain view and editor stay at `?with=vault` |
+| A note opening in the plain note view, Edit in the shell's editor (`NoteEdit.tsx`, Keep mine / Use theirs) | Vault, Edit (a conflict reads the note again and keeps the words) | now; plain view and editor stay at `?with=vault` |
 | A vault's address opening the plain vault view | Vault | now; plain at `?with=vault` |
 | "Add Vault" in the list, and the line over plain views that adds it | nothing to add | now |
 | The bundle notices on Notes ("Your bundle didn't load") | A line at the top of Vault, and Applets' (T-476, 11-30) | now |

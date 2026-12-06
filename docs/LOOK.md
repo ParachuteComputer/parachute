@@ -90,8 +90,9 @@ applet that moves things in its own code asks the kit `still()` first.
 - **Headings inside a note are headings:** `##` at the head size and `###` at the lead size, in the reading serif, each
   bigger than the words under it. The small label is the fourth level's.
 - **A reading measure:** a note's lines stop at 36 em (about 70 characters) however wide the page.
-- **Writing is the same page:** Vault's editor has the reader's size, line height and measure, so a tap in the words
-  moves none of them; no box, no rule beside it, and the caret is coral.
+- **Writing is the same page:** Vault's editor has the reader's size, line height and measure, so Edit moves none of
+  them: the line you were reading stays where it stood, with the caret at its start; no box, no rule beside it, and the
+  caret is coral. Edit and Done sit in one quiet bar held at the note's head.
 
 ## Controls
 

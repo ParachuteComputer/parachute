@@ -440,6 +440,7 @@ const [draft, setDraft] = useState("");
 | `placeholder?` | `string` |
 | `inputRef?` | `Ref<HTMLTextAreaElement \| null>` |
 | `onKeyDown?` | `(e: KeyboardEvent<HTMLTextAreaElement>) => void` |
+| `onEscape?` | `() => void` |
 | `children?` | `ReactNode` |
 
 ### Search

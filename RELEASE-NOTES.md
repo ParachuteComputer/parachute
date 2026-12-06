@@ -28,7 +28,7 @@ It is signed with the same key as the builds testers had before, so it installs 
   applets are gone from the app, and so is the Parachute Simplified bundle; an old address of Notes, Journal or Home
   opens Vault, one of Recorder opens Capture, and their old pins leave the bar.
 - **Vault**, Parachute's own viewer. Your notes as a notes app shows them: folders first, then the newest, a search,
-  **New note** (kept as you write, named by its first line), and a tap in a note's words to edit it. Words your AI
+  **New note** (kept as you write, named by its first line), and **Edit** at a note's head to write in it, from where you were reading (a tap in the words only reads). Words your AI
   changed while you wrote are never written over: **Keep mine** or **Use theirs**. One step away: **Types and tables**
   (a type's records as a table: sort, filter, group, saved views; a record's fields, changed where they stand, its links
   both ways and its history), **Changes** (what changed, by whom, your AI by its key's name, each before and after;

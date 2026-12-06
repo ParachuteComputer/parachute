@@ -65,8 +65,10 @@ describe("Vault's words on a record", () => {
 
   it("says \"No longer an invoice.\" when a type that starts with a vowel is taken off", async () => {
     render(<Vault />);
+    // (taken off while writing: reading shows the chip with nothing to tap)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
-    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    fireEvent.click(within(chip).getByRole("button", { name: "Take off invoice" }));
     await waitFor(() => expect(toasts.map((t) => t.text)).toContain("No longer an invoice."), { timeout: 2000 });
     expect(toasts.map((t) => t.text).join(" ")).not.toMatch(/\ba invoice\b/);
   });
@@ -103,7 +105,7 @@ describe("Vault's words on a record", () => {
     });
 
     render(<Vault />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
 
     // A transcript arrives without moving updatedAt
@@ -145,12 +147,12 @@ describe("Vault's words on a record", () => {
       return { ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)), body, ...(c.body !== undefined ? { body_rev: rev } : {}) };
     });
     render(<Vault />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     await screen.findByLabelText("The note's words");
     // the transcript lands (the body moves, its revision with it), then a type is taken off: the read after it has both
     body = "Heard: buy kale."; rev = "bbbb2222bbbb2222";
     const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
-    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    fireEvent.click(within(chip).getByRole("button", { name: "Take off invoice" }));
     await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
     await waitFor(() => expect(toasts.map((t) => t.text)).toContain("No longer an invoice."));
     fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
@@ -169,12 +171,12 @@ describe("Vault's words on a record", () => {
       return { ...INVOICE, updatedAt: updated, body };
     });
     render(<Vault />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     await screen.findByLabelText("The note's words");
     // another device changed the words meanwhile: the body and updatedAt both moved, so taking the type off is refused
     body = "Theirs."; rev = "bbbb2222bbbb2222"; updated = new Date().toISOString();
     const chip = await waitFor(() => { const c = document.querySelector<HTMLElement>(".chip.type"); expect(c?.textContent).toMatch(/^invoice/); return c!; });
-    fireEvent.click(within(chip).getByRole("button", { name: "×" }));
+    fireEvent.click(within(chip).getByRole("button", { name: "Take off invoice" }));
     await waitFor(() => expect(getFn.mock.calls.length).toBeGreaterThan(1));
     fireEvent.change(screen.getByLabelText("The note's words"), { target: { value: "_Transcribing…_ Mine." } });
     await screen.findByText(/It changed somewhere else while you wrote\. Your words are still here\./);
@@ -183,7 +185,7 @@ describe("Vault's words on a record", () => {
 
   it("omits if_body_rev on a pre-#210 hub that returned no body_rev", async () => {
     render(<Vault />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit words" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Updated without rev." } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

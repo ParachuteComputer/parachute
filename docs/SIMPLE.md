@@ -19,7 +19,7 @@ their AI writes into their home shows in Applets, where its card asks; one their
 
 | | Where | What it does |
 |---|---|---|
-| **Vault** | the home (`/`) | Parachute's own viewer ([VAULT.md](VAULT.md)), opening on the home vault's notes as a notes app does: the folders that hold plain notes (each reads its own notes when opened), then the rest newest first with their first words, a search, **New note** (one tap; kept as you write; its first line names it), a tap to read a note and a tap in its words to write. One step away: types and tables, Changes (what your AI changed, with **Put it back**), Sharing, and the applets in the vault. With more vaults ticked for it, **Your vaults** and a search across them come first. Each vault the sign-in didn't read is a line in Settings, not here. |
+| **Vault** | the home (`/`) | Parachute's own viewer ([VAULT.md](VAULT.md)), opening on the home vault's notes as a notes app does: the folders that hold plain notes (each reads its own notes when opened), then the rest newest first with their first words, a search, **New note** (one tap; kept as you write; its first line names it), a tap to read a note and **Edit** at its head to write. One step away: types and tables, Changes (what your AI changed, with **Put it back**), Sharing, and the applets in the vault. With more vaults ticked for it, **Your vaults** and a search across them come first. Each vault the sign-in didn't read is a line in Settings, not here. |
 | **Applets** | the bar | Every applet, as above. Pin the ones you want on the bar. |
 | **Settings** | the bar | **Your AI** (the hub's one address for an AI, `https://…/mcp`: every vault you give it there, with **Copy**, how to add it to Claude and ChatGPT, what to ask it for next, and each vault's own address under **Just one vault**), **Your bar**, your Parachutes, and each vault the sign-in didn't read (**Open letters**). |
 
@@ -71,7 +71,7 @@ and the note made later says so; nothing sets the flag any more. The name "Parac
   source (`src/shell/App.tsx`, `SIMPLE_HOME`). `/?with=vault` is the frame's own Notes
   (`src/frame/views/NotesHome.tsx`), the way back if Vault won't run. The Notes, Journal and Home applets are retired
   (T-582, 12-05): an old address, pin or bar entry that names one opens Vault.
-- **Editing** is in Vault: a tap in a note's words, kept as you write (each save names the version it changes, so
+- **Editing** is in Vault: **Edit** at a note's head (or E), kept as you write (each save names the version it changes, so
   words an AI changed meanwhile are never written over unasked: yours stay, with **Keep mine** and **Use theirs**,
   and are kept as a note of their own if you leave with neither chosen).
   The shell's editor (`src/views/NoteEdit.tsx`, **Keep mine / Use theirs**) stays for the plain note view
@@ -94,6 +94,6 @@ and the bar's places still open what they name.
 | Connect as a shell screen (`src/views/Connect.tsx`) | Parachute's Connect applet (11-30), then a plain shell screen again, `ConnectAI.tsx` (T-582, 12-05) | now (old screen deleted) |
 | **Add Capture / Add Journal / Add Vault**: a write into the home, then a card (`shipped.ts`, `ShippedEntry`) | Parachute's own, no write, no card | now (deleted) |
 | The first Save asking the hub for write, then "do it again" | the home held at write from the sign-in | now |
-| A note opening plain, with **Edit** | Vault, with **Edit words** | now; plain at `?with=vault` |
+| A note opening plain, with **Edit** | Vault, with **Edit** at the note's head | now; plain at `?with=vault` |
 | **Simplified** and **Everything** as the two bundles a person picks between, `simple` set at a new Cloud person's sign-in, the `simple-here` flag, `more=1` | one starting layout, nothing written at sign-in | 11-30; the old ids are read until 2027-01-31 |
 | **Connect** on the bar | Settings → Your AI, Vault's empty-vault row, Start here (the Connect screen); the line at the top of Vault went 12-05 | 11-30 |

@@ -317,14 +317,15 @@ export function Search({ label, placeholder, value, onChange, onSearch, live }: 
 
 /** A box to write in. `onSend` is its action (the button `send` names, or Ctrl/⌘ Enter; with `enter="send"`, as in a
  *  chat, Enter alone on a computer, Shift Enter a new line). Buttons of your own (`children`) sit beside the action. `line` lays
- *  it out as one line that grows as it is written in (a chat's composer). The text is yours (`value`, `onChange`):
- *  keep a draft with useSaved. No form submits (a sealed frame has none). */
-export function Write({ label, labelled, value, onChange, placeholder, onSend, send = "Save", sendLabel, canSend, busy, enter = "newline", line, dock, maxLength, inputRef, onKeyDown, children }: {
+ *  it out as one line that grows as it is written in (a chat's composer). `onEscape`: Escape in the box (leave writing).
+ *  The text is yours (`value`, `onChange`): keep a draft with useSaved. No form submits (a sealed frame has none). */
+export function Write({ label, labelled, value, onChange, placeholder, onSend, send = "Save", sendLabel, canSend, busy, enter = "newline", line, dock, maxLength, inputRef, onKeyDown, onEscape, children }: {
   /** pinned at the page's foot, where a chat keeps its box: always in reach as the page scrolls under it */ dock?: boolean;
   label: string; /** the label shown above the box, as a Field's (else it is only said to a screen reader) */ labelled?: boolean; value: string; onChange: (v: string) => void; placeholder?: string;
   onSend?: () => void | Promise<unknown>; send?: ReactNode; /** what a screen reader calls the action, when `send` is short */ sendLabel?: string;
   /** whether there is something to send (a file with no words); else, whether there are words */ canSend?: boolean; busy?: boolean; enter?: "newline" | "send"; line?: boolean;
-  maxLength?: number; inputRef?: Ref<HTMLTextAreaElement>; onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void; children?: ReactNode;
+  maxLength?: number; inputRef?: Ref<HTMLTextAreaElement>; onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Escape in the box (not while an input method is composing): leave writing, close the box */ onEscape?: () => void; children?: ReactNode;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const setRef = (el: HTMLTextAreaElement | null) => {
@@ -337,6 +338,7 @@ export function Write({ label, labelled, value, onChange, placeholder, onSend, s
   const can = !!onSend && !busy && something;
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     onKeyDown?.(e);
+    if (!e.defaultPrevented && onEscape && e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); onEscape(); return; }
     if (e.defaultPrevented || e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
     // a chat's Enter sends on a computer; on a touch screen it is a new line, and the button sends
     const sends = (enter === "send" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) || e.metaKey || e.ctrlKey;
