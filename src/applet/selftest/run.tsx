@@ -18,8 +18,10 @@ const STUB_ROUTER = createRouter([createThemeModule({ theme: () => ({ accent: "s
 const STAGES = [{ id: "main", html: PROBE_HTML, nav: false }, ...NAV_STAGES.map((s) => ({ id: s.id, html: navProbeHtml(s.vector), nav: true }))];
 export const PLATFORM = platformName(deviceAgent());
 
-type RunState = { running: boolean; last: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
-let state: RunState = { running: false, last: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
+// pending: a run is asked for and hasn't started yet (it starts in the runner's next effect). Set in the same update as
+// the ask, so between the facts being known and the run starting there is no moment that reads as "closed, nothing coming".
+type RunState = { running: boolean; pending: boolean; last: ProbeResult | null; timedOut: boolean; requested: number; version: string | null; runtime: string | null; known: boolean };
+let state: RunState = { running: false, pending: false, last: null, timedOut: false, requested: 0, version: null, runtime: null, known: false };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<RunState>) => { state = { ...state, ...patch }; listeners.forEach((f) => f()); };
 /** How long after the last navigation probe a refusal of its address may still arrive (the run has moved on). */
@@ -28,8 +30,13 @@ let probeTail: ReturnType<typeof setTimeout> | null = null;
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };
 
 /** Ask for a run (Settings' "Run again"). */
-export const runSelfTest = () => set({ requested: state.requested + 1 });
+export const runSelfTest = () => set({ requested: state.requested + 1, pending: true });
+/** Is the self-test still deciding: its facts not known yet, a run asked for and about to start, or running? The gate
+ *  stays closed meanwhile; a screen says "checking", not "off". */
+export const selfTestChecking = (s: Pick<RunState, "known" | "pending" | "running">) => !s.known || s.pending || s.running;
 export const useSelfTestRun = () => useSyncExternalStore(subscribe, () => state, () => state);
+/** The run as it stands now, outside React. */
+export const selfTestNow = (): Readonly<RunState> => state;
 
 /** The gate now, outside React: "closed" until the facts are known and a stored pass fits them. */
 export function gateNow(): GateMode | "closed" {
@@ -65,12 +72,14 @@ export function SelfTestRunner() {
     let on = true;
     void runtimeFacts().then(({ version, runtime }) => {
       if (!on) return;
-      set({ version, runtime, known: true });
       const stored = parseSelfTest(readSelfTestRaw());
       // nothing stored fits this build and webview: run by itself, once there is a vault an applet could open in (T-476
-      // demo snag 9: not on the sign-in pages, where its refused probes were all the console said)
-      if (!(version && runtime && gateMode(PLATFORM, version, stored, currentUserAgent(), undefined, runtime) === "closed")) return;
-      if (listVaults().length) { runSelfTest(); return; }
+      // demo snag 9: not on the sign-in pages, where its refused probes were all the console said). Known and asked for
+      // in one update (T-590: a screen between the two read "off until its self-test passes" for a frame)
+      const due = !!(version && runtime && gateMode(PLATFORM, version, stored, currentUserAgent(), undefined, runtime) === "closed");
+      if (due && listVaults().length) { set({ version, runtime, known: true, requested: state.requested + 1, pending: true }); return; }
+      set({ version, runtime, known: true });
+      if (!due) return;
       const off = subscribeVaults(() => { if (on && listVaults().length) { off(); offRef.current = null; runSelfTest(); } });
       offRef.current = off;
     });
@@ -78,11 +87,13 @@ export function SelfTestRunner() {
   }, []);
 
   useEffect(() => {
-    if (!run.requested || !run.version || !run.runtime) return;
+    if (!run.requested) return;
+    // asked for where the facts came back unknown (the shell didn't answer): it can't run, so nothing is pending
+    if (!run.version || !run.runtime) { if (run.known && state.pending) set({ pending: false }); return; }
     report.current = {};
-    set({ running: true, timedOut: false });
+    set({ running: true, pending: false, timedOut: false });
     setStage(0);
-  }, [run.requested, run.version, run.runtime]);
+  }, [run.requested, run.version, run.runtime, run.known]);
 
   const finish = (r: Record<string, unknown> | null, timedOut = false) => {
     token.current++;
