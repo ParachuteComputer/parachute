@@ -16,6 +16,9 @@
 //             or a change's {add, remove}) asks the
 //             vault which names are types (`GET <vault>/api/types`, kept for the session, asked again when the vault
 //             refuses one) and sends those in `types`. A name the vault doesn't know stays a plain tag, as on /api/notes.
+//             A name sent in `types` goes as asked (a new name becomes a type); when the vault refuses its kind (a plain
+//             tag there, or a shared vault whose types are its owner's to make) it is sent again as a tag. A hub with no
+//             door (0.8) has no types: there every name in `types` goes in `tags`.
 //   untouched everything not under /api/notes (tags, storage, the live query, the vault's info).
 
 type Door = "records" | "notes";
@@ -81,7 +84,43 @@ export function splitTypes(b: unknown, types: Set<string>): unknown {
   if (Array.isArray(b.records)) out.records = b.records.map((x) => splitTypes(x, types));
   return out;
 }
-const namesTags = (b: unknown): boolean => plain(b) && (Array.isArray(b.tags) || plain(b.tags) || (Array.isArray(b.records) && b.records.some(namesTags)));
+const namesTags = (b: unknown): boolean => plain(b) && (Array.isArray(b.tags) || plain(b.tags) || Array.isArray(b.types) || plain(b.types) || (Array.isArray(b.records) && b.records.some(namesTags)));
+
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === "string") : []);
+/** Each `types` name moved to `tags` unless `keep` says it stays a type (each side of a change, each item of a batch).
+ *  `items`: the batch's key (`records` on the door, `notes` on /api/notes). */
+function typesToTags(b: unknown, keep: (t: string) => boolean, items: "records" | "notes"): unknown {
+  if (!plain(b)) return b;
+  const out: Record<string, unknown> = { ...b };
+  if (Array.isArray(b.types)) {
+    const all = strings(b.types), go = all.filter((t) => !keep(t));
+    if (go.length) {
+      const stay = all.filter(keep);
+      if (stay.length) out.types = stay; else delete out.types;
+      out.tags = [...new Set([...strings(b.tags), ...go])];
+    }
+  } else if (plain(b.types)) {
+    const had = b.types as Record<string, unknown>, was = plain(b.tags) ? (b.tags as Record<string, unknown>) : {};
+    const typesOut: Record<string, unknown> = {}, tagsOut: Record<string, unknown> = { ...was };
+    let moved = false;
+    for (const side of ["add", "remove"]) {
+      if (had[side] === undefined) continue;
+      const all = strings(had[side]), go = all.filter((t) => !keep(t)), stay = all.filter(keep);
+      if (stay.length || !go.length) typesOut[side] = stay;
+      if (go.length) { moved = true; tagsOut[side] = [...new Set([...strings(was[side]), ...go])]; }
+    }
+    if (moved) { if (Object.keys(typesOut).length) out.types = typesOut; else delete out.types; out.tags = tagsOut; }
+  }
+  if (Array.isArray(b[items])) out[items] = (b[items] as unknown[]).map((x) => typesToTags(x, keep, items));
+  return out;
+}
+/** A write for a hub with no types (0.8, no record door): every name is a tag there, and a `types` it doesn't know is
+ *  dropped, so each goes in `tags`. */
+export const typesAsTags = (b: unknown): unknown => typesToTags(b, () => false, "notes");
+/** A write the vault refused for a name's kind (422 `tag_kind`): each name as the vault holds it now. A type goes in
+ *  `types` only when the vault lists it as one; any other (a plain tag already, or one a member of a shared vault may
+ *  not make a type) goes as a tag. The same names on the same record: only their kind changes. */
+export const asTheVaultHolds = (b: unknown, types: Set<string>): unknown => splitTypes(typesToTags(b, (t) => types.has(t), "records"), types);
 
 const NOTES = /^(.*\/api)\/notes(\/.*)?$/;
 const QUERY_IN: Record<string, string> = { include_content: "include_body", include_metadata: "include_fields", content_offset: "body_offset", content_length: "body_length" };
@@ -159,6 +198,11 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     const m = NOTES.exec(u.pathname);
     if (!m) return base(input, init);
     const door = await doorOf(`${u.origin}${m[1]}`, init?.headers, base);
+    if (door === "notes" && typeof init?.body === "string" && init.body) {
+      let b: unknown;
+      try { b = JSON.parse(init.body); } catch { return base(input, init); }
+      return base(input, { ...init, body: JSON.stringify(typesAsTags(b)) });
+    }
     if (door !== "records") return base(input, init);
     const vaultApi = `${u.origin}${m[1]}`;
     const auth = new Headers(init?.headers).get("authorization");
@@ -166,14 +210,18 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     if (typeof init?.body === "string" && init.body) { try { json = bodyIn(JSON.parse(init.body)); } catch { /* not JSON: as it is */ } }
     const send = async (fresh: boolean) => {
       let body = init?.body;
-      if (json !== undefined) body = JSON.stringify(namesTags(json) ? splitTypes(json, await typesOf(vaultApi, auth, base, fresh).catch(() => new Set<string>())) : json);
+      if (json !== undefined && namesTags(json)) {
+        const types = await typesOf(vaultApi, auth, base, fresh).catch(() => new Set<string>());
+        body = JSON.stringify(fresh ? asTheVaultHolds(json, types) : splitTypes(json, types));
+      } else if (json !== undefined) body = JSON.stringify(json);
       return base(urlIn(url), { ...init, body });
     };
     let res = await send(false);
     // the door gone from a hub this device remembered it on (no route: a 405, or a 404 that isn't the door's own JSON "no
     // such record"): asked again next time
     if (res.status === 405 || (res.status === 404 && !(res.headers.get("content-type") ?? "").includes("json"))) { doors.delete(vaultApi); remember(vaultApi, null); }
-    // a name became a type since the vault's types were read: read them again, once
+    // a name became a type since the vault's types were read, or a name sent as a type the vault holds as a tag (or won't
+    // let this caller make one): read them again, and send each name as the vault holds it, once
     if (res.status >= 400 && res.status < 500 && namesTags(json)) {
       const why = (await res.clone().json().catch(() => null)) as { error_type?: string } | null;
       if (why?.error_type === "tag_kind") res = await send(true);

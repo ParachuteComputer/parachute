@@ -86,10 +86,10 @@ describe("the vault, from inside a frame", () => {
     expect((await f.fetch("DELETE", "/api/notes/r1")).status).toBe(405);
     expect(created).toEqual([]);
   });
-  it("tags a note it adds where it opens a type", async () => {
+  it("gives a note it adds the type it opens there, as a type (core 0.9 refuses a type's name in tags)", async () => {
     const r = await frame().fetch("POST", "/api/notes", { path: "Recipes/Soup", content: "# Soup" });
     expect(r.status).toBe(201);
-    expect(created).toEqual([{ path: "Recipes/Soup", tags: ["recipe"] }]);
+    expect(created).toEqual([{ path: "Recipes/Soup", tags: [], types: ["recipe"] }]);
   });
   it("can't give a note the app's own names: applet, component, pointer, any parachute-*", async () => {
     const f = frame();
@@ -196,7 +196,7 @@ describe("typed writes: fields, types and tags, in the folders its card names (T
   it("creates a record with its type and fields; the type it opens is added anyway", async () => {
     const r = await frame().fetch("POST", "/api/notes", { path: "Recipes/Soup", content: "# Soup", types: ["recipe"], metadata: { serves: 4 } });
     expect(r.status).toBe(201);
-    expect(created).toEqual([{ path: "Recipes/Soup", tags: ["recipe"], types: ["recipe"], metadata: { serves: 4 } }]);
+    expect(created).toEqual([{ path: "Recipes/Soup", tags: [], types: ["recipe"], metadata: { serves: 4 } }]);
   });
   it("gives no other name: not one its card doesn't name, not publish (the open web), not `published`", async () => {
     const f = frame();

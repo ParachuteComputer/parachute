@@ -122,3 +122,84 @@ describe("batch writes (createMany)", () => {
     await expect(vaultDeps(c).createMany!([{ path: "Words/A", content: "a", tags: [] }, { path: "Words/B", content: "b", tags: [] }])).rejects.toThrow(/batch of 2/);
   });
 });
+
+// T-591 sims: an applet that opens `book` notes in Books/ (the reading tracker) added one with no types of its own, and
+// the hub refused it (422 tag_kind, "book" is a type, not a tag): the type its card opens went in `tags`. End to end
+// from the frame's call, on the real VaultClient and record door, to a hub that answers as core 0.9 (and 0.8) does.
+describe("a note an applet adds where it opens a type (T-591)", () => {
+  type Kind = "type" | "tag";
+  /** A hub as core answers a create: 0.9's door refuses a type's name in `tags`, and in `types` a plain tag (or, for a
+   *  member of a shared vault, a name not yet a type); 0.8 has no door and no types (it drops them). */
+  const hub = (o: { core: "0.9" | "0.8"; kinds: Record<string, Kind>; member?: boolean; refuse?: boolean }) => {
+    const sent: { at: string; body: Record<string, unknown> }[] = [];
+    const reply = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      const at = new URL(String(input)).pathname.replace("/vault/books/api", "");
+      if (at === "/records" && init?.method !== "POST") return o.core === "0.9" ? reply(200, []) : new Response("no", { status: 404 });
+      if (at === "/types") return reply(200, Object.entries(o.kinds).map(([name, kind]) => ({ name, kind })));
+      const b = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push({ at, body: b });
+      const tags = (b.tags as string[] | undefined) ?? [], types = (b.types as string[] | undefined) ?? [];
+      if (o.refuse) return reply(422, { error: "\"book\" is a type, and tags holds plain labels only", error_type: "tag_kind", field: "tags" });
+      if (o.core === "0.9") {
+        if (tags.some((t) => o.kinds[t] === "type")) return reply(422, { error_type: "tag_kind", field: "tags" });
+        if (types.some((t) => o.kinds[t] === "tag" || (o.member && o.kinds[t] !== "type"))) return reply(422, { error_type: "tag_kind", field: "types" });
+        return reply(201, { id: "d1", path: b.path, body: b.body, fields: {}, tags: [...new Set([...types, ...tags])], types, createdAt: "1", updatedAt: "1" });
+      }
+      return reply(201, { id: "d1", path: b.path, content: b.content, tags, createdAt: "1", updatedAt: "1" });
+    }) as typeof fetch;
+    return { f, sent };
+  };
+  const add = async (h: ReturnType<typeof hub>, body: Record<string, unknown>) => {
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const { recordsFetch, forgetDoors } = await import("../vault/records");
+    forgetDoors();
+    const c = new VaultClient({ vaultUrl: "https://hub.example/vault/books", accessToken: "t", fetchImpl: recordsFetch(h.f) });
+    const router = createRouter([createVaultModule(vaultDeps(c), { opens: [{ type: "book", path: "Books/" }] })]);
+    const r = await router.call("vault", "fetch", { method: "POST", path: "/api/notes", headers: {}, body: JSON.stringify(body) }, { "vault.create": ["Books/"], "vault.read": ["Books/"] }, { charge() {}, closed: () => false });
+    return r as { status: number; body: string };
+  };
+
+  it("sends the type it opens in types, not tags: a declared type is taken", async () => {
+    const h = hub({ core: "0.9", kinds: { book: "type" } });
+    const r = await add(h, { path: "Books/Dune", content: "" });
+    expect(r.status).toBe(201);
+    expect(h.sent).toEqual([{ at: "/records", body: { path: "Books/Dune", body: "", types: ["book"] } }]);
+    expect(JSON.parse(r.body).tags).toEqual(["book"]);
+  });
+  it("a name new to the vault goes as a type: the owner's write makes it one", async () => {
+    const h = hub({ core: "0.9", kinds: {} });
+    expect((await add(h, { path: "Books/Dune", content: "" })).status).toBe(201);
+    expect(h.sent.map((s) => s.body.types)).toEqual([["book"]]);
+  });
+  it("a vault that holds it as a plain tag, or a shared vault whose types are its owner's: sent again as a tag", async () => {
+    for (const h of [hub({ core: "0.9", kinds: { book: "tag" } }), hub({ core: "0.9", kinds: {}, member: true })]) {
+      expect((await add(h, { path: "Books/Dune", content: "" })).status).toBe(201);
+      expect(h.sent.map((s) => [s.body.types, s.body.tags])).toEqual([[["book"], undefined], [undefined, ["book"]]]);
+    }
+  });
+  it("the applet's own types and tags go as it named them, a type's name once", async () => {
+    const h = hub({ core: "0.9", kinds: { book: "type" } });
+    expect((await add(h, { path: "Books/Dune", content: "", tags: ["book"], types: ["book"] })).status).toBe(201);
+    expect(h.sent.map((s) => [s.body.types, s.body.tags])).toEqual([[["book"], undefined]]);
+  });
+  it("never a name its card doesn't open there, as a type or a tag", async () => {
+    const h = hub({ core: "0.9", kinds: {} });
+    expect((await add(h, { path: "Books/Dune", content: "", types: ["film"] })).status).toBe(403);
+    expect((await add(h, { path: "Books/Dune", content: "", tags: ["film"] })).status).toBe(403);
+    expect(h.sent).toEqual([]);
+  });
+  it("a vault that still refuses a name's kind: the applet hears why, in plain words, with the vault's own after", async () => {
+    const r = await add(hub({ core: "0.9", kinds: { book: "type" }, refuse: true }), { path: "Books/Dune", content: "" });
+    expect(r.status).toBe(422);
+    const m = JSON.parse(r.body).message as string;
+    expect(m).toMatch(/^The vault wouldn't add this record: it keeps one of its names as a type/);
+    expect(m).toContain("tag_kind");
+  });
+  it("on core 0.8 (no types, no door) the name goes as a tag", async () => {
+    const h = hub({ core: "0.8", kinds: {} });
+    expect((await add(h, { path: "Books/Dune", content: "" })).status).toBe(201);
+    expect(h.sent).toEqual([{ at: "/notes", body: { path: "Books/Dune", content: "", tags: ["book"] } }]);
+  });
+});

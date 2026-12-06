@@ -1,12 +1,14 @@
 // The frame's card: shown in place of the frame when the home vault holds a frame of its own (or its code changed) and
 // this device hasn't allowed that code. Every sentence is the app's. Nothing of the record runs until Use it, and only a
-// real tap counts.
+// real tap counts, and only once the card has settled on screen (ui/press.ts): a frame record that lands under a tap
+// already on its way (the person reaching for the screen this card replaced) can't be allowed by it.
 import { useState, type MouseEvent } from "react";
 import { Bar } from "../ui/Bar";
 import { fingerprint } from "../applet/grant";
 import { approvedCodeLine, whereNow } from "../applet/GrantCard";
 import { useGate } from "../applet/selftest/run";
-import { allowFrame, declineFrame } from "./frameSource";
+import { useSettledPress } from "../ui/press";
+import { allowFrame, declineFrame, LINK_OUT_HOLD_MS } from "./frameSource";
 
 export const FRAME_LINES = [
   "Show your vaults and their notes: it can read every vault this device holds",
@@ -19,6 +21,10 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
   const mode = useGate();
   const [error, setError] = useState<string | null>(null);
   const tap = (f: () => void) => (e: MouseEvent) => { if (e.isTrusted) f(); };
+  // Use it reads every vault on the device: as the applet card's Allow (GrantCard), it counts only once the card has
+  // settled, again after anything that changes what it says (another version, another reason, another mode)
+  const press = useSettledPress(LINK_OUT_HOLD_MS, `${hash}|${changed}|${mode}`);
+  const use = (e: MouseEvent) => { if (press.counts(e)) void allowFrame(vault, noteId, hash).then((r) => { if (!r.ok) setError(r.error); }); };
   const short = hash.replace(/^[a-z]+:/, "");
   return (
     <main className="screen">
@@ -37,7 +43,7 @@ export default function FrameCard({ vault, noteId, path, hash, changed }: { vaul
         {error && <p className="error" role="alert">{error}</p>}
         <div className="grant-actions">
           <button type="button" className="quiet-button" onClick={tap(() => declineFrame(vault, noteId, hash))}>Use the built-in frame</button>
-          <button type="button" className="primary" onClick={tap(() => { void allowFrame(vault, noteId, hash).then((r) => { if (!r.ok) setError(r.error); }); })}>{changed === "code" ? "Use this version" : "Use it"}</button>
+          <button type="button" className="primary" {...press.bind} onClick={use}>{changed === "code" ? "Use this version" : "Use it"}</button>
         </div>
       </section>
     </main>

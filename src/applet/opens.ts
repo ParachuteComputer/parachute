@@ -3,7 +3,7 @@
 //
 //   opens:
 //     - type: recipe        # a tag. Notes with it (or a tag beneath it, recipe/…)…
-//       path: Recipes/      # …under this folder open in this applet. Notes it adds here get the tag.
+//       path: Recipes/      # …under this folder open in this applet. Notes it adds here get the type.
 //       screen: home        # optional; one of the manifest's screens
 //
 // Rules: at most 8 entries. `path` must sit inside one of the manifest's read rules, so an applet only opens what it
@@ -70,8 +70,8 @@ export function claimOf(opens: readonly Opens[], note: { path?: string | null; t
   return opens.find((o) => hasType(note.tags, o.type) && inside(o.path, note.path)) ?? null;
 }
 
-/** The tags a note the applet adds at `path` gets: each claimed type whose folder holds it. */
-export const tagsFor = (opens: readonly Opens[], path: string): string[] => [...new Set(opens.filter((o) => inside(o.path, path)).map((o) => o.type))];
+/** The types a note the applet adds at `path` gets: each claimed type whose folder holds it. */
+export const typesFor = (opens: readonly Opens[], path: string): string[] => [...new Set(opens.filter((o) => inside(o.path, path)).map((o) => o.type))];
 
 /** Does a claimed type touch a role tag: the same tag, one beneath the role, or one the role sits beneath (any case)? */
 export const touchesRole = (type: string, roleTags: readonly string[]) => {
