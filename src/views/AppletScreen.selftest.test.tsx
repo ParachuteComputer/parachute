@@ -54,7 +54,7 @@ describe("an applet opened while the self-test is still deciding", () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => { watch?.disconnect(); cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-  it("says it is checking, runs nothing, and never says off", async () => {
+  it("says it is checking, mounts no frame, and never says off", async () => {
     const run = await open();
     expect((await checking()).closest("[role=status]")).not.toBeNull();
     expect(await screen.findByText("Counter opens by itself when it passes. It takes a few seconds.")).toBeTruthy();

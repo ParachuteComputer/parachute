@@ -48,8 +48,8 @@ export async function startPlace(o: { firstRun?: boolean } = {}): Promise<{ href
 
 /** Where the app opens, on the settings as read so far (no read of its own). */
 export function startNow(o: { firstRun?: boolean } = {}): { href: string; go(): void } | null {
-  // a first sign-in goes to the home even while the self-test hasn't passed yet: its screen says applets are off until
-  // it does, and shows the card then
+  // a first sign-in goes to the home even while the self-test hasn't passed yet: its screen says it is checking the sandbox
+  // until it does, and shows the card then
   if (gateNow() === "closed" && !o.firstRun) return null;
   const s = barNow().start;
   // a home in someone else's vault (an agent can write the settings note) never opens by itself
