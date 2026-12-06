@@ -45,7 +45,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
     await vault.getByRole("region", { name: "Found" }).getByRole("button", { name: new RegExp(`Garden plan ${stamp}`) }).click();
     await expect(page.getByRole("button", { name: "Allow" })).toHaveCount(0);
     const rec = vault.getByRole("article", { name: `Garden plan ${stamp}` });
-    await rec.getByRole("button", { name: "Edit words" }).click();
+    await rec.getByRole("button", { name: "Edit", exact: true }).click();
     const words = rec.getByLabel("The note's words");
     await expect(words).toHaveValue(/Kale in the north bed/);
     await words.fill(`# Garden plan ${stamp}\n\nKale in the north bed. Garlic by the gate.`);
@@ -58,7 +58,7 @@ test("Parachute Simplified: sign in → Vault, at your notes → find, edit and 
 
     // a note changed elsewhere (an AI) while it was being written: it says so, the person's words stay, and Keep mine
     // keeps them
-    await rec.getByRole("button", { name: "Edit words" }).click();
+    await rec.getByRole("button", { name: "Edit", exact: true }).click();
     await api(hub, "PATCH", `notes/${note.id}`, { content: `# Garden plan ${stamp}\n\nWritten by an AI meanwhile.`, force: true });
     await words.fill(`# Garden plan ${stamp}\n\nMine, from the phone.`);
     await expect(vault.getByText("It changed somewhere else while you wrote. Your words are still here.")).toBeVisible();

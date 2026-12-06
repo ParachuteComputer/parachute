@@ -105,7 +105,7 @@ test("Vault's own editor: words typed over a transcript that landed meanwhile ar
     await ui.getByRole("searchbox", { name: `Search ${VAULT}` }).fill(`Voice ${stamp}`);
     await ui.getByRole("region", { name: "Found" }).getByRole("button", { name: new RegExp(`Voice ${stamp}`) }).click();
     const note = ui.getByRole("article", { name: `Voice ${stamp}` });
-    await note.getByRole("button", { name: "Edit words" }).click();
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
     const words = note.getByRole("textbox", { name: "The note's words" });
     await expect(words).toHaveValue("_Transcribing…_");
     await v!.land();

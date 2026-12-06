@@ -813,18 +813,20 @@ const topOf = (sc: HTMLElement) => (sc === document.scrollingElement || sc === d
 /** How far down a box each of its lines starts (index 0: line 1), from a copy of the box laid out as it is: the box
  *  draws no lines of its own to ask. */
 function lineTops(box: HTMLTextAreaElement): number[] {
+  // (every property the box has, its fonts' variations and features too: a copy that wraps a word otherwise is wrong
+  // by a line for each such word)
   const cs = getComputedStyle(box);
   const m = document.createElement("div");
-  for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "letterSpacing", "wordSpacing", "lineHeight", "textTransform", "textIndent", "tabSize",
-    "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "borderStyle"] as const) m.style[k] = cs[k];
-  Object.assign(m.style, { position: "absolute", visibility: "hidden", top: "0", left: "0", boxSizing: "border-box", width: `${box.offsetWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: cs.wordBreak });
+  for (let i = 0; i < cs.length; i++) { const k = cs[i]; m.style.setProperty(k, cs.getPropertyValue(k)); }
+  Object.assign(m.style, { position: "absolute", visibility: "hidden", top: "0", left: "0", height: "auto", minHeight: "0", maxHeight: "none", overflow: "hidden", display: "block", whiteSpace: "pre-wrap", overflowWrap: "break-word", width: cs.width });
   const marks = box.value.split("\n").map((line, i, all) => {
+    // (a mark as tall as a line, at its top: an inline mark's top is its letters', half the leading below the line's)
     const mark = document.createElement("span");
-    mark.textContent = "\u200b";
+    Object.assign(mark.style, { display: "inline-block", width: "0", height: cs.lineHeight, verticalAlign: "top" });
     m.append(mark, line + (i < all.length - 1 ? "\n" : ""));
     return mark;
   });
-  document.body.append(m);
+  (box.parentElement ?? document.body).append(m);
   const tops = marks.map((x) => x.offsetTop);
   m.remove();
   return tops;
@@ -981,13 +983,19 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   const bar = useRef<HTMLDivElement | null>(null);
   const toWrite = useRef<Place | null>(null);
   const toRead = useRef<{ line: number; tops: number[]; offset: number } | null>(null);
-  /** The place being read: the first block not under the bar, or (a note the rich view draws, with no lines) as far
+  // back from writing, the words are the same page: they don't rise into place as a note newly opened does
+  const [wrote, setWrote] = useState(false);
+  /** The place being read: the first block whole under the bar, or (a note the rich view draws, with no lines) as far
    *  through the words as the view is. */
   const readingPlace = (): Place | null => {
     const el = words.current;
     if (!el) return null;
     const sc = scrollerOf(el), top = topOf(sc), floor = Math.max(top, bar.current?.getBoundingClientRect().bottom ?? top);
-    for (const b of blocksIn(el)) { const at = b.getBoundingClientRect(); if (at.bottom > floor + 1) return { line: Number(b.dataset.line) || 1, offset: at.top - top }; }
+    // (the first block whole under the bar: a block cut by it would put the caret out of sight, and the first key typed
+    // would scroll to it; one block taller than the view is the one, cut or not)
+    const seen = blocksIn(el).filter((b) => b.getBoundingClientRect().bottom > floor + 1);
+    const b = seen.find((x) => x.getBoundingClientRect().top >= floor - 1) ?? seen[0];
+    if (b) return { line: Number(b.dataset.line) || 1, offset: b.getBoundingClientRect().top - top };
     const all = el.getBoundingClientRect(), lines = (rRef.current?.body ?? "").split("\n").length;
     if (all.height <= 0 || all.top >= floor) return null;
     return { line: Math.min(lines, Math.max(1, Math.round(((floor - all.top) / all.height) * lines) + 1)), offset: floor - top };
@@ -1078,7 +1086,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
       const sc = scrollerOf(el), tops = lineTops(el), line = el.value.slice(0, el.selectionStart).split("\n").length;
       toRead.current = { line, tops, offset: el.getBoundingClientRect().top - topOf(sc) };
     }
-    letBack(); setAsking(false); setRestored(false); setEditing(null);
+    letBack(); setAsking(false); setRestored(false); setWrote(true); setEditing(null);
   };
   useLayoutEffect(() => {
     const at = toRead.current, el = words.current;
@@ -1172,7 +1180,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); if (auto) void done(); else if (!busy) void saveNow(); } }} />
         : <>
             {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
-            <div className={saysItsName(r) && opensWithItsName(r.body ?? "") ? "words named" : "words"} ref={words}>
+            <div className={`words${saysItsName(r) && opensWithItsName(r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
               {(r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} onLink={(target) => {
                 const hit = links.find((l) => l.path === target || l.path.split("/").pop() === target);
                 if (hit) { open(hit.id); return; }

@@ -51,7 +51,7 @@ const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id
 const Vault = out.default as React.ComponentType;
 
 const box = () => screen.queryByLabelText("The note's words") as HTMLTextAreaElement | null;
-const edit = async () => { fireEvent.click(await screen.findByRole("button", { name: "Edit", exact: true })); await waitFor(() => expect(box()).not.toBeNull()); return box()!; };
+const edit = async () => { fireEvent.click(await screen.findByRole("button", { name: "Edit" })); await waitFor(() => expect(box()).not.toBeNull()); return box()!; };
 const DRAFT = "draft:home:r-1";
 
 describe("Vault: reading and writing a note", () => {
@@ -73,7 +73,7 @@ describe("Vault: reading and writing a note", () => {
     await edit();
     expect(screen.getByRole("button", { name: "Take off #garden" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Done" }).closest(".rbar")).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Edit", exact: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit words" })).toBeNull();
   });
 

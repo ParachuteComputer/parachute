@@ -233,7 +233,7 @@ test.describe("Vault", () => {
     await table.getByRole("button", { name: "Open Book 02" }).click();
     const rec = v.getByRole("article", { name: "Book 02" });
     const book2 = async () => (await api(hub(), "GET", `notes?path=${encodeURIComponent("Shelf/Book 02")}&include_content=true`))[0];
-    await rec.getByRole("button", { name: "Edit words" }).click();
+    await rec.getByRole("button", { name: "Edit", exact: true }).click();
     await rec.getByLabel("The note's words").fill("New words for book two.");
     // kept as it is written: no Save; Done reads it as written
     await expect.poll(async () => (await book2()).content).toBe("New words for book two.");
@@ -241,7 +241,7 @@ test.describe("Vault", () => {
     await rec.getByRole("button", { name: "Done" }).click();
     // the record as read again after the save (a change goes to the version it was read at)
     await expect(rec.getByText("New words for book two.")).toBeVisible();
-    await expect(rec.getByRole("button", { name: "Edit words" })).toBeVisible();
+    await expect(rec.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
     // read first: the words come before what edits the record (its tags, its fields)
     expect(await rec.evaluate((el) => {
       const words = el.querySelector(".pa-note"), labels = [...el.querySelectorAll(".pa-field-label")];

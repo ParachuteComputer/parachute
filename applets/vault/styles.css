@@ -75,14 +75,17 @@
 /* a note's words as a page to read: a tap selects or follows a link, never writes (Edit, at the head, does) */
 .vlt .paper .words { min-height: 4em; margin-bottom: var(--gap); }
 .vlt .paper .words .start { margin-top: 4px; }
+/* (back from writing it is the same page, where it stood: no rise into place) */
+.vlt .paper .words.again .pa-note { animation: none; }
 /* the note's head: one quiet bar held at the top as the note scrolls (beside the list, beside a table, a phone's page),
    so Edit and Done are always in reach and a phone's keyboard never covers them */
 .vlt .rbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 12px; min-height: 40px; margin: 0 0 8px; padding: 4px 0; background: var(--bg, var(--paper, transparent)); border-bottom: 1px solid var(--line); }
-.vlt .rbar-say { flex: 1; min-width: 0; margin: 0; font: italic var(--fs-small) var(--serif); color: var(--muted); overflow-wrap: anywhere; }
-.vlt .rbar-say.warn { font-style: normal; font-family: var(--sans); color: var(--text); }
+/* (one line, so the bar keeps its height as what it says changes; a warning wraps, it must be read whole) */
+.vlt .rbar-say { flex: 1; min-width: 0; margin: 0; font: italic var(--fs-small) var(--serif); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vlt .rbar-say.warn { font-style: normal; font-family: var(--sans); color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 .vlt .rbar-acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 /* the caret brought into view while writing stays clear of the bar */
-.vlt .paper, .vlt .side { scroll-padding-top: 56px; }
+.vlt .paper, .vlt .side { scroll-padding-top: 44px; }
 /* a note named by its first line: that line is its title, as a note's name is drawn anywhere (.pa-title) */
 .vlt .paper .words.named .pa-note > .prose-note > p:first-child { margin: 0 0 .35em; font: var(--title-weight) var(--fs-title)/1.12 var(--display, var(--serif)); letter-spacing: -.015em; text-wrap: balance; }
 .vlt .paper .words a, .vlt .paper .words button, .vlt .paper .words summary { cursor: pointer; }

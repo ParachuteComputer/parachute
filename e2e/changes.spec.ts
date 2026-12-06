@@ -121,7 +121,7 @@ async function writeHere(page: import("@playwright/test").Page, id: string, titl
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}&record=${encodeURIComponent(id)}`);
   const vault = page.frameLocator('iframe.applet-frame[title="Vault"]');
   const rec = vault.getByRole("article", { name: title });
-  await rec.getByRole("button", { name: "Edit words" }).click({ timeout: 30_000 });
+  await rec.getByRole("button", { name: "Edit", exact: true }).click({ timeout: 30_000 });
   await rec.getByLabel("The note's words").fill(words);
   await expect(rec.getByText("Saved", { exact: true })).toBeVisible({ timeout: 10_000 });
   await rec.getByRole("button", { name: "Done" }).click();

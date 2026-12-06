@@ -1,6 +1,6 @@
 // Vault's first screen is the vault's notes (T-476; Aaron, 11-27: "Good simple defaults like an apple notes"): a calm
 // list, newest first, each with its first words; a search; a new note in one tap, typed straight in and kept without a
-// Save; a note opens to its words, and a tap in them writes. Types, tables, Changes and Sharing are one step away, and
+// Save; a note opens to its words, and Edit at its head writes. Types, tables, Changes and Sharing are one step away, and
 // a record's fields, links and history sit under one line. On a computer the list stays beside the open note.
 import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
@@ -153,7 +153,7 @@ test.describe("Vault's notes", () => {
     await openVault(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
-    await note.getByText("Turned the pile on Sunday").click();
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
     const box = note.getByRole("textbox", { name: "The note's words" });
     await box.press("Control+End");
     await box.pressSequentially(" Added leaves.");
@@ -206,7 +206,7 @@ test.describe("Vault's notes", () => {
     }
   });
 
-  test("a note opens to its words; a tap in them writes, kept as you go; fields, links and history are under one line", async ({ page }) => {
+  test("a note opens to its words; Edit writes (a tap in them doesn't), kept as you go; fields, links and history are under one line", async ({ page }) => {
     test.setTimeout(60_000);
     await openVault(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
@@ -216,7 +216,10 @@ test.describe("Vault's notes", () => {
     const more = note.locator("details", { hasText: "Fields, links, history, sharing" });
     await expect(more).toBeVisible();
     await expect(note.getByRole("textbox", { name: "Add a field" })).toBeHidden();
+    // a tap in the words reads on (T-593): Edit, at the note's head, writes
     await note.getByText("Turned the pile on Sunday").click();
+    await expect(note.getByRole("textbox", { name: "The note's words" })).toHaveCount(0);
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
     const box = note.getByRole("textbox", { name: "The note's words" });
     await expect(box).toBeFocused();
     await box.press("Control+End");
@@ -241,7 +244,7 @@ test.describe("Vault's notes", () => {
     expect(await note.locator("p:first-child").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Fraunces"?,/);
     expect(await px("h2")).toBeGreaterThan(words * 1.1);
     const read = await note.locator("p:nth-of-type(2)").evaluate((e) => { const c = getComputedStyle(e); return [c.fontSize, c.lineHeight, c.fontFamily]; });
-    await note.locator("p:nth-of-type(2)").click();
+    await vaultUi(page).getByRole("button", { name: "Edit", exact: true }).click();
     const box = vaultUi(page).getByRole("textbox", { name: "The note's words" });
     await expect(box).toBeVisible();
     expect(await box.evaluate((e) => { const c = getComputedStyle(e); return [c.fontSize, c.lineHeight, c.fontFamily]; })).toEqual(read);
@@ -308,7 +311,7 @@ test.describe("Vault's notes", () => {
     await backToList(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
-    await note.getByRole("button", { name: "Edit words" }).click();
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
     const words = note.getByRole("textbox", { name: "The note's words" });
     // a slow hub: the save is still on its way when Done is tapped (one tap must be enough)
     await page.route(/\/vault\/[^/]+\/api\/(?:records|notes)\//, async (route) => { if (route.request().method() === "PATCH") await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
@@ -351,7 +354,7 @@ test.describe("Vault's notes", () => {
     await openVault(page);
     await (await garden(page)).getByRole("button", { name: /Compost log/ }).click();
     const note = vaultUi(page).getByRole("article", { name: "Compost log" });
-    await note.getByRole("button", { name: "Edit words" }).click();
+    await note.getByRole("button", { name: "Edit", exact: true }).click();
     const compost = (await under("Garden/Compost log"))[0];
     await api(hub(), "PATCH", `notes/${compost.id}`, { content: "An AI rewrote this meanwhile.", force: true });
     const words = note.getByRole("textbox", { name: "The note's words" });
