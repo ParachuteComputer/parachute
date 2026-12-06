@@ -5,8 +5,8 @@
 // the tests' hub (a box) stamps the app's sign-in as an app and a minted key as whatever it was minted as, so its
 // GET /api/writers answer is passed on with those kinds set, key by key.
 //   (b) Allowed on one device, the same version opens on the other with one quiet line, no card.
-//   (c) The person's AI changes the open applet (asking nothing new): it runs the new version at once with "Claude
-//       changed this just now"; Stop it puts the card back on this device and on the other.
+//   (c) The person's AI changes the applet (asking nothing new): in a browser (approved code, T-576) the card shows, as
+//       anywhere applets aren't sealed; the quiet line with "Stop it" is for sealed devices only (carried.test.ts).
 //   And the card, as before, when: the AI forged the carried Allow, the hub doesn't say who wrote (404), or a minted key
 //   (an agent's) made the change.
 import { readFileSync } from "node:fs";
@@ -85,7 +85,7 @@ const change = async (key: { origin: string; token: string }, id: string, from: 
   await record(key, "update", { id, body: (cur.content as string).replace(from, to), if_updated_at: cur.updatedAt });
 };
 
-test("allowed on one device, it opens on the other; a change by the person's AI runs with a quiet line, and Stop it puts the card back on both", async ({ browser }) => {
+test("allowed on one device, it opens on the other; in a browser a change by the person's AI asks on the card, and an Allow of it carries", async ({ browser }) => {
   test.setTimeout(240_000);
   // the person's AI made the applet and changes it: its key named as Cloud names an OAuth app's
   const claude = aiKey("ai");
@@ -111,33 +111,29 @@ test("allowed on one device, it opens on the other; a change by the person's AI 
     await expect(card(laptop)).toHaveCount(0);
     await shot(laptop, "c-02-second-device.png");
 
-    // the person's AI changes the applet; the phone opens it again: the new version runs at once, quietly
+    // the person's AI changes the applet; the phone opens it again. A browser runs applets as approved code (its WebRTC
+    // can't be switched off for a frame), so the new code could send what it reads out: the card, never the quiet line
+    // (T-576: a quiet change only where applets run sealed; carried.test.ts covers the sealed side)
     await change(claude, id, 'title="Recipe cards"', 'title="Recipe cards, by Claude"');
     await open(phone);
-    await expect(frame(phone).getByRole("heading", { name: "Recipe cards, by Claude" })).toBeVisible({ timeout: 20_000 });
-    const quiet = phone.getByRole("status").filter({ hasText: /Claude changed this (just now|1 minute ago)/ });
-    await expect(quiet).toBeVisible();
-    await expect(card(phone)).toHaveCount(0);
-    await shot(phone, "c-01-quiet-line.png");
-    // the carried Allow follows the new version, so the laptop opens it too
-    await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.code).not.toBe(kept.metadata?.allowed?.code);
-
-    // Stop it: the card again here, for this version
-    await quiet.getByRole("button", { name: "Stop it" }).click();
-    await expect(card(phone)).toBeVisible();
-    await expect(card(phone)).toContainText("changed");
-    await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
-    await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.held?.length ?? 0).toBe(1);
-    // and on the laptop, which had opened the old version
-    await open(laptop);
-    await expect(card(laptop)).toBeVisible({ timeout: 20_000 });
-    await expect(laptop.locator("iframe.applet-frame:visible")).toHaveCount(0);
-    await shot(laptop, "c-03-stopped-card.png");
-    // after a Stop, the AI's next change asks too (until the person allows one on a card)
-    await change(claude, id, 'title="Recipe cards, by Claude"', 'title="Recipe cards, by Claude again"');
-    await open(phone);
     await expect(card(phone)).toBeVisible({ timeout: 20_000 });
+    await expect(card(phone)).toContainText("changed");
+    await expect(card(phone)).toContainText("could send what it reads to the internet");
     await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
+    await expect(phone.getByRole("status").filter({ hasText: /changed this/ })).toHaveCount(0);
+    // and it stays the card (decided once the device knows how applets run here, not before)
+    await phone.waitForTimeout(2000);
+    await expect(card(phone)).toBeVisible();
+    await shot(phone, "c-01-changed-card.png");
+    // nothing carried for the new code: the record still holds the version the person allowed
+    expect((await carriedRows())[0]?.metadata?.allowed?.code).toBe(kept.metadata?.allowed?.code);
+    // the person allows it on the card: it runs, and the other device follows that Allow
+    await card(phone).getByRole("button", { name: "Allow this version" }).click();
+    await expect(frame(phone).getByRole("heading", { name: "Recipe cards, by Claude" })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => (await carriedRows())[0]?.metadata?.allowed?.code).not.toBe(kept.metadata?.allowed?.code);
+    await open(laptop);
+    await expect(frame(laptop).getByRole("heading", { name: "Recipe cards, by Claude" })).toBeVisible({ timeout: 20_000 });
+    await expect(card(laptop)).toHaveCount(0);
     await phone.context().close(); await laptop.context().close();
   }, claude);
 });
