@@ -22,5 +22,5 @@ Library, Languages, Writing, Pieces, Techne) live directly in users' vaults rath
   `e2e/voice.spec.ts`), file picker & Downloads save (`app.pick`, `app.save`), external links (`app.openLink`), note
   links (`<vault>:<ULID>`, `/surface/.../v/<vault>/n/<id>`, `[[wikilink]]`, `e2e/notelinks.spec.ts`), per-applet local
   storage, security levels (`e2e/levels.spec.ts`), and OTA updates (`src/shell/updates.test.ts`).
-- **Official applets (`applets/`):** `home`, `notes`, `journal`, `capture`, `recorder`, `vault`, `connect`, plus
-  `parts` and `starter`.
+- **Official applets (`applets/`):** `vault` and `capture` (long recordings included), plus `parts` and `starter`.
+  Connect an AI is a screen of the app (`/connect`), not an applet.
