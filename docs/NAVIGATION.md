@@ -180,7 +180,7 @@ it never pushes the list down. The starting layout opens on Vault at your notes,
 choice came from somewhere else (your agent wrote it, or a frame of your own set it), the first start shows the
 applet's card or its Open button, and your tap is the choice (also when Allow goes on to your hub's page and back). A
 first sign-in on a new device counts as a start: once it is done, the app opens your home there, not the list (until
-the device's self-test has passed, that screen says applets are off, and shows the card once it has). Once
+the device's self-test has passed, that screen says it is checking the sandbox, and shows the card once it has). Once
 chosen here, your home runs whenever you come back to it (Back, or its place on the bar). Settings → **Your bar** →
 **Opens on** lists the list, the applets of yours on your bar, and the first screen it has now: a tap there is the choice on this device, and is written to the
 bundle's record as the long-press is.

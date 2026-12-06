@@ -23,7 +23,7 @@ import { grantExpiry, fingerprint, type Grant } from "../applet/grant";
 import GrantCard from "../applet/GrantCard";
 import { readPointers, repin, type PointerNote } from "../applet/pointers";
 import { runDecision } from "../applet/selftest/gate";
-import { useGate } from "../applet/selftest/run";
+import { selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { createRouter } from "../applet/router";
 import { createVaultModule } from "../applet/modules/vault";
 import { createThemeModule } from "../applet/modules/theme";
@@ -132,6 +132,7 @@ export function PageEmbeds({ host, hostNote, embeds, from }: { host: VaultRecord
 
 function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNote: string; embed: Embed; from: string[] }) {
   const mode = useGate();
+  const selfTest = useSelfTestRun();
   const [place, setPlace] = useState<Place>({ state: "reading" });
   const [keys, setKeys] = useState<{ scope: string; hash: string; props: Record<string, unknown> } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -172,7 +173,9 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const theirs = found ? found.whose !== "mine" : false;
 
   const say = (text: React.ReactNode, extra?: React.ReactNode) => <div className="embed-place embed-said" data-embed={embed.name} role="status"><p>{text}</p>{extra}</div>;
-  if (mode === "closed") return say("Embeds are off on this device until its self-test passes.");
+  // still checking (a start, or the self-test running): it runs by itself once the check passes (T-590)
+  if (mode === "closed" && selfTestChecking(selfTest)) return say("Checking this device's sandbox…");
+  if (mode === "closed") return say("Embeds are off on this device: the sandbox check didn't pass.", <Link to="/settings/applets">Applets settings</Link>);
   if (place.state === "reading") return <div className="embed-place embed-said" data-embed={embed.name} aria-busy="true"><p className="quiet">Opening «{embed.name}»…</p></div>;
   if (place.state === "no-sign-in") return say(`This comes from «${place.vault}» at «${place.host}» (as its record says), and this device doesn't read that vault yet: open it in Settings, or add its Parachute.`, <Link to="/add">Add a Parachute</Link>);
   if (place.state === "offline") return say(`${place.vault} can't be reached right now.`);

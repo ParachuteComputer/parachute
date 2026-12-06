@@ -3,7 +3,7 @@
 import { giveBack } from "../vault/reach";
 import { Glyph } from "../ui/Glyph";
 import { useEffect, useState } from "react";
-import { runSelfTest, useGate, useSelfTestRun } from "../applet/selftest/run";
+import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
@@ -158,7 +158,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
     <section className="card" aria-labelledby="s-applets">
       <h3 id="s-applets">Applets</h3>
       <p className="selftest-status" role="status">
-        {run.running ? "Checking that applets are sealed on this device…"
+        {run.running || (mode === "closed" && selfTestChecking(run)) ? "Checking that applets are sealed on this device…"
           : mode === "sealed" ? "Applets run sealed here."
           : mode === "approved-code" ? "Applets run approved code only here: one runs only while its code is the code you allowed."
           : run.last ? `Applets are off on this device: the self-test failed${run.timedOut ? " (it didn't finish)" : ""}. Every note opens in the vault view.`

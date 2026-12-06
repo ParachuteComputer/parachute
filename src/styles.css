@@ -173,6 +173,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .grant-handed { font-family: var(--serif); font-style: italic; } /* the serif's own italic: the sans has none */
 .selftest-frames { position: fixed; left: -10000px; top: 0; width: 360px; height: 640px; overflow: hidden; visibility: hidden; }
 .selftest-frames iframe { width: 360px; height: 640px; }
+.selftest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .grant-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .grant-head h2 { margin: 0; font: 600 var(--fs-lead)/1.2 var(--serif); }
 .grant-glyph { display: grid; place-items: center; width: 34px; height: 34px; border: var(--line-card); border-radius: var(--radius-field); font-size: var(--fs-lead); color: var(--accent); }

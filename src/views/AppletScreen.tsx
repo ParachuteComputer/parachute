@@ -105,7 +105,7 @@ import { hubCheck, knownHubs } from "../services/hubs";
 import type { Session } from "../applet/session";
 import { appDeps, tappingIn } from "../shell/appDeps";
 import { runDecision } from "../applet/selftest/gate";
-import { useGate, useSelfTestRun } from "../applet/selftest/run";
+import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { chosenFiles } from "../applet/upload";
 import { takeMark } from "../open/mark";
@@ -995,7 +995,13 @@ export default function AppletScreen() {
   const asOfficial = !!officialOf(appletId) || (loaded.state === "ok" && loaded.official);
   if (asOfficial && !selfTest.known) return shell(<p className="quiet" role="status">Opening…</p>);
   if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
-  if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status"><p>Applets are off on this device until its self-test passes. See Settings.</p>{plainNote}</div>);
+  // closed while the self-test is still deciding (its facts unread at a start, a run about to start or running): it
+  // opens by itself once the check passes, as the gate opens (T-590: it read "off" for those seconds after each update)
+  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking this device's sandbox…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
+  if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status">
+    <p>Applets are off on this device: {selfTest.last ? `the sandbox check didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the sandbox check couldn't run"}.</p>
+    <p className="selftest-actions"><button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button><Link to="/settings/applets">Applets settings</Link></p>
+    {plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
   // a vault the app can't reach or whose sign-in was refused: what is wrong and what to do, in plain words; the hub's own
   // answer (an address, an id) under Details for anything else
