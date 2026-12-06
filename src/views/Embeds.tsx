@@ -175,7 +175,7 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   const say = (text: React.ReactNode, extra?: React.ReactNode) => <div className="embed-place embed-said" data-embed={embed.name} role="status"><p>{text}</p>{extra}</div>;
   // still checking (a start, or the self-test running): it runs by itself once the check passes (T-590)
   if (mode === "closed" && selfTestChecking(selfTest)) return say("Checking this device's sandbox…");
-  if (mode === "closed") return say(`Embeds are off on this device: the sandbox check ${selfTest.last ? "didn't pass" : "couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
+  if (mode === "closed") return say(`Embeds are off on this device: the sandbox check ${selfTest.last ? `didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
   if (place.state === "reading") return <div className="embed-place embed-said" data-embed={embed.name} aria-busy="true"><p className="quiet">Opening «{embed.name}»…</p></div>;
   if (place.state === "no-sign-in") return say(`This comes from «${place.vault}» at «${place.host}» (as its record says), and this device doesn't read that vault yet: open it in Settings, or add its Parachute.`, <Link to="/add">Add a Parachute</Link>);
   if (place.state === "offline") return say(`${place.vault} can't be reached right now.`);

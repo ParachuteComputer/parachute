@@ -19,6 +19,7 @@ const rec = { issuer: "https://hub.example", vault: "home", url: "https://hub.ex
   accessToken: "t", refreshToken: "r", scope: "vault:home:read vault:home:write", addedAt: "" };
 
 /** A fresh app start: the run's store, the gate and the vault list as a new process has them. */
+let offs: (() => void)[] = [];
 async function start() {
   vi.resetModules();
   held.length = 0;
@@ -28,8 +29,9 @@ async function start() {
   // every state the store announces, as a screen reading it would see it
   const seen: { checking: boolean; gate: string; known: boolean }[] = [];
   const off = run.subscribeGate(() => { const s = runState(run); seen.push({ checking: run.selfTestChecking(s), gate: run.gateNow(), known: s.known }); });
+  offs.push(off);
   render(<run.SelfTestRunner />);
-  return { run, seen, off };
+  return { run, seen };
 }
 const runState = (run: typeof import("./run")) => run.selfTestNow();
 /** Let each probe frame answer, one stage after the next. */
@@ -37,7 +39,7 @@ async function pass() { for (let i = 0; i < 20 && held.length; i++) await act(as
 
 describe("the self-test, from a start", () => {
   beforeEach(() => { localStorage.clear(); });
-  afterEach(() => { cleanup(); vi.useRealTimers(); });
+  afterEach(() => { offs.forEach((f) => f()); offs = []; cleanup(); vi.useRealTimers(); });
 
   it("reads as checking before its facts are known, and from then until the run, with no update between", async () => {
     const { run, seen } = await start();

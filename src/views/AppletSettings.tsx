@@ -165,7 +165,7 @@ export default function AppletSettings({ vaults }: { vaults: VaultRecord[] }) {
           : "Applets are off until the self-test has run on this device."}
       </p>
       {run.last && failed.length > 0 && mode !== "approved-code" && <ul className="check-list" aria-label="Checks that failed">{failed.map((c) => <li key={c.id} className="fail">✗ {c.label}</li>)}</ul>}
-      <button type="button" className="quiet-button" disabled={run.running} onClick={runSelfTest}>Run again</button>
+      <button type="button" className="quiet-button" disabled={run.running || run.pending} onClick={runSelfTest}>Run again</button>
       <h4 className="settings-sub">Always open with</h4>
       <ul className="plain" aria-label="Defaults">{vaults.map((v) => <DefaultsIn key={v.key} rec={v} />)}</ul>
       {several && <><h4 className="settings-sub">Parachute's applets</h4>

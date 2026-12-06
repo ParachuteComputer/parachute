@@ -89,6 +89,17 @@ describe("an applet opened while the self-test is still deciding", () => {
     expect(await screen.findByRole("region", { name: "Counter is asking for access" }, { timeout: 20000 })).toBeTruthy();
   }, 60000);
 
+  it("a shell that doesn't say its version: off, the way to Settings, and no Try again that couldn't start a run", async () => {
+    // the shell's answer is outside the app (Tauri's invoke): faked as a shell that didn't answer
+    vi.doMock("../applet/selftest/runtime", () => ({ runtimeFacts: () => Promise.resolve({ version: null, runtime: null }) }));
+    try {
+      await open();
+      expect(await screen.findByText("Applets are off on this device: the sandbox check couldn't run.", undefined, { timeout: 20000 })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Applets settings" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    } finally { vi.doUnmock("../applet/selftest/runtime"); }
+  }, 60000);
+
   it("Applets settings goes to the Applets page", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();
