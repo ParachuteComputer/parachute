@@ -156,6 +156,19 @@ describe("Vault: reading and writing a note", () => {
     expect(saved.has(DRAFT)).toBe(false);
   });
 
+  it("a draft over a version changed since, left with neither chosen, still asks the next time: never saved over theirs unasked", async () => {
+    saved.set(DRAFT, { text: "Mine, written offline.", at: "2026-01-01T00:00:00.000Z" });
+    const first = render(<Vault />);
+    await screen.findByText(/It changed somewhere else while you wrote/);
+    fireEvent.change(box()!, { target: { value: "Mine, written offline. And more." } });
+    expect(saved.get(DRAFT)).toMatchObject({ at: "2026-01-01T00:00:00.000Z" });
+    first.unmount();
+    render(<Vault />);
+    await screen.findByText(/It changed somewhere else while you wrote/);
+    await act(() => new Promise((r) => setTimeout(r, 1000)));
+    expect(updateFn).not.toHaveBeenCalled();
+  });
+
   it("a published note: Save and Cancel at its head; Cancel, Escape and Back with words not saved ask first", async () => {
     rec = { ...NOTE, tags: ["publish"] };
     render(<Vault />);

@@ -1030,7 +1030,9 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved }: { v:
   useEffect(() => {
     if (!idRef.current || editing === null || kept.current === null) return;
     if (editing === kept.current) { if (draftRef.current && !stuck.current) setDraft(null); return; }
-    setDraft({ text: editing, at: rRef.current?.updatedAt ?? null });
+    // (under "It changed somewhere else" the copy keeps the version it was written over: the next open asks again,
+    // never saving over theirs unasked)
+    setDraft((was: { text: string; at: string | null } | null) => ({ text: editing, at: stuck.current && was ? was.at : rRef.current?.updatedAt ?? null }));
   }, [editing]);
   /** Write in the words kept on this device, over the record as the vault has it; over a version changed since they
    *  were written, Keep mine or Use theirs first. */
