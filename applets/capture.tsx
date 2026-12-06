@@ -92,10 +92,11 @@ const metaOf = (r: Rec, text: string) => {
   if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
   let left = name.split(/\s+/).filter(Boolean).length;
   for (const [i, line] of lines.entries()) {
-    // (each word as the name counts it: "a/b" is two)
-    const words = line.split(/\s+/).flatMap((w) => flat(w).split(" ").filter(Boolean));
-    if (left >= words.length) { left -= words.length; continue; }
-    return (left ? words.slice(left).join(" ") : lines[i]).slice(0, 140);
+    // (each word as written, counted as the name counts it: "a/b" is two)
+    const words = line.split(/\s+/).filter(Boolean);
+    let k = 0;
+    while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
+    if (k < words.length) return (k ? words.slice(k).join(" ") : lines[i]).slice(0, 140);
   }
   return "";
 };

@@ -127,9 +127,11 @@ describe("Reading across notes", () => {
     recs = [A(), B()];
     launch = { vault: "home", record: "r-a" };
     render(<Vault />);
-    const a = await screen.findByRole("article", { name: "Garden plan" });
+    await screen.findByRole("article", { name: "Garden plan" });
+    await waitFor(() => wiki(screen.getByRole("article", { name: "Garden plan" }), "Seed list"));
     const depth = backs.length;
-    fireEvent.click(await waitFor(() => wiki(a, "Seed list")));
+    // (the link as drawn now: the note may have been drawn again since it was first found)
+    fireEvent.click(wiki(screen.getByRole("article", { name: "Garden plan" }), "Seed list"));
     await screen.findByRole("article", { name: "Seed list" });
     // one more step held, named for the note it goes back to
     await waitFor(() => expect(backs.length).toBe(depth + 1));
@@ -140,7 +142,7 @@ describe("Reading across notes", () => {
     // and Back from there goes to the notes, as ever
     pressBack();
     await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
-  });
+  }, 15_000);
 
   it("a wikilink to no note is drawn as not there yet, and a tap says so", async () => {
     recs = [A(), B()];

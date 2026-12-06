@@ -251,14 +251,15 @@ describe("The list of captures", () => {
   it("a row says what its name doesn't: the rest of a long first line, or the line after a name that is all of it", async () => {
     render(<Capture />);
     await settle();
-    await capture("Call the roofer about the flashing on the north side today please\nBring the ladder");
+    await capture("Call the roofer about the flashing on the north side today. Ask Bob: \"Is it OK?\"\nBring the ladder");
     make({ path: "Inbox/Groceries", body: "Groceries\nmilk, eggs and flour" });
     cleanup();
     render(<Capture />);
     const list = await screen.findByRole("region", { name: "Captured" });
     await waitFor(() => expect(list.textContent).toContain("milk, eggs and flour"));
     expect(within(list).getByText("Call the roofer about the flashing on the north side")).toBeTruthy();
-    expect(list.textContent).toContain("today please");
+    // (as written: its capitals and marks kept)
+    expect(list.textContent).toContain("today. Ask Bob: \"Is it OK?\"");
   });
 });
 
