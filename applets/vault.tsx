@@ -918,6 +918,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   const readHistory = () => vaults.history(v.key, id!).then((h: typeof history) => { setHistory(h); setHistFailed(null); }, setHistFailed);
   // what each of its latest versions changed, in a word or two ("the words", "status"), read a few at a time behind the list
   const [what, setWhat] = useState<Record<string, string>>({});
+  // (asked for by the person's own tap on "Fields, links, history": a section open by itself, a typed record's, asks nothing)
+  const [peeked, setPeeked] = useState(false);
   const editingRef = useRef(editing);
   editingRef.current = editing;
   // its pictures, from the files attached to it (a Parachute before 11-22 has no vaults.file: their names show in their place)
@@ -950,10 +952,10 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   // what changed it, and who: read when its history is in view, and again when it changes (not at each save while writing)
   const moreOpen = more ?? (!notes || (!!r && (r.types.length > 0 || Object.keys(r.fields).length > 0)));
   useEffect(() => { setOpened(null); if (id && moreOpen && editing === null) void readHistory(); }, [v.key, id, r?.updatedAt, moreOpen, editing === null]);
-  // (only once the person opens its history: each is two of the frame's reads, and a record opened beside a busy table, or
+  // (only once the person taps to see its history: each is two of the frame's reads, and a record opened beside a busy table, or
   // just made, must not wait behind them: an applet has 60 calls in 10 s, contract.ts LIMITS)
   useEffect(() => {
-    if (more !== true || !history || !rRef.current || editing !== null || typeof vaults.compare !== "function") return;
+    if (!peeked || !history || !rRef.current || editing !== null || typeof vaults.compare !== "function") return;
     let on = true;
     const want = historyRows(rRef.current, history).filter((c) => c.op === "changed" && c.before !== null && !(c.key in what)).slice(0, 3);
     (async () => {
@@ -964,7 +966,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
       }
     })();
     return () => { on = false; };
-  }, [history, more]);
+  }, [history, peeked]);
   useEffect(() => { if (!r) return; vaults.types(v.key).then((t: TypeRow[]) => setSpec(Object.assign({}, ...t.filter((x) => r.types.includes(x.name)).map((x) => x.fields ?? {}))), () => {}); }, [r?.types.join(",")]);
   // shown from what was read before, at once: read again when the vault's answer differs (and not while it is written in)
   // (a Parachute from before 11-21 has no onFresh, and reads the vault each time)
@@ -1293,7 +1295,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
             {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary>Fields, links, history, sharing</summary>
+      <summary onClick={() => setPeeked(true)}>Fields, links, history, sharing</summary>
       <p className="sect">Fields</p>
       {/* a reference is edited by its paths here (the table shows names): a reference to many as a list of them */}
       {/* (a list whose path holds a comma, "…/@November 21, 2026", would be split by the list's commas: shown, not edited) */}
