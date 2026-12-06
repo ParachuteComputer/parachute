@@ -25,8 +25,8 @@ It is signed with the same key as the builds testers had before, so it installs 
 - **Two applets come with the app: Vault and Capture.** They are Parachute's own: they run with no card and write
   nothing into a vault to be added. The app opens on Vault at your notes, with **Applets** and **Settings** beside it on
   the bar ([docs/SIMPLE.md](docs/SIMPLE.md)). *Changed:* the earlier built-in Notes, Journal, Home, Recorder and Connect
-  applets are gone from the app, and so is the Parachute Simplified bundle; an old address or pin of Notes, Journal or
-  Home opens Vault, and one of Recorder opens Capture.
+  applets are gone from the app, and so is the Parachute Simplified bundle; an old address of Notes, Journal or Home
+  opens Vault, one of Recorder opens Capture, and their old pins leave the bar.
 - **Vault**, Parachute's own viewer. Your notes as a notes app shows them: folders first, then the newest, a search,
   **New note** (kept as you write, named by its first line), and a tap in a note's words to edit it. Words your AI
   changed while you wrote are never written over: **Keep mine** or **Use theirs**. One step away: **Types and tables**
@@ -73,7 +73,7 @@ It is signed with the same key as the builds testers had before, so it installs 
   device finds them all. On the Mac a hub's sign-in opens in a window of its own, titled with its address, and no hub's
   page can use the app's commands, in that window or any other.
 - **Other Parachutes.** Add an org's Parachute as someone else's; bring its applets into your own Parachute and put its
-  components on your home screen, each in its own sealed frame with its own card, seeing only what that card allows of
+  components on a home applet of your own, each in its own sealed frame with its own card, seeing only what that card allows of
   their vault ([docs/OTHER-PARACHUTES.md](docs/OTHER-PARACHUTES.md)).
 - **Your bundle and pins.** What the bar holds is your bundle, a record in your home vault (`Parachute/Bundles/<id>`),
   so your other devices follow it; with none chosen it is the starting layout (Vault, then **Applets** and
