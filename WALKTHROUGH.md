@@ -1,33 +1,29 @@
-# Wave 1A: reading a note is reading; Edit keeps your place (T-593)
+# Wave 2: a capture is one tap from its note; Back after a link goes back (T-593)
 
-**What is judged:** in Vault, a tap in a note's words no longer turns it into Markdown. One quiet bar, held at the
-note's head, says where the note is and holds **Edit**; writing starts at the paragraph you were reading, and **Done**
-(or Escape) brings you back to the same spot. Look at the bar and at where the paragraph sits before and after Edit.
+**What is judged:** a line saved in Capture is one tap from its note, and sits at the top of Vault's notes. Following a
+`[[link]]` in Vault and pressing Back returns to the note you came from, at the same place. Look at the line under
+Capture's box after Save, the Sort button beside each capture, and the bar's Back after a link.
 
 ## Run it
 
 ```sh
-PARACHUTE_CORE=<parachute-core binary> WALKTHROUGH_DIR=$PWD/walkthrough/t593 \
-  npx playwright test --project=setup --project=phone e2e/vaultreading.spec.ts
+PARACHUTE_CORE=<parachute-core binary> WALKTHROUGH_DIR=$PWD/walkthrough/t593-wave2 \
+  npx playwright test --project=setup --project=phone e2e/continuity.spec.ts e2e/capture.spec.ts
 ```
 
-(A long note seeded into the test hub; the computer at 1280×800, the phone at Pixel 7 size. The spec prints the
-scroll and caret numbers it checks.)
+(The test hub, at Pixel 7 size; each spec seeds its own notes and removes them.)
 
 ## Steps
 
-1. **Reading, mid-note** (`walkthrough/t593/computer-1-reading.png`). "A long note, read halfway down. Taps in a
-   paragraph, a heading, a table or code just read: nothing turns into Markdown. Edit stays in the bar at the top."
-2. **Edit, same place** (`computer-2-writing.png`). "Edit. Paragraph 4.3 stays where it was on screen, and the caret
-   starts at its first word, not at the end of the file. Typing moves nothing."
-3. **On a phone** (`phone-1-reading.png`, then `phone-2-writing.png`). "The same on a phone: the bar holds Edit, then
-   Done, above the words, where the keyboard never covers it."
-4. **Done or Escape** (no new shot: same as step 1). "Done, or Escape, and you are reading the same paragraph, to the
-   pixel. On a phone, Back closes the writing, not the note."
-5. **A published note** (`published-discard.png`). "A published note saves when you say. Cancel with words not saved
-   asks first: Discard, or Keep editing."
-
-Numbers from the last run (scroll position of the note, block offset under the bar):
-computer 2215 → Edit 2758 (the Markdown is taller) → typing 2758 → Escape 2215, block 80 px → 80 px; phone 2968 →
-3511 → 3511 → 2968, block 80 px → 80 px. Caret 3443 of 6242, at "Paragraph 4.3"; before this change it went to 6242
-of 6242 and the page to its top.
+1. **Saved, with Open** (`walkthrough/t593-wave2/01-saved-open.png`). "Write a line and Save. Under the box: Saved to
+   Inbox, and Open."
+2. **Straight to the note** (`02-capture-in-vault.png`). "Open goes to the note in Vault. Its first line is said once,
+   not as a heading and again under it."
+3. **Top of Vault's notes** (`03-vault-today.png`). "In Vault's notes it is first, under Today, marked Inbox. Inbox is
+   no longer a folder to open."
+4. **Sort, beside the row** (`04-sort.png`). "In Capture's list a tap opens the capture. Sort, beside it, moves it or
+   gives it a type. More shows past twelve."
+5. **A link to no note** (`05-unresolved.png`). "In a note, a link to a note that isn't there is dashed, and a tap says
+   so." Then: "Follow a real link, press Back, and you are back in the first note where you were reading."
+6. **Rename, and offline** (`06-rename.png`, `06-offline.png`). "Move or rename gives a note a new name. In Capture
+   offline, it says so in plain words and keeps your words; back online, it saves them."

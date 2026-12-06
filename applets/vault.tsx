@@ -565,11 +565,13 @@ function MoveNote({ v, r, moved }: { v: Held; r: Rec; moved: (to: { vault: strin
   const targets = (list ?? [v]).filter((x) => x.key === v.key || (!x.hidden && x.level === "write"));
   const there = targets.find((x) => x.key === to) ?? v;
   const go = () => {
+    // (a name is sent only when the person changed it: a name with marks a new one wouldn't have stays as it is)
+    const edited = named && name.trim() !== was;
     const n = clean(name);
-    if (named && !n) { toast("A note needs a name.", { error: true }); return; }
-    if (/[/\\]/.test(name)) { toast("A name has no slash in it.", { error: true }); return; }
+    if (edited && !n) { toast("A note needs a name.", { error: true }); return; }
+    if (edited && /[/\\]/.test(name)) { toast("A name has no slash in it.", { error: true }); return; }
     setBusy(true);
-    (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim(), ...(named && n !== was ? [n] : [])).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
+    (vaults as any).move(v.key, r.id, r.updatedAt, to, folder.trim(), ...(edited ? [n] : [])).then((x: { id: string; vault: string; path: string }) => { setOn(false); moved({ ...x, name: there.name }); },
       (e: unknown) => quiet(e, "Not moved")).finally(() => setBusy(false));
   };
   return (
@@ -1285,7 +1287,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
                 toast(`No note named “${target}” yet.`);
               }} /> : canWrite ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
+            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Fields, links, history, sharing</summary>

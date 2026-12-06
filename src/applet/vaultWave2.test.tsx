@@ -169,6 +169,19 @@ describe("Reading across notes", () => {
     await waitFor(() => expect(toasts).toContain("Renamed Seeds for 2027."));
   });
 
+  it("moved to another folder with its name untouched, a name with marks a new one wouldn't have stays as it was", async () => {
+    recs = [rec("r-m", "Garden/Meeting: Jan plan", "Agenda", 1)];
+    launch = { vault: "home", record: "r-m" };
+    render(<Vault />);
+    const m = await screen.findByRole("article", { name: "Meeting: Jan plan" });
+    fireEvent.click(within(m).getByRole("button", { name: "Move or rename" }));
+    const move = await within(m).findByRole("region", { name: "Move this note" });
+    fireEvent.change(within(move).getByLabelText("Folder"), { target: { value: "Work" } });
+    fireEvent.click(within(move).getByRole("button", { name: "Move it" }));
+    await waitFor(() => expect(vaults.move).toHaveBeenCalledWith("home", "r-m", expect.any(String), "home", "Work"));
+    await waitFor(() => expect(toasts).toContain("Moved to Work."));
+  });
+
   it("a note named by its first words (its path an id) has no Name to change: it stays named by them", async () => {
     recs = [rec("r-n", "Notes/3f9a2c41d07be6a1b2c3", "Bee course notes\n\nSmoke first.", 1, { title: "Bee course notes" })];
     launch = { vault: "home", record: "r-n" };

@@ -262,6 +262,29 @@ describe("The list of captures", () => {
   });
 });
 
+describe("A voice note whose words don't come", () => {
+  it("after its reads run out, Check again (beside the list, not in a row) reads again, and opens nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      make({ path: "Inbox/Voice note 2026-12-04 09-30", body: "_Transcript pending._" });
+      render(<Capture />);
+      await settle();
+      const list = await screen.findByRole("region", { name: "Captured" });
+      expect(list.textContent).toContain("Transcribing…");
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+      for (let i = 0; i < 13; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      const again = await screen.findByRole("button", { name: "Check again" });
+      expect(again.closest(".pa-row")).toBeNull();
+      expect(screen.getByRole("region", { name: "Captured" }).textContent).toContain("No words yet");
+      const reads = vault.queryRecords.mock.calls.length;
+      fireEvent.click(again);
+      await waitFor(() => expect(vault.queryRecords.mock.calls.length).toBeGreaterThan(reads));
+      expect((kit.link as { open: ReturnType<typeof vi.fn> }).open).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe("Capture's chips", () => {
   it("are the vault's own types: a vault with none shows none (no made-up Task or Book)", async () => {
     vaults.types.mockResolvedValue([] as never);
