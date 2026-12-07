@@ -918,7 +918,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   const readHistory = () => vaults.history(v.key, id!).then((h: typeof history) => { setHistory(h); setHistFailed(null); }, setHistFailed);
   // what each of its latest versions changed, in a word or two ("the words", "status"), read a few at a time behind the list
   const [what, setWhat] = useState<Record<string, string>>({});
-  // (asked for by the person's own tap on "Fields, links, history": a section open by itself, a typed record's, asks nothing)
+  // (asked for by the person's own tap: on "Fields, links, history", or on a version in it. A section open by itself, a
+  // typed record's, asks nothing until then: its reads would come as the record is made or opened beside a busy table)
   const [peeked, setPeeked] = useState(false);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -1324,7 +1325,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
       {histFailed ? <Problem error={histFailed} onRetry={readHistory}>Its history couldn't be read</Problem>
         : history === null ? <Loading />
         : <List label="Versions" hideLabel rows={[...historyRows(r, history).map((c) => ({ key: c.key, title: `${opWord(c)} by ${c.who}`, meta: [when.full(c.at), what[c.key]].filter(Boolean).join(" · "), current: opened?.key === c.key,
-            label: `${opWord(c)} by ${c.who}, ${when.full(c.at)}: see what changed`, onPress: () => setOpened(opened?.key === c.key ? null : c) }))]} />}
+            label: `${opWord(c)} by ${c.who}, ${when.full(c.at)}: see what changed`, onPress: () => { setPeeked(true); setOpened(opened?.key === c.key ? null : c); } }))]} />}
       {history !== null && !history.length && !r.createdAt && <p className="note-meta">No earlier versions kept.</p>}
       {opened && <div className="old"><ChangeView v={v} c={opened} all={historyRows(r, history ?? [])} canWrite={canWrite} puts={puts} put={(keys) => setPuts((p: string[]) => [...keys, ...p].slice(0, 500))} done={() => { setOpened(null); void load(); }} /></div>}
       {canWrite && r.types.some((t) => t !== "template") && !r.types.includes("template") && <div className="acts"><Button small onClick={() => void makeTemplate(v, r).then((x) => x && open(x.id))}>Make this a template</Button></div>}

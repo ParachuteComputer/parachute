@@ -274,4 +274,18 @@ describe("Changes", () => {
     const version = await within(note).findByRole("button", { name: /Changed by Claude \(an app\)/ });
     await waitFor(() => expect(version.textContent).toMatch(/· the words$/));
   });
+
+  it("a typed record's History, open by itself, reads nothing more until a version is tapped; then it says what each changed", async () => {
+    recs = [rec("r-t", "Tasks/Seed order", "Beans and peas", 2, { types: ["task"] })];
+    vaults.history.mockResolvedValue([{ ix: 1, at: at(3), via: "key:claude", who: "Claude (an app)" }, { ix: 0, at: at(4), via: "key:claude", who: "Claude (an app)" }]);
+    vaults.compare.mockResolvedValue({ before: { path: "Tasks/Seed order", body: "Beans", fields: {} }, after: { path: "Tasks/Seed order", body: "Beans and peas", fields: {} } });
+    launch = { vault: "home", record: "r-t" };
+    render(<Vault />);
+    const note = await screen.findByRole("article", { name: "Seed order" });
+    const versions = await within(note).findAllByRole("button", { name: /Changed by Claude \(an app\)/ });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vaults.compare).not.toHaveBeenCalled();
+    fireEvent.click(versions[0]);
+    await waitFor(() => expect(within(note).getAllByRole("button", { name: /Changed by Claude \(an app\)/ })[1].textContent).toMatch(/· the words$/), { timeout: 3000 });
+  });
 });
