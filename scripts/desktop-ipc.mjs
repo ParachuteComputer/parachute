@@ -8,7 +8,7 @@
 //  3. The app's page where it lands says whether the hub's window is still open, then loads the hub's page in the app's
 //     own window (a link or a redirect could), which tries the commands again.
 // Every probe is chosen to stop before it touches anything: saved_get with a subject no applet has, key_sign_in and
-// hub_sharing_tool with a hub address that isn't one. An answer from the command ("bad_hub"…) means the page reached
+// hub_sharing_tool with a hub address that isn't one, key_backup on a home with no key. An answer from the command ("bad_hub"…) means the page reached
 // it; "not allowed" means Tauri's ACL refused it first.
 //   node scripts/desktop-ipc.mjs <path to the debug binary> [--expect window|refused|reached]   (default: window)
 // refused: no hub page reached a command. window: that, and the desktop flow of src-tauri/src/hubwindow.rs (the hub's
@@ -33,6 +33,8 @@ const probes = [
   ["webview_runtime", {}],
   ["saved_get", { subject: "!" }],
   ["key_sign_in", { hub: "not a hub", next: "/" }],
+  // the recovery key (T-570): the throwaway home holds no key, so a page that reached it would hear "no_key"
+  ["key_backup", { passcode: null }],
   ["hub_sharing_tool", { hub: "not a hub", tool: "x", args: {} }],
   ["plugin:opener|open_url", { url: "about:blank" }],
 ];
