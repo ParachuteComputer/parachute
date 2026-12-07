@@ -264,6 +264,32 @@ describe("the screen kept private while the recovery key shows", () => {
     expect(asked.filter((a) => a.cmd === "screen_private").map((a) => a.args)).toEqual([{ on: false }]);
   });
 
+  it("lets go on a quick return, even before the hidden key's render", async () => {
+    let answer: (s: string) => void = () => {};
+    render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      // the key arrives while hidden, and the app is back before React draws anything
+      await act(async () => {
+        answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
   it("leaving the app with no key showing changes nothing", async () => {
     render(<BackUp />);
     await flush();
