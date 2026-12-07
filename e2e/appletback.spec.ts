@@ -64,6 +64,8 @@ test("Back closes an applet's own screen first, then leaves it", async ({ page }
     await expect(f.getByRole("heading", { name: "Layers" })).toBeVisible();
     // read again after the tap, the person elsewhere in the app (the frame not focused): it still holds its Back
     await f.getByRole("button", { name: "Plum" }).click();
+    // (its hold reached the app during the tap: the bar names the way back; only then does the person look away)
+    await expect(page.locator("header.bar .bar-back:visible")).toHaveAccessibleName("Back to Layers");
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect(f.getByText("read again")).toBeVisible();
     await barBack();
@@ -71,6 +73,7 @@ test("Back closes an applet's own screen first, then leaves it", async ({ page }
     expect(page.url()).toBe(at);
     // twenty holds in one tap earn one Back: the second leaves
     await f.getByRole("button", { name: "Hoard" }).click();
+    await expect(page.locator("header.bar .bar-back:visible")).toHaveAccessibleName("Back to Layers");
     await barBack();
     await expect(f.getByRole("heading", { name: "Layers" })).toBeVisible();
     expect(page.url()).toBe(at);
