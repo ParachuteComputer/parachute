@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign in on the Mac app as a person would, driven through accessibility (scripts/mac-ax.swift): paste a secret key,
+# Sign in on the Mac app as a person would, driven through accessibility (scripts/mac-ax.swift): paste a recovery key,
 # check it went into the login Keychain, add a throwaway hub on loopback (two vaults) as the person's Parachute and sign
 # in to it with the key (the shell lists the key's vaults, the hub's key door, one consent page, back into the app with
 # both vaults: docs/design/ONE-SIGN-IN.md); then remove it and make a new key; then remove that and pair a
@@ -61,13 +61,15 @@ say "the app, fresh"
 pkill -x "$exe" 2>/dev/null || true
 security delete-generic-password -s computer.parachute.app -a nostr-key >/dev/null 2>&1 || true
 open "$app"
-ax wait "Make a new key" 30 || fail "the first screen didn't show"
+ax wait "Bring your key" 30 || fail "the first screen didn't show"
 shot 10-key-start
 
-say "paste a secret key"
-ax press "Advanced: paste a secret key" || fail "no paste-a-key section"
-ax type "nsec1…" "$sk" || fail "no secret key field"
-ax press "Keep this key" || fail "no Keep this key"
+say "paste a recovery key"
+# the first screen offers no key (T-570): the quiet line at its foot, then Use an existing key
+ax press "Bring your key" || fail "no Bring your key"
+ax press "Use an existing key" || fail "no Use an existing key"
+ax type "Your recovery key" "$sk" || fail "no recovery key field"
+ax press "Use this key" || fail "no Use this key"
 # a kept key goes straight on to signing in to a Parachute
 ax wait "Sign in with your key" 20 || fail "the key wasn't kept"
 keychain || fail "the key isn't in the login Keychain"
@@ -122,7 +124,11 @@ sysev 'tell process "'"$exe"'" to set size of window 1 to {900, 760}' || true
 say "remove the key, make a new one"
 remove_key
 ax press "Add your key" || fail "no Add your key"
-ax press "Make a new key" || fail "no Make a new key"
+ax press "Make your key" || fail "no Make your key"
+# its backup step (T-570): shown without the unlock right after it was made, then I saved it
+ax press "Show my recovery key" || fail "no backup step"
+ax wait "Hide" 10 || fail "the recovery key didn't show"
+ax press "I saved it" || fail "no I saved it"
 ax wait "Continue" 20 || fail "no new key"
 keychain || fail "the new key isn't in the login Keychain"
 echo "the new key is in the login Keychain"
@@ -139,7 +145,7 @@ for _ in $(seq 40); do [ -n "$(line link)" ] && break; sleep 0.25; done
 link=$(line link)
 [ -n "$link" ] || { cat "$hub/pair.log"; fail "the sender gave no link"; }
 ax press "Add your key" || fail "no Add your key"
-ax press "Pair from a device that has your key" || fail "no Pair from a device"
+ax press "Pair from another device" || fail "no Pair from another device"
 ax type "Pairing link" "$link" || fail "no Pairing link field"
 ax press "Start" || fail "no Start"
 for _ in $(seq 80); do [ -n "$(line sas)" ] && break; sleep 0.25; done
