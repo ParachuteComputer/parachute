@@ -429,7 +429,7 @@ const LOOK_SEEDS: Record<WorkbenchLook, {
 };
 
 function resolveAccent(accent: AccentPresetKey | string): { hex: string; preset: AccentPresetKey | null } {
-  if (accent in ACCENT_PRESETS) {
+  if (Object.hasOwn(ACCENT_PRESETS, accent)) {
     const key = accent as AccentPresetKey;
     return { hex: ACCENT_PRESETS[key].hex, preset: key };
   }

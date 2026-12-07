@@ -34,6 +34,10 @@ async function launchBrowser() {
 }
 
 async function waitFonts(page) {
+  // a dist/ built without VITE_WORKBENCH=1 serves the ordinary app at /workbench: fail rather than shoot it
+  await page.waitForSelector('[data-testid="workbench-root"]', { timeout: 10_000 }).catch(() => {
+    throw new Error("No workbench on the page: build with `VITE_WORKBENCH=1 npm run build` first");
+  });
   await page.evaluate(async () => {
     if (document.fonts) await document.fonts.ready;
   });
@@ -64,7 +68,7 @@ async function main() {
   rmSync(VIDEO_TMP, { recursive: true, force: true });
   mkdirSync(VIDEO_TMP, { recursive: true });
 
-  const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
+  const server = spawn(join(ROOT, "node_modules/.bin/vite"), ["preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe"],
   });

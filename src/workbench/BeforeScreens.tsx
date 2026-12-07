@@ -134,10 +134,10 @@ export function BeforeScreens(props: BeforeProps) {
   const activeNote = notes.find((n) => n.id === activeNoteId) ?? notes[0];
 
   const filteredConvs = conversations.filter(
-    (c) => !searchComms.trim() || `${c.name} ${c.lastMessage}`.toLowerCase().includes(searchComms.toLowerCase()),
+    (c) => !searchComms.trim() || `${c.name} ${c.lastMessage}`.toLowerCase().includes(searchComms.trim().toLowerCase()),
   );
   const filteredNotes = notes.filter(
-    (n) => !searchVault.trim() || `${n.title} ${n.folder} ${n.excerpt}`.toLowerCase().includes(searchVault.toLowerCase()),
+    (n) => !searchVault.trim() || `${n.title} ${n.folder} ${n.excerpt}`.toLowerCase().includes(searchVault.trim().toLowerCase()),
   );
 
   const handleSend = () => {

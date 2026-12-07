@@ -52,7 +52,7 @@ export default function Workbench() {
   const initialMode = params.get("mode");
   const [dials, setDials] = useState<WorkbenchDials>(() => {
     const rawAccent = params.get("accent");
-    const accent = rawAccent && (rawAccent in ACCENT_PRESETS || /^#[0-9a-f]{3,6}$/i.test(rawAccent))
+    const accent = rawAccent && (Object.hasOwn(ACCENT_PRESETS, rawAccent) || /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(rawAccent))
       ? rawAccent
       : "terracotta";
     return {
@@ -119,7 +119,7 @@ export default function Workbench() {
 
   const modeLabel = dials.daylight ? "Daylight" : dials.appearance === "dark" ? "Dark" : "Light";
   const accentLabel = useMemo(
-    () => (dials.accent in ACCENT_PRESETS ? ACCENT_PRESETS[dials.accent as AccentPresetKey].label : dials.accent.toUpperCase()),
+    () => (Object.hasOwn(ACCENT_PRESETS, dials.accent) ? ACCENT_PRESETS[dials.accent as AccentPresetKey].label : dials.accent.toUpperCase()),
     [dials.accent],
   );
 

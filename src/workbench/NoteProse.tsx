@@ -99,7 +99,7 @@ export function NoteProse({ markdown, className }: { markdown: string; className
     while (
       i < lines.length &&
       lines[i].trim() !== "" &&
-      !lines[i].startsWith("#") &&
+      !/^#{1,3} /.test(lines[i]) &&
       !lines[i].startsWith("> ") &&
       !lines[i].startsWith("- ") &&
       !lines[i].trim().startsWith("```")

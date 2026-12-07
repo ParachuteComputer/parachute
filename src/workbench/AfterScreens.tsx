@@ -189,7 +189,7 @@ export function AfterScreens(props: AfterProps) {
   const [draft, setDraft] = useState("");
   const [liveFilter, setLiveFilter] = useState<"all" | "active" | "saved">("all");
   const [liveSearch, setLiveSearch] = useState("");
-  const [said, setSaid] = useState<string>("All 18 WCAG AA contrast checks pass automatically.");
+  const [said, setSaid] = useState<string | null>(null);
 
   const derived = useMemo(
     () =>
@@ -205,6 +205,7 @@ export function AfterScreens(props: AfterProps) {
   );
 
   const contrastChecks = useMemo(() => auditContrast(derived), [derived]);
+  const failingChecks = contrastChecks.filter((c) => !c.pass).length;
   const minTextRatio = useMemo(
     () => Math.min(...contrastChecks.filter((c) => c.kind === "text").map((c) => c.ratio)),
     [contrastChecks],
@@ -234,10 +235,10 @@ export function AfterScreens(props: AfterProps) {
   const activeNote = notes.find((n) => n.id === activeNoteId) ?? notes[0];
 
   const filteredConvs = conversations.filter(
-    (c) => !searchComms.trim() || `${c.name} ${c.lastMessage}`.toLowerCase().includes(searchComms.toLowerCase()),
+    (c) => !searchComms.trim() || `${c.name} ${c.lastMessage}`.toLowerCase().includes(searchComms.trim().toLowerCase()),
   );
   const filteredNotes = notes.filter(
-    (n) => !searchVault.trim() || `${n.title} ${n.folder} ${n.excerpt}`.toLowerCase().includes(searchVault.toLowerCase()),
+    (n) => !searchVault.trim() || `${n.title} ${n.folder} ${n.excerpt}`.toLowerCase().includes(searchVault.trim().toLowerCase()),
   );
 
   const handleSend = () => {
@@ -511,7 +512,7 @@ export function AfterScreens(props: AfterProps) {
         </div>
         <div className="wb-a-header-actions">
           <span className="wb-a-aa-badge" title="Live WCAG AA verification across all 18 color pairs">
-            AA · {minTextRatio.toFixed(1)}:1
+            {failingChecks ? `${failingChecks} below AA` : "AA"} · {minTextRatio.toFixed(1)}:1
           </span>
         </div>
       </header>
@@ -553,7 +554,7 @@ export function AfterScreens(props: AfterProps) {
                     title={`${preset.label} — ${preset.note}`}
                     onClick={() => {
                       onChangeDials({ accent: key });
-                      setSaid(`Accent set to ${preset.label} — clamped to ${minTextRatio.toFixed(1)}:1 text / ${minControlRatio.toFixed(1)}:1 control.`);
+                      setSaid(`Accent set to ${preset.label}; its contrast is checked live above.`);
                     }}
                   >
                     <span className="wb-a-swatch-dot" style={{ background: preset.hex }} />
@@ -646,7 +647,7 @@ export function AfterScreens(props: AfterProps) {
 
           <p className="wb-a-said" role="status">
             <span className="wb-a-said-tick" aria-hidden="true">✓</span>
-            <span>{said}</span>
+            <span>{said ?? (failingChecks ? `${failingChecks} of ${contrastChecks.length} contrast checks are below WCAG AA.` : `All ${contrastChecks.length} WCAG AA contrast checks pass.`)}</span>
           </p>
         </section>
 
