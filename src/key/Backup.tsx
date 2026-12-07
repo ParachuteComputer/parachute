@@ -45,25 +45,34 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   const showing = useRef(false);
   showing.current = shown !== null;
   // a key that came back while the page was hidden (the device unlock may be its own screen, Android 10 and older, and
-  // answer before the app is in front again): kept here, undrawn, the window private, until the page is seen
-  const waiting = useRef<string | null>(null);
-  const draw = (text: string) => {
+  // answer before the app is in front again): kept here, undrawn, the window private, until the page is seen. Its two
+  // minutes run from when it came: past them it is dropped, never drawn; within them it shows for what is left.
+  const waiting = useRef<{ text: string; until: number } | null>(null);
+  const madePrivate = useRef(false);
+  const draw = (text: string, ms = SHOWN_MS) => {
     showing.current = true; // before the render, so leaving the app right now still hides it
     tail.current = text.slice(-6);
     setShown(text); setEver(true);
     clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(hide, SHOWN_MS);
+    hideTimer.current = setTimeout(hide, ms);
+  };
+  const wait = (text: string) => {
+    waiting.current = { text, until: Date.now() + SHOWN_MS };
+    setAway(true);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => { waiting.current = null; }, SHOWN_MS);
   };
   useEffect(() => {
     const seen = () => {
       if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } return; }
-      const text = waiting.current;
+      const w = waiting.current;
       waiting.current = null;
-      if (text) draw(text);
+      if (w && w.until > Date.now()) draw(w.text, w.until - Date.now());
       setAway(false);
     };
     document.addEventListener("visibilitychange", seen);
-    return () => { document.removeEventListener("visibilitychange", seen); waiting.current = null; };
+    // the screen goes: whatever was kept or shown goes with it, and the window lets go if this screen made it private
+    return () => { document.removeEventListener("visibilitychange", seen); waiting.current = null; if (madePrivate.current) void screenPrivate(false); };
   }, []);
   const secret = shown !== null || away;
   useEffect(() => {
@@ -76,11 +85,12 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
     setBusy(true); setError(null);
     let text: string | null = null;
     try {
+      madePrivate.current = true;
       await screenPrivate(true); // before the key can be drawn
       text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
       if (!mounted.current) return;
       setPasscode("");
-      if (document.visibilityState === "hidden") { waiting.current = text; setAway(true); } else draw(text);
+      if (document.visibilityState === "hidden") wait(text); else draw(text);
     } catch (e) {
       text = null;
       setError(said(e));

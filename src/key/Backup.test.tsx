@@ -268,7 +268,7 @@ describe("the screen kept private while the recovery key shows", () => {
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
-  it("a waiting key stays private however long the app is away; its two minutes start once it shows", async () => {
+  it("a waiting key's two minutes run from when it came: past them it's dropped, never drawn", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<BackUp />);
     await flush();
@@ -278,15 +278,71 @@ describe("the screen kept private while the recovery key shows", () => {
       await setVisibility("hidden");
       await act(async () => { box.answer(SECRET); });
       await flush();
-      await act(async () => { vi.advanceTimersByTime(SHOWN_MS * 3); });
+      await act(async () => { vi.advanceTimersByTime(SHOWN_MS + 1_000); });
       await flush();
-      expect(isPrivate()).toBe(true);
+      expect(isPrivate()).toBe(true); // away: private until the app is back
+      await setVisibility("visible");
+      expect(shown()).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("past its two minutes a waiting key is never drawn, even when timers were paused in the background", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      vi.useFakeTimers({ toFake: ["Date"] }); // the clock moves on; the hide timer never ran (a paused webview)
+      vi.setSystemTime(Date.now() + SHOWN_MS + 1_000);
+      await setVisibility("visible");
+      expect(shown()).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a waiting key shown within its two minutes stays only for what is left of them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      await act(async () => { vi.advanceTimersByTime(SHOWN_MS - 30_000); });
       await setVisibility("visible");
       expect(shown()?.textContent).toBe(SECRET);
-      await act(async () => { vi.advanceTimersByTime(SHOWN_MS); });
+      expect(isPrivate()).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(31_000); });
       await flush();
       expect(shown()).toBeNull();
       expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a key that lands hidden, with the app back before anything is drawn, shows private", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await act(async () => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()?.textContent).toBe(SECRET);
+      expect(isPrivate()).toBe(true);
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
@@ -305,6 +361,23 @@ describe("the screen kept private while the recovery key shows", () => {
       await flush();
       expect(shown()).toBeNull();
       expect(isPrivate()).toBe(true);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("the screen going in the same moment a key lands hidden still lets the window go", async () => {
+    const { unmount } = render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        unmount();
+      });
+      await flush();
+      expect(isPrivate()).toBe(false);
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
