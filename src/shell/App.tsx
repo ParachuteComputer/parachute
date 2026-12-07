@@ -4,7 +4,7 @@
 // FrameHost and reaches the shell only through the bridge (src/bridge/protocol.ts).
 import { keepWanted, wantedVault } from "../links/wanted";
 import FootLine from "./FootLine";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import AddParachute from "../views/AddParachute";
 import AcceptInvite from "../views/AcceptInvite";
@@ -45,6 +45,11 @@ import { lookAtTheHour, readTheme, watchTheme } from "../theme/store";
 import { arrivePlace } from "./placeMotion";
 import WriteAsk from "./WriteAsk";
 import Security from "./Security";
+
+// Disposable T-589 design system prototype (/workbench): on in dev, and in a build only when asked for
+// (`VITE_WORKBENCH=1 npm run build`), so a release build never carries it. Lazy, so the main bundle stays as it was.
+const WORKBENCH_ENABLED = import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === "1";
+const Workbench = WORKBENCH_ENABLED ? lazy(() => import("../workbench/Workbench")) : null;
 
 // what "/" is called, for a ‹ that goes there (ui/Bar.tsx): the list, or the starting layout's home (Vault)
 setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "Applets" : homeFaceOf(b).name; });
@@ -280,6 +285,9 @@ function ShellRoutes() {
   const wanted = wantedVault(location.pathname);
   const absent = wanted !== null && !vaults.some((v) => v.key === wanted);
   useEffect(() => { if (absent) keepWanted(location); }, [absent, location.pathname, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (Workbench && /^\/workbench(?:\/|$)/.test(location.pathname)) {
+    return <Suspense fallback={null}><Workbench /></Suspense>;
+  }
   if (!decided) return null;
   // The starting layout's home (any bundle whose look is "notes") is Parachute's own Vault, which opens on the vault's
   // notes (docs/design/PARACHUTE-SOURCE.md); where the bundle leaves it out, the frame's Notes stays (and `/?with=vault`,
