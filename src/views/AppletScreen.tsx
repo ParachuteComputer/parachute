@@ -97,7 +97,7 @@ import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../appl
 import { CircleTicks } from "./CircleTicks";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
-import { keysHere, useKey } from "../key/key";
+import { keysHere, useKey, useKeyProblem } from "../key/key";
 import { needsKey } from "../key/needsKey";
 import { KeyNeeded } from "../key/KeyNeeded";
 import { TechneKeyStep } from "../key/TechneKeyStep";
@@ -265,6 +265,8 @@ export default function AppletScreen() {
   // this device's key: an applet that needs it, opened with none here, offers it first (key/KeyNeeded.tsx); `keyFlow`
   // keeps that card through the backup step after Make your key
   const deviceKey = useKey();
+  // a key kept here that can't be read now isn't "no key": the applet opens as before, and Settings says why
+  const keyProblem = useKeyProblem();
   const [keyFlow, setKeyFlow] = useState(false);
   // Techne said this key can't sign in yet (key/TechneKeyStep.tsx); `frameRun` starts the applet again once it can
   const [techneStep, setTechneStep] = useState(false);
@@ -1069,7 +1071,7 @@ export default function AppletScreen() {
   // no key yet. Make one (and back it up), pair it, or paste a recovery key; then the applet goes on as it would have
   const keyNeed = keysHere() ? needsKey(entry) : null;
   if (keyNeed && deviceKey === undefined) return shell(<p className="quiet" role="status">Opening…</p>);
-  if (keyNeed && (deviceKey === null || keyFlow)) return shell(<KeyNeeded name={name} need={keyNeed} onMaking={setKeyFlow} onDone={() => setKeyFlow(false)} />);
+  if (keyNeed && ((deviceKey === null && !keyProblem) || keyFlow)) return shell(<KeyNeeded name={name} need={keyNeed} onMaking={setKeyFlow} onDone={() => setKeyFlow(false)} />);
 
   // Connect left the bar: at the top of Vault (Parachute's, or the person's copy), one line until an AI has written here
   const missing = bundleMissing(), missingNewer = missing ? bundleNewer(missing) : null;

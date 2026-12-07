@@ -44,7 +44,8 @@ describe("Back up your key", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();
     expect(shown()?.textContent).toBe(SECRET);
-    expect(asked.find((a) => a.cmd === "key_backup")?.args).toEqual({ passcode: null });
+    // Settings' Back up is never the step after Make your key: the shell asks the unlock
+    expect(asked.find((a) => a.cmd === "key_backup")?.args).toEqual({ passcode: null, step: false });
     const stored = [localStorage, sessionStorage].flatMap((s) => Array.from({ length: s.length }, (_, i) => s.getItem(s.key(i)!) ?? ""));
     expect(stored.join("\n")).not.toContain(SECRET);
     await act(async () => { vi.advanceTimersByTime(SHOWN_MS); });
@@ -95,10 +96,10 @@ describe("Back up your key", () => {
     const done = vi.fn();
     render(<BackUp fresh onDone={done} />);
     await flush();
-    expect(asked.some((a) => a.cmd === "levels_status")).toBe(false);
     expect((screen.getByRole("button", { name: "I saved it" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();
+    expect(asked.find((a) => a.cmd === "key_backup")?.args).toEqual({ passcode: null, step: true });
     const check = screen.getByLabelText("Check you have it: type its last 6 characters");
     fireEvent.change(check, { target: { value: "zzzzzz" } });
     expect(screen.getByRole("status").textContent).toBe("Not quite. Look again.");
@@ -107,5 +108,21 @@ describe("Back up your key", () => {
     fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
     expect(done).toHaveBeenCalledWith(true);
     expect(shown()).toBeNull();
+  });
+});
+
+describe("the step after Make your key, once its 10 minutes are over", () => {
+  it("asks the passcode when the shell says it's needed, and shows the key with it", async () => {
+    passcodeKept = true;
+    render(<BackUp fresh onDone={() => {}} />);
+    await flush();
+    expect(screen.queryByLabelText("Your passcode")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("That passcode isn't it.");
+    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "2468" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
+    await flush();
+    expect(shown()?.textContent).toBe(SECRET);
   });
 });

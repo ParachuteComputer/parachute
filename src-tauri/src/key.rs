@@ -177,8 +177,9 @@ pub const NOT_PUBLIC: &str = "That's your public key, which anyone may see. Past
 pub const NOT_RECOVERY: &str = "That isn't a recovery key. Check you copied all of it.";
 
 /// The person's recovery key, for them to keep: the app's own Settings and its backup step after Make your key.
-/// Asks this device's passcode (when it keeps one), then the device unlock, never covered by an earlier unlock; a key
-/// made here under `FRESH` ago shows without asking. Refused while Parachute is idle-locked.
+/// Asks this device's passcode (when it keeps one), then the device unlock, never covered by an earlier unlock. Only the
+/// backup step itself (`step`) of a key made here under `FRESH` ago shows it without asking: Settings' Back up always
+/// asks. Refused while Parachute is idle-locked.
 #[tauri::command]
 pub async fn key_backup<R: Runtime>(
     app: AppHandle<R>,
@@ -186,20 +187,23 @@ pub async fn key_backup<R: Runtime>(
     ring: State<'_, crate::keyring::KeyringState>,
     levels: State<'_, crate::levels::LevelsState>,
     passcode: Option<String>,
+    step: Option<bool>,
 ) -> Result<String, Refusal> {
     let passcode = passcode.map(Zeroizing::new);
     let keys = state.get(&app).await.map_err(|m| Refusal { code: "no_key", message: m })?.ok_or_else(|| Refusal { code: "no_key", message: "This device has no key.".into() })?;
     if levels.locked(&app).await? {
         return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
     }
-    if !fresh(state.made(), Instant::now()) {
+    if !(step == Some(true) && fresh(state.made(), Instant::now())) {
         let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
         let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
         levels
             .gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || {
                 ring.confirm(&app, BACKUP_SUBJECT, BACKUP_SUBJECT, false, "Show your recovery key", "Parachute will show your recovery key. Anyone who sees it can act as you.")
             })
-            .await?;
+            .await
+            // the unlock's own words are for approvals ("nothing was sent"): here, nothing was shown
+            .map_err(|r| if r.code == "unlock" && !r.message.starts_with("Set a") { Refusal { code: "unlock", message: "The device unlock was cancelled, so nothing was shown.".into() } } else { r })?;
     }
     let text = recovery_text(&keys).map_err(|m| Refusal { code: "refused", message: m })?;
     Ok(text.as_str().to_string())

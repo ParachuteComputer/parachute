@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Bar } from "../ui/Bar";
 import { ExistingKey, MakeKey, PairLink } from "./KeyWays";
+import { useKey } from "./key";
+import { Npub } from "./Npub";
 import { backPath } from "./needsKey";
 import { CLOUD, CLOUD_NAME } from "../vault/parachute";
 import { signInWords, startSignIn } from "../vault/signInFlow";
@@ -17,6 +19,9 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
   const [params] = useSearchParams();
   const back = backPath(params.get("back"));
   const [making, setMaking] = useState(false);
+  // a key made here (not for an applet that asked): its public half, which a Parachute's owner links to the account
+  const [made, setMade] = useState(false);
+  const key = useKey();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const done = () => nav(back ?? "/", { replace: true });
@@ -45,7 +50,19 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
         <Link className="secondary" to="/add">Sign in with its address</Link>
         <p className="quiet small">Your own server, an org's or a friend's: its address, then its own sign-in.</p>
       </section>
-      <p className="screen-foot quiet small">Already sign in with a Nostr key? <Link to="/key">Bring your key</Link></p>
+      <p className="screen-foot quiet small">Already sign in with a Nostr key? <Link to="/key?back=%2F">Bring your key</Link></p>
+    </main>
+  );
+
+  if (made && key) return (
+    <main className="screen">
+      <Bar title="Your new key" />
+      <section className="card stack">
+        <p className="lead">This is your new key's public half.</p>
+        <Npub npub={key.npub} />
+        <p>A Parachute signs you in with it once its owner links it to your account. Send them this.</p>
+        <button type="button" className="primary" onClick={done}>Continue</button>
+      </section>
     </main>
   );
 
@@ -58,7 +75,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
           <PairLink back={back} primary />
           <p className="quiet small">The app that holds your key (Buzz desktop, say) sends it here, encrypted end to end.</p>
         </>}
-        <MakeKey primary={false} onMaking={setMaking} onDone={done} />
+        <MakeKey primary={false} onMaking={setMaking} onDone={() => { setMaking(false); setMade(true); }} />
         {!making && <>
           <p className="quiet small">If you don't have one yet.</p>
           <ExistingKey onKept={done} />

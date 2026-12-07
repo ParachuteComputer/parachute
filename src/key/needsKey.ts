@@ -17,7 +17,7 @@ export function needsKey(entry: { services: readonly Service[]; techne?: Techne 
 /** Why, in a sentence: "It talks on Buzz and Techne as you". */
 export function needWords(n: KeyNeed): string {
   const places = [n.buzz ? "Buzz" : null, n.techne ? "Techne" : null].filter(Boolean);
-  return places.length ? `It talks on ${places.join(" and ")} as you` : "It signs what it sends as you";
+  return places.length ? `It talks on ${places.join(" and ")} as you` : "It sends requests as you";
 }
 
 /** An address inside the app to come back to (`/v/…`), never another site's (`//host`, `https:`). */

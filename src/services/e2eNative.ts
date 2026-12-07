@@ -124,7 +124,7 @@ export function e2eNative(secretHex: string): Native {
         log(session, service, `${req.method} ${new URL(url).pathname}`);
         let res;
         try { res = await ps.request(req.method, url, headers, body); }
-        catch (e) { if (e instanceof ProgramRefused) return { status: e.status === 200 ? 502 : e.status, headers: { "content-type": "application/json" }, body: toB64(new TextEncoder().encode(JSON.stringify({ error: e.code, message: e.detail }))) }; throw e; }
+        catch (e) { if (e instanceof ProgramRefused) return { status: e.status === 200 ? 502 : e.status, headers: { "content-type": "application/json", "x-parachute-door": "program" }, body: toB64(new TextEncoder().encode(JSON.stringify({ error: e.code, message: e.detail }))) }; throw e; }
         const keep: Record<string, string> = {};
         for (const k of RESPONSE_HEADERS) { const v = res.headers.get(k); if (v) keep[k] = v; }
         return { status: res.status, headers: keep, body: toB64(new Uint8Array(await res.arrayBuffer())) };

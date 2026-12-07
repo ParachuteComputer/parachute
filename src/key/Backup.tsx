@@ -1,13 +1,14 @@
 // Back up your key (DESIGN-t570.md B): the recovery key, shown only when the person asks, in plain words. It is held in
 // this component's state while it shows and nowhere else (no storage, no log, no address, no error), hidden again after
-// two minutes and when the screen goes. Copy clears the clipboard a minute later if the key is still what it holds.
+// two minutes and when the screen goes. Copy tries to clear the clipboard a minute later if the key is still what it
+// holds; a webview may refuse to read the clipboard back, so the words never promise it.
 import { useEffect, useRef, useState } from "react";
 import { backupKey, errorText } from "./key";
 import { nativeNow } from "../services/native";
 
 /** How long the recovery key stays on screen. */
 export const SHOWN_MS = 120_000;
-/** How long a copied recovery key stays on the clipboard (when the clipboard can be read back to check it's ours). */
+/** When a copied recovery key is cleared from the clipboard, where the clipboard can be read back to check it's ours. */
 export const CLIPBOARD_MS = 60_000;
 
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : errorText(e, "It didn't show."));
@@ -24,21 +25,27 @@ export function BackUp({ fresh = false, onDone }: { fresh?: boolean; onDone?: (s
   const [check, setCheck] = useState("");
   const tail = useRef("");
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // right after it was made, nothing is asked (key.rs `fresh`); later, this device's passcode when it keeps one
-  useEffect(() => { if (!fresh) void nativeNow().then((n) => n?.levelsStatus()).then((s) => setAsksPasscode(!!s?.passcode), () => undefined); }, [fresh]);
+  // this device's passcode, when it keeps one (key.rs `key_backup`): asked from the start in Settings; in the step after
+  // Make your key only once the shell asks for it (its 10 minutes over), and always when the shell says it's needed
+  const [passcodeKept, setPasscodeKept] = useState(false);
+  useEffect(() => { void nativeNow().then((n) => n?.levelsStatus()).then((s) => setPasscodeKept(!!s?.passcode), () => undefined); }, []);
+  useEffect(() => { if (!fresh && passcodeKept) setAsksPasscode(true); }, [fresh, passcodeKept]);
   useEffect(() => () => clearTimeout(hideTimer.current), []);
 
   const hide = () => { clearTimeout(hideTimer.current); setShown(null); setCopied(false); };
   async function show() {
     setBusy(true); setError(null);
     try {
-      const text = await backupKey(asksPasscode && passcode ? passcode : null);
+      const text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
       setPasscode("");
       tail.current = text.slice(-6);
       setShown(text); setEver(true);
       clearTimeout(hideTimer.current);
       hideTimer.current = setTimeout(hide, SHOWN_MS);
-    } catch (e) { setError(said(e)); } finally { setBusy(false); }
+    } catch (e) {
+      setError(said(e));
+      if (e && typeof e === "object" && (e as { code?: unknown }).code === "passcode") setAsksPasscode(true);
+    } finally { setBusy(false); }
   }
   function copy(text: string) {
     void navigator.clipboard?.writeText(text).then(() => {
@@ -58,7 +65,7 @@ export function BackUp({ fresh = false, onDone }: { fresh?: boolean; onDone?: (s
           <button type="button" className="secondary" onClick={() => copy(shown)}>{copied ? "Copied" : "Copy"}</button>
           <button type="button" className="quiet-button" onClick={hide}>Hide</button>
         </div>
-        <p className="quiet small">Other apps can read the clipboard. Parachute clears it in a minute if your key is still there. The key hides itself in two minutes.</p>
+        <p className="quiet small">Other apps can read the clipboard. Once it's saved, copy something else over it. The key hides itself in two minutes.</p>
       </> : <>
         {asksPasscode && <label className="field"><span>Your passcode</span><input type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
         <button type="button" className={fresh ? "primary" : "secondary"} disabled={busy || (asksPasscode && !passcode)} onClick={() => void show()}>{ever ? "Show it again" : "Show my recovery key"}</button>

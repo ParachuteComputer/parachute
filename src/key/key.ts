@@ -76,7 +76,7 @@ export const importKey = (secret: string) => changing<KeyInfo>("key_import", { s
 export const forgetKey = () => changing<void>("key_forget");
 /** The recovery key, for the person to keep: after this device's passcode (when it keeps one) and the device unlock,
  *  except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
-export const backupKey = (passcode: string | null) => invoke<string>("key_backup", { passcode });
+export const backupKey = (passcode: string | null, step = false) => invoke<string>("key_backup", { passcode, step });
 
 export const pairStart = (link: string) => invoke<{ id: number; sas: string }>("pair_start", { link });
 export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { id });

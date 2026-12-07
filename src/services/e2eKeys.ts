@@ -1,7 +1,8 @@
 // TEST ONLY. The key store of the app on a device (src-tauri/src/key.rs), for the end-to-end tests of the web build: a
 // test that sets `window.__parachuteE2EKeyStore = true` gets a device with a key store and no key, so it can walk
 // Make your key, Back up and Use an existing key as a person does. The same commands as key.rs, with its rules: one
-// key per device; the recovery key shows without the unlock only within 10 minutes of being made here; otherwise this
+// key per device; the recovery key shows without the unlock only in the backup step within 10 minutes of the key being
+// made here; otherwise this
 // device's passcode when it keeps one (e2eNative's levels), then the unlock (`window.__parachuteE2EUnlock = "pass"`).
 // Compiled in only when the build sets VITE_E2E_SIGNER=1 (key.ts), and CI checks the app's bundle has no trace of it
 // (scripts/no-test-signer.sh).
@@ -43,13 +44,13 @@ export async function e2eKeyCommand(cmd: string, args: Record<string, unknown> =
     case "key_forget": write(null); return null;
     case "key_backup": {
       if (!k) throw no("no_key", "This device has no key.");
-      if (k.made === null || Date.now() - k.made >= FRESH_MS) {
+      if (args.step !== true || k.made === null || Date.now() - k.made >= FRESH_MS) {
         let passcode: string | null = null;
         try { passcode = (JSON.parse(sessionStorage.getItem("parachute.e2e.levels") ?? "null") as { passcode?: string | null } | null)?.passcode ?? null; } catch { /* none */ }
         if (passcode !== null && args.passcode !== passcode) throw no("passcode", args.passcode == null ? "Your passcode is needed for this." : "That passcode isn't it.");
         const w = window as unknown as { __parachuteE2EUnlock?: string; __parachuteE2EUnlocks?: string[] };
         (w.__parachuteE2EUnlocks ??= []).push("key backup");
-        if (w.__parachuteE2EUnlock !== "pass") throw no("unlock", "The device unlock was cancelled or failed.");
+        if (w.__parachuteE2EUnlock !== "pass") throw no("unlock", "The device unlock was cancelled, so nothing was shown.");
       }
       return nsecEncode(bytes(k.hex));
     }

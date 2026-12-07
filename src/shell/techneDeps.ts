@@ -25,9 +25,12 @@ export type TechneShell = {
   notLinked?: () => void;
 };
 
-/** Techne's own no to a program sign-in (program.rs `Doors::Door`, e2eNative): turn the switch on. */
-export const keyNotLinked = (r: { status: number; body: unknown }) =>
-  r.status === 403 && !!r.body && typeof r.body === "object" && (r.body as { error?: unknown }).error === "access_denied";
+/** Techne's own no to a program sign-in (program.rs `Doors::Door`, e2eNative): turn the switch on. Only the shell's
+ *  answer for the sign-in carries `x-parachute-door` (services.rs `DOOR_HEADER`, never passed on from a server), so a
+ *  method's own 403 access_denied, from Techne or an instance an applet names, doesn't raise the step. */
+export const keyNotLinked = (r: { status: number; headers?: Record<string, string>; body: unknown }) =>
+  r.status === 403 && r.headers?.["x-parachute-door"] === "program"
+  && !!r.body && typeof r.body === "object" && (r.body as { error?: unknown }).error === "access_denied";
 
 /** A taking back, whatever becomes of its signature: this device never takes an approval made before it again (as
  *  approvalStore.ts `takeBack` does for an applet), then the signed one tells every other device. */
@@ -89,9 +92,8 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void; check(
     const service = serviceOf(nsid);
     const r = await b.fetch({ service, path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
       ...(http === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(input ?? {}) } : {}) });
-    const res = { status: r.status, body: r.body };
-    if (keyNotLinked(res)) o.notLinked?.();
-    return res;
+    if (keyNotLinked(r)) o.notLinked?.();
+    return { status: r.status, body: r.body };
   };
   return {
     held: async () => { const n = o.now(); return n ? deviceTechne().held(o.subject, n.grantKey, writes, await signedFor(o)) : new Set(); },

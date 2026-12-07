@@ -19,7 +19,7 @@ describe("which applets need the key", () => {
   });
   it("says why in plain words", () => {
     expect(needWords({ buzz: true, techne: true, signed: false })).toBe("It talks on Buzz and Techne as you");
-    expect(needWords({ buzz: false, techne: false, signed: true })).toBe("It signs what it sends as you");
+    expect(needWords({ buzz: false, techne: false, signed: true })).toBe("It sends requests as you");
   });
 });
 

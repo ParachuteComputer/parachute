@@ -93,7 +93,7 @@ test("Back up your key in Settings asks the unlock; the recovery key brings back
   await section.getByRole("button", { name: "Back up your key" }).click();
   await section.getByRole("button", { name: "Show my recovery key" }).click();
   // the device unlock was cancelled: nothing shows
-  await expect(section.getByRole("alert")).toHaveText("The device unlock was cancelled or failed.");
+  await expect(section.getByRole("alert")).toHaveText("The device unlock was cancelled, so nothing was shown.");
   await expect(section.getByLabel("Your recovery key")).toHaveCount(0);
   await page.evaluate(() => { (window as unknown as { __parachuteE2EUnlock: string }).__parachuteE2EUnlock = "pass"; });
   await section.getByRole("button", { name: "Show my recovery key" }).click();

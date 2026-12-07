@@ -32,8 +32,8 @@ one, the screen shows `KeyNeeded` in place of the Allow card and the frame:
 - *Pair from another device*: `/key/pair?back=<this applet>`; Pair returns there after the key arrives. `back` is
   only ever an in-app path (`/…`, never `//…`).
 - *Use an existing key*: the recovery key pasted, `key_import`.
-- While the key is read (`undefined`) the screen says *Opening…*; a key store that can't be read falls through to the
-  applet as today (its services say why).
+- While the key is read (`undefined`) the screen says *Opening…*; a key store that can't be read (`useKeyProblem`) is
+  not "no key": the applet opens as today, and Settings → Your key says why.
 - The web build (no device) is unchanged: its services already say they need the app.
 
 **First run**: the key section of the first screen shrinks to one quiet line, *Already use a key? Sign in with it*
@@ -45,8 +45,9 @@ one, the screen shows `KeyNeeded` in place of the Allow card and the frame:
 every other command (main window, the app's own origin), never through any router module.
 
 - No key → `no_key`. Idle-locked → `locked`.
-- Gate: a key **made on this device in this run, under 10 minutes ago** shows without asking (nobody else has ever held
-  it; this is the backup step right after *Make your key*). Any other time: this device's passcode when it keeps one,
+- Gate: in **the backup step right after *Make your key*** (`step: true`), a key made on this device in this run under
+  10 minutes ago shows without asking (nobody else has ever held it). Settings' *Back up your key* never passes `step`,
+  so it always asks, even within those 10 minutes. Any other time: this device's passcode when it keeps one,
   then the device unlock (`levels.gate` + `keyring.confirm`, never a grace: `routine = false`). Linux has no device
   unlock: there the confirmation is the native dialog the web side can't draw or answer (as for approvals).
 - The text is built in a `Zeroizing` string; it is never logged; errors are fixed sentences that never echo input.
@@ -58,8 +59,9 @@ every other command (main window, the app's own origin), never through any route
 2. *Show my recovery key* (with the passcode field when this device keeps one) → the value in a box, *Copy* and *Hide*.
    Hidden again after 2 minutes, and when the screen goes. Held only in React state while shown: never in storage,
    logs, the URL or an error.
-3. Copy writes the clipboard and, 60 s later, clears it if it still holds the key (where the clipboard can be read).
-   The screen says other apps can read the clipboard.
+3. Copy writes the clipboard and, 60 s later, clears it if it still holds the key, where the webview lets the clipboard
+   be read back (many don't without a tap). So the screen promises nothing: *Other apps can read the clipboard. Once
+   it's saved, copy something else over it.*
 4. Optional check: *Type its last 6 characters* → *That's it* / *Not quite*.
 5. *I saved it* (after creation; it is enabled once the key was shown) → done. *Later* stays possible: Settings →
    Your key keeps *Back up your key*.
@@ -73,8 +75,10 @@ remove → paste → same npub).
 
 ## C. Techne's key step
 
-When a Techne call (or `techne.me()`) gets Techne's 403 `access_denied` (the key isn't on the person's account or its
-switch is off), `techneDeps` tells the screen (`onNotLinked`). The screen shows `TechneKeyStep` over the applet:
+When Techne's program sign-in is refused with 403 `access_denied` (the key isn't on the person's account or its switch
+is off), `techneDeps` tells the screen (`notLinked`). Only the shell's own answer for a refused sign-in carries the
+`x-parachute-door: program` header (services.rs `DOOR_HEADER`); no server's header passes (RESPONSE_HEADERS), so a
+method's own 403, or an instance an applet names, can't raise the step. The screen shows `TechneKeyStep` over the applet:
 
 1. *Copy your public key* (`Npub`).
 2. *Open your Techne account* (`auth.pds.techne.town/me` for techne.computer; for another instance, its words alone), and
@@ -103,3 +107,16 @@ The applet still gets its error, unchanged.
 - The "Advanced: paste a secret key" form becomes *Use an existing key* (recovery key), in one component shared by the
   key screen and `KeyNeeded`; the two `nsec` allowlist entries in vocabulary.test.ts go with it.
 - techneDeps' long 403 sentence stays for the applet; the person reads the guided step instead.
+
+## Decisions for Aaron (from the independent review, 12-07)
+
+1. **The backup gate on Linux and Windows.** There's no device unlock there: without a passcode, the gate is a native
+   Approve/Cancel dialog, so anyone at an unlocked desktop can show the recovery key in two clicks (approvals work the
+   same way today). (a) Accept it, as approvals do. (b) On those platforms, require this device's passcode for backup
+   and ask the person to set one. (c) Use the system's own prompt (polkit, Windows Hello).
+2. **A key made and not backed up.** *Later* leaves no lasting reminder, and *Remove from this device* takes one
+   confirm. (a) As is. (b) Keep a "not backed up yet" mark (public information) and show a line in Settings and on the
+   key screen until it's done. (c) Also ask the unlock, or a typed confirmation, before removing a key never backed up.
+3. **Screenshots and the Android app switcher while the recovery key shows.** No `FLAG_SECURE` today. (a) As is.
+   (b) Secure only while the key shows: a small native call. (c) Secure for the whole app, which also blocks the
+   person's own screenshots.
