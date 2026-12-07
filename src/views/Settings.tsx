@@ -105,7 +105,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <WhoseLine v={v} />
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
-            <button ref={againButton} type="button" className={again ? "primary" : "quiet-button"} aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
+            <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}

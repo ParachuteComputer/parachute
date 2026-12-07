@@ -225,7 +225,9 @@ test("Techne's hub stops letting this device in: the embed's place says so (core
       expect(r.status).toBe(200);
     }
     await reopen(page);
-    await expect(page.locator('.embed-place[data-embed="events"]')).toContainText("techne no longer lets this device in. Sign in to techne again.");
+    // the app's one wording for it (src/copy/signInEnded.ts), with Sign in again at that vault's row in Settings › Vaults
+    await expect(page.locator('.embed-place[data-embed="events"]')).toContainText("You no longer reach techne. Its owner may have ended your access.");
+    await expect(page.locator('.embed-place[data-embed="events"]').getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /^\/settings\/vaults\?again=/);
     await expect(page.locator('iframe.embed-frame[title="Events"]')).toHaveCount(0);
     await expect(host(page).getByRole("heading", { name: "Home" })).toBeVisible();
   } finally { await tearDown(made); }
