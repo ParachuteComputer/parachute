@@ -251,10 +251,10 @@ function isV1DefaultColor(v1Look: string, which: "colors" | "dark", key: ColorKe
 /** A record's colours, as overrides. A v1 built-in colour is dropped only where the record is a v1 one ("Make this look
  *  mine" wrote the look's palette in full, or a legacy look or `tokens`): there it is the look of its day, not a choice.
  *  In a v2 record every colour given is a choice, even one that happens to equal an old default. */
-function parsePaletteOverrides(given: unknown, v1Look: string, which: "colors" | "dark", legacy: boolean): Partial<Palette> {
+function parsePaletteOverrides(given: unknown, v1Look: string, which: "colors" | "dark", legacy: boolean, v2: boolean): Partial<Palette> {
   const out: Partial<Palette> = {};
   if (!plain(given)) return out;
-  const strip = legacy || COLOR_KEYS.every((k) => k in given);
+  const strip = legacy || (!v2 && COLOR_KEYS.every((k) => k in given));
   for (const k of COLOR_KEYS) {
     const raw = given[k];
     if (isColor(raw) && !(strip && isV1DefaultColor(v1Look, which, k, raw))) {
@@ -346,8 +346,8 @@ export function fromV1(raw: unknown): Theme {
   // older Parachute, but is v2: its colours are choices)
   const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
   const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
-  const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy);
-  const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy);
+  const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
+  const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
 
   let accent = normalizeAccent(raw.accent);
   if (!accent && customColors.accent && parseHex(customColors.accent)) {

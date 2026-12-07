@@ -235,6 +235,9 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     // once written by this version (it keeps the old `tokens` for an older Parachute) it is v2: the colour stays
     const written = withTodays({ look: "almanac", tokens: {} });
     expect(fromV1({ ...written, colors: { bg: "#fbf8f1" } }).colors).toEqual({ bg: "#fbf8f1" });
+    // a v2 record that gives all seven colours gives seven choices
+    const seven = { bg: "#fbf8f1", surface: "#ffffff", text: "#27221d", muted: "#6b6459", line: "#e6ddcc", accent: "#36627d", danger: "#a3341f" };
+    expect(fromV1({ accent: "slate", colors: seven }).colors).toEqual(seven);
   });
 
   it("a density or look named after an object's own property is a value that doesn't read, never a function in the tokens", () => {
