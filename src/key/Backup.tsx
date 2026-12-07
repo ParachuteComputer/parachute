@@ -1,10 +1,11 @@
 // Back up your key (DESIGN-t570.md B): the recovery key, shown only when the person asks, in plain words. It is held in
-// this component's state while it shows and nowhere else (no storage, no log, no address, no error), hidden again after
+// this component while it shows (or waits to) and nowhere else (no storage, no log, no address, no error), hidden again after
 // two minutes and when the screen goes. Copy tries to clear the clipboard a minute later if the key is still what it
 // holds; a webview may refuse to read the clipboard back, so the words never promise it. On Android the window is kept
 // private (no screenshot, recording or recent-apps picture) only while the key is on screen: turned on before it shows,
 // off once it's hidden (Hide, the two minutes, leaving the screen). Leaving the app hides it too; the window stays private
-// until the app is back, so the recent-apps picture taken on the way out never holds it.
+// until the app is back, so the recent-apps picture taken on the way out never holds it. A key that comes back while
+// the app isn't in front (the device unlock's own screen, on older Android) waits, undrawn and private, until it is.
 import { useEffect, useRef, useState } from "react";
 import { backupKey, errorText, keyBackedUp, screenPrivate } from "./key";
 import { nativeNow } from "../services/native";
@@ -38,17 +39,31 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(hideTimer.current); }; }, []);
 
-  const hide = () => { clearTimeout(hideTimer.current); setShown(null); setCopied(false); };
+  const hide = () => { clearTimeout(hideTimer.current); showing.current = false; setShown(null); setCopied(false); };
   // the app went to the background with the key showing: hidden now, the window private until the app is back
   const [away, setAway] = useState(false);
   const showing = useRef(false);
   showing.current = shown !== null;
+  // a key that came back while the page was hidden (the device unlock may be its own screen, Android 10 and older, and
+  // answer before the app is in front again): kept here, undrawn, the window private, until the page is seen
+  const waiting = useRef<string | null>(null);
+  const draw = (text: string) => {
+    showing.current = true; // before the render, so leaving the app right now still hides it
+    tail.current = text.slice(-6);
+    setShown(text); setEver(true);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(hide, SHOWN_MS);
+  };
   useEffect(() => {
     const seen = () => {
-      if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } } else setAway(false);
+      if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } return; }
+      const text = waiting.current;
+      waiting.current = null;
+      if (text) draw(text);
+      setAway(false);
     };
     document.addEventListener("visibilitychange", seen);
-    return () => document.removeEventListener("visibilitychange", seen);
+    return () => { document.removeEventListener("visibilitychange", seen); waiting.current = null; };
   }, []);
   const secret = shown !== null || away;
   useEffect(() => {
@@ -65,12 +80,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
       text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
       if (!mounted.current) return;
       setPasscode("");
-      // drawn even if the page is hidden now: the device unlock may be its own screen (Android 10 and older), which
-      // hides the app until just after it answers; the window is private already
-      tail.current = text.slice(-6);
-      setShown(text); setEver(true);
-      clearTimeout(hideTimer.current);
-      hideTimer.current = setTimeout(hide, SHOWN_MS);
+      if (document.visibilityState === "hidden") { waiting.current = text; setAway(true); } else draw(text);
     } catch (e) {
       text = null;
       setError(said(e));
