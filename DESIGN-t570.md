@@ -68,6 +68,8 @@ every other command (main window, the app's own origin), never through any route
 6. On Android the window is private (`FLAG_SECURE`: no screenshot, recording or app-switcher picture) only while the key
    shows (3b below): on before it is asked for, off on Hide, the 2 minutes, leaving the screen, or a refusal. Leaving
    the app hides the key; the window stays private until the app is back, so the switcher's picture never holds it.
+   A key that comes back while the page is hidden is still drawn, private: the device unlock may be its own screen
+   (Android 10 and older), which hides the app until just after it answers.
 
 **Settings → Your key**: the npub, *Not backed up yet* for a key made here and not yet saved (a mark in local storage
 holding its npub, set by Make your key only; cleared by I saved it and by any other change of key, since a pasted or

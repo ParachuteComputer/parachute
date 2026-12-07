@@ -41,16 +41,11 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   const hide = () => { clearTimeout(hideTimer.current); setShown(null); setCopied(false); };
   // the app went to the background with the key showing: hidden now, the window private until the app is back
   const [away, setAway] = useState(false);
-  const wentAway = useRef(false);
-  const goAway = () => { wentAway.current = true; setAway(true); };
   const showing = useRef(false);
   showing.current = shown !== null;
   useEffect(() => {
     const seen = () => {
-      if (document.visibilityState === "hidden") { if (showing.current) { goAway(); hide(); } return; }
-      setAway(false);
-      // let go here too, not only through the effect: back before `away` was ever drawn, the effect never ran
-      if (wentAway.current) { wentAway.current = false; void screenPrivate(false); }
+      if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } } else setAway(false);
     };
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
@@ -70,8 +65,8 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
       text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
       if (!mounted.current) return;
       setPasscode("");
-      // the person left the app while it was asked for: never drawn, and private until they're back
-      if (document.visibilityState === "hidden") { goAway(); return; }
+      // drawn even if the page is hidden now: the device unlock may be its own screen (Android 10 and older), which
+      // hides the app until just after it answers; the window is private already
       tail.current = text.slice(-6);
       setShown(text); setEver(true);
       clearTimeout(hideTimer.current);
