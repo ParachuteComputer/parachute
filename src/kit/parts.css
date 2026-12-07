@@ -223,6 +223,9 @@ select.pa-finput { appearance: auto; }
 
 /* crisp instant active feedback; subtle hover transitions only on fine pointers */
 .pa-button, .pa-field-action, .pa-more, .pa-drawer-grip { transition: transform var(--t-quick) var(--ease-out), background-color var(--t-quick) ease, border-color var(--t-quick) ease, opacity var(--t-quick) ease; }
+/* a filled action's words change colour at once, so its fill does too: a fill fading in or out under them (enabled as the
+   first word is typed, on a slow screen) leaves light words on a pale fill (e2e/savecontrast.spec.ts) */
+.pa-button.pa-primary, .pa-field-action { transition: transform var(--t-quick) var(--ease-out), opacity var(--t-quick) ease; }
 :is(.pa-button, .pa-field-action, .pa-more):active:not(:disabled) { transition: none; transform: scale(.975); }
 .pa-tab, .pa-trow .pa-tcell { transition: background-color var(--t-quick) ease, color var(--t-quick) ease, box-shadow var(--t-quick) ease; }
 @media (hover: hover) and (pointer: fine) {
