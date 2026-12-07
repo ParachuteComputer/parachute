@@ -554,7 +554,7 @@ export function AfterScreens(props: AfterProps) {
                     title={`${preset.label} — ${preset.note}`}
                     onClick={() => {
                       onChangeDials({ accent: key });
-                      setSaid(`Accent set to ${preset.label}; its contrast is checked live above.`);
+                      setSaid(`Accent set to ${preset.label}.`);
                     }}
                   >
                     <span className="wb-a-swatch-dot" style={{ background: preset.hex }} />
@@ -567,7 +567,7 @@ export function AfterScreens(props: AfterProps) {
                   value={derived.input.accentHex}
                   onChange={(e) => {
                     onChangeDials({ accent: e.target.value });
-                    setSaid(`Custom accent ${e.target.value.toUpperCase()} clamped automatically to WCAG AA.`);
+                    setSaid(`Custom accent ${e.target.value.toUpperCase()}.`);
                   }}
                   aria-label="Custom accent color"
                 />
@@ -646,8 +646,11 @@ export function AfterScreens(props: AfterProps) {
           </div>
 
           <p className="wb-a-said" role="status">
-            <span className="wb-a-said-tick" aria-hidden="true">✓</span>
-            <span>{said ?? (failingChecks ? `${failingChecks} of ${contrastChecks.length} contrast checks are below WCAG AA.` : `All ${contrastChecks.length} WCAG AA contrast checks pass.`)}</span>
+            <span className="wb-a-said-tick" aria-hidden="true">{failingChecks ? "!" : "✓"}</span>
+            <span>
+              {said ? `${said} ` : ""}
+              {failingChecks ? `${failingChecks} of ${contrastChecks.length} contrast checks are below WCAG AA.` : `All ${contrastChecks.length} WCAG AA contrast checks pass.`}
+            </span>
           </p>
         </section>
 

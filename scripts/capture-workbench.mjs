@@ -35,8 +35,8 @@ async function launchBrowser() {
 
 async function waitFonts(page) {
   // a dist/ built without VITE_WORKBENCH=1 serves the ordinary app at /workbench: fail rather than shoot it
-  await page.waitForSelector('[data-testid="workbench-root"]', { timeout: 10_000 }).catch(() => {
-    throw new Error("No workbench on the page: build with `VITE_WORKBENCH=1 npm run build` first");
+  await page.waitForSelector('[data-testid="workbench-root"]', { timeout: 10_000 }).catch((cause) => {
+    throw new Error("No workbench on the page: build with `VITE_WORKBENCH=1 npm run build` first", { cause });
   });
   await page.evaluate(async () => {
     if (document.fonts) await document.fonts.ready;
