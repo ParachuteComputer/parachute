@@ -161,6 +161,10 @@ test("Daylight is this screen's own: switched on in Settings it draws black on w
   await expect(daylight).toHaveAttribute("aria-checked", "true");
   await expect.poll(shellBg).toBe("rgb(255, 255, 255)");
   expect(await themeRows()).toHaveLength(before);
+  // a field in focus is marked in Daylight too, where its border and fill don't change: a ring of the ink
+  const search = page.getByRole("searchbox", { name: "Preview search" });
+  await search.focus();
+  await expect.poll(() => search.evaluate((e) => getComputedStyle(e).boxShadow)).toContain("2px");
   // it stays on this device across a start
   await page.reload();
   await expect.poll(shellBg).toBe("rgb(255, 255, 255)");

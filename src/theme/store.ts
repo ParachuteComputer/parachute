@@ -14,7 +14,6 @@ import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
 import {
-  COMPAT_CSS,
   DEFAULT_THEME,
   MOTION_CSS,
   SPACE,
@@ -27,6 +26,7 @@ import {
   recordOf,
   themeFrom,
   tokensOf,
+  withAccent,
   withLook,
   withTodays,
   type Corners,
@@ -142,13 +142,6 @@ export function applyToDocument() {
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
   s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
-  // backwards-compatibility CSS aliases for legacy third-party applets, once
-  if (!document.getElementById("pa-compat")) {
-    const c = document.createElement("style");
-    c.id = "pa-compat";
-    c.textContent = COMPAT_CSS;
-    document.head.appendChild(c);
-  }
   // motion curves & 4 canonical timing tokens (+ compat aliases), once
   if (!document.getElementById("pa-motion")) {
     const m = document.createElement("style");
@@ -257,7 +250,7 @@ async function changeTheme(change: (raw: Record<string, unknown>) => Record<stri
 export const makeThemeMine = () => changeTheme((r) => r);
 export const setLook = (look: LookName) => changeTheme((r) => withLook(r, look));
 export const setScheme = (scheme: Scheme) => changeTheme((r) => ({ ...r, scheme }));
-export const setAccent = (accent: string) => changeTheme((r) => ({ ...r, accent }));
+export const setAccent = (accent: string) => changeTheme((r) => withAccent(r, accent));
 export const setCorners = (corners: Corners) => changeTheme((r) => ({ ...r, corners }));
 export const setDensity = (density: Density) => changeTheme((r) => ({ ...r, density }));
 export const setMotion = (motion: Motion) => changeTheme((r) => ({ ...r, motion }));

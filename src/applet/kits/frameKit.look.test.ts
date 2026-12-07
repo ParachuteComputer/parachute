@@ -46,7 +46,7 @@ describe("the look on an applet's frame", () => {
       expect(f.root.style.getPropertyValue(meta), meta).toBe("");
     }
 
-    const day = tokensOf(onScreen(DEFAULT_THEME, "daylight"), true);
+    const day = tokensOf(onScreen(DEFAULT_THEME, "daylight"), false);
     f.deliver({ uni: 1, event: "theme", data: day });
     expect(f.root.getAttribute("data-daylight")).toBe("true");
     expect(f.root.getAttribute("data-motion")).toBe("still");

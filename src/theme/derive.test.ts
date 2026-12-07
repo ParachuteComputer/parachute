@@ -91,7 +91,10 @@ describe("derive() WCAG AA contrast matrix", () => {
 
 describe("derive() semantic dials, messaging bubbles & Daylight mode", () => {
   it("collapses fills to crisp 2px rules and black-on-white inversion purely in derive() for Daylight", () => {
-    const d = derive({ look: "paper", appearance: "dark", accent: "terracotta", daylight: true });
+    // on a dark device it is the same, inverted: white on black, as v1's Daylight look was
+    const night = derive({ look: "paper", appearance: "dark", accent: "terracotta", daylight: true });
+    expect([night.colors.ground, night.colors.ink, night.colors.accentSolid]).toEqual(["#000000", "#ffffff", "#ffffff"]);
+    const d = derive({ look: "paper", appearance: "light", accent: "terracotta", daylight: true });
     expect(d.daylight).toBe(true);
     expect(d.colors.ground).toBe("#ffffff");
     expect(d.colors.surface).toBe("#ffffff");

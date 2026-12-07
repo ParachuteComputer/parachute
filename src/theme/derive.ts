@@ -444,8 +444,10 @@ export function derive(input: DeriveInput): DerivedTheme {
   // Daylight e-paper mode: collapses tonal fills to crisp 2px ink rules, high-contrast black-on-white inversion, 0ms motion.
   // Handled entirely in `derive()` so zero per-component Daylight CSS hacks are required.
   if (daylight) {
-    const white = "#ffffff";
-    const black = "#000000";
+    // on a dark device it is white on black, as the Daylight look of v1 was (an older note's Daylight keeps its dark)
+    const inverted = input.appearance === "dark";
+    const white = inverted ? "#000000" : "#ffffff"; // the paper
+    const black = inverted ? "#ffffff" : "#000000"; // the ink
     const colors: DerivedColors = {
       ground: white,
       surface: white,
@@ -456,8 +458,8 @@ export function derive(input: DeriveInput): DerivedTheme {
       accentFillAlpha: 0,
       accentFillSolid: white,
       ink: black,
-      inkMuted: "#262626",
-      inkSubtle: "#404040",
+      inkMuted: inverted ? "#d9d9d9" : "#262626",
+      inkSubtle: inverted ? "#bfbfbf" : "#404040",
       accent: black,
       accentSolid: black,
       onAccent: white,

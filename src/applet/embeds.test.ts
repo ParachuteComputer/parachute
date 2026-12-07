@@ -53,10 +53,11 @@ describe("a page's embeds", () => {
     expect(u.look).toBe(DEFAULT_LOOK);
     expect(u["radius-control"]).toBe("10px");
     const d = embedTokens({ look: "daylight", scheme: "dark" });
-    expect(d.look).toBe(DEFAULT_LOOK);
+    expect(d.look).toBe("daylight");
     expect(d.daylight).toBe("true");
-    expect(d.ground).toBe("#ffffff");
-    expect(d.ink).toBe("#000000");
+    expect(d.ground).toBe("#000000"); // Daylight on a dark host: white on black
+    expect(d.ink).toBe("#ffffff");
+    expect(embedTokens({ look: "daylight", scheme: "light" }).ground).toBe("#ffffff");
   });
   it("an embed keeps the host's hour metadata cleanly", () => {
     const shell = tokensOf(DEFAULT_THEME, true, "evening");

@@ -145,10 +145,21 @@ export const STRUCTURE_KEYS = [
   "title-weight", "measure",
 ] as const;
 
+/** The v1 style tokens (the 32 `STYLE_TOKENS` before T-589), kept as tokens with values worked out from today's, so
+ *  an applet that reads them (as CSS variables, or from `theme.now()` in code) keeps drawing as before. Nothing sets
+ *  them on their own any more: a record's `tokens` are ignored. */
+export const LEGACY_KEYS = [
+  "card-fill", "field-fill", "entry-fill", "button-fill", "label-ink",
+  "line-head", "line-row", "line-card", "line-quote", "field-line", "entry-line", "button-line",
+  "card-edges", "field-edges", "field-pad", "radius-field", "radius-entry", "radius-button",
+  "label-transform", "label-caps", "label-track", "sky-top", "sky-mid", "sky-foot",
+] as const;
+
 export const TOKEN_KEYS = [
   ...DERIVED_COLOR_KEYS,
   ...SURFACE_KEYS,
   ...STRUCTURE_KEYS,
+  ...LEGACY_KEYS,
   ...DENSITY_KEYS,
   ...FONT_KEYS,
 ] as const;
@@ -160,7 +171,7 @@ export type Tokens = Record<TokenKey, string> & {
   density: Density;
   corners: Corners;
   motion: Motion;
-  look: LookName;
+  look: LookName | "daylight";
   daylight: "true" | "false";
   hour: Hour;
 };
@@ -231,7 +242,7 @@ const DENSITY_ALIASES: Record<string, Density> = {
 
 function isV1DefaultColor(v1Look: string, which: "colors" | "dark", key: ColorKey, value: string): boolean {
   const lower = value.trim().toLowerCase();
-  const candidates = v1Look === "paper" ? [V1_PALETTES.paper, V1_PALETTES.earlierPaper] : V1_PALETTES[v1Look] ? [V1_PALETTES[v1Look]] : [V1_PALETTES.paper, V1_PALETTES.earlierPaper];
+  const candidates = v1Look !== "paper" && Object.hasOwn(V1_PALETTES, v1Look) ? [V1_PALETTES[v1Look]] : [V1_PALETTES.paper, V1_PALETTES.earlierPaper];
   return candidates.some((p) => p[which][key].toLowerCase() === lower);
 }
 
@@ -313,7 +324,8 @@ export function fromV1(raw: unknown): Theme {
   const scheme: Scheme = (SCHEMES as readonly string[]).includes(rawScheme) ? (rawScheme as Scheme) : DEFAULT_THEME.scheme;
 
   const rawDensity = typeof raw.density === "string" ? raw.density.trim().toLowerCase() : "";
-  const density: Density = DENSITY_ALIASES[rawDensity] ?? DEFAULT_THEME.density;
+  // own keys only: the record is free text, and "constructor" or "__proto__" must not reach the tokens
+  const density: Density = Object.hasOwn(DENSITY_ALIASES, rawDensity) ? DENSITY_ALIASES[rawDensity] : DEFAULT_THEME.density;
 
   const motion: Motion = (MOTIONS as readonly string[]).includes(raw.motion as string)
     ? (raw.motion as Motion)
@@ -475,6 +487,32 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "title-weight": d.titleWeight,
     "measure": d.measure,
 
+    // v1 style tokens, from today's values (LEGACY_KEYS)
+    "card-fill": surface,
+    "field-fill": d.colors.fill,
+    "entry-fill": d.colors.fill,
+    "button-fill": surface,
+    "label-ink": inkMuted,
+    "line-head": `${d.dividerWidth} solid ${line}`,
+    "line-row": `${d.dividerWidth} solid ${line}`,
+    "line-card": `${d.borderWidth} solid ${d.surfaces.cardBorder}`,
+    "line-quote": `3px solid ${accent}`,
+    "field-line": `${d.borderWidth} solid ${d.surfaces.fieldBorder}`,
+    "entry-line": `${d.borderWidth} solid ${d.surfaces.fieldBorder}`,
+    "button-line": `${d.borderWidth} solid ${d.colors.lineStrong}`,
+    "card-edges": d.borderWidth,
+    "field-edges": d.borderWidth,
+    "field-pad": "9px 12px",
+    "radius-field": d.corners.input,
+    "radius-entry": d.corners.input,
+    "radius-button": d.corners.control,
+    "label-transform": "none",
+    "label-caps": "normal",
+    "label-track": "0.01em",
+    "sky-top": ground,
+    "sky-mid": ground,
+    "sky-foot": ground,
+
     // Density & fonts
     "pad": d.density.pad,
     "gap": d.density.gap,
@@ -483,11 +521,12 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     ...theme.fonts,
 
     // Metadata
-    scheme: d.daylight ? "light" : dark ? "dark" : "light",
+    scheme: dark ? "dark" : "light",
     density: theme.density,
     corners: theme.corners,
     motion: d.daylight ? "still" : theme.motion,
-    look: theme.look,
+    // an applet of before T-589 knew Daylight as a look: it still reads so (Paper or Ink is `theme.look` in the record)
+    look: d.daylight ? "daylight" : theme.look,
     daylight: d.daylight ? "true" : "false",
     hour,
   };
@@ -535,21 +574,10 @@ export const MOTION_CSS = `:root{${Object.entries(MOTION).map(([k, v]) => `--${k
   + `@media (prefers-reduced-motion: reduce),(update: slow){:root{${STILL}}}`
   + `:root[data-motion="still"],:root[data-daylight="true"]{${STILL}}`;
 
-/** Compatibility aliases for legacy v1 CSS variables that older third-party/user applets may still reference. */
-export const COMPAT_VARS_DECLS =
-  "--card-fill:var(--surface);--field-fill:var(--fill);--entry-fill:var(--fill);--button-fill:var(--surface);--label-ink:var(--ink-muted);"
-  + "--line-head:var(--divider-w) solid var(--line);--line-row:var(--divider-w) solid var(--line);--line-card:var(--border-w) solid var(--card-border);"
-  + "--line-quote:3px solid var(--accent);--field-line:var(--border-w) solid var(--field-border);--entry-line:var(--border-w) solid var(--field-border);"
-  + "--button-line:var(--border-w) solid var(--line-strong);--card-edges:var(--border-w);--field-edges:var(--border-w);--field-pad:9px 12px;"
-  + "--radius-field:var(--radius-input);--radius-entry:var(--radius-input);--radius-button:var(--radius-control);"
-  + "--label-transform:none;--label-caps:normal;--label-track:0.01em;"
-  + "--sky-top:var(--ground);--sky-mid:var(--ground);--sky-foot:var(--ground);";
-
-export const COMPAT_CSS = `:root{${COMPAT_VARS_DECLS}}`;
 
 /** The tokens as CSS declarations for `:root` (values already validated/derived), plus type scale, rhythm, compat aliases, and motion. */
 export const cssOf = (t: Tokens): string =>
-  `:root{${TOKEN_KEYS.map((k) => `--${k}:${t[k]};`).join("")}${TYPE_SCALE_CSS}${SPACE_CSS}${COMPAT_VARS_DECLS}color-scheme:${t.scheme};}`
+  `:root{${TOKEN_KEYS.map((k) => `--${k}:${t[k]};`).join("")}${TYPE_SCALE_CSS}${SPACE_CSS}color-scheme:${t.scheme};}`
   + `${MOTION_CSS}${t.motion === "still" || t.daylight === "true" ? `:root:not([data-motion="flowing"]){${STILL}}` : ""}`;
 
 /** The record written into the home vault ("Make this look mine" or a Settings change): clean v2 dials without v1 token bloat. */
@@ -569,12 +597,28 @@ export function recordOf(theme: Theme): Record<string, unknown> {
   return out;
 }
 
-/** Upgrade a raw vault theme record to clean v2 form on write, preserving all user choices and dropping legacy v1 defaults. */
+/** Upgrade a raw vault theme record to v2 form on write, keeping every choice. What this version doesn't read (a v1
+ *  record's `tokens`, a key of the person's or their agent's own) stays in the note as it was: ignored here, but never
+ *  deleted by a tap in Settings, so an older Parachute reading the same note still finds it. */
 export function withTodays(raw: Record<string, unknown>): Record<string, unknown> {
-  return recordOf(fromV1(raw));
+  const { colors: _c, dark: _d, ...rest } = raw;
+  return { ...rest, ...recordOf(fromV1(raw)) };
 }
 
 /** Switch look while preserving all other user choices (accent, scheme, corners, density, motion, custom colors). */
 export function withLook(raw: Record<string, unknown>, look: LookName): Record<string, unknown> {
-  return { ...recordOf(fromV1(raw)), look };
+  return { ...withTodays(raw), look };
+}
+
+/** Choose an accent: it is the accent everywhere, so an accent colour the record set by hand (`colors.accent`,
+ *  `dark.accent`, kept from v1) goes, or the dial would say one colour and the app draw another. */
+export function withAccent(raw: Record<string, unknown>, accent: string): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...withTodays(raw), accent };
+  for (const which of ["colors", "dark"] as const) {
+    const p = out[which];
+    if (!plain(p) || !("accent" in p)) continue;
+    const { accent: _a, ...others } = p;
+    if (Object.keys(others).length) out[which] = others; else delete out[which];
+  }
+  return out;
 }

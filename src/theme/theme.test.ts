@@ -19,6 +19,7 @@ import {
   themeFrom,
   tokensOf,
   withLook,
+  withAccent,
   withTodays,
 } from "./theme";
 import { THEME_KEY, _resetThemeStoreForTest, tokensNow, themeNow } from "./store";
@@ -90,10 +91,13 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(daylight.look).toBe("paper");
     expect(daylight.daylight).toBe(true);
     expect(daylight.motion).toBe("still");
-    const dt = tokensOf(daylight, true);
+    const dt = tokensOf(daylight, false);
     expect(dt.daylight).toBe("true");
     expect(dt.ground).toBe("#ffffff");
     expect(dt.ink).toBe("#000000");
+    // v1's Daylight look had a dark palette: a dark device (or a dark scheme) keeps it, white on black
+    const night = tokensOf(fromV1({ look: "daylight", scheme: "dark" }), false);
+    expect([night.scheme, night.ground, night.ink, night.look]).toEqual(["dark", "#000000", "#ffffff", "daylight"]);
     expect(dt.motion).toBe("still");
   });
 
@@ -188,7 +192,8 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(back.density).toBe("roomy");
     expect((back.fonts as Record<string, string>).serif).toBe(DEFAULT_THEME.fonts.serif);
     expect((back.fonts as Record<string, string>).sans).toBe("Inter, sans-serif");
-    expect(back.tokens).toBeUndefined();
+    // what this version no longer reads stays in the note, for an older Parachute on another device
+    expect(back.tokens).toEqual({ "line-row": "1px dotted var(--muted)" });
   });
 
   it("migrates legacy localStorage payloads safely via migrateStoredTheme()", () => {
@@ -227,6 +232,37 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(tokensOf(t, false).surface).toBe("#ffffff");
     // a v1 record with the same partial palette still strips (a legacy look or `tokens` mark it as v1)
     expect(fromV1({ look: "almanac", colors: { surface: "#fbf8f1" } }).colors).toBeUndefined();
+  });
+
+  it("a density or look named after an object's own property is a value that doesn't read, never a function in the tokens", () => {
+    for (const v of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const t = fromV1({ density: v, look: v, colors: { bg: "#123456" }, tokens: {} });
+      expect(t.density, v).toBe("regular");
+      // the tokens go to every frame by postMessage, which can't send a function
+      expect(() => structuredClone(tokensOf(t, false)), v).not.toThrow();
+    }
+  });
+
+  it("choosing an accent clears an accent colour set by hand, in light and dark, and keeps the rest", () => {
+    const v1 = { look: "paper", tokens: { "line-row": "1px dotted var(--muted)" }, colors: { accent: "#88ccff", bg: "#eceee9" }, dark: { accent: "oklch(0.7 0.1 250)" }, extra: 1 };
+    const out = withAccent(v1, "sage");
+    expect(out.accent).toBe("sage");
+    expect(out.colors).toEqual({ bg: "#eceee9" });
+    expect(out.dark).toBeUndefined();
+    expect(out.extra).toBe(1);
+    expect(out.tokens).toEqual(v1.tokens);
+    const t = fromV1(out);
+    for (const dark of [false, true]) expect(tokensOf(t, dark).primary).toBe(tokensOf({ ...DEFAULT_THEME, accent: "sage" }, dark).primary);
+    expect(tokensOf(t, true).accent).toBe(tokensOf({ ...DEFAULT_THEME, accent: "sage" }, true).accent);
+  });
+
+  it("gives an applet the v1 style tokens as values, in code as in CSS", () => {
+    const k = tokensOf(DEFAULT_THEME, false);
+    expect(k["card-fill"]).toBe(k.surface);
+    expect(k["radius-button"]).toBe("10px");
+    expect(k["line-row"]).toBe(`1px solid ${k.line}`);
+    expect(k["sky-top"]).toBe(k.ground);
+    expect(cssOf(k)).toContain(`--card-fill:${k.surface};`);
   });
 
   it("reads an accent's preset name in any case, and a hex with alpha as the solid colour", () => {
@@ -362,7 +398,7 @@ describe("motion (4 canonical timing tokens: instant, quick, state, sheet)", () 
 });
 
 describe("this screen's own choice (theme.ts onScreen)", () => {
-  it("Daylight on this screen overrides any theme into high-contrast black-on-white, 2px rules, still motion", () => {
+  it("Daylight on this screen overrides any theme: black and white (white on black, the theme being dark), 2px rules, still motion", () => {
     const t = themeFrom({ theme: { look: "ink", accent: "plum", scheme: "dark", corners: "sharp" } });
     const d = onScreen(t, "daylight");
     expect(d.daylight).toBe(true);
@@ -370,9 +406,10 @@ describe("this screen's own choice (theme.ts onScreen)", () => {
     expect(d.look).toBe("ink"); // keeps underlying look preference intact!
     const k = tokensOf(d, true);
     expect(k.daylight).toBe("true");
-    expect(k.ground).toBe("#ffffff");
-    expect(k.ink).toBe("#000000");
-    expect(k.accent).toBe("#000000");
+    expect(k.ground).toBe("#000000");
+    expect(k.ink).toBe("#ffffff");
+    expect(k.accent).toBe("#ffffff");
+    expect(tokensOf({ ...d, scheme: "light" }, true).ground).toBe("#ffffff");
     expect(k["border-w"]).toBe("2px");
     expect(k["shadow-card"]).toBe("none");
     expect(k.motion).toBe("still");

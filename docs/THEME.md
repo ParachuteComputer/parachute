@@ -112,7 +112,8 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 
 | Token | Role |
 |---|---|
-| `--radius`, `--radius-control` | Control corner radius (`4px` sharp, `10px` soft default, `999px` round). |
+| `--radius-control` | Control corner radius (`4px` sharp, `10px` soft default, `999px` round). |
+| `--radius` | The density's corner (`8px` compact, `10px` regular, `12px` roomy), as before T-589: for an applet's own cards and images, never a pill. |
 | `--radius-input` | Input & search box corner radius (`4px` sharp, `10px` soft default, `14px` round). |
 | `--radius-card` | Card & sheet corner radius (`6px` sharp, `14px` soft default, `18px` round). |
 | `--radius-pill` | Pill radius (`999px`), reserved for chips and toasts. |
@@ -122,6 +123,15 @@ drawn on these derived tokens automatically. Every token is exposed as a CSS var
 | `--title-weight`, `--measure` | Display heading weight (`500`) and max reading width (`760px`). |
 | `--pad`, `--gap`, `--size`, `--leading` | Density padding, spacing gap, base font size, and line height. |
 | `--display`, `--serif`, `--sans`, `--mono` | Bundled font stacks (Fraunces, Literata, Instrument Sans, monospace). |
+
+### Older names, kept
+
+An applet written before T-589 may read the 32 style tokens of the four looks. Each is still there, in CSS and in
+`theme.get()`, worked out from the tokens above; a theme record can no longer set them one by one. `--card-fill`,
+`--field-fill`, `--entry-fill`, `--button-fill`, `--label-ink`, `--line-head`, `--line-row`, `--line-card`,
+`--line-quote`, `--field-line`, `--entry-line`, `--button-line`, `--card-edges`, `--field-edges`, `--field-pad`,
+`--radius-field`, `--radius-entry`, `--radius-button`, `--label-transform`, `--label-caps`, `--label-track`, and
+`--sky-top`, `--sky-mid`, `--sky-foot` (the retired sky: the ground). In Daylight `theme.look` reads `daylight`, as it did.
 
 Space comes in steps of 4: `--s1` 4, `--s2` 8, `--s3` 12, `--s4` 16, `--s5` 24, `--s6` 32 px, beside `--pad` and `--gap`;
 `--row` is the minimum tappable row height.
@@ -137,7 +147,7 @@ Text sizes come from one scale on `--size`: `--fs-display` (2.6×), `--fs-title`
 ## The order of styles
 
 Every applet's frame gets the look in four layers:
-1. **The tokens:** derived CSS variables on `:root` (plus backwards-compatibility aliases for older applets).
+1. **The tokens:** derived CSS variables on `:root`, the older names among them.
 2. **The base** (`@layer parachute.base`, `src/kit/base.css`).
 3. **The parts** (`@layer parachute.parts`, `src/kit/parts.css`).
 4. **The applet's own CSS** (unlayered, always winning over the kit).

@@ -62,7 +62,7 @@ export function embedTokens(t: Record<string, string>, accentSeed?: string): Rec
   const rawLook = typeof t.look === "string" ? t.look.trim().toLowerCase() : "";
   const look: LookName = (LOOK_NAMES as readonly string[]).includes(rawLook) ? (rawLook as LookName) : DEFAULT_LOOK;
   const daylight = t.daylight === "true" || rawLook === "daylight";
-  const dark = !daylight && t.scheme === "dark";
+  const dark = t.scheme === "dark";
   const density: Density = typeof t.density === "string" && (DENSITIES as readonly string[]).includes(t.density) ? (t.density as Density) : "regular";
   const corners: Corners = typeof t.corners === "string" && (CORNERS as readonly string[]).includes(t.corners) ? (t.corners as Corners) : "soft";
   const hour: Hour = typeof t.hour === "string" && (HOURS as readonly string[]).includes(t.hour) ? (t.hour as Hour) : "midday";
