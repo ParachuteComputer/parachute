@@ -1,56 +1,320 @@
-import { describe, expect, it } from "vitest";
-import { cssOf, DEFAULT_LOOK, onScreen, DEFAULT_THEME, isColor, isFontStack, LOOKS, MOTION, recordOf, STYLE_KEYS, styleValue, themeFrom, TOKEN_KEYS, tokensOf, withLook, withTodays, hourOf, HOURS, type Hour, type StyleKey, type Theme } from "./theme";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  DEFAULT_ACCENT,
+  auditContrast,
+  deriveFromTheme,
+  DEFAULT_LOOK,
+  DEFAULT_THEME,
+  HOURS,
+  MOTION,
+  TOKEN_KEYS,
+  cssOf,
+  fromV1,
+  hourOf,
+  isColor,
+  isFontStack,
+  migrateStoredTheme,
+  onScreen,
+  recordOf,
+  themeFrom,
+  tokensOf,
+  withLook,
+  withAccent,
+  withTodays,
+} from "./theme";
+import { THEME_KEY, _resetThemeStoreForTest, tokensNow, themeNow } from "./store";
 
 describe("the theme record", () => {
-  it("absent, or not a record, is the built-in theme", () => {
-    for (const m of [undefined, null, {}, { theme: "red" }, { theme: [] }]) expect(themeFrom(m)).toEqual(DEFAULT_THEME);
+  it("absent, or not a record, is the built-in theme (Paper, soft 10px, terracotta)", () => {
+    for (const m of [undefined, null, {}, { theme: "red" }, { theme: [] }]) {
+      expect(themeFrom(m)).toEqual(DEFAULT_THEME);
+    }
+    expect(DEFAULT_THEME.look).toBe("paper");
+    expect(DEFAULT_THEME.accent).toBe(DEFAULT_ACCENT);
+    expect(DEFAULT_THEME.corners).toBe("soft");
+    expect(DEFAULT_THEME.density).toBe("regular");
+    expect(DEFAULT_THEME.daylight).toBe(false);
   });
 
   it("a partial record changes only what it gives", () => {
-    const t = themeFrom({ theme: { colors: { accent: "#2f5470" }, density: "roomy" } });
-    expect(t.colors).toEqual({ ...DEFAULT_THEME.colors, accent: "#2f5470" });
-    expect(t.dark).toEqual(DEFAULT_THEME.dark);
+    const t = themeFrom({ theme: { look: "ink", accent: "sage", corners: "sharp", density: "roomy", scheme: "dark" } });
+    expect(t.look).toBe("ink");
+    expect(t.accent).toBe("sage");
+    expect(t.corners).toBe("sharp");
     expect(t.density).toBe("roomy");
+    expect(t.scheme).toBe("dark");
     expect(t.fonts).toEqual(DEFAULT_THEME.fonts);
   });
 
   it("a value that doesn't read is the built-in value, and the rest stand", () => {
-    const t = themeFrom({ theme: { colors: { accent: "url(https://x.example/a.png)", bg: "#eceee9" }, fonts: { serif: "x;}body{display:none" }, density: "huge", scheme: "sepia" } });
-    expect(t.colors.accent).toBe(DEFAULT_THEME.colors.accent);
-    expect(t.colors.bg).toBe("#eceee9");
+    const t = themeFrom({
+      theme: {
+        look: "sepia",
+        accent: "url(https://x.example/a.png)",
+        colors: { accent: "url(https://x.example/a.png)", bg: "#eceee9" },
+        fonts: { serif: "x;}body{display:none" },
+        density: "huge",
+        scheme: "sepia",
+        corners: "oval",
+      },
+    });
+    expect(t.look).toBe(DEFAULT_LOOK);
+    expect(t.accent).toBe(DEFAULT_ACCENT);
+    expect(t.colors).toEqual({ bg: "#eceee9" });
     expect(t.fonts.serif).toBe(DEFAULT_THEME.fonts.serif);
     expect(t.density).toBe("regular");
     expect(t.scheme).toBe("system");
+    expect(t.corners).toBe("soft");
   });
 
   it("what the person starts from reads back as the built-in theme", () => {
     expect(themeFrom({ theme: recordOf(DEFAULT_THEME) })).toEqual(DEFAULT_THEME);
   });
+});
 
-  it("the system stacks an earlier app wrote into a theme in full read as today's faces; a font chosen stands", () => {
-    const earlier = { serif: `"Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif`, sans: `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`, mono: "ui-monospace, monospace" };
+describe("fromV1() backwards-compatibility migration for existing users", () => {
+  it("migrates legacy looks losslessly: almanac → paper, book → paper, daylight → paper + daylight:true", () => {
+    const almanac = fromV1({ look: "almanac", scheme: "dark", density: "compact", motion: "flowing" });
+    expect(almanac.look).toBe("paper");
+    expect(almanac.daylight).toBe(false);
+    expect(almanac.scheme).toBe("dark");
+    expect(almanac.density).toBe("compact");
+    expect(almanac.motion).toBe("flowing");
+
+    const book = fromV1({ look: "book", scheme: "light", density: "roomy" });
+    expect(book.look).toBe("paper");
+    expect(book.daylight).toBe(false);
+    expect(book.scheme).toBe("light");
+    expect(book.density).toBe("roomy");
+
+    const daylight = fromV1({ look: "daylight", density: "regular" });
+    expect(daylight.look).toBe("paper");
+    expect(daylight.daylight).toBe(true);
+    expect(daylight.motion).toBe("still");
+    const dt = tokensOf(daylight, false);
+    expect(dt.daylight).toBe("true");
+    expect(dt.ground).toBe("#ffffff");
+    expect(dt.ink).toBe("#000000");
+    // v1's Daylight look had a dark palette: a dark device (or a dark scheme) keeps it, white on black
+    const night = tokensOf(fromV1({ look: "daylight", scheme: "dark" }), false);
+    expect([night.scheme, night.ground, night.ink, night.look]).toEqual(["dark", "#000000", "#ffffff", "daylight"]);
+    expect(dt.motion).toBe("still");
+  });
+
+  it("migrates density aliases (comfortable → regular, spacious → roomy)", () => {
+    expect(fromV1({ density: "comfortable" }).density).toBe("regular");
+    expect(fromV1({ density: "spacious" }).density).toBe("roomy");
+  });
+
+  it("strips untouched v1 Make-this-look-mine palette dumps while preserving real user color overrides", () => {
+    // Full v1 paper dump written by Make this look mine when the user only changed density
+    const v1PaperDump = {
+      look: "paper",
+      density: "roomy",
+      scheme: "dark",
+      motion: "flowing",
+      colors: { bg: "#fbf8f1", surface: "#ffffff", text: "#27221d", muted: "#6b6459", line: "#e6ddcc", accent: "#36627d", danger: "#a3341f" },
+      dark: { bg: "#1a1814", surface: "#24211c", text: "#ede6d9", muted: "#a89f90", line: "#3a352d", accent: "#8fbad3", danger: "#f08f7f" },
+      tokens: {},
+    };
+    const migrated = fromV1(v1PaperDump);
+    expect(migrated.look).toBe("paper");
+    expect(migrated.density).toBe("roomy");
+    expect(migrated.scheme).toBe("dark");
+    expect(migrated.accent).toBe(DEFAULT_ACCENT);
+    expect(migrated.colors).toBeUndefined();
+    expect(migrated.dark).toBeUndefined();
+
+    // Full earlier moss-on-cream paper dump (pre-sky)
+    const earlierDump = {
+      look: "paper",
+      colors: { bg: "#f2ede2", surface: "#fbf8f1", text: "#1d1a16", muted: "#6d665a", line: "#d9d1c1", accent: "#4f6b3a", danger: "#9a3324" },
+      dark: { bg: "#171613", surface: "#201e1a", text: "#ece7dc", muted: "#a59d8e", line: "#3a362f", accent: "#a3bf8a", danger: "#f08f7f" },
+    };
+    expect(fromV1(earlierDump).colors).toBeUndefined();
+    expect(fromV1(earlierDump).dark).toBeUndefined();
+
+    // Full almanac dump with a custom user-chosen accent and bg
+    const customAlmanac = {
+      look: "almanac",
+      colors: { bg: "#eceee9", surface: "#fbf8f1", text: "#1d1a16", muted: "#6d665a", line: "#d9d1c1", accent: "#2f5470", danger: "#9a3324" },
+      dark: { bg: "#171613", surface: "#201e1a", text: "#ece7dc", muted: "#a59d8e", line: "#3a362f", accent: "#a3bf8a", danger: "#f08f7f" },
+    };
+    const mCustom = fromV1(customAlmanac);
+    expect(mCustom.look).toBe("paper");
+    expect(mCustom.accent).toBe("#2f5470");
+    expect(mCustom.colors).toEqual({ bg: "#eceee9" });
+    expect(mCustom.dark).toBeUndefined();
+    const tok = tokensOf(mCustom, false);
+    expect(tok.bg).toBe("#eceee9");
+    expect(tok.accent).toBe("#2f5470");
+  });
+
+  it("gracefully maps or ignores deprecated v1 STYLE_TOKENS without throwing or crashing", () => {
+    // Sharp corners hint from v1 book/almanac style override
+    expect(fromV1({ look: "book", tokens: { "radius-card": "0px", "line-head": "3px double var(--text)", "label-caps": "all-small-caps" } }).corners).toBe("sharp");
+    // Round corners hint
+    expect(fromV1({ tokens: { "radius-button": "999px", "radius-card": "18px" } }).corners).toBe("round");
+    // Custom primary hex promoted to accent when no custom colors.accent
+    expect(fromV1({ tokens: { primary: "#6d4575", "shadow-card": "none", "sky-top": "#123456" } }).accent).toBe("plum");
+    // Hostile or malformed v1 tokens never throw and never leak into CSS
+    const hostile = fromV1({
+      look: "almanac",
+      tokens: {
+        primary: "url(https://evil.example/x.png)",
+        "line-row": "1px solid var(--accent);}body{display:none",
+        "radius-card": 42,
+        nested: { deep: true },
+        nope: null,
+      },
+    });
+    expect(hostile.look).toBe("paper");
+    expect(hostile.accent).toBe(DEFAULT_ACCENT);
+    const css = cssOf(tokensOf(hostile, false));
+    expect(css).not.toContain("evil.example");
+    expect(css).not.toContain("display:none");
+  });
+
+  it("upgrades untouched v1 system font stacks while keeping custom chosen fonts", () => {
+    const earlier = {
+      serif: `"Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif`,
+      sans: `system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`,
+      mono: "ui-monospace, monospace",
+    };
     const t = themeFrom({ theme: { fonts: earlier } });
     expect(t.fonts.serif).toBe(DEFAULT_THEME.fonts.serif);
     expect(t.fonts.sans).toBe(DEFAULT_THEME.fonts.sans);
-    expect(t.fonts.serif.startsWith(`"Literata"`)).toBe(true);
     expect(t.fonts.mono).toBe("ui-monospace, monospace");
     expect(themeFrom({ theme: { fonts: { serif: `"Iowan Old Style", Georgia, serif` } } }).fonts.serif).toBe(`"Iowan Old Style", Georgia, serif`);
-    // and a change writes today's stacks back, leaving a chosen one and everything else as it was
-    const back = withTodays({ density: "roomy", fonts: { ...earlier, sans: "Inter, sans-serif" } });
-    expect(back).toEqual({ density: "roomy", fonts: { serif: DEFAULT_THEME.fonts.serif, sans: "Inter, sans-serif", mono: "ui-monospace, monospace" } });
+
+    const back = withTodays({ look: "book", density: "roomy", fonts: { ...earlier, sans: "Inter, sans-serif" }, tokens: { "line-row": "1px dotted var(--muted)" } });
+    expect(back.look).toBe("paper");
+    expect(back.density).toBe("roomy");
+    expect((back.fonts as Record<string, string>).serif).toBe(DEFAULT_THEME.fonts.serif);
+    expect((back.fonts as Record<string, string>).sans).toBe("Inter, sans-serif");
+    // what this version no longer reads stays in the note, for an older Parachute on another device
+    expect(back.tokens).toEqual({ "line-row": "1px dotted var(--muted)" });
+  });
+
+  it("migrates legacy localStorage payloads safely via migrateStoredTheme()", () => {
+    const legacyJson = JSON.stringify({
+      vault: "https://cloud.example kitchen",
+      noteId: "note-theme-1",
+      theme: {
+        look: "daylight",
+        scheme: "dark",
+        density: "compact",
+        colors: { bg: "#ffffff", surface: "#ffffff", text: "#000000", muted: "#333333", line: "#555555", accent: "#000000", danger: "#000000" },
+        tokens: { "line-card": "2px solid var(--text)", "radius-card": "10px" },
+      },
+    });
+    const migrated = migrateStoredTheme(legacyJson);
+    expect(migrated).not.toBeNull();
+    expect(migrated!.vault).toBe("https://cloud.example kitchen");
+    expect(migrated!.noteId).toBe("note-theme-1");
+    expect(migrated!.theme.look).toBe("paper");
+    expect(migrated!.theme.daylight).toBe(true);
+    expect(migrated!.theme.density).toBe("compact");
+    expect(migrated!.theme.motion).toBe("still");
+
+    // Corrupted / invalid localStorage entries return null without throwing
+    expect(migrateStoredTheme("{bad json")).toBeNull();
+    expect(migrateStoredTheme(null)).toBeNull();
+    expect(migrateStoredTheme({})).toBeNull();
+    expect(migrateStoredTheme({ vault: 123 })).toBeNull();
+  });
+
+  it("keeps every colour a v2 record gives, even one equal to an old built-in (only a v1 palette dump is stripped)", () => {
+    // as an agent writes it today: one colour, which happens to be v1 Paper's surface and accent
+    const t = fromV1({ look: "ink", colors: { surface: "#ffffff", accent: "#36627d" } });
+    expect(t.colors).toEqual({ surface: "#ffffff" });
+    expect(t.accent).toBe("slate"); // the accent colour reads as its preset
+    expect(tokensOf(t, false).surface).toBe("#ffffff");
+    // a v1 record with the same partial palette still strips (a legacy look or `tokens` mark it as v1)
+    expect(fromV1({ look: "almanac", colors: { surface: "#fbf8f1" } }).colors).toBeUndefined();
+    // once written by this version (it keeps the old `tokens` for an older Parachute) it is v2: the colour stays
+    const written = withTodays({ look: "almanac", tokens: {} });
+    expect(fromV1({ ...written, colors: { bg: "#fbf8f1" } }).colors).toEqual({ bg: "#fbf8f1" });
+    // a v2 record that gives all seven colours gives seven choices
+    const seven = { bg: "#fbf8f1", surface: "#ffffff", text: "#27221d", muted: "#6b6459", line: "#e6ddcc", accent: "#36627d", danger: "#a3341f" };
+    expect(fromV1({ accent: "slate", colors: seven }).colors).toEqual(seven);
+  });
+
+  it("a density or look named after an object's own property is a value that doesn't read, never a function in the tokens", () => {
+    for (const v of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const t = fromV1({ density: v, look: v, colors: { bg: "#123456" }, tokens: {} });
+      expect(t.density, v).toBe("regular");
+      // the tokens go to every frame by postMessage, which can't send a function
+      expect(() => structuredClone(tokensOf(t, false)), v).not.toThrow();
+    }
+  });
+
+  it("choosing an accent clears an accent colour set by hand, in light and dark, and keeps the rest", () => {
+    const v1 = { look: "paper", tokens: { "line-row": "1px dotted var(--muted)" }, colors: { accent: "#88ccff", bg: "#eceee9" }, dark: { accent: "oklch(0.7 0.1 250)" }, extra: 1 };
+    const out = withAccent(v1, "sage");
+    expect(out.accent).toBe("sage");
+    expect(out.colors).toEqual({ bg: "#eceee9" });
+    expect(out.dark).toBeUndefined();
+    expect(out.extra).toBe(1);
+    expect(out.tokens).toEqual(v1.tokens);
+    const t = fromV1(out);
+    for (const dark of [false, true]) expect(tokensOf(t, dark).primary).toBe(tokensOf({ ...DEFAULT_THEME, accent: "sage" }, dark).primary);
+    expect(tokensOf(t, true).accent).toBe(tokensOf({ ...DEFAULT_THEME, accent: "sage" }, true).accent);
+  });
+
+  it("gives an applet the v1 style tokens as values, in code as in CSS", () => {
+    const k = tokensOf(DEFAULT_THEME, false);
+    expect(k["card-fill"]).toBe(k.surface);
+    expect(k["radius-button"]).toBe("10px");
+    expect(k["line-row"]).toBe(`1px solid ${k.line}`);
+    expect(k["sky-top"]).toBe(k.ground);
+    expect(cssOf(k)).toContain(`--card-fill:${k.surface};`);
+  });
+
+  it("reads an accent's preset name in any case, and a hex with alpha as the solid colour", () => {
+    expect(fromV1({ accent: "Sage" }).accent).toBe("sage");
+    expect(fromV1({ accent: "#446B4BFF" }).accent).toBe("sage");
+    expect(fromV1({ accent: "#abcd" }).accent).toBe("#aabbcc");
+    expect(fromV1({ accent: "nonsense" }).accent).toBe(DEFAULT_ACCENT);
+  });
+
+  it("keeps --radius the density's corner (as in v1), so an applet's card never turns into a pill under Round", () => {
+    const round = tokensOf({ ...DEFAULT_THEME, corners: "round" }, false);
+    expect(round["radius-control"]).toBe("999px");
+    expect(round.radius).toBe("10px");
+    expect(tokensOf({ ...DEFAULT_THEME, density: "compact" }, false).radius).toBe("8px");
+  });
+
+  it("audits what is drawn: a record's own colours are in the contrast audit, not only the derived ones", () => {
+    const t = fromV1({ look: "paper", scheme: "light", colors: { text: "#cccccc" } });
+    const failing = auditContrast(deriveFromTheme(t, false)).filter((c) => !c.pass).map((c) => c.name);
+    expect(failing).toContain("ink on ground");
+  });
+
+  it("withLook switches between paper and ink while preserving user choices", () => {
+    const moved = withLook({ look: "almanac", accent: "sage", scheme: "dark", corners: "sharp", density: "roomy" }, "ink");
+    expect(moved.look).toBe("ink");
+    expect(moved.accent).toBe("sage");
+    expect(moved.scheme).toBe("dark");
+    expect(moved.corners).toBe("sharp");
+    expect(moved.density).toBe("roomy");
   });
 });
 
 describe("the grammar (values end up in CSS the shell, the frame and applets apply)", () => {
   it("reads colours as hex or rgb/hsl/oklch/oklab of numbers", () => {
-    for (const c of ["#abc", "#abcd", "#a1b2c3", "#a1b2c3d4", "rgb(10, 20, 30)", "rgb(10 20 30 / 50%)", "rgba(1,2,3,.5)", "hsl(120deg 30% 40%)", "oklch(0.6 0.1 140)", "oklab(0.5 -0.1 0.1)"]) expect(isColor(c), c).toBe(true);
+    for (const c of ["#abc", "#abcd", "#a1b2c3", "#a1b2c3d4", "rgb(10, 20, 30)", "rgb(10 20 30 / 50%)", "rgba(1,2,3,.5)", "hsl(120deg 30% 40%)", "oklch(0.6 0.1 140)", "oklab(0.5 -0.1 0.1)"]) {
+      expect(isColor(c), c).toBe(true);
+    }
   });
 
   it("refuses anything that could load a URL, reach another value, or break out", () => {
-    for (const c of ["red", "url(x)", "var(--x)", "rgb(var(--a),1,2)", "#abcde", "#12345g", "rgb(1,2,3);}x{", "image-set(\"a.png\" 1x)", "attr(x)", "expression(alert(1))", "#fff;", "", 7, null, "rgb(1)", "rgb(1,2,3,4,5)"]) expect(isColor(c), String(c)).toBe(false);
+    for (const c of ["red", "url(x)", "var(--x)", "rgb(var(--a),1,2)", "#abcde", "#12345g", "rgb(1,2,3);}x{", "image-set(\"a.png\" 1x)", "attr(x)", "expression(alert(1))", "#fff;", "", 7, null, "rgb(1)", "rgb(1,2,3,4,5)"]) {
+      expect(isColor(c), String(c)).toBe(false);
+    }
   });
 
-  it("answers at once on a value built to be slow (it is read at every start)", () => {
+  it("answers at once on a value built to be slow (ReDoS guard)", () => {
     for (const v of ["rgb(" + "1".repeat(59) + "x", "hsl(" + "1.".repeat(29) + "x", "oklch(" + "1 ".repeat(28) + "/", "rgb(" + "1,".repeat(29) + ")"]) {
       const t = performance.now();
       expect(isColor(v)).toBe(false);
@@ -62,189 +326,136 @@ describe("the grammar (values end up in CSS the shell, the frame and applets app
   });
 
   it("reads font stacks as family names only", () => {
-    for (const k of ["serif", "sans", "mono"] as const) expect(isFontStack(DEFAULT_THEME.fonts[k]), k).toBe(true);
+    for (const k of ["serif", "sans", "mono", "display"] as const) expect(isFontStack(DEFAULT_THEME.fonts[k]), k).toBe(true);
     expect(themeFrom({ theme: { fonts: { sans: `Inter, ${DEFAULT_THEME.fonts.sans}` } } }).fonts.sans).toBe(`Inter, ${DEFAULT_THEME.fonts.sans}`);
     expect(isFontStack(`"EB Garamond", Georgia, serif`)).toBe(true);
-    for (const f of [`x;}body{color:red`, `url(a.woff)`, `"unclosed, serif`, `a</style>`, `var(--x)`, "", `"a\\" b"`]) expect(isFontStack(f), f).toBe(false);
+    for (const f of [`x;}body{color:red`, `url(a.woff)`, `"unclosed, serif`, `a</style>`, `var(--x)`, "", `"a\\" b"`]) {
+      expect(isFontStack(f), f).toBe(false);
+    }
   });
 });
 
-describe("tokens", () => {
+describe("tokens & CSS generation", () => {
   it("follow the device's scheme unless the record names one", () => {
-    expect(tokensOf(DEFAULT_THEME, false).bg).toBe(DEFAULT_THEME.colors.bg);
-    expect(tokensOf(DEFAULT_THEME, true).bg).toBe(DEFAULT_THEME.dark.bg);
+    const light = tokensOf(DEFAULT_THEME, false);
+    const dark = tokensOf(DEFAULT_THEME, true);
+    expect(light.scheme).toBe("light");
+    expect(dark.scheme).toBe("dark");
+    expect(light.ground).not.toBe(dark.ground);
     expect(tokensOf({ ...DEFAULT_THEME, scheme: "light" }, true).scheme).toBe("light");
-    expect(tokensOf({ ...DEFAULT_THEME, scheme: "dark" }, false).bg).toBe(DEFAULT_THEME.dark.bg);
+    expect(tokensOf({ ...DEFAULT_THEME, scheme: "dark" }, false).scheme).toBe("dark");
   });
 
-  it("give every token a value, and the CSS names each as --key", () => {
+  it("give every token a value, emit --key declarations and legacy compatibility aliases", () => {
     const t = tokensOf(themeFrom({ theme: { density: "compact" } }), false);
     for (const k of TOKEN_KEYS) expect(t[k], k).toBeTruthy();
-    expect(t.pad).toBe("10px");
+    expect(t.pad).toBe("12px");
+    expect(t["radius-control"]).toBe("10px");
+    expect(t.bg).toBe(t.ground);
+    expect(t.text).toBe(t.ink);
+    expect(t.muted).toBe(t["ink-muted"]);
+    expect(t.primary).toBe(t["accent-solid"]);
+    expect(t["on-primary"]).toBe(t["on-accent"]);
     const css = cssOf(t);
     for (const k of TOKEN_KEYS) expect(css).toContain(`--${k}:${t[k]};`);
+    // Compatibility aliases for older third-party applets
+    for (const legacy of ["--card-fill:", "--field-fill:", "--line-row:", "--radius-button:", "--radius-field:", "--sky-top:"]) {
+      expect(css).toContain(legacy);
+    }
     expect(css).not.toMatch(/[<>]/);
   });
 });
 
-describe("motion (docs/DESIGN-RULES.md)", () => {
-  it("flows unless the record says still; anything else it says is the built-in", () => {
+describe("motion (4 canonical timing tokens: instant, quick, state, sheet)", () => {
+  it("exposes exactly 4 timing tokens in MOTION plus curves and shift", () => {
+    const timingKeys = Object.keys(MOTION).filter((k) => k.startsWith("t-"));
+    expect(timingKeys).toEqual(["t-instant", "t-quick", "t-state", "t-sheet"]);
+    expect(MOTION["t-instant"]).toBe("0ms");
+    expect(parseInt(MOTION["t-quick"], 10)).toBeLessThanOrEqual(200);
+    expect(parseInt(MOTION["t-state"], 10)).toBeLessThanOrEqual(250);
+  });
+
+  it("flows unless the record says still; anything else is flowing", () => {
     expect(DEFAULT_THEME.motion).toBe("flowing");
     expect(themeFrom({ theme: { motion: "still" } }).motion).toBe("still");
-    for (const m of ["bouncy", "", 0, null, ["still"]]) expect(themeFrom({ theme: { motion: m } }).motion, String(m)).toBe("flowing");
+    for (const m of ["bouncy", "", 0, null, ["still"]]) {
+      expect(themeFrom({ theme: { motion: m } }).motion, String(m)).toBe("flowing");
+    }
     expect(tokensOf(themeFrom({ theme: { motion: "still" } }), false).motion).toBe("still");
   });
 
-  it("every frame gets the curves and times, all 0 under reduce-motion or a still mark", () => {
+  it("every frame gets the 4 canonical times + compat aliases, all 0 under reduce-motion, still, or Daylight", () => {
     const css = cssOf(tokensOf(DEFAULT_THEME, false));
     for (const [k, v] of Object.entries(MOTION)) expect(css).toContain(`--${k}:${v};`);
-    expect(css).toContain(`@media (prefers-reduced-motion: reduce),(update: slow){:root{--t-press:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--t-turn:0ms;--t-swap:0ms;--t-page:0ms;--shift:0px;}}`);
-    expect(css).toContain(`:root[data-motion="still"]{--t-press:0ms;`);
-    // flowing: nothing stills it but the device or the mark
+    expect(css).toContain("--t-press:var(--t-quick);");
+    expect(css).toContain("--t-page:var(--t-state);");
+    expect(css).toContain(`@media (prefers-reduced-motion: reduce),(update: slow){:root{--t-instant:0ms;--t-quick:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--shift:0px;}}`);
+    expect(css).toContain(`:root[data-motion="still"],:root[data-daylight="true"]{--t-instant:0ms;`);
     expect(css).not.toContain(`:root:not([data-motion="flowing"])`);
     expect(css).not.toMatch(/[<>]/);
   });
 
-  it("a still theme is still from a frame's first paint, until the frame is told it flows", () => {
-    const css = cssOf(tokensOf(themeFrom({ theme: { motion: "still" } }), false));
-    expect(css).toContain(`:root:not([data-motion="flowing"]){--t-press:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--t-turn:0ms;--t-swap:0ms;--t-page:0ms;--shift:0px;}`);
-  });
-
-  it("no time a part arrives in, its steps included, passes 250 ms", () => {
-    const ms = (k: keyof typeof MOTION) => parseInt(MOTION[k], 10);
-    expect(ms("t-state") + ms("t-step")).toBeLessThanOrEqual(250);
-    expect(ms("t-press")).toBeLessThanOrEqual(200);
-    // moving between places (docs/LOOK.md): a room giving way to another
-    expect(ms("t-swap")).toBeLessThanOrEqual(150);
-  });
-});
-
-describe("looks and style tokens (theme.ts STYLE_TOKENS, LOOKS)", () => {
-  it("every look gives every style token a value, and the built-in theme is the default look's", () => {
-    for (const [name, look] of Object.entries(LOOKS)) expect(Object.keys(look.style).sort(), name).toEqual([...STYLE_KEYS].sort());
-    expect(DEFAULT_THEME.colors).toEqual(LOOKS[DEFAULT_LOOK].colors);
-    expect(tokensOf(DEFAULT_THEME, false)["line-row"]).toBe(LOOKS[DEFAULT_LOOK].style["line-row"]);
-  });
-
-  it("a record's look sets the palettes and the style; its own colours and tokens stand over them", () => {
-    const t = themeFrom({ theme: { look: "daylight", colors: { accent: "#2f5470" }, tokens: { "radius-card": "14px", "line-row": "1px dashed var(--muted)" } } });
-    const k = tokensOf(t, false);
-    expect(k.bg).toBe("#ffffff");
-    expect(k.accent).toBe("#2f5470");
-    expect(k["line-card"]).toBe(LOOKS.daylight.style["line-card"]);
-    expect(k["radius-card"]).toBe("14px");
-    expect(k["line-row"]).toBe("1px dashed var(--muted)");
-    expect(t.motion).toBe("still"); // daylight's, unless the record says
-    expect(themeFrom({ theme: { look: "daylight", motion: "flowing" } }).motion).toBe("flowing");
-    expect(themeFrom({ theme: { look: "sepia" } }).look).toBe(DEFAULT_LOOK);
-  });
-
-  it("the dark palette brings the look's dark style values", () => {
-    const k = tokensOf(themeFrom({ theme: { look: "paper" } }), true);
-    expect(k["shadow-card"]).toBe(LOOKS.paper.darkStyle!["shadow-card"]);
-    expect(k.bg).toBe(LOOKS.paper.dark.bg);
-  });
-
-  it("holds a record's style tokens to their kind's grammar: nothing loads, reaches another value or breaks out", () => {
-    const ok: [StyleKey, string][] = [["primary", "#2f5470"], ["primary", "var(--accent)"], ["card-fill", "transparent"], ["line-row", "1px dotted var(--muted)"], ["line-head", "3px double #000"],
-      ["card-edges", "1px 0 0"], ["field-pad", "8px 12px"], ["radius-card", "14px"], ["radius-button", "999px"], ["measure", "60rem"], ["shadow-card", "none"],
-      ["shadow-card", "0 1px 2px rgb(0 0 0 / .1), 0 10px 30px -12px rgba(60,45,30,.2)"], ["label-transform", "uppercase"], ["label-caps", "all-small-caps"], ["label-track", ".08em"], ["title-weight", "500"]];
-    for (const [k, v] of ok) expect(styleValue(k, v), `${k}: ${v}`).toBe(v);
-    const bad: [StyleKey, unknown][] = [["primary", "url(x)"], ["primary", "var(--x)"], ["primary", "var(--accent);}body{display:none"], ["line-row", "1px solid url(x)"], ["line-row", "1px groove #000"],
-      ["line-row", "1px solid var(--accent) !important"], ["card-edges", "1px 1px 1px 1px 1px"], ["radius-card", "calc(1px + 2px)"], ["radius-card", "14vw"], ["shadow-card", "0 0 4px attr(x)"],
-      ["shadow-card", "0 0 1px #000, 0 0 1px #000, 0 0 1px #000, 0 0 1px #000"], ["label-transform", "full-width"], ["label-track", "1em"], ["title-weight", "950"], ["title-weight", 500], ["measure", "x".repeat(300)]];
-    for (const [k, v] of bad) expect(styleValue(k, v), `${k}: ${String(v)}`).toBeNull();
-    // in a record: what doesn't read is the look's value, the rest stand
-    const t = themeFrom({ theme: { tokens: { primary: "url(x)", "radius-card": "6px", nope: "1px" } } });
-    expect(t.tokens).toEqual({ "radius-card": "6px" });
-  });
-
-  it("moving a record to another look keeps the colours the person chose and drops the old look's own", () => {
-    const raw = { ...recordOf(DEFAULT_THEME), colors: { ...LOOKS[DEFAULT_LOOK].colors, accent: "#2f5470" } };
-    const moved = withLook(raw, "book");
-    expect(moved.look).toBe("book");
-    expect(moved.colors).toEqual({ accent: "#2f5470" });
-    expect(moved.dark).toBeUndefined();
-    const t = themeFrom({ theme: moved });
-    expect(t.colors).toEqual({ ...LOOKS.book.colors, accent: "#2f5470" });
-    expect(t.density).toBe(DEFAULT_THEME.density);
-  });
-
-  it("the CSS a frame gets sets every style token", () => {
-    const css = cssOf(tokensOf(themeFrom({ theme: { look: "book" } }), false));
-    for (const k of STYLE_KEYS) expect(css).toContain(`--${k}:${LOOKS.book.style[k]};`);
+  it("a still or Daylight theme is still from a frame's first paint", () => {
+    const stillCss = cssOf(tokensOf(themeFrom({ theme: { motion: "still" } }), false));
+    expect(stillCss).toContain(`:root:not([data-motion="flowing"]){--t-instant:0ms;--t-quick:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--shift:0px;}`);
+    const daylightCss = cssOf(tokensOf(onScreen(DEFAULT_THEME, "daylight"), false));
+    expect(daylightCss).toContain(`:root:not([data-motion="flowing"]){--t-instant:0ms;--t-quick:0ms;--t-state:0ms;--t-sheet:0ms;--t-step:0ms;--shift:0px;}`);
   });
 });
 
 describe("this screen's own choice (theme.ts onScreen)", () => {
-  it("Daylight on this screen is the Daylight look whatever the note gives; the theme is the note", () => {
-    const t = themeFrom({ theme: { look: "book", colors: { accent: "#2f5470" }, tokens: { "radius-card": "14px" } } });
-    const k = tokensOf(onScreen(t, "daylight"), false);
-    expect(k.bg).toBe(LOOKS.daylight.colors.bg);
-    expect(k.accent).toBe(LOOKS.daylight.colors.accent);
-    expect(k["radius-card"]).toBe(LOOKS.daylight.style["radius-card"]);
-    expect(onScreen(t, "daylight").motion).toBe("still");
+  it("Daylight on this screen overrides any theme, a dark one too, into black on white, 2px rules, still motion", () => {
+    const t = themeFrom({ theme: { look: "ink", accent: "plum", scheme: "dark", corners: "sharp" } });
+    const d = onScreen(t, "daylight");
+    expect(d.daylight).toBe(true);
+    expect(d.motion).toBe("still");
+    expect(d.look).toBe("ink"); // keeps underlying look preference intact!
+    const k = tokensOf(d, true);
+    expect(k.daylight).toBe("true");
+    expect(k.ground).toBe("#ffffff");
+    expect(k.ink).toBe("#000000");
+    expect(k.accent).toBe("#000000");
+    // this screen's own Daylight (an e-paper screen) is black on white even on a device set to dark
+    const screen = tokensOf(onScreen(DEFAULT_THEME, "daylight"), true);
+    expect([screen.ground, screen.ink, screen.scheme]).toEqual(["#ffffff", "#000000", "light"]);
+    expect(k["border-w"]).toBe("2px");
+    expect(k["shadow-card"]).toBe("none");
+    expect(k.motion).toBe("still");
     expect(onScreen(t, "theme")).toBe(t);
   });
 });
 
-describe("the grammar holds a value to what CSS reads (else it falls back to the look's, as THEME.md says)", () => {
-  it("reads a colour written one way throughout: commas, or spaces with an optional / alpha", () => {
-    for (const c of ["rgb(1, 2, 3)", "rgba(1,2,3,.5)", "rgb(1 2 3)", "rgb(1 2 3 / 50%)", "oklch(0.6 0.1 140)", "hsl(120deg 30% 40%)"]) expect(isColor(c), c).toBe(true);
-    for (const c of ["rgb(1 2)", "rgb(1, 2 3)", "rgb(1/2/3)", "rgb(1 2 3 4)", "rgb(1,2,3,4,5)"]) expect(isColor(c), c).toBe(false);
+describe("hour & display font compatibility", () => {
+  it("maps clock hours cleanly to parts of the day", () => {
+    const at = (h: number) => hourOf(new Date(2026, 10, 22, h, 30));
+    expect([4, 5, 10, 11, 15, 16, 20, 21, 23].map(at)).toEqual(["night", "morning", "morning", "midday", "midday", "evening", "evening", "night", "night"]);
+    expect(HOURS).toEqual(["morning", "midday", "evening", "night"]);
   });
-  it("takes plain spaces between a value's parts, never a no-break or a line separator", () => {
-    for (const ws of [" ", " ", "\u000b", "﻿", "　"]) {
-      expect(styleValue("line-row", `1px${ws}solid #000`), JSON.stringify(ws)).toBeNull();
-      expect(styleValue("field-pad", `8px${ws}12px`), JSON.stringify(ws)).toBeNull();
-    }
-    expect(styleValue("line-row", "1px solid #000")).toBe("1px solid #000");
-  });
-  it("an odd space before a colour or after a shadow's comma is refused too (trim takes only plain spaces)", () => {
-    expect(styleValue("line-row", "1px solid \u00a0#000")).toBeNull();
-    expect(styleValue("shadow-card", "0 0 #000,\u00a00 0 #000")).toBeNull();
-    expect(styleValue("shadow-card", "0 0 #000\u2028,0 0 #000")).toBeNull();
-    expect(styleValue("shadow-card", "0 0 #000, 0 0 #000")).toBe("0 0 #000, 0 0 #000");
-  });
-  it("a bare 0 for a length is written 0px (a sheet's max(radius-card, radius) would drop a plain number)", () => {
-    expect(styleValue("radius-card", "0")).toBe("0px");
-    expect(styleValue("radius-card", "0px")).toBe("0px");
+
+  it("keeps Fraunces as the display face, Literata for reading, Instrument Sans for UI", () => {
+    expect(DEFAULT_THEME.fonts.display).toMatch(/^"Fraunces"/);
+    expect(DEFAULT_THEME.fonts.serif).toMatch(/^"Literata"/);
+    expect(DEFAULT_THEME.fonts.sans).toMatch(/^"Instrument Sans"/);
+    expect(cssOf(tokensOf(DEFAULT_THEME, false))).toContain("--display:");
   });
 });
 
-describe("the sky at a place's head (docs/LOOK.md)", () => {
-  it("follows the part of the day: morning from 5, midday from 11, evening from 16, night from 21", () => {
-    const at = (h: number) => hourOf(new Date(2026, 10, 22, h, 30));
-    expect([4, 5, 10, 11, 15, 16, 20, 21, 23].map(at)).toEqual(["night", "morning", "morning", "midday", "midday", "evening", "evening", "night", "night"]);
+describe("store integration with legacy localStorage", () => {
+  afterEach(() => {
+    if (typeof localStorage !== "undefined") localStorage.clear();
+    _resetThemeStoreForTest();
   });
-  it("paper gives each part of the day its own sky, light and dark; a look without a sky keeps its ground", () => {
-    const skyAt = (t: Theme, dark: boolean, h: Hour) => { const k = tokensOf(t, dark, h); return [k["sky-top"], k["sky-mid"], k["sky-foot"]]; };
-    const light = HOURS.map((h) => skyAt(DEFAULT_THEME, false, h).join());
-    expect(new Set(light).size).toBe(4);
-    expect(skyAt(DEFAULT_THEME, false, "evening")).toEqual(["#e5e2ec", "#f6dccb", "#fbeee3"]);
-    expect(skyAt(DEFAULT_THEME, true, "evening")).not.toEqual(skyAt(DEFAULT_THEME, false, "evening"));
-    for (const look of ["almanac", "book", "daylight"] as const) for (const h of HOURS) expect(skyAt(themeFrom({ theme: { look } }), false, h)).toEqual(["var(--bg)", "var(--bg)", "var(--bg)"]);
-    // a theme's own sky stands at every hour
-    const own = themeFrom({ theme: { tokens: { "sky-top": "#123456" } } });
-    for (const h of HOURS) expect(tokensOf(own, false, h)["sky-top"]).toBe("#123456");
-    expect(tokensOf(DEFAULT_THEME, false, "night").hour).toBe("night");
-  });
-  it("a paper theme that holds paper's colours from before the sky word for word gets today's; a colour chosen stands", () => {
-    const before = { bg: "#f2ede2", surface: "#fbf8f1", text: "#1d1a16", muted: "#6d665a", line: "#d9d1c1", accent: "#4f6b3a", danger: "#9a3324" };
-    const darkBefore = { bg: "#171613", surface: "#201e1a", text: "#ece7dc", muted: "#a59d8e", line: "#3a362f", accent: "#a3bf8a", danger: "#f08f7f" };
-    expect(themeFrom({ theme: { look: "paper", colors: before, dark: darkBefore } }).colors).toEqual(DEFAULT_THEME.colors);
-    expect(themeFrom({ theme: { colors: before } }).colors).toEqual(DEFAULT_THEME.colors);
-    const chosen = themeFrom({ theme: { colors: { ...before, accent: "#2f5470" } } });
-    expect(chosen.colors).toEqual({ ...DEFAULT_THEME.colors, accent: "#2f5470" });
-    // the almanac's own palette is the same colours: there they are the look's, and stay
-    expect(themeFrom({ theme: { look: "almanac", colors: before } }).colors).toEqual(before);
-    // written back, the old colours go and the chosen one stays
-    expect(withTodays({ look: "paper", colors: { ...before, accent: "#2f5470" }, dark: darkBefore })).toEqual({ look: "paper", colors: { accent: "#2f5470" } });
-    expect(withTodays({ look: "almanac", colors: before })).toEqual({ look: "almanac", colors: before });
-  });
-  it("the display face is the theme's fourth stack, Fraunces first", () => {
-    expect(DEFAULT_THEME.fonts.display).toMatch(/^"Fraunces"/);
-    expect(cssOf(tokensOf(DEFAULT_THEME, false))).toContain("--display:");
-    expect(themeFrom({ theme: { fonts: { display: "Georgia, serif" } } }).fonts.display).toBe("Georgia, serif");
+
+  it("loads cleanly without crashing when localStorage holds legacy v1 theme data", () => {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(THEME_KEY, JSON.stringify({
+      vault: "https://example.com kitchen",
+      noteId: "n1",
+      theme: { look: "almanac", tokens: { "line-row": "1px dotted var(--muted)" } },
+    }));
+    _resetThemeStoreForTest();
+    expect(() => themeNow()).not.toThrow();
+    expect(() => tokensNow()).not.toThrow();
+    expect(tokensNow()["radius-control"]).toBe("10px");
   });
 });

@@ -1,9 +1,9 @@
 // How a page arrives (docs/LOOK.md, "Motion"; T-476 coherence, call 5): one motion language. A page a tap on a row
-// opened slides in a short way from the side you are going (`--shift`, 18 px, from 0.85 opacity as every arrival does, on `--t-page`, 220 ms,
+// opened slides in a short way from the side you are going (`--shift`, 18 px, from 0.85 opacity as every arrival does, on `--t-state`, 200 ms,
 // `--ease-out`),
 // and Back brings the page before in from the other side, so forward and back look different. Switching place on the
 // bar doesn't move: it is done many times a minute, and the place is where you left it. Still (the theme, the
-// device's reduce-motion, the Daylight) is zero: --shift and --t-page are 0 there.
+// device's reduce-motion, the Daylight) is zero: --shift and --t-state are 0 there.
 import { still } from "../kit/still";
 
 let tabAt = 0;
@@ -22,7 +22,7 @@ export function arrivePlace(how: "PUSH" | "POP" | "REPLACE") {
       .find((x) => x.getClientRects().length > 0 && !x.closest("[hidden]"));
     if (!el || typeof el.animate !== "function") return;
     const root = getComputedStyle(document.documentElement);
-    const ms = parseFloat(root.getPropertyValue("--t-page")) || 0;
+    const ms = parseFloat(root.getPropertyValue("--t-state")) || 0;
     const shift = parseFloat(root.getPropertyValue("--shift")) || 0;
     if (!ms || !shift) return;
     const from = how === "POP" ? -shift : shift;

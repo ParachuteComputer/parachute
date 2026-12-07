@@ -188,7 +188,9 @@ async function walk(page: Page, size: keyof typeof SIZES, look: "light" | "dark"
   await page.setViewportSize(SIZES[size]);
   await page.emulateMedia({ colorScheme: look === "dark" ? "dark" : "light" });
   await page.goto("/settings/look");
-  await page.getByRole("radio", { name: look === "daylight" ? /^Daylight/ : "As the theme" }).check();
+  const daylight = page.getByRole("switch", { name: "Daylight" });
+  if ((await daylight.getAttribute("aria-checked")) !== String(look === "daylight")) await daylight.click();
+  await expect(daylight).toHaveAttribute("aria-checked", String(look === "daylight"));
   for (const s of STOPS) {
     try { await s.go(page); } catch (e) { found.push(`${size} · ${s.name}: didn't open (${String(e).split("\n")[0].slice(0, 160)})`); }
     for (const w of machineWords(await onScreen(page))) found.push(`${size} · ${s.name}: ${w}`);

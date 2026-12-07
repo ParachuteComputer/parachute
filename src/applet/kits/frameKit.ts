@@ -192,10 +192,12 @@ export const FRAME_KIT = String.raw`(function () {
   }
   function applyTheme(t) {
     theme = t; var r = document.documentElement.style;
-    if (t && typeof t === "object") Object.keys(t).forEach(function (k) { if (/^[a-z][a-z-]*$/.test(k) && k !== "scheme" && k !== "density" && k !== "motion" && k !== "look" && typeof t[k] === "string") r.setProperty("--" + k, t[k]); });
+    if (t && typeof t === "object") Object.keys(t).forEach(function (k) { if (/^[a-z][a-z-]*$/.test(k) && k !== "scheme" && k !== "density" && k !== "motion" && k !== "look" && k !== "corners" && k !== "daylight" && k !== "hour" && typeof t[k] === "string") r.setProperty("--" + k, t[k]); });
     if (t && (t.scheme === "light" || t.scheme === "dark")) r.setProperty("color-scheme", t.scheme);
-    // the look by name, as on the shell's root: a part drawn its own way on the Daylight (parts.css) is drawn so here too
+    // the look by name, as on the shell's root
     if (t && typeof t.look === "string" && /^[a-z]+$/.test(t.look)) document.documentElement.setAttribute("data-look", t.look);
+    if (t && (t.daylight === true || t.daylight === "true" || t.daylight === false || t.daylight === "false")) document.documentElement.setAttribute("data-daylight", (t.daylight === true || t.daylight === "true") ? "true" : "false");
+    if (t && typeof t.corners === "string" && /^[a-z]+$/.test(t.corners)) document.documentElement.setAttribute("data-corners", t.corners);
     // still: nothing in the kit moves (theme.ts MOTION_CSS reads this mark)
     if (t && (t.motion === "flowing" || t.motion === "still")) document.documentElement.setAttribute("data-motion", t.motion);
     themeCbs.forEach(function (f) { try { f(t); } catch (e) {} });

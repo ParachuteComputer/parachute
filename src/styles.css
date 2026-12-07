@@ -1,56 +1,32 @@
-/* Parachute's one look (docs/LOOK.md): paper under the hour's sky, ink, coral for the one thing to do next, a display
-   serif (Fraunces) for a place's name, a book serif (Literata) for reading, a quiet sans (Instrument Sans) for the rest
-   (design/WHY.md, design/kit/WHY.md). Compact: content starts at the top, no big empty gaps. Hierarchy by type, weight
-   and space, never colour alone: the Daylight shows grey.
-   The tokens (--bg, --surface, --text, --muted, --line, --accent, --danger, --serif, --sans, --mono, --pad, --gap,
-   --radius, --size, --leading), the type scale (--fs-title … --fs-label) and the look's style tokens (how rules,
-   corners, depth, buttons, fields and labels are drawn: theme.ts STYLE_TOKENS) are not set here: they come from the
-   theme (src/theme/theme.ts), the built-in one or the person's theme record, and are set on <html> by the shell, and
-   handed to the frame and every applet. The app's own screens use them as the kit's parts do (src/kit/parts.css), so
-   the shell and the parts are drawn alike under every look.
-   The sheet is in cascade layers (src/kit/base.css): the elements below sit in the base, the app's own classes in
-   `parachute.app`, above the parts (an applet's own CSS, in no layer, is only ever in its own frame). */
+/* Parachute's production stylesheet on OKLCH-derived theme tokens (src/theme/theme.ts).
+   Typography rule: Sans (Instrument Sans) for using, serif (Literata) for reading prose, display (Fraunces) for naming
+   a place once at the top. Controls use calm 10px default radius (--radius-control / --radius-input); pills
+   (--radius-pill) are reserved for chips and toasts. Daylight collapses tonal fills via derived tokens alone — zero
+   per-component Daylight CSS overrides. */
 @layer parachute.base, parachute.parts, parachute.app;
 @layer parachute.base {
-/* the bar's height (the phone's keyboard, up, sets it to 0 in the app layer: so this sits in a layer too) */
-:root { --bar-h: 58px; --update-h: 0px; }
-/* what the foot holds above the screen's own content: the bar, and a newer build's line on it (shell/FootLine.tsx) */
-:root { --foot-h: calc(var(--bar-h) + var(--update-h)); }
+:root { --bar-h: 58px; --update-h: 0px; --foot-h: calc(var(--bar-h) + var(--update-h)); }
 :root.update-showing:not(.keyboard-up) { --update-h: 44px; }
 :root.update-showing:not(.keyboard-up) body { padding-bottom: var(--update-h); }
 * { box-sizing: border-box; }
-/* the fallbacks are the built-in theme's, for a paint before the shell sets the tokens */
-/* checkboxes, radios and ranges in the theme's accent, never the browser's blue */
-/* a tap is a click at once: Android's webview otherwise waits ~300 ms to see whether it is a double tap (pinch still zooms) */
-html { accent-color: var(--accent, #36627d); touch-action: manipulation; }
-/* the text as the theme sizes it: iOS's WebKit otherwise resizes it on the first tap, and the tapped button moves out
-   from under the finger (on an iPhone the pick's Continue rose 46px as the tap began, and the tap landed on Back);
-   the kit's base.css says the same for applets */
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-html, body { margin: 0; background: var(--bg, #fbf8f1); color: var(--text, #27221d); font: var(--size, 16px)/var(--leading, 1.45) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
+html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--ground, #fbf7ef); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
-/* one focus ring from the keyboard, in the accent; a part's own (parts.css) wins over it */
 :is(button, a, .home-bar-place, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-:is(input, textarea, select):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
-/* a bare choice list is drawn as a field (never the OS's grey box), at least 16px so a phone doesn't zoom to it: the
-   same values as the kit's base gives one in a frame (src/kit/base.css), so a select is one height wherever it is */
-:where(select) { max-width: 100%; min-height: 40px; padding: 8px 12px; border: var(--field-line); border-radius: var(--radius-field); background: var(--field-fill); color: var(--text); font-family: inherit; font-size: max(16px, var(--fs-body)); }
-:where(select):focus { border-color: var(--text); }
-/* a tick and a choice, drawn in ink on the theme as the kit's base draws them in a frame (src/kit/base.css): a ring,
-   filled in the accent when chosen; never the browser's own box */
-input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); appearance: none; -webkit-appearance: none; display: inline-grid; place-content: center; width: 18px; height: 18px; margin: -3px 4px 0 0; vertical-align: middle; border: 1.5px solid var(--muted); border-radius: 5px; background: var(--field-fill); cursor: pointer; }
+:is(input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:where(select) { max-width: 100%; min-height: 40px; padding: 8px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); color: var(--ink); font-family: inherit; font-size: max(16px, var(--fs-body)); }
+:where(select):focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
+input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); appearance: none; -webkit-appearance: none; display: inline-grid; place-content: center; width: 18px; height: 18px; margin: -3px 4px 0 0; vertical-align: middle; border: 1.5px solid var(--line-strong); border-radius: 5px; background: var(--surface); cursor: pointer; }
 input[type="radio"] { border-radius: 50%; }
 input[type="radio"]::before, input[type="checkbox"]::before { content: ""; width: 8px; height: 8px; border-radius: 50%; }
-input[type="radio"]:checked { border-color: var(--accent); }
-input[type="radio"]:checked::before { background: var(--accent); }
-input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
-input[type="checkbox"]:checked::before { width: 11px; height: 9px; border-radius: 0; background: var(--bg); clip-path: polygon(0 52%, 14% 38%, 38% 62%, 86% 6%, 100% 20%, 38% 94%); }
+input[type="radio"]:checked { border-color: var(--accent-solid); }
+input[type="radio"]:checked::before { background: var(--accent-solid); }
+input[type="checkbox"]:checked { border-color: var(--accent-solid); background: var(--accent-solid); }
+input[type="checkbox"]:checked::before { width: 11px; height: 9px; border-radius: 0; background: var(--on-accent); clip-path: polygon(0 52%, 14% 38%, 38% 62%, 86% 6%, 100% 20%, 38% 94%); }
 :is(input[type="radio"], input[type="checkbox"]):disabled { opacity: .5; cursor: default; }
-/* a system that draws its own colours draws its own boxes */
 @media (forced-colors: active) { input[type="radio"], input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } input[type="radio"]::before, input[type="checkbox"]::before { content: none; } }
-/* a choice whose words run to a second line: they line up under the first, clear of the ring */
 label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) { display: block; padding-inline-start: 26px; text-indent: -26px; }
 label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"]:first-child) > * { text-indent: 0; }
 }
@@ -58,559 +34,471 @@ label.line > span:has(> input[type="radio"]:first-child, > input[type="checkbox"
 @layer parachute.app {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.screen { max-width: 720px; margin: 0 auto; padding: 0 var(--pad) 24px; }
-.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 52px; background: var(--bg); border-bottom: 1px solid var(--line); margin: 0 calc(-1 * var(--pad)) 10px; padding: 0 var(--pad); }
-.bar-title { flex: 1; margin: 0; font: 600 var(--fs-lead)/1.2 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* over a running applet the bar is the top of its page, under the app's one bar: the hour's sky, no rule, and
-   ‹ Applets · Journal · ⋯ (its name in the bar's type: the page may carry its own big head too) */
-.applet-screen > .bar { min-height: 40px; margin-bottom: 0; background: var(--sky-top); border-bottom: 0; }
-.applet-screen > .bar .bar-back, .applet-screen > .bar .bar-menu { color: var(--muted); }
+.screen { max-width: 760px; margin: 0 auto; padding: 0 var(--pad) 24px; }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 52px; background: var(--ground); border-bottom: var(--divider-w) solid var(--line); margin: 0 calc(-1 * var(--pad)) 10px; padding: 0 var(--pad); }
+.bar-title { flex: 1; margin: 0; font: 600 var(--fs-body)/1.25 var(--sans); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.applet-screen > .bar { min-height: 44px; margin-bottom: 0; background: var(--ground); border-bottom: 0; }
+.applet-screen > .bar .bar-back, .applet-screen > .bar .bar-menu { color: var(--ink-muted); }
 .applet-screen > .bar .bar-menu { margin-left: auto; }
-/* what is above the bar on a phone (the clock and the battery) is the same sky */
-body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); background-size: 100% env(safe-area-inset-top); background-repeat: no-repeat; }
-.bar-back, .bar-menu, .bar-mark { display: inline-grid; place-items: center; min-width: 36px; height: 36px; border: 0; background: none; color: var(--text); font-size: var(--fs-head); line-height: 1; text-decoration: none; border-radius: var(--radius-field); cursor: pointer; }
+.bar-back, .bar-menu, .bar-mark { display: inline-grid; place-items: center; min-width: 36px; height: 36px; border: 0; background: none; color: var(--ink); font-size: var(--fs-head); line-height: 1; text-decoration: none; border-radius: var(--radius-control); cursor: pointer; }
 .bar-mark { color: var(--accent); }
-/* the back mark is Instrument Sans's ‹ (the app carries it whatever the theme's sans), a small guillemet: drawn larger
-   so it reads as the chevron it was */
 .bar-back { display: inline-flex; align-items: center; gap: 2px; max-width: 45%; min-width: 36px; padding: 0 6px 0 0; font: var(--fs-title)/1 "Instrument Sans", "Instrument Sans fallback", var(--sans, sans-serif); }
 .bar-arrow { flex: none; display: inline-grid; place-items: center; min-width: 30px; }
-/* where Back goes, in the bar's own type: on a narrow screen the name gives way, the arrow stays */
-.bar-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-body)/1.2 var(--sans, sans-serif); }
-.bar-back:active, .bar-menu:active { background: var(--tint); }
+.bar-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--fs-small)/1.2 var(--sans, sans-serif); }
+.bar-back:active, .bar-menu:active { transition: none; background: var(--fill); }
 
-/* lists of notes (a vault, search, open with): rows under the look's head rule, its row rule between, as the launcher
-   and the parts */
-.rows { list-style: none; margin: 0; padding: 0; border-top: var(--line-head); }
-.rows li { border-bottom: var(--line-row); }
-.row { display: flex; flex-direction: column; gap: 1px; padding: calc(var(--gap) * .7) 2px; color: var(--text); text-decoration: none; -webkit-touch-callout: none; user-select: none; }
-.row:active { background: var(--tint); }
-.row-title { font: 500 var(--fs-lead)/1.3 var(--serif); overflow-wrap: anywhere; }
-.row-sub { font-size: var(--fs-small); color: var(--muted); overflow-wrap: anywhere; }
+/* Lists of notes & shell rows: clean sans titles, hairline dividers, instant press feedback */
+.rows { list-style: none; margin: 0; padding: 0; border-top: var(--divider-w) solid var(--line); }
+.rows li { border-bottom: var(--divider-w) solid var(--line); }
+.rows li:last-child { border-bottom: 0; }
+.row { display: flex; flex-direction: column; gap: 2px; padding: calc(var(--gap) * .75) 2px; color: var(--ink); text-decoration: none; -webkit-touch-callout: none; user-select: none; }
+.row:active { transition: none; background: var(--fill); }
+.row-title { font: 500 var(--fs-body)/1.3 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.row-sub { font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; }
 
-.card { background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: 12px var(--pad); margin: 0 0 10px; }
+/* Consolidated shell surfaces: cards, fields, inputs, and buttons on derived OKLCH tokens (10px default radius) */
+.card, .note, .notice, .open-line, .viewer-line {
+  background: var(--surface); border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); box-shadow: var(--shadow-card);
+}
+.card { padding: var(--pad); margin: 0 0 10px; }
 .card h2 { margin: 0 0 6px; font: 600 var(--fs-body)/1.3 var(--sans); }
-.lead { margin: 0 0 12px; font-family: var(--serif); font-size: var(--fs-lead); }
-.field { display: grid; gap: 4px; margin-bottom: 10px; font-size: var(--fs-small); color: var(--muted); }
-/* a one-line field as the kit's (.pa-field input): boxed, or a line to write on, as the look draws one */
-.field input { width: 100%; padding: var(--field-pad); border: var(--entry-line); border-width: var(--field-edges); border-radius: var(--radius-entry); background: var(--entry-fill); color: var(--text); font-size: max(16px, var(--fs-body)); }
-.search { width: 100%; padding: 8px 14px; border: var(--field-line); border-radius: var(--radius-button); background: var(--field-fill); color: var(--text); font-size: max(16px, var(--fs-body)); }
-.field input:focus, .search:focus, .field textarea:focus { border-color: var(--text); }
-.search { margin: 0 0 10px; }
-/* the buttons as the kit's (.pa-button): the main action in the look's primary, the rest on its button line and fill */
-.primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 7px 18px; border: 1px solid var(--primary); border-radius: var(--radius-button); background: var(--primary); color: var(--on-primary); font-weight: 600; text-decoration: none; cursor: pointer; }
-.primary:disabled { opacity: .6; }
-.secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 7px 18px; border: var(--button-line); border-radius: var(--radius-button); background: var(--button-fill); color: var(--text); font-weight: 500; text-align: center; text-decoration: none; cursor: pointer; }
-.secondary:disabled { opacity: .6; }
+.lead { margin: 0 0 12px; font: 400 var(--fs-lead)/1.5 var(--sans); color: var(--ink); }
+.field { display: grid; gap: 4px; margin-bottom: 10px; font: 600 var(--fs-label)/1.25 var(--sans); color: var(--ink-muted); }
+
+/* Quiet filled inputs (no flat 1px boxes in light/dark; collapses to 2px ink rule in Daylight) */
+.field input, .field textarea, .search, .note-edit-fields input:not([type="checkbox"]), .text-input, .secret-field input, .note-text {
+  width: 100%; box-sizing: border-box; padding: 8px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
+  background: var(--fill); color: var(--ink); font: max(16px, var(--fs-body))/1.35 var(--sans);
+}
+.field input:focus, .field textarea:focus, .search:focus, .note-edit-fields input:not([type="checkbox"]):focus, .text-input:focus, .secret-field input:focus, .note-text:focus {
+  outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid);
+}
+.search { min-height: 38px; margin: 0 0 10px; }
+.field textarea { padding: 10px 12px; font: max(16px, var(--fs-body))/1.4 var(--mono); }
+.note-edit-fields input:not([type="checkbox"]), .text-input { min-width: 0; }
+.secret-field { display: grid; gap: 4px; margin: 10px 0; }
+.secret-field input { font: max(16px, var(--fs-body))/1.4 var(--mono, ui-monospace, monospace); padding: 10px 12px; }
+
+/* Consolidated shell buttons: 10px default control radius */
+.primary, .secondary, .quiet-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--radius-control); font: 500 var(--fs-small)/1 var(--sans); text-align: center; text-decoration: none; cursor: pointer;
+}
+.primary, .secondary { min-height: 38px; padding: 7px 16px; }
+.primary { border: var(--border-w) solid var(--accent-solid); background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
+.secondary { border: var(--border-w) solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.quiet-button { min-height: 30px; padding: 4px 12px; border: var(--border-w) solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.primary:disabled, .secondary:disabled, .quiet-button:disabled { opacity: .55; cursor: default; }
+button.primary[aria-disabled="true"] { opacity: .5; }
+a.quiet-button { color: var(--ink); text-decoration: none; display: inline-flex; }
+
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .stack > p { margin: 0; }
-.stack .primary { text-align: center; }
 .small { font-size: var(--fs-small); }
 .row-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .steps { margin: 0; padding-left: 1.3em; }
 .steps li { padding: 2px 0; }
-.field textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: var(--field-line); border-radius: var(--radius-field); background: var(--field-fill); color: var(--text); font: max(16px, var(--fs-body))/1.4 var(--mono); }
 .sas { margin: 4px 0; font: 600 var(--fs-title)/1.2 var(--mono); letter-spacing: .08em; text-align: center; }
 .npub { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .npub code { flex: 1; font: var(--fs-small)/1.4 var(--mono); overflow-wrap: anywhere; }
-.recovery-key { display: block; margin: 6px 0; padding: 10px 12px; border: var(--button-line); border-radius: var(--radius-button); font: var(--fs-small)/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
-details summary { cursor: pointer; color: var(--muted); }
+.recovery-key { display: block; margin: 6px 0; padding: 10px 12px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); font: var(--fs-small)/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+details summary { cursor: pointer; color: var(--ink-muted); }
 details[open] summary { margin-bottom: 6px; }
-.quiet-button { border: var(--button-line); background: var(--button-fill); border-radius: var(--radius-button); padding: 4px 12px; font-size: var(--fs-small); cursor: pointer; }
-.quiet { color: var(--muted); }
+.quiet { color: var(--ink-muted); }
 .error { color: var(--danger); }
 .plain { list-style: none; margin: 0; padding: 0; }
 fieldset.plain { border: 0; min-width: 0; }
-/* the legend as a plain block (floated, so it isn't drawn in the fieldset's border): iOS's WebKit laid a legend's height
-   out twice at first and took it back as a tap began, so a fieldset shrank a line under the finger and the tap landed on
-   the button below (the vault pick's Continue opened Back). Not a hidden legend (it stays 1px), not the flex .choice
-   (a floated legend would become one of its items) */
 fieldset.plain legend { padding: 0; }
 fieldset.plain:not(.choice) > legend:not(.sr-only) { float: left; width: 100%; margin-top: 0; }
 fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
-.line + .line { border-top: 1px solid var(--line); }
-/* what an allowed applet holds beyond its line (its servers, what it may do on Techne): under it, the whole width */
+.line + .line { border-top: var(--divider-w) solid var(--line); }
 .line:has(> .applet-services, > .applet-techne) { flex-wrap: wrap; }
 .line > .applet-services, .line > .applet-techne { flex-basis: 100%; }
 .applet-techne { margin: 0; padding: 0 0 0 1.4em; }
 .applet-techne .quiet-button { white-space: nowrap; }
 .screen-foot { margin: 14px 0 0; font-size: var(--fs-small); }
 
-.note { background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); padding: 4px var(--pad) 12px; }
-.note-where { margin: 8px 0 0; font-size: var(--fs-small); color: var(--muted); }
-.note-fields { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 10px 0 2px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: var(--fs-body); }
+.note { padding: 4px var(--pad) 12px; }
+.note-where { display: flex; justify-content: space-between; gap: 8px; margin: 8px 0 0; font-size: var(--fs-small); color: var(--ink-muted); }
+.note-copy { font-size: var(--fs-small); }
+.note-fields { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 10px 0 2px; padding: 8px 0; border-top: var(--divider-w) solid var(--line); border-bottom: var(--divider-w) solid var(--line); font-size: var(--fs-body); }
 .note-fields div { display: contents; }
-.note-fields dt { color: var(--muted); }
+.note-fields dt { color: var(--ink-muted); }
 .note-fields dd { margin: 0; overflow-wrap: anywhere; }
 .note-edit-fields { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 6px 12px; margin: 10px 0 0; }
 .note-edit-fields select { min-width: 0; }
-/* a line to write in that sits among buttons (Settings' keys and passcodes): drawn as a field */
-.note-edit-fields input:not([type="checkbox"]), .text-input { padding: 8px 10px; border: var(--field-line); border-radius: var(--radius-field); background: var(--field-fill); color: var(--text); font-size: max(16px, var(--fs-body)); min-width: 0; }
-.note-edit-fields input:not([type="checkbox"]):focus, .text-input:focus, .secret-field input:focus { border-color: var(--text); }
 .note-edit-fields input[type="checkbox"] { justify-self: start; width: 20px; height: 20px; }
 .note-code { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-small)/1.5 var(--mono); }
-/* (the note view's prose is in the parts layer, below: beside the note renderer's rules, as it always was) */
 
-/* applets */
+/* Applets & chips (chips keep pill radius) */
 .applets { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 10px; padding: 0; list-style: none; }
-.applet-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: var(--button-line); border-radius: var(--radius-button); background: var(--button-fill); color: var(--text); text-decoration: none; white-space: nowrap; font-size: var(--fs-body); }
+.applet-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); color: var(--ink); text-decoration: none; white-space: nowrap; font: 500 var(--fs-small) var(--sans); }
 .applet-chip span[aria-hidden] { color: var(--accent); }
 .applet-screen { display: flex; flex-direction: column; min-height: calc(100vh - 64px); min-height: calc(100dvh - 64px); }
-/* an applet's frame is the page under the bar, edge to edge, on the page's own paper: no box around it (the bar's rule
-   above it is where the app ends and the applet begins). The vh before each dvh is for WebViews older than Chromium 108
-   (the Daylight DC-1): without it both heights drop and the iframe falls back to 150 px */
-.applet-frame { flex: 1; width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); min-height: 70vh; min-height: 70dvh; border: 0; background: var(--bg); }
-/* a page with embeds (docs/design/EMBED.md): the host as tall as its content, then each embed, the page scrolling whole */
-/* a page with embeds: the host lines up with its embeds, inside the page's margins */
+.applet-frame { flex: 1; width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); min-height: 70vh; min-height: 70dvh; border: 0; background: var(--ground); }
 .applet-frame.applet-frame-sized { flex: none; min-height: 0; width: 100%; margin: 0; }
 .embeds { display: grid; gap: 14px; margin-top: 14px; }
 .embed-place { display: grid; gap: 4px; }
-.embed-line { display: flex; align-items: baseline; gap: 8px; margin: 0; padding-top: 6px; border-top: var(--line-row); font: italic var(--fs-small)/1.3 var(--serif); color: var(--muted); }
-.embed-line .quiet-button { margin-left: auto; font-style: normal; }
+.embed-line { display: flex; align-items: baseline; gap: 8px; margin: 0; padding-top: 6px; border-top: var(--divider-w) solid var(--line); font: 500 var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); }
+.embed-line .quiet-button { margin-left: auto; }
 .embed-frame { display: block; width: 100%; border: 0; background: transparent; }
-/* what an embed said in place of itself: a card's corners, dashed, so it never reads as the embed */
-.embed-said { padding: 12px var(--pad); border: 1px dashed var(--line); border-radius: var(--radius-card); }
+.embed-said { padding: 12px var(--pad); border: 1px dashed var(--line-strong); border-radius: var(--radius-card); }
 .embed-said p { margin: 0 0 6px; }
 .sheet-over-frames { z-index: 30; }
-.grant-handed { font-family: var(--serif); font-style: italic; } /* the serif's own italic: the sans has none */
+.grant-handed { font-weight: 500; }
 .selftest-frames { position: fixed; left: -10000px; top: 0; width: 360px; height: 640px; overflow: hidden; visibility: hidden; }
 .selftest-frames iframe { width: 360px; height: 640px; }
 .selftest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .grant-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.grant-head h2 { margin: 0; font: 600 var(--fs-lead)/1.2 var(--serif); }
-.grant-glyph { display: grid; place-items: center; width: 34px; height: 34px; border: var(--line-card); border-radius: var(--radius-field); font-size: var(--fs-lead); color: var(--accent); }
-.grant-name { font-weight: 600; font-style: normal; }
-.grant-lines { margin: 0 0 8px; padding: 6px 0 6px 1.2em; border-block: 1px solid var(--line); }
-.grant-lines li { padding: 3px 0; overflow-wrap: anywhere; } /* a key (npub1…) is one long word: it wraps, not over the buttons */
+.grant-head h2 { margin: 0; font: 600 var(--fs-lead)/1.25 var(--sans); }
+.grant-glyph { display: grid; place-items: center; width: 36px; height: 36px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill); font-size: var(--fs-lead); color: var(--accent); }
+.grant-name { font-weight: 600; }
+.grant-lines { margin: 0 0 8px; padding: 6px 0 6px 1.2em; border-block: var(--divider-w) solid var(--line); }
+.grant-lines li { padding: 3px 0; overflow-wrap: anywhere; }
 .grant-stress { font-weight: 600; }
 .grant-rest, .grant-changed { font-size: var(--fs-small); }
 .grant-meta { font-size: var(--fs-label); margin: 6px 0 0; }
-/* the card's face (face.ts): a short list, the risky asks in bold words; the exact lines fold under Show details */
 .grant-sub { font-size: var(--fs-small); margin: 0 0 8px; }
 .grant-face { list-style: none; margin: 0 0 8px; padding: 0; }
-.grant-face li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.4; }
+.grant-face li { padding: 6px 0; border-top: var(--divider-w) solid var(--line); overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.4; }
 .grant-face li strong, .grant-whose strong { font-weight: 650; }
 .grant-also { margin: 0 0 8px; font-size: var(--fs-body); line-height: 1.4; overflow-wrap: anywhere; }
 .grant-whose { font-size: var(--fs-body); margin: 0 0 8px; }
-.grant-new { display: inline-block; margin-right: 6px; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track);
-  text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); vertical-align: 1px; }
-.grant-more { margin-right: auto; min-height: 44px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); color: var(--muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.grant-details { margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--fs-small); }
-/* the card's rows (docs/design/PERMISSIONS.md): a mark, a plain name, the line, and (?) for the exact detail */
-.grant-rows li { display: grid; grid-template-columns: 26px 1fr auto; gap: 2px 10px; align-items: start; padding: 8px 0; }
-.grant-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-field); background: var(--surface); border: var(--line-card); color: var(--accent); font-size: var(--fs-body); }
+.grant-new { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; font: 600 var(--fs-label) var(--sans); color: var(--accent); vertical-align: 1px; }
+.grant-more { margin-right: auto; min-height: 44px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: var(--fs-small); color: var(--ink-muted); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.grant-details { margin-top: 12px; padding-top: 6px; border-top: var(--divider-w) solid var(--line); font-size: var(--fs-small); }
+.grant-rows li { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 10px; align-items: start; padding: 8px 0; }
+.grant-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-control); background: var(--fill); border: var(--border-w) solid var(--field-border); color: var(--accent); font-size: var(--fs-body); }
 .grant-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.grant-row-title { font: 600 var(--fs-body)/1.3 var(--serif); }
-.grant-row-line { font-size: var(--fs-small); color: var(--muted); line-height: 1.4; }
-.grant-row-line strong { color: var(--text); }
-.grant-q { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--muted); font: 600 var(--fs-small)/1 var(--sans); cursor: pointer; }
-.grant-q[aria-expanded="true"] { background: var(--text); color: var(--bg); }
-.grant-about { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-field); background: var(--surface); font-size: var(--fs-small); }
+.grant-row-title { font: 600 var(--fs-body)/1.3 var(--sans); }
+.grant-row-line { font-size: var(--fs-small); color: var(--ink-muted); line-height: 1.4; }
+.grant-row-line strong { color: var(--ink); }
+.grant-q { width: 28px; height: 28px; border-radius: 50%; border: var(--border-w) solid var(--line-strong); background: none; color: var(--ink-muted); font: 600 var(--fs-small)/1 var(--sans); cursor: pointer; }
+.grant-q[aria-expanded="true"] { background: var(--ink); color: var(--ground); }
+.grant-about { margin-top: 6px; padding: 8px 10px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-input); background: var(--surface); font-size: var(--fs-small); }
 .grant-about p { margin: 6px 0 0; }
 .grant-table { border-collapse: collapse; width: 100%; font-size: var(--fs-small); }
-.grant-table th, .grant-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: center; }
+.grant-table th, .grant-table td { padding: 3px 6px; border-bottom: var(--divider-w) solid var(--line); text-align: center; }
 .grant-table th[scope="row"], .grant-table thead th:first-child { text-align: left; font-weight: 600; }
 .grant-from { margin: 0 0 8px; }
-.grant-warn { margin: 0 0 10px; padding: 8px 10px; border-radius: var(--radius-field); background: color-mix(in srgb, var(--danger, #b4532a) 12%, var(--bg)); font-size: var(--fs-small); }
-/* on a page, the card's buttons stay in reach above the bar however long its rows run (Allow never needs a scroll); on
-   the surface, which is never see-through, as the rows scroll under it */
-.applet-screen .grant-card > .grant-actions { position: sticky; bottom: 0; z-index: 2; margin: 10px calc(-1 * var(--pad, 16px)) 0; padding: 10px var(--pad, 16px); background: var(--surface); border-top: 1px solid var(--line); }
+.grant-warn { margin: 0 0 10px; padding: 8px 10px; border-radius: var(--radius-input); background: color-mix(in srgb, var(--danger) 12%, var(--ground)); font-size: var(--fs-small); }
+.applet-screen .grant-card > .grant-actions { position: sticky; bottom: 0; z-index: 2; margin: 10px calc(-1 * var(--pad, 16px)) 0; padding: 10px var(--pad, 16px); background: var(--surface); border-top: var(--divider-w) solid var(--line); }
 .with-bar .applet-screen .grant-card > .grant-actions { bottom: calc(var(--foot-h) + env(safe-area-inset-bottom)); }
 .passcode-line { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; }
 .grant-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
-/* the card's answers are one height */
-.grant-card > .grant-actions > :is(.primary, .secondary, .quiet-button) { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding-inline: 16px; font-size: var(--fs-body); }
-/* the shell's recorder (views/DeviceSheets.tsx): its time in words and figures, the dock fades in once; in it nothing moves but the figures and the shape of what it hears, drawn as it comes */
-/* it rests at the foot of the applet's screen, in its flow and held there (sticky), never over the applet: the frame
-   above gets shorter (its least height let go), so the applet still scrolls under a finger while it records and its
-   foot (a room's newest line) stays in sight above it. Aaron, 11-23: "I can't scroll ... while I'm recording" (T-476) */
+.grant-card > .grant-actions > :is(.primary, .secondary, .quiet-button) { min-height: 40px; padding-inline: 16px; font-size: var(--fs-body); }
+
+/* Recorder dock */
 .recorder-dock { position: sticky; bottom: 0; z-index: 4; display: flex; justify-content: center; margin: 0 calc(-1 * var(--pad)); animation: shell-fade var(--t-sheet, 0ms) var(--ease-out, ease) backwards; }
 .with-bar .recorder-dock { bottom: calc(var(--foot-h) + env(safe-area-inset-bottom)); }
 .applet-screen:has(> .recorder-dock) > .applet-frame { min-height: 0; }
 .recorder-dock > .sheet { max-height: 50vh; max-height: 50dvh; padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-.with-bar .recorder-dock > .sheet { padding-bottom: 10px; } /* the bar below holds the safe area */
+.with-bar .recorder-dock > .sheet { padding-bottom: 10px; }
 .record-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .record-head > p { margin: 0; }
 .record-head > .grant-actions { margin: 0 0 0 auto; }
 .recorder p.small { margin: 4px 0 0; }
 .record-time { font-size: var(--fs-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.record-shape { display: block; width: 100%; height: 24px; margin: 8px 0 0; fill: var(--text); }
-.notice { padding: 8px 12px; border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); background: var(--card-fill); margin: 0 0 8px; font-size: var(--fs-small); }
+.record-shape { display: block; width: 100%; height: 24px; margin: 8px 0 0; fill: var(--ink); }
+.notice { padding: 8px 12px; margin: 0 0 8px; font-size: var(--fs-small); box-shadow: none; }
 .check-list { list-style: none; padding: 0; margin: 6px 0 0; font-size: var(--fs-small); columns: 2; }
 .check-list .fail { color: var(--danger); }
 
-/* open with */
-.open-line, .viewer-line { margin: 0 0 8px; padding: 8px 12px; border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); background: var(--card-fill); font-size: var(--fs-body); }
+/* Open with & sheets */
+.open-line, .viewer-line { margin: 0 0 8px; padding: 8px 12px; font-size: var(--fs-body); box-shadow: none; }
 .open-line a, .viewer-line a { text-decoration: none; }
 .link-button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
-/* the shell's sheets look as the kit's Drawer does (src/kit/parts.css): the page's ground over the page, the look's
-   sheet edge above, corners and depth. They fade in and never slide: they carry the app's own asks (Allow, the
-   passcode, a link out), whose buttons hold still from their first frame so a tap lands where it was meant
-   (ui/press.ts); nor do they drag. Still under reduce-motion (theme.ts MOTION). */
-.sheet-scrim { position: fixed; inset: 0; z-index: 10; background: color-mix(in srgb, var(--text) 22%, transparent); background: light-dark(color-mix(in srgb, var(--text) 22%, transparent), rgb(0 0 0 / .45));
+.sheet-scrim { position: fixed; inset: 0; z-index: 10; background: color-mix(in srgb, var(--ink) 22%, transparent); background: light-dark(color-mix(in srgb, var(--ink) 22%, transparent), rgb(0 0 0 / .45));
   display: flex; align-items: flex-end; justify-content: center; animation: shell-fade var(--t-sheet, 0ms) var(--ease-out, ease) backwards; overscroll-behavior: contain; }
-.sheet { color: var(--text); font-size: var(--fs-body); width: min(560px, 100%); max-height: 80vh; max-height: 80dvh; overflow: auto; overscroll-behavior: contain; background: var(--bg); border-top: var(--line-card); border-radius: max(var(--radius-card), var(--radius)) max(var(--radius-card), var(--radius)) 0 0;
+.sheet { color: var(--ink); font-size: var(--fs-body); width: min(560px, 100%); max-height: 80vh; max-height: 80dvh; overflow: auto; overscroll-behavior: contain; background: var(--ground); border-top: var(--border-w) solid var(--card-border); border-radius: max(var(--radius-card), 10px) max(var(--radius-card), 10px) 0 0;
   box-shadow: var(--shadow-sheet); padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom)); }
 @keyframes shell-fade { from { opacity: 0; } }
-.sheet h2 { margin: 0 0 10px; font: 600 var(--fs-lead)/1.3 var(--serif); }
-/* a key just made, shown once (ShellSheets RevealSheet): the whole of it, selectable, never cut */
+.sheet h2 { margin: 0 0 10px; font: 600 var(--fs-lead)/1.3 var(--sans); }
 .sheet .reveal-secret { margin: 6px 0 12px; padding: 8px 10px; border-left: 3px solid var(--accent); font: var(--fs-small)/1.45 var(--mono, ui-monospace, monospace); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .sheet-choice { width: 100%; text-align: left; border: 0; background: none; font: inherit; cursor: pointer; }
 .sheet-choice:disabled { opacity: .5; }
 .sheet-always { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: var(--fs-body); }
-/* Settings' small headings: a label as the kit's kicker (.pa-kicker), in the muted ink */
-.settings-sub { margin: 12px 0 2px; font: 600 var(--fs-label)/1.3 var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
-.note-where { display: flex; justify-content: space-between; gap: 8px; }
-.note-copy { font-size: var(--fs-small); }
-.link-raw code { font: var(--fs-label)/1.4 var(--mono); overflow-wrap: anywhere; color: var(--muted); }
+.settings-sub { margin: 12px 0 4px; font: 600 var(--fs-label)/1.25 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.link-raw code { font: var(--fs-label)/1.4 var(--mono); overflow-wrap: anywhere; color: var(--ink-muted); }
 
-/* The frame: the sealed iframe the shell shows the vault list, a vault and a note in, filling the screen inside the safe area. */
-.app-frame { position: fixed; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right)); height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border: 0; background: var(--bg); }
+/* Sealed frame */
+.app-frame { position: fixed; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right)); height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border: 0; background: var(--ground); }
 .link-whole { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
-button.primary[aria-disabled="true"] { opacity: 0.5; }
 
-/* The bar (src/shell/BottomBar.tsx) is the tabs (docs/LOOK.md): one paper tab per place, hanging from the foot of the
-   page; the place you are in is the tab the colour of the page, joined to it. On a Mac they stand down the left edge,
-   a sidebar (below). */
-.home-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; scroll-padding-inline-end: calc(96px + env(safe-area-inset-right)); justify-content: safe center; align-items: stretch; gap: 2px; height: calc(var(--bar-h) + env(safe-area-inset-bottom)); padding: 0 calc(env(safe-area-inset-right) + 6px) env(safe-area-inset-bottom) calc(env(safe-area-inset-left) + 6px); background: var(--surface); border-top: var(--line-head); overflow-x: auto; }
-.home-bar-place { flex: 0 1 auto; min-width: 64px; max-width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 4px 8px 2px; color: var(--text); text-decoration: none; font-size: var(--fs-small); line-height: 1.2; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; -webkit-touch-callout: none; user-select: none; }
-/* a place's name: on a phone the places share the bar's width, none narrower than its longest word, and a name of two words takes two
-   lines under a smaller mark, so six or seven places read whole at 390 px (T-476 sims: a full bar read "Clie", "ault",
-   "ojects boa"); more than fit, the bar scrolls. In the sidebar a name is one line, cut with "…" */
+/* Navigation bar (src/shell/BottomBar.tsx): clean flat bottom bar on phone, quiet sidebar on desktop.
+   Active state driven purely by derived tokens (--current-bg / --current-ink) — zero Daylight CSS hacks. */
+.home-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; scroll-padding-inline-end: calc(96px + env(safe-area-inset-right)); justify-content: safe center; align-items: center; gap: 2px; height: calc(var(--bar-h) + env(safe-area-inset-bottom)); padding: 4px calc(env(safe-area-inset-right) + 6px) calc(4px + env(safe-area-inset-bottom)) calc(env(safe-area-inset-left) + 6px); background: var(--ground); border-top: var(--divider-w) solid var(--line); overflow-x: auto; }
+.home-bar-place { position: relative; flex: 0 1 auto; min-width: 60px; max-width: 112px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 5px 8px; border: 0; border-radius: var(--radius-input); color: var(--ink-muted); text-decoration: none; font: 500 var(--fs-label)/1.15 var(--sans); text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; -webkit-touch-callout: none; user-select: none; }
+.home-bar-place[aria-current="page"] { background: var(--current-bg); color: var(--current-ink); font-weight: 600; }
+.home-bar-place:active { transition: none; background: var(--fill); }
 .home-bar-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 959px) {
   .home-bar { gap: 2px; justify-content: start; }
   .home-bar-held { gap: 2px; }
-  :root .home-bar-place, :root .home-bar-place[aria-current="page"] { flex: 1 1 auto; min-width: min-content; max-width: 96px; margin-bottom: 4px; padding: 4px 3px 3px; font-size: var(--fs-label); line-height: 1.1; white-space: normal; }
-  :root .home-bar-place[aria-current="page"] { padding-top: 5px; }
+  :root .home-bar-place, :root .home-bar-place[aria-current="page"] { flex: 1 1 auto; min-width: min-content; max-width: 96px; padding: 5px 4px; font-size: var(--fs-label); line-height: 1.1; white-space: normal; }
   .home-bar .home-bar-settings { flex: 0 0 auto; min-width: 54px; }
   .home-bar-glyph { height: 20px; }
   .home-bar-glyph .glyph { width: 18px; height: 18px; }
   .home-bar-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; }
   .home-bar .home-bar-new { top: 0; left: auto; right: 0; padding: 0 3px; }
 }
-/* a place's mark: the app's own are one drawn set (ui/Glyph.tsx), an applet's own character is text; both sit in one
-   box of one height, so every word on the bar is on one line */
-.home-bar-glyph { display: grid; place-items: center; height: 24px; font: var(--fs-head)/1 var(--serif); }
-.home-bar-glyph .glyph { width: 22px; height: 22px; }
-/* a drawn mark in a line of words sits on the line, at the words' size */
+.home-bar-glyph { display: grid; place-items: center; height: 22px; font: var(--fs-head)/1 var(--sans); }
+.home-bar-glyph .glyph { width: 20px; height: 20px; }
 .glyph { flex: none; vertical-align: -.22em; }
-.home-bar { --desk: color-mix(in srgb, var(--text) 5%, var(--bg)); align-items: start; gap: 4px; background: var(--desk); border-top: 0; box-shadow: inset 0 1px 0 var(--line); }
-/* one tab, not a row of boxes (T-476 polish): a place is its mark and its word on the desk; only the place you are in is
-   a paper tab, joined to the page. Each keeps the tab's edge (clear), so nothing moves as the tab does */
-.home-bar-place { margin: 0 0 6px; padding: 6px 8px 5px; border: 1px solid transparent; border-top: 0; border-radius: 0 0 12px 12px; color: var(--muted); }
-.home-bar-place[aria-current="page"] { position: relative; margin-top: -1px; padding-top: 7px; border-color: var(--line); background: var(--bg); color: var(--text); }
-:root[data-look="daylight"] .home-bar { --desk: var(--bg); box-shadow: inset 0 2px 0 var(--text); }
-:root[data-look="daylight"] .home-bar-place { border: 2px solid var(--text); border-top: 0; background: var(--bg); color: var(--text); }
-:root[data-look="daylight"] .home-bar-place[aria-current="page"] { margin-top: 0; background: var(--text); color: var(--bg); }
-/* the phone's keyboard is up (Android's MainActivity marks the root from the keyboard's own inset): the bar steps aside
-   and what it held room for reaches the foot */
 :root.keyboard-up { --bar-h: 0px; }
 :root.keyboard-up .home-bar { display: none; }
-/* a glyph is ink: one with no text form (only a colour emoji) is drawn grey, never in colour */
 .home-bar-glyph, .entry-glyph, .grant-glyph { filter: grayscale(1); }
-.home-bar-place[aria-current="page"] { font-weight: 600; }
-.home-bar-place:active { background: var(--tint); }
-/* a newer build (shell/FootLine.tsx): one line at the foot (resting on the bar when there is one) until Download or Later */
-.update-line { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: var(--update-h); box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px); background: var(--surface); border-top: 1px solid var(--line); font-size: var(--fs-small); }
+
+/* Update & recording lines */
+.update-line { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); height: var(--update-h); box-sizing: border-box; overflow: hidden; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px calc(env(safe-area-inset-right) + 12px) 6px calc(env(safe-area-inset-left) + 12px); background: var(--surface); border-top: var(--divider-w) solid var(--line); font-size: var(--fs-small); }
 .with-bar .update-line { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom)); }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 :root.keyboard-up .update-line { display: none; }
-/* a recording going on this device (shell/RecordingLine.tsx): the same line, shown also over the keyboard (the microphone is on) */
 :root.keyboard-up .update-line.recording-line { display: flex; height: 44px; }
 .recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
-.rec-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--danger, #b3261e); }
-.rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--muted, currentColor); }
-.update-progress { display: block; width: 100%; height: 6px; margin: 8px 0 2px; accent-color: var(--primary); }
-/* an applet's signals (services/signals.ts): its count, beside its glyph */
-.home-bar-place { position: relative; }
-.home-bar-badge { position: absolute; top: 1px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: var(--primary); color: var(--on-primary); font: 700 var(--fs-label) var(--sans); line-height: 17px; text-align: center; }
-/* an applet the person's AI just made (shell/newApplets.ts): "New" in small ink beside its mark, until it is pinned or
-   put off with Not now */
-.home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--desk, var(--bg)); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
-/* Settings, the shell's own place, last on the bar, and before it the way to the list the app adds when the bar names
-   none: held together at the right edge, on screen however full the bar is (T-476: with five pins, Applets scrolled out
-   of sight on a phone). The places before them pass under; the desk's colour closes the gaps beside them, starting under
-   the bar's top line */
-.home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: start; gap: 4px; box-shadow: -4px 2px 0 var(--desk), calc(12px + env(safe-area-inset-right)) 2px 0 var(--desk); background: linear-gradient(transparent 2px, var(--desk) 2px); }
+.rec-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--danger); }
+.rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--ink-muted, currentColor); }
+.update-progress { display: block; width: 100%; height: 6px; margin: 8px 0 2px; accent-color: var(--accent-solid); }
+.home-bar-badge { position: absolute; top: 1px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: var(--radius-pill); background: var(--accent-solid); color: var(--on-accent); font: 700 10px/17px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+.home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--ground); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
+.home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 2px; background: var(--ground); padding-left: 2px; }
 .home-bar .home-bar-settings { flex: none; }
-/* opaque on the desk, as the places pass under it */
-.home-bar .home-bar-settings:not([aria-current="page"]) { background: var(--desk); }
-/* pressed, it stays opaque: the places passing under it don't show through */
-.home-bar .home-bar-settings:active { background: color-mix(in srgb, var(--text) 8%, var(--bg)); }
-.home-bar-sep { width: 1px; margin: 10px 6px; background: var(--line); flex: none; }
+.home-bar .home-bar-settings:not([aria-current="page"]) { background: var(--ground); }
+.home-bar .home-bar-settings:active { transition: none; background: var(--fill); }
+.home-bar-sep { width: 1px; height: 22px; margin: 0 4px; background: var(--line); flex: none; }
 .with-bar .app-frame { bottom: calc(env(safe-area-inset-bottom) + var(--foot-h)); height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--foot-h)); }
 .with-bar > .screen, .with-bar > main { padding-bottom: calc(var(--foot-h) + 24px); }
 .applet-screen { max-width: 1280px; }
 .with-bar .applet-screen { min-height: 100vh; min-height: 100dvh; padding-bottom: var(--foot-h); }
 .with-bar .sheet-scrim { bottom: calc(var(--foot-h) + env(safe-area-inset-bottom)); }
-.sheet-list li + li { border-top: 1px solid var(--line); }
+.sheet-list li + li { border-top: var(--divider-w) solid var(--line); }
 .sheet-list .sheet-choice { padding: 12px 2px; font-size: var(--fs-body); }
 .sheet-list a.sheet-choice { display: block; color: inherit; text-decoration: none; }
 .sheet-line { margin: -6px 0 6px; font-size: var(--fs-small); }
-.start-line { margin: 0 0 8px; font: italic var(--fs-body) var(--serif); }
+.start-line { margin: 0 0 8px; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink-muted); }
 
-/* The list (src/frame/views/Launcher.tsx): the open app's applets, one plain list. The home page is the home applet's. */
+/* Launcher (src/frame/views/Launcher.tsx): Fraunces place heading, sans list rows, clean marks, indented dividers */
 .launcher { max-width: 880px; padding-top: 14px; }
-.launcher-title { margin: 6px 0 10px; font: var(--title-weight) var(--fs-title)/1.05 var(--display, var(--serif)); letter-spacing: -.015em; }
-.launcher-notice { margin: 10px 0 4px; font: italic var(--fs-body)/1.4 var(--serif); color: var(--muted); }
-.launcher-notice a { margin-left: 6px; font: var(--fs-body) var(--sans); font-style: normal; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.launcher-title { margin: 6px 0 10px; font: var(--title-weight) var(--fs-title)/1.06 var(--display, var(--serif)); letter-spacing: -.02em; }
+.launcher-notice { margin: 10px 0 4px; font: 400 var(--fs-small)/1.45 var(--sans); color: var(--ink-muted); }
+.launcher-notice a { margin-left: 6px; font: 500 var(--fs-small) var(--sans); color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .entry-glyph { font-variant-emoji: text; }
 .entries { list-style: none; margin: 4px 0 0; padding: 0; }
-.entries > li { border-bottom: var(--line-row); }
-.entry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 10px 0; color: var(--text); text-decoration: none; -webkit-touch-callout: none; user-select: none; }
-.entry:active { background: var(--tint); }
-.entry-glyph { grid-row: 1 / 3; display: inline-grid; place-items: center; width: 44px; height: 44px; border: var(--line-card); border-radius: 50%;
-  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--line); background: var(--surface); font: var(--fs-head) var(--serif); }
-.entry-name { grid-column: 2; font: 500 var(--fs-head)/1.25 var(--serif); overflow-wrap: anywhere; }
-.entry-life { grid-column: 2; font: italic var(--fs-body)/1.35 var(--serif); color: var(--muted); overflow-wrap: anywhere; }
+.entries > li { position: relative; }
+.entries > li::after { content: ""; position: absolute; right: 0; bottom: 0; left: 54px; height: var(--divider-w); background: var(--line); pointer-events: none; }
+.entries > li:last-child::after { display: none; }
+.entry { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 10px 0; color: var(--ink); text-decoration: none; -webkit-touch-callout: none; user-select: none; }
+.entry:active { transition: none; background: var(--fill); }
+/* Clean soft square mark — no Victorian double-ring medallion border */
+.entry-glyph { grid-row: 1 / 3; display: inline-grid; place-items: center; width: 40px; height: 40px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control);
+  background: var(--fill); color: var(--ink-muted); font: 600 var(--fs-lead)/1 var(--sans); }
+.entry-name { grid-column: 2; font: 500 var(--fs-body)/1.3 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.entry-life { grid-column: 2; font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .entry-where { font-style: normal; }
 .entry-days { grid-row: 1 / 3; grid-column: 3; width: 64px; }
 .entry-days .pa-days { margin: 0; } .entry-days .pa-days svg { height: calc(24px * var(--pa-days-h, 1)); max-width: 64px; }
-.entry-home { margin-left: 8px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--label-ink); vertical-align: 3px; }
-/* Pin (ui/PinButton.tsx): beside an applet's row in the list, and in an applet's top bar; the same look in both */
+.entry-home { margin-left: 8px; font: 600 var(--fs-label) var(--sans); color: var(--ink-muted); vertical-align: 1px; }
 .entry-row { display: flex; align-items: center; gap: 10px; }
 .entry-row > .entry { flex: 1; min-width: 0; }
-.pin-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 2px 10px; border: var(--button-line); border-radius: var(--radius-button); background: none; color: var(--muted); font: var(--fs-label) var(--sans); white-space: nowrap; cursor: pointer; }
-.pin-toggle[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
-.pin-toggle:active { background: var(--tint); }
+.pin-toggle { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--ink-muted); font: 500 var(--fs-label) var(--sans); white-space: nowrap; cursor: pointer; }
+.pin-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-fill); }
+.pin-toggle:active { transition: none; background: var(--fill); }
 .pin-mark { font-size: 0.85em; line-height: 1; }
 .applet-screen > .bar .pin-toggle { margin-left: auto; }
 .applet-screen > .bar .pin-toggle + .bar-menu { margin-left: 0; }
 .launcher-closed { margin-top: 6px; }
 .launcher-closed > .small { margin: 0; }
-.entry-quiet { padding: 10px 0; font: italic var(--fs-body) var(--serif); color: var(--muted); }
-.lately-label { margin: 18px 0 6px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); }
+.entry-quiet { padding: 10px 0; font: 400 var(--fs-small) var(--sans); color: var(--ink-muted); }
+.lately-label { margin: 18px 0 6px; font: 600 var(--fs-label) var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .parts-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; }
-.part-chip { border: var(--button-line); border-radius: var(--radius-button); background: var(--button-fill); padding: 4px 12px; font: var(--fs-body) var(--serif); color: var(--text); cursor: pointer; }
-/* Settings → Your Parachutes: a vault in one line, its name and what Parachute holds of it and what for; a tap on it
-   shows why, whose it is and its actions; Open at the side */
+.part-chip { border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); padding: 4px 12px; font: 500 var(--fs-small) var(--sans); color: var(--ink); cursor: pointer; }
+
+/* Settings → Your Parachutes & Account */
 .settings-lead { margin: 0 0 6px; }
 .settings-parachute > h4 .quiet { font-weight: 400; margin-left: 8px; }
 .vault-rows { margin: 6px 0 2px; }
-.vault-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 8px 0; border-top: var(--line-row); }
-.vault-more > summary { display: flex; flex-direction: column; gap: 1px; list-style: none; cursor: pointer; color: var(--text); }
+.vault-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding: 10px 0; border-top: var(--divider-w) solid var(--line); }
+.vault-more > summary { display: flex; flex-direction: column; gap: 2px; list-style: none; cursor: pointer; color: var(--ink); }
 .vault-more > summary::-webkit-details-marker { display: none; }
-.vault-name { font: var(--title-weight, 600) calc(var(--fs-body) * 1.15)/1.2 var(--display, var(--serif)); }
-.vault-name::after { content: "▸" / ""; margin-left: 8px; font: var(--fs-label) var(--sans); color: var(--muted); vertical-align: 2px; }
+.vault-name { font: 600 var(--fs-body)/1.25 var(--sans); letter-spacing: -.01em; }
+.vault-name::after { content: "▸" / ""; margin-left: 8px; font: var(--fs-label) var(--sans); color: var(--ink-muted); vertical-align: 1px; }
 .vault-more[open] .vault-name::after { content: "▾" / ""; }
-.vault-reach { color: var(--muted); font-size: var(--fs-small); }
+.vault-reach { color: var(--ink-muted); font-size: var(--fs-small); }
 .vault-detail { display: flex; flex-direction: column; align-items: start; gap: 8px; padding: 8px 0 2px; }
 .vault-detail > p { margin: 0; }
 .vault-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .vault-acts .quiet-button, .vault-row > .quiet-button { white-space: nowrap; }
-.parachute-more > summary { padding: 8px 0 2px; cursor: pointer; color: var(--muted); font-size: var(--fs-small); }
+.parachute-more > summary { padding: 8px 0 2px; cursor: pointer; color: var(--ink-muted); font-size: var(--fs-small); }
 .parachute-more > p { margin: 4px 0 0; }
-/* a link drawn as a button reads as the button, not a link */
-a.quiet-button { color: var(--text); text-decoration: none; display: inline-block; }
-/* a vault made there since this device signed in (vault/newVaults.ts): one quiet line, a tap adds it (Notes, Settings) */
-/* Settings › Your account (views/AccountSettings.tsx): a link out a line, what it opens under it */
 .account-rows { margin: 4px 0 2px; }
 .account-download > p { margin: 4px 0 8px; }
 .account-download > p:empty { margin: 0; }
-.account-out { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.account-out { margin-top: 12px; padding-top: 10px; border-top: var(--divider-w) solid var(--line); }
 .account-out > p { margin: 4px 0; }
 .account-rows li { padding: 6px 0; }
 .account-rows li > span { display: block; }
 .parachute-new { margin: 8px 0 4px; }
 .parachute-new li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
-.parachute-new-add { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; font: italic var(--fs-lead)/1.4 var(--serif); color: var(--muted); }
-.parachute-new-add b { font-style: normal; font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.parachute-new .quiet-button { margin-left: auto; font-size: var(--fs-small); padding: 2px 8px; color: var(--muted); }
+.parachute-new-add { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; font: 400 var(--fs-small)/1.4 var(--sans); color: var(--ink-muted); }
+.parachute-new-add b { font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.parachute-new .quiet-button { margin-left: auto; font-size: var(--fs-small); padding: 2px 8px; color: var(--ink-muted); }
 .launcher-foot { display: flex; gap: 18px; margin: 22px 0 0; font-size: var(--fs-small); }
-.launcher-foot a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.launcher-foot a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 @media (min-width: 1000px) {
   .launcher { padding: 28px 64px 32px; }
-  .entry-glyph { width: 50px; height: 50px; }
 }
-/* a Mac (and a tablet on its side): the places stand down the left edge, a sidebar on the page's own paper (T-476, Aaron
-   11-23: "the styling on the left and right sides of the mac feels a bit awkward; like there's some strange sidebars";
-   11-29: "the grey side bar on the desktop doesn't look great, maybe we can make that feel smoother and more
-   connected"). No ground of its own: it is on the page's paper, under the sky the page beside it starts with, so at
-   the head of a page the window is one sky; beside a page scrolled away from its head, the sky stays in the corner
-   above the places. The place you are in is a quiet wash (--tint, the row open now), as Things, Craft or Notes do.
-   The page takes the rest of the width, an applet all of it, and the foot is free */
+
+/* Desktop sidebar (>= 960px): clean quiet column on --ground with hairline right border */
 @media (min-width: 960px) {
   :root { --bar-h: 0px; --index-w: 176px; }
   .with-bar { padding-left: calc(var(--index-w) + env(safe-area-inset-left)); }
-  .home-bar { --desk: var(--bg); top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 2px;
-    padding: 48px 0 env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-x: hidden; overflow-y: auto; background: none; box-shadow: none; }
-  /* what shows through it is the body's sky, the one the page beside it starts with: the shell's (its own screens and
-     the frame's places draw it, and the app layer's rule at the end has it scroll with a screen of the shell's); beside an
-     applet in front, the applet's (its bar in the top colour, 40 px, then the kit's page sky, kit/parts.css), held to
-     the window as that bar is. (--t: what sits above the page, the status bar of an iPad on its side.) */
-  body { --t: env(safe-area-inset-top); min-height: 100vh; min-height: 100dvh; background-image: linear-gradient(to bottom, var(--sky-top) var(--t), var(--sky-mid) calc(var(--t) + 70px), var(--bg) calc(var(--t) + 150px)); background-size: 100% calc(var(--t) + 150px); }
-  /* an applet in front whose page has no sky of its own (a page with embeds, the card asking for access, while it
-     opens): its bar's strip only */
-  :root:has(.applet-screen:not([hidden] *)) body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); background-size: 100% calc(var(--t) + 40px); background-attachment: fixed; }
-  :root:has(.applet-screen:not([hidden] *) > .applet-frame:not(.applet-frame-sized)) body { background-image: linear-gradient(to bottom, var(--sky-top) calc(var(--t) + 40px + var(--above, 0px)), var(--sky-mid) calc(var(--t) + 130px + var(--above, 0px)), var(--bg) calc(var(--t) + 210px + var(--above, 0px))); background-size: 100% calc(var(--t) + 210px + var(--above, 0px)); }
-  /* the line over an applet saying where it works (views/VaultPick.tsx) moves its page, and so its sky, down
-     by its own height: one line, of one height, so the sky under the sidebar moves with it (the rarer lines there, an
-     error pinning it or the start line, don't move it) */
+  .home-bar { top: 0; right: auto; width: calc(var(--index-w) + env(safe-area-inset-left)); box-sizing: border-box; height: auto; flex-direction: column; justify-content: start; align-items: stretch; gap: 3px;
+    padding: 40px 10px env(safe-area-inset-bottom) calc(10px + env(safe-area-inset-left)); overflow-x: hidden; overflow-y: auto; background: var(--ground); border-top: 0; border-right: var(--divider-w) solid var(--line); }
   :root { --pick-h: 28px; }
   .applet-screen > .pick-line { box-sizing: border-box; height: var(--pick-h); overflow: hidden; }
-  :root:has(.applet-screen:not([hidden] *) > .pick-line) { --above: var(--pick-h); }
-  /* one shape for every place, the one you are in too: nothing moves as it changes */
-  .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0 10px 0 12px; padding: 7px 10px; border: 0; border-radius: var(--radius-field); font-size: var(--fs-body); }
-  .home-bar-place[aria-current="page"] { background: var(--tint); }
+  .home-bar-place, .home-bar-place[aria-current="page"] { flex: none; max-width: none; flex-direction: row; justify-content: start; gap: 10px; margin: 0; padding: 8px 10px; border: 0; border-radius: var(--radius-input); font-size: var(--fs-small); }
   .home-bar-glyph { font-size: var(--fs-lead); }
-  .home-bar-glyph .glyph { width: 20px; height: 20px; }
+  .home-bar-glyph .glyph { width: 19px; height: 19px; }
   .home-bar-badge { top: 3px; left: 24px; }
-  /* in the sidebar a name is one line, cut with "…" (a flex item shrinks only with min-width 0) */
   .home-bar-name { min-width: 0; }
-  /* in the sidebar, after the name */
   .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
-  /* Settings at the foot of the sidebar, on the paper, so the places a full bar scrolls pass under it */
   .home-bar { scroll-padding-block-end: 80px; }
-  /* (:root: over Daylight's current tab, which sets its top margin) */
   .home-bar-held { display: contents; }
-  :root .home-bar .home-bar-settings, :root .home-bar .home-bar-settings[aria-current="page"] { position: sticky; right: auto; bottom: 16px; margin-top: auto; margin-bottom: 16px; box-shadow: 0 -6px 0 var(--bg), 0 16px 0 var(--bg); }
-  :root .home-bar .home-bar-settings:not([aria-current="page"]) { background: var(--bg); }
-  :root .home-bar .home-bar-settings[aria-current="page"], :root .home-bar .home-bar-settings:active { background: linear-gradient(var(--tint), var(--tint)) var(--bg); }
-  /* (a width of its own: an iframe left at width auto between left and right is its default 300px) */
+  :root .home-bar .home-bar-settings, :root .home-bar .home-bar-settings[aria-current="page"] { position: sticky; right: auto; bottom: 14px; margin-top: auto; margin-bottom: 14px; }
+  :root .home-bar .home-bar-settings:not([aria-current="page"]) { background: var(--ground); }
+  :root .home-bar .home-bar-settings[aria-current="page"] { background: var(--current-bg); color: var(--current-ink); }
   .with-bar .app-frame { left: calc(env(safe-area-inset-left) + var(--index-w)); right: env(safe-area-inset-right); width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - var(--index-w)); }
-  /* an applet takes the whole page beside the sidebar: its own sky reaches both edges, and it sets its own measure */
   .applet-screen { max-width: none; }
-  /* the shell's own words on it (the card asking for access, a line, an error) keep the reading measure */
   .applet-screen > :is(.card, [role="alert"], [role="status"], p, label) { box-sizing: border-box; width: 100%; max-width: 760px; margin-inline: auto; }
-  /* what sits along the foot (a newer build's line, the shell's passing line) stays beside the sidebar, not under it */
   .with-bar .update-line { left: var(--index-w); }
   .with-bar .shell-line { left: calc(var(--index-w) + (100% - var(--index-w)) / 2); }
-  /* Daylight: no sky and no tints; a 2 px rule at the sidebar's edge, the place you are in the black one */
-  :root[data-look="daylight"] .home-bar { box-shadow: inset -2px 0 0 var(--text); }
-  :root[data-look="daylight"] .home-bar-place { border: 0; background: none; }
-  :root[data-look="daylight"] .home-bar-place[aria-current="page"], :root[data-look="daylight"] .home-bar .home-bar-settings[aria-current="page"] { background: var(--text); color: var(--bg); }
 }
 
-.swatches { display: flex; gap: 6px; margin: 6px 0; }
-.swatch { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--text); }
+/* Settings → Look (src/views/ThemeSettings.tsx): 6 semantic dials + live kit parts preview */
+.look-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.look-status { margin: 0; font-size: var(--fs-small); color: var(--ink-muted); }
+.look-aa-badge { padding: 3px 9px; border-radius: var(--radius-pill); background: var(--accent-fill); border: var(--border-w) solid var(--field-border); color: var(--accent); font: 600 var(--fs-label)/1.25 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.look-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 8px; }
+@media (min-width: 760px) {
+  .look-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: start; gap: 24px; }
+}
+.look-dials { display: flex; flex-direction: column; gap: 4px; }
+.look-accent-group { margin: 0 0 var(--s3, 12px); }
+.look-accent-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.look-accent-readout { font: 500 var(--fs-label)/1.2 var(--mono); color: var(--ink-muted); }
+.look-accents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.look-swatch { width: 32px; height: 32px; padding: 3px; border-radius: var(--radius-pill); border: 2px solid transparent; background: transparent; display: inline-grid; place-items: center; cursor: pointer; }
+.look-swatch-active { border-color: var(--ink); }
+.look-swatch-dot { width: 22px; height: 22px; border-radius: var(--radius-pill); display: block; border: 1px solid var(--line); }
+.look-color-picker { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px 0 6px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); font: 500 var(--fs-label)/1 var(--sans); color: var(--ink); cursor: pointer; }
+.look-color-picker input[type="color"] { width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+.look-daylight { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; margin: 4px 0 8px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); background: var(--surface); }
+.look-daylight-title { display: block; font: 600 var(--fs-small)/1.25 var(--sans); color: var(--ink); }
+.look-daylight-says { margin: 2px 0 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
+.look-switch { flex: none; width: 46px; height: 26px; padding: 2px; border-radius: var(--radius-pill); border: var(--border-w) solid var(--line-strong); background: var(--fill); display: flex; align-items: center; cursor: pointer; }
+.look-switch-on { background: var(--accent-solid); border-color: var(--accent-solid); justify-content: flex-end; }
+.look-switch-knob { width: 18px; height: 18px; border-radius: var(--radius-pill); background: var(--ink); display: block; }
+.look-switch-on .look-switch-knob { background: var(--on-accent); }
+.look-live { display: flex; flex-direction: column; gap: 10px; }
+.look-live-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.look-live-ratios { font: 500 var(--fs-label)/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-muted); }
+.look-ladder { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.look-ladder-chip { height: 38px; padding: 4px 6px; border-radius: var(--radius-input); border: var(--border-w) solid var(--card-border); display: flex; align-items: flex-end; font: 500 10px/1 var(--mono); color: var(--ink-muted); }
+.look-ladder-chip-solid { border-color: transparent; }
+.look-live .pa-card { margin: 0; }
+.look-live .pa-list { margin: 8px 0 10px; }
+.look-live .pa-search { margin: 0 0 10px; }
+.look-live .pa-choice { margin: 0 0 6px; }
+.look-live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.look-mine-row { margin-top: 6px; }
+
+/* Settings bar pins, home choices, shell passing line */
 .choice { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 12px; }
 .choice legend { width: 100%; }
-/* what the choice in force does, one line under its group (views/ThemeSettings.tsx) */
 .choice-says { flex-basis: 100%; margin: 0; }
-/* what the last tap changed: the one line that answers a tap, so it is in ink, not muted */
-.look-said { min-height: 1.4em; margin: 6px 0 0; font-weight: 600; }
-/* Look's preview: a small screen in the theme's own variables, so every choice shows in it; its sheet arrives on the
-   theme's own times, so it rises when things flow and is simply there when they are still */
-.look-preview { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 10px; margin: 8px 0 0; }
-/* as tall as what is in it, with room kept at its foot for the sheet (one line and its padding), so the sheet never
-   covers the button at any density; a row is one line, cut short, never broken inside a word */
-.look-preview-screen { position: relative; flex: 0 1 260px; min-width: 0; overflow: hidden; padding: var(--pad) var(--pad) calc(var(--fs-small) * 1.5 + 28px); background: var(--bg); color: var(--text); border: var(--line-card, 1px solid var(--line)); border-radius: var(--radius); font-size: var(--fs-small); line-height: var(--leading); }
-.look-preview-title { margin: 0 0 calc(var(--gap) / 2); font: 600 var(--fs-lead)/1.2 var(--display, var(--serif)); }
-.look-preview-screen li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: calc(var(--gap) / 3) 0; border-top: 1px solid var(--line); white-space: nowrap; }
-.look-preview-screen .row-title { font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; }
-.look-preview-screen .row-sub { flex: none; }
-.look-preview-button { display: inline-block; margin-top: calc(var(--gap) / 2); padding: 3px 12px; border-radius: var(--radius-button); background: var(--primary); color: var(--on-primary); font-weight: 600; }
-.look-preview-sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; align-items: baseline; padding: 8px var(--pad); line-height: 1.5; white-space: nowrap; overflow: hidden; background: var(--bg); border-top: var(--line-card, 1px solid var(--line)); border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--shadow-sheet); }
-.look-preview-rises { animation: look-preview-rise var(--t-sheet, 0ms) var(--ease-drawer, ease) backwards; }
-.look-preview > .quiet-button { white-space: nowrap; }
-@keyframes look-preview-rise { from { transform: translateY(100%); } }
-
-/* the bar in Settings (views/BarSettings.tsx): a pin a line, its moves at the end */
 .bar-pins .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bar-pin-acts { display: flex; gap: 4px; flex: none; }
 .bar-pin-acts .quiet-button { min-width: 36px; min-height: 36px; }
 @media (pointer: coarse) { .bar-pin-acts .quiet-button, .bar-more .quiet-button { min-width: 44px; min-height: 44px; } }
-.bar-more summary { cursor: pointer; color: var(--muted); font-size: var(--fs-small); padding: 4px 0; }
+.bar-more summary { cursor: pointer; color: var(--ink-muted); font-size: var(--fs-small); padding: 4px 0; }
 .bar-more li { padding: 2px 0; }
-
-/* the person's other vaults, one tap each to make one home (views/HomeChoice.tsx) */
 .home-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
-
-/* the shell's own words over a running applet (views/ShellSheets.tsx): a secret's sheet, and a passing line */
-.secret-field { display: grid; gap: 4px; margin: 10px 0; }
-.secret-field input { font: max(16px, var(--fs-body))/1.4 var(--mono, ui-monospace, monospace); padding: 10px; border: var(--field-line); border-radius: var(--radius-field); background: var(--field-fill); color: inherit; }
-/* a passing line: a toast's edge and depth (.pa-toast) on a card's corners (it may run to two lines), on the surface,
-   which is never see-through */
 .shell-line { position: fixed; left: 50%; bottom: calc(var(--foot-h, 0px) + 18px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 31; margin: 0; max-width: min(520px, 92vw);
-  padding: 8px 14px; border: var(--line-card); border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--shadow-card); font-size: var(--fs-small); }
-.trust-key code { display: block; font-size: var(--fs-small); word-break: break-all; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-field); }
+  padding: 8px 16px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-pill); background: var(--surface); box-shadow: var(--shadow-card); font: 500 var(--fs-small) var(--sans); }
+.trust-key code { display: block; font-size: var(--fs-small); word-break: break-all; padding: 8px; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); }
 
-/* Parachute Simplified (docs/SIMPLE.md): Notes, the editor, Connect */
-.notes-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 22px 0 14px; padding-bottom: 10px; border-bottom: var(--line-head); }
+/* Notes, editor & Connect */
+.notes-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 22px 0 14px; padding-bottom: 10px; border-bottom: var(--divider-w) solid var(--line); }
 .notes-head h1 { margin: 0; font: var(--title-weight) var(--fs-display)/1 var(--display, var(--serif)); letter-spacing: -.02em; }
 .notes-new { padding: 10px 18px; white-space: nowrap; }
 .note-edit { margin-left: auto; font-size: var(--fs-small); text-decoration: none; }
 .note-edit + .note-copy { margin-left: 4px; }
-.note-text { width: 100%; box-sizing: border-box; min-height: 55vh; margin: 8px 0 0; padding: 14px 16px; border: var(--field-line); border-radius: var(--radius-field); background: var(--field-fill); color: var(--text); font: var(--fs-lead)/1.55 var(--serif); resize: vertical; }
-.note-text:focus { border-color: var(--text); }
+/* Reading/writing prose in Literata serif */
+.note-text { min-height: 55vh; margin: 8px 0 0; padding: 14px 16px; font: var(--fs-lead)/1.6 var(--serif); resize: vertical; }
 .note-into { margin: 8px 0 0; }
 .note-edit-actions { align-items: center; margin-top: 10px; }
-.note-edit-actions .primary { padding: 11px 28px; }
+.note-edit-actions .primary { padding: 10px 24px; }
 .connect .lead { margin-top: 14px; }
-.connect-address { font: var(--fs-small)/1.35 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.connect-address { font: var(--fs-small)/1.35 var(--mono); color: var(--ink-muted); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .connect-how p { margin: 0; font-size: var(--fs-body); line-height: 1.45; }
-.connect-address { user-select: all; -webkit-user-select: all; }
-/* Copy and Copied take the same room, so the address beside it doesn't reflow */
 .connect .pa-row-aside .pa-button { min-width: 6.5em; }
-/* the idle lock (shell/Security.tsx): over everything, the sheets and the applets' frames included */
-.idle-lock { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: var(--pad, 16px); }
+
+/* Idle lock */
+.idle-lock { position: fixed; inset: 0; z-index: 100; background: var(--ground); display: flex; align-items: center; justify-content: center; padding: var(--pad, 16px); }
 .idle-lock-inner { text-align: center; max-width: 320px; }
-.idle-lock h1 { font-family: var(--serif); font-weight: 500; font-size: var(--fs-title); margin: 0 0 6px; }
-/* the glyph over the title: a mark, not type, so above the scale (2.5× the body, with the density) */
-.idle-lock-glyph { font-family: var(--serif); font-size: calc(var(--size) * 2.5); margin: 0 0 8px; color: var(--accent); }
+.idle-lock h1 { font: var(--title-weight) var(--fs-title)/1.1 var(--display, var(--serif)); margin: 0 0 6px; }
+.idle-lock-glyph { font-family: var(--display, var(--serif)); font-size: calc(var(--size) * 2.5); margin: 0 0 8px; color: var(--accent); }
 .idle-lock .primary { margin-top: 18px; min-width: 160px; }
-/* Settings → Security: one row an action, its choices side by side */
-.levels-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+
+/* Settings → Security */
+.levels-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-top: var(--divider-w) solid var(--line); }
 .levels-row:first-of-type { border-top: 0; }
 .levels-row > span { flex: 1 1 180px; }
-/* a segmented control: the choices in one box on the button line, the one chosen in the look's primary */
-.levels-choices { display: inline-flex; border: var(--button-line); border-radius: var(--radius-field); overflow: hidden; }
-.levels-choices button { font: inherit; font-size: var(--fs-small); padding: 6px 10px; border: 0; border-left: var(--button-line); background: var(--button-fill); color: inherit; }
+.levels-choices { display: inline-flex; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); overflow: hidden; }
+.levels-choices button { font: inherit; font-size: var(--fs-small); padding: 6px 10px; border: 0; border-left: var(--border-w) solid var(--line); background: var(--surface); color: inherit; cursor: pointer; }
 .levels-choices button:first-child { border-left: 0; }
-.levels-choices button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); }
+.levels-choices button[aria-pressed="true"] { background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
 .levels-choices button:disabled { opacity: .45; }
 
-/* Feel (docs/DESIGN-RULES.md): the shell's own controls answer a press as the kit's do, hover only with a pointer, one
-   focus ring; the bar and rows change at once (used all day), what arrives (the card, a passing line) comes in once */
+/* Feel: instant active feedback, quick hover transitions on fine pointers */
 :is(.primary, .secondary, .quiet-button, .notes-new, .part-chip, .link-button, .levels-choices button, .grant-more) {
-  transition: transform var(--t-press, 0ms) var(--ease-out, ease), background-color var(--t-press, 0ms) ease, border-color var(--t-press, 0ms) ease, color var(--t-press, 0ms) ease; }
-:is(.primary, .secondary, .quiet-button, .notes-new, .part-chip):active:not(:disabled, [aria-disabled="true"]) { transform: scale(.97); }
-:is(.bar-back, .bar-menu, .home-bar-place, .row, .entry, .sheet-choice) { transition: background-color var(--t-press, 0ms) ease; }
+  transition: transform var(--t-quick, 0ms) var(--ease-out, ease), background-color var(--t-quick, 0ms) ease, border-color var(--t-quick, 0ms) ease, color var(--t-quick, 0ms) ease; }
+:is(.primary, .secondary, .quiet-button, .notes-new, .part-chip):active:not(:disabled, [aria-disabled="true"]) { transition: none; transform: scale(.975); }
 @media (hover: hover) and (pointer: fine) {
-  /* the sidebar's places: half the wash of the one you are in */
   @media (min-width: 960px) {
-    .home-bar-place:hover:not([aria-current="page"], :active) { background: color-mix(in srgb, var(--tint) 55%, transparent); }
-    /* Settings stays opaque under the pointer: a full bar's places pass under it */
-    :root .home-bar .home-bar-settings:hover:not([aria-current="page"], :active) { background: linear-gradient(color-mix(in srgb, var(--tint) 55%, transparent), color-mix(in srgb, var(--tint) 55%, transparent)) var(--bg); }
+    .home-bar-place:hover:not([aria-current="page"], :active) { background: var(--tint); color: var(--ink); }
+    :root .home-bar .home-bar-settings:hover:not([aria-current="page"], :active) { background: var(--tint); color: var(--ink); }
   }
-  :is(.secondary, .quiet-button, .part-chip):hover:not(:disabled) { border-color: var(--muted); }
-  .primary:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--primary) 86%, var(--bg)); }
-  :is(.row, .entry, .sheet-choice):hover:not(:active) { background: var(--tint); }
-  :is(.bar-back, .bar-menu):hover:not(:active) { background: var(--tint); }
+  :is(.secondary, .quiet-button, .part-chip):hover:not(:disabled) { background: var(--tint); }
+  .primary:hover:not(:disabled, [aria-disabled="true"]) { opacity: .92; }
+  :is(.row, .entry, .sheet-choice, .bar-back, .bar-menu):hover:not(:active) { background: var(--tint); }
 }
-/* the Allow card and a passing line arrive once, readable on their first frame as the kit's parts are (from 0.85, never
-   from blank: docs/DESIGN-RULES.md 9, 10), holding their place: opacity only, so an ask's buttons never move */
 .grant-card, .shell-line { animation: shell-arrive var(--t-state, 0ms) var(--ease-out, ease) backwards; }
 @keyframes shell-arrive { from { opacity: .85; } }
 .launcher-title, .notes-head h1, .grant-head h2, .sheet h2 { text-wrap: balance; }
 .home-bar-badge, .record-time, .entry-life { font-variant-numeric: tabular-nums; }
 }
 
-/* the note view's prose (frame/views/NoteView.tsx): in the parts layer, after the note renderer's sheet (which the frame
-   loads first), so the two settle by specificity and order as they did before there were layers */
+/* Note prose (frame/views/NoteView.tsx): Literata reading serif */
 @layer parachute.parts {
-.prose-note { font-family: var(--serif); font-size: var(--fs-lead); line-height: 1.55; overflow-wrap: anywhere; }
+.prose-note { font-family: var(--serif); font-size: var(--fs-lead); line-height: 1.65; overflow-wrap: anywhere; }
 .prose-note h1, .prose-note h2, .prose-note h3 { line-height: 1.2; margin: 1em 0 .4em; }
-.prose-note h1 { font-size: 1.5em; } .prose-note h2 { font-size: 1.2em; } .prose-note h3 { font-size: 1.05em; }
+.prose-note h1 { font-family: var(--display, var(--serif)); font-weight: var(--title-weight); font-size: 1.5em; letter-spacing: -.02em; }
+.prose-note h2 { font-size: 1.2em; } .prose-note h3 { font-family: var(--sans); font-size: 1.05em; }
 .prose-note ul, .prose-note ol { padding-left: 1.3em; }
-.prose-note code { font: .85em var(--mono); }
+.prose-note code { font: .86em var(--mono); }
 .prose-note pre { overflow-x: auto; }
 .prose-note .wikilink-unresolved { border-bottom: 0; }
 }
 
-/* The app's own screens (Settings, adding a Parachute, a key, an invite; docs/LOOK.md "Sky's rule"): the hour's sky at
-   the head and the screen's name in the big serif in it; plain paper with hairlines below, where you read and change
-   things. They are forms, so they scroll. */
+/* The app's own screens (Settings, adding a Parachute, a key, an invite): Fraunces display heading once at top */
 @layer parachute.app {
-:root:has(main.screen:not(.applet-screen)) body { background-image: linear-gradient(to bottom, var(--sky-top), var(--sky-mid) 70px, var(--bg) 150px); background-size: 100% 150px; }
 main.screen:not(.applet-screen) > .bar { position: static; min-height: 56px; margin-bottom: 2px; background: none; border-bottom: 0; }
-main.screen:not(.applet-screen) > .bar .bar-title { font: var(--title-weight) var(--fs-title)/1.1 var(--display, var(--serif)); letter-spacing: -.015em; white-space: normal; }
-main.screen:not(.applet-screen) > .bar :is(.bar-back, .bar-menu) { color: var(--muted); }
-/* Settings: a few groups, each its name in the display face over its sections, paper under a hairline, not cards; a
-   group none of whose sections shows isn't drawn, nor a list with nothing in it or its label */
-main.settings .settings-group { padding: 16px 0 8px; border-top: var(--line-row); }
+main.screen:not(.applet-screen) > .bar .bar-title { font: var(--title-weight) var(--fs-title)/1.08 var(--display, var(--serif)); letter-spacing: -.02em; white-space: normal; }
+main.screen:not(.applet-screen) > .bar :is(.bar-back, .bar-menu) { color: var(--ink-muted); }
+main.settings .settings-group { padding: 16px 0 8px; border-top: var(--divider-w) solid var(--line); }
 main.settings .settings-group:first-of-type { padding-top: 4px; border-top: 0; }
 main.settings .settings-group:not(:has(> :not(h2, .bundle-section-place:empty:not([style])))) { display: none; }
 main.settings .settings-group > h2 { margin: 0 0 2px; font: var(--title-weight) var(--fs-head)/1.2 var(--display, var(--serif)); }
@@ -619,8 +507,7 @@ main.settings .card > h3 { margin: 0 0 6px; font: 600 var(--fs-body)/1.3 var(--s
 main.settings .card h4:not(.settings-sub) { margin: 12px 0 4px; font: 600 var(--fs-small)/1.3 var(--sans); }
 main.settings .card .settings-parachute > h4 { margin: 14px 0 0; font: 600 var(--fs-body)/1.3 var(--sans); }
 main.settings ul.plain:empty, main.settings .settings-sub:has(+ ul.plain:empty) { display: none; }
-/* what an applet reaches (views/VaultPick.tsx, docs/ACCESS.md proposal 5): one quiet line over it, never a wall */
-.pick-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 12px; font-size: var(--fs-small); background: var(--surface); border-bottom: 1px solid var(--line); }
+.pick-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 12px; font-size: var(--fs-small); background: var(--surface); border-bottom: var(--divider-w) solid var(--line); }
 .pick-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-line .link-button { flex: none; }
 .pick-line-x { margin-left: auto; padding: 0 4px; }
@@ -628,14 +515,13 @@ main.settings ul.plain:empty, main.settings .settings-sub:has(+ ul.plain:empty) 
 .reach-line { display: block; flex-basis: 100%; font-size: var(--fs-small); }
 }
 
-/* Settings as a list and a page for each thing (T-476 coherence, call 2): the list is the kit's rows; a page with one
-   group says its name in the bar, so the group's own heading is for a screen reader only */
 @layer parachute.app {
 main.settings-list .pa-list { margin-top: var(--s2); }
 main.settings-page .settings-group:only-of-type { border-top: 0; padding-top: var(--s1); }
 main.settings-page .settings-group:only-of-type > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 main.settings-page .pa-list { margin-top: var(--s3); }
 main.settings-page .settings-none { margin: var(--s3) 0; }
+main.settings-page.settings-look { max-width: 920px; }
 }
 
 /* Connect an AI (views/ConnectAI.tsx) */

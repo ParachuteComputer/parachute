@@ -6,8 +6,8 @@ import { api, hubState, record } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
-const PAPER = "rgb(251, 248, 241)"; // the built-in --bg, #fbf8f1
-const SURFACE = "rgb(255, 255, 255)"; // --surface, #ffffff
+const PAPER = "rgb(251, 247, 239)"; // the built-in --bg (Paper, light), #fbf7ef
+const SURFACE = "rgb(255, 254, 251)"; // --surface, #fffefb
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const style = (page: Page, sel: string, prop: string) => frame(page).locator(sel).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
@@ -60,8 +60,8 @@ test("an HTML applet with no CSS of its own is drawn in the theme, can use the p
     expect(parseFloat(await style(page, "#plain", "border-top-left-radius"))).toBeGreaterThan(6);
     expect(parseFloat(await style(page, "input", "font-size"))).toBeGreaterThanOrEqual(16);
     expect(await style(page, "th", "font-family")).toContain("Instrument Sans");
-    // a part's class works in plain HTML: Button's primary look
-    expect(await style(page, "#part", "border-top-left-radius")).toBe("999px");
+    // a part's class works in plain HTML: Button's primary look, its calm 10px corner (Soft, the default)
+    expect(await style(page, "#part", "border-top-left-radius")).toBe("10px");
     // the applet's own rule, of lower specificity than the part's (`button` against `.pa-button`, which sets gap: 8px),
     // still wins: the kit is in layers below it
     expect(await style(page, "#part", "gap")).toBe("3px");
@@ -125,38 +125,50 @@ test("an applet's own body width is its own, and a long bare button wraps instea
   } finally { await api(hubState(), "DELETE", `notes/${id}`); }
 });
 
-test("a theme note's look and its own tokens restyle an applet while it runs; deleting the note brings the default back", async ({ page }) => {
+test("a theme note restyles an applet while it runs, an older (v1) note too; deleting the note brings the default back", async ({ page }) => {
   const id = await opened(page, "Applets/Seed swap two", "html", PLAIN, "seed-swap-two", "Seed swap two", "Seed swap");
   const themeRows = async () => { const r = await api(hubState(), "GET", "notes?tag=parachute-theme"); return (Array.isArray(r) ? r : r.notes) as { id: string }[]; };
-  for (const n of await themeRows()) await api(hubState(), "DELETE", `notes/${n.id}`);
+  const clear = async () => { for (const n of await themeRows()) await api(hubState(), "DELETE", `notes/${n.id}`); };
+  await clear();
   try {
-    expect(await style(page, "#part", "border-top-left-radius")).toBe("999px");
-    // as an agent writes it: the book look, and one token of the person's own
-    await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "book", tokens: { "radius-button": "4px" } } } });
-    await expect.poll(() => style(page, "body", "background-color")).toBe("rgb(246, 241, 231)"); // book's paper, #f6f1e7
+    expect(await style(page, "#part", "border-top-left-radius")).toBe("10px");
+    // as an agent writes it today: Ink, Sharp corners
+    await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "ink", corners: "sharp" } } });
+    await expect.poll(() => style(page, "body", "background-color")).toBe("rgb(249, 250, 252)"); // Ink's ground, #f9fafc
     expect(await style(page, "#part", "border-top-left-radius")).toBe("4px");
-    expect(await style(page, "th", "border-bottom-style")).toBe("double"); // book's rule over a table
-    for (const n of await themeRows()) await api(hubState(), "DELETE", `notes/${n.id}`);
+    await clear();
     await expect.poll(() => style(page, "body", "background-color")).toBe(PAPER);
-    expect(await style(page, "#part", "border-top-left-radius")).toBe("999px");
+    // as an older Parachute wrote it: the book look with a token of the person's own. It reads as Paper, and the
+    // square buttons it asked for come through as Sharp corners (theme.ts fromV1)
+    await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: { look: "book", tokens: { "radius-button": "4px" } } } });
+    await expect.poll(() => style(page, "#part", "border-top-left-radius")).toBe("4px");
+    expect(await style(page, "body", "background-color")).toBe(PAPER);
+    await clear();
+    await expect.poll(() => style(page, "#part", "border-top-left-radius")).toBe("10px");
   } finally {
-    for (const n of await themeRows()) await api(hubState(), "DELETE", `notes/${n.id}`);
+    await clear();
     await api(hubState(), "DELETE", `notes/${id}`);
   }
 });
 
-test("Daylight is this screen's own: chosen in Settings it draws black on white here, and writes nothing to the theme note", async ({ page }) => {
+test("Daylight is this screen's own: switched on in Settings it draws black on white here, and writes nothing to the theme note", async ({ page }) => {
   const themeRows = async () => { const r = await api(hubState(), "GET", "notes?tag=parachute-theme"); return (Array.isArray(r) ? r : r.notes) as { id: string }[]; };
   const shellBg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const before = (await themeRows()).length;
   await page.goto("/settings/look");
-  await page.getByRole("radio", { name: /^Daylight/ }).check();
+  const daylight = page.getByRole("switch", { name: "Daylight" });
+  await daylight.click();
+  await expect(daylight).toHaveAttribute("aria-checked", "true");
   await expect.poll(shellBg).toBe("rgb(255, 255, 255)");
   expect(await themeRows()).toHaveLength(before);
+  // a field in focus is marked in Daylight too, where its border and fill don't change: a ring of the ink
+  const search = page.getByRole("searchbox", { name: "Preview search" });
+  await search.focus();
+  await expect.poll(() => search.evaluate((e) => getComputedStyle(e).boxShadow)).toContain("2px");
   // it stays on this device across a start
   await page.reload();
   await expect.poll(shellBg).toBe("rgb(255, 255, 255)");
-  await page.getByRole("radio", { name: "As the theme" }).check();
+  await page.getByRole("switch", { name: "Daylight" }).click();
   await expect.poll(shellBg).toBe(PAPER);
 });
 

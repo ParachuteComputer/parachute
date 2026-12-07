@@ -5,7 +5,7 @@ import { grantKey, type Grant } from "./grant";
 import { grow } from "../views/AppletScreen";
 import { failureOf } from "../vault/failure";
 import { VaultAuthError, VaultPermissionError, VaultUnreachableError } from "@openparachute/surface-client";
-import { DEFAULT_LOOK, DEFAULT_THEME, LOOKS, tokensOf } from "../theme/theme";
+import { DEFAULT_LOOK, DEFAULT_THEME, tokensOf } from "../theme/theme";
 
 describe("a page's embeds", () => {
   it("are at most 8, each name once; anything that isn't an embed is dropped", () => {
@@ -33,29 +33,37 @@ describe("a page's embeds", () => {
       expect(await embedKey({ ...base, ...changed }), JSON.stringify(changed)).not.toBe(k);
   });
   it("an embed gets the colours as #rrggbb, the density's values and the app's own fonts: no free text crosses", () => {
+    const base = tokensOf(DEFAULT_THEME, false);
     const t = embedTokens({ bg: "#ABC", surface: "rgb(1 2 3)", text: "#11223344", serif: "Secret words, serif", scheme: "light", density: "roomy", pad: "999px" });
     expect(t.bg).toBe("#aabbcc");
-    expect(t.surface).toBe(DEFAULT_THEME.colors.surface);
+    expect(t.surface).toBe(base.surface);
     expect(t.text).toBe("#112233");
     expect(t.serif).toBe(DEFAULT_THEME.fonts.serif);
     expect(t.pad).toBe("20px");
   });
-  it("an embed gets a built-in look's style values by its name, never the person's own tokens", () => {
-    const t = embedTokens({ look: "book", "line-head": "1px solid url(x)", "radius-card": "40px", scheme: "dark" });
-    expect(t["line-head"]).toBe(LOOKS.book.style["line-head"]);
-    expect(t["radius-card"]).toBe(LOOKS.book.style["radius-card"]);
-    expect(t.look).toBe("book");
+  it("an embed gets OKLCH-derived values by look name, never raw style tokens, and migrates legacy look names", () => {
+    const inkDark = tokensOf({ ...DEFAULT_THEME, look: "ink", scheme: "dark" }, true);
+    const t = embedTokens({ look: "ink", "radius-card": "40px", "shadow-card": "url(x)", scheme: "dark" });
+    expect(t.look).toBe("ink");
+    expect(t["radius-card"]).toBe(inkDark["radius-card"]);
+    expect(t["shadow-card"]).toBe(inkDark["shadow-card"]);
+    expect(t.ground).toBe(inkDark.ground);
+    // legacy / unknown look names fall back cleanly to paper; legacy daylight triggers Daylight mode
     const u = embedTokens({ look: "nonsense" });
     expect(u.look).toBe(DEFAULT_LOOK);
-    expect(u["line-row"]).toBe(LOOKS[DEFAULT_LOOK].style["line-row"]);
+    expect(u["radius-control"]).toBe("10px");
+    const d = embedTokens({ look: "daylight", scheme: "dark" });
+    expect(d.look).toBe("daylight");
+    expect(d.daylight).toBe("true");
+    expect(d.ground).toBe("#000000"); // Daylight on a dark host: white on black
+    expect(d.ink).toBe("#ffffff");
+    expect(embedTokens({ look: "daylight", scheme: "light" }).ground).toBe("#ffffff");
   });
-  it("an embed gets the host's sky at the host's hour, light or dark, never the record's own sky", () => {
+  it("an embed keeps the host's hour metadata cleanly", () => {
     const shell = tokensOf(DEFAULT_THEME, true, "evening");
-    const t = embedTokens({ ...shell, "sky-top": "#123456" });
-    for (const k of ["sky-top", "sky-mid", "sky-foot"] as const) expect(t[k]).toBe(shell[k]);
+    const t = embedTokens(shell as unknown as Record<string, string>);
     expect(t.hour).toBe("evening");
-    expect(embedTokens({ scheme: "light", hour: "nonsense" })["sky-top"]).toBe(tokensOf(DEFAULT_THEME, false, "midday")["sky-top"]);
-    expect(embedTokens({ look: "almanac", hour: "night" })["sky-top"]).toBe("var(--bg)");
+    expect(embedTokens({ scheme: "light", hour: "nonsense" }).hour).toBe("midday");
   });
 });
 
@@ -95,5 +103,15 @@ describe("telling a refused sign-in from a hub in trouble", () => {
     expect(refusedRefresh(new Error("refresh failed (429)"))).toBe(false);
     expect(refusedRefresh(new Error("refresh failed (503)"))).toBe(false);
     expect(refusedRefresh(new TypeError("Failed to fetch"))).toBe(false);
+  });
+});
+
+describe("an embed's accent", () => {
+  it("draws the same primary button as the app around it, for a preset or a custom hex, light or dark", () => {
+    for (const accent of ["terracotta", "slate", "#e0c040"]) for (const dark of [false, true]) {
+      const host = tokensOf({ ...DEFAULT_THEME, accent, scheme: dark ? "dark" : "light" }, dark) as unknown as Record<string, string>;
+      const t = embedTokens(host, accent);
+      for (const k of ["accent", "accent-solid", "primary", "on-accent", "accent-fill", "accent-text"]) expect(t[k], `${accent} ${dark ? "dark" : "light"} ${k}`).toBe(host[k]);
+    }
   });
 });

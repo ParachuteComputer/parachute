@@ -1,7 +1,7 @@
 // A place and the tabs (docs/LOOK.md, "Structure"), in a real browser against a real hub: a place written on the kit's
 // Page scrolls, as any phone app's list does (no pages to turn, no "2 of 3"); what you write in is pinned at its foot
 // and stays in reach as the place scrolls; a place that says so opens at its top each time it is shown; the bar's
-// places are tabs, the one you are in joined to the page.
+// places, the one you are in marked by a quiet wash.
 import { expect, test, type Locator, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 
@@ -31,11 +31,6 @@ export default function Leaves() {
 }
 `;
 
-// a wide place (two columns on a Mac): the hour's sky at its head, as every place
-const WIDE = `import { Page, Empty } from "parachute";
-export default function Wide() { return <Page title="Wide place" wide><Empty title="Nothing yet" /></Page>; }
-`;
-
 // the same place, but one that doesn't say where it opens: it is where the person left it, even after the app closes
 const ACORNS = CODE.replace(' start="first"', "").replace("function Leaves", "function Acorns").replace(/title="Leaves"/g, 'title="Acorns"');
 
@@ -56,7 +51,6 @@ const made: string[] = [];
 let talkId = "";
 let appletId = "";
 let acornsId = "";
-let wideId = "";
 test.beforeAll(async () => {
   for (let i = 0; i < 30; i++) made.push(((await api(hubState(), "POST", "notes", { path: `${FOLDER}Leaf ${String(i).padStart(2, "0")}`, content: "a leaf" })) as { id: string }).id);
   const note = await record(hubState(), "create", {
@@ -77,12 +71,6 @@ test.beforeAll(async () => {
   });
   talkId = talk.id;
   made.push(talk.id);
-  const wide = await record(hubState(), "create", {
-    path: `Applets/Wide ${stamp}`, extension: "tsx", tags: ["applet"], body: WIDE,
-    fields: { needs: 7, applet: { contract: 2, id: `wide-${stamp}`, name: "Wide place", glyph: "❦", access: [] } },
-  });
-  wideId = wide.id;
-  made.push(wide.id);
 });
 test.afterAll(async () => {
   const rows = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent(FOLDER)}&limit=100`)) as { id: string }[];
@@ -206,19 +194,6 @@ test("a talk on the kit's Pages scrolls on its own: it opens at the newest, foll
   await expect(app.locator(".pa-at, .pa-book")).toHaveCount(0);
 });
 
-test("a place has the hour's sky at its head, fading into the paper", async ({ page }) => {
-  await page.goto(`/v/${VAULT}/a/${wideId}`);
-  const start = page.getByRole("button", { name: "Open Wide place" });
-  await start.or(page.getByRole("button", { name: "Allow" })).first().waitFor();
-  if (await start.isVisible()) await start.click();
-  const allow = page.getByRole("button", { name: "Allow" });
-  if (await allow.isVisible().catch(() => false)) await allow.click();
-  const app = page.frameLocator('iframe[title="Wide place"]');
-  await expect(app.getByRole("heading", { name: "Wide place" })).toBeVisible({ timeout: 20_000 });
-  const inner = (await (await page.locator('iframe[title="Wide place"]').elementHandle())!.contentFrame())!;
-  expect(await inner.evaluate(() => getComputedStyle(document.body).backgroundImage)).toContain("linear-gradient");
-});
-
 /** At a page's head, the sidebar (beside its places, at its right edge) and the page just past it are one colour, row by
  *  row down the sky: no seam where the two meet (each channel within 3 of the other), once the place has settled. */
 async function oneSky(page: Page, where: string) {
@@ -243,16 +218,16 @@ async function oneSky(page: Page, where: string) {
     .catch((e: Error) => { throw new Error(`${e.message}\nworst row: ${last}`); });
 }
 
-test("the bar's places are tabs: the one you are in is the page's colour, joined to it; on a Mac they stand down the left edge on the page's own paper, and an applet takes the rest", async ({ page }) => {
+test("the bar's places: the one you are in is marked with the accent's quiet wash; on a Mac they stand down the left edge on the page's own paper, and an applet takes the rest", async ({ page }) => {
   await openLeaves(page);
   const bar = page.getByRole("navigation", { name: "Bar" });
-  // the list of applets: its tab is the one you are in
+  // the list of applets: its place is the one you are in, marked by the theme's --current-bg (T-589), the others bare
   await bar.getByRole("link", { name: /Applets/ }).click();
   const current = bar.locator('[aria-current="page"]');
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(bg);
-  // the desk the tabs hang from is not the page
-  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(bg);
+  const wash = await page.evaluate(() => { const d = document.createElement("div"); d.style.background = "var(--current-bg)"; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; });
+  await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(wash);
+  expect(wash).not.toBe(bg);
   // a phone: along the foot
   const foot = (await bar.boundingBox())!;
   expect(foot.y + foot.height).toBeGreaterThan(page.viewportSize()!.height - 2);
@@ -265,7 +240,7 @@ test("the bar's places are tabs: the one you are in is the page's colour, joined
   // on the page's own paper, not a slab of its own (Aaron 11-29: "the grey side bar on the desktop doesn't look great"):
   // it draws no ground of its own: the place you are in is a quiet wash, not a tab of the page, and what shows through
   // the sidebar is the sky the page beside it starts with (at a page's head the window is one sky, no seam)
-  expect(await bar.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  expect(["rgba(0, 0, 0, 0)", bg]).toContain(await bar.evaluate((e) => getComputedStyle(e).backgroundColor));
   await oneSky(page, "the list");
   await expect.poll(() => current.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(bg);
   // and every place one shape, the one you are in too: nothing moves as it changes

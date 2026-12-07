@@ -2,20 +2,44 @@
 // frame records, it lives on the person's side, so their agent can change it by writing that note, and the app keeps
 // the last copy it read, so it opens in their look even when the vault can't be reached.
 //
-//   live      the shell holds a live query on the record's tag (the vault's `subscribe`, over a WebSocket): a change to
-//             the note restyles the shell, the frame and every applet at once, without a restart or a poll. While the
-//             socket is down, the note is read again on the usual occasions (at start, when the frame area or Settings
-//             is shown).
-//   copy-on-write  the built-in theme until the first change: "Make this look mine" (or a change made in Settings) writes it,
-//             in full, into the home vault; from then on that note is the theme.
-//   applied   the shell sets the tokens on its own document; the frame and applets are sent them (theme events).
+//   live           the shell holds a live query on the record's tag (the vault's `subscribe`, over a WebSocket): a change
+//                  to the note restyles the shell, the frame and every applet at once, without a restart or a poll.
+//   copy-on-write  the built-in theme until the first change: "Make this look mine" (or a change made in Settings) writes it
+//                  into the home vault; from then on that note is the theme.
+//   applied        the shell sets the derived tokens on its own document; the frame and applets receive them as theme events.
 import { useSyncExternalStore } from "react";
 import type { Note } from "@openparachute/surface-client";
 import { plain, stripExt } from "../applet/contract";
 import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
-import { DEFAULT_THEME, hourOf, MOTION_CSS, SPACE, onScreen, recordOf, themeFrom, TOKEN_KEYS, TYPE_SCALE, tokensOf, withLook, withTodays, type Hour, type ScreenChoice, type Theme, type Tokens } from "./theme";
+import {
+  DEFAULT_THEME,
+  MOTION_CSS,
+  SPACE,
+  TOKEN_KEYS,
+  TYPE_SCALE,
+  deriveFromTheme,
+  hourOf,
+  migrateStoredTheme,
+  onScreen,
+  recordOf,
+  themeFrom,
+  tokensOf,
+  withAccent,
+  withLook,
+  withTodays,
+  type Corners,
+  type Density,
+  type DerivedTheme,
+  type Hour,
+  type LookName,
+  type Motion,
+  type Scheme,
+  type ScreenChoice,
+  type Theme,
+  type Tokens,
+} from "./theme";
 import { FONTS_CSS } from "./fonts";
 
 export const THEME_TAG = "parachute-theme";
@@ -24,14 +48,14 @@ export const THEME_KEY = "parachute.theme.v1";
 
 type Kept = { vault: string; theme: Theme; noteId: string | null };
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
-// The copy in memory is the one used; storage is where it outlasts the app. Read once, parsed (and held to the grammar)
+
+// The copy in memory is the one used; storage is where it outlasts the app. Read once, migrated through `fromV1()`
 // once per change, never per call.
 let memory: Kept | null | undefined;
 function kept(): Kept | null {
   if (memory !== undefined) return memory;
   try {
-    const v = JSON.parse(storage()?.getItem(THEME_KEY) ?? "null") as { vault?: unknown; theme?: unknown; noteId?: unknown } | null;
-    memory = v && typeof v.vault === "string" ? { vault: v.vault, theme: themeFrom({ theme: v.theme }), noteId: typeof v.noteId === "string" ? v.noteId : null } : null;
+    memory = migrateStoredTheme(storage()?.getItem(THEME_KEY) ?? null);
   } catch { memory = null; }
   return memory;
 }
@@ -55,9 +79,14 @@ const darkQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers
 // (slow to redraw, or grey only) gets Daylight by itself.
 export const SCREEN_KEY = "parachute.screen.v1";
 const einkQuery = () => (typeof matchMedia === "function" ? matchMedia("(update: slow), (monochrome)") : null);
-let screenHere: ScreenChoice | null | undefined; // read once, then kept here as it changes
+let screenHere: ScreenChoice | null | undefined;
 export function screenChoice(): ScreenChoice | null {
-  if (screenHere === undefined) { try { const v = storage()?.getItem(SCREEN_KEY); screenHere = v === "theme" || v === "daylight" ? v : null; } catch { screenHere = null; } }
+  if (screenHere === undefined) {
+    try {
+      const v = storage()?.getItem(SCREEN_KEY);
+      screenHere = v === "theme" || v === "daylight" ? v : null;
+    } catch { screenHere = null; }
+  }
   return screenHere;
 }
 /** What this screen draws now: its own choice, else Daylight on an e-paper screen, else the theme. */
@@ -68,11 +97,8 @@ export function setScreen(v: ScreenChoice) {
   bump();
 }
 
-// The part of the day the sky at a place's head follows (theme.ts hourOf). Looked at again when the app comes back to the
-// front and on each move to another screen (shell/App.tsx), never on a timer: a sky that turns while the person reads
-// would be a change they didn't make.
 let hourHere: Hour = hourOf();
-/** The sky follows the clock: when the part of the day has changed since it was last looked at, every screen gets the new sky. */
+/** Update `hour` on navigation / return to foreground (kept for backwards-compatible `theme.hour` readers). */
 export function lookAtTheHour() {
   const now = hourOf();
   if (now === hourHere) return;
@@ -81,8 +107,14 @@ export function lookAtTheHour() {
 }
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") lookAtTheHour(); });
 
-/** The tokens as applied now: the theme (or Daylight, on this screen), in the palette the device's scheme (or the record) picks, under the hour's sky. */
-export const tokensNow = (): Tokens => tokensOf(onScreen(themeNow().theme, screenNow()), !!darkQuery()?.matches, hourHere);
+/** The effective theme on this screen (combining the vault/built-in theme with this device's Daylight choice). */
+export const effectiveThemeNow = (): Theme => onScreen(themeNow().theme, screenNow());
+
+/** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
+export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
+
+/** The tokens as applied now: OKLCH-derived from the effective theme and the device's light/dark scheme. */
+export const tokensNow = (): Tokens => tokensOf(effectiveThemeNow(), !!darkQuery()?.matches, hourHere);
 
 // ── the store ──
 
@@ -96,6 +128,7 @@ function bump() {
   applyToDocument();
   listeners.forEach((f) => f());
 }
+
 /** Put the tokens on the shell's own document (inline on <html>, over styles.css). Only when they changed. */
 export function applyToDocument() {
   if (typeof document === "undefined") return;
@@ -107,10 +140,9 @@ export function applyToDocument() {
   for (const k of TOKEN_KEYS) s.setProperty(`--${k}`, t[k]);
   for (const [k, v] of Object.entries(TYPE_SCALE)) s.setProperty(`--fs-${k}`, `calc(var(--size) * ${v})`);
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
-  s.setProperty("--row", "calc(var(--size) * 3.25)");
+  s.setProperty("--row", "calc(var(--size) * 3.5)");
   s.setProperty("color-scheme", t.scheme);
-  // how things move: the curves and times once, in a sheet (so the device's reduce-motion can still them), and the
-  // theme's choice on the root
+  // motion curves & 4 canonical timing tokens (+ compat aliases), once
   if (!document.getElementById("pa-motion")) {
     const m = document.createElement("style");
     m.id = "pa-motion";
@@ -127,6 +159,8 @@ export function applyToDocument() {
   document.documentElement.dataset.motion = t.motion;
   document.documentElement.dataset.hour = t.hour;
   document.documentElement.dataset.look = t.look;
+  document.documentElement.dataset.corners = t.corners;
+  document.documentElement.dataset.daylight = t.daylight;
 }
 darkQuery()?.addEventListener?.("change", () => bump());
 einkQuery()?.addEventListener?.("change", () => bump());
@@ -137,12 +171,13 @@ export function subscribeTheme(f: () => void): () => void {
 }
 export function useTheme() {
   useSyncExternalStore(subscribeTheme, () => `${rev}:${homeVault()?.key ?? ""}`);
-  return { ...themeNow(), tokens: tokensNow(), read, live };
+  return { ...themeNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
 }
 
 /** The theme note among those tagged so: the only one, else the one at the usual path (two elsewhere: none). */
 const pick = (rows: Note[]) => (rows.length === 1 ? rows[0] : rows.find((r) => stripExt(r.path ?? "") === THEME_PATH) ?? null);
 const themeOf = (n: Note | null) => (n && plain(n.metadata) ? (n.metadata as Record<string, unknown>).theme ?? null : null);
+
 /** Take what the vault holds now as the theme (or none). */
 function take(vault: string, rows: Note[]) {
   const n = pick(rows);
@@ -152,8 +187,9 @@ function take(vault: string, rows: Note[]) {
 }
 
 let generation = 0;
-// read from the copy kept of it (vault/readCache.ts), and again when the hub's answer differs
+// read from the copy kept of it (vault/readCache.ts), and again when the server's answer differs
 onFresh((vault, key) => { if (vault === homeVault()?.key && /[?&]tag=parachute-theme(?:&|$)/.test(key)) void readTheme(); });
+
 /** Read the record again. A read a newer one (or a change of home) overtook is dropped. */
 export async function readTheme(): Promise<void> {
   const home = homeVault();
@@ -175,7 +211,6 @@ export function watchTheme(): () => void {
   const home = homeVault();
   if (!home) return () => {};
   const rows = new Map<string, Note>();
-  // a live change is newer than any read still on its way: that read is dropped (readTheme's generation)
   const now = () => { if (homeVault()?.key === home.key) { generation++; take(home.key, [...rows.values()]); } };
   let stop: () => void = () => {};
   try {
@@ -190,8 +225,8 @@ export function watchTheme(): () => void {
   return () => { stop(); if (live) { live = false; bump(); } };
 }
 
-/** Change the theme (a tap's): read the record as it is now, change only what was asked, and write it back. The first
- *  change writes the built-in theme in full, with the change, as the person's own (copy-on-write). */
+/** Change the theme (a tap's): read the record as it is now, upgrade any v1 fields, change only what was asked, and
+ *  write it back. The first change writes the built-in theme in full, with the change, as the person's own (copy-on-write). */
 async function changeTheme(change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
   const home = homeVault();
   if (!home) throw new Error("There's no main vault yet.");
@@ -206,20 +241,29 @@ async function changeTheme(change: (raw: Record<string, unknown>) => Record<stri
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), theme }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
   } else {
     const theme = change(recordOf(DEFAULT_THEME));
-    await c.createNote({ path: THEME_PATH, content: "The look of the Parachute app: its look, colours, fonts and density. See docs/THEME.md.", tags: [THEME_TAG], metadata: { theme } } as Parameters<typeof c.createNote>[0]);
+    await c.createNote({ path: THEME_PATH, content: "The look of the Parachute app: its look, accent, corners, density and appearance. See docs/THEME.md.", tags: [THEME_TAG], metadata: { theme } } as Parameters<typeof c.createNote>[0]);
   }
   await readTheme();
 }
 
 /** Copy the built-in theme into the home vault, to change it there (by hand, or by the person's agent). */
 export const makeThemeMine = () => changeTheme((r) => r);
-export const setDensity = (density: Theme["density"]) => changeTheme((r) => ({ ...r, density }));
-export const setScheme = (scheme: Theme["scheme"]) => changeTheme((r) => ({ ...r, scheme }));
-export const setMotion = (motion: Theme["motion"]) => changeTheme((r) => ({ ...r, motion }));
-/** Another built-in look: its palettes and style, over which the colours the person chose stay (theme.ts withLook). */
-export const setLook = (look: Theme["look"]) => changeTheme((r) => withLook(r, look));
+export const setLook = (look: LookName) => changeTheme((r) => withLook(r, look));
+export const setScheme = (scheme: Scheme) => changeTheme((r) => ({ ...r, scheme }));
+export const setAccent = (accent: string) => changeTheme((r) => withAccent(r, accent));
+export const setCorners = (corners: Corners) => changeTheme((r) => ({ ...r, corners }));
+export const setDensity = (density: Density) => changeTheme((r) => ({ ...r, density }));
+export const setMotion = (motion: Motion) => changeTheme((r) => ({ ...r, motion }));
+export const setDaylight = (daylight: boolean) => changeTheme((r) => ({ ...r, daylight }));
 
 /** Signing out of a vault: the copy kept from it goes. */
 export function forgetVaultTheme(vault: string) {
   if (kept()?.vault === vault) { memory = null; try { storage()?.removeItem(THEME_KEY); } catch { /* nothing kept */ } bump(); }
+}
+
+/** Test-only helper to clear cached memory state when simulating fresh app loads from localStorage. */
+export function _resetThemeStoreForTest() {
+  memory = undefined;
+  screenHere = undefined;
+  appliedCss = "";
 }

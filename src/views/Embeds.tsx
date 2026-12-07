@@ -32,7 +32,7 @@ import { vaultDeps } from "../applet/vaultDeps";
 import { ownFolder } from "../applet/discovery";
 import { stripExt } from "../applet/contract";
 import { pageMarks } from "../applet/pageMark";
-import { tokensNow } from "../theme/store";
+import { effectiveThemeNow, tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import { clientFor } from "../vault/client";
@@ -291,7 +291,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
     };
     return createRouter([
       createVaultModule({ listPaths: watch(deps.listPaths), getNote: watch(deps.getNote), search: watch(deps.search), query: deps.query && watch(deps.query), create: deps.create && watch(deps.create), save: deps.save && watch(deps.save), attachments: deps.attachments, file: deps.file }, { name: found.rec.vault }),
-      createThemeModule({ theme: () => embedTokens(tokensNow() as unknown as Record<string, string>) }),
+      createThemeModule({ theme: () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent) }),
       createPageModule((l) => setHeight(Math.max(EMBED_MIN, Math.min(EMBED_MAX, l.height)))),
     ]);
   }, [found.rec.key, found.noteId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -304,7 +304,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
 }
 
 function EmbedIframe({ html, name, router, grant, ready, height, props, onPageStopped }: { html: string; name: string; router: ReturnType<typeof createRouter>; grant: ReturnType<typeof resolvedOf>; ready: unknown; height: number; props: Record<string, unknown>; onPageStopped: () => void }) {
-  const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>);
+  const tokens = () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent);
   const srcDoc = useMemo(() => buildSrcdoc(html, { kitSource: KIT, headExtra: frameHead(cssOf(tokens() as never), { page: false }) }), [html]); // eslint-disable-line react-hooks/exhaustive-deps
   const { frame, stopped, onLoad, srcDoc: live } = useSealedFrame({ srcDoc, router, grant, ready, stopOnViolation: true, tokens, onSession: (s) => { session.current = s; } });
   const session = useRef<{ sendEvent(e: string, d: unknown): void } | null>(null);

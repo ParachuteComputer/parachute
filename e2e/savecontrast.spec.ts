@@ -47,3 +47,32 @@ test("Capture's Save: its words stand out from its fill on every frame, through 
   const rows = await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent("Inbox/")}&include_content=true&limit=50`) as { id: string; content?: string }[];
   for (const r of rows.filter((x) => x.content?.includes(`Contrast check ${stamp}`))) await api(hubState(), "DELETE", `notes/${r.id}`);
 });
+
+// the other way: the first words typed turn Save on. Its words go light at once, so its fill must not fade in under
+// them (a slow screen met the first test's tap still in this fade)
+test("Capture's Save: turned on by the first words typed, its words stand out from its fill on every frame", async ({ page }) => {
+  await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
+  const app = page.frameLocator("iframe.applet-frame:visible");
+  const box = app.getByLabel("Write it down");
+  await box.fill("");
+  const save = app.getByRole("button", { name: /^Save/ });
+  await expect(save).toBeDisabled();
+  await save.evaluate((el) => {
+    const w = window as unknown as { samples: { color: string; bg: string }[]; sampling: boolean };
+    w.samples = []; w.sampling = true;
+    const tick = () => { const c = getComputedStyle(el); w.samples.push({ color: c.color, bg: c.backgroundColor }); if (w.sampling) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  });
+  await box.fill("A first word");
+  await expect(save).toBeEnabled();
+  await page.waitForTimeout(400);
+  const lows = await save.evaluate(() => {
+    const w = window as unknown as { samples: { color: string; bg: string }[]; sampling: boolean };
+    w.sampling = false;
+    const rgb = (s: string) => s.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const lum = ([r, g, b]: number[]) => { const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    return w.samples.map((s) => { const [a, b] = [lum(rgb(s.color)), lum(rgb(s.bg))].sort((x, y) => y - x); return { r: (a + 0.05) / (b + 0.05), s }; }).filter((x) => x.r < 3);
+  });
+  expect(lows, JSON.stringify(lows[0])).toEqual([]);
+  await box.fill("");
+});

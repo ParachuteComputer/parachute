@@ -12,7 +12,7 @@ import { hasHidden, hasOnly, plain } from "./contract.ts";
 import { canonical as canonicalJson } from "./grant.ts";
 import { sha256Hex } from "./needs.ts";
 import type { Rule } from "./manifest.ts";
-import { COLOR_KEYS, DEFAULT_LOOK, DEFAULT_THEME, DENSITY, DENSITY_KEYS, FONT_KEYS, HOURS, LOOK_NAMES, LOOKS, type Density, type Hour, type LookName } from "../theme/theme.ts";
+import { ACCENT_PRESET_KEYS, COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
 
 export type Embed = { name: string; record: string; props: Record<string, unknown> };
 export const MAX_EMBEDS = 8;
@@ -55,28 +55,55 @@ export const grantInVault = (subject: string, vaultSubjectPrefix: string, key: s
 export const embedKey = (what: { hub: string; vault: string; record: string; allow: Rule[]; props: Record<string, unknown> }) =>
   sha256Hex(canonicalJson({ v: 1, kind: "embed", hub: what.hub, vault: what.vault, record: what.record, allow: what.allow.map((r) => ({ path: r.path, verbs: [...r.verbs].sort() })), props: what.props }));
 
-/** The look an embed gets: the colours, each as #rrggbb (anything else is the built-in one), the density's values, and
- *  the app's own fonts. The theme record is free text an agent can write, so only these cross (docs/design/EMBED.md). */
-export function embedTokens(t: Record<string, string>): Record<string, string> {
+/** The look an embed gets: derived from the host's look/scheme/accent/corners/density/daylight with colours sanitized to
+ *  #rrggbb and always the app's own fonts. The theme record is free text an agent can write, so only safe derived values
+ *  cross (docs/design/EMBED.md). */
+export function embedTokens(t: Record<string, string>, accentSeed?: string): Record<string, string> {
+  const rawLook = typeof t.look === "string" ? t.look.trim().toLowerCase() : "";
+  const look: LookName = (LOOK_NAMES as readonly string[]).includes(rawLook) ? (rawLook as LookName) : DEFAULT_LOOK;
+  const daylight = t.daylight === "true" || rawLook === "daylight";
   const dark = t.scheme === "dark";
-  const out: Record<string, string> = { scheme: dark ? "dark" : "light", density: ["compact", "regular", "roomy"].includes(t.density) ? t.density : "regular" };
-  // a colour that doesn't come as hex falls back to the host's built-in look's own
-  const own = LOOKS[(LOOK_NAMES as readonly string[]).includes(t.look) ? (t.look as LookName) : DEFAULT_LOOK];
-  for (const k of COLOR_KEYS) {
-    const v = typeof t[k] === "string" ? t[k].trim() : "";
-    const six = /^#[0-9a-f]{6}$/i.test(v) ? v : /^#[0-9a-f]{3}$/i.test(v) ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}` : /^#[0-9a-f]{8}$/i.test(v) ? v.slice(0, 7) : null;
-    out[k] = (six ?? (dark ? own.dark : own.colors)[k]).toLowerCase();
+  const density: Density = typeof t.density === "string" && (DENSITIES as readonly string[]).includes(t.density) ? (t.density as Density) : "regular";
+  const corners: Corners = typeof t.corners === "string" && (CORNERS as readonly string[]).includes(t.corners) ? (t.corners as Corners) : "soft";
+  const hour: Hour = typeof t.hour === "string" && (HOURS as readonly string[]).includes(t.hour) ? (t.hour as Hour) : "midday";
+
+  const hex6 = (raw: unknown): string | null => {
+    const v = typeof raw === "string" ? raw.trim() : "";
+    if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(v)) return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toLowerCase();
+    if (/^#[0-9a-f]{8}$/i.test(v)) return v.slice(0, 7).toLowerCase();
+    return null;
+  };
+
+  // the theme's own accent setting (a preset's name or a hex), not the host's derived accent: derived again from the
+  // derived text colour, the primary button's fill and ink would not match the app's around the embed
+  const seed = typeof accentSeed === "string" ? accentSeed.trim().toLowerCase() : "";
+  const accent = (ACCENT_PRESET_KEYS as readonly string[]).includes(seed) ? seed : hex6(seed) ?? hex6(t.accent) ?? DEFAULT_ACCENT;
+  const overrides: Partial<Palette> = {};
+  if (!daylight) {
+    for (const k of COLOR_KEYS) {
+      const clean = hex6(t[k]);
+      if (clean) overrides[k] = clean;
+    }
+  }
+
+  const derived = tokensOf({
+    look,
+    scheme: dark ? "dark" : "light",
+    accent,
+    corners,
+    density,
+    motion: daylight || t.motion === "still" ? "still" : "flowing",
+    daylight,
+    fonts: { ...DEFAULT_THEME.fonts },
+    ...(Object.keys(overrides).length ? (dark ? { dark: overrides } : { colors: overrides }) : {}),
+  }, dark, hour);
+
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(derived)) {
+    if (typeof v === "string") out[k] = v;
+    else if (typeof v === "boolean") out[k] = v ? "true" : "false";
   }
   for (const k of FONT_KEYS) out[k] = DEFAULT_THEME.fonts[k];
-  for (const k of DENSITY_KEYS) out[k] = DENSITY[out.density as Density][k];
-  // how the parts are drawn: a built-in look's own values, by its name (the record's own style tokens don't come along)
-  const look = LOOKS[(LOOK_NAMES as readonly string[]).includes(t.look) ? (t.look as LookName) : DEFAULT_LOOK];
-  Object.assign(out, look.style, dark ? look.darkStyle : {});
-  // the hour's sky, as the host has it (a built-in look's own, never the record's)
-  const hour: Hour = (HOURS as readonly string[]).includes(t.hour) ? (t.hour as Hour) : "midday";
-  const skies = dark ? look.darkSkies : look.skies;
-  if (skies) { out["sky-top"] = skies[hour][0]; out["sky-mid"] = skies[hour][1]; out["sky-foot"] = skies[hour][2]; }
-  out.hour = hour;
-  out.look = (LOOK_NAMES as readonly string[]).includes(t.look) ? t.look : DEFAULT_LOOK;
   return out;
 }

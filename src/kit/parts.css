@@ -1,382 +1,341 @@
-/* The parts (src/kit/parts.tsx), built only on the theme's tokens (src/theme/theme.ts): the palette, the faces, the
-   density, and the style tokens a look sets (how rules, corners, depth and labels are drawn: theme.ts STYLE_TOKENS,
-   LOOKS). Every class starts `pa-`, so an applet's own CSS can sit beside it. How the parts move is at the end ("Motion"), on the theme's curves and times only. */
-/* In the parts layer (base.css says the order): above the base and the note renderer, below the app's own screens and any
-   applet's own CSS, which wins over a part whatever its specificity. */
+/* The parts (src/kit/parts.tsx), built only on OKLCH-derived theme tokens (src/theme/theme.ts).
+   Typography rule: Sans for using (list rows, labels, timestamps, inputs, buttons), Literata serif for reading prose
+   (.pa-note, quotes), Fraunces display for naming a place once (.pa-title).
+   Controls use 10px default radius (--radius-control / --radius-input); pills (--radius-pill) are reserved for chips
+   and toasts. Daylight collapses tonal fills via derived tokens alone — zero per-component Daylight overrides here. */
 @layer parachute.base, parachute.parts, parachute.app;
 @layer parachute.parts {
-.pa-days { display: block; margin: 0 0 var(--gap); color: var(--text); }
+.pa-days { display: block; margin: 0 0 var(--gap); color: var(--ink); }
 .pa-days svg { display: block; height: calc(var(--size) * 3.6 * var(--pa-days-h, 1)); width: auto; max-width: 100%; }
-.pa-days .pa-mark { fill: var(--text); }
-.pa-days .pa-base { fill: var(--muted); }
+.pa-days .pa-mark { fill: var(--ink); }
+.pa-days .pa-base { fill: var(--ink-muted); }
 .pa-days .pa-today { fill: var(--accent); }
-.pa-days figcaption, .pa-days-label { margin-top: 2px; font: italic var(--fs-small) var(--serif); color: var(--muted); }
+.pa-days figcaption, .pa-days-label { margin-top: 2px; font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
 
+/* Lists: clean sans row titles, indented hairline dividers aligned to text column, instant press highlight */
 .pa-list { margin: 0 0 var(--gap); }
-.pa-list-label { margin: 0 0 4px; font: italic 400 var(--fs-body) var(--serif); color: var(--muted); }
-.pa-list ul { list-style: none; margin: 0; padding: 0; border-top: var(--line-head); }
-.pa-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0 12px; width: 100%; padding: calc(var(--gap) * .6) 0;
-  border: 0; border-bottom: var(--line-row); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-button.pa-row:active, a.pa-row:active { background: var(--tint); }
-/* a row that is a link (the app's own lists of notes): no underline, and a held finger doesn't select or preview */
+.pa-list-label { margin: 0 0 6px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-list ul { list-style: none; margin: 0; padding: 0; border-top: var(--divider-w) solid var(--line); }
+/* an unrendered row is guessed a little taller than a row with a meta line (about 3.9em): a guess under the real height
+   leaves a scroll to the end short of it, one over is clamped by the browser */
+.pa-list li { position: relative; content-visibility: auto; contain-intrinsic-size: auto 4.2em; }
+.pa-row { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; width: 100%;
+  min-height: var(--row); padding: calc(var(--gap) * .65) var(--pa-row-pad-x, 0px);
+  border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* Indented divider hairline: spans full width on text-only rows, indents past 38px mark + 12px gap when icons/avatars sit */
+.pa-row::after { content: ""; position: absolute; right: var(--pa-row-pad-x, 0px); bottom: 0; left: var(--pa-row-pad-x, 0px);
+  height: var(--divider-w); background: var(--line); pointer-events: none; }
+.pa-list:has(.pa-row-mark) .pa-row::after { left: calc(var(--pa-row-pad-x, 0px) + 50px); }
+.pa-list li:last-child .pa-row::after { display: none; }
+/* Immediate crisp press highlight — zero 160ms ease lag */
+button.pa-row:active, a.pa-row:active { transition: none; background: var(--fill); }
 a.pa-row { text-decoration: none; -webkit-touch-callout: none; user-select: none; }
 div.pa-row { cursor: default; }
-.pa-row-mark { grid-row: 1 / 3; box-sizing: border-box; display: inline-grid; place-items: center; width: 2.3em; height: 2.3em; border: 1px solid var(--text); border-radius: 50%;
-  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--line); background: var(--surface); font: var(--fs-lead) var(--serif); font-variant-emoji: text; }
-.pa-row-title { grid-column: 2; font: 500 var(--fs-lead)/1.3 var(--serif); overflow-wrap: anywhere; }
-.pa-row-meta { grid-column: 2; font-size: var(--fs-small); color: var(--muted); overflow-wrap: anywhere; }
-.pa-row-aside { grid-column: 3; grid-row: 1; font: italic var(--fs-small) var(--serif); color: var(--muted); white-space: nowrap; }
-.pa-row:not(:has(.pa-row-mark)) { grid-template-columns: 1fr auto; }
+/* Clean mark — no Victorian double-ring medallion border */
+.pa-row-mark { grid-row: 1 / 3; box-sizing: border-box; display: inline-grid; place-items: center; width: 38px; height: 38px;
+  border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill);
+  color: var(--ink-muted); font: 600 var(--fs-body)/1 var(--sans); font-variant-emoji: text; }
+.pa-row-mark.pa-check { border-radius: var(--radius-pill); border: var(--border-w) solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.pa-row-mark.pa-check.pa-on { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+.pa-row-title { grid-column: 2; font: 500 var(--fs-body)/1.3 var(--sans); letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
+.pa-row-meta { grid-column: 2; font: 400 var(--fs-small)/1.35 var(--sans); color: var(--ink-muted); overflow-wrap: anywhere; }
+.pa-row-aside { grid-column: 3; grid-row: 1; font: 400 var(--fs-label)/1.2 var(--sans); color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pa-row:not(:has(.pa-row-mark)) { grid-template-columns: minmax(0, 1fr) auto; }
 .pa-row:not(:has(.pa-row-mark)) .pa-row-title, .pa-row:not(:has(.pa-row-mark)) .pa-row-meta { grid-column: 1; }
 .pa-row:not(:has(.pa-row-mark)) .pa-row-aside { grid-column: 2; }
 /* in a list where some rows have a mark, a row without one keeps the marks' column, so every title lines up */
-.pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) { grid-template-columns: calc(var(--fs-lead) * 2.3) 1fr auto; }
+.pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) { grid-template-columns: 38px minmax(0, 1fr) auto; }
 .pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) :is(.pa-row-title, .pa-row-meta) { grid-column: 2; }
 .pa-list:has(.pa-row-mark) .pa-row:not(:has(.pa-row-mark)) .pa-row-aside { grid-column: 3; }
 
-.pa-card { margin: 0 0 var(--gap); padding: calc(var(--pad) * .8) var(--pad); background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges);
+.pa-card { margin: 0 0 var(--gap); padding: var(--pad); background: var(--surface); border: var(--border-w) solid var(--card-border);
   border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
-.pa-card-title { margin: 0 0 2px; font: 600 var(--fs-lead) var(--serif); }
+.pa-card-title { margin: 0 0 4px; font: 600 var(--fs-lead)/1.3 var(--sans); letter-spacing: -.01em; color: var(--ink); }
 .pa-card > :last-child { margin-bottom: 0; }
-.pa-card p { margin: 0 0 6px; color: var(--muted); }
+.pa-card p { margin: 0 0 6px; color: var(--ink-muted); }
 
-.pa-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0 0 var(--gap); }
-.pa-field-label { font: italic var(--fs-small) var(--serif); color: var(--muted); }
-.pa-field-row { display: flex; align-items: stretch; gap: 12px; }
-.pa-field input { flex: 1; min-width: 0; padding: var(--field-pad); border: var(--entry-line); border-width: var(--field-edges); border-radius: var(--radius-entry);
-  background: var(--entry-fill); font: var(--fs-lead) var(--serif); color: var(--text); outline: none; }
-/* focused: the line darkens and thickens below (a box keeps its edge) */
-.pa-field input:focus { border-color: var(--text); box-shadow: 0 1px 0 var(--text); }
-.pa-field-action { min-height: 36px; padding: 5px 16px; border: 1px solid var(--primary); border-radius: var(--radius-button); background: var(--primary); color: var(--on-primary);
+/* Fields & inputs: quiet --fill, 10px default radius, collapses to 2px rule in Daylight */
+.pa-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 0 var(--gap); }
+.pa-field-label { font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-field-row { display: flex; align-items: stretch; gap: 8px; }
+.pa-field input { flex: 1; min-width: 0; min-height: 38px; padding: 8px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
+  background: var(--fill); font: var(--fs-body)/1.3 var(--sans); color: var(--ink); outline: none; }
+.pa-field input:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
+.pa-field-action { min-height: 38px; padding: 0 14px; border: var(--border-w) solid var(--accent-solid); border-radius: var(--radius-control); background: var(--accent-solid); color: var(--on-accent);
   font: 600 var(--fs-small) var(--sans); cursor: pointer; }
-/* not yet (nothing written): a quiet outline, not a grey block */
-.pa-field-action:disabled { border-color: var(--line); background: none; color: var(--muted); cursor: default; }
+.pa-field-action:disabled { border-color: var(--line); background: var(--fill); color: var(--ink-muted); cursor: default; }
 
-.pa-empty { display: grid; justify-items: center; gap: 4px; padding: var(--gap) 0; color: var(--muted); font: italic var(--fs-lead) var(--serif); text-align: center; }
+.pa-empty { display: grid; justify-items: center; gap: 6px; padding: var(--gap) 0; color: var(--ink-muted); font: var(--fs-body)/1.45 var(--sans); text-align: center; }
 .pa-empty p { margin: 0; }
-.pa-sprig { width: 120px; height: 46px; color: var(--muted); }
-.pa-sprig-canopy { fill: var(--primary); stroke: var(--primary); stroke-width: 1; }
+.pa-sprig { width: 120px; height: 46px; color: var(--ink-muted); }
+.pa-sprig-canopy { fill: var(--accent-solid); stroke: var(--accent-solid); stroke-width: 1; }
 
-.pa-note { font: var(--fs-lead)/1.6 var(--serif); color: var(--text); overflow-wrap: anywhere; }
-.pa-note h1 { margin: 0 0 6px; font: var(--title-weight) var(--fs-title)/1.1 var(--serif); }
-.pa-note h1::first-letter { color: var(--accent); }
-/* headings inside a note are headings: on the scale, in the reading face, each bigger than the words under it (a `##`
-   was a 12 px label until T-476's polish, smaller than its own paragraph); the small label is the fourth level's */
-.pa-note h2 { margin: calc(var(--gap) * 1.6) 0 4px; font: 600 var(--fs-head)/1.25 var(--serif); }
-.pa-note h3 { margin: calc(var(--gap) * 1.2) 0 2px; font: 600 var(--fs-lead)/1.3 var(--serif); }
-.pa-note :is(h4, h5, h6) { margin: var(--gap) 0 2px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform);
-  font-variant-caps: var(--label-caps); color: var(--label-ink); }
-/* a reading measure (about 70 characters), however wide the page; paragraphs a little apart, none hanging off either end */
-.pa-note { max-width: 36em; }
-.pa-note p { margin: 0 0 .75em; }
+/* Note prose: Literata serif shines in clean reading measure; Fraunces names the top heading */
+.pa-note { font: 400 var(--fs-lead)/1.65 var(--serif); color: var(--ink); overflow-wrap: anywhere; max-width: 36em; }
+.pa-note h1 { margin: 0 0 10px; font: var(--title-weight) var(--fs-title)/1.12 var(--display, var(--serif)); letter-spacing: -.02em; }
+.pa-note h2 { margin: calc(var(--gap) * 1.6) 0 6px; font: 600 var(--fs-head)/1.25 var(--serif); letter-spacing: -.01em; }
+.pa-note h3 { margin: calc(var(--gap) * 1.2) 0 4px; font: 600 var(--fs-body)/1.3 var(--sans); }
+.pa-note :is(h4, h5, h6) { margin: var(--gap) 0 2px; font: 600 var(--fs-label) var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-note p { margin: 0 0 .85em; }
 .pa-note > :first-child, .pa-note > .prose-note > :first-child { margin-top: 0; }
 .pa-note > :last-child, .pa-note > .prose-note > :last-child { margin-bottom: 0; }
 .pa-note ul, .pa-note ol { padding-left: 1.4em; }
-.pa-note a { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; cursor: pointer; }
-.pa-note blockquote { margin: var(--gap) 0; padding: 0 0 0 14px; border-left: var(--line-quote); font-style: italic; color: var(--muted); }
+.pa-note a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; cursor: pointer; }
+.pa-note blockquote { margin: var(--gap) 0; padding: 10px 14px; border-left: 3px solid var(--accent); border-radius: 0 var(--radius-input) var(--radius-input) 0; background: var(--accent-fill); font-style: italic; color: var(--accent-text); }
+.pa-note blockquote p { margin: 0; }
 .pa-note code, .pa-note pre { font-family: var(--mono); font-size: .88em; }
-.pa-note pre { overflow-x: auto; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-field); }
-.pa-note table { border-collapse: collapse; } .pa-note td, .pa-note th { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: left; }
-/* a table's first column starts at the text's own margin */
+.pa-note :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--fill); }
+.pa-note pre { overflow-x: auto; padding: 12px 14px; background: var(--fill); border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); }
+.pa-note table { border-collapse: collapse; } .pa-note td, .pa-note th { padding: 4px 10px; border-bottom: var(--divider-w) solid var(--line); text-align: left; }
 .pa-note :is(td, th):first-child { padding-left: 0; }
 .pa-note img { max-width: 100%; }
 
-/* Link and Linked (links.tsx): a link in the accent; held, it asks Open with…, so the webview's own menu stays away */
-.pa-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer;
-  -webkit-touch-callout: none; }
+/* Link and Linked (links.tsx) */
+.pa-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; -webkit-touch-callout: none; }
 .pa-note-link { text-decoration-style: dotted; }
 
-/* List's newer parts: a long list draws only the rows near the screen (content-visibility), a count after the title,
-   a row in bold for what is new, the row open now, a line in the accent under it, and More under the last row */
-.pa-list li { content-visibility: auto; contain-intrinsic-size: auto 3.6em; }
-/* a row with a second button beside its tap (Row.action): the row, then the button, on one line */
-.pa-list li.pa-has-action { display: flex; align-items: center; gap: 8px; border-bottom: var(--line-row); }
-.pa-list li.pa-has-action > .pa-row { flex: 1; min-width: 0; border-bottom: 0; }
-.pa-row-action { flex: none; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius, 8px); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-small); cursor: pointer; }
-.pa-row-action:hover { background: var(--tint); color: var(--text); }
-.pa-row-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.pa-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.pa-strong .pa-row-title { font-weight: 700; }
+/* List actions, current state, badges */
+.pa-list li.pa-has-action { display: flex; align-items: center; gap: 8px; }
+.pa-list li.pa-has-action::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: var(--divider-w); background: var(--line); pointer-events: none; }
+.pa-list:has(.pa-row-mark) li.pa-has-action::after { left: 50px; }
+.pa-list li:last-child.pa-has-action::after { display: none; }
+.pa-list li.pa-has-action > .pa-row { flex: 1; min-width: 0; }
+.pa-list li.pa-has-action > .pa-row::after { display: none; }
+.pa-row-action { flex: none; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--ink-muted); font: 500 var(--fs-small) var(--sans); cursor: pointer; }
+.pa-row-action:hover { background: var(--tint); color: var(--ink); }
+.pa-row-action:focus-visible, .pa-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pa-strong .pa-row-title { font-weight: 650; }
 .pa-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.pa-row[aria-current="true"] { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; background: var(--tint); }
-.pa-badge { margin-left: 8px; padding: 0 7px; border: 1.5px solid var(--text); border-radius: 999px; font: 600 var(--fs-label) var(--sans); vertical-align: .15em; }
-/* what wants the person: in the coral of the next thing, as Home's "Wants you" (the accent is for links) */
-.pa-row-under { grid-column: 1 / -1; font-size: var(--fs-small); color: var(--primary, var(--accent)); }
-.pa-row:not(:has(.pa-row-mark)) .pa-row-under { grid-column: 1 / -1; }
-.pa-more { display: block; margin: var(--gap) auto 0; padding: 5px 16px; border: var(--button-line); border-radius: var(--radius-button); background: var(--button-fill);
-  color: var(--text); font: var(--fs-small) var(--sans); cursor: pointer; }
+.pa-row[aria-current="true"] { background: var(--current-bg); color: var(--current-ink); }
+.pa-row[aria-current="true"] :is(.pa-row-title, .pa-row-meta, .pa-row-aside) { color: inherit; }
+.pa-badge { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: var(--radius-pill); background: var(--accent-solid); color: var(--on-accent); font: 600 var(--fs-label)/1.5 var(--sans); vertical-align: .1em; font-variant-numeric: tabular-nums; }
+.pa-row-under { grid-column: 1 / -1; font: 500 var(--fs-label)/1.3 var(--sans); color: var(--accent); }
+.pa-more { display: block; margin: var(--gap) auto 0; min-height: 36px; padding: 5px 14px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface);
+  color: var(--ink); font: 500 var(--fs-small) var(--sans); cursor: pointer; }
 
-/* The screen parts (screen.tsx). A page: one width, one margin, its title in the scale */
-:root:has(.pa-page) body { margin: 0; background: var(--bg); color: var(--text); font: var(--fs-body)/var(--leading) var(--sans); }
-/* (the top: half a pad. The app's bar is right above it, and the title starts the page) */
-.pa-page { box-sizing: border-box; max-width: max(var(--measure), 20em); margin: 0 auto; padding: calc(var(--pad) * .5) var(--pad) calc(var(--pad) * 4); color: var(--text); }
+/* The screen parts (screen.tsx): clean OKLCH ground, Fraunces naming the place once at the top */
+:root:has(.pa-page) body { margin: 0; background: var(--ground); color: var(--ink); font: var(--fs-body)/var(--leading) var(--sans); }
+.pa-page { box-sizing: border-box; max-width: max(var(--measure), 20em); margin: 0 auto; padding: calc(var(--pad) * .5) var(--pad) calc(var(--pad) * 4); color: var(--ink); }
 .pa-page.pa-wide { max-width: 1240px; }
-/* an applet's own controls in the page's type (no weight at all: every part's own rule still wins) */
 :where(.pa-page) :where(button, input, textarea) { font: inherit; color: inherit; }
 .pa-page-head { display: flex; align-items: end; justify-content: space-between; gap: var(--gap); margin: 0 0 var(--gap); }
 .pa-page-aside { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
-.pa-title { margin: 0; font: var(--title-weight) var(--fs-title)/1.08 var(--display, var(--serif)); letter-spacing: -.015em; }
-.pa-kicker { margin: 0 0 2px; font: 600 var(--fs-label) var(--sans); letter-spacing: var(--label-track); text-transform: var(--label-transform); font-variant-caps: var(--label-caps);
-  color: var(--label-ink); }
-.pa-pull { display: grid; place-items: end center; overflow: hidden; font: italic var(--fs-small) var(--serif); color: var(--muted); }
+.pa-title { margin: 0; font: var(--title-weight) var(--fs-title)/1.06 var(--display, var(--serif)); letter-spacing: -.02em; color: var(--ink); }
+.pa-kicker { margin: 0 0 2px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-pull { display: grid; place-items: end center; overflow: hidden; font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
 
-.pa-loading { margin: var(--gap) 0; font: italic var(--fs-body) var(--serif); color: var(--muted); }
+.pa-loading { margin: var(--gap) 0; font: var(--fs-small) var(--sans); color: var(--ink-muted); }
 .pa-problem { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: var(--gap) 0; color: var(--danger); }
 .pa-problem p { margin: 0; overflow-wrap: anywhere; }
-.pa-problem-why { flex-basis: 100%; color: var(--muted); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.pa-problem-why { flex-basis: 100%; color: var(--ink-muted); font-size: var(--fs-small); overflow-wrap: anywhere; }
 
-/* two heights, held everywhere: 36 px, and 28 px small (a finger gets 44 either way, below) */
-.pa-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 36px; padding: 5px 18px; border: var(--button-line); border-radius: var(--radius-button);
-  background: var(--button-fill); color: var(--text); font: 500 var(--fs-body) var(--sans); white-space: nowrap; cursor: pointer; }
-.pa-button.pa-primary { border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 600; }
-.pa-button.pa-quiet { min-height: 0; border-color: transparent; background: none; padding-inline: 4px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
-.pa-button.pa-small { min-height: 28px; padding: 2px 12px; font-size: var(--fs-small); }
-.pa-button.pa-quiet.pa-small { min-height: 0; }
-.pa-button.pa-quiet.pa-small { padding-inline: 0; }
+/* Buttons: 10px default control radius (--radius-control), crisp instant press */
+.pa-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-height: 36px; padding: 0 14px; border: var(--border-w) solid var(--line-strong); border-radius: var(--radius-control);
+  background: var(--surface); color: var(--ink); font: 500 var(--fs-small)/1 var(--sans); white-space: nowrap; cursor: pointer; }
+.pa-button.pa-primary { border-color: var(--accent-solid); background: var(--accent-solid); color: var(--on-accent); font-weight: 600; }
+.pa-button.pa-quiet { min-height: 0; border-color: transparent; background: transparent; padding-inline: 6px; color: var(--ink-muted); text-decoration: none; }
+.pa-button.pa-small { min-height: 30px; padding: 0 11px; font-size: var(--fs-small); }
+.pa-button.pa-quiet.pa-small { min-height: 0; padding-inline: 2px; }
 .pa-button:disabled { opacity: .5; cursor: default; }
-.pa-button.pa-primary:disabled:not([aria-busy="true"]) { opacity: 1; border-color: var(--line); background: none; color: var(--muted); }
+.pa-button.pa-primary:disabled:not([aria-busy="true"]) { opacity: 1; border-color: var(--line); background: var(--fill); color: var(--ink-muted); }
 .pa-button[aria-busy="true"] { opacity: .7; }
-/* a button that turns disabled (Save once the box is empty) changes at once: its words went muted at once while a
-   primary's coral faded out under them, near invisible for that moment (T-476 sims, the Journal's Save) */
 .pa-button:disabled { transition: none; }
-/* a primary at work ("Saving…") keeps its coral and white whole: faded, its words fell to 2.3:1; the words say it is busy */
 .pa-button.pa-primary[aria-busy="true"] { opacity: 1; cursor: progress; }
-/* Page's way back: a quiet button, in the serif, above the title */
-.pa-button.pa-back { display: flex; justify-content: start; margin: 0 0 2px; padding-left: 0; font: italic var(--fs-body) var(--serif); text-decoration: none; }
+.pa-button.pa-back { display: flex; justify-content: start; margin: 0 0 2px; padding-left: 0; font: 500 var(--fs-small)/1.2 var(--sans); text-decoration: none; }
 
-/* one line: more places than fit scroll sideways (the one shown is kept in view), never a second row */
-.pa-tabs { position: relative; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: 6px 0 4px; border-bottom: 1px solid var(--line); }
+/* Tabs */
+.pa-tabs { position: relative; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px; margin: 6px 0 4px; border-bottom: var(--divider-w) solid var(--line); }
 .pa-tabs::-webkit-scrollbar { display: none; }
-/* more past an end: that end fades (the row scrolls); a tab focused or shown is kept clear of the fade (screen.tsx) */
 .pa-tabs[data-more="end"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 .pa-tabs[data-more="start"] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
 .pa-tabs[data-more="start end"] { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 .pa-tabs[data-more="end"]:dir(rtl) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
 .pa-tabs[data-more="start"]:dir(rtl) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-/* the focus ring inside the tab: the row clips what is drawn outside it */
 .pa-tabs .pa-tab:focus-visible { outline-offset: -2px; }
-.pa-tab { flex: none; white-space: nowrap; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: var(--fs-body) var(--sans); cursor: pointer; }
-.pa-tab[aria-current="page"] { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
-.pa-write > .pa-field-label { display: block; margin-bottom: 2px; }
+.pa-tab { flex: none; white-space: nowrap; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-muted); font: 500 var(--fs-small) var(--sans); cursor: pointer; }
+.pa-tab[aria-current="page"] { border-bottom-color: var(--ink); color: var(--ink); font-weight: 600; }
+.pa-write > .pa-field-label { display: block; margin-bottom: 4px; }
 
-.pa-search { display: block; width: 100%; box-sizing: border-box; margin: 0 0 var(--gap); padding: 8px 14px; border: var(--field-line); border-radius: var(--radius-button);
-  background: var(--field-fill); color: var(--text); font: var(--fs-body) var(--sans); }
-.pa-search:focus { outline: none; border-color: var(--text); }
-/* a hint is quiet ink at full strength (5.6:1 on paper; faded, it was 4:1) */
-:is(.pa-search, .pa-write-box, .pa-field input, .pa-finput)::placeholder { color: var(--muted); opacity: 1; }
+/* Search & Write: quiet --fill, 10px default radius (not pill!) */
+.pa-search { display: block; width: 100%; box-sizing: border-box; min-height: 38px; margin: 0 0 var(--gap); padding: 0 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
+  background: var(--fill); color: var(--ink); font: var(--fs-small)/1.3 var(--sans); }
+.pa-search:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
+:is(.pa-search, .pa-write-box, .pa-field input, .pa-finput)::placeholder { color: var(--ink-muted); opacity: 1; }
 
 .pa-write { margin: 0 0 var(--gap); }
-.pa-write-box { display: block; width: 100%; box-sizing: border-box; min-height: 6em; padding: 12px 14px; border: var(--field-line); border-radius: var(--radius-field);
-  background: var(--field-fill); color: var(--text); font: var(--fs-lead)/1.5 var(--serif); resize: vertical; }
-.pa-write-box:focus { outline: none; border-color: var(--text); }
-/* no corner to drag where there is no pointer to drag it */
+.pa-write-box { display: block; width: 100%; box-sizing: border-box; min-height: 6em; padding: 12px 14px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input);
+  background: var(--fill); color: var(--ink); font: var(--fs-lead)/1.55 var(--serif); resize: vertical; }
+.pa-write-box:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
 @media (pointer: coarse) { .pa-write-box { resize: none; } }
 .pa-write-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .pa-write.pa-line { display: flex; align-items: end; gap: 8px; margin: 0; }
-.pa-line .pa-write-box { flex: 1; min-width: 0; min-height: 2.4em; max-height: 9em; padding: 8px 10px; font: var(--fs-body)/1.4 var(--sans); resize: none; }
+.pa-line .pa-write-box { flex: 1; min-width: 0; min-height: 2.4em; max-height: 9em; padding: 8px 12px; font: var(--fs-body)/1.4 var(--sans); resize: none; }
 
-
-/* Laying parts out, with no CSS of the applet's own: buttons side by side (a card's actions, a drawer's), and
-   groups side by side on a wide screen (lists by status, cards in a grid), one under another on a phone */
+/* Layout helpers */
 .pa-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 var(--gap); }
 .pa-actions:last-child { margin-bottom: 0; }
 .pa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--gap) calc(var(--gap) * 1.6); align-items: start; margin: 0 0 var(--gap); }
 .pa-grid > * { min-width: 0; margin-bottom: 0; }
 
-/* Table and Fields (parts-data.tsx): records as rows and columns, ink rules as List's; the first column stays in view
-   as the rest scroll across; a row off screen isn't drawn */
+/* Table and Fields (parts-data.tsx): all clean sans */
 .pa-table { margin: 0 0 var(--gap); }
-.pa-tgrid { display: grid; grid-template-columns: var(--pa-cols); overflow-x: auto; border-top: var(--line-head); overscroll-behavior-x: contain; }
+.pa-tgrid { display: grid; grid-template-columns: var(--pa-cols); overflow-x: auto; border-top: var(--divider-w) solid var(--line); overscroll-behavior-x: contain; }
 .pa-tgrid > [role="rowgroup"], .pa-trow, .pa-thead, .pa-tgroup { display: contents; }
-.pa-tcell { min-width: 0; padding: calc(var(--gap) * .45) 10px calc(var(--gap) * .45) 0; border-bottom: var(--line-row); background: var(--bg);
+.pa-tcell { min-width: 0; padding: calc(var(--gap) * .45) 10px calc(var(--gap) * .45) 0; border-bottom: var(--divider-w) solid var(--line); background: var(--ground);
   font: var(--fs-body)/1.35 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; content-visibility: auto; contain-intrinsic-size: auto 2.4em; }
 .pa-tcell:first-child { position: sticky; left: 0; z-index: 1; padding-left: 2px; }
 .pa-tend { text-align: right; font-variant-numeric: tabular-nums; }
-.pa-thead .pa-tcell { position: sticky; top: 0; z-index: 2; border-bottom: var(--line-head); font: 600 var(--fs-label) var(--sans); letter-spacing: calc(var(--label-track) * 3 / 7);
-  text-transform: var(--label-transform); font-variant-caps: var(--label-caps); color: var(--muted); content-visibility: visible; }
+.pa-thead .pa-tcell { position: sticky; top: 0; z-index: 2; border-bottom: var(--divider-w) solid var(--line); font: 600 var(--fs-label) var(--sans); letter-spacing: 0.01em;
+  color: var(--ink-muted); content-visibility: visible; }
 .pa-thead .pa-tcell:first-child { z-index: 3; }
-.pa-tsort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
-.pa-thead [aria-sort] { color: var(--text); }
-.pa-tgroup .pa-tcell { grid-column: 1 / -1; position: static; padding-top: var(--gap); font: italic var(--fs-body) var(--serif); color: var(--muted); border-bottom: 1px solid var(--line); }
-.pa-tcount { margin-left: 8px; font: var(--fs-small) var(--sans); }
-.pa-topen { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: 500 var(--fs-body) var(--serif); text-align: left;
+.pa-tsort { padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.pa-thead [aria-sort] { color: var(--ink); }
+.pa-tgroup .pa-tcell { grid-column: 1 / -1; position: static; padding-top: var(--gap); font: 600 var(--fs-small) var(--sans); color: var(--ink-muted); border-bottom: var(--divider-w) solid var(--line); }
+.pa-tcount { margin-left: 8px; font: var(--fs-label) var(--sans); font-variant-numeric: tabular-nums; }
+.pa-topen { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: 500 var(--fs-body) var(--sans); text-align: left;
   overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-/* the wash over the cell's own opaque ground (the first column scrolls over the rest), as an inset that can ease */
-.pa-trow[aria-current="true"] .pa-tcell { box-shadow: inset 0 0 0 100vmax var(--tint); }
+.pa-trow[aria-current="true"] .pa-tcell { box-shadow: inset 0 0 0 100vmax var(--current-bg); }
 .pa-trow:hover .pa-tcell { box-shadow: inset 0 0 0 100vmax var(--tint); }
 .pa-topen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.pa-fields { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; gap: 0 16px; margin: 0 0 var(--gap); border-top: var(--line-head); }
-.pa-fname, .pa-fvalue { margin: 0; padding: 6px 0; border-bottom: var(--line-row); }
-.pa-fname { font: italic var(--fs-body) var(--serif); color: var(--muted); }
+.pa-fields { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; gap: 0 16px; margin: 0 0 var(--gap); border-top: var(--divider-w) solid var(--line); }
+.pa-fname, .pa-fvalue { margin: 0; padding: 6px 0; border-bottom: var(--divider-w) solid var(--line); }
+.pa-fname { font: 500 var(--fs-small) var(--sans); color: var(--ink-muted); }
 .pa-fvalue { min-width: 0; overflow-wrap: anywhere; font: var(--fs-body) var(--sans); }
-.pa-finput { width: 100%; box-sizing: border-box; padding: 3px 6px; margin: -3px 0; border: 1px solid transparent; border-radius: 4px; background: none;
-  color: var(--text); font: var(--fs-body) var(--sans); }
+.pa-finput { width: 100%; box-sizing: border-box; padding: 3px 6px; margin: -3px 0; border: var(--border-w) solid transparent; border-radius: var(--radius-input); background: none;
+  color: var(--ink); font: var(--fs-body) var(--sans); }
 .pa-finput:hover { border-color: var(--line); }
-.pa-finput:focus { outline: none; border-color: var(--text); background: var(--surface); }
+.pa-finput:focus { outline: none; border-color: var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
 select.pa-finput { appearance: auto; }
 .pa-fcheck { width: auto; accent-color: var(--accent); }
 
-/* ── Motion (docs/DESIGN-RULES.md) ──
-   On the theme's curves and times only (theme.ts MOTION: --ease-*, --t-*), which are all 0 under the device's
-   reduce-motion setting or a still theme, so nothing here moves then. Only transform and opacity move. What is used
-   tens of times a day (a tab, a row, typing) changes at once; what arrives (a page, what was read, a new row, a sheet,
-   a toast) rises a few pixels in under 250 ms, and never holds a tap back. What arrives is READABLE ON ITS FIRST FRAME:
-   it starts from a light opacity (.85), never from blank, and nothing waits for its turn (no delay), so what was
-   already read (the copy kept of it) is on the screen at once. */
+/* ── Motion: 4 canonical timing tokens (--t-instant, --t-quick, --t-state, --t-sheet) ── */
 @keyframes pa-in { from { opacity: .85; transform: translateY(var(--pa-rise, 6px)); } }
-/* "Reading…" alone starts from blank: it is the wait's own word, shown only once the wait runs long */
 @keyframes pa-fade { from { opacity: 0; } }
-/* a page's title and what is under it arrive together, the title from a little nearer */
 .pa-page-head { --pa-rise: 3px; animation: pa-in var(--t-state) var(--ease-out) both; }
 :is(.pa-list, .pa-card, .pa-table, .pa-fields, .pa-note, .pa-empty, .pa-days, .pa-problem) { animation: pa-in var(--t-state) var(--ease-out) both; }
-/* a row that arrives after the list was drawn (a book added, a message come in) */
 .pa-list li.pa-fresh { animation: pa-in var(--t-state) var(--ease-out) both; }
-/* "Reading…" only once reading takes a while (the kit's own wait, not a motion: it holds under reduce-motion too): a
-   quick read (from the cache) never flashes it, and it holds its place */
 :root { --pa-wait: 300ms; }
 .pa-loading { animation: pa-fade var(--t-state) var(--ease-out) var(--pa-wait) both; }
 
-/* the microphone while the app's recorder is up for it: held in, in ink (still; nothing pulses) */
-.pa-button.pa-record[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+/* the microphone while the app's recorder is up for it */
+.pa-button.pa-record[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 
-/* a press gives under the finger at once, and comes back; a pointer's hover only where there is one */
-.pa-button, .pa-field-action, .pa-more, .pa-drawer-grip { transition: transform var(--t-press) var(--ease-out), background-color var(--t-press) ease, border-color var(--t-press) ease, opacity var(--t-press) ease; }
-:is(.pa-button, .pa-field-action, .pa-more):active:not(:disabled) { transform: scale(.97); }
-.pa-row, .pa-tab, .pa-trow .pa-tcell { transition: background-color var(--t-press) ease, color var(--t-press) ease, box-shadow var(--t-press) ease; }
+/* crisp instant active feedback; subtle hover transitions only on fine pointers */
+.pa-button, .pa-field-action, .pa-more, .pa-drawer-grip { transition: transform var(--t-quick) var(--ease-out), background-color var(--t-quick) ease, border-color var(--t-quick) ease, opacity var(--t-quick) ease; }
+/* a filled action's words change colour at once, so its fill does too: a fill fading in or out under them (enabled as the
+   first word is typed, on a slow screen) leaves light words on a pale fill (e2e/savecontrast.spec.ts) */
+.pa-button.pa-primary, .pa-field-action { transition: transform var(--t-quick) var(--ease-out), opacity var(--t-quick) ease; }
+:is(.pa-button, .pa-field-action, .pa-more):active:not(:disabled) { transition: none; transform: scale(.975); }
+.pa-tab, .pa-trow .pa-tcell { transition: background-color var(--t-quick) ease, color var(--t-quick) ease, box-shadow var(--t-quick) ease; }
 @media (hover: hover) and (pointer: fine) {
-  .pa-button.pa-plain:hover:not(:disabled), .pa-more:hover { border-color: var(--muted); }
-  .pa-button.pa-primary:hover:not(:disabled), .pa-field-action:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 86%, var(--bg)); }
-  .pa-button.pa-quiet:hover:not(:disabled) { color: var(--text); }
+  .pa-button.pa-plain:hover:not(:disabled), .pa-more:hover { background: var(--tint); }
+  .pa-button.pa-primary:hover:not(:disabled), .pa-field-action:hover:not(:disabled) { opacity: .92; }
+  .pa-button.pa-quiet:hover:not(:disabled) { color: var(--ink); background: var(--tint); }
   button.pa-row:hover, a.pa-row:hover { background: var(--tint); }
-  .pa-tab:hover { color: var(--text); }
+  .pa-tab:hover { color: var(--ink); }
 }
-/* on a touch screen a small button is still a finger's size to hit (44 px), with no change to how it looks */
 @media (pointer: coarse) {
   :is(.pa-button, .pa-field-action, .pa-more) { position: relative; }
   :is(.pa-button, .pa-field-action, .pa-more)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)) 0; }
-  /* buttons stacked with no gap between (a picker's choices): each only its own height, so none takes its neighbour's tap */
   .pa-tight :is(.pa-button, .pa-field-action, .pa-more)::after { inset: 0; }
   .pa-drawer-grip { height: 40px; }
   .pa-drawer-grip::before { margin: 18px auto; }
 }
-/* focus from the keyboard: one ring, in the accent, on every part */
 :is(.pa-button, .pa-field-action, .pa-more, .pa-tab, .pa-link, .pa-tsort, .pa-drawer-grip):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-:is(.pa-search, .pa-write-box):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+:is(.pa-search, .pa-write-box):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* type: titles that break evenly, reading text without a lonely last word, figures that don't jump as they change */
+/* Typography refinements */
 .pa-title, .pa-card-title, .pa-note h1, .pa-note h2, .pa-note h3 { text-wrap: balance; }
 .pa-note p, .pa-note li, .pa-empty p, .pa-card p { text-wrap: pretty; }
 .pa-row-aside, .pa-badge, .pa-tcount, .pa-days figcaption, .pa-tabs { font-variant-numeric: tabular-nums; }
-/* shelves of rows breathe apart; a label sits with its own rows */
 .pa-list + .pa-list { margin-top: calc(var(--gap) * 1.6); }
 .pa-grid > .pa-list + .pa-list { margin-top: 0; }
-/* a list straight under the tabs that name it: the tabs' rule is its head (no second rule) */
 .pa-tabs + .pa-list:not(:has(> .pa-list-label:not(.pa-unseen))) ul { border-top: 0; }
-/* on a wide page, a line to write in keeps a reading width */
 .pa-wide > :is(.pa-field, .pa-search, .pa-write) { max-width: var(--measure); }
-/* a strip of days inside a row sits as a line of it */
 .pa-row .pa-days { margin: 0; }
 
-/* ── toast (screen.tsx): one at a time, rising from the foot, going back down; swipe it away, held while pointed at ── */
+/* ── Toast (screen.tsx): pill reserved for toasts ── */
 .pa-toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); display: grid; justify-items: center; pointer-events: none; z-index: 50; }
-.pa-toast { grid-area: 1 / 1; margin: 0 16px; max-width: 520px; padding: 8px 18px; border: var(--line-card); border-radius: 999px; background: var(--surface); color: var(--text);
-  font: var(--fs-small) var(--sans); box-shadow: var(--shadow-card); pointer-events: auto; touch-action: none; user-select: none;
+.pa-toast { grid-area: 1 / 1; margin: 0 16px; max-width: 520px; padding: 8px 18px; border: var(--border-w) solid var(--card-border); border-radius: var(--radius-pill); background: var(--surface); color: var(--ink);
+  font: 500 var(--fs-small) var(--sans); box-shadow: var(--shadow-card); pointer-events: auto; touch-action: none; user-select: none;
   transform: translateY(var(--pa-swipe, 0px)); transition: transform var(--t-sheet) var(--ease-out), opacity var(--t-sheet) var(--ease-out); }
 .pa-toast[data-state="before"] { opacity: 0; transform: translateY(calc(100% + 16px)); }
 .pa-toast[data-state="gone"] { pointer-events: none; opacity: 0; transform: translateY(calc(100% + 16px + var(--pa-swipe, 0px))); transition-duration: calc(var(--t-sheet) * .8); }
 .pa-toast[data-swiping] { transition: none; }
 .pa-toast-error { border-color: var(--danger); color: var(--danger); }
 
-/* ── Drawer (drawer.tsx): rises from the foot of the screen; drag it down, tap outside or Escape to put it away ── */
+/* ── Drawer (drawer.tsx) ── */
 .pa-drawer-scrim { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center;
-  background: color-mix(in srgb, var(--text) 22%, transparent); background: light-dark(color-mix(in srgb, var(--text) 22%, transparent), rgb(0 0 0 / .45)); opacity: var(--pa-scrim, 1); transition: opacity var(--t-sheet) var(--ease-drawer); overscroll-behavior: contain; }
+  background: color-mix(in srgb, var(--ink) 22%, transparent); background: light-dark(color-mix(in srgb, var(--ink) 22%, transparent), rgb(0 0 0 / .45)); opacity: var(--pa-scrim, 1); transition: opacity var(--t-sheet) var(--ease-drawer); overscroll-behavior: contain; }
 .pa-drawer { position: relative; box-sizing: border-box; width: min(560px, 100%); max-height: 86vh; max-height: 86dvh; overflow: auto; overscroll-behavior: contain;
-  padding: 6px var(--pad) calc(var(--pad) + env(safe-area-inset-bottom, 0px)); background: var(--bg); color: var(--text);
-  border-top: var(--line-card); border-radius: max(var(--radius-card), var(--radius)) max(var(--radius-card), var(--radius)) 0 0; box-shadow: var(--shadow-sheet);
+  padding: 6px var(--pad) calc(var(--pad) + env(safe-area-inset-bottom, 0px)); background: var(--ground); color: var(--ink);
+  border-top: var(--border-w) solid var(--card-border); border-radius: max(var(--radius-card), 10px) max(var(--radius-card), 10px) 0 0; box-shadow: var(--shadow-sheet);
   transform: translateY(var(--pa-drag, 0px)); transition: transform var(--t-sheet) var(--ease-drawer); }
 .pa-drawer-scrim[data-state="before"], .pa-drawer-scrim[data-state="gone"] { --pa-scrim: 0; }
 .pa-drawer-scrim[data-state="gone"] { pointer-events: none; }
-/* content that fits: a finger drags it from anywhere (the page doesn't take the gesture); content that scrolls: by the grip */
 .pa-drawer:not([data-scrolls]) { touch-action: none; }
 .pa-drawer-scrim[data-state="before"] .pa-drawer, .pa-drawer-scrim[data-state="gone"] .pa-drawer { transform: translateY(100%); }
 .pa-drawer-scrim[data-state="gone"], .pa-drawer-scrim[data-state="gone"] .pa-drawer { transition-duration: calc(var(--t-sheet) * .8); }
 .pa-drawer-scrim[data-dragging], .pa-drawer-scrim[data-dragging] .pa-drawer { transition: none; }
 .pa-drawer-grip { display: block; width: 100%; height: 24px; margin: 0 0 2px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
-.pa-drawer-grip::before { content: ""; display: block; width: 36px; height: 4px; margin: 9px auto; border-radius: 2px; background: var(--line); }
+.pa-drawer-grip::before { content: ""; display: block; width: 36px; height: 4px; margin: 9px auto; border-radius: 2px; background: var(--line-strong); }
 .pa-drawer-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap); margin: 0 0 var(--gap); }
-.pa-drawer-title { margin: 0; font: 400 var(--fs-head)/1.2 var(--serif); text-wrap: balance; }
+.pa-drawer-title { margin: 0; font: 600 var(--fs-head)/1.2 var(--sans); letter-spacing: -.01em; text-wrap: balance; }
 .pa-drawer-body > :last-child { margin-bottom: 0; }
-/* in a page drawn at its content's height (one with embeds) there is no screen's foot to rise from: it opens in place */
 .pa-drawer.pa-drawer-inline { position: relative; width: 100%; max-height: none; overflow: visible; margin: 0 0 var(--gap); padding-top: var(--pad);
-  border: var(--line-card); border-radius: max(var(--radius-card), var(--radius)); box-shadow: none; transform: none; transition: none; animation: pa-in var(--t-state) var(--ease-out) both; }
+  border: var(--border-w) solid var(--card-border); border-radius: max(var(--radius-card), 10px); box-shadow: none; transform: none; transition: none; animation: pa-in var(--t-state) var(--ease-out) both; }
 }
 
-/* What you write in, pinned at the screen's foot (a Write with `dock`: Home's line, docs/LOOK.md), in the page's own
-   column, whatever is above it; the page ends that much higher (Page measures the strip: --pa-dock-h), so its last
-   row scrolls clear of it. The page's own layout is untouched. */
+/* Docked Write & scrolling Pages */
 @layer parachute.parts {
 .pa-page:has(> .pa-dock:not(:empty)) { padding-bottom: calc(var(--pa-dock-h, 64px) + var(--pad)); }
 .pa-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; box-sizing: border-box; max-width: inherit; margin: 0 auto;
-  padding: 8px var(--pad) calc(8px + env(safe-area-inset-bottom, 0px)); border-top: var(--line-row); background: var(--bg); }
+  padding: 8px var(--pad) calc(8px + env(safe-area-inset-bottom, 0px)); border-top: var(--divider-w) solid var(--line); background: var(--ground); }
 .pa-dock:empty { display: none; }
 .pa-wide > .pa-dock > .pa-write { max-width: var(--measure); margin-inline: auto; }
-/* a frame drawn at its content's height has no screen's foot: the line sits in place */
 :root[data-sized] .pa-dock { position: static; padding-inline: 0; border-top: 0; background: none; }
 :root[data-sized] .pa-page:has(> .pa-dock:not(:empty)) { padding-bottom: calc(var(--pad) * 4); }
 .pa-dock > .pa-write { margin: 0; }
-/* a part of a screen that scrolls on its own (a room's talk): the room its box gives it */
 .pa-pages { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
 @media print { .pa-dock { display: none; } .pa-pages { overflow: visible; } }
 }
-@layer parachute.parts {
-/* the hour's sky at the page's head, under its title, fading into the paper */
-:root:has(.pa-page):not([data-sized]) body { background-image: linear-gradient(to bottom, var(--sky-top), var(--sky-mid) 90px, var(--bg) 170px); background-size: 100% 170px; background-repeat: no-repeat; }
-}
 
-/* Figure, Tag, Meter, Row (T-476 appletkit, parts-figures.tsx): what applets drew by hand most, on the tokens only */
+/* Figure, Tag, Meter, Row (parts-figures.tsx): driven purely by derive() tokens, zero Daylight overrides */
 @layer parachute.parts {
-.pa-figure { display: flex; flex-direction: column; gap: var(--s1, 4px); margin: 0 0 var(--gap); padding: calc(var(--pad) * .8) var(--pad);
-  background: var(--card-fill); border: var(--line-card); border-width: var(--card-edges); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
+.pa-figure { display: flex; flex-direction: column; gap: var(--s1, 4px); margin: 0 0 var(--gap); padding: var(--pad);
+  background: var(--surface); border: var(--border-w) solid var(--card-border); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .pa-grid > .pa-figure { margin-bottom: 0; }
-.pa-figure-label { font: 600 var(--fs-small)/1.3 var(--sans); color: var(--label-ink, var(--muted)); text-transform: var(--label-transform, none);
-  font-variant-caps: var(--label-caps, normal); letter-spacing: var(--label-track, 0); }
-.pa-figure-value { font: var(--title-weight, 600) var(--fs-title)/1.1 var(--display); color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.pa-figure-note { font-size: var(--fs-small); color: var(--muted); }
-.pa-tag { display: inline-block; padding: 0 var(--s2, 8px); border: var(--button-line); border-radius: var(--radius); font: 500 var(--fs-label)/1.7 var(--sans);
-  color: var(--muted); white-space: nowrap; vertical-align: middle; }
-.pa-tag-wants { color: var(--primary); border-color: currentColor; }
-.pa-meter { height: 8px; margin: var(--s2, 8px) 0; border-radius: var(--radius); background: var(--tint); overflow: hidden; }
-.pa-meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transition: transform var(--t-state) var(--ease-out); }
+.pa-figure-label { font: 600 var(--fs-label)/1.3 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-figure-value { font: var(--title-weight, 500) var(--fs-title)/1.1 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pa-figure-note { font-size: var(--fs-small); color: var(--ink-muted); }
+/* Chips / Tags: pill radius */
+.pa-tag { display: inline-block; padding: 1px var(--s2, 8px); border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); font: 500 var(--fs-label)/1.6 var(--sans);
+  color: var(--ink-muted); white-space: nowrap; vertical-align: middle; }
+.pa-tag-wants { background: var(--tag-wants-bg); color: var(--tag-wants-ink); border-color: var(--field-border); font-weight: 600; }
+.pa-meter { height: 8px; margin: var(--s2, 8px) 0; border-radius: var(--radius-pill); background: var(--fill); box-shadow: inset 0 0 0 var(--border-w) var(--meter-border); overflow: hidden; }
+.pa-meter-fill { display: block; height: 100%; background: var(--accent-solid); transform-origin: 0 50%; transition: transform var(--t-state) var(--ease-out); }
 .pa-meter-fill:dir(rtl) { transform-origin: 100% 50%; }
 .pa-spread { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1, 4px) var(--gap); margin: 0 0 var(--s1, 4px); }
 .pa-spread:last-child { margin-bottom: 0; }
-.pa-spread-quiet { font-size: var(--fs-small); color: var(--muted); }
-/* Daylight (black on white, no tints): the track has an edge, the fill is ink, and the one that wants you is inverted */
-:root[data-look="daylight"] .pa-meter { box-shadow: inset 0 0 0 2px var(--text); }
-:root[data-look="daylight"] .pa-meter-fill { background: var(--text); }
-:root[data-look="daylight"] .pa-tag-wants { background: var(--text); color: var(--bg); border-color: var(--text); }
+.pa-spread-quiet { font-size: var(--fs-small); color: var(--ink-muted); }
 @media (forced-colors: active) { .pa-meter { border: 1px solid CanvasText; } .pa-meter-fill { forced-color-adjust: none; background: Highlight; } }
 }
 
-/* T-476 coherence: the parts every screen shares (docs/DESIGN-RULES.md, "One system")
-   a row that opens a page says so at its end */
+/* Row disclosure, Choice segmented control, Said confirmation */
 @layer parachute.parts {
 .pa-list .pa-row:has(> .pa-row-go) { position: relative; padding-inline-end: var(--s5, 24px); }
-.pa-row-go { position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%); color: var(--muted); opacity: .75; }
-/* Choice: a segment of two to four, and what the chosen one does under it */
+.pa-row-go { position: absolute; inset-inline-end: 2px; top: 50%; transform: translateY(-50%); color: var(--ink-muted); opacity: .75; }
 .pa-choice { margin: 0 0 var(--s3, 12px); }
-.pa-choice-label { display: block; margin: 0 0 var(--s1, 4px); font-size: var(--fs-label); font-weight: 600; color: var(--label-ink, var(--muted)); text-transform: var(--label-transform, none); letter-spacing: var(--label-track, 0); }
-.pa-seg { display: flex; gap: 2px; padding: 4px; border-radius: var(--radius-field, var(--radius)); background: var(--tint, color-mix(in srgb, var(--text) 6%, transparent)); }
-.pa-seg > button { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 var(--s2, 8px); border: 0; border-radius: calc(var(--radius-field, var(--radius)) - 4px); background: none; color: var(--text); font: inherit; font-size: var(--fs-small); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--t-press) var(--ease-out); }
-.pa-seg > button[aria-checked="true"] { background: var(--surface); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+.pa-choice-label { display: block; margin: 0 0 5px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
+.pa-seg { display: flex; gap: 2px; padding: 3px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-seg); background: var(--fill); }
+.pa-seg > button { flex: 1 1 0; min-width: 0; min-height: 36px; padding: 0 var(--s2, 8px); border: 0; border-radius: var(--radius-seg-inner); background: transparent; color: var(--ink-muted); font: 500 var(--fs-small)/1 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--t-quick) var(--ease-out), color var(--t-quick) var(--ease-out); }
+.pa-seg > button[aria-checked="true"] { background: var(--seg-active-bg); color: var(--seg-active-ink); font-weight: 600; box-shadow: var(--shadow-seg), inset 0 0 0 1px var(--line); }
+.pa-seg > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pa-seg > button:disabled { cursor: default; opacity: .6; }
-.pa-choice-says { margin: var(--s1, 4px) 0 0; font-size: var(--fs-small); color: var(--muted); }
-/* Said: what a tap just did, in ink; empty, it holds no room */
+.pa-choice-says { margin: 5px 0 0; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
 .pa-said { display: flex; gap: var(--s2, 8px); align-items: flex-start; margin: var(--s2, 8px) 0 0; font-size: var(--fs-small); }
 .pa-said:empty { margin: 0; }
-.pa-said-tick { flex: none; margin-top: 4px; color: var(--accent); }
-.pa-said-then { font-weight: 400; color: var(--muted); }
-:root[data-look="daylight"] .pa-seg > button[aria-checked="true"] { background: var(--text); color: var(--bg); box-shadow: none; }
+.pa-said-tick { flex: none; margin-top: 3px; color: var(--accent); }
+.pa-said-then { font-weight: 400; color: var(--ink-muted); }
 }
-
