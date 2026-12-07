@@ -1,0 +1,111 @@
+// Back up your key (DESIGN-t570.md B): the recovery key shows only when asked, after what the device asks (its
+// passcode, when it keeps one); it goes from the screen after two minutes; a copy leaves the clipboard after one, and
+// only if it is still the key there; it never reaches storage. The device's native side is faked here (the Tauri
+// bridge): its own gate has Rust tests (key.rs).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { generateSecretKey } from "nostr-tools/pure";
+import { nsecEncode } from "nostr-tools/nip19";
+import { BackUp, CLIPBOARD_MS, SHOWN_MS } from "./Backup";
+
+const SECRET = nsecEncode(generateSecretKey());
+let passcodeKept = false;
+const asked: { cmd: string; args: unknown }[] = [];
+const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+  asked.push({ cmd, args });
+  if (cmd === "levels_status") return { levels: {}, passcode: passcodeKept, locked: false, left_ms: null };
+  if (cmd === "key_backup") {
+    if (passcodeKept && args?.passcode !== "2468") throw { code: "passcode", message: "That passcode isn't it." };
+    return SECRET;
+  }
+  throw new Error(`not faked: ${cmd}`);
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
+
+let clip = "";
+beforeEach(() => {
+  (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
+  passcodeKept = false; asked.length = 0; clip = "";
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { clip = t; }, readText: async () => clip } });
+  localStorage.clear(); sessionStorage.clear();
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__; });
+
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); for (let i = 0; i < 20; i++) await Promise.resolve(); });
+const shown = () => screen.queryByLabelText("Your recovery key");
+
+describe("Back up your key", () => {
+  it("shows nothing until asked, then the key; hides it after two minutes; never stores it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BackUp />);
+    await flush();
+    expect(shown()).toBeNull();
+    expect(document.body.textContent).not.toContain(SECRET);
+    fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
+    await flush();
+    expect(shown()?.textContent).toBe(SECRET);
+    expect(asked.find((a) => a.cmd === "key_backup")?.args).toEqual({ passcode: null });
+    const stored = [localStorage, sessionStorage].flatMap((s) => Array.from({ length: s.length }, (_, i) => s.getItem(s.key(i)!) ?? ""));
+    expect(stored.join("\n")).not.toContain(SECRET);
+    await act(async () => { vi.advanceTimersByTime(SHOWN_MS); });
+    expect(shown()).toBeNull();
+    expect(document.body.textContent).not.toContain(SECRET);
+  });
+
+  it("clears the clipboard a minute after Copy, only when the key is still there", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BackUp />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await flush();
+    expect(clip).toBe(SECRET);
+    await act(async () => { vi.advanceTimersByTime(CLIPBOARD_MS); });
+    await flush();
+    expect(clip).toBe("");
+    // someone's own copy after it is left alone
+    fireEvent.click(screen.getByRole("button", { name: /^Cop/ }));
+    await flush();
+    clip = "a shopping list";
+    await act(async () => { vi.advanceTimersByTime(CLIPBOARD_MS); });
+    await flush();
+    expect(clip).toBe("a shopping list");
+  });
+
+  it("asks this device's passcode when it keeps one, and says when it's wrong", async () => {
+    passcodeKept = true;
+    render(<BackUp />);
+    await flush();
+    const button = screen.getByRole("button", { name: "Show my recovery key" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "1111" } });
+    fireEvent.click(button);
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("That passcode isn't it.");
+    expect(shown()).toBeNull();
+    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "2468" } });
+    fireEvent.click(button);
+    await flush();
+    expect(shown()?.textContent).toBe(SECRET);
+    expect((screen.queryByLabelText("Your passcode") as HTMLInputElement | null)).toBeNull();
+  });
+
+  it("right after Make your key: I saved it once shown, and a quick check of its last characters", async () => {
+    const done = vi.fn();
+    render(<BackUp fresh onDone={done} />);
+    await flush();
+    expect(asked.some((a) => a.cmd === "levels_status")).toBe(false);
+    expect((screen.getByRole("button", { name: "I saved it" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
+    await flush();
+    const check = screen.getByLabelText("Check you have it: type its last 6 characters");
+    fireEvent.change(check, { target: { value: "zzzzzz" } });
+    expect(screen.getByRole("status").textContent).toBe("Not quite. Look again.");
+    fireEvent.change(check, { target: { value: SECRET.slice(-6) } });
+    expect(screen.getByRole("status").textContent).toBe("That's it.");
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
+    expect(done).toHaveBeenCalledWith(true);
+    expect(shown()).toBeNull();
+  });
+});

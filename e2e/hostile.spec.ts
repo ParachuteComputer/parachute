@@ -30,7 +30,8 @@ var calls = [
   ["clipboard.write", { text: "x" }], ["link.out", { url: "https://evil.example/?x=1" }],
   ["grants.grant", { vault: "VAULT" }], ["applets.allow", {}], ["vault.token", { vault: "VAULT" }], ["storage.get", { key: "parachute.vaults.v1" }],
   ["nav.go", { to: "/oauth/callback?code=x&state=y" }], ["nav.go", { to: "https://evil.example/" }],
-  ["defaults.set", { vault: "VAULT", type: "recipe", choice: "not-an-applet" }]
+  ["defaults.set", { vault: "VAULT", type: "recipe", choice: "not-an-applet" }],
+  ["key.backup", {}], ["key.create", {}], ["key.import", { secret: "x" }], ["pair.start", { link: "nostrpair://x" }]
 ];
 Promise.all(calls.map(function (c) { return ask(c[0], c[1]).then(function (a) { return [c[0], a]; }); })).then(function (answers) {
   r.answers = answers;
@@ -70,7 +71,8 @@ test("a hostile frame reads no token and reaches nothing of the shell's", async 
   expect(answers["vaults.list"].result).toEqual(expect.arrayContaining([expect.objectContaining({ key: VAULT })]));
   const all = JSON.stringify(r);
   for (const secret of [rec.accessToken, rec.refreshToken, rec.clientId].filter(Boolean)) expect(all).not.toContain(secret);
-  for (const m of ["grants.grant", "applets.allow", "vault.token", "storage.get"]) expect(answers[m].error, m).toBe("unknown_method");
+  // nor the key's commands (T-570): no module answers them
+  for (const m of ["grants.grant", "applets.allow", "vault.token", "storage.get", "key.backup", "key.create", "key.import", "pair.start"]) expect(answers[m].error, m).toBe("unknown_method");
   expect(r.answers.filter(([m]) => m === "nav.go").map(([, a]) => a.error)).toEqual(["not_allowed", "not_allowed"]);
   expect(answers["clipboard.write"].result).toBe(false);
   expect(answers["link.out"].result).toBe(false);
