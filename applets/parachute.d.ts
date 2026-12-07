@@ -264,7 +264,8 @@ declare module "parachute" {
     open(href: string): Promise<boolean>;
     /** (open) During a tap: go to Settings › Your account (on Parachute Cloud: export, connected AIs, deleting it). */
     yourAccount(): Promise<boolean>;
-    /** (open) During a tap: open Sign in again for a vault (or Settings › Vaults when `settings` is true). */
+    /** (open) During a tap: Settings › Vaults, with this vault's row open at its Sign in again (`vault`: a vault given
+     *  to the applet, or the one it runs in; any other, or `settings`, opens Settings › Vaults). An older app leaves it out. */
     signInAgain(opts?: { vault?: string; settings?: boolean }): Promise<boolean>;
     copy(text: string): Promise<boolean>;
     links(links: string[], from?: string): Promise<Record<string, "note" | "away" | null>>;
@@ -417,6 +418,7 @@ declare module "parachute" {
   export function Drawer(props: { open: boolean; onClose: () => void; title?: ReactNode; label?: string; children?: ReactNode }): ReactNode;
   export function Empty(props: { children?: ReactNode }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
+  /** `action`: buttons or links beside Try again (an older app leaves them out). */
   export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long

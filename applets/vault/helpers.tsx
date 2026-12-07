@@ -74,7 +74,7 @@ export const placeOf = (v: Held, list: Held[]) => {
 /** The hub turned down this device's sign-in to the vault, and its refresh (shell/vaultsDeps.ts): its sign-in ended, its
  *  access was taken back, or the account is gone. Said in words, never as the code (T-476 walk: `no_reach` on screen). */
 export const refused = (e: any) => /no_reach/.test(String(e?.message ?? e ?? ""));
-export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access." : String(e?.message ?? e ?? "it failed").slice(0, 200));
+export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. Sign in again in Settings › Vaults." : String(e?.message ?? e ?? "it failed").slice(0, 200));
 /** A read that failed: a vault whose Parachute refused this device's sign-in in its own words (someone else's: they may
  *  have ended your access; yours: sign in again), with a real working Sign in again action. The words match the app's
  *  (src/copy/signInEnded.ts), copied here because an applet can't import app code: keep the two the same. */

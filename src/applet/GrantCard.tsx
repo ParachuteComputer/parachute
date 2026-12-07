@@ -80,7 +80,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
       rows.push({ mark: writes ? "✎" : "◫", title: one ? `${writes ? "Keep" : "Read"} ${rule.path}` : `${writes ? "Write in" : "Read"} ${folderName(rule.path)}`, line: l, text: t, detail: ({ vault, host }) => <>
         <table className="grant-table"><thead><tr><th scope="col">{one ? "Note" : "Folder"}</th><th scope="col">Read</th><th scope="col">Create</th><th scope="col">Update</th><th scope="col">Delete</th></tr></thead>
           <tbody><tr><th scope="row">{rule.path || "every folder"}</th>{(["read", "create", "update"] as const).map((v) => <td key={v}>{rule.verbs.includes(v) ? "✓" : "–"}</td>)}<td>–</td></tr></tbody></table>
-        <p>In <strong>{vault}</strong>{host ? <> on {host}</> : null}: {writes ? "read and change notes" : "read notes only"}.</p>
+        <p>Parachute's own access to <strong>{vault}</strong>{host ? <> on {host}</> : null}, which this rule stays inside: {writes ? "read and change notes" : "read notes only"}.</p>
       </> });
       continue;
     }

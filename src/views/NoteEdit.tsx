@@ -12,7 +12,6 @@ import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
 import { clientFor } from "../vault/client";
 import { endedWords, signInAgainHref } from "../vault/failure";
-import { isMine } from "../vault/whose";
 import type { VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { atFirstEntry } from "../ui/history";
@@ -185,7 +184,7 @@ export default function NoteEdit() {
         <textarea ref={box} className="note-text" aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
           value={text} onChange={(e) => setText(e.target.value)} />
         {error && <div className="error" role="alert"><p>{error}</p>
-          {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.issuer)}>Sign in again</Link>{!isMine(endedRec) && <> · <Link to="/settings/vaults">Remove in Settings</Link></>}</p>}
+          {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.key)}>Sign in again</Link></p>}
           {(theirs || conflictAt || conflictRev) && <>
             <p className="small">Keep mine saves your words over theirs. Use theirs drops your changes.</p>
             <div className="row-buttons">
@@ -200,7 +199,7 @@ export default function NoteEdit() {
         </div>
       </>}
       {state === "error" && <div className="error" role="alert"><p>{error}</p>
-        {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.issuer)}>Sign in again</Link>{!isMine(endedRec) && <> · <Link to="/settings/vaults">Remove in Settings</Link></>}</p>}
+        {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.key)}>Sign in again</Link></p>}
       </div>}
     </main>
   );

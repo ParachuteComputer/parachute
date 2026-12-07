@@ -162,10 +162,12 @@ describe("noteFinder", () => {
 });
 
 describe("app.signInAgain", () => {
-  it("opens Sign in again for a known vault during a tap, or Settings › Vaults when requested or unknown", async () => {
+  it("opens its own vault's Sign in again during a tap; Settings › Vaults when asked, unknown, or not given to it", async () => {
     const { saveVault, listVaults } = await import("../vault/store");
     localStorage.clear();
     saveVault({ issuer: "https://cloud.example", vault: "kitchen", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "c", accessToken: "t", scope: "vault:kitchen:read", addedAt: "" } as never);
+    // another vault on the device, not given to this applet: never named by it
+    saveVault({ issuer: "https://cloud.example", vault: "journal", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "c", accessToken: "t", scope: "vault:journal:read", addedAt: "" } as never);
     const frame = document.createElement("iframe");
     document.body.append(frame);
     frame.getClientRects = () => [{}] as unknown as DOMRectList;
@@ -184,8 +186,10 @@ describe("app.signInAgain", () => {
       expect(d.signInAgain?.("kitchen")).toBe(true);
       expect(d.signInAgain?.("kitchen", true)).toBe(true);
       expect(d.signInAgain?.("unknown")).toBe(true);
+      expect(d.signInAgain?.("journal")).toBe(true);
       expect(went).toEqual([
-        "/add?hub=https%3A%2F%2Fcloud.example",
+        "/settings/vaults?again=kitchen",
+        "/settings/vaults",
         "/settings/vaults",
         "/settings/vaults",
       ]);

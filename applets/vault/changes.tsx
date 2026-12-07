@@ -300,7 +300,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   useEffect(() => (openC ? onBack(() => setOpened(null), "Changes") : undefined), [!!openC]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Page title="Changes" kicker={`${v.name} · ${days === 7 ? "the last 7 days" : `the last ${days} days`}`} wide className="vlt" onRefresh={() => load()}>
-      {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's Parachute shows them only to its owner.</p>}
+      {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's Parachute shows them only to whoever runs it.</p>}
       <div className={`cols${openC ? " peek" : ""}`}>
         <section>
           {failed ? <ReadProblem error={failed} v={v} onRetry={() => load()}>{`What changed in ${v.name} couldn't be read`}</ReadProblem>

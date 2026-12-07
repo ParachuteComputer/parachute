@@ -325,7 +325,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   // more than was asked (the hub's page lets the person tick extra access): not kept; the app holds only what it asked
   const extra = (token.scope ?? "").split(/\s+/).filter((w) => w && !scopeFor(vault, pending.level ?? "read").split(" ").includes(w));
   // (the token it gave is ended at once: nothing holds it)
-  if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again without the extra access."); }
+  if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again and leave the extra access unticked."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
   if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
   return { pending, token, vault, level };

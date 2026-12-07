@@ -64,7 +64,7 @@ function VaultVisit() {
       <Search label="Search this vault" onSearch={setTerm} live={250} />
       {load.state === "loading" && <Loading />}
       {load.state === "error" && (load.error === SIGN_IN_ENDED_ANY
-        ? <Problem action={<Link to={signInAgainHref(rec.hub ?? rec.issuer)}>Sign in again</Link>}>{signInEndedText(rec.vault, (rec.whose ?? "mine") === "mine")}</Problem>
+        ? <Problem action={<Link to={signInAgainHref(rec.key)}>Sign in again</Link>}>{signInEndedText(rec.vault, (rec.whose ?? "mine") === "mine")}</Problem>
         : <Problem error={load.error}>Couldn't read {rec.vault}</Problem>)}
       {load.state === "ok" && (mine.length
         ? <NoteRows label={term ? "Search results" : "Notes"} rows={mine.map((n) => ({

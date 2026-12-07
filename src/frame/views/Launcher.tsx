@@ -248,7 +248,7 @@ function VaultEntries({ v, skip, many, otherHome, onCount, busy, onPin, onHold }
     {brought.map((p) => <Brought key={p.noteId} p={p} />)}
     {/* plain words for what is wrong (vault/failure.ts): a Parachute that isn't reached is a line, not an error */}
     {applets && !applets.ok && <li className="entry-quiet">{applets.why === "offline" ? (v.home ? <>Can't reach {v.vault}, your main vault, just now. <Link to="/settings/vaults">{otherHome ? "Choose another main vault" : "Settings"}</Link></> : `Can't reach ${v.vault} just now.`)
-      : applets.why === "refused" ? <>{signInEndedText(v.vault, (v.whose ?? "mine") === "mine")} <Link to={signInAgainHref(v.hub ?? v.issuer)}>Sign in again</Link>{(v.whose ?? "mine") !== "mine" && <> · <Link to="/settings/vaults">Settings</Link></>}</> : `The applets in ${v.vault} couldn't be read.`}</li>}
+      : applets.why === "refused" ? <>{signInEndedText(v.vault, (v.whose ?? "mine") === "mine")} <Link to={signInAgainHref(v.key)}>Sign in again</Link></> : `The applets in ${v.vault} couldn't be read.`}</li>}
   </>;
 }
 

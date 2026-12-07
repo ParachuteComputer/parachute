@@ -30,14 +30,13 @@ describe("the editor, on a vault whose sign-in was refused and can't be renewed"
   beforeEach(() => { localStorage.clear(); saveVault(rec); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it("someone else's vault (shared with you): its owner may have ended your access, with working Sign in again and Settings links", async () => {
+  it("someone else's vault (shared with you): its owner may have ended your access, with a working Sign in again link", async () => {
     setWhose(rec, "theirs");
     door("refused");
     open();
     const said = await screen.findByRole("alert");
     expect(said.textContent).toContain("You no longer reach shared. Its owner may have ended your access.");
-    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe("/add?hub=https%3A%2F%2Fcloud.example");
-    expect(screen.getByRole("link", { name: "Remove in Settings" }).getAttribute("href")).toBe("/settings/vaults");
+    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe("/settings/vaults?again=shared");
   });
   it("your own vault: Parachute's sign-in there has ended, with a working Sign in again link", async () => {
     setWhose(rec, "mine");
@@ -45,7 +44,7 @@ describe("the editor, on a vault whose sign-in was refused and can't be renewed"
     open();
     const said = await screen.findByRole("alert");
     expect(said.textContent).toContain("Parachute's sign-in to shared has ended.");
-    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe("/add?hub=https%3A%2F%2Fcloud.example");
+    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe("/settings/vaults?again=shared");
   });
   it("a hub that doesn't answer the renewal: no guess about an ending", async () => {
     setWhose(rec, "theirs");

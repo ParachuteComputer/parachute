@@ -7,6 +7,7 @@ import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
 import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
+import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
@@ -35,7 +36,7 @@ async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body
     const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })])
       .finally(() => clearTimeout(timer));
     if (fresh) { void res.body?.cancel().catch(() => {}); res = await send(fresh); }
-    else if (lastRefreshFailure(rec.key) === "refused") throw Object.assign(new Error(endedSaying(rec)), { code: "signed_out", status: 401 });
+    else if (lastRefreshFailure(rec.key) === "refused") throw Object.assign(new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`), { code: "signed_out", status: 401 });
   }
   const json = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   if (!res.ok) throw Object.assign(new Error(json?.message ?? `Parachute Cloud answered ${res.status}.`), { code: json?.error ?? String(res.status), status: res.status });
@@ -154,7 +155,7 @@ export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy
     const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })]).finally(() => clearTimeout(timer));
     if (fresh) { void res.body?.cancel().catch(() => {}); res = await ask(fresh); }
     // only a renewal the hub refused is an ended sign-in; one it couldn't be asked for is "try again"
-    else if (lastRefreshFailure(rec.key) === "refused") throw new Error(endedSaying(rec));
+    else if (lastRefreshFailure(rec.key) === "refused") throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
     else throw new Error(`Parachute couldn't renew its sign-in to ${rec.vault} just now. Try again.`);
   }
   if (res.ok) {
@@ -165,7 +166,7 @@ export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy
     if (blob.size > most) throw tooBig(blob.size);
     return blob;
   }
-  if (res.status === 401) throw new Error(endedSaying(rec));
+  if (res.status === 401) throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
   if (res.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
   throw new Error(`The ${noun} couldn't be made (${res.status}).`);
 }

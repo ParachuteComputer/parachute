@@ -70,5 +70,10 @@ test("a Parachute that refuses this device's sign-in: Capture says to sign in ag
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const said = page.getByRole("alert");
   await expect(said).toContainText(`Parachute's sign-in to ${VAULT} has ended. Capture runs there.`, { timeout: 30_000 });
-  await expect(said.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", `/add?hub=${encodeURIComponent(origin)}`);
+  // Sign in again leads to this vault's own row in Settings › Vaults, open, its Sign in again ready (a sign-in for this vault alone)
+  await expect(said.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /^\/settings\/vaults\?again=/);
+  await said.getByRole("link", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(/\/settings\/vaults\?again=/);
+  await expect(page.getByRole("button", { name: `Sign in again to ${VAULT}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Sign in again to ${VAULT}` })).toBeFocused();
 });

@@ -8,11 +8,15 @@ export function signInEndedText(vault: string, mine: boolean): string {
     : `You no longer reach ${vault}. Its owner may have ended your access.`;
 }
 
-/** The same, where it isn't known whose the vault is (an error's words, read before the vault is named). */
-export const SIGN_IN_ENDED_ANY = "Parachute's sign-in to this vault has ended, or its owner ended your access.";
+/** Where to act, for words that can't carry a link (a toast, an error passed on as text). */
+export const SIGN_IN_AGAIN_WHERE = "Sign in again in Settings › Vaults.";
 
-export function signInAgainHref(issuerOrHub: string): string {
-  let origin = issuerOrHub;
-  try { origin = new URL(issuerOrHub).origin; } catch { /* as given */ }
-  return `/add?hub=${encodeURIComponent(origin)}`;
+/** The same, where it isn't known whose the vault is (an error's words, read before the vault is named). */
+export const SIGN_IN_ENDED_ANY = `Parachute's sign-in to this vault has ended, or its owner ended your access. ${SIGN_IN_AGAIN_WHERE}`;
+
+/** Sign in again to one vault: its row in Settings › Vaults, opened, with its own Sign in again (a sign-in for that
+ *  vault alone, at the level it holds) and Sign out. Not /add?hub=: that signs in to the whole Parachute, whose home
+ *  vault it reads first, and leaves another vault there still refused. `vaultKey`: this device's key for the vault. */
+export function signInAgainHref(vaultKey: string): string {
+  return `/settings/vaults?again=${encodeURIComponent(vaultKey)}`;
 }

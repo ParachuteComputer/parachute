@@ -61,7 +61,7 @@ describe("the card's face", () => {
     const qBtn = c.querySelector<HTMLButtonElement>(".grant-q")!;
     fireEvent.click(qBtn);
     const about = c.querySelector(".grant-about")!.textContent ?? "";
-    expect(about).toContain("In kitchen on cloud.example: read and change notes.");
+    expect(about).toContain("Parachute's own access to kitchen on cloud.example, which this rule stays inside: read and change notes.");
     expect(about).not.toMatch(/\bhub\b|\bscope\b|vault:kitchen:/i);
     expect(c.querySelector(".grant-hub")!.textContent).toContain("Then your Parachute (cloud.example) asks you");
   });

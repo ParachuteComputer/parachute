@@ -197,7 +197,7 @@ The host is an applet in a vault that is mine (usually the home applet), in its 
 The shell's CSP (`frame-src about:`) is what stops a frame navigating, and the violation event can't say which frame
 tried. Today any violation stops the applet on screen. With embeds: each frame's element reports a `load` after its
 first; the frame whose element loaded again is the one that navigated, and only it is stopped ("«Events» tried to
-leave its sandbox and was stopped"). When no single frame can be named (a webview that fires no second `load`), every
+leave its sealed frame and was stopped"). When no single frame can be named (a webview that fires no second `load`), every
 frame on the page stops, with that sentence: safe, at the cost of the page; the page then starts again with its
 embeds from someone else's vaults held at Review, each named, so the person can see which ones and Revoke.
 (Checked in Chromium, the engine of Android's WebView: a blocked self-navigation fires the violation and a second

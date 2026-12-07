@@ -42,7 +42,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
       <section className="card">
         <p className="lead">This is your new key's public half.</p>
         <Npub npub={made.npub} />
-        <p>Your Parachute signs you in with it once its owner links it to your account. Send them this.</p>
+        <p>A Parachute signs you in with it once its owner links it to your account. Send them this.</p>
         <button type="button" className="primary" onClick={() => nav("/", { replace: true })}>Continue</button>
       </section>
     </main>

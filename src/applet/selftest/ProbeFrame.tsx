@@ -42,5 +42,5 @@ export default function ProbeFrame({ html, router, nav, onDone }: { html: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav]);
 
-  return <iframe ref={frame} className="applet-frame" title="Sandbox self-test" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
+  return <iframe ref={frame} className="applet-frame" title="Applet self-test" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={liveDoc} onLoad={onLoad} />;
 }

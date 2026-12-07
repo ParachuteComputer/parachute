@@ -206,7 +206,7 @@ that asks for more than its card shows is refused, call by call.
 | Techne stops letting his device in | *techne no longer lets this device in. Sign in to techne again.* |
 | Techne's hub can't be reached | *techne can't be reached right now.* His home runs on. |
 | Events is gone from Techne | *«Events» is gone from techne.* |
-| A component tries to leave its frame | It alone is stopped: *«Events» tried to leave its sandbox and was stopped.* |
+| A component tries to leave its frame | It alone is stopped: *«Events» tried to leave its sealed frame and was stopped.* |
 | The app stopped while his home's embeds ran | On the next start they wait: *The app stopped while these were running.* Review, then Run them. |
 
 ## Bringing an applet in

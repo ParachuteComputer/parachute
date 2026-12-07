@@ -183,8 +183,9 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
     },
     signInAgain(vault, settings) {
       if (!tappingInApplet()) return false;
-      const rec = vault ? listVaults().find((v) => v.key === vault) : here();
-      const to = settings || !rec ? VAULTS_SETTINGS : signInAgainHref(rec.issuer);
+      // only a vault this applet was given, or the one it runs in: never a way to name another vault on the device
+      const rec = vault ? listVaults().find((v) => v.key === vault && (given(v.key) || ownVault(v))) : here();
+      const to = settings || !rec ? VAULTS_SETTINGS : signInAgainHref(rec.key);
       markTap(new URL(to, "http://app.invalid").pathname);
       go(to);
       return true;

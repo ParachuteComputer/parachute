@@ -17,18 +17,21 @@ const SCAN_TARGETS = [
   "src/frame",
   "applets",
   "src/key",
-  "src/applet/GrantCard.tsx",
-  "src/applet/frame.tsx",
-  "src/vault/oauth.ts",
-  "src/vault/signInFlow.ts",
-  "src/vault/failure.ts",
-  "src/vault/parachute.ts",
-  "src/vault/sharing.ts",
-  "src/vault/limited.ts",
-  "src/vault/manage.ts",
-  "src/vault/writeAsk.ts",
-  "src/kit/screen.tsx",
+  "src/applet",
+  "src/vault",
+  "src/kit",
+  "src/copy",
 ] as const;
+
+/** Files in those folders that hold no person's words, each with why (kept short and explicit, like the allowlist). */
+const SKIP_FILES: Record<string, string> = {
+  "src/applet/kits/frameKit.ts": "the frame kit's own JavaScript, held as one string: code, not copy",
+  "src/applet/pointer.ts": "contract errors for applet authors, where `hub` is the pointer record's own field name",
+  "src/applet/services.ts": "contract errors for applet authors: a Parachute hub as a services address, in the protocol's words",
+  "src/applet/signals.ts": "contract errors for applet authors: a signal's `via` naming a Parachute hub, in the protocol's words",
+  "src/applet/techne.ts": "contract errors for applet authors: `techne.at` naming a Parachute hub, in the protocol's words",
+  "src/kit/conformance.ts": "the kit conformance checker's findings, read by applet authors and tests",
+};
 
 const BANNED: { word: string; re: RegExp }[] = [
   { word: "hub", re: /\bhub\b/i },
@@ -85,7 +88,7 @@ function collectFiles(target: string, out: string[] = []): string[] {
   for (const entry of readdirSync(abs, { withFileTypes: true })) {
     const child = join(abs, entry.name);
     if (entry.isDirectory()) collectFiles(relative(ROOT, child), out);
-    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.|\.d\.ts$/.test(entry.name)) out.push(child);
+    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.|\.d\.ts$/.test(entry.name) && !(relative(ROOT, child).replace(/\\/g, "/") in SKIP_FILES)) out.push(child);
   }
   return out;
 }
@@ -106,7 +109,7 @@ function isTechnicalCallArg(node: ts.Node): boolean {
   const parent = node.parent;
   if (!parent || !ts.isCallExpression(parent)) return false;
   const callee = parent.expression.getText();
-  return /(?:^|\.)(?:addEventListener|removeEventListener|getItem|setItem|removeItem|searchParams\.(?:get|set|has|delete)|params\.(?:get|set|has|delete)|querySelector|querySelectorAll|closest|matches)$/.test(callee);
+  return /(?:^|\.)(?:console\.(?:log|warn|error|info|debug)|addEventListener|removeEventListener|getItem|setItem|removeItem|searchParams\.(?:get|set|has|delete)|params\.(?:get|set|has|delete)|querySelector|querySelectorAll|closest|matches)$/.test(callee);
 }
 
 /** True when a string chunk is a pure route, URL path, CSS class, or single-token technical key/code. */
@@ -221,7 +224,7 @@ describe("user-facing vocabulary lint", () => {
   it("keeps sign-in-ended copy unified across shell and Vault applet with no dead Settings text", () => {
     expect(signInEndedText("kitchen", true)).toBe("Parachute's sign-in to kitchen has ended.");
     expect(signInEndedText("kitchen", false)).toBe("You no longer reach kitchen. Its owner may have ended your access.");
-    expect(signInAgainHref("https://cloud.example/vault/kitchen")).toBe("/add?hub=https%3A%2F%2Fcloud.example");
+    expect(signInAgainHref("https://cloud.example kitchen")).toBe("/settings/vaults?again=https%3A%2F%2Fcloud.example%20kitchen");
 
     const helpers = readFileSync(join(ROOT, "applets/vault/helpers.tsx"), "utf8");
     expect(helpers).toContain("Parachute's sign-in to ${v.name} has ended.");

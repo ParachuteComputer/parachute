@@ -179,12 +179,12 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
   if (place.state === "reading") return <div className="embed-place embed-said" data-embed={embed.name} aria-busy="true"><p className="quiet">Opening «{embed.name}»…</p></div>;
   if (place.state === "no-sign-in") return say(`This comes from «${place.vault}» at «${place.host}» (as its record says), and this device doesn't read that vault yet: open it in Settings, or add its Parachute.`, <Link to="/add">Add a Parachute</Link>);
   if (place.state === "offline") return say(`${place.vault} can't be reached right now.`);
-  if (place.state === "refused") return say(endedSaying(place.rec), <Link to={signInAgainHref(place.rec.issuer)}>Sign in again</Link>);
+  if (place.state === "refused") return say(endedSaying(place.rec), <Link to={signInAgainHref(place.rec.key)}>Sign in again</Link>);
   if (place.state === "gone") return say(`«${place.name}» is gone from ${place.vault}.`);
   if (place.state === "invalid") return say(`«${place.name}» can't run: ${place.why}.`);
   if (place.state === "newer") return say(<strong>{updateLine(place.name)}</strong>, <p className="quiet">It was made for a newer Parachute ({place.why}).</p>);
   if (!found || !keys) return null;
-  if (broke === "refused") return say(endedSaying(found.rec), <Link to={signInAgainHref(found.rec.issuer)}>Sign in again</Link>);
+  if (broke === "refused") return say(endedSaying(found.rec), <Link to={signInAgainHref(found.rec.key)}>Sign in again</Link>);
   if (broke === "offline") return say(`${found.rec.vault} can't be reached right now.`);
 
   const grant: Grant = { applet: { id: found.component.id, name }, vault: found.rec.key, allow: found.component.allow, opens: [], app: [] };

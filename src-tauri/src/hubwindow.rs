@@ -101,7 +101,7 @@ pub fn on_navigation<R: Runtime>(webview: &Webview<R>, url: &Url) -> Option<bool
 /// in its own window there.
 #[tauri::command]
 pub async fn hub_window_open<R: Runtime>(app: tauri::AppHandle<R>, url: String) -> Result<bool, String> {
-    let url = Url::parse(&url).ok().filter(from_elsewhere).ok_or("That isn't a hub's page.")?;
+    let url = Url::parse(&url).ok().filter(from_elsewhere).ok_or("That isn't a Parachute's page.")?;
     #[cfg(desktop)]
     {
         open(&app, &url).map_err(|e| e.to_string())?;
