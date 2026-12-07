@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { app, Button, Empty, Field, Fields, List, Loading, Note, Page, Problem, toast, useSaved, vaults, when } from "parachute";
+import { app, Button, Empty, Field, Fields, List, Loading, Note, onBack, Page, Problem, toast, useSaved, vaults, when } from "parachute";
 import { Change, Held, ReadProblem, Rec, Side, Sides, Where, label, mayChange, numberedWho, quiet, said, shown } from "./helpers";
 
 export const opWord = (c: Pick<Change, "op">) => (c.op === "created" ? "Made" : c.op === "deleted" ? "Deleted" : c.op === "restored" ? "Put back" : "Changed");
@@ -54,8 +54,9 @@ function diffLines(a: string, b: string): Line[] | null {
 }
 const linksIn = (body: string) => new Set([...body.matchAll(/\[\[([^\]|#]+)(?:[#|][^\]]*)?\]\]/g)].map((m) => m[1].trim()));
 export const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-/** What a change did, in a few words: the fields it changed, its words, a move, its links. */
-function summaryOf(c: Change, d: Sides | undefined): string {
+/** What a change did, in a few words: the fields it changed, its words, a move ("" when it changed none of those: its
+ *  types or tags, which history doesn't keep, so the row says no more than who and when). */
+export function summaryOf(c: Change, d: Sides | undefined): string {
   if (c.op === "created") return d?.after ? [Object.keys(d.after.fields).length ? `${Object.keys(d.after.fields).length} ${Object.keys(d.after.fields).length === 1 ? "field" : "fields"}` : "", d.after.body.trim() ? "words" : ""].filter(Boolean).join(", ") : "";
   if (c.op === "deleted" || !d?.before || !d.after) return "";
   const fields = [...new Set([...Object.keys(d.before.fields), ...Object.keys(d.after.fields)])].filter((k) => !same(d.before!.fields[k], d.after!.fields[k]));
@@ -64,7 +65,7 @@ function summaryOf(c: Change, d: Sides | undefined): string {
   if (fields.length > 3) parts.push(`${fields.length - 3} more ${fields.length - 3 === 1 ? "field" : "fields"}`);
   if (d.before.body !== d.after.body) parts.push("the words");
   if (d.before.path !== d.after.path) parts.push("moved");
-  return parts.join(", ") || "no difference in its words or fields";
+  return parts.join(", ");
 }
 
 /** A change's two sides: its fields before and after, its words line by line, a move, links, types and tags. */
@@ -295,6 +296,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
     await load();
   };
   const openC = all.find((c) => c.key === opened) ?? null;
+  // a change open beside the list is a step of its own: Back (the app's ‹, the phone's) closes it, back to Changes
+  useEffect(() => (openC ? onBack(() => setOpened(null), "Changes") : undefined), [!!openC]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Page title="Changes" kicker={`${v.name} · ${days === 7 ? "the last 7 days" : `the last ${days} days`}`} wide className="vlt" onRefresh={() => load()}>
       {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's hub shows them only to its admin.</p>}
@@ -308,7 +311,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
                 const outside = sure === run.key;
                 // why the button's number is less than the run's changes (not while it asks "Put back anyway")
                 const covers = canWrite && left.length > 0 && notes.length > 0 && !outside
-                  ? `${left.length === 1 ? "Put it back covers 1" : `Put all ${left.length} back covers ${left.length}`} of these ${run.changes.length} changes. Not counted: ${notes.join(", ")}.` : "";
+                  ? `${left.length} ${left.length === 1 ? "record" : "records"} to put back. Not counted: ${notes.join(", ")}.` : "";
                 return <div key={run.key}>
                   {(i === 0 || runs[i - 1].day !== run.day) && <p className="sect">{run.day}</p>}
                   <div className="run">
@@ -332,7 +335,6 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
           {page && (page.more || days < 180) && <Button small kind="quiet" onClick={older}>Older changes</Button>}
         </section>
         {openC && <aside className="side">
-          <Button kind="quiet" onClick={() => setOpened(null)}>← Close</Button>
           <h2 className="pa-title">{openC.title}</h2>
           <ChangeView key={openC.key} v={v} c={openC} all={all} canWrite={canWrite} sides={sides[sideKey(openC)]} puts={puts} put={put} done={() => { setOpened(null); void load(); }} />
           {!openC.gone && <Button small kind="quiet" onClick={() => open(openC.id)}>Open the record</Button>}

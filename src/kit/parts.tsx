@@ -79,6 +79,9 @@ export type Row = {
   data?: Record<string, string>;
   /** it opens a page of its own (a ›; T-476): a row that does something where it stands has none */
   go?: boolean;
+  /** a second, quiet button at the row's end, beside its tap (not in it): "Sort" by a capture the tap opens. `aria`:
+   *  what a screen reader says for it, when `label` alone isn't enough ("Sort Buy milk") */
+  action?: { label: string; onPress: () => void; aria?: string };
 };
 /** Rows under a label. A row with `onPress` is a button. A long list costs little: a row off screen isn't drawn until
  *  it scrolls near. `more` puts a button under the last row that asks for the next page (older entries, more mail). */
@@ -119,9 +122,11 @@ export function List({ label, hideLabel, rows, more }: { label?: ReactNode; /** 
               {r.go && <svg className="pa-row-go" viewBox="0 0 8 14" width="8" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1.5 1.5L6.5 7l-5 5.5" /></svg>}
             </>
           );
-          return <li key={r.key ?? i} className={r.key !== undefined && fresh.current.has(r.key) ? "pa-fresh" : undefined}>{r.onPress
+          const liCls = [r.key !== undefined && fresh.current.has(r.key) ? "pa-fresh" : "", r.action ? "pa-has-action" : ""].filter(Boolean).join(" ") || undefined;
+          return <li key={r.key ?? i} className={liCls}>{r.onPress
             ? <button type="button" className={cls} onClick={r.onPress} aria-label={r.label} aria-current={r.current ? "true" : undefined} aria-pressed={ticks ? r.check : undefined} {...data}>{inner}</button>
-            : <div className={cls} aria-current={r.current ? "true" : undefined} {...data}>{inner}</div>}</li>;
+            : <div className={cls} aria-current={r.current ? "true" : undefined} {...data}>{inner}</div>}
+            {r.action && <button type="button" className="pa-row-action" aria-label={r.action.aria} onClick={r.action.onPress}>{r.action.label}</button>}</li>;
         })}
       </ul>
       {more && <button type="button" className="pa-more" disabled={more.busy} onClick={more.onPress}>{more.busy ? "Reading…" : more.label}</button>}

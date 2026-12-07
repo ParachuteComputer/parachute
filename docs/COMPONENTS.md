@@ -169,7 +169,7 @@ Level 7: not in older apps; fall back, or set `"needs": 7` ([Older apps](WRITE-A
 
 Things of a kind, as rows under a label.
 
-**When.** Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, a `glyph`, a `check` box, a `badge` count, and `under` across its foot for what wants the person. With `onPress` it is a button; `go` (a ›) when it opens a page of its own, its `aside` saying what is set there.
+**When.** Any list: tasks, clients, books. A row has a `title`, `meta` under it, `aside` at its right, a `glyph`, a `check` box, a `badge` count, and `under` across its foot for what wants the person. With `onPress` it is a button; `go` (a ›) when it opens a page of its own, its `aside` saying what is set there. `action: { label, onPress, aria }` puts a second, quiet button at the row's end, beside its tap (a capture's Sort, while the tap opens it).
 
 **Instead.** Never a list element of your own, nor a `Card` per row. A status is a word (`aside`, or a `Tag`), never a colour of your own.
 
@@ -201,6 +201,7 @@ Things of a kind, as rows under a label.
 | `rows[].label?` | `string` |
 | `rows[].data?` | `Record<string, string>` |
 | `rows[].go?` | `boolean` |
+| `rows[].action?` | `{ label: string; onPress: () => void; aria?: string }` |
 
 ### Card
 
@@ -661,6 +662,7 @@ A record's `body` as the app's note view draws it: markdown, typed notes as thei
 | `tags?` | `readonly string[]` |
 | `fields?` | `Record<string, unknown>` |
 | `onLink?` | `(target: string) => void` |
+| `linkExists?` | `(target: string) => boolean` |
 | `fetchBlob?` | `(src: string) => Promise<Blob>` |
 
 ### Link
@@ -870,7 +872,7 @@ voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string |
 
 While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.
 
-**When.** With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without the hub's marker.
+**When.** With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without the hub's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet "Check again" that calls `again()` and reads once.
 
 ```tsx
 const words = useTranscripts(notes.map((n) => n.body), load);
@@ -881,7 +883,7 @@ const words = useTranscripts(notes.map((n) => n.body), load);
 Not drawn in Parts: it reads a vault again while the hub writes a voice note's words.
 
 ```ts
-useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { say(body: string | null | undefined): string | null; strip(body: string | null | undefined): string; again(): void }
+useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { say(body: string | null | undefined): string | null; strip(body: string | null | undefined): string; again(): void; stalled?: boolean }
 ```
 
 ## Layout

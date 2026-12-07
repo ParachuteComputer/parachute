@@ -22,7 +22,7 @@ test.afterEach(async () => { for (const n of await kept()) await api(hubState(),
 async function recorder(page: Page) {
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const app = page.frameLocator("iframe.applet-frame:visible");
-  await expect(app.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(app.getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   return app;
 }
 const RECORD = { name: /^Long recording/ };
@@ -82,7 +82,7 @@ test("the page dies mid-recording: on the next open the recording is there, reco
   // no Stop: the page is thrown away as a crash or a closed tab would
   await page.reload();
   const again = page.frameLocator("iframe.applet-frame:visible");
-  await expect(again.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(again.getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   const row = again.getByRole("button", { name: /Recording \d{4}/ });
   await expect(row).toContainText("Recovered: it was cut off while recording", { timeout: 15_000 });
   // nothing is recording now, and nothing says it is

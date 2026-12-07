@@ -72,12 +72,12 @@ test("Share this folder makes a vault of it in one step, after showing what move
   // Move: a note to a folder of its vault (the same note, a new path)
   await toKitchen(page);
   await vaultUi(page).getByRole("button", { name: /Loose idea/ }).first().click();
-  await vaultUi(page).getByRole("button", { name: "Move", exact: true }).click();
+  await vaultUi(page).getByRole("button", { name: "Move or rename", exact: true }).click();
   await vaultUi(page).getByLabel("Folder").fill("Ideas");
   await vaultUi(page).getByRole("button", { name: "Move it" }).click();
   await expect.poll(() => paths(VAULT), { timeout: 15_000 }).toContain("Ideas/Loose idea");
   // and to another vault: there, and gone from here; the sheet says what doesn't carry
-  await vaultUi(page).getByRole("button", { name: "Move", exact: true }).click();
+  await vaultUi(page).getByRole("button", { name: "Move or rename", exact: true }).click();
   await vaultUi(page).getByRole("group", { name: "Vault" }).getByRole("button", { name: "allotment", exact: true }).click();
   await expect(vaultUi(page).getByRole("region", { name: "Move this note" })).toContainText(`links to it from ${VAULT} stop working`);
   await vaultUi(page).getByLabel("Folder").fill("");

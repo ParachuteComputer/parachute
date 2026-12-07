@@ -27,7 +27,8 @@ export type Rec = { id: string; path: string; title: string; createdAt: string |
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 export type Where = { field: string; op: string; value: unknown };
-export type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string };
+export type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string;
+  /** the person picked Table or List on this device (a phone otherwise reads a type of many fields as a list) */ picked?: boolean };
 export type At = { vault: string | null; type: string | null; record: string | null; sharing?: boolean;
   /** the person went back to the list of vaults (T-476): it opens there next time; until then, on the main vault */ list?: boolean; changes?: boolean; packs?: boolean;
   /** the vault's types and tables, one step from its notes */ tables?: boolean;
@@ -142,8 +143,16 @@ export function saysItsName(r: { id: string; path: string; title: string; body?:
   const last = (r.path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, "");
   if (!r.id || !last || ID_NAME.test(last)) return true;
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();
-  return !!first && first.toLowerCase() === r.title.trim().toLowerCase();
+  if (!first) return false;
+  if (first.toLowerCase() === r.title.trim().toLowerCase()) return true;
+  // a capture is named by its first words (Capture's pathFor: ten at most, its marks made spaces, the time after a name
+  // already taken): its words open with its name, so the name isn't drawn over them again
+  const name = asWords(r.title.replace(/ \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?:-\d{2})?(?: \d+)?$/, ""));
+  const words = asWords((r.body ?? "").replace(/^\s*#{1,6}\s+/, ""));
+  return name.includes(" ") && words.startsWith(name) && !/^[\p{L}\p{N}]/u.test(words.slice(name.length));
 }
+/** Words as a capture's name is made of them: its marks made spaces, one space between words, any case. */
+const asWords = (t: string) => t.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 /** A notes list after a save from the note open beside it: that note leads, with its new words; nothing is read. */
 export function withSaved<T extends { id: string }>(rows: readonly T[], n: T & { body?: string }): T[] {
   const { body, ...row } = n;
@@ -152,8 +161,11 @@ export function withSaved<T extends { id: string }>(rows: readonly T[], n: T & {
 }
 /** The folders to leave out of the list of the notes outside them ("House" → "House/"). */
 export const outsideOf = (folders: { name: string }[]): string[] => folders.map((f) => `${f.name}/`);
-/** Is a folder the one New note writes to ("Notes/<id>"): it is no folder the person chose, its notes stay in the list. */
-export const isNotesFolder = (name: string) => name.toLowerCase() === "notes";
+/** Is a folder one whose notes stay in the newest-first list, not folded away: the one New note writes to ("Notes/<id>"),
+ *  and Inbox, where Capture puts what is written down quickly (a capture just saved shows at the top, under Today). */
+export const isNotesFolder = (name: string) => ["notes", "inbox"].includes(name.toLowerCase());
+/** The folder a row in the newest-first list says it is in, when that helps: a capture's Inbox. */
+export const listedIn = (path: string) => (/^inbox\//i.test(path) ? "Inbox" : "");
 /** Rows read further down, laid under a newer read of the head (what should be in the head and isn't was deleted or moved out). */
 export function mergeHead<T extends { id: string; updatedAt: string | null }>(head: readonly T[], was: readonly T[] | null, moreBelow: boolean): T[] {
   if (!was || !moreBelow) return [...head];

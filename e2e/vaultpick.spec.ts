@@ -222,7 +222,7 @@ test("Capture working in two vaults: one line 'to kitchen ▾' where it writes; 
   try {
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     // one vault: Capture as it was, no "to" line
-    await expect(frame(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await expect(frame(page).getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
     await expect(toLine).toHaveCount(0);
     await line(page).getByRole("button", { name: "Change" }).click();
     await expect(sheet(page)).toHaveAccessibleName("Where does Capture work?");
@@ -253,7 +253,7 @@ test("Capture's vault not on this device (a pick of a vault it doesn't hold): Ca
   const page = await device(browser);
   try {
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
-    await expect(frame(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await expect(frame(page).getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
     await page.evaluate(({ hub, home }) => { const all = JSON.parse(localStorage.getItem("parachute.picks.v1") ?? "{}"); all[`${hub}|${home}|parachute:capture`] = [{ hub, vault: "attic" }]; localStorage.setItem("parachute.picks.v1", JSON.stringify(all)); }, { hub: new URL(hubState().origin).origin, home: VAULT });
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await expect(page.getByText("Capture works in attic, which isn't on this device yet.")).toBeVisible();

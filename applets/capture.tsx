@@ -1,10 +1,10 @@
 // Capture: Parachute's quick way in (docs/SIMPLE.md). Write a line or say it; it lands in Inbox/ of this vault as a note
 // of its own, named by its first words (a voice note: "Voice note" and when), where Vault and your AI read it.
-// Nothing to set up and no AI needed. Below the box, the latest captures; a tap shows one, to open it, move it or give
-// it a type.
+// Nothing to set up and no AI needed. Below the box, the latest captures: a tap opens one (in Vault), and its Sort moves
+// it or gives it a type. Just saved, a line under the box says so, with Open.
 //
 // How it works is the person's to choose (T-568), with no AI: in the moment, chips under the box make this one capture
-// a task or a book, or put it in another folder; for good, its settings (Settings/Capture, through the kit's
+// one of the vault's own types (none on a vault with none: no made-up ones), or put it in another folder; for good, its settings (Settings/Capture, through the kit's
 // useSettings: fields hold the choices, the body says what they mean) say where captures land, which chips show, and a
 // type or tag for every one. Sorting by hand from the list: Move to… (a folder, a new name) and Make it a… (a type).
 // What goes past Inbox/ (another folder, a type) is done through `vaults`, held to the vault Capture works in.
@@ -22,10 +22,15 @@ import { LiveRecording, OpenedRecording, RECORDING_CSS, RecordingList, useRecord
 type Rec = { id: string; path: string; updatedAt: string | null; createdAt?: string | null; body?: string; preview?: string; types?: string[]; tags?: string[] };
 type Choices = { folder: string; chips: string[]; put: boolean; type: string; tag: string };
 const INBOX = "Inbox/";
-/** Nothing chosen: Capture as it always was, and two chips a person may use or not. */
-const DEFAULTS: Choices = { folder: INBOX, chips: ["task", "book"], put: true, type: "", tag: "" };
-/** The types Capture offers when the vault has none of its own yet. */
+/** Nothing chosen: Capture as it always was. Its chips, until the person chooses them, are the vault's own types
+ *  (chipsFor): a vault with none shows none. */
+const DEFAULTS: Choices = { folder: INBOX, chips: [], put: true, type: "", tag: "" };
+/** The types Make it a… and the settings offer beside the vault's own, to start one. */
 const OFFERED = ["task", "book", "idea", "event"];
+/** The chips under the box with nothing chosen: the vault's own types, task and book first, three at most. */
+export const chipsFor = (types: readonly string[]) => [...types].sort((a, b) => Number(!["task", "book"].includes(a)) - Number(!["task", "book"].includes(b))).slice(0, 3);
+/** How many captures the list shows at first, and adds with More. */
+const PAGE = 12;
 
 /** A folder as a person types it ("Ideas", "/Ideas/", "Work/Ideas") as Capture keeps it ("Ideas/"); "" is Inbox/; null:
  *  not one a note can go in (the app's own places, "..", a hidden character). */
@@ -42,6 +47,15 @@ export function pathFor(text: string, at = new Date(), folder = INBOX) {
   return `${folder}${words || `Note ${when.stamp(at)}`}`;
 }
 const voicePath = (at: Date) => `${INBOX}Voice note ${when.stamp(at)}`;
+/** A voice note still named by when it was made ("Voice note 2026-12-06 11-21"): shown by its words once it has them. */
+const VOICE = /^Voice note \d{4}-\d{2}-\d{2} \d{2}-\d{2}(?:-\d{2})?(?: \d+)?$/;
+/** 0:12, 4:07 */
+const clockOf = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.round(Math.max(0, s)) % 60).padStart(2, "0")}`;
+/** A save that failed because the vault is out of reach (offline, the hub or its door down), not because it said no. */
+export const offline = (e: any) => (typeof navigator !== "undefined" && navigator.onLine === false) || (typeof e?.status === "number" && [0, 502, 503, 504].includes(e.status))
+  || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(String(e?.message ?? e));
+/** Words as a capture's name is made of them (pathFor), to tell whether a line says the name again. */
+const flat = (t: string) => t.replace(/[#*_`>\[\]\\/:?"<>|^]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 /** "40 s", "12 min", "1 h 5 min" */
 const long = (s: number) => { const m = Math.round(s / 60); return s < 60 ? `${Math.round(s)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 /** The vault refused the name: a note is there already (the kit's vault client says 409, "edited elsewhere"). */
@@ -60,10 +74,31 @@ async function make(create: (path: string) => Promise<Rec>, path: string, at = n
 // (a capture made before it was named by its words starts with the time: shown without it; one an AI wrote with no
 // name of its own, its id for a path, is named by its first words)
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const firstOf = (r: Rec) => (r.body ?? r.preview ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, " ").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80);
 const nameOf = (r: Rec) => {
   const n = r.path.slice(r.path.lastIndexOf("/") + 1).replace(/^\d{4}-\d{2}-\d{2} \d{2}-\d{2}(-\d{2})? ?/, "");
+  // a voice note: its first words once the hub wrote them, else how long it is
+  if (VOICE.test(n)) { const s = Number((r as { fields?: Record<string, unknown> }).fields?.seconds); return firstOf(r) || (s > 0 ? `Voice note · ${clockOf(s)}` : "Voice note"); }
   if (n && !ULID.test(n)) return n;
-  return (r.body ?? r.preview ?? "").replace(/[#*_`>]/g, " ").split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 80) || "Note";
+  return firstOf(r) || "Note";
+};
+/** What a row says under a capture's name: the words the name doesn't say (the rest of its first line, else its
+ *  second line), after its type. */
+const metaOf = (r: Rec, text: string) => {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const name = nameOf(r);
+  // its name is its first words (it may run on into the second line): the line where those words end goes on from there
+  const all = flat(lines.join(" ")), said = flat(name);
+  if (!lines.length || !all.startsWith(said) || /^[\p{L}\p{N}]/u.test(all.slice(said.length))) return (lines[0] ?? "").slice(0, 140);
+  let left = name.split(/\s+/).filter(Boolean).length;
+  for (const [i, line] of lines.entries()) {
+    // (each word as written, counted as the name counts it: "a/b" is two)
+    const words = line.split(/\s+/).filter(Boolean);
+    let k = 0;
+    while (k < words.length && left > 0) { left -= flat(words[k]).split(" ").filter(Boolean).length; k++; }
+    if (k < words.length) return (k ? words.slice(k).join(" ") : lines[i]).slice(0, 140);
+  }
+  return "";
 };
 const folderPart = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
 const Title = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -87,7 +122,7 @@ const clean = (c: Choices): Choices => ({
   type: NAME.test(c.type) ? c.type : "",
   tag: TAG.test(c.tag) ? c.tag : "",
 });
-const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute)/.test(t.name)).map((t) => t.name);
+const kept = (types: { name: string; kind: string }[]) => types.filter((t) => t.kind === "type" && NAME.test(t.name) && !/^(applet|component|view|capture|parachute|recording$)/.test(t.name)).map((t) => t.name);
 
 export default function Capture() {
   const [items, setItems] = useState<Rec[] | null>(null);
@@ -101,7 +136,8 @@ export default function Capture() {
   const [folders, setFolders] = useState<string[]>([]);
   const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain });
   // with no vault to work in, Capture is as it was: Inbox/, a plain note
-  const c: Choices = here ? clean(chosen) : DEFAULTS;
+  // (its chips, until the person chooses them in its settings: the vault's own types, never made-up ones)
+  const c: Choices = here ? (state.saved ? clean(chosen) : { ...clean(chosen), chips: chipsFor(types) }) : DEFAULTS;
   // in the moment: this one capture's type ("" a plain note; null as set) and folder (null as set)
   const [kind, setKind] = useState<string | null>(null);
   const [put, setPut] = useState<string | null>(null);
@@ -111,12 +147,17 @@ export default function Capture() {
   // the long recorder, and a recording's note the app opened here (a tap on one in Vault, a link)
   const rec = useRecorder();
   const [opened, setOpened] = useState<string | null>(null);
+  // how many captures the list shows (More adds a page), and the one just saved (Open, under the box)
+  const [shownN, setShownN] = useState(PAGE);
+  const [just, setJust] = useState<{ r: Rec; said: string } | null>(null);
+  // a save the vault couldn't take (offline): said in plain words under the box, and tried again when the device is back
+  const [away, setAway] = useState(false);
 
   const listed = here && c.folder !== INBOX ? c.folder : INBOX;
   const load = async () => {
     const rows: Rec[] = listed === INBOX
-      ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: 12 })
-      : (await vaults.query(here!, { path: listed, limit: 12 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
+      ? await vault.queryRecords({ pathPrefix: INBOX, includeBody: true, limit: shownN + 1 })
+      : (await vaults.query(here!, { path: listed, limit: shownN + 1 })).records.map((r: Rec) => ({ ...r, body: r.body ?? r.preview }));
     setItems(rows);
     setFailed(null);
   };
@@ -142,9 +183,17 @@ export default function Capture() {
       if (typeof vaults.folders === "function") vaults.folders(h.key).then((f: { name: string }[]) => setFolders(f.map((x) => x.name).filter((x) => folderOf(x) && folderOf(x) !== INBOX).slice(0, 8)), () => {});
     }, () => {});
   }, []);
-  useEffect(() => { if (state.ready) void start(); }, [state.ready, listed]);
-  // a transcript awaited: read again a few times
+  useEffect(() => { if (state.ready) void start(); }, [state.ready, listed, shownN]);
+  // a transcript awaited: read again a few times (then Check again, by hand)
   const words = useTranscripts((items ?? []).map((r) => r.body), load);
+  // back online after a save that couldn't go: it goes now, with the words still in the box
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (!away) return;
+    const back = () => { void saveRef.current(); };
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, [away]);
   // its settings are a screen of its own: Back closes them
   useEffect(() => (screen === "settings" ? onBack(() => setScreen("capture"), "Capture") : undefined), [screen]);
 
@@ -155,20 +204,31 @@ export default function Capture() {
     if (!here || (t.folder === INBOX && path.startsWith(INBOX) && !t.type && !t.tag)) return vault.createRecord({ path, body });
     return vaults.create(here, { path, body, ...(t.type ? { types: [t.type] } : {}), ...(t.tag ? { tags: [t.tag] } : {}) });
   };
+  const saving = useRef(false);
   const saveText = async () => {
     const body = text.trim();
-    if (!body || busy) return;
+    // (one save at a time: a tap and the device coming back online at once make one capture)
+    if (!body || saving.current) return;
+    saving.current = true;
     setBusy(true);
     const t = now();
+    let made: Rec;
     try {
-      await make(creator(t, body), pathFor(body, new Date(), t.folder));
-    } catch (e: any) { toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true }); setBusy(false); return; }
+      made = await make(creator(t, body), pathFor(body, new Date(), t.folder));
+    } catch (e: any) {
+      // out of reach: said once, in plain words, under the box (the words stay, kept on this device); a refusal says why
+      if (offline(e)) setAway(true);
+      else toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true });
+      saving.current = false; setBusy(false); return;
+    }
+    setAway(false);
     setText(""); setKind(null); setPut(null); setPutting(false);
-    toast(`Saved to ${t.folder.replace(/\/$/, "")}.`);
+    setJust({ r: made, said: `Saved to ${t.folder.replace(/\/$/, "")}.` });
     // (saved: a list that can't be read just now doesn't make it unsaved)
     await load().catch(() => {});
-    setBusy(false);
+    saving.current = false; setBusy(false);
   };
+  saveRef.current = saveText;
   // a voice note: made in Inbox/ when there is something to put in it (its recording is attached there), typed and
   // tagged as it is made, and moved where captures land once its recording is all sent
   const voiceTo = useRef<{ folder: string; type: string; tag: string } | null>(null);
@@ -182,8 +242,21 @@ export default function Capture() {
     if (here && t.folder !== INBOX) {
       try { await moveTo(r.note.id, t.folder); where = t.folder; } catch (e: any) { toast(`The voice note stays in Inbox: ${e?.message ?? e}`, { error: true }); }
     }
-    toast(`Saved ${long(r.duration)} of voice to ${where.replace(/\/$/, "")}. The words follow in a moment.`);
+    // how long it is, kept on the note: its name in the list until its words come ("Voice note · 0:12")
+    await keepSeconds(r.note.id, r.duration).catch(() => {});
+    setJust({ r: r.note, said: `Saved ${long(r.duration)} of voice to ${where.replace(/\/$/, "")}. The words follow in a moment.` });
     await load().catch(() => {});
+  };
+  /** A voice note's length, as a field (the hub may be writing its words meanwhile: a version changed between the read
+   *  and the write is read once more). */
+  const keepSeconds = async (id: string, seconds: number) => {
+    if (!(seconds > 0)) return;
+    for (let tries = 0; ; tries++) {
+      const was: Rec | null = here ? await vaults.get(here, id) : await vault.getRecord(id);
+      if (!was) return;
+      const c = { if_updated_at: was.updatedAt, fields: { seconds: Math.round(seconds) } };
+      try { await (here ? vaults.update(here, id, c) : vault.updateRecord(id, c)); return; } catch (e) { if (!clash(e) || tries >= 2) throw e; }
+    }
   };
   /** Moves a note within the vault (a new name if given), from the version as it is now: its words may have landed
    *  meanwhile (each a new version), so a version changed between the read and the move is read once more. */
@@ -201,14 +274,14 @@ export default function Capture() {
     await vaults.update(here!, r.id, { if_updated_at: was.updatedAt, types: { ...(type ? { add: [type] } : {}), ...(drop.length ? { remove: drop } : {}) } });
   };
 
-  if (screen === "settings" && here) return <CaptureSettings c={c} types={[...new Set([...OFFERED, ...types])]} save={save} done={() => setScreen("capture")} />;
+  if (screen === "settings" && here) return <CaptureSettings c={c} types={[...new Set([...types, ...OFFERED])]} save={save} done={() => setScreen("capture")} />;
 
   const chips = here ? c.chips : [];
   const t = now();
   return <Page title="Capture" onRefresh={() => Promise.all([load(), state.reload(), rec.load()])} aside={here ? <Button small kind="quiet" aria-label="Capture settings" disabled={!state.ready} onClick={() => setScreen("settings")}>Settings</Button> : undefined}>
     <style>{RECORDING_CSS}</style>
     <LiveRecording r={rec} />
-    <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={setText} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
+    <Write label="Write it down" placeholder="What's on your mind?" value={text} onChange={(x: string) => { setText(x); if (x) setJust(null); }} onSend={saveText} send={busy ? "Saving…" : "Save"} busy={busy}>
       <Record note={voiced} onRecorded={recorded} disabled={busy || !!rec.live} label="Say it: record a voice note">Say it</Record>
       {rec.has && !rec.live && <Button small kind="quiet" busy={rec.busy} onClick={() => void rec.record()} aria-label="Long recording: as long as you like, kept on this device as it goes">Long recording</Button>}
     </Write>
@@ -220,21 +293,27 @@ export default function Capture() {
       </div>
       {putting && !put && <PutIn folders={folders} here={c.folder} choose={(f) => { setPut(f === c.folder ? null : f); setPutting(false); }} />}
     </>}
+    {away && text.trim() ? <Row quiet>You're offline. Your words are kept here and will be ready when you're back. <Button small kind="quiet" busy={busy} onClick={() => void saveText()}>Try again</Button></Row>
+      : just && !text ? <Said then={<Button small kind="quiet" onClick={() => void link.open(just.r)}>Open</Button>}>{just.said}</Said> : null}
     {here && lineOf(c) !== lineOf(DEFAULTS) && <Row quiet>{lineOf(c)}.</Row>}
     <RecordingList r={rec} />
     {failed ? <Problem error={failed} onRetry={() => void start()}>Couldn't read {listed.replace(/\/$/, "")}</Problem>
       : items === null ? <Loading /> : !items.length ? <Empty>Nothing captured yet.</Empty> : (
-      // a tap shows the capture: open it in the app, move it, give it a type
-      <List label={listed === INBOX ? "Captured" : `In ${listed}`} rows={items.map((r) => {
-        const first = words.strip(r.body).split("\n")[0].slice(0, 140);
+      // a tap opens the capture (in Vault); its Sort moves it or gives it a type
+      <List label={listed === INBOX ? "Captured" : `In ${listed}`} more={items.length > shownN ? { label: "More", onPress: () => setShownN((n) => n + PAGE) } : undefined} rows={items.slice(0, shownN).map((r) => {
         const typed = (r.types ?? []).filter((x) => x !== "capture");
-        return { key: r.id, title: nameOf(r), aside: when.short(r.createdAt ?? r.updatedAt), onPress: () => (here ? setOpen(r) : void link.open(r)),
-          meta: words.say(r.body) ?? [typed.length ? Title(typed[0]) : "", first && !first.startsWith(nameOf(r)) ? first : ""].filter(Boolean).join(" · ") };
+        const pending = words.say(r.body);
+        return { key: r.id, title: nameOf(r), aside: when.short(r.createdAt ?? r.updatedAt), onPress: () => void link.open(r),
+          ...(here ? { action: { label: "Sort", aria: `Sort ${nameOf(r)}`, onPress: () => setOpen(r) } } : {}),
+          meta: pending ?? [typed.length ? Title(typed[0]) : "", metaOf(r, words.strip(r.body))].filter(Boolean).join(" · "),
+        };
       })} />
     )}
-    {open && here && <Sort r={open} types={[...new Set([...OFFERED, ...types])]} close={() => setOpen(null)}
+    {/* a voice note's words still not in once its reads ran out: read again by hand (the hub may not transcribe) */}
+    {words.stalled && <Row quiet>A voice note has no words yet. <Button small kind="quiet" onClick={() => { words.again(); void load().catch(() => {}); }}>Check again</Button></Row>}
+    {open && here && <Sort r={open} types={[...new Set([...types, ...OFFERED])]} close={() => setOpen(null)}
       move={async (folder, name) => { await moveTo(open.id, folder, name === open.path.slice(open.path.lastIndexOf("/") + 1) ? undefined : name); setOpen(null); toast(`Moved to ${folder.replace(/\/$/, "")}.`); await load().catch(() => {}); }}
-      type={async (type) => { await typeIt(open, type, [...new Set([...OFFERED, ...types])]); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
+      type={async (type) => { await typeIt(open, type, [...new Set([...types, ...OFFERED])]); setOpen(null); toast(type ? `Now ${aOr(type)} ${type}.` : "Now a plain note."); await load().catch(() => {}); }} />}
     {opened && <OpenedRecording id={opened} r={rec} close={() => setOpened(null)} />}
   </Page>;
 }
@@ -291,7 +370,6 @@ function CaptureSettings({ c, types, save, done }: { c: Choices; types: string[]
   const [type, setType] = useState(c.type);
   const [tag, setTag] = useState(c.tag);
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState("");
   const offered = [...new Set([...types, ...chips])];
   const keep = async () => {
     const f = folderOf(folder);
@@ -300,9 +378,8 @@ function CaptureSettings({ c, types, save, done }: { c: Choices; types: string[]
     if (g && !TAG.test(g)) { toast("A tag is one word.", { error: true }); return; }
     setBusy(true);
     const next: Choices = { folder: f, chips: offered.filter((x) => chips.includes(x)), put, type, tag: g };
-    try { await save(next); setSaid(`Saved. ${explain(next)}`); }
-    catch (e: any) { toast(`Not saved: ${e?.message ?? e}`, { error: true }); }
-    finally { setBusy(false); }
+    try { await save(next); toast("Saved. Capture works this way now."); done(); }
+    catch (e: any) { toast(`Not saved: ${e?.message ?? e}`, { error: true }); setBusy(false); }
   };
   return <Page title="Capture settings">
     <p>How Capture works on every device. Kept in your vault as the note Settings/Capture, which your AI can read too.</p>
@@ -318,8 +395,6 @@ function CaptureSettings({ c, types, save, done }: { c: Choices; types: string[]
     <Field label="Every capture gets the tag" placeholder="No tag" value={tag} onChange={setTag} />
     <div className="pa-actions">
       <Button kind="primary" busy={busy} onClick={() => void keep()}>Save settings</Button>
-      <Button kind="quiet" onClick={done}>Done</Button>
     </div>
-    <Said>{said}</Said>
   </Page>;
 }

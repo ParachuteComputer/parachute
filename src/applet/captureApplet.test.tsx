@@ -58,7 +58,8 @@ const vault = {
   getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && inFolders(r.path) ? out(r) : null; }),
   createRecord: vi.fn(async (o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => {
     if (!inFolders(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
-    if (o.types?.length || o.tags?.length) throw Object.assign(new Error("its card names no such type"), { status: 403 });
+    // (the one type its card opens: `recording`, in Recordings/)
+    if ((o.types?.length && !(o.path.startsWith("Recordings/") && o.types.join() === "recording")) || o.tags?.length) throw Object.assign(new Error("its card names no such type"), { status: 403 });
     return out(make(o));
   }),
   updateRecord: vi.fn(async (id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown> }) => {
@@ -70,7 +71,7 @@ const vault = {
 };
 const vaults = {
   list: vi.fn(async () => [{ key: "letters", name: "letters", home: false, mine: true, level: "write" }, { key: HERE, name: HERE, home: true, mine: true, level: "write", here: true }]),
-  types: vi.fn(async () => [{ name: "recipe", kind: "type", count: 3, description: null, fields: {} }]),
+  types: vi.fn(async () => [{ name: "recipe", kind: "type", count: 3, description: null, fields: {} }, { name: "task", kind: "type", count: 2, description: null, fields: {} }, { name: "book", kind: "type", count: 1, description: null, fields: {} }]),
   folders: vi.fn(async () => [{ name: "Ideas", count: 2 }, { name: "Projects", count: 1 }]),
   query: vi.fn(async (key: string, q: { path?: string; limit?: number }) => {
     expect(key).toBe(HERE);
@@ -104,7 +105,7 @@ const voice = {
 };
 const kit: Record<string, unknown> = {
   ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when,
-  link: { open: vi.fn() },
+  link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({})),
   onBack: vi.fn(() => () => {}),
@@ -156,13 +157,148 @@ describe("Capture with nothing set", () => {
     expect(recs.get("Inbox/Ask about rye flour")!.types).toEqual([]);
   });
 
-  it("a voice note lands in Inbox/ named Voice note and when, and stays there", async () => {
+  it("a voice note lands in Inbox/ named Voice note and when, and stays there; the list calls it by its length until its words come", async () => {
     render(<Capture />);
     await settle();
+    await screen.findByRole("button", { name: "Capture settings" });
     fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
     await waitFor(() => expect(paths()).toEqual([expect.stringMatching(/^Inbox\/Voice note 2026-12-04/)]));
-    await waitFor(() => expect(toasts.some((t) => /Saved 12 s of voice/.test(t.text))).toBe(true));
+    // said under the box, with Open (not a toast that goes)
+    expect((await screen.findByRole("status")).textContent).toMatch(/Saved 12 s of voice to Inbox\. The words follow in a moment\./);
     expect(vaults.move).not.toHaveBeenCalled();
+    // its length kept on it, and its row named by it while it waits for its words
+    await waitFor(() => expect(recs.get(paths()[0])!.fields).toMatchObject({ seconds: 12 }));
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("Voice note · 0:12"));
+    expect(list.textContent).toContain("Transcribing…");
+    expect(list.textContent).not.toMatch(/Voice note 2026/);
+    // its words in: named by them
+    const r = recs.get(paths()[0])!;
+    recs.set(r.path, { ...r, body: "Pick up the seed potatoes on Friday", updatedAt: stamp() });
+    cleanup();
+    render(<Capture />);
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Captured" })).getByText("Pick up the seed potatoes on Friday")).toBeTruthy());
+  });
+
+  it("just saved: says so under the box, and Open opens that note in one tap", async () => {
+    render(<Capture />);
+    await settle();
+    await capture("Ask about rye flour");
+    const said = await screen.findByRole("status");
+    expect(said.textContent).toContain("Saved to Inbox.");
+    fireEvent.click(within(said).getByRole("button", { name: "Open" }));
+    expect((kit.link as { open: ReturnType<typeof vi.fn> }).open).toHaveBeenCalledWith(expect.objectContaining({ path: "Inbox/Ask about rye flour" }));
+    // typing the next capture puts it away
+    fireEvent.change(box(), { target: { value: "n" } });
+    expect(screen.queryByText("Saved to Inbox.")).toBeNull();
+  });
+
+  it("offline: says so in plain words (never the vault's error), keeps the words, and saves them when the device is back", async () => {
+    render(<Capture />);
+    await settle();
+    vault.createRecord.mockRejectedValueOnce(Object.assign(new Error("POST /api/notes → 502"), { status: 502 }));
+    fireEvent.change(box(), { target: { value: "Ask about rye flour" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const said = (await screen.findByText(/You're offline\. Your words are kept here and will be ready when you're back\./)).closest("div")!;
+    expect(within(said).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/502|api\/notes/);
+    expect(toasts).toEqual([]);
+    expect(box()).toHaveProperty("value", "Ask about rye flour");
+    expect(paths()).toEqual([]);
+    // back online: it goes by itself
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(paths()).toEqual(["Inbox/Ask about rye flour"]));
+    await waitFor(() => expect(box()).toHaveProperty("value", ""));
+    expect(screen.getByRole("status").textContent).toContain("Saved to Inbox.");
+  });
+
+  it("a refusal (not offline) still says why", async () => {
+    render(<Capture />);
+    await settle();
+    vault.createRecord.mockRejectedValueOnce(Object.assign(new Error("out of scope"), { status: 403 }));
+    fireEvent.change(box(), { target: { value: "Nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(toasts.some((t) => t.error && /Not saved: out of scope/.test(t.text))).toBe(true));
+  });
+});
+
+describe("The list of captures", () => {
+  it("a tap opens the capture itself (one tap); its Sort, beside it, moves it or gives it a type", async () => {
+    const r = make({ path: "Inbox/rye", body: "rye flour from the mill" });
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByText("rye"));
+    expect((kit.link as { open: ReturnType<typeof vi.fn> }).open).toHaveBeenCalledWith(expect.objectContaining({ id: r.id }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Sort rye" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("button", { name: "Move to…" })).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Make it a…" })).toBeTruthy();
+  });
+
+  it("shows twelve, and More shows the next ones", async () => {
+    for (let i = 1; i <= 14; i++) make({ path: `Inbox/Capture number ${i}`, body: `Capture number ${i}` });
+    render(<Capture />);
+    await settle();
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(12));
+    expect(list.textContent).not.toContain("Capture number 2");
+    fireEvent.click(within(list).getByRole("button", { name: "More" }));
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Captured" })).getAllByRole("listitem")).toHaveLength(14));
+    expect(within(screen.getByRole("region", { name: "Captured" })).queryByRole("button", { name: "More" })).toBeNull();
+  });
+
+  it("a row says what its name doesn't: the rest of a long first line, or the line after a name that is all of it", async () => {
+    render(<Capture />);
+    await settle();
+    await capture("Call the roofer about the flashing on the north side today. Ask Bob: \"Is it OK?\"\nBring the ladder");
+    make({ path: "Inbox/Groceries", body: "Groceries\nmilk, eggs and flour" });
+    cleanup();
+    render(<Capture />);
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(list.textContent).toContain("milk, eggs and flour"));
+    expect(within(list).getByText("Call the roofer about the flashing on the north side")).toBeTruthy();
+    // (as written: its capitals and marks kept)
+    expect(list.textContent).toContain("today. Ask Bob: \"Is it OK?\"");
+  });
+});
+
+describe("A voice note whose words don't come", () => {
+  it("after its reads run out, Check again (beside the list, not in a row) reads again, and opens nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      make({ path: "Inbox/Voice note 2026-12-04 09-30", body: "_Transcript pending._" });
+      render(<Capture />);
+      await settle();
+      const list = await screen.findByRole("region", { name: "Captured" });
+      expect(list.textContent).toContain("Transcribing…");
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+      for (let i = 0; i < 13; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      const again = await screen.findByRole("button", { name: "Check again" });
+      expect(again.closest(".pa-row")).toBeNull();
+      expect(screen.getByRole("region", { name: "Captured" }).textContent).toContain("No words yet");
+      const reads = vault.queryRecords.mock.calls.length;
+      fireEvent.click(again);
+      await waitFor(() => expect(vault.queryRecords.mock.calls.length).toBeGreaterThan(reads));
+      expect((kit.link as { open: ReturnType<typeof vi.fn> }).open).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Capture's chips", () => {
+  it("are the vault's own types: a vault with none shows none (no made-up Task or Book)", async () => {
+    vaults.types.mockResolvedValue([] as never);
+    try {
+      render(<Capture />);
+      await settle();
+      const group = await screen.findByRole("group", { name: "Make it a" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(within(group).queryByRole("button", { name: "Task" })).toBeNull();
+      expect(within(group).queryByRole("button", { name: "Book" })).toBeNull();
+      expect(within(group).queryByRole("button", { name: "Note" })).toBeNull();
+      expect(within(group).getByRole("button", { name: "Put it in…" })).toBeTruthy();
+    } finally { vaults.types.mockReset(); vaults.types.mockImplementation(async () => [{ name: "recipe", kind: "type", count: 3, description: null, fields: {} }, { name: "task", kind: "type", count: 2, description: null, fields: {} }, { name: "book", kind: "type", count: 1, description: null, fields: {} }] as never); }
   });
 });
 
@@ -202,10 +338,13 @@ describe("Capture's settings", () => {
     fireEvent.click(within(chips).getByRole("button", { name: "Book" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Every capture is a" })).getByRole("button", { name: "Task" }));
     fireEvent.change(screen.getByLabelText("Every capture gets the tag"), { target: { value: "captured" } });
+    // one Save: it saves and goes back (no Done that could leave the changes unsaved)
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(recs.get("Settings/Capture")).toBeTruthy());
+    await screen.findByLabelText("Write it down");
     const s = recs.get("Settings/Capture")!;
-    expect(s.fields).toMatchObject({ folder: "Ideas/", chips: ["task"], type: "task", tag: "captured" });
+    expect(s.fields).toMatchObject({ folder: "Ideas/", chips: ["recipe", "task"], type: "task", tag: "captured" });
     expect(s.body).toMatch(/Ideas\//);
     expect(s.body).toMatch(/task/i);
     // nothing of it kept on this device
@@ -262,7 +401,7 @@ describe("Sorting by hand from the list", () => {
     const r = make({ path: "Inbox/rye", body: "rye flour from the mill" });
     render(<Capture />);
     await settle();
-    fireEvent.click(await screen.findByText("rye"));
+    fireEvent.click(await screen.findByRole("button", { name: "Sort rye" }));
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: "Move to…" }));
     fireEvent.change(within(sheet).getByLabelText("Folder"), { target: { value: "Projects" } });
@@ -276,7 +415,7 @@ describe("Sorting by hand from the list", () => {
     const r = make({ path: "Inbox/The Overstory", body: "a book to read" });
     render(<Capture />);
     await settle();
-    fireEvent.click(await screen.findByText("The Overstory"));
+    fireEvent.click(await screen.findByRole("button", { name: "Sort The Overstory" }));
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: "Make it a…" }));
     // the vault's own types are offered beside Task and Book
@@ -307,7 +446,7 @@ describe("What Capture won't do", () => {
     const r = make({ path: "Inbox/Standup", body: "notes", types: ["task", "meeting"] });
     render(<Capture />);
     await settle();
-    fireEvent.click(await screen.findByText("Standup"));
+    fireEvent.click(await screen.findByRole("button", { name: "Sort Standup" }));
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: "Make it a…" }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Book" }));
@@ -387,6 +526,9 @@ describe("Capture's long recordings", () => {
     await waitFor(() => expect(attachRecording).toHaveBeenCalled());
     const note = [...recs.values()].find((r) => r.path.startsWith("Recordings/"))!;
     expect(note.path).toMatch(/^Recordings\/2026\/12-01\/\d{2}-\d{2} Bee course$/);
+    // typed as its record's `opens` says (capture.json: a `recording` in Recordings/), with its length and when
+    expect(note.types).toEqual(["recording"]);
+    expect(note.fields).toMatchObject({ source: "voice", seconds: 3600 });
     expect(attachRecording.mock.calls.map((c) => c[0])).toEqual([note.id]);
     expect(attachRecording.mock.calls[0][2]).toMatchObject({ transcribe: true });
   });

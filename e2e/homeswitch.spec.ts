@@ -31,7 +31,7 @@ test("a home the app can't reach: Journal, Settings and the list offer the vault
   await expect(said).toContainText(`Parachute can't reach ${VAULT}, your main vault, just now.`, { timeout: 30_000 });
   await said.getByRole("button", { name: "Make pantry your main vault" }).click();
   await expect(page).toHaveURL(/\/v\/pantry\/a\/parachute%3Acapture/);
-  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   await page.goto("/settings/you");
   await expect(page.getByRole("radio", { name: "pantry", exact: true })).toBeChecked();
   await page.goto("/settings");

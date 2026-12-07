@@ -172,7 +172,7 @@ test.describe("one vault of your own", () => {
     await expect(vaultUi(page).getByRole("button", { name: /Vaults/ })).toHaveCount(0);
     // an applet that may reach across vaults (Capture) has no "Vaults it reaches" in its menu
     await page.goto("/capture");
-    await expect(applet(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await expect(applet(page).getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
     await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
     await expect(page.getByRole("dialog", { name: "Capture menu" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Vaults it reaches" })).toHaveCount(0);
@@ -180,7 +180,7 @@ test.describe("one vault of your own", () => {
     // a second vault of theirs shown again (a new sign-in offers what was waved away): the words come back
     await page.evaluate(() => { const k = JSON.parse(localStorage.getItem("parachute.newvaults.v1") ?? "{}"); k.dismissed = []; localStorage.setItem("parachute.newvaults.v1", JSON.stringify(k)); });
     await page.goto("/capture");
-    await expect(applet(page).getByRole("heading", { name: "Capture" })).toBeVisible();
+    await expect(applet(page).getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
     await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
     await expect(page.getByRole("button", { name: "Vaults it reaches" })).toBeVisible();
     await page.goto("/settings/vaults");

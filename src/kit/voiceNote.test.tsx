@@ -1,6 +1,6 @@
 // A voice note from the kit (screen.tsx voiceNote, useTranscripts): the app (globalThis.parachute) is stood in for; what
 // the kit asks of it and what it shows are the real thing.
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useTranscripts, voiceNote } from "./screen";
 
@@ -26,5 +26,20 @@ describe("a voice note", () => {
     expect(result.current.say("Smoke first, then lift the lid.")).toBeNull();
     expect(result.current.strip("Smoke first, then _Transcript pending (part 2)._ _Transcript pending (part 3)._")).toBe("Smoke first, then");
     expect(result.current.strip("- a\n  - b\n\n_Transcript pending._")).toBe("- a\n  - b");
+  });
+
+  it("reads again a few times by itself, then stops and says it is stalled; Check again (again()) reads again by itself", async () => {
+    let reads = 0;
+    const { result } = renderHook(() => useTranscripts(["_Transcript pending._"], () => { reads++; }, { every: 5, times: 2 }));
+    expect(result.current.stalled).toBe(false);
+    await waitFor(() => expect(result.current.stalled).toBe(true));
+    expect(reads).toBe(2);
+    expect(result.current.say("_Transcript pending._")).toBe("No words yet: still transcribing, or this hub doesn't transcribe");
+    act(() => result.current.again());
+    expect(result.current.stalled).toBe(false);
+    await waitFor(() => expect(reads).toBe(4));
+    // nothing waiting: never stalled
+    const done = renderHook(() => useTranscripts(["Words in."], () => {}, { every: 5, times: 0 }));
+    expect(done.result.current.stalled).toBe(false);
   });
 });

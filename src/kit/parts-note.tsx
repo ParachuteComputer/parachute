@@ -7,6 +7,8 @@
 // app through the shell, a web address in the browser; a short form or wikilink that leads nowhere stays plain text.
 // With `onLink`, a tap goes there instead, with a wikilink's target as written (`[[Green herb rice]]` gives
 // "Green herb rice"), the `<vault>:<ULID>` or the web address: the applet may open it itself, or call `link.follow`.
+// With `onLink`, `linkExists(target)` says whether a wikilink leads to a note: one that doesn't is drawn as not there yet
+// (dashed, quieter), not as a live link, and its tap still comes to `onLink` (to say so).
 // Pictures: a picture the note links in the vault's storage (`![owl](/api/storage/…)`), attached to the record, is drawn
 // from its bytes (docs/design/PICTURES.md). Give the record's `id` and the Note asks `vault.file(id, src)` by itself (the
 // applet's own vault); or give `fetchBlob` (Vault gives `vaults.file` for a record of any vault). Without either, or in
@@ -61,13 +63,15 @@ const textOf = (n: ReactNode): string =>
 /** `tags` and `fields` (the record's) let it draw a typed note richly: a note tagged `recipe` as a recipe. Drawn again
  *  only when what it is given changes: a page that draws many notes (a journal) and re-renders on every key typed
  *  above them doesn't parse each note again (T-476: typing showed late in a long journal). */
-export const Note = memo(function Note({ id, body: given, children, path, tags, fields, onLink, fetchBlob }: {
+export const Note = memo(function Note({ id, body: given, children, path, tags, fields, onLink, linkExists, fetchBlob }: {
   /** The record's id in the applet's own vault: its attached pictures are drawn (vault.file). */
   id?: string; body?: string;
   /** Text written between the tags (`<Note>To add one, tell your AI.</Note>`): drawn as the body when there is none,
    *  so the applet doesn't stop. Not in the applet types: AIs read "Note" as a caption (T-476 gptsim: 2 of 15 Claude
    *  applets) and the types keep `body` required, so a check still points them to it. Elements are dropped. */
   children?: ReactNode; path?: string; tags?: readonly string[]; fields?: Record<string, unknown>; onLink?: (target: string) => void;
+  /** With `onLink`: whether a wikilink's target (as written) leads to a note; absent, every one is drawn as a link. */
+  linkExists?: (target: string) => boolean;
   /** The bytes of a file the note links in the vault's storage, in place of `id`'s; keep it the same function between
    *  draws (useCallback). */
   fetchBlob?: (src: string) => Promise<Blob> }) {
@@ -92,9 +96,11 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
       return out + text.slice(at);
     })
     : body), [body, leads.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (which wikilinks the applet says lead somewhere: drawn again when that changes, its links read after its words)
+  const known = onLink && linkExists ? found.wikis.map((t) => (linkExists(t) ? "1" : "0")).join("") : "";
   const resolve: WikilinkResolver = (target) => {
     const t = wikiTarget(target);
-    return { href: WIKI + encodeURIComponent(t), exists: onLink ? true : wikis.get(`[[${t}]]`) !== null };
+    return { href: WIKI + encodeURIComponent(t), exists: onLink ? (linkExists ? linkExists(t) : true) : wikis.get(`[[${t}]]`) !== null };
   };
   const tap = (href: string) => {
     if (href.startsWith(WIKI)) {
@@ -134,7 +140,7 @@ export const Note = memo(function Note({ id, body: given, children, path, tags, 
       onAuxClickCapture={(e) => { if (hrefAt(e) !== null) e.preventDefault(); }}>
       {/* markdown whatever the path says (a dot in a title is not an extension); a note with no path is new with each body;
           drawn again once the wikilinks' answers are in (a missing one drawn as missing) */}
-      <NoteRenderer key={`${path ?? body}\n${wikis.size}`} note={note} format="markdown" rich calm resolve={resolve} onNavigate={tap} openLink={tap} fetchBlob={pictures} />
+      <NoteRenderer key={`${path ?? body}\n${wikis.size}\n${known}`} note={note} format="markdown" rich calm resolve={resolve} onNavigate={tap} openLink={tap} fetchBlob={pictures} />
     </div>
   );
 });

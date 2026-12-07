@@ -29,10 +29,13 @@ hub's one address with **Copy** and the steps for Claude, ChatGPT and Gemini. Th
 connected yet*) is gone. Capture is in Applets, one tap to pin.
 
 **Capture works with no AI and no setup** (T-568). Written or said, a capture lands in `Inbox/`, named by its first words
-(a voice note: *Voice note* and when). Chips under the box (*Note · Task · Book · Put it in…*) change that for one
+(a voice note: *Voice note* and when; its list calls it by its length, then by its first words once they come). Chips
+under the box (*Note*, the vault's own types, *Put it in…*: no made-up types on a vault with none) change that for one
 capture; **Settings** (its top right) keeps for good where captures land, which chips show, and a type or tag for every
-one, in the vault as the note `Settings/Capture` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)). A tap on a
-capture in its list opens it, or sorts it by hand: **Move to…** (a folder, a new name) and **Make it a…** (a type).
+one, in the vault as the note `Settings/Capture` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)). Just saved,
+*Saved to Inbox* under the box has **Open**. A tap on a capture in its list opens it in Vault, where `Inbox/` is among
+the newest notes (not a folder to open); its **Sort** sorts it by hand: **Move to…** (a folder, a new name) and **Make
+it a…** (a type).
 Beyond `Inbox/` it works through `vaults`, held to the one vault it works in.
 
 Vault and Capture are Parachute's own applets (`applets/vault`, `applets/capture`), at

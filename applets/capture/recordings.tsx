@@ -17,6 +17,8 @@ type Live = { id: string; name: string; state: "recording" | "paused"; held: str
 type Sending = Record<string, { sent: number; parts: number }>;
 
 export const FOLDER = "Recordings/";
+/** The type a recording's note has: the one Capture's record opens there (capture.json `opens`). */
+export const RECORDING = "recording";
 const BARS = 64;
 /** 4:07, 1:02:45 */
 export const clock = (s: number) => {
@@ -109,7 +111,9 @@ export function useRecorder() {
   // a new note for it, named by when it was recorded
   const newNote = async (r: Kept, named: string): Promise<{ id: string }> => {
     const rec = { ...r, name: named };
-    const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
+    // typed `recording`, the type its record opens in Recordings/ (capture.json `opens`): Vault lists them as a table, and
+    // open-with offers them to a copy of Capture
+    const made = { body: `# ${titleOf(rec)}\n\n${long(r.seconds)}, recorded ${when.full(new Date(r.started))}.`, types: [RECORDING], fields: { source: "voice", seconds: Math.round(r.seconds), recorded_at: new Date(r.started).toJSON() } };
     for (const path of [recordingPath(rec), `${recordingPath(rec)} ${when.stamp(new Date())}`]) {
       try { return await vault.createRecord({ path, ...made }); } catch (e) { if (!clash(e)) throw e; }
     }

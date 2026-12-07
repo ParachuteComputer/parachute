@@ -75,7 +75,7 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   await expect(you.getByRole("button")).toHaveCount(changes);
   const all = Number(/^Put all (\d+) back, by You/.exec(await header.getByRole("button").getAttribute("aria-label") ?? "")![1]);
   const covers = header.locator("xpath=following-sibling::p[contains(@class,'lede')][1]");
-  await expect(covers).toHaveText(new RegExp(`^Put all ${all} back covers ${all} of these ${changes} changes\\. Not counted: .*\\d+ more changes to a record already counted\\.`));
+  await expect(covers).toHaveText(new RegExp(`^${all} records to put back\\. Not counted: .*\\d+ more changes to a record already counted\\.`));
   // the cake's two later changes are among them; every other change in the run is a record counted, or one of the reasons
   expect(Number(/(\d+) more changes to a record already counted/.exec(await covers.innerText())![1])).toBeGreaterThanOrEqual(2);
   expect(all).toBeLessThan(changes);
@@ -86,8 +86,11 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   await expect(soup.getByRole("table", { name: "Fields" })).toContainText("serves");
   await expect(soup.getByLabel("Words")).toContainText("A little cream.");
   await expect(soup).toContainText(`Changed by ${ai}`);
-  // on a phone the change takes the list's place: back to the list
-  await vault.getByRole("button", { name: "← Close" }).click();
+  // on a phone the change takes the list's place: the app's Back goes back to the list (no back link of its own)
+  await expect(vault.getByRole("button", { name: /^← / })).toHaveCount(0);
+  await expect(page.locator("header.bar .bar-back:visible")).toHaveAccessibleName("Back to Changes");
+  await page.locator("header.bar .bar-back:visible").click();
+  await expect(vault.getByRole("article", { name: "Changed Soup" })).toHaveCount(0);
 
   // Put all back: every record as it was, the deleted one too
   await vault.getByRole("button", { name: `Put all ${n} back, by ${ai}` }).click();

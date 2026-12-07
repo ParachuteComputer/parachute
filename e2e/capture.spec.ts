@@ -24,6 +24,10 @@ const clearSettings = async () => { for (const r of await under("Settings/")) if
 
 let stamp = "";
 const made = new Set<string>();
+/** Does the hub keep types (core 0.9)? Core 0.8 has none: every name is a tag there, so Capture shows no type chips. */
+const hasTypes = async () => { try { await api(hub(), "GET", "types"); return true; } catch (e) { if (/\b404\b/.test(String(e))) return false; throw e; } };
+/** Types in the vault, as a vault that has some: Capture's chips are the vault's own types (none on a vault with none). */
+const seedTypes = async (...types: string[]) => { for (const t of types) { const r = await api(hub(), "POST", "notes", { path: `Projects/A ${t} ${stamp}`, content: `a ${t}`, types: [t] }) as Row; made.add(r.id); } };
 test.beforeEach(async ({ page }) => {
   stamp = Date.now().toString(36);
   await clearSettings();
@@ -52,7 +56,7 @@ async function capture(page: Page, text: string) {
 test("with nothing set: a line lands in Inbox/<first words>, a plain note, and no settings note is written", async ({ page }) => {
   const app = await open(page);
   await capture(page, `Ask about rye flour ${stamp}`);
-  await expect(app.getByText("Saved to Inbox.")).toBeVisible();
+  await expect(app.getByRole("status").filter({ hasText: "Saved to Inbox." })).toBeVisible();
   const r = await byPath(`Inbox/Ask about rye flour ${stamp}`);
   expect(r?.content).toBe(`Ask about rye flour ${stamp}`);
   expect(names(r).filter((n) => n !== "capture")).toEqual([]);
@@ -60,12 +64,17 @@ test("with nothing set: a line lands in Inbox/<first words>, a plain note, and n
 });
 
 test("in the moment: a chip makes one capture a task; Put it in… sends one to another folder; the next is as before", async ({ page }) => {
+  const typed = await hasTypes();
+  if (typed) await seedTypes("task", "book");
   const app = await open(page);
   const chips = app.getByRole("group", { name: "Make it a" });
-  await chips.getByRole("button", { name: "Task" }).click();
-  await capture(page, `Call the plumber ${stamp}`);
-  await expect.poll(async () => names(await byPath(`Inbox/Call the plumber ${stamp}`))).toContain("task");
-  await expect(chips.getByRole("button", { name: "Note" })).toHaveAttribute("aria-pressed", "true");
+  // (a type chip only where the vault has types: none on core 0.8)
+  if (typed) {
+    await chips.getByRole("button", { name: "Task" }).click();
+    await capture(page, `Call the plumber ${stamp}`);
+    await expect.poll(async () => names(await byPath(`Inbox/Call the plumber ${stamp}`))).toContain("task");
+    await expect(chips.getByRole("button", { name: "Note" })).toHaveAttribute("aria-pressed", "true");
+  } else await expect(chips.getByRole("button", { name: "Task" })).toHaveCount(0);
 
   await chips.getByRole("button", { name: "Put it in…" }).click();
   await app.getByRole("textbox", { name: "Write it down" }).fill("A shed on the roof");
@@ -80,18 +89,28 @@ test("in the moment: a chip makes one capture a task; Put it in… sends one to 
 });
 
 test("settings: kept in Settings/Capture (fields and a plain body), read again after a reload, and followed", async ({ page }) => {
+  if (await hasTypes()) await seedTypes("task", "book");
   const app = await open(page);
   await app.getByRole("button", { name: "Capture settings" }).click();
   await expect(app.getByRole("heading", { name: "Capture settings" })).toBeVisible();
   await app.getByRole("textbox", { name: "Captures land in" }).fill("Ideas");
-  await app.getByRole("region", { name: "Chips under the box" }).getByRole("button", { name: "Book" }).click();
+  // Task on, Book off, whatever the vault's types made them to start with
+  const chipRows = app.getByRole("region", { name: "Chips under the box" });
+  if ((await chipRows.getByRole("button", { name: "Task" }).getAttribute("aria-pressed")) !== "true") await chipRows.getByRole("button", { name: "Task" }).click();
+  if ((await chipRows.getByRole("button", { name: "Book" }).getAttribute("aria-pressed")) === "true") await chipRows.getByRole("button", { name: "Book" }).click();
   await app.getByRole("group", { name: "Every capture is a" }).getByRole("button", { name: "Task" }).click();
   await app.getByRole("textbox", { name: "Every capture gets the tag" }).fill("captured");
   await shot(page, "02-settings");
+  // one Save: saved, and back to the box (no Done beside it that could leave the changes unsaved)
+  await expect(app.getByRole("button", { name: "Done" })).toHaveCount(0);
   await app.getByRole("button", { name: "Save settings" }).click();
-  await expect(app.getByText(/^Saved\. Captures land in Ideas\//)).toBeVisible();
+  await expect(app.getByRole("textbox", { name: "Write it down" })).toBeVisible();
+  await expect(app.getByText("Captures land in Ideas/, as a task, tagged captured.")).toBeVisible();
   const s = await byPath("Settings/Capture");
-  expect(s?.metadata ?? s?.fields).toMatchObject({ folder: "Ideas/", chips: ["task"], type: "task", tag: "captured" });
+  expect(s?.metadata ?? s?.fields).toMatchObject({ folder: "Ideas/", type: "task", tag: "captured" });
+  const chosen = ((s?.metadata ?? s?.fields) as { chips: string[] }).chips;
+  expect(chosen).toContain("task");
+  expect(chosen).not.toContain("book");
   expect(s?.content).toMatch(/^# Capture settings/);
   expect(s?.content).toContain("Captures land in Ideas/.");
 
@@ -100,18 +119,18 @@ test("settings: kept in Settings/Capture (fields and a plain body), read again a
   await expect(app.getByText("Captures land in Ideas/, as a task, tagged captured.")).toBeVisible({ timeout: 30_000 });
   await expect(app.getByRole("group", { name: "Make it a" }).getByRole("button", { name: "Book" })).toHaveCount(0);
   await capture(page, `Sketch the shed ${stamp}`);
-  await expect(app.getByText("Saved to Ideas.")).toBeVisible();
+  await expect(app.getByRole("status").filter({ hasText: "Saved to Ideas." })).toBeVisible();
   await expect.poll(async () => names(await byPath(`Ideas/Sketch the shed ${stamp}`))).toEqual(expect.arrayContaining(["task", "captured"]));
   await expect(app.getByRole("region", { name: "In Ideas/" })).toContainText(`Sketch the shed ${stamp}`);
   await shot(page, "03-settings-followed");
 });
 
-test("sorting by hand from the list: Move to… a folder with a new name; Make it a… book", async ({ page }) => {
+test("sorting by hand from the list (Sort, beside each row): Move to… a folder with a new name; Make it a… book", async ({ page }) => {
   const rye = await api(hub(), "POST", "notes", { path: `Inbox/rye ${stamp}`, content: "rye flour from the mill" }) as Row;
   const book = await api(hub(), "POST", "notes", { path: `Inbox/The Overstory ${stamp}`, content: "a book to read" }) as Row;
   made.add(rye.id); made.add(book.id);
   const app = await open(page);
-  await app.getByRole("button", { name: new RegExp(`^rye ${stamp}`) }).click();
+  await app.getByRole("button", { name: `Sort rye ${stamp}` }).click();
   const sheet = app.getByRole("dialog", { name: `rye ${stamp}` });
   await sheet.getByRole("button", { name: "Move to…" }).click();
   await sheet.getByRole("textbox", { name: "Folder" }).fill("Projects");
@@ -122,7 +141,7 @@ test("sorting by hand from the list: Move to… a folder with a new name; Make i
   // the same note, a new path
   await expect.poll(async () => (await byPath(`Projects/Rye flour ${stamp}`))?.id).toBe(rye.id);
 
-  await app.getByRole("button", { name: new RegExp(`^The Overstory ${stamp}`) }).click();
+  await app.getByRole("button", { name: `Sort The Overstory ${stamp}` }).click();
   const sheet2 = app.getByRole("dialog", { name: `The Overstory ${stamp}` });
   await sheet2.getByRole("button", { name: "Make it a…" }).click();
   await shot(page, "05-make-it-a");
@@ -149,4 +168,31 @@ test("a voice note follows the settings: typed, tagged and moved where captures 
   expect((await under("Inbox/")).filter((r) => names(r).includes(`v${stamp}`))).toEqual([]);
   const files = await api(hub(), "GET", `notes/${voice!.id}/attachments`) as unknown[];
   expect(files.length).toBeGreaterThan(0);
+});
+
+test("on a vault with no types, no made-up chips: the box, Save, Say it and Put it in…", async ({ page }) => {
+  // (core 0.8 has no types at all: the same as a vault with none)
+  const types = (await hasTypes() ? await api(hub(), "GET", "types") : []) as { name: string; count?: number }[] | { types: { name: string }[] };
+  const list = Array.isArray(types) ? types : types.types;
+  test.skip(list.some((t) => ["task", "book"].includes(t.name)), "the shared vault has a task or a book by now");
+  const app = await open(page);
+  const chips = app.getByRole("group", { name: "Make it a" });
+  await expect(chips.getByRole("button", { name: "Put it in…" })).toBeVisible();
+  await expect(chips.getByRole("button", { name: "Task" })).toHaveCount(0);
+  await expect(chips.getByRole("button", { name: "Book" })).toHaveCount(0);
+});
+
+test("offline: the save says so in plain words, keeps the words, and goes when the device is back", async ({ page }) => {
+  const app = await open(page);
+  await page.context().setOffline(true);
+  await app.getByRole("textbox", { name: "Write it down" }).fill(`Written on the train ${stamp}`);
+  await app.getByRole("button", { name: "Save" }).click();
+  await expect(app.getByText("You're offline. Your words are kept here and will be ready when you're back.")).toBeVisible({ timeout: 20_000 });
+  await expect(app.getByText(/502|api\/notes|Failed to fetch/)).toHaveCount(0);
+  await expect(page.getByText(/502|api\/notes|Failed to fetch/)).toHaveCount(0);
+  await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue(`Written on the train ${stamp}`);
+  await shot(page, "06-offline");
+  await page.context().setOffline(false);
+  await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue("", { timeout: 20_000 });
+  await expect.poll(async () => (await byPath(`Inbox/Written on the train ${stamp}`))?.content).toBe(`Written on the train ${stamp}`);
 });

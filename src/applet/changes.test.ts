@@ -125,6 +125,13 @@ describe("reading what changed", () => {
     const page = await readChanges({ get: get(h), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
     expect(page.changes.map((c) => [c.title, c.op, c.who, c.before, c.after, c.gone])).toEqual([["Jam", "deleted", "claude", 0, null, true], ["New", "created", "claude", null, null, false]]);
   });
+  it("a note named by its id is called by its first line, as the notes list calls it, not \"A note from …\"", async () => {
+    const ulid = "01KQ7Z3V9M4T2B8XJ6R5N1C0HD";
+    const note = { ...soup, id: ulid, path: `Notes/${ulid}`, types: [], preview: "Call the roofer about the flashing", createdAt: "2026-11-21T08:00:00.000Z", createdVia: "key:claude" };
+    const h = hub({ records: { [ulid]: note }, versions: { [ulid]: [{ ...v0, path: `Notes/${ulid}` }] } });
+    const page = await readChanges({ get: get(h), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own });
+    expect(page.changes.map((c) => c.title)).toEqual(["Call the roofer about the flashing", "Call the roofer about the flashing"]);
+  });
   it("on a hub that lists deleted records only to its admin, deletes are said to be hidden, not left out silently", async () => {
     const h = hub({ records: { S: soup }, versions: { S: [v0] }, deleted: "refused" });
     expect((await readChanges({ get: get(h), door: "records", since: "2026-11-20T00:00:00.000Z", charge: () => {}, self: () => false, own })).deletes).toBe("hidden");

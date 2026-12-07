@@ -27,9 +27,12 @@ It is signed with the same key as the builds testers had before, so it installs 
   the bar ([docs/SIMPLE.md](docs/SIMPLE.md)). *Changed:* the earlier built-in Notes, Journal, Home, Recorder and Connect
   applets are gone from the app, and so is the Parachute Simplified bundle; an old address of Notes, Journal or Home
   opens Vault, one of Recorder opens Capture, and their old pins leave the bar.
-- **Vault**, Parachute's own viewer. Your notes as a notes app shows them: folders first, then the newest, a search,
+- **Vault**, Parachute's own viewer. Your notes as a notes app shows them: folders first, then the newest (what you
+  captured in `Inbox/` among them, at the top as you save it), a search,
   **New note** (kept as you write, named by its first line), and **Edit** at a note's head to write in it, from where you were reading (a tap in the words only reads). Words your AI
-  changed while you wrote are never written over: **Keep mine** or **Use theirs**. One step away: **Types and tables**
+  changed while you wrote are never written over: **Keep mine** or **Use theirs**. Follow a `[[link]]` to another note
+  and Back brings you to the one you came from, where you were reading; a link to no note looks it, and says so when
+  tapped. **Move or rename** a note from its foot. One step away: **Types and tables**
   (a type's records as a table: sort, filter, group, saved views; a record's fields, changed where they stand, its links
   both ways and its history), **Changes** (what changed, by whom, your AI by its key's name, each before and after;
   **Put it back** for one change or a writer's whole run) and **Sharing** (every person, AI, app and key that reaches a
@@ -37,9 +40,11 @@ It is signed with the same key as the builds testers had before, so it installs 
   look. Vault lists every vault you hold; one this device hasn't opened says *not opened here*, and a tap opens it
   ([docs/VAULT.md](docs/VAULT.md)).
 - **Capture**, with no AI and no setup. Write a line or say it, and it lands in `Inbox/` as a note of its own, named by
-  its first words. Chips under the box make one capture a task or a book, or put it in another folder; Capture's own
-  **Settings** keep where captures land, which chips show, and a type or tag for every one, in the note
-  `Settings/Capture`. From its list, **Move to…** and **Make it a…** sort a capture by hand. **Long recording** keeps what
+  its first words; **Open**, under the box, goes straight to it. Chips under the box make one capture one of your vault's
+  types (none on a vault with none), or put it in another folder; Capture's own **Settings** keep where captures land,
+  which chips show, and a type or tag for every one, in the note `Settings/Capture`. A tap on a capture in its list opens
+  it; its **Sort** (**Move to…**, **Make it a…**) sorts it by hand. Offline, it says so and keeps your words, and saves
+  them when you are back. **Long recording** keeps what
   it hears on the device as it goes, as long as you like (only the storage limits it), with **Pause** and **Stop**; on an
   Android phone it goes on with the screen off. Stop sends it to `Recordings/` as one note with its words and one sound
   file. A recording cut off is recovered, and a send cut off goes on from where it stopped.
