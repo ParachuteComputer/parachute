@@ -35,10 +35,11 @@ for (const [path, content] of [
 
 // 1. the key, pasted (a phone has a screen lock: the key signs behind it)
 console.log(await ph.adb("shell locksettings set-pin 1357"));
-await until("the first screen didn't come", () => visible(p().getByRole("button", { name: "Make a new key" })), 180);
-await p().getByText("Advanced: paste a secret key").click();
-await p().getByPlaceholder("nsec1…").fill(nsec);
-await p().getByRole("button", { name: "Keep this key" }).click();
+await until("the first screen didn't come", () => visible(p().getByRole("link", { name: "Bring your key" })), 180);
+await p().getByRole("link", { name: "Bring your key" }).click();
+await p().getByText("Use an existing key").click();
+await p().getByLabel("Your recovery key").fill(nsec);
+await p().getByRole("button", { name: "Use this key" }).click();
 await until("the key wasn't kept", () => visible(p().getByRole("button", { name: "Sign in with your key" })), 60);
 
 // 2. signed in to their own Parachute with it

@@ -40,8 +40,10 @@ it, as it talks to declared servers today ([SERVICES.md](SERVICES.md)): the fram
 call goes through the shell.
 
 1. **Once, by the person, on Techne:** add this key to their account as a sign-in method and turn on *Programs can sign
-   in with this key*. That takes their other method (email, passkey). Settings → Techne says so, with a link to the
-   account page (`accountSettingsUrl({section: "methods"})`), and shows the key's ID (its npub) so they can match it.
+   in with this key*. That takes their other method (email, passkey). When Techne answers 403 `access_denied`, the
+   applet's screen says so (key/TechneKeyStep.tsx, T-570): the key's ID (its npub) to copy, the account page
+   (auth.pds.techne.town/me for techne.computer), and **Check again**, which starts the applet again once Techne lets
+   the key in. A device with no key at all is offered one first, when the applet opens (key/KeyNeeded.tsx).
 2. **The first call of a capability, by the shell:** it signs in as a program for that capability alone. It asks
    the PDS for a challenge with Parachute's `client_id` and the scope of that capability's methods
    (`atproto rpc:<method>?aud=did:web:techne.computer%23atproto_appview …`, `scopeOf`), signs the proof with the

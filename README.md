@@ -19,8 +19,8 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
      [Mac workflow's](https://github.com/ParachuteComputer/parachute/actions/workflows/mac.yml) artifacts.
    - **iPhone and iPad** (iOS 16 or newer): through TestFlight (internal testers on Aaron's App Store Connect team for now)
      ([docs/STORES.md](docs/STORES.md#iphone)).
-2. **Your key.** On the first screen, in the Nostr key card, **Make a new key**. If your key is already in the Uni app or
-   [Buzz](https://github.com/unforcedagi/buzz) desktop, choose **Pair from a device that has your key** instead: on
+2. **Your key.** On the first screen, **Bring your key** (at its foot), then **Make your key** and back it up. If your key is already in the Uni app or
+   [Buzz](https://github.com/unforcedagi/buzz) desktop, choose **Pair from another device** instead: on
    that device, Settings → **Pair a device** (in Buzz, **Pair mobile device**); here, scan its QR code (a phone) or
    paste its `nostrpair://` link (Mac); check the 6-digit codes match.
 3. **Your hub knows your key.** The hub's owner links it once: `parachute auth link-pubkey --user <name> <npub>`. The
@@ -42,8 +42,10 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
 ## What it does
 
 - **Your key.** You sign in with your Nostr key. Pair it from a device that has it (the Uni app or Buzz desktop sends it
-  over the Buzz pairing relay, encrypted end to end), make a new one, or paste one. It stays in the app's native side, in
-  the platform's secure storage.
+  over the Buzz pairing relay, encrypted end to end), make a new one, or paste your recovery key. It stays in the app's
+  native side, in the platform's secure storage. Someone who signs in by email meets keys only when an applet that talks
+  on Buzz or Techne first needs one: it offers to make the key right there. **Back up your key** (Settings → You) shows
+  the recovery key after the device unlock.
 - **The starting layout.** For a person whose notes are on Parachute Cloud: their notes across the vaults they've opened
   (find, read, edit, write), Capture (a line or a voice note into Inbox/, and long recordings into Recordings/) and Vault
   (each vault's types, a type's records as a table, a record's fields, links and history, and what changed, by whom, with
@@ -129,7 +131,8 @@ an applet by itself only when this device holds both its Allow and the person's 
 
 - `src/vault/`: signing in (OAuth with PKCE and dynamic registration, one sign-in per vault), the vaults this device
   holds, the client.
-- `src/key/` and `src-tauri/src/{key,pairing,door}.rs`: the person's Nostr key. The secret never reaches the web side:
+- `src/key/` and `src-tauri/src/{key,pairing,door}.rs`: the person's Nostr key. The secret reaches the web side only as
+  the recovery key the person asks to see (`key_backup`, after the device unlock; DESIGN-t570.md), never an applet:
   Rust keeps it (Android Keystore through `KeyPlugin.kt`, the desktop keyring), receives it by pairing (NIP-AB, the
   receiving side of what the Uni app and Buzz desktop send, on buzz-core), and signs the hub's key door
   (`/api/auth/nostr/challenge` and `/verify`, the same on hub 0.8 and 0.9). The door starts a hub session, which the
