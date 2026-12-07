@@ -56,6 +56,7 @@
     "allow-key-create",
     "allow-key-import",
     "allow-key-forget",
+    "allow-key-backup",
     "allow-pair-start",
     "allow-pair-confirm",
     "allow-pair-cancel",

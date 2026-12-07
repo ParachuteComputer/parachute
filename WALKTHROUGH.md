@@ -1,25 +1,30 @@
-# One Parachute vocabulary, and Sign in again that works (T-592)
+# Keys when you need them (T-570)
 
-**What is judged:** everyday screens say "your Parachute", never "hub", "scope" or "sandbox", and never a raw OAuth
-code. When a vault's sign-in ends, every screen says it in the same words and offers **Sign in again**, which lands on
-that vault's own row in Settings → Vaults with its Sign in again ready. Look at the alert's words and link, then the
-Settings row it opens.
+**What is judged:** someone who signs in by email never meets a Nostr key until they open an applet that talks on Buzz
+or Techne. There they can make a key in place, back it up in plain words, and get it back from the recovery key. When
+Techne hasn't switched the key on yet, the screen shows the three steps. Look at the card's words and order, the backup
+step, and the Techne step.
 
 ## Run it
 
 ```sh
-PARACHUTE_CORE=<parachute-core binary> npx playwright test e2e/webkit.spec.ts
+PARACHUTE_CORE=<parachute-core binary> npx playwright test e2e/keyswhen.spec.ts --project=phone
 ```
 
-The same steps as `webkit.spec.ts`'s last test (a 401 routed in that page only), run at Pixel 7 size against the test
-hub; the shots come from a one-off copy of those steps, not committed.
+Pixel 7 size, the web build against the test hub. A stand-in for the device's key store (`src/services/e2eKeys.ts`,
+test builds only) plays the phone. The shots come from a one-off copy of those steps, not committed. The keys in them
+are throwaway test keys.
 
 ## Steps
 
-1. **Sign-in ended** (`walkthrough/t592/01-sign-in-ended.png`). "A vault's sign-in has ended. Capture says so plainly,
-   in the same words every screen now uses, with Sign in again under it."
-2. **Straight to that vault** (`02-settings-row.png`). "Sign in again opens Settings, Vaults, with this vault's row open
-   and its own Sign in again ready. One tap signs in to this vault alone."
-3. **Said no** (`03-said-no.png`). "Say no on your Parachute's page, and the app says just that. No hub, no error code."
-4. **Add a Parachute** (`04-add-parachute.png`). "Adding a Parachute talks about your Parachute's address, not a hub."
-5. (No shot.) "A test now reads every screen's words and fails if hub, scope or sandbox come back."
+1. **The applet asks for a key** (`walkthrough/t570/01-needs-your-key.png`). "This person signed in with their email.
+   Rooms talks on Buzz, so it asks for a key the first time it opens: make one, pair one, or bring the one you have."
+2. **Back it up** (`02-back-it-up.png`). "Make your key, then the recovery key is shown once, on a tap. Copy it, type
+   its last six characters to check, then I saved it."
+3. **The applet runs** (`03-applet-runs.png`). "Then the applet carries on as usual and posts with the new key."
+4. **Later, from Settings** (`04-settings-unlock.png`). "Back up your key in Settings asks the phone's unlock first.
+   Cancel it and nothing shows."
+5. **Recover** (`05-use-existing-key.png`). "Remove the key, then Use an existing key: paste the recovery key and the
+   same key is back."
+6. **Techne's step** (`06-techne-step.png`, `07-techne-in.png`). "Techne hasn't switched this key on yet. Copy the
+   public key, turn it on in your Techne account, and Check again lets the applet in."

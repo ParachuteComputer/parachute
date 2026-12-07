@@ -111,6 +111,10 @@ pub const AUTH_TAGS: [&str; 7] = ["u", "method", "payload", "challenge", "relay"
 pub const METHODS: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 pub const REQUEST_HEADERS: [&str; 5] = ["content-type", "accept", "if-match", "if-none-match", "range"];
 pub const RESPONSE_HEADERS: [&str; 5] = ["content-type", "content-length", "etag", "last-modified", "location"];
+/// On an answer the shell made itself for Techne's program sign-in refusing (program.rs `Doors::Door`), never on a
+/// server's: it isn't in RESPONSE_HEADERS, so no server's answer passes it on. The applet's screen reads it to show
+/// Techne's key step (src/shell/techneDeps.ts `keyNotLinked`).
+pub const DOOR_HEADER: &str = "x-parachute-door";
 /// Paths nothing is signed for, on any origin: a hub's account, its sign-in door and its vaults.
 pub const HUB_PATHS: [&str; 3] = ["/account", "/api/auth", "/vault"];
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
@@ -1385,7 +1389,9 @@ impl Broker {
             }
             Err(crate::program::Doors::Door { status, code, detail, .. }) => {
                 let said = serde_json::to_vec(&serde_json::json!({ "error": code, "message": detail })).unwrap_or_default();
-                Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]), body: B64.encode(said), graced: false })
+                // marked as the sign-in's own refusal (DOOR_HEADER): a server's answer can't carry it (RESPONSE_HEADERS)
+                let headers = BTreeMap::from([("content-type".to_string(), "application/json".to_string()), (DOOR_HEADER.to_string(), "program".to_string())]);
+                Ok(HttpRes { status: if (400..600).contains(&status) { status } else { 502 }, headers, body: B64.encode(said), graced: false })
             }
             Err(crate::program::Doors::Shell(r)) => Err(r),
         }
@@ -1805,6 +1811,13 @@ pub fn approve_reason(op: &str, host: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Techne's key step shows only for the shell's own answer to a refused sign-in: no server's header passes as it.
+    #[test]
+    fn no_server_can_send_the_door_mark() {
+        assert!(!super::RESPONSE_HEADERS.contains(&super::DOOR_HEADER));
+        assert_eq!(super::DOOR_HEADER, "x-parachute-door", "src/shell/techneDeps.ts and e2eNative.ts read it by this name");
+    }
+
     #[test]
     fn an_approval_op_is_said_as_this_request_its_host_and_op() {
         assert_eq!(super::approve_reason("send.approve", "mail.example"), "Approve this request to mail.example (send.approve), signed with your approval key.");

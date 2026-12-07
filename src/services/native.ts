@@ -106,13 +106,18 @@ import { inShell } from "../vault/oauth";
 import { shellNative } from "./shellNative";
 
 let e2e: Native | null | undefined;
+let e2eFor: string | null | undefined;
 /** The native side here: the app's on a device; in a test build, the test signer when the test gave a key; else none
  *  (a browser has no key: services that sign need the app). */
 export async function nativeNow(): Promise<Native | null> {
   if (inShell()) return shellNative;
   if (import.meta.env.VITE_E2E_SIGNER === "1") {
-    if (e2e !== undefined) return e2e;
-    const key = (window as unknown as { __parachuteE2EKey?: string }).__parachuteE2EKey;
+    // the test's key on the page, or the key its stand-in key store holds now (e2eKeys.ts: made, pasted or removed
+    // during the test), whose signer changes with it
+    const w = window as unknown as { __parachuteE2EKey?: string; __parachuteE2EKeyStore?: boolean };
+    const key = w.__parachuteE2EKeyStore === true ? (await import("./e2eKeys")).storedKey() : w.__parachuteE2EKey;
+    if (e2e !== undefined && e2eFor === key) return e2e;
+    e2eFor = key;
     if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return (e2e = null);
     const { e2eNative } = await import("./e2eNative");
     return (e2e = e2eNative(key));

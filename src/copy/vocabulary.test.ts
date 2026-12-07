@@ -58,18 +58,6 @@ const UI_JSX_ATTRS = new Set([
 
 /** Narrow, explicit, justified allowlist for legitimate technical strings shown intentionally. */
 const ALLOWLIST: { file: string; word: string; match: RegExp; reason: string }[] = [
-  {
-    file: "src/key/KeyStart.tsx",
-    word: "nsec",
-    match: /Only paste a secret key \(nsec\)/,
-    reason: "Advanced Nostr key import warning names the nsec bech32 prefix so users recognize what they are pasting.",
-  },
-  {
-    file: "src/key/KeyStart.tsx",
-    word: "nsec",
-    match: /^nsec1…$/,
-    reason: "Advanced Nostr key import placeholder shows the expected nsec1… prefix format.",
-  },
   // contract errors for applet authors (the applet's code reads them, never a person), where `hub` is the protocol's word
   {
     file: "src/applet/pointer.ts",

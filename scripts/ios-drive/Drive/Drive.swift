@@ -1,5 +1,5 @@
 // Parachute on an iPhone, driven as a person would, through what the screen offers to VoiceOver (as scripts/mac-ax.swift
-// does on the Mac): paste a secret key, sign in to a Parachute with it (the pick of vaults, the hub's Approve page),
+// does on the Mac): paste a recovery key, sign in to a Parachute with it (the pick of vaults, the hub's Approve page),
 // see Vault, then the list of applets (Applets, on the bar), open Rooms, allow it with Face ID, and see a room on the relay. scripts/ios-drive.sh starts
 // the hub, the relay and the simulator, and passes PARACHUTE_HUB, PARACHUTE_KEY, PARACHUTE_ROOM and PARACHUTE_SHOTS.
 import XCTest
@@ -127,12 +127,14 @@ final class Drive: XCTestCase {
         let hub = need("PARACHUTE_HUB"), key = need("PARACHUTE_KEY"), room = need("PARACHUTE_ROOM")
         let host = URL(string: hub)!.host! + ":" + String(URL(string: hub)!.port!)
         app.launch()
-        wait("Make a new key", 180)  // a debug build on a busy runner can take over a minute to draw
+        wait("Bring your key", 180)  // a debug build on a busy runner can take over a minute to draw
         shot("01-first-screen")
 
-        press("Advanced: paste a secret key", until: field("nsec1…"))
-        type("nsec1…", key)
-        press("Keep this key")
+        // the first screen offers no key (T-570): the quiet line at its foot, then Use an existing key
+        press("Bring your key")
+        press("Use an existing key", until: field("Your recovery key"))
+        type("Your recovery key", key)
+        press("Use this key")
         answerSystem(2)
         wait("Sign in with your key")
 

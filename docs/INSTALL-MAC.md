@@ -37,15 +37,16 @@ No key? On the first screen, **Start with Parachute Cloud** (your email; it make
 done once it opens on your notes), or **Sign in with its address** for your own hub, an org's or a friend's, and skip to section 5.
 
 Parachute signs you in with your Nostr key and keeps it in your Mac's login Keychain (under `computer.parachute.app`).
-In the Nostr key card on the first screen:
+On the first screen, **Bring your key** (at its foot):
 
-- **Pair from a device that has your key** (best). On your phone, open the Uni app → Settings → **Pair a device**. It
+- **Pair from another device** (best). On your phone, open the Uni app → Settings → **Pair a device**. It
   shows a QR code and a link that starts with `nostrpair://`. Copy the link and get it to your Mac (send it to yourself),
   paste it into Parachute and press **Start**. Check that both devices show the same 6-digit code, then confirm on both.
   Buzz desktop can send the key too (Settings → Pair mobile device).
-- **Make a new key** if you don't have one. Parachute shows its public half (`npub1…`); the hub's owner links it to your
-  account before it can sign you in.
-- **Advanced: paste a secret key** (`nsec1…`) only if you copied it from somewhere you trust.
+- **Make your key** if you don't have one, then back it up: **Show my recovery key**, keep it somewhere private (a
+  password manager), and **I saved it**. Its public half (`npub1…`, Settings → You) is what the hub's owner links to
+  your account before it can sign you in.
+- **Use an existing key**: paste your recovery key, only from somewhere you trust.
 
 When you install a newer build, macOS may ask whether Parachute may use the key in your Keychain (each build has a new
 signature until the app is signed with an Apple Developer ID). Enter your Mac password and choose **Always Allow**.

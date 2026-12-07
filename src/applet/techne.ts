@@ -156,6 +156,11 @@ const INSTANCES: Readonly<Record<string, Instance>> = Object.freeze({
   "https://techne.computer/": { pds: "https://pds.techne.town/", did: "did:web:techne.computer", client: PARACHUTE_CLIENT_ID },
   "https://beacon-staging.gitcoin.co/": { pds: "https://pds.beacon-staging.gitcoin.co/", did: "did:plc:3kq2zbktb5riq7mof3noi5n7", client: PARACHUTE_STAGING_CLIENT_ID },
 });
+/** Where the person adds their key and turns on "Programs can sign in with this key", for the instances whose page is
+ *  known (techne.computer/docs/program-sign-in.html, read 12-07: "their account page (auth.pds.techne.town/me), under
+ *  Ways to sign in"). Null elsewhere: the step then names the page in words. */
+const ACCOUNT_PAGES: Readonly<Record<string, string>> = Object.freeze({ "https://techne.computer/": "https://auth.pds.techne.town/me" });
+export const accountPageOf = (t: Pick<Techne, "at">): string | null => ACCOUNT_PAGES[t.at] ?? null;
 export const instanceOf = (t: Techne): Instance =>
   INSTANCES[t.at] ?? { pds: t.at, did: `did:web:${new URL(t.at).host.replace(":", "%3A")}`, client: `${t.at}client-metadata.json` };
 /** What one token may do on Techne: sign in, and these methods on this instance's AppView; with `circles`, every circle

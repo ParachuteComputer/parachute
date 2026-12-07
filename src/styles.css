@@ -112,6 +112,7 @@ body { background-image: linear-gradient(var(--sky-top), var(--sky-top)); backgr
 .sas { margin: 4px 0; font: 600 var(--fs-title)/1.2 var(--mono); letter-spacing: .08em; text-align: center; }
 .npub { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .npub code { flex: 1; font: var(--fs-small)/1.4 var(--mono); overflow-wrap: anywhere; }
+.recovery-key { display: block; margin: 6px 0; padding: 10px 12px; border: var(--button-line); border-radius: var(--radius-button); font: var(--fs-small)/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 details summary { cursor: pointer; color: var(--muted); }
 details[open] summary { margin-bottom: 6px; }
 .quiet-button { border: var(--button-line); background: var(--button-fill); border-radius: var(--radius-button); padding: 4px 12px; font-size: var(--fs-small); cursor: pointer; }
