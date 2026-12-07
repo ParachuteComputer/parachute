@@ -1,7 +1,7 @@
 name: Release
 # A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS, and makes a GitHub release with
-# RELEASE-NOTES.md as its notes: a plain version (v0.9.0) is a regular release, the one Obtainium and GitHub's "latest"
-# take; a version with a hyphen (v0.9.1-rc.1) is a pre-release. Run by hand (workflow_dispatch) it is a dry run: the
+# RELEASE-NOTES.md as its notes: a regular release, the one Obtainium and GitHub's "latest" take (a version with a hyphen,
+# v0.9.1-rc.1, would be a pre-release, once the Mac takes one: see below). Run by hand (workflow_dispatch) it is a dry run: the
 # same build, a *draft* release that nobody sees until it is published or deleted. Any <major>.<minor>.<patch> is a release (v0.9.0,
 # v0.9.1, …), and every file in it carries that version: the Mac's too (scripts/mac-version.sh --release; only builds
 # of next take the commit count, for their update feed). A hyphenated version is refused for now: the Mac's version
