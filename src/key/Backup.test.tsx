@@ -285,6 +285,7 @@ describe("the screen kept private while the recovery key shows", () => {
       expect(shown()).toBeNull();
       expect(document.body.textContent).not.toContain(SECRET);
       expect(isPrivate()).toBe(false);
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown. Show it again.");
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
@@ -302,6 +303,7 @@ describe("the screen kept private while the recovery key shows", () => {
       await setVisibility("visible");
       expect(shown()).toBeNull();
       expect(document.body.textContent).not.toContain(SECRET);
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown. Show it again.");
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
@@ -317,6 +319,26 @@ describe("the screen kept private while the recovery key shows", () => {
         box.answer(SECRET);
         for (let i = 0; i < 20; i++) await Promise.resolve(); // the key waits; React hasn't drawn `away` yet
         vi.setSystemTime(Date.now() + SHOWN_MS + 1_000);
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("leaving and coming back before a just-arrived key is drawn hides it and lets the window go", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // the key is set, not yet drawn
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
         document.dispatchEvent(new Event("visibilitychange"));
       });

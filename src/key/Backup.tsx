@@ -15,6 +15,7 @@ export const SHOWN_MS = 120_000;
 /** When a copied recovery key is cleared from the clipboard, where the clipboard can be read back to check it's ours. */
 export const CLIPBOARD_MS = 60_000;
 
+const TOO_LATE = "Two minutes passed, so it wasn't shown. Show it again.";
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : errorText(e, "It didn't show."));
 
 /** `fresh`: right after Make your key (the step ends with I saved it, or Later). Otherwise Settings' Back up your key,
@@ -64,14 +65,15 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
     heldAway.current = true;
     setAway(true);
     clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => { waiting.current = null; }, SHOWN_MS);
+    hideTimer.current = setTimeout(() => { if (waiting.current) { waiting.current = null; setError(TOO_LATE); } }, SHOWN_MS);
   };
   useEffect(() => {
     const seen = () => {
-      if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } return; }
+      if (document.visibilityState === "hidden") { if (showing.current) { heldAway.current = true; setAway(true); hide(); } return; }
       const w = waiting.current, held = heldAway.current;
       waiting.current = null; heldAway.current = false;
       if (w && w.until > Date.now()) draw(w.text, w.until - Date.now());
+      else if (w) { release(); setError(TOO_LATE); }
       // nothing to show: let go here, not only through the effect, which never ran if `away` wasn't drawn meanwhile
       else if (held) release();
       setAway(false);
