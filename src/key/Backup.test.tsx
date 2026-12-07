@@ -305,6 +305,27 @@ describe("the screen kept private while the recovery key shows", () => {
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
+  it("an expired waiting key dropped on a return before anything was drawn still lets the window go", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // the key waits; React hasn't drawn `away` yet
+        vi.setSystemTime(Date.now() + SHOWN_MS + 1_000);
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
   it("a waiting key shown within its two minutes stays only for what is left of them", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<BackUp />);

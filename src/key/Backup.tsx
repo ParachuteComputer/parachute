@@ -48,7 +48,10 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   // answer before the app is in front again): kept here, undrawn, the window private, until the page is seen. Its two
   // minutes run from when it came: past them it is dropped, never drawn; within them it shows for what is left.
   const waiting = useRef<{ text: string; until: number } | null>(null);
+  // whether this screen holds the window private (set before it asks for the key, cleared when it lets go)
   const madePrivate = useRef(false);
+  const heldAway = useRef(false);
+  const release = () => { madePrivate.current = false; void screenPrivate(false); };
   const draw = (text: string, ms = SHOWN_MS) => {
     showing.current = true; // before the render, so leaving the app right now still hides it
     tail.current = text.slice(-6);
@@ -58,6 +61,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   };
   const wait = (text: string) => {
     waiting.current = { text, until: Date.now() + SHOWN_MS };
+    heldAway.current = true;
     setAway(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => { waiting.current = null; }, SHOWN_MS);
@@ -65,20 +69,22 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   useEffect(() => {
     const seen = () => {
       if (document.visibilityState === "hidden") { if (showing.current) { setAway(true); hide(); } return; }
-      const w = waiting.current;
-      waiting.current = null;
+      const w = waiting.current, held = heldAway.current;
+      waiting.current = null; heldAway.current = false;
       if (w && w.until > Date.now()) draw(w.text, w.until - Date.now());
+      // nothing to show: let go here, not only through the effect, which never ran if `away` wasn't drawn meanwhile
+      else if (held) release();
       setAway(false);
     };
     document.addEventListener("visibilitychange", seen);
     // the screen goes: whatever was kept or shown goes with it, and the window lets go if this screen made it private
-    return () => { document.removeEventListener("visibilitychange", seen); waiting.current = null; if (madePrivate.current) void screenPrivate(false); };
+    return () => { document.removeEventListener("visibilitychange", seen); waiting.current = null; if (madePrivate.current) release(); };
   }, []);
   const secret = shown !== null || away;
   useEffect(() => {
     if (!secret) return;
     void screenPrivate(true);
-    return () => { void screenPrivate(false); };
+    return release;
   }, [secret]);
 
   async function show() {
@@ -97,7 +103,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
       if (e && typeof e === "object" && (e as { code?: unknown }).code === "passcode") setAsksPasscode(true);
     } finally {
       // nothing showing (refused, or the screen went meanwhile): private no longer
-      if (text === null || !mounted.current) void screenPrivate(false);
+      if (text === null || !mounted.current) release();
       if (mounted.current) setBusy(false);
     }
   }
@@ -120,7 +126,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
           <button type="button" className="secondary" onClick={() => copy(shown)}>{copied ? "Copied" : "Copy"}</button>
           <button type="button" className="quiet-button" onClick={hide}>Hide</button>
         </div>
-        <p className="quiet small">Other apps can read the clipboard. Once it's saved, copy something else over it. The key hides itself in two minutes.</p>
+        <p className="quiet small">Other apps can read the clipboard. Once it's saved, copy something else over it. The key hides itself within two minutes.</p>
       </> : <>
         {asksPasscode && <label className="field"><span>Your passcode</span><input type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
         <button type="button" className={fresh ? "primary" : "secondary"} disabled={busy || (asksPasscode && !passcode)} onClick={() => void show()}>{ever ? "Show it again" : "Show my recovery key"}</button>
