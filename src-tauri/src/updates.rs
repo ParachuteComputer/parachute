@@ -565,6 +565,12 @@ mod tests {
         assert!(super::find(app_at("0.1.9").handle(), feed, super::MAC_TARGET).await.unwrap().is_some());
         let feed = host(|b| mac_feed("0.1.9", &at(b, "b.tar.gz"), SIG_015)).await;
         assert!(super::find(app_at("0.1.10").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
+        // a build of next stays <major>.<minor>.<count> when tauri.conf.json moves to 0.9.1 (T-601): a Mac on 0.9.619
+        // takes 0.9.620; a 0.9.1-next.620 would read lower than it (semver: a pre-release is below its release)
+        let feed = host(|b| mac_feed("0.9.620", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.9.619").handle(), feed, super::MAC_TARGET).await.unwrap().is_some());
+        let feed = host(|b| mac_feed("0.9.1-next.620", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.9.619").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
 
         // no feed there: the way failed (the browser's dmg may still work)
         let gone = url::Url::parse("http://127.0.0.1:1/latest.json").unwrap();

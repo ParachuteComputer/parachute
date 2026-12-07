@@ -10,7 +10,9 @@ name: Mac
 # APPLE_API_KEY_P8 (the .p8 file's text). With none of them, and on every pull request, it is ad-hoc signed as before
 # (macOS asks once: docs/INSTALL-MAC.md). Some but not all is an error, and so is none on a release tag. docs/STORES.md
 #
-# Updates in place (T-476): every build's version is tauri.conf.json's <major>.<minor>.<commit count> (scripts/mac-version.sh), and a build of next
+# Updates in place (T-476): a build's version is tauri.conf.json's <major>.<minor>.<commit count> (scripts/mac-version.sh),
+# so each build of next reads higher than the one before, whatever tauri.conf.json's patch; a release (release.yml, with
+# `release: true`) is tauri.conf.json's version as it is (0.9.1), as its tag and APK. A build of next
 # with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
 # Parachute_<version>_aarch64.app.tar.gz and its .sig, which parachute-publish hosts and names in the feed
 # (scripts/update-feed.sh --mac-update). The app checks the .sig against the key in tauri.conf.json (updates.rs).
@@ -28,6 +30,12 @@ on:
       - "design/**"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      # a release (release.yml): its version is tauri.conf.json's as it is, not the commit count (scripts/mac-version.sh)
+      release:
+        type: boolean
+        required: false
+        default: false
     secrets:
       APPLE_CERTIFICATE:
         required: false
@@ -57,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # the version's patch is the commit count (scripts/mac-version.sh)
+          fetch-depth: 0  # a build of next's patch is the commit count (scripts/mac-version.sh)
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -77,12 +85,19 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml
           cargo build --locked --manifest-path src-tauri/Cargo.toml --example pair_send
           echo "PAIR_SEND=$PWD/src-tauri/target/debug/examples/pair_send" >> "$GITHUB_ENV"
-      # only a push to next is offered to anyone (the feed); a pull request's count, or a tag's, is never checked against next
-      - name: Version (<major>.<minor>.<commit count>)
+      # a release: tauri.conf.json's version as it is (0.9.1). Otherwise <major>.<minor>.<commit count>; only a push to
+      # next is offered to anyone (the feed), so a pull request's count, or a run by hand's, is never checked against next
+      - name: Version (${{ inputs.release && 'the release' || '<major>.<minor>.<commit count>' }})
         id: version
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
-          version=$(scripts/mac-version.sh)
+          if [ -n "$RELEASE" ]; then
+            version=$(scripts/mac-version.sh --release)
+          else
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
+            version=$(scripts/mac-version.sh)
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version." >> "$GITHUB_STEP_SUMMARY"
       - name: Signed, or ad-hoc
