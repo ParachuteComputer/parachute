@@ -1,14 +1,20 @@
 //! The person's Nostr key. It is made here, pasted in, or paired in from a device that has it (pairing.rs), and it
 //! stays in the shell: kept in the platform's secure storage (Android Keystore through `KeyPlugin.kt`, the desktop's
 //! keyring), held in memory here, and used only here: to sign the hub's sign-in (door.rs), and to sign and seal for an
-//! allowed applet's services (services.rs). No command hands it to the web side; the web side learns only the public key.
+//! allowed applet's services (services.rs). One command hands its secret to the web side, and only to the app's own
+//! screens: `key_backup`, the person's recovery key, shown when they ask for it, after the device unlock (and this
+//! device's passcode when it keeps one), except right after it was made here. Applets never reach any of these commands:
+//! they have no Tauri bridge, and capabilities/app.json grants them to the main window's own origin alone.
 
 use nostr::nips::nip19::ToBech32;
 use nostr::Keys;
 use serde::Serialize;
-use tauri::{AppHandle, Runtime, State};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
+
+use crate::door::Refusal;
 
 /// What the web side may know about the key: its public half.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -31,13 +37,27 @@ enum Slot {
     Unreadable(String),
 }
 
-/// The key this device holds, once read from storage.
-pub struct KeyState(Mutex<Slot>);
+/// The key this device holds, once read from storage; and when it was made here, this run (`key_create`).
+pub struct KeyState(Mutex<Slot>, std::sync::Mutex<Option<Instant>>);
 
 impl Default for KeyState {
     fn default() -> Self {
-        KeyState(Mutex::new(Slot::Unread))
+        KeyState(Mutex::new(Slot::Unread), std::sync::Mutex::new(None))
     }
+}
+
+/// How long after a key is made here its recovery key shows without the unlock: the backup step right after Make your
+/// key. Nobody else has ever held that key, and the person is looking at the screen that made it.
+pub const FRESH: Duration = Duration::from_secs(10 * 60);
+
+/// Is a key made at `made` still fresh at `now`?
+pub fn fresh(made: Option<Instant>, now: Instant) -> bool {
+    made.is_some_and(|m| now.checked_duration_since(m).is_some_and(|d| d < FRESH))
+}
+
+/// The recovery key: the secret as the person keeps it and pastes it back (`key_import` reads it).
+pub fn recovery_text(keys: &Keys) -> Result<Zeroizing<String>, String> {
+    keys.secret_key().to_bech32().map(Zeroizing::new).map_err(|_| "Couldn't encode the key.".to_string())
 }
 
 impl KeyState {
@@ -61,10 +81,12 @@ impl KeyState {
             Slot::Unreadable(_) => return Err("The key kept on this device can't be read. Remove it in Settings first.".into()),
             _ => {}
         }
-        let nsec = Zeroizing::new(keys.secret_key().to_bech32().map_err(|_| "Couldn't encode the key.".to_string())?);
+        let nsec = recovery_text(&keys)?;
         store::save(app, &nsec).await?;
         let info = KeyInfo::of(&keys);
         *slot = Slot::Held(keys);
+        // a key that came in (pasted, paired) is held elsewhere too: only `key_create` marks one made here
+        self.mark(None);
         Ok(info)
     }
 
@@ -77,7 +99,16 @@ impl KeyState {
         let mut slot = self.0.lock().await;
         store::clear(app).await?;
         *slot = Slot::Empty;
+        self.mark(None);
         Ok(())
+    }
+
+    fn mark(&self, made: Option<Instant>) {
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = made;
+    }
+
+    fn made(&self) -> Option<Instant> {
+        *self.1.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -125,7 +156,9 @@ pub async fn key_status<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState
 /// Make a new key for someone who has none.
 #[tauri::command]
 pub async fn key_create<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState>) -> Result<KeyInfo, String> {
-    state.install(&app, Keys::generate()).await
+    let info = state.install(&app, Keys::generate()).await?;
+    state.mark(Some(Instant::now()));
+    Ok(info)
 }
 
 /// Keep a pasted secret key. The text never comes back out.
@@ -133,11 +166,47 @@ pub async fn key_create<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState
 pub async fn key_import<R: Runtime>(app: AppHandle<R>, state: State<'_, KeyState>, secret: String) -> Result<KeyInfo, String> {
     let secret = Zeroizing::new(secret);
     if secret.trim().starts_with("npub1") {
-        return Err("That's a public key (npub). Paste the secret key, which starts with nsec1.".into());
+        return Err(NOT_PUBLIC.into());
     }
-    let keys = parse_secret(&secret).map_err(|_| "That isn't a Nostr secret key. It starts with nsec1.".to_string())?;
+    let keys = parse_secret(&secret).map_err(|_| NOT_RECOVERY.to_string())?;
     state.install(&app, keys).await
 }
+
+/// What `key_import` says about text that isn't a recovery key: fixed words, never the text.
+pub const NOT_PUBLIC: &str = "That's your public key, which anyone may see. Paste your recovery key instead.";
+pub const NOT_RECOVERY: &str = "That isn't a recovery key. Check you copied all of it.";
+
+/// The person's recovery key, for them to keep: the app's own Settings and its backup step after Make your key.
+/// Asks this device's passcode (when it keeps one), then the device unlock, never covered by an earlier unlock; a key
+/// made here under `FRESH` ago shows without asking. Refused while Parachute is idle-locked.
+#[tauri::command]
+pub async fn key_backup<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, KeyState>,
+    ring: State<'_, crate::keyring::KeyringState>,
+    levels: State<'_, crate::levels::LevelsState>,
+    passcode: Option<String>,
+) -> Result<String, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    let keys = state.get(&app).await.map_err(|m| Refusal { code: "no_key", message: m })?.ok_or_else(|| Refusal { code: "no_key", message: "This device has no key.".into() })?;
+    if levels.locked(&app).await? {
+        return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
+    }
+    if !fresh(state.made(), Instant::now()) {
+        let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
+        let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
+        levels
+            .gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || {
+                ring.confirm(&app, BACKUP_SUBJECT, BACKUP_SUBJECT, false, "Show your recovery key", "Parachute will show your recovery key. Anyone who sees it can act as you.")
+            })
+            .await?;
+    }
+    let text = recovery_text(&keys).map_err(|m| Refusal { code: "refused", message: m })?;
+    Ok(text.as_str().to_string())
+}
+
+/// The unlock's subject for showing the recovery key: never an applet's, so its grace covers no applet's card.
+const BACKUP_SUBJECT: &str = "key-backup";
 
 /// Remove the key from this device.
 #[tauri::command]
@@ -351,6 +420,40 @@ mod tests {
         }
         assert!(!in_keychain(), "clearing removes the Keychain item");
         assert!(matches!(desktop::load(&account).unwrap(), Stored::Nothing));
+    }
+
+    /// The backup step right after Make your key shows the recovery key without the unlock; any later backup asks it.
+    #[test]
+    fn only_a_key_just_made_here_skips_the_unlock() {
+        let now = Instant::now();
+        assert!(!fresh(None, now), "a key pasted, paired or kept from an earlier run asks the unlock");
+        assert!(fresh(Some(now), now));
+        assert!(fresh(now.checked_sub(FRESH - Duration::from_secs(1)), now));
+        if let Some(old) = now.checked_sub(FRESH) {
+            assert!(!fresh(Some(old), now), "ten minutes after it was made, the unlock again");
+        }
+        // a clock that reads before the key was made counts as not fresh
+        assert!(!fresh(Some(now + Duration::from_secs(5)), now));
+    }
+
+    /// What Back up shows is what Use an existing key takes back: the same key, the same public key.
+    #[test]
+    fn the_recovery_key_restores_the_same_key() {
+        let k = Keys::generate();
+        let text = recovery_text(&k).unwrap();
+        assert!(text.starts_with("nsec1"));
+        let back = parse_secret(&format!("\n {} \n", text.as_str())).unwrap();
+        assert_eq!(KeyInfo::of(&back), KeyInfo::of(&k));
+    }
+
+    /// The words for a wrong paste never carry what was pasted.
+    #[test]
+    fn import_refusals_never_echo_the_paste() {
+        let k = Keys::generate();
+        let secret = k.secret_key().to_bech32().unwrap();
+        for words in [NOT_PUBLIC, NOT_RECOVERY] {
+            assert!(!words.contains("nsec1") && !words.contains(&secret[5..20]));
+        }
     }
 
     #[test]
