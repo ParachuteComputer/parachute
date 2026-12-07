@@ -65,7 +65,7 @@ test("in Daylight, the parts drawn in an applet's frame follow Daylight's own ru
   await page.evaluate(() => localStorage.setItem("parachute.screen.v1", "daylight"));
   await page.goto("/parts");
   const frame = page.frameLocator("iframe.applet-frame");
-  await expect(frame.locator("html")).toHaveAttribute("data-look", "daylight");
+  await expect(frame.locator("html")).toHaveAttribute("data-daylight", "true");
   const track = frame.locator("section#Meter .pa-meter").first();
   await expect.poll(() => track.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("inset");
   const wants = frame.locator("section#Tag .pa-tag-wants").first();

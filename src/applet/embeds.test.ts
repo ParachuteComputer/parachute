@@ -104,3 +104,13 @@ describe("telling a refused sign-in from a hub in trouble", () => {
     expect(refusedRefresh(new TypeError("Failed to fetch"))).toBe(false);
   });
 });
+
+describe("an embed's accent", () => {
+  it("draws the same primary button as the app around it, for a preset or a custom hex, light or dark", () => {
+    for (const accent of ["terracotta", "slate", "#e0c040"]) for (const dark of [false, true]) {
+      const host = tokensOf({ ...DEFAULT_THEME, accent, scheme: dark ? "dark" : "light" }, dark) as unknown as Record<string, string>;
+      const t = embedTokens(host, accent);
+      for (const k of ["accent", "accent-solid", "primary", "on-accent", "accent-fill", "accent-text"]) expect(t[k], `${accent} ${dark ? "dark" : "light"} ${k}`).toBe(host[k]);
+    }
+  });
+});

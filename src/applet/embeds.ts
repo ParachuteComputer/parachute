@@ -12,7 +12,7 @@ import { hasHidden, hasOnly, plain } from "./contract.ts";
 import { canonical as canonicalJson } from "./grant.ts";
 import { sha256Hex } from "./needs.ts";
 import type { Rule } from "./manifest.ts";
-import { COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
+import { ACCENT_PRESET_KEYS, COLOR_KEYS, CORNERS, DEFAULT_ACCENT, DEFAULT_LOOK, DEFAULT_THEME, DENSITIES, FONT_KEYS, HOURS, LOOK_NAMES, tokensOf, type Corners, type Density, type Hour, type LookName, type Palette } from "../theme/theme.ts";
 
 export type Embed = { name: string; record: string; props: Record<string, unknown> };
 export const MAX_EMBEDS = 8;
@@ -58,7 +58,7 @@ export const embedKey = (what: { hub: string; vault: string; record: string; all
 /** The look an embed gets: derived from the host's look/scheme/accent/corners/density/daylight with colours sanitized to
  *  #rrggbb and always the app's own fonts. The theme record is free text an agent can write, so only safe derived values
  *  cross (docs/design/EMBED.md). */
-export function embedTokens(t: Record<string, string>): Record<string, string> {
+export function embedTokens(t: Record<string, string>, accentSeed?: string): Record<string, string> {
   const rawLook = typeof t.look === "string" ? t.look.trim().toLowerCase() : "";
   const look: LookName = (LOOK_NAMES as readonly string[]).includes(rawLook) ? (rawLook as LookName) : DEFAULT_LOOK;
   const daylight = t.daylight === "true" || rawLook === "daylight";
@@ -75,7 +75,10 @@ export function embedTokens(t: Record<string, string>): Record<string, string> {
     return null;
   };
 
-  const accentHex = hex6(t.accent);
+  // the theme's own accent setting (a preset's name or a hex), not the host's derived accent: derived again from the
+  // derived text colour, the primary button's fill and ink would not match the app's around the embed
+  const seed = typeof accentSeed === "string" ? accentSeed.trim().toLowerCase() : "";
+  const accent = (ACCENT_PRESET_KEYS as readonly string[]).includes(seed) ? seed : hex6(seed) ?? hex6(t.accent) ?? DEFAULT_ACCENT;
   const overrides: Partial<Palette> = {};
   if (!daylight) {
     for (const k of COLOR_KEYS) {
@@ -87,7 +90,7 @@ export function embedTokens(t: Record<string, string>): Record<string, string> {
   const derived = tokensOf({
     look,
     scheme: dark ? "dark" : "light",
-    accent: accentHex ?? DEFAULT_ACCENT,
+    accent,
     corners,
     density,
     motion: daylight || t.motion === "still" ? "still" : "flowing",

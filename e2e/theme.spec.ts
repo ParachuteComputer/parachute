@@ -18,10 +18,10 @@ const appletVar = (page: Page, v: string) => applet(page).locator("html").evalua
 const notReloaded = async (page: Page) => { await page.evaluate(() => { (window as unknown as { __same: number }).__same = 1; }); return () => page.evaluate(() => (window as unknown as { __same?: number }).__same); };
 
 async function themeNote(): Promise<{ id: string } | null> {
-  const rows = await api(hubState(), "GET", "records?tag=parachute-theme&include_fields=true");
-  return (Array.isArray(rows) ? rows : rows.records ?? rows.notes)[0] ?? null;
+  const rows = await api(hubState(), "GET", "notes?tag=parachute-theme&include_metadata=true");
+  return (Array.isArray(rows) ? rows : rows.notes)[0] ?? null;
 }
-async function dropTheme() { const n = await themeNote(); if (n) await api(hubState(), "DELETE", `records/${n.id}`); }
+async function dropTheme() { const n = await themeNote(); if (n) await api(hubState(), "DELETE", `notes/${n.id}`); }
 
 test.beforeEach(dropTheme);
 test.afterEach(dropTheme);
@@ -33,17 +33,17 @@ test("writing the theme note restyles the shell and the frame while the app runs
   expect(await frameBg(page)).toBe(PAPER);
   const same = await notReloaded(page);
 
-  const note = await api(hubState(), "POST", "records", { path: "Parachute/Theme", tags: ["parachute-theme"], fields: { theme: THEME } });
+  const note = await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: THEME } });
   await expect.poll(() => shellBg(page)).toBe(SAGE);
   await expect.poll(() => frameBg(page)).toBe(SAGE);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--pad").trim())).toBe("20px");
 
   // a value that doesn't read is the built-in one; the rest stand
-  await api(hubState(), "PATCH", `records/${note.id}`, { fields: { theme: { ...THEME, colors: { ...THEME.colors, accent: "url(https://example.invalid/x.png)" } } }, if_updated_at: note.updatedAt });
+  await api(hubState(), "PATCH", `notes/${note.id}`, { metadata: { theme: { ...THEME, colors: { ...THEME.colors, accent: "url(https://example.invalid/x.png)" } } }, if_updated_at: note.updatedAt });
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#bf4a2a");
   expect(await shellBg(page)).toBe(SAGE);
 
-  await api(hubState(), "DELETE", `records/${note.id}`);
+  await api(hubState(), "DELETE", `notes/${note.id}`);
   await expect.poll(() => shellBg(page)).toBe(PAPER);
   await expect.poll(() => frameBg(page)).toBe(PAPER);
   expect(await same()).toBe(1);
@@ -57,7 +57,7 @@ test("a running applet restyles too", async ({ page }) => {
   await expect.poll(() => appletVar(page, "--accent")).toBe("#bf4a2a");
   const same = await notReloaded(page);
 
-  await api(hubState(), "POST", "records", { path: "Parachute/Theme", tags: ["parachute-theme"], fields: { theme: THEME } });
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: THEME } });
   await expect.poll(() => appletVar(page, "--accent")).toBe("#2f5470");
   expect(await appletVar(page, "--bg")).toBe("#eceee9");
   expect(await appletVar(page, "--gap")).toBe("16px");
@@ -71,9 +71,9 @@ test("the first change in Settings copies the built-in theme into the home vault
   await expect(look.getByRole("status").first()).toHaveText("The built-in theme.");
   await look.getByRole("radio", { name: "Roomy" }).click();
   await expect(look.getByRole("status").first()).toContainText("Your own theme, kept in");
-  const n = await api(hubState(), "GET", `records?id=${encodeURIComponent("Parachute/Theme")}`);
+  const n = await api(hubState(), "GET", `notes?id=${encodeURIComponent("Parachute/Theme")}`);
   expect(n.tags).toContain("parachute-theme");
-  const saved = n.fields?.theme ?? n.metadata?.theme;
+  const saved = n.metadata?.theme;
   expect(saved.density).toBe("roomy");
   expect(saved.look).toBe("paper");
   expect(saved.accent).toBe("terracotta");
@@ -83,7 +83,7 @@ test("the first change in Settings copies the built-in theme into the home vault
 });
 
 test("a theme written while the app was closed is the look of the shell and the frame at the next start", async ({ page }) => {
-  await api(hubState(), "POST", "records", { path: "Parachute/Theme", tags: ["parachute-theme"], fields: { theme: THEME } });
+  await api(hubState(), "POST", "notes", { path: "Parachute/Theme", tags: ["parachute-theme"], metadata: { theme: THEME } });
   await page.goto(`/v/${VAULT}?with=vault`);
   await expect(ui(page).getByRole("list", { name: "Notes" })).toBeVisible();
   await expect.poll(() => shellBg(page)).toBe(SAGE);
@@ -105,6 +105,14 @@ test("Settings → Look exposes 6 semantic dials, live kit parts preview, and Da
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--radius-control").trim())).toBe("4px");
   await look.getByRole("radio", { name: "Soft" }).click();
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--radius-control").trim())).toBe("10px");
+
+  // Accent: a preset, then a custom colour, each written to the theme note once
+  const saved = async () => { const n = await api(hubState(), "GET", `notes?id=${encodeURIComponent("Parachute/Theme")}`); return (n.metadata?.theme)?.accent; };
+  await look.getByRole("button", { name: "Sage" }).click();
+  await expect.poll(saved).toBe("sage");
+  await look.getByLabel("Custom accent color").fill("#123456");
+  await expect.poll(saved).toBe("#123456");
+  await expect(look.getByRole("alert")).toHaveCount(0);
 
   // Look dial: Ink
   await look.getByRole("radio", { name: "Ink" }).click();

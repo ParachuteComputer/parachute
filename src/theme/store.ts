@@ -21,7 +21,6 @@ import {
   TOKEN_KEYS,
   TYPE_SCALE,
   deriveFromTheme,
-  fromV1,
   hourOf,
   migrateStoredTheme,
   onScreen,
@@ -46,7 +45,6 @@ import { FONTS_CSS } from "./fonts";
 export const THEME_TAG = "parachute-theme";
 export const THEME_PATH = "Parachute/Theme";
 export const THEME_KEY = "parachute.theme.v1";
-export const LOCAL_THEME_KEY = "parachute.theme.local.v2";
 
 type Kept = { vault: string; theme: Theme; noteId: string | null };
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
@@ -66,28 +64,11 @@ function keep(vault: string, raw: unknown, noteId: string | null) {
   try { storage()?.setItem(THEME_KEY, JSON.stringify({ vault, theme: raw, noteId })); } catch { /* kept in memory, for this session */ }
 }
 
-// Device-local theme preference when no home vault is connected yet.
-let localMemory: Theme | null | undefined;
-function localTheme(): Theme | null {
-  if (localMemory !== undefined) return localMemory;
-  try {
-    const raw = storage()?.getItem(LOCAL_THEME_KEY);
-    localMemory = raw ? fromV1(JSON.parse(raw)) : null;
-  } catch { localMemory = null; }
-  return localMemory;
-}
-function keepLocal(next: Record<string, unknown>) {
-  localMemory = fromV1(next);
-  try { storage()?.setItem(LOCAL_THEME_KEY, JSON.stringify(recordOf(localMemory))); } catch { /* session only */ }
-  bump();
-}
-
-/** The theme now: the home vault's record as last read, else the built-in one (or device-local prefs before a vault exists). */
+/** The theme now: the home vault's record as last read, else the built-in one. */
 export function themeNow(): { theme: Theme; from: "built-in" | "vault"; noteId: string | null } {
-  const home = homeVault();
-  if (!home) return { theme: localTheme() ?? DEFAULT_THEME, from: "built-in", noteId: null };
   const k = kept();
-  if (!k || k.vault !== home.key || !k.noteId) return { theme: DEFAULT_THEME, from: "built-in", noteId: null };
+  const home = homeVault();
+  if (!k || !home || k.vault !== home.key || !k.noteId) return { theme: DEFAULT_THEME, from: "built-in", noteId: null };
   return { theme: k.theme, from: "vault", noteId: k.noteId };
 }
 
@@ -251,14 +232,11 @@ export function watchTheme(): () => void {
   return () => { stop(); if (live) { live = false; bump(); } };
 }
 
-/** Change the theme: read the record as it is now, upgrade any v1 fields cleanly, apply the requested change, and write
- *  it back to the home vault. When no home vault is connected yet, saves locally on this device. */
+/** Change the theme (a tap's): read the record as it is now, upgrade any v1 fields, change only what was asked, and
+ *  write it back. The first change writes the built-in theme in full, with the change, as the person's own (copy-on-write). */
 async function changeTheme(change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
   const home = homeVault();
-  if (!home) {
-    keepLocal(change(recordOf(localTheme() ?? DEFAULT_THEME)));
-    return;
-  }
+  if (!home) throw new Error("There's no main vault yet.");
   const c = clientFor(home);
   const rows = await c.queryNotes({ tag: THEME_TAG, includeMetadata: true, limit: 20 });
   const n = pick(rows);
@@ -293,7 +271,6 @@ export function forgetVaultTheme(vault: string) {
 /** Test-only helper to clear cached memory state when simulating fresh app loads from localStorage. */
 export function _resetThemeStoreForTest() {
   memory = undefined;
-  localMemory = undefined;
   screenHere = undefined;
   appliedCss = "";
 }

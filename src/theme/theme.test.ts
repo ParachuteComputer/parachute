@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_ACCENT,
+  auditContrast,
+  deriveFromTheme,
   DEFAULT_LOOK,
   DEFAULT_THEME,
   HOURS,
@@ -215,6 +217,36 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(migrateStoredTheme(null)).toBeNull();
     expect(migrateStoredTheme({})).toBeNull();
     expect(migrateStoredTheme({ vault: 123 })).toBeNull();
+  });
+
+  it("keeps every colour a v2 record gives, even one equal to an old built-in (only a v1 palette dump is stripped)", () => {
+    // as an agent writes it today: one colour, which happens to be v1 Paper's surface and accent
+    const t = fromV1({ look: "ink", colors: { surface: "#ffffff", accent: "#36627d" } });
+    expect(t.colors).toEqual({ surface: "#ffffff" });
+    expect(t.accent).toBe("slate"); // the accent colour reads as its preset
+    expect(tokensOf(t, false).surface).toBe("#ffffff");
+    // a v1 record with the same partial palette still strips (a legacy look or `tokens` mark it as v1)
+    expect(fromV1({ look: "almanac", colors: { surface: "#fbf8f1" } }).colors).toBeUndefined();
+  });
+
+  it("reads an accent's preset name in any case, and a hex with alpha as the solid colour", () => {
+    expect(fromV1({ accent: "Sage" }).accent).toBe("sage");
+    expect(fromV1({ accent: "#446B4BFF" }).accent).toBe("sage");
+    expect(fromV1({ accent: "#abcd" }).accent).toBe("#aabbcc");
+    expect(fromV1({ accent: "nonsense" }).accent).toBe(DEFAULT_ACCENT);
+  });
+
+  it("keeps --radius the density's corner (as in v1), so an applet's card never turns into a pill under Round", () => {
+    const round = tokensOf({ ...DEFAULT_THEME, corners: "round" }, false);
+    expect(round["radius-control"]).toBe("999px");
+    expect(round.radius).toBe("10px");
+    expect(tokensOf({ ...DEFAULT_THEME, density: "compact" }, false).radius).toBe("8px");
+  });
+
+  it("audits what is drawn: a record's own colours are in the contrast audit, not only the derived ones", () => {
+    const t = fromV1({ look: "paper", scheme: "light", colors: { text: "#cccccc" } });
+    const failing = auditContrast(deriveFromTheme(t, false)).filter((c) => !c.pass).map((c) => c.name);
+    expect(failing).toContain("ink on ground");
   });
 
   it("withLook switches between paper and ink while preserving user choices", () => {

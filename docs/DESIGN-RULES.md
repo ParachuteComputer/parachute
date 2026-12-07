@@ -15,12 +15,11 @@ The kit already follows them, so most applets get them by using its parts and ad
 3. **Space from the theme:** `--pad` around, `--gap` between. Content starts at the top of the screen: no empty hero,
    no big gaps. Group with space and a rule (`--line`), not boxes inside boxes. A place scrolls, as on any phone
    ([LOOK.md](LOOK.md)): the kit's `Page` holds the column, and what is written in is pinned at its foot (`Write
-   dock`). The sky is at the head of a place only;
-   where you read, scan or write it is paper with hairlines, and coral is the one thing to do next.
+   dock`). Where you read, scan or write it is paper with hairlines, and the accent is the one thing to do next.
 4. **Lines, corners and depth from the look**, never fixed: `--line-head` over a list, `--line-row` between rows,
    `--line-card` and `--radius-card` for a block that stands apart, `--field-line` and `--radius-field` for a box to
    write in (`--entry-line`, `--entry-fill`, `--radius-entry` for a one-line field), `--shadow-card` for a lift, `--primary` for the main action ([THEME.md](THEME.md#in-an-applet)). Each look
-   (paper, almanac, book, daylight) draws these its own way; a fixed `1px solid #ccc` or a shadow of your own breaks
+   (Paper or Ink, and Daylight) draws these its own way; a fixed `1px solid #ccc` or a shadow of your own breaks
    three of them.
 5. **Figures that change** (counts, times) use `font-variant-numeric: tabular-nums`, so they don't jitter.
 
@@ -32,8 +31,8 @@ The kit already follows them, so most applets get them by using its parts and ad
 7. **Only `transform` and `opacity` move**, never width, height, margins or position: moving those shifts the page
    under the reader. **checked** (no `transition: all` either)
 8. **On the theme's curves and times only:** `--ease-out` (arriving, leaving), `--ease-in-out` (moving across the
-   screen), `--ease-drawer` (a drawer); `--t-press` 160 ms, `--t-state` 200 ms, `--t-sheet` 300 ms, `--t-step` 40 ms (the kit does not delay its parts with it),
-   `--t-swap` 150 ms (a room giving way to another in place). What each
+   screen), `--ease-drawer` (a drawer); `--t-instant` 0 ms (a press highlight), `--t-quick` 150 ms (a button press, a hover, a room giving way to another in
+   place), `--t-state` 200 ms, `--t-sheet` 300 ms. The old `--t-press`, `--t-step`, `--t-swap`, `--t-page` and `--t-turn` are aliases only. What each
    is for: [LOOK.md](LOOK.md), "Motion".
    **checked**
    The docs site has one more, `--t-settle` 640 ms, for its home page's drawing settling once. The app has no such

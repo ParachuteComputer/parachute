@@ -235,12 +235,16 @@ function isV1DefaultColor(v1Look: string, which: "colors" | "dark", key: ColorKe
   return candidates.some((p) => p[which][key].toLowerCase() === lower);
 }
 
-function parsePaletteOverrides(given: unknown, v1Look: string, which: "colors" | "dark"): Partial<Palette> {
+/** A record's colours, as overrides. A v1 built-in colour is dropped only where the record is a v1 one ("Make this look
+ *  mine" wrote the look's palette in full, or a legacy look or `tokens`): there it is the look of its day, not a choice.
+ *  In a v2 record every colour given is a choice, even one that happens to equal an old default. */
+function parsePaletteOverrides(given: unknown, v1Look: string, which: "colors" | "dark", legacy: boolean): Partial<Palette> {
   const out: Partial<Palette> = {};
   if (!plain(given)) return out;
+  const strip = legacy || COLOR_KEYS.every((k) => k in given);
   for (const k of COLOR_KEYS) {
     const raw = given[k];
-    if (isColor(raw) && !isV1DefaultColor(v1Look, which, k, raw)) {
+    if (isColor(raw) && !(strip && isV1DefaultColor(v1Look, which, k, raw))) {
       out[k] = raw.trim();
     }
   }
@@ -269,8 +273,11 @@ function accentFromLegacyTokens(tokens: Record<string, unknown>): string | null 
 
 function normalizeAccent(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const s = raw.trim();
+  let s = raw.trim().toLowerCase();
   if (!s) return null;
+  // #rgba / #rrggbbaa: the colour without its alpha (an accent is drawn solid)
+  if (/^#[0-9a-f]{4}$/.test(s)) s = s.slice(0, 4);
+  else if (/^#[0-9a-f]{8}$/.test(s)) s = s.slice(0, 7);
   if ((ACCENT_PRESET_KEYS as readonly string[]).includes(s)) return s;
   const parsed = parseHex(s);
   if (parsed) {
@@ -321,8 +328,9 @@ export function fromV1(raw: unknown): Theme {
     : (legacyTokens ? cornersFromLegacyTokens(legacyTokens) : null) ?? DEFAULT_THEME.corners;
 
   const v1LookKey = rawLook || "paper";
-  const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors");
-  const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark");
+  const legacy = rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null;
+  const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy);
+  const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy);
 
   let accent = normalizeAccent(raw.accent);
   if (!accent && customColors.accent && parseHex(customColors.accent)) {
@@ -368,10 +376,12 @@ export function themeFrom(metadata: unknown): Theme {
   return fromV1(t);
 }
 
-/** Derive the full OKLCH theme model for the given `Theme` and system dark-mode preference. */
+/** Derive the full OKLCH theme model for the given `Theme` and system dark-mode preference, with the record's own
+ *  colour overrides (`colors` / `dark`, kept from v1 themes) laid over it, so what is audited is what is drawn.
+ *  Daylight takes no overrides: it is black on white whatever the record says. */
 export function deriveFromTheme(theme: Theme, systemDark: boolean): DerivedTheme {
   const dark = theme.scheme === "dark" || (theme.scheme === "system" && systemDark);
-  return derive({
+  const d = derive({
     look: theme.look,
     appearance: dark ? "dark" : "light",
     accent: theme.accent,
@@ -379,22 +389,35 @@ export function deriveFromTheme(theme: Theme, systemDark: boolean): DerivedTheme
     density: theme.density,
     daylight: theme.daylight,
   });
+  const o = d.daylight ? undefined : dark ? theme.dark : theme.colors;
+  if (!o || !Object.keys(o).length) return d;
+  return {
+    ...d,
+    colors: {
+      ...d.colors,
+      ground: o.bg ?? d.colors.ground,
+      surface: o.surface ?? d.colors.surface,
+      ink: o.text ?? d.colors.ink,
+      inkMuted: o.muted ?? d.colors.inkMuted,
+      line: o.line ?? d.colors.line,
+      accent: o.accent ?? d.colors.accent,
+      danger: o.danger ?? d.colors.danger,
+    },
+  };
 }
 
 /** The theme as applied, for a device in dark mode or not. All color, surface, corner, and Daylight values are
- *  derived purely by OKLCH `derive()`. */
+ *  derived by OKLCH `derive()`; a record's explicit colour overrides win over the derived ones. */
 export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday"): Tokens {
   const dark = theme.scheme === "dark" || (theme.scheme === "system" && systemDark);
   const d = deriveFromTheme(theme, systemDark);
-  const overrides = d.daylight ? undefined : dark ? theme.dark : theme.colors;
-
-  const ground = overrides?.bg ?? d.colors.ground;
-  const surface = overrides?.surface ?? d.colors.surface;
-  const ink = overrides?.text ?? d.colors.ink;
-  const inkMuted = overrides?.muted ?? d.colors.inkMuted;
-  const line = overrides?.line ?? d.colors.line;
-  const accent = overrides?.accent ?? d.colors.accent;
-  const danger = overrides?.danger ?? d.colors.danger;
+  const ground = d.colors.ground;
+  const surface = d.colors.surface;
+  const ink = d.colors.ink;
+  const inkMuted = d.colors.inkMuted;
+  const line = d.colors.line;
+  const accent = d.colors.accent;
+  const danger = d.colors.danger;
 
   return {
     // OKLCH surface ladder & ink (+ public kit aliases bg/text/muted/primary/on-primary)
@@ -436,7 +459,8 @@ export function tokensOf(theme: Theme, systemDark: boolean, hour: Hour = "midday
     "bubble-border": d.surfaces.bubbleBorder,
 
     // Corners, borders, elevation & layout
-    "radius": d.corners.control,
+    // v1 meaning kept for applets: the density's corner (8–12px), never the pill a Round control is
+    "radius": d.density.radius,
     "radius-control": d.corners.control,
     "radius-input": d.corners.input,
     "radius-card": d.corners.card,

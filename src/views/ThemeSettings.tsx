@@ -1,7 +1,8 @@
 // Settings → Look: six semantic dials (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion,
 // paired with a live preview built from real kit parts and live WCAG AA contrast verification.
-// Changes sync to `Parachute/Theme` in the main vault (copy-on-write on first change); Daylight stays on this device.
-import { useEffect, useMemo, useState } from "react";
+// Changes sync to `Parachute/Theme` in the main vault (copy-on-write on first change), so the dials need one; Daylight
+// is this screen's own choice and works without a vault.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Search } from "../kit/screen";
 import { Card, Choice, List, Said } from "../kit/parts";
 import { Tag } from "../kit/parts-figures";
@@ -84,6 +85,18 @@ export default function ThemeSettings() {
   const [said, setSaid] = useState<{ line: string; of: string } | null>(null);
   const [previewSearch, setPreviewSearch] = useState("");
   const [previewTab, setPreviewTab] = useState<"all" | "active" | "saved">("all");
+  // the custom colour while the picker is open: shown at once, written to the vault once, when the person settles on it
+  const [picking, setPicking] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const commitPick = useRef<(hex: string) => void>(() => {});
+  useEffect(() => {
+    const el = picker.current;
+    if (!el) return;
+    // the native `change` (the picker closed on a colour), not React's onChange, which fires on every drag step
+    const done = () => commitPick.current(el.value);
+    el.addEventListener("change", done);
+    return () => el.removeEventListener("change", done);
+  }, [home?.key]);
 
   useEffect(() => { void readTheme(); }, [home?.key]);
 
@@ -115,6 +128,7 @@ export default function ThemeSettings() {
   };
 
   const here = (line: string) => (daylight ? `${line} ${DAYLIGHT_HOLDS}` : line);
+  commitPick.current = (hex) => { void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), (n) => n.accent === hex.toLowerCase() || ACCENT_PRESETS[n.accent as AccentPresetKey]?.hex === hex.toLowerCase())().finally(() => setPicking(null)); };
 
   const contrastChecks = useMemo(() => auditContrast(t.derived), [t.derived]);
   const failingChecks = contrastChecks.filter((c) => !c.pass).length;
@@ -129,12 +143,18 @@ export default function ThemeSettings() {
 
   const toggleDaylight = async () => {
     setError(null);
+    setSaid(null);
     if (daylight) {
       setScreen("theme");
-      // If an older theme note migrated with `daylight: true`, clear it so the toggle takes effect.
+      // A theme note that asks for Daylight (an older `daylight` look, migrated) holds every device on it: turning it off
+      // here clears it there too, or the switch would do nothing.
       if (t.theme.daylight) {
         setBusy(true);
-        try { await setDaylight(false); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+        try {
+          await setDaylight(false);
+          say("Daylight is off, here and on your other devices.");
+        } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+        return;
       }
       say("This screen follows the theme now.");
     } else {
@@ -165,6 +185,8 @@ export default function ThemeSettings() {
 
       <div className="look-grid">
         <div className="look-dials">
+          {/* the theme lives in the main vault: without one, only this screen's own Daylight can change */}
+          {home && (<>
           <Choice<LookName>
             label="Look"
             disabled={busy}
@@ -214,14 +236,12 @@ export default function ThemeSettings() {
               })}
               <label className="look-color-picker" title="Pick a custom accent color">
                 <input
+                  ref={picker}
                   type="color"
                   disabled={busy}
-                  value={t.derived.input.accentHex}
+                  value={picking ?? t.derived.input.accentHex}
                   aria-label="Custom accent color"
-                  onChange={(e) => {
-                    const hex = e.target.value;
-                    void act(() => setAccent(hex), here(`Accent is ${hex.toUpperCase()} now.`), () => true)();
-                  }}
+                  onChange={(e) => setPicking(e.target.value)}
                 />
                 <span>Custom</span>
               </label>
@@ -269,10 +289,12 @@ export default function ThemeSettings() {
             ]}
           />
 
+          </>)}
+
           <div className="look-daylight">
             <div>
               <span className="look-daylight-title" id="s-daylight-label">Daylight</span>
-              <p className="look-daylight-says">Black on white, heavier ink rules, zero motion for e-paper. Kept on this device only.</p>
+              <p className="look-daylight-says">Black on white, heavier rules and nothing moving, for an e-paper screen. This screen only.</p>
             </div>
             <button
               type="button"
