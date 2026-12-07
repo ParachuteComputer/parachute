@@ -22,7 +22,7 @@ export function arrivePlace(how: "PUSH" | "POP" | "REPLACE") {
       .find((x) => x.getClientRects().length > 0 && !x.closest("[hidden]"));
     if (!el || typeof el.animate !== "function") return;
     const root = getComputedStyle(document.documentElement);
-    const ms = parseFloat(root.getPropertyValue("--t-page")) || 0;
+    const ms = parseFloat(root.getPropertyValue("--t-state")) || 0;
     const shift = parseFloat(root.getPropertyValue("--shift")) || 0;
     if (!ms || !shift) return;
     const from = how === "POP" ? -shift : shift;

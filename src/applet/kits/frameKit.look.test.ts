@@ -1,10 +1,10 @@
-// The look reaches an applet's frame as a mark on its root, as it does the shell's own document (theme/store.ts):
-// the kit's sheet draws a few things per look from it (parts.css: Daylight's edged Meter track, its inverted wanting
-// Tag). Found in review (T-476 appletkit, #294): the frame applied every token but `look`, so those rules never matched.
+// The look, Daylight, corners, and derived OKLCH tokens reach every applet's frame as attributes and CSS variables
+// on its root, matching the shell's own document (theme/store.ts).
 import { describe, expect, it } from "vitest";
 // @ts-expect-error jsdom ships no types; vitest's own environment uses it the same way
 import { JSDOM } from "jsdom";
 import { FRAME_KIT } from "./frameKit";
+import { DEFAULT_THEME, onScreen, tokensOf } from "../../theme/theme";
 
 function frame() {
   const shell = { postMessage: () => {} };
@@ -27,6 +27,34 @@ describe("the look on an applet's frame", () => {
     // never a token: a look is a name, not a CSS variable
     expect(f.root.style.getPropertyValue("--look")).toBe("");
   });
+
+  it("propagates OKLCH derived tokens, Daylight mode, corners, and motion without leaking metadata keys as CSS vars", () => {
+    const f = frame();
+    const paper = tokensOf(DEFAULT_THEME, false);
+    f.deliver({ uni: 1, event: "ready", data: { contract: 1, theme: paper } });
+    expect(f.root.getAttribute("data-look")).toBe("paper");
+    expect(f.root.getAttribute("data-daylight")).toBe("false");
+    expect(f.root.getAttribute("data-corners")).toBe("soft");
+    expect(f.root.getAttribute("data-motion")).toBe("flowing");
+    expect(f.root.style.getPropertyValue("--ground")).toBe(paper.ground);
+    expect(f.root.style.getPropertyValue("--bg")).toBe(paper.bg);
+    expect(f.root.style.getPropertyValue("--radius-control")).toBe("10px");
+    expect(f.root.style.getPropertyValue("--bubble-mine")).toBe(paper["bubble-mine"]);
+    expect(f.root.style.getPropertyValue("--bubble-theirs")).toBe(paper["bubble-theirs"]);
+    // metadata keys must not leak as CSS variables
+    for (const meta of ["--look", "--scheme", "--density", "--motion", "--corners", "--daylight", "--hour"]) {
+      expect(f.root.style.getPropertyValue(meta), meta).toBe("");
+    }
+
+    const day = tokensOf(onScreen(DEFAULT_THEME, "daylight"), true);
+    f.deliver({ uni: 1, event: "theme", data: day });
+    expect(f.root.getAttribute("data-daylight")).toBe("true");
+    expect(f.root.getAttribute("data-motion")).toBe("still");
+    expect(f.root.style.getPropertyValue("--ground")).toBe("#ffffff");
+    expect(f.root.style.getPropertyValue("--ink")).toBe("#000000");
+    expect(f.root.style.getPropertyValue("--border-w")).toBe("2px");
+  });
+
   it("takes only a plain name", () => {
     const f = frame();
     f.deliver({ uni: 1, event: "theme", data: { look: "day light\"]{}" } });

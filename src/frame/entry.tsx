@@ -18,12 +18,13 @@ import { on } from "./bridge";
 // the look changed (the person's theme record, or light/dark): every token is a CSS variable on <html>
 on("theme", (t) => {
   const s = document.documentElement.style;
-  for (const [k, v] of Object.entries(t ?? {})) if (/^[a-z][a-z-]*$/.test(k) && k !== "scheme" && k !== "density" && k !== "motion" && k !== "look" && typeof v === "string") s.setProperty(`--${k}`, v);
+  for (const [k, v] of Object.entries(t ?? {})) if (/^[a-z][a-z-]*$/.test(k) && k !== "scheme" && k !== "density" && k !== "motion" && k !== "look" && k !== "corners" && k !== "daylight" && k !== "hour" && typeof v === "string") s.setProperty(`--${k}`, v);
   if (t?.scheme === "light" || t?.scheme === "dark") s.setProperty("color-scheme", t.scheme);
   // still: nothing moves (theme.ts MOTION_CSS reads this mark)
   if (t?.motion === "flowing" || t?.motion === "still") document.documentElement.dataset.motion = t.motion;
-  // the built-in look, as the shell marks its own document (theme/store.ts): the kit's sheet reads it
   if (typeof t?.look === "string" && /^[a-z]{1,20}$/.test(t.look)) document.documentElement.dataset.look = t.look;
+  if (typeof t?.corners === "string" && /^[a-z]{1,20}$/.test(t.corners)) document.documentElement.dataset.corners = t.corners;
+  if (t?.daylight === "true" || t?.daylight === "false") document.documentElement.dataset.daylight = t.daylight;
 });
 
 function mount(Frame: ComponentType) {

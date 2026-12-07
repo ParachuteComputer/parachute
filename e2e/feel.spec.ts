@@ -285,11 +285,11 @@ test("the app's own faces: Fraunces for a place's name, Literata for reading, In
   for (const f of ["Fraunces normal loaded", "Instrument Sans normal loaded"]) expect(inFrame, "the applet's frame").toContain(f);
   // (a "… fallback" face is a local font, absent on some devices; the two carried faces must never be refused)
   expect(inFrame.filter((f) => f.endsWith("error") && !f.includes("fallback")), "a face the frame refused").toEqual([]);
-  // the shell: the bar's title in the serif, its own words in the sans
-  expect(await page.locator(".bar-title").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Literata"?,/);
+  // the shell: the applet bar title and UI chrome in clean sans
+  expect(await page.locator(".bar-title").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Instrument Sans"?,/);
   expect(await page.locator("body").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/^"?Instrument Sans"?,/);
   const inShell = await faces(page);
-  for (const f of ["Literata normal loaded", "Instrument Sans normal loaded"]) expect(inShell, "the shell").toContain(f);
+  expect(inShell, "the shell").toContain("Instrument Sans normal loaded");
   // the frame (the vault view of a note, not an applet): a note's body in the serif, drawn in the face
   const [n] = (await api(hubState(), "GET", `notes?path_prefix=${encodeURIComponent(FOLDER)}&limit=1`)) as { id: string }[];
   await page.goto(`/v/${VAULT}/n/${n.id}?with=vault`);
