@@ -112,6 +112,8 @@ export function screenPrivate(on: boolean): Promise<void> {
   privacy = privacy.then(() => (inShell() ? invoke<void>("screen_private", { on }) : undefined)).catch(() => undefined);
   return privacy.then(() => undefined);
 }
+// A page reload while the key showed runs no cleanup, and the window outlives the page: each load starts capturable.
+if (inShell()) void screenPrivate(false);
 
 export const pairStart = (link: string) => invoke<{ id: number; sas: string }>("pair_start", { link });
 export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { id });

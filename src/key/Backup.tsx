@@ -17,8 +17,9 @@ export const CLIPBOARD_MS = 60_000;
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : errorText(e, "It didn't show."));
 
 /** `fresh`: right after Make your key (the step ends with I saved it, or Later). Otherwise Settings' Back up your key,
- *  which offers I saved it too when `onSaved` is given (a key made here and not backed up yet). */
-export function BackUp({ fresh = false, onDone, onSaved }: { fresh?: boolean; onDone?: (saved: boolean) => void; onSaved?: () => void }) {
+ *  which ends with Done (`onClose`), and offers I saved it too when `onSaved` is given (a key made here and not backed up
+ *  yet). */
+export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: boolean; onDone?: (saved: boolean) => void; onSaved?: () => void; onClose?: () => void }) {
   const [shown, setShown] = useState<string | null>(null);
   const [ever, setEver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,6 +65,8 @@ export function BackUp({ fresh = false, onDone, onSaved }: { fresh?: boolean; on
       text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
       if (!mounted.current) return;
       setPasscode("");
+      // the person left the app while it was asked for: never drawn, and private until they're back
+      if (document.visibilityState === "hidden") { setAway(true); return; }
       tail.current = text.slice(-6);
       setShown(text); setEver(true);
       clearTimeout(hideTimer.current);
@@ -113,7 +116,10 @@ export function BackUp({ fresh = false, onDone, onSaved }: { fresh?: boolean; on
         <button type="button" className="quiet-button" onClick={() => { hide(); onDone?.(false); }}>Later</button>
       </div>}
       {fresh && <p className="quiet small">Later is in Settings, under Your key.</p>}
-      {!fresh && onSaved && <div className="row-buttons"><button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onSaved(); }}>I saved it</button></div>}
+      {!fresh && (onSaved || onClose) && <div className="row-buttons">
+        {onSaved && <button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onSaved(); }}>I saved it</button>}
+        {onClose && <button type="button" className="quiet-button" onClick={() => { hide(); onClose(); }}>Done</button>}
+      </div>}
     </div>
   );
 }

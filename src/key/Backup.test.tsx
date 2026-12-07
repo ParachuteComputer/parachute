@@ -11,7 +11,7 @@ import { BackUp, CLIPBOARD_MS, SHOWN_MS } from "./Backup";
 const SECRET = nsecEncode(generateSecretKey());
 let passcodeKept = false;
 const asked: { cmd: string; args: unknown }[] = [];
-const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+const fake = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   asked.push({ cmd, args });
   if (cmd === "screen_private") return undefined;
   if (cmd === "levels_status") return { levels: {}, passcode: passcodeKept, locked: false, left_ms: null };
@@ -20,7 +20,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
     return SECRET;
   }
   throw new Error(`not faked: ${cmd}`);
-});
+};
+const invoke = vi.fn(fake);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
 let clip = "";
@@ -148,6 +149,7 @@ describe("the screen kept private while the recovery key shows", () => {
     await reveal();
     const order = asked.map((a) => a.cmd).filter((c) => c === "screen_private" || c === "key_backup");
     expect(order.slice(0, 2)).toEqual(["screen_private", "key_backup"]);
+    expect(asked.find((x) => x.cmd === "screen_private")?.args).toEqual({ on: true });
     expect(isPrivate()).toBe(true);
   });
 
@@ -212,6 +214,54 @@ describe("the screen kept private while the recovery key shows", () => {
     expect(isPrivate()).toBe(true);
     await setVisibility("visible");
     expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go when the screen goes while the key is still being asked for", async () => {
+    let answer: (s: string) => void = () => {};
+    const { unmount } = render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      expect(isPrivate()).toBe(true);
+      unmount();
+      await act(async () => { answer(SECRET); });
+      await flush();
+      expect(isPrivate()).toBe(false);
+      expect(document.body.textContent).not.toContain(SECRET);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a key that arrives with the app in the background is never drawn; private until the app is back", async () => {
+    let answer: (s: string) => void = () => {};
+    render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { answer(SECRET); });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(true);
+      await setVisibility("visible");
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("each load of the app starts capturable (a reload while the key showed runs no cleanup)", async () => {
+    vi.resetModules();
+    await import("./key");
+    await flush();
+    expect(asked.filter((a) => a.cmd === "screen_private").map((a) => a.args)).toEqual([{ on: false }]);
   });
 
   it("leaving the app with no key showing changes nothing", async () => {

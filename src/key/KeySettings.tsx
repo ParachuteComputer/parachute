@@ -19,10 +19,7 @@ export default function KeySettings() {
       {key ? <>
         <Npub npub={key.npub} />
         {unbacked && <p className="small">Not backed up yet. If this device is lost, so is this key.</p>}
-        {backing ? <div className="stack">
-          <BackUp onSaved={unbacked ? () => setBacking(false) : undefined} />
-          <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => setBacking(false)}>Done</button></div>
-        </div> : <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => { setSure(false); setBacking(true); }}>Back up your key</button></div>}
+        {backing ? <BackUp onSaved={unbacked ? () => setBacking(false) : undefined} onClose={() => setBacking(false)} /> : <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => { setSure(false); setBacking(true); }}>Back up your key</button></div>}
         {sure ? <div className="stack">
           <p className="small">Remove {shortNpub(key.npub)} from this device? Vaults stay signed in. If you haven't backed it up and no other device has it, it is gone for good, and Parachutes and Techne that knew it will need a new key linked.</p>
           <div className="row-buttons">
