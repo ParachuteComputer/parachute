@@ -70,7 +70,8 @@ every other command (main window, the app's own origin), never through any route
    the app hides the key; the window stays private until the app is back, so the switcher's picture never holds it.
    A key that comes back while the page is hidden (the device unlock may be its own screen, Android 10 and older, and
    answer before the app is in front) waits undrawn, the window private, and shows once the app is, for what is left
-   of its 2 minutes, counted from when it came; past them it is dropped, never drawn.
+   of its 2 minutes, counted from when it came; past them it is dropped, never drawn, and the screen says *Two minutes
+   passed, so it wasn't shown.*
 
 **Settings → Your key**: the npub, *Not backed up yet* for a key made here and not yet saved (a mark in local storage
 holding its npub, set by Make your key only; cleared by I saved it and by any other change of key, since a pasted or

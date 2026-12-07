@@ -285,7 +285,7 @@ describe("the screen kept private while the recovery key shows", () => {
       expect(shown()).toBeNull();
       expect(document.body.textContent).not.toContain(SECRET);
       expect(isPrivate()).toBe(false);
-      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown. Show it again.");
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown.");
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
@@ -303,7 +303,7 @@ describe("the screen kept private while the recovery key shows", () => {
       await setVisibility("visible");
       expect(shown()).toBeNull();
       expect(document.body.textContent).not.toContain(SECRET);
-      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown. Show it again.");
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown.");
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 

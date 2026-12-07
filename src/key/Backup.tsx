@@ -15,7 +15,7 @@ export const SHOWN_MS = 120_000;
 /** When a copied recovery key is cleared from the clipboard, where the clipboard can be read back to check it's ours. */
 export const CLIPBOARD_MS = 60_000;
 
-const TOO_LATE = "Two minutes passed, so it wasn't shown. Show it again.";
+const TOO_LATE = "Two minutes passed, so it wasn't shown.";
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : errorText(e, "It didn't show."));
 
 /** `fresh`: right after Make your key (the step ends with I saved it, or Later). Otherwise Settings' Back up your key,
@@ -41,13 +41,15 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(hideTimer.current); }; }, []);
 
   const hide = () => { clearTimeout(hideTimer.current); showing.current = false; setShown(null); setCopied(false); };
-  // the app went to the background with the key showing: hidden now, the window private until the app is back
+  // the app is away with a key that was showing (hidden now) or that came back meanwhile (waiting, never drawn): the
+  // window private until the app is back
   const [away, setAway] = useState(false);
   const showing = useRef(false);
   showing.current = shown !== null;
   // a key that came back while the page was hidden (the device unlock may be its own screen, Android 10 and older, and
   // answer before the app is in front again): kept here, undrawn, the window private, until the page is seen. Its two
-  // minutes run from when it came: past them it is dropped, never drawn; within them it shows for what is left.
+  // minutes run from when it came: past them it is dropped, never drawn; within them it shows for what is left. Where
+  // the webview pauses timers in the background, it stays in this component's memory until the app is back.
   const waiting = useRef<{ text: string; until: number } | null>(null);
   // whether this screen holds the window private (set before it asks for the key, cleared when it lets go)
   const madePrivate = useRef(false);
@@ -72,7 +74,7 @@ export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: bo
       if (document.visibilityState === "hidden") { if (showing.current) { heldAway.current = true; setAway(true); hide(); } return; }
       const w = waiting.current, held = heldAway.current;
       waiting.current = null; heldAway.current = false;
-      if (w && w.until > Date.now()) draw(w.text, w.until - Date.now());
+      if (w && w.until > Date.now()) draw(w.text, Math.min(SHOWN_MS, w.until - Date.now()));
       else if (w) { release(); setError(TOO_LATE); }
       // nothing to show: let go here, not only through the effect, which never ran if `away` wasn't drawn meanwhile
       else if (held) release();
