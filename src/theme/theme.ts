@@ -96,7 +96,9 @@ export const SCREENS = ["theme", "daylight"] as const;
 export type ScreenChoice = (typeof SCREENS)[number];
 export function onScreen(theme: Theme, screen: ScreenChoice): Theme {
   if (screen !== "daylight") return theme;
-  return { ...theme, daylight: true, motion: "still" };
+  // an e-paper screen is black on white whatever the device says of dark (as in v1); only a theme note's own Daylight
+  // (an older note's `daylight` look) follows the scheme
+  return { ...theme, daylight: true, motion: "still", scheme: "light" };
 }
 
 /** The built-in theme: Paper (warm linen/espresso) with Terracotta accent, calm 10px soft corners, regular density,
@@ -340,7 +342,10 @@ export function fromV1(raw: unknown): Theme {
     : (legacyTokens ? cornersFromLegacyTokens(legacyTokens) : null) ?? DEFAULT_THEME.corners;
 
   const v1LookKey = rawLook || "paper";
-  const legacy = rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null;
+  // a v1 record: a legacy look, or `tokens`, and none of v2's own keys (a record written since keeps `tokens` for an
+  // older Parachute, but is v2: its colours are choices)
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
   const customColors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy);
   const customDark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy);
 

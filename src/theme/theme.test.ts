@@ -232,6 +232,9 @@ describe("fromV1() backwards-compatibility migration for existing users", () => 
     expect(tokensOf(t, false).surface).toBe("#ffffff");
     // a v1 record with the same partial palette still strips (a legacy look or `tokens` mark it as v1)
     expect(fromV1({ look: "almanac", colors: { surface: "#fbf8f1" } }).colors).toBeUndefined();
+    // once written by this version (it keeps the old `tokens` for an older Parachute) it is v2: the colour stays
+    const written = withTodays({ look: "almanac", tokens: {} });
+    expect(fromV1({ ...written, colors: { bg: "#fbf8f1" } }).colors).toEqual({ bg: "#fbf8f1" });
   });
 
   it("a density or look named after an object's own property is a value that doesn't read, never a function in the tokens", () => {
@@ -398,7 +401,7 @@ describe("motion (4 canonical timing tokens: instant, quick, state, sheet)", () 
 });
 
 describe("this screen's own choice (theme.ts onScreen)", () => {
-  it("Daylight on this screen overrides any theme: black and white (white on black, the theme being dark), 2px rules, still motion", () => {
+  it("Daylight on this screen overrides any theme, a dark one too, into black on white, 2px rules, still motion", () => {
     const t = themeFrom({ theme: { look: "ink", accent: "plum", scheme: "dark", corners: "sharp" } });
     const d = onScreen(t, "daylight");
     expect(d.daylight).toBe(true);
@@ -406,10 +409,12 @@ describe("this screen's own choice (theme.ts onScreen)", () => {
     expect(d.look).toBe("ink"); // keeps underlying look preference intact!
     const k = tokensOf(d, true);
     expect(k.daylight).toBe("true");
-    expect(k.ground).toBe("#000000");
-    expect(k.ink).toBe("#ffffff");
-    expect(k.accent).toBe("#ffffff");
-    expect(tokensOf({ ...d, scheme: "light" }, true).ground).toBe("#ffffff");
+    expect(k.ground).toBe("#ffffff");
+    expect(k.ink).toBe("#000000");
+    expect(k.accent).toBe("#000000");
+    // this screen's own Daylight (an e-paper screen) is black on white even on a device set to dark
+    const screen = tokensOf(onScreen(DEFAULT_THEME, "daylight"), true);
+    expect([screen.ground, screen.ink, screen.scheme]).toEqual(["#ffffff", "#000000", "light"]);
     expect(k["border-w"]).toBe("2px");
     expect(k["shadow-card"]).toBe("none");
     expect(k.motion).toBe("still");
