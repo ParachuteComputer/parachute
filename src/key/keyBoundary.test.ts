@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { reachable } from "../frame/boundary.test";
 
 const ROOT = process.cwd();
-const KEY_COMMANDS = ["key_create", "key_import", "key_forget", "key_backup", "pair_start", "pair_confirm", "pair_cancel", "key_sign_in"];
+const KEY_COMMANDS = ["key_create", "key_import", "key_forget", "key_backup", "screen_private", "pair_start", "pair_confirm", "pair_cancel", "key_sign_in"];
 const files = (dir: string, out: string[] = []): string[] => {
   for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
     const p = join(dir, e.name);
@@ -53,5 +53,6 @@ describe("the key's commands", () => {
       expect(c.remote).toBeUndefined();
     }
     expect(granting[0].permissions).toContain("allow-key-backup");
+    expect(granting[0].permissions).toContain("allow-screen-private");
   });
 });

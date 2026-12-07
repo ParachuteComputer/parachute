@@ -90,6 +90,8 @@ test("Back up your key in Settings asks the unlock; the recovery key brings back
   await page.goto("/settings/you");
   const section = page.getByRole("region", { name: "Your key" });
   await expect(section).toContainText(npub);
+  // a key that came from elsewhere is never nagged
+  await expect(section).not.toContainText("Not backed up yet");
   await section.getByRole("button", { name: "Back up your key" }).click();
   await section.getByRole("button", { name: "Show my recovery key" }).click();
   // the device unlock was cancelled: nothing shows
@@ -153,4 +155,30 @@ test("a Techne applet whose key isn't turned on shows the three steps; Check aga
     await api(hubState(), "DELETE", `notes/${note.id}`).catch(() => {});
     await ap.close();
   }
+});
+
+test("Make your key, then Later: Settings says Not backed up yet until the backup is done there", async ({ page }) => {
+  await device(page);
+  await page.goto("/key?back=%2Fsettings%2Fyou");
+  await page.getByRole("button", { name: "Make your key" }).click();
+  await expect(page.getByText("Your key is made. Now back it up.")).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page).toHaveURL(/\/settings\/you$/);
+  const section = page.getByRole("region", { name: "Your key" });
+  await expect(section).toContainText("Not backed up yet");
+  // it outlives a restart of the app
+  await page.reload();
+  await expect(section).toContainText("Not backed up yet");
+  await section.getByRole("button", { name: "Back up your key" }).click();
+  await expect(section.getByRole("button", { name: "I saved it" })).toBeDisabled();
+  await page.evaluate(() => { (window as unknown as { __parachuteE2EUnlock: string }).__parachuteE2EUnlock = "pass"; });
+  await section.getByRole("button", { name: "Show my recovery key" }).click();
+  await expect(section.getByLabel("Your recovery key")).toHaveText(/^nsec1/);
+  await section.getByRole("button", { name: "I saved it" }).click();
+  await expect(section.getByLabel("Your recovery key")).toHaveCount(0);
+  await expect(section).not.toContainText("Not backed up yet");
+  await page.reload();
+  await expect(section.getByRole("button", { name: "Back up your key" })).toBeVisible();
+  await expect(section).not.toContainText("Not backed up yet");
 });

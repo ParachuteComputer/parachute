@@ -1,9 +1,12 @@
 // Back up your key (DESIGN-t570.md B): the recovery key, shown only when the person asks, in plain words. It is held in
 // this component's state while it shows and nowhere else (no storage, no log, no address, no error), hidden again after
 // two minutes and when the screen goes. Copy tries to clear the clipboard a minute later if the key is still what it
-// holds; a webview may refuse to read the clipboard back, so the words never promise it.
+// holds; a webview may refuse to read the clipboard back, so the words never promise it. On Android the window is kept
+// private (no screenshot, recording or recent-apps picture) only while the key is on screen: turned on before it shows,
+// off once it's hidden (Hide, the two minutes, leaving the screen). Leaving the app hides it too; the window stays private
+// until the app is back, so the recent-apps picture taken on the way out never holds it.
 import { useEffect, useRef, useState } from "react";
-import { backupKey, errorText } from "./key";
+import { backupKey, errorText, keyBackedUp, screenPrivate } from "./key";
 import { nativeNow } from "../services/native";
 
 /** How long the recovery key stays on screen. */
@@ -13,8 +16,10 @@ export const CLIPBOARD_MS = 60_000;
 
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : errorText(e, "It didn't show."));
 
-/** `fresh`: right after Make your key (the step ends with I saved it, or Later). Otherwise Settings' Back up your key. */
-export function BackUp({ fresh = false, onDone }: { fresh?: boolean; onDone?: (saved: boolean) => void }) {
+/** `fresh`: right after Make your key (the step ends with I saved it, or Later). Otherwise Settings' Back up your key,
+ *  which ends with Done (`onClose`), and offers I saved it too when `onSaved` is given (a key made here and not backed up
+ *  yet). */
+export function BackUp({ fresh = false, onDone, onSaved, onClose }: { fresh?: boolean; onDone?: (saved: boolean) => void; onSaved?: () => void; onClose?: () => void }) {
   const [shown, setShown] = useState<string | null>(null);
   const [ever, setEver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,23 +35,58 @@ export function BackUp({ fresh = false, onDone }: { fresh?: boolean; onDone?: (s
   const [passcodeKept, setPasscodeKept] = useState(false);
   useEffect(() => { void nativeNow().then((n) => n?.levelsStatus()).then((s) => setPasscodeKept(!!s?.passcode), () => undefined); }, []);
   useEffect(() => { if (!fresh && passcodeKept) setAsksPasscode(true); }, [fresh, passcodeKept]);
-  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(hideTimer.current); }; }, []);
 
   const hide = () => { clearTimeout(hideTimer.current); setShown(null); setCopied(false); };
+  // the app went to the background with the key showing: hidden now, the window private until the app is back
+  const [away, setAway] = useState(false);
+  const wentAway = useRef(false);
+  const goAway = () => { wentAway.current = true; setAway(true); };
+  const showing = useRef(false);
+  showing.current = shown !== null;
+  useEffect(() => {
+    const seen = () => {
+      if (document.visibilityState === "hidden") { if (showing.current) { goAway(); hide(); } return; }
+      setAway(false);
+      // let go here too, not only through the effect: back before `away` was ever drawn, the effect never ran
+      if (wentAway.current) { wentAway.current = false; void screenPrivate(false); }
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
+  const secret = shown !== null || away;
+  useEffect(() => {
+    if (!secret) return;
+    void screenPrivate(true);
+    return () => { void screenPrivate(false); };
+  }, [secret]);
+
   async function show() {
     setBusy(true); setError(null);
+    let text: string | null = null;
     try {
-      const text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
+      await screenPrivate(true); // before the key can be drawn
+      text = await backupKey(asksPasscode && passcode ? passcode : null, fresh);
+      if (!mounted.current) return;
       setPasscode("");
+      // the person left the app while it was asked for: never drawn, and private until they're back
+      if (document.visibilityState === "hidden") { goAway(); return; }
       tail.current = text.slice(-6);
       setShown(text); setEver(true);
       clearTimeout(hideTimer.current);
       hideTimer.current = setTimeout(hide, SHOWN_MS);
     } catch (e) {
+      text = null;
       setError(said(e));
       if (e && typeof e === "object" && (e as { code?: unknown }).code === "passcode") setAsksPasscode(true);
-    } finally { setBusy(false); }
+    } finally {
+      // nothing showing (refused, or the screen went meanwhile): private no longer
+      if (text === null || !mounted.current) void screenPrivate(false);
+      if (mounted.current) setBusy(false);
+    }
   }
+  const saved = () => { hide(); keyBackedUp(); };
   function copy(text: string) {
     void navigator.clipboard?.writeText(text).then(() => {
       setCopied(true);
@@ -77,10 +117,14 @@ export function BackUp({ fresh = false, onDone }: { fresh?: boolean; onDone?: (s
       {checked !== null && <p className={checked ? "small" : "error small"} role="status">{checked ? "That's it." : "Not quite. Look again."}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {fresh && <div className="row-buttons">
-        <button type="button" className="primary" disabled={!ever} onClick={() => { hide(); onDone?.(true); }}>I saved it</button>
+        <button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onDone?.(true); }}>I saved it</button>
         <button type="button" className="quiet-button" onClick={() => { hide(); onDone?.(false); }}>Later</button>
       </div>}
       {fresh && <p className="quiet small">Later is in Settings, under Your key.</p>}
+      {!fresh && (onSaved || onClose) && <div className="row-buttons">
+        {onSaved && <button type="button" className="primary" disabled={!ever} onClick={() => { saved(); onSaved(); }}>I saved it</button>}
+        {onClose && <button type="button" className="quiet-button" onClick={() => { hide(); onClose(); }}>Done</button>}
+      </div>}
     </div>
   );
 }

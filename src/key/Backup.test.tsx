@@ -11,15 +11,17 @@ import { BackUp, CLIPBOARD_MS, SHOWN_MS } from "./Backup";
 const SECRET = nsecEncode(generateSecretKey());
 let passcodeKept = false;
 const asked: { cmd: string; args: unknown }[] = [];
-const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+const fake = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
   asked.push({ cmd, args });
+  if (cmd === "screen_private") return undefined;
   if (cmd === "levels_status") return { levels: {}, passcode: passcodeKept, locked: false, left_ms: null };
   if (cmd === "key_backup") {
     if (passcodeKept && args?.passcode !== "2468") throw { code: "passcode", message: "That passcode isn't it." };
     return SECRET;
   }
   throw new Error(`not faked: ${cmd}`);
-});
+};
+const invoke = vi.fn(fake);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args) }));
 
 let clip = "";
@@ -33,6 +35,14 @@ afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as unknown as { 
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); for (let i = 0; i < 20; i++) await Promise.resolve(); });
 const shown = () => screen.queryByLabelText("Your recovery key");
+/** What the shell was last told about keeping the screen private (Android's FLAG_SECURE), or undefined if never. */
+const isPrivate = () => (asked.filter((a) => a.cmd === "screen_private").at(-1)?.args as { on: boolean } | undefined)?.on;
+const reveal = async () => { fireEvent.click(screen.getByRole("button", { name: /Show (my recovery key|it again)/ })); await flush(); };
+const setVisibility = async (state: "hidden" | "visible") => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  await flush();
+};
 
 describe("Back up your key", () => {
   it("shows nothing until asked, then the key; hides it after two minutes; never stores it", async () => {
@@ -124,5 +134,167 @@ describe("the step after Make your key, once its 10 minutes are over", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show my recovery key" }));
     await flush();
     expect(shown()?.textContent).toBe(SECRET);
+  });
+});
+
+// F2(b): Android keeps the window out of screenshots, recording and the recent-apps picture (FLAG_SECURE) only while the
+// recovery key is on screen, and always lets it go once the key is gone.
+describe("the screen kept private while the recovery key shows", () => {
+  afterEach(() => { delete (document as unknown as { visibilityState?: string }).visibilityState; });
+
+  it("goes private before the key is asked for, and stays capturable until then", async () => {
+    render(<BackUp />);
+    await flush();
+    expect(isPrivate()).toBeUndefined();
+    await reveal();
+    const order = asked.map((a) => a.cmd).filter((c) => c === "screen_private" || c === "key_backup");
+    expect(order.slice(0, 2)).toEqual(["screen_private", "key_backup"]);
+    expect(asked.find((x) => x.cmd === "screen_private")?.args).toEqual({ on: true });
+    expect(isPrivate()).toBe(true);
+  });
+
+  it("lets go on Hide", async () => {
+    render(<BackUp />);
+    await flush();
+    await reveal();
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    await flush();
+    expect(shown()).toBeNull();
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go when the key hides itself after two minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BackUp />);
+    await flush();
+    await reveal();
+    expect(isPrivate()).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(SHOWN_MS); });
+    await flush();
+    expect(shown()).toBeNull();
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go when the screen goes (Done, leaving Settings)", async () => {
+    const { unmount } = render(<BackUp />);
+    await flush();
+    await reveal();
+    unmount();
+    await flush();
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go when the key was refused (a wrong passcode)", async () => {
+    passcodeKept = true;
+    render(<BackUp />);
+    await flush();
+    fireEvent.change(screen.getByLabelText("Your passcode"), { target: { value: "1111" } });
+    await reveal();
+    expect(shown()).toBeNull();
+    expect(asked.some((a) => a.cmd === "screen_private" && (a.args as { on: boolean }).on)).toBe(true);
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go on I saved it", async () => {
+    render(<BackUp fresh onDone={() => {}} />);
+    await flush();
+    await reveal();
+    fireEvent.click(screen.getByRole("button", { name: "I saved it" }));
+    await flush();
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("leaving the app hides the key, private until the app is back (the recent-apps picture never holds it)", async () => {
+    render(<BackUp />);
+    await flush();
+    await reveal();
+    await setVisibility("hidden");
+    expect(shown()).toBeNull();
+    expect(document.body.textContent).not.toContain(SECRET);
+    expect(isPrivate()).toBe(true);
+    await setVisibility("visible");
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("lets go when the screen goes while the key is still being asked for", async () => {
+    let answer: (s: string) => void = () => {};
+    const { unmount } = render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      expect(isPrivate()).toBe(true);
+      unmount();
+      await act(async () => { answer(SECRET); });
+      await flush();
+      expect(isPrivate()).toBe(false);
+      expect(document.body.textContent).not.toContain(SECRET);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a key that arrives with the app in the background is never drawn; private until the app is back", async () => {
+    let answer: (s: string) => void = () => {};
+    render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { answer(SECRET); });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(true);
+      await setVisibility("visible");
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("each load of the app starts capturable (a reload while the key showed runs no cleanup)", async () => {
+    vi.resetModules();
+    await import("./key");
+    await flush();
+    expect(asked.filter((a) => a.cmd === "screen_private").map((a) => a.args)).toEqual([{ on: false }]);
+  });
+
+  it("lets go on a quick return, even before the hidden key's render", async () => {
+    let answer: (s: string) => void = () => {};
+    render(<BackUp />);
+    await flush();
+    invoke.mockImplementation(async (cmd, args) => {
+      asked.push({ cmd, args });
+      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      return undefined;
+    });
+    try {
+      await reveal();
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      // the key arrives while hidden, and the app is back before React draws anything
+      await act(async () => {
+        answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("leaving the app with no key showing changes nothing", async () => {
+    render(<BackUp />);
+    await flush();
+    await setVisibility("hidden");
+    await setVisibility("visible");
+    expect(isPrivate()).toBeUndefined();
   });
 });
