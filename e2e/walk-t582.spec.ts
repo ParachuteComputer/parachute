@@ -21,7 +21,7 @@ test("Wave 2: Capture records long, Connect is a screen of Settings, Vault has n
   // Capture: write it down, say it, or a long recording
   await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
   const cap = page.frameLocator("iframe.applet-frame:visible");
-  await expect(cap.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(cap.getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   await shot(page, "02-capture");
   await cap.getByRole("button", { name: /^Long recording/ }).click();
   await expect(cap.getByRole("timer")).toHaveText("0:04", { timeout: 15_000 });

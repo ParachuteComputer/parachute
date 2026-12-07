@@ -13,7 +13,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 test("Parachute's own Capture and the Connect screen open in WebKit", async ({ page }) => {
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const capture = page.frameLocator("iframe.applet-frame:visible");
-  await expect(capture.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(capture.getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(capture.getByLabel("Write it down")).toBeVisible();
   await page.goto("/connect");
   await expect(page.getByRole("heading", { level: 1, name: "Connect an AI" })).toBeVisible();
@@ -59,7 +59,7 @@ test("a Parachute that doesn't answer: the list and Capture say so in plain word
   // answering again: Try again opens it
   await page.unroute(hub);
   await said.getByRole("button", { name: "Try again" }).click();
-  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
 });
 
 // last: it ends this browser's sign-in, as a hub that refused it would
