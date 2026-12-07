@@ -96,7 +96,7 @@ The applet still gets its error, unchanged.
 | Pair | E2E encrypted; 6-digit SAS both sides; relay sees ciphertext; pairing refused when a key is held | pairing.rs tests |
 | Back up | `key_backup` only via app.json (main window, local origin); no router module exposes it; frames have no bridge | build.rs ACL, `keyBoundary.test.ts`, hostile.spec |
 | Back up | Unlock (and passcode when set) except a fresh key made here <10 min ago; idle lock refuses | key.rs `backup_gate` tests, e2e |
-| Back up | Secret never in storage/logs/URL/errors; hidden after 2 min; clipboard cleared after 60 s when still ours | Backup.test.tsx |
+| Back up | Secret never in storage/logs/URL/errors; hidden after 2 min; clipboard cleared after 60 s only where the webview lets it be read back (not promised on screen) | Backup.test.tsx |
 | Recover | Import accepts recovery text; restores the same npub; errors never echo input | key.rs tests, e2e |
 | Techne | Program sign-in signs kind 27237 natively; 403 shows the guide; no token reaches the applet | program.rs, service-techne e2e |
 | Android | allowBackup off; data extraction excludes everything (secret is in Keystore anyway) | androidBackup.test.ts |

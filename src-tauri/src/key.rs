@@ -55,6 +55,12 @@ pub fn fresh(made: Option<Instant>, now: Instant) -> bool {
     made.is_some_and(|m| now.checked_duration_since(m).is_some_and(|d| d < FRESH))
 }
 
+/// Does showing the recovery key skip the unlock? Only in the backup step after Make your key (`step`), while the key it
+/// made is fresh. Settings' Back up never does.
+pub fn skips_unlock(step: Option<bool>, made: Option<Instant>, now: Instant) -> bool {
+    step == Some(true) && fresh(made, now)
+}
+
 /// The recovery key: the secret as the person keeps it and pastes it back (`key_import` reads it).
 pub fn recovery_text(keys: &Keys) -> Result<Zeroizing<String>, String> {
     keys.secret_key().to_bech32().map(Zeroizing::new).map_err(|_| "Couldn't encode the key.".to_string())
@@ -194,7 +200,7 @@ pub async fn key_backup<R: Runtime>(
     if levels.locked(&app).await? {
         return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
     }
-    if !(step == Some(true) && fresh(state.made(), Instant::now())) {
+    if !skips_unlock(step, state.made(), Instant::now()) {
         let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
         let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
         levels
@@ -203,11 +209,14 @@ pub async fn key_backup<R: Runtime>(
             })
             .await
             // the unlock's own words are for approvals ("nothing was sent"): here, nothing was shown
-            .map_err(|r| if r.code == "unlock" && !r.message.starts_with("Set a") { Refusal { code: "unlock", message: "The device unlock was cancelled, so nothing was shown.".into() } } else { r })?;
+            .map_err(|r| if r.code == "unlock" && CANCELLED.contains(&r.message.as_str()) { Refusal { code: "unlock", message: "The device unlock was cancelled, so nothing was shown.".into() } } else { r })?;
     }
     let text = recovery_text(&keys).map_err(|m| Refusal { code: "refused", message: m })?;
     Ok(text.as_str().to_string())
 }
+
+/// keyring.rs's words for a cancelled unlock (Android, Apple; the desktop's dialog), said for approvals.
+const CANCELLED: [&str; 2] = ["The device unlock was cancelled or failed.", "Cancelled: nothing was sent."];
 
 /// The unlock's subject for showing the recovery key: never an applet's, so its grace covers no applet's card.
 const BACKUP_SUBJECT: &str = "key-backup";
@@ -438,6 +447,16 @@ mod tests {
         }
         // a clock that reads before the key was made counts as not fresh
         assert!(!fresh(Some(now + Duration::from_secs(5)), now));
+    }
+
+    /// Settings' Back up asks the unlock even right after Make your key; only the step itself skips it.
+    #[test]
+    fn only_the_backup_step_skips_the_unlock() {
+        let now = Instant::now();
+        assert!(skips_unlock(Some(true), Some(now), now));
+        assert!(!skips_unlock(Some(false), Some(now), now), "Settings, a minute after Make your key");
+        assert!(!skips_unlock(None, Some(now), now));
+        assert!(!skips_unlock(Some(true), None, now), "a pasted or paired key");
     }
 
     /// What Back up shows is what Use an existing key takes back: the same key, the same public key.
