@@ -120,7 +120,7 @@ export async function inviteTo(rec: VaultRecord, name: string, from: string | nu
   }
   const r = await tool(rec, "invite-to-vault", { name, ...(from ? { from } : {}) });
   if (from) { try { localStorage.setItem(FROM, from); } catch { /* kept on the hub too */ } }
-  if (typeof r.id !== "string" || typeof r.url !== "string" || typeof r.expires_at !== "string") throw new Error("The hub's answer couldn't be read.");
+  if (typeof r.id !== "string" || typeof r.url !== "string" || typeof r.expires_at !== "string") throw new Error("Your Parachute's answer couldn't be read.");
   return { id: r.id, url: r.url, expires_at: r.expires_at };
 }
 export const takeBackInvite = async (rec: VaultRecord, id: string) =>
@@ -220,7 +220,7 @@ export function parseInviteLink(link: string): { hub: string; code: string } | n
 export async function lookInvite(hub: string, code: string): Promise<InviteView | null> {
   const res = await fetch(`${hub}/account/invites/look`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), credentials: "omit" });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(res.status === 429 ? "The hub asks to wait a moment before trying again." : `The hub didn't answer (${res.status}).`);
+  if (!res.ok) throw new Error(res.status === 429 ? "That Parachute asks to wait a moment before trying again." : `That Parachute didn't answer (${res.status}).`);
   return (await res.json()) as InviteView;
 }
 

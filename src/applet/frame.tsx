@@ -17,11 +17,11 @@ import { judge, loadedAgain, probing } from "./violations";
 import { isNavProbe } from "./selftest/probe";
 
 /** Shown in place of a frame whose navigation the host CSP had to block. */
-export const STOPPED_MESSAGE = "This applet tried to leave its sandbox and was stopped.";
+export const STOPPED_MESSAGE = "This applet tried to leave its sealed frame and was stopped.";
 /** The frame's devices (none: srcdoc.ts says why). */
 export { NO_DEVICES };
 /** When the app couldn't tell which frame on a page tried (docs/design/EMBED.md). */
-export const PAGE_STOPPED_MESSAGE = "Something on this page tried to leave its sandbox, so the page was stopped.";
+export const PAGE_STOPPED_MESSAGE = "Something on this page tried to leave its sealed frame, so the page was stopped.";
 const KIT_SOURCE = buildKitSource({ vaultClientSource });
 
 /** What runs in the frame for an applet's code: an HTML note as written; a TSX/JSX note as its transpiled module, with React. */

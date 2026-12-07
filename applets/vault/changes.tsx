@@ -300,7 +300,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   useEffect(() => (openC ? onBack(() => setOpened(null), "Changes") : undefined), [!!openC]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Page title="Changes" kicker={`${v.name} · ${days === 7 ? "the last 7 days" : `the last ${days} days`}`} wide className="vlt" onRefresh={() => load()}>
-      {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's hub shows them only to its admin.</p>}
+      {page?.deletes === "hidden" && <p className="lede">Deleted records aren't listed: this vault's Parachute shows them only to its owner.</p>}
       <div className={`cols${openC ? " peek" : ""}`}>
         <section>
           {failed ? <ReadProblem error={failed} v={v} onRetry={() => load()}>{`What changed in ${v.name} couldn't be read`}</ReadProblem>
@@ -322,7 +322,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
                   </div>
                   {(covers || run.changes[0].unnamed) && <p className="lede">
                     {covers}{covers && run.changes[0].unnamed ? " " : ""}
-                    {run.changes[0].unnamed ? "The hub doesn't say which app this was. Name an app's key when you make it, and its changes show here under that name." : ""}</p>}
+                    {run.changes[0].unnamed ? "Your Parachute doesn't say which app this was. Name an app's key when you make it, and its changes show here under that name." : ""}</p>}
                   {outside && <p className="warn">Some of these records changed again after. Putting them back undoes that too.</p>}
                   <div className="chg"><List label={`${run.who}, ${run.day}`} hideLabel rows={run.changes.map((c) => {
                     const b = putBackOf(c, all, puts);

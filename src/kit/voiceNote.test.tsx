@@ -34,7 +34,7 @@ describe("a voice note", () => {
     expect(result.current.stalled).toBe(false);
     await waitFor(() => expect(result.current.stalled).toBe(true));
     expect(reads).toBe(2);
-    expect(result.current.say("_Transcript pending._")).toBe("No words yet: still transcribing, or this hub doesn't transcribe");
+    expect(result.current.say("_Transcript pending._")).toBe("No words yet: still transcribing, or this Parachute doesn't transcribe");
     act(() => result.current.again());
     expect(result.current.stalled).toBe(false);
     await waitFor(() => expect(reads).toBe(4));

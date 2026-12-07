@@ -12,16 +12,16 @@ describe("who changed an applet's code, as its card says it", () => {
     expect(changedLine({ at: at(12), by: "u-aaron", via: `nostr:${UNI}` }, { now: NOW, version: 4, own, named })).toBe("Changed 12 minutes ago by Uni. The 4th version today.");
     expect(changedLine({ at: at(12), by: "u-aaron", via: "mcp" }, { now: NOW, version: 4, own, named })).toBe("Changed 12 minutes ago by your account (through MCP). The 4th version today.");
   });
-  it("a write nobody named stands out: another account on the hub, a hub token, a key with no name here", () => {
-    expect(changedLine({ at: at(180), by: "u-other", via: "api" }, { now: NOW, own, named })).toBe("Changed 3 hours ago by someone else on your hub (through the hub's API).");
-    expect(changedLine({ at: at(5), by: "token:9f2", via: "api" }, { now: NOW, own, named })).toBe("Changed 5 minutes ago by a hub token (through the hub's API).");
+  it("a write nobody named stands out: another account on your Parachute, an access token, a key with no name here", () => {
+    expect(changedLine({ at: at(180), by: "u-other", via: "api" }, { now: NOW, own, named })).toBe("Changed 3 hours ago by someone else on your Parachute (through the API).");
+    expect(changedLine({ at: at(5), by: "token:9f2", via: "api" }, { now: NOW, own, named })).toBe("Changed 5 minutes ago by an access token (through the API).");
     expect(changedLine({ at: at(5), by: "u-aaron", via: `nostr:${STRANGER}` }, { now: NOW, own, named })).toBe("Changed 5 minutes ago by a key you haven't named (cccccccc…).");
   });
-  it("the person's own key, a hub key by its name (quoted), the operator; an account it can't tell from theirs is not called someone else", () => {
+  it("the person's own key, a key by its name (quoted), the operator; an account it can't tell from theirs is not called someone else", () => {
     expect(whoOf({ at: null, by: "u-aaron", via: `nostr:${MINE}` }, { own, named }).who).toBe("you");
-    expect(whoOf({ at: null, by: "u-aaron", via: "key:Uni" }, { own, named }).who).toBe("the hub key «Uni»");
-    expect(whoOf({ at: null, by: "operator", via: "operator" }, { own, named })).toEqual({ who: "the hub's operator", how: "on the hub itself" });
-    expect(whoOf({ at: null, by: "u-aaron", via: "api" }, { own: { key: MINE, account: null }, named })).toEqual({ who: null, how: "through the hub's API" });
+    expect(whoOf({ at: null, by: "u-aaron", via: "key:Uni" }, { own, named }).who).toBe("the key «Uni»");
+    expect(whoOf({ at: null, by: "operator", via: "operator" }, { own, named })).toEqual({ who: "your Parachute's operator", how: "on your Parachute itself" });
+    expect(whoOf({ at: null, by: "u-aaron", via: "api" }, { own: { key: MINE, account: null }, named })).toEqual({ who: null, how: "through the API" });
   });
   it("only what the hub said: no author, just when; nothing at all, no line; one version today, no count", () => {
     expect(changedLine({ at: at(0.2), by: null, via: null }, { now: NOW, version: 1 })).toBe("Changed just now.");
@@ -44,7 +44,7 @@ describe("the last write that changed the code, from the hub's kept versions", (
     const r = lastCodeChange(note(), [v("h4", 2, `nostr:${UNI}`), v("h3", 300, "api", "token:9f2"), v("h2", 400, "mcp"), v("h1", 2000, "mcp")], NOW);
     expect(r.changed).toEqual({ at: at(300), by: "token:9f2", via: "api" });
     expect(r.version).toBe(2);
-    expect(changedLine(r.changed, { now: NOW, version: r.version, own, named })).toBe("Changed 5 hours ago by a hub token (through the hub's API). The 2nd version today.");
+    expect(changedLine(r.changed, { now: NOW, version: r.version, own, named })).toBe("Changed 5 hours ago by an access token (through the API). The 2nd version today.");
   });
   it("made today counts as a version; versions that couldn't be read: when it was last written, nobody named", () => {
     expect(lastCodeChange(note({ createdAt: at(500) }), [v("h3", 10, "mcp")], NOW).version).toBe(2);

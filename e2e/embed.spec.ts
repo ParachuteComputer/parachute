@@ -137,7 +137,7 @@ test("a hostile embedded component can't read the host page, the home vault or a
     await expect(embed(page, "Events").getByText("Seed swap")).toBeVisible();
     for (const f of [host(page), embed(page, "Events")]) expect(await f.locator("html").evaluate((h) => getComputedStyle(h).getPropertyValue("--bg"))).not.toBe("#ff0000");
     // the one that tried to leave is stopped, alone, with the shell's sentence
-    await expect(page.locator('.embed-place[data-embed="leaver"]')).toContainText("«Leaver» tried to leave its sandbox and was stopped.");
+    await expect(page.locator('.embed-place[data-embed="leaver"]')).toContainText("«Leaver» tried to leave its sealed frame and was stopped.");
     await expect(page.locator('iframe.embed-frame[title="Leaver"]')).toHaveCount(0);
     await expect(host(page).getByRole("heading", { name: "Home" })).toBeVisible();
     await expect(page.locator('iframe.embed-frame[title="Snoop"]')).toHaveCount(1);

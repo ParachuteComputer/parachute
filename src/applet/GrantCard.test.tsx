@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import GrantCard, { approvedCodeShort, codeChangedLine, CODE_CHANGED_SEALED_LINE, EXPIRED_LINE, FRESH_DETAILS_LINE, FRESH_LINE, MODE_CHANGED_LINE, NOTHING_NEW } from "./GrantCard";
 import { askedOf } from "./face";
 import type { Grant } from "./grant";
@@ -54,6 +54,16 @@ describe("the card's face", () => {
     expect(d.hidden).toBe(true);
     expect(d.textContent).toContain("With your everyday key: sign in to buzz.example.org as you");
     expect(d.textContent).toContain("9b13 b2ae");
+  });
+  it("folder row details and Parachute follow-up note use plain vocabulary without raw hub/scope jargon", () => {
+    const c = render(<GrantCard name="Recipes" glyph="❀" vault="kitchen" host="cloud.example" runs="sealed" grant={RECIPES} ownFolder="Applets/" scope="s1" code="c2" status="none" was={null}
+      hubAsk={{ host: "cloud.example", level: "write" }} fingerprint="9b13 b2ae" expires={new Date(2027, 0, 1)} onAllow={() => {}} onNotNow={() => {}} />).container;
+    const qBtn = c.querySelector<HTMLButtonElement>(".grant-q")!;
+    fireEvent.click(qBtn);
+    const about = c.querySelector(".grant-about")!.textContent ?? "";
+    expect(about).toContain("In kitchen on cloud.example: read and change notes.");
+    expect(about).not.toMatch(/\bhub\b|\bscope\b|vault:kitchen:/i);
+    expect(c.querySelector(".grant-hub")!.textContent).toContain("Then your Parachute (cloud.example) asks you");
   });
 });
 

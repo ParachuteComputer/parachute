@@ -65,7 +65,7 @@ test("Settings → Your bar: choose between Parachute's own and a bundle record;
     contract: 1, id: "kitchen-table", name: "Kitchen table", note: "just the recipes", sources: [{ vault: VAULT, applet: "Applets/Recipes" }] } } });
   await start(page);
   await page.goto("/settings/you");
-  const choice = page.getByRole("group", { name: "Which bundle opens" });
+  const choice = page.getByRole("group", { name: "Which bar opens" });
   // Parachute's own and the record: the old ones are offered to nobody new
   await expect(choice.getByRole("radio")).toHaveCount(2);
   await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();

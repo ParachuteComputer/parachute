@@ -20,7 +20,7 @@ test("a first start opens Vault at once beside the running self-test, and the se
   // the self-test was still running then, and finishes: it keeps its result, and Vault was never stopped
   expect(await page.evaluate((k) => localStorage.getItem(k), KEPT)).toBeNull();
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), KEPT), { timeout: 45_000 }).not.toBeNull();
-  await expect(page.getByText(/tried to leave its sandbox/)).toHaveCount(0);
+  await expect(page.getByText(/tried to leave its sealed frame/)).toHaveCount(0);
   await expect(vaultUi(page).getByRole("heading", { level: 1 }).first()).toBeVisible();
 });
 

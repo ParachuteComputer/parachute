@@ -81,16 +81,16 @@ export async function describe(hub: string, fetchImpl: typeof fetch = fetch.bind
   try {
     res = await fetchImpl(`${hub}/.well-known/parachute-account`, { headers: { Accept: "application/json" } });
   } catch {
-    throw new Error("The hub didn't answer at that address.");
+    throw new Error("Your Parachute didn't answer at that address.");
   }
   if (res.status === 404) return plainHub;
-  if (!res.ok) throw new Error(`The hub didn't say what it is (${res.status}).`);
+  if (!res.ok) throw new Error(`That Parachute didn't answer as expected (${res.status}).`);
   let d: Record<string, unknown>;
-  try { d = await res.json() as Record<string, unknown>; } catch { throw new Error("The hub's answer about itself couldn't be read."); }
+  try { d = await res.json() as Record<string, unknown>; } catch { throw new Error("That Parachute's answer about itself couldn't be read."); }
   // the hub must name itself as the address typed: a description that sends the sign-in elsewhere is refused
   let issuer = "";
   try { issuer = new URL(String(d.issuer)).origin; } catch { /* refused below */ }
-  if (issuer !== hub) throw new Error(`That hub calls itself ${String(d.issuer).slice(0, 80)}, not ${hub}. Nothing was added.`);
+  if (issuer !== hub) throw new Error(`That Parachute calls itself ${String(d.issuer).slice(0, 80)}, not ${hub}. Nothing was added.`);
   const accountMcp = safe(d.account_mcp_endpoint) && onHubOrDomain(d.account_mcp_endpoint, hub) ? d.account_mcp_endpoint : plainHub.accountMcp;
   const vaultTemplate = safe(d.vault_url_template) && (d.vault_url_template as string).includes("{name}") && onHubOrDomain(d.vault_url_template.replace("{name}", "x"), hub) ? d.vault_url_template as string : plainHub.vaultTemplate;
   const appClientId = typeof d.app_client_id === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(d.app_client_id) ? d.app_client_id : null;
@@ -110,7 +110,7 @@ export const vaultUrlFrom = (template: string, name: string) => template.replace
 /** A JSON-RPC answer from an MCP door: JSON, or one server-sent event carrying it (`data: {…}`). */
 export function rpcAnswer(text: string): unknown {
   const json = text.trimStart().startsWith("{") ? text : text.split("\n").find((l) => l.startsWith("data:"))?.slice(5).trim() ?? "";
-  try { return JSON.parse(json); } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
+  try { return JSON.parse(json); } catch { throw new Error("Your Parachute's list of your vaults couldn't be read."); }
 }
 
 /** The vaults the hub lists for the person, and whether they are every vault on it (`covered: "all"`: the person runs
@@ -136,10 +136,10 @@ export type ElsewhereRow = { name: string; ref: string; door: string; may: Level
  *  sorted; at most MAX_VAULTS. */
 export function listFrom(body: unknown): Listed {
   const r = body as { result?: { isError?: boolean; content?: { type?: string; text?: string }[] }; error?: unknown } | null;
-  if (!r || r.error || r.result?.isError) throw new Error("The hub didn't list your vaults.");
+  if (!r || r.error || r.result?.isError) throw new Error("Your Parachute didn't list your vaults.");
   const text = r.result?.content?.find((c) => c.type === "text")?.text;
   let parsed: unknown;
-  try { parsed = JSON.parse(text ?? ""); } catch { throw new Error("The hub's list of your vaults couldn't be read."); }
+  try { parsed = JSON.parse(text ?? ""); } catch { throw new Error("Your Parachute's list of your vaults couldn't be read."); }
   return listedFrom(parsed);
 }
 
@@ -220,7 +220,7 @@ export const HOME_WAIT_MS = 4000;
 /** List the person's vaults with an account token (the sign-in without a key). */
 export async function listWithToken(accountMcp: string, token: string, fetchImpl: typeof fetch = fetch.bind(globalThis)): Promise<Listed> {
   const res = await postAccount(accountMcp, token, LIST_VAULTS_BODY, fetchImpl);
-  if (!res.ok) throw new Error(`The hub didn't list your vaults (${res.status}).`);
+  if (!res.ok) throw new Error(`Your Parachute didn't list your vaults (${res.status}).`);
   return listFrom(rpcAnswer(await res.text()));
 }
 
@@ -279,16 +279,16 @@ export async function createWithToken(accountMcp: string, token: string, name: s
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create-vault", arguments: { name } } });
   // a hub that never answers ends the step (signInFlow firstVault) rather than holding "Making it…" for good
   const res = await postAccount(accountMcp, token, body, fetchImpl, AbortSignal.timeout(20_000));
-  if (!res.ok) throw new Error(`The hub didn't make the vault (${res.status}).`);
+  if (!res.ok) throw new Error(`Your Parachute didn't make the vault (${res.status}).`);
   let a: { error?: { message?: unknown }; result?: { isError?: boolean; content?: { text?: unknown }[]; structuredContent?: { message?: unknown } } };
-  try { a = rpcAnswer(await res.text()) as typeof a; } catch { throw new Error("The hub's answer couldn't be read."); }
-  const said = (m: unknown) => (typeof m === "string" && m.trim() ? m.replace(/^Error:\s*/, "").slice(0, 200) : "The hub didn't make the vault.");
+  try { a = rpcAnswer(await res.text()) as typeof a; } catch { throw new Error("Your Parachute's answer couldn't be read."); }
+  const said = (m: unknown) => (typeof m === "string" && m.trim() ? m.replace(/^Error:\s*/, "").slice(0, 200) : "Your Parachute didn't make the vault.");
   if (a?.error) throw new HubRefused(said(a.error.message));
   const text = a?.result?.content?.[0]?.text;
   // a hub from 0.9.1 refuses with structuredContent {error_type, message} (T-476); an older one with the text alone
   if (a?.result?.isError) throw new HubRefused(said(a.result.structuredContent?.message ?? text));
   let made: unknown;
   try { made = (JSON.parse(String(text)) as { name?: unknown }).name; } catch { made = null; }
-  if (!isVaultName(made)) throw new Error("The hub's answer couldn't be read.");
+  if (!isVaultName(made)) throw new Error("Your Parachute's answer couldn't be read.");
   return made;
 }

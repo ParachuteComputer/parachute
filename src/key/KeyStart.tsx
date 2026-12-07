@@ -42,7 +42,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
       <section className="card">
         <p className="lead">This is your new key's public half.</p>
         <Npub npub={made.npub} />
-        <p>A hub signs you in with it once its owner links it to your account. Send them this.</p>
+        <p>Your Parachute signs you in with it once its owner links it to your account. Send them this.</p>
         <button type="button" className="primary" onClick={() => nav("/", { replace: true })}>Continue</button>
       </section>
     </main>
@@ -60,7 +60,7 @@ export default function KeyStart({ first = false }: { first?: boolean }) {
       {first && <section className="card stack">
         <p className="lead">Your notes on another Parachute?</p>
         <Link className="secondary" to="/add">Sign in with its address</Link>
-        <p className="quiet small">Your own hub, an org's or a friend's: its address, then its own sign-in.</p>
+        <p className="quiet small">Your own server, an org's or a friend's: its address, then its own sign-in.</p>
       </section>}
       <section className="card stack">
         <p className="lead">{first ? "Or sign in with your Nostr key." : "Parachute signs you in with your Nostr key."}</p>

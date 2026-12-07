@@ -181,8 +181,8 @@ export async function beginSignIn(b: Begin, fetchImpl: typeof fetch = fetch.bind
   // the hub must name itself as its own issuer (RFC 8414 3.3), and keep its sign-in on that origin
   let named = "";
   try { named = new URL(String(meta.issuer)).origin; } catch { /* not an address: refused below */ }
-  if (named !== parachute.issuer) throw new Error(`That hub calls itself ${String(meta.issuer).slice(0, 80)}, not ${parachute.issuer}. Nothing was added.`);
-  if (![meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint].every((e) => onOrigin(e, parachute.issuer))) throw new Error("The hub's sign-in addresses aren't on the hub itself. Nothing was added.");
+  if (named !== parachute.issuer) throw new Error(`That Parachute calls itself ${String(meta.issuer).slice(0, 80)}, not ${parachute.issuer}. Nothing was added.`);
+  if (![meta.authorization_endpoint, meta.token_endpoint, meta.registration_endpoint].every((e) => onOrigin(e, parachute.issuer))) throw new Error("That Parachute's sign-in addresses aren't on the same site. Nothing was added.");
   // a sign-in that never came back may have died on a registration the hub no longer knows: register again (only at
   // a new sign-in: its next steps follow at once, with the registration the hub just took)
   const stale = readJson<Pending>(PENDING_KEY);
@@ -276,7 +276,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   // itself (a stranger's hub that sent the person on to another), and one that names none is refused where the hub said
   // it always names itself. Never sent on to a token address
   const named = typeof iss === "string" ? iss : null;
-  if ((named !== null && named !== pending.issuer && named !== `${pending.issuer}/`) || (pending.iss && named === null)) throw new Error("This sign-in came back from somewhere other than the hub it went to. Nothing was added. Start again.");
+  if ((named !== null && named !== pending.issuer && named !== `${pending.issuer}/`) || (pending.iss && named === null)) throw new Error("This sign-in came back from somewhere other than the Parachute it went to. Nothing was added. Start again.");
   // someone else's hub is read up to a limit (limited.ts); the person's own (or one they didn't say) as before
   const f = fetchImpl ?? (pending.whose === "theirs" ? limitedFetch() : fetch.bind(globalThis));
   const res = await f(pending.tokenEndpoint, {
@@ -292,15 +292,17 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
     if (body.error === "invalid_client") forgetClient(pending.issuer);
     // the hub doesn't take its reserved id from this app: the next sign-in there registers, as before
     if (pending.reserved && (body.error === "invalid_client" || body.error === "unauthorized_client")) refuseReserved(pending.issuer);
-    throw new Error(`The hub refused the sign-in (${res.status}${typeof body.error === "string" ? `, ${body.error}` : ""}).`);
+    throw new Error(body.error === "invalid_grant"
+      ? "Your Parachute refused the sign-in because it expired or was already used. Start again."
+      : "Your Parachute refused the sign-in. Try signing in again.");
   }
   let token: TokenResponse;
-  try { token = JSON.parse(text) as TokenResponse; } catch { throw new Error("The hub's answer couldn't be read."); }
-  if (!token.access_token) throw new Error("The hub's answer had no token.");
+  try { token = JSON.parse(text) as TokenResponse; } catch { throw new Error("Your Parachute's answer couldn't be read."); }
+  if (!token.access_token) throw new Error("Your Parachute's answer didn't finish the sign-in.");
   // a token refused below is ended at the hub first: nothing on this device holds it
   const endIt = () => revoke({ issuer: pending.issuer, clientId: pending.clientId, refreshToken: token.refresh_token, revocationEndpoint: pending.revocationEndpoint });
   if (pending.step === "list") {
-    if (!canList(token.scope)) { await endIt(); throw new Error("The hub didn't let Parachute see which vaults are yours. Nothing was added."); }
+    if (!canList(token.scope)) { await endIt(); throw new Error("Your Parachute didn't let this app see which vaults are yours. Nothing was added."); }
     return { pending, token, vault: null, level: null };
   }
   if (pending.step === "manage") {
@@ -311,7 +313,7 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
     const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
     if (!words.includes(manageScope(vault)) || words.some((w) => !mine.has(w)) || aud !== vault) {
       await endIt();
-      throw new Error(`The hub didn't let Parachute manage who reaches ${vault}. Nothing changed.`);
+      throw new Error(`Your Parachute didn't let this app manage who reaches ${vault}. Nothing changed.`);
     }
     return { pending, token, vault, level: null };
   }
@@ -319,13 +321,13 @@ export async function completeSignIn(code: string, state: string, fetchImpl?: ty
   // or another vault) is refused, not stored
   const vault = pending.vault!;
   const level = levelIn(token.scope, vault);
-  if (!level) { await endIt(); throw new Error(`The hub didn't give Parachute the ${vault} vault. Nothing was added.`); }
+  if (!level) { await endIt(); throw new Error(`Your Parachute didn't give this app the ${vault} vault. Nothing was added.`); }
   // more than was asked (the hub's page lets the person tick extra access): not kept; the app holds only what it asked
   const extra = (token.scope ?? "").split(/\s+/).filter((w) => w && !scopeFor(vault, pending.level ?? "read").split(" ").includes(w));
   // (the token it gave is ended at once: nothing holds it)
-  if (extra.length) { await endIt(); throw new Error(`The hub gave more than Parachute asked for (${extra.join(", ").slice(0, 120)}). Nothing was added: ask again without the extra access.`); }
+  if (extra.length) { await endIt(); throw new Error("Your Parachute gave more access than this app asked for. Nothing was added: sign in again without the extra access."); }
   const aud = audienceVault(token.access_token) ?? token.vault ?? vault;
-  if (aud !== vault) { await endIt(); throw new Error("The hub's token is for a vault it wasn't asked for. Nothing was added."); }
+  if (aud !== vault) { await endIt(); throw new Error("Your Parachute answered for a vault it wasn't asked for. Nothing was added."); }
   return { pending, token, vault, level };
 }
 

@@ -36,7 +36,7 @@ export function useOtherHomes(): VaultRecord[] {
 /** One button per other vault: "Make letters your home"; with none, the way to add one. `onChosen` after the home moved. */
 export function OtherHomes({ onChosen }: { onChosen?: (v: VaultRecord) => void }) {
   const others = useOtherHomes();
-  if (!others.length) return <p className="small">No other vault of yours is on this device. <Link to="/add">Add a Parachute</Link>, or sign in again to yours in Settings.</p>;
+  if (!others.length) return <p className="small">No other vault of yours is on this device. <Link to="/add">Add a Parachute</Link>, or <Link to="/settings/vaults">sign in again in Settings</Link>.</p>;
   const oneHub = new Set(others.map((v) => v.issuer)).size <= 1;
   return <p className="home-choices">{others.map((v) => (
     <button key={v.key} type="button" className="quiet-button" onClick={() => { void chooseMain(v); void readSettings(); onChosen?.(v); }}>
@@ -53,7 +53,7 @@ export function HomeUnreached() {
     <section className="card" role="region" aria-labelledby="s-home-unreached">
       <h2 id="s-home-unreached" className="sr-only">Your main vault</h2>
       <p>Parachute can't reach {home.vault}, your main vault. Its Parachute is {siteOf(home.issuer)}.</p>
-      <p className="small quiet">Parachute's own applets and your bundle live in your main vault. Choose another:</p>
+      <p className="small quiet">Parachute's own applets and your bar live in your main vault. Choose another:</p>
       <OtherHomes onChosen={(v) => setChosen(v.vault)} />
     </section>
   );

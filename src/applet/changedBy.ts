@@ -72,16 +72,16 @@ export function whoOf(c: Changed, o: { own?: { key?: string | null; account?: st
   let who: string | null = null, how: string | null = null;
   const nostr = /^nostr:([0-9a-f]{64})$/.exec(via)?.[1];
   if (nostr) who = nostr === o.own?.key ? "you" : o.named?.(nostr) ?? `a key you haven't named (${nostr.slice(0, 8)}…)`;
-  else if (via.startsWith("key:")) who = `the hub key «${short(via.slice(4))}»`;
+  else if (via.startsWith("key:")) who = `the key «${short(via.slice(4))}»`;
   if (via === "mcp") how = "through MCP";
-  else if (via === "api") how = "through the hub's API";
-  else if (via === "operator" || via === "cli") how = "on the hub itself";
+  else if (via === "api") how = "through the API";
+  else if (via === "operator" || via === "cli") how = "on your Parachute itself";
   else if (via.startsWith("surface:")) how = `through «${short(via.slice(8))}»`;
   else if (via.startsWith("agent:")) how = `through the agent «${short(via.slice(6))}»`;
   if (!who && by) {
-    if (by === "operator") who = "the hub's operator";
-    else if (by.startsWith("token:")) who = "a hub token";
-    else if (o.own?.account) who = by === o.own.account ? "your account" : "someone else on your hub";
+    if (by === "operator") who = "your Parachute's operator";
+    else if (by.startsWith("token:")) who = "an access token";
+    else if (o.own?.account) who = by === o.own.account ? "your account" : "someone else on your Parachute";
   }
   return { who, how };
 }

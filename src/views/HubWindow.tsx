@@ -22,7 +22,7 @@ export default function HubWindow() {
   return (
     <main className="screen">
       <Bar title="Signing in" />
-      <section className="card stack" aria-label="The hub's window">
+      <section className="card stack" aria-label="Sign-in window">
         <p className="lead"><strong>{host}</strong> is open in its own window.</p>
         <p>Finish there, and Parachute comes back here. The window's title is the page's address, so you can see whose page it is.</p>
         <button type="button" className="primary" onClick={ask("hub_window_show")}>Show its window</button>

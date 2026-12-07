@@ -69,6 +69,6 @@ test("a Parachute that refuses this device's sign-in: Capture says to sign in ag
   await page.route(`${origin}/oauth/token`, (r) => r.fulfill({ status: 400, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"error":"invalid_grant"}' }));
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const said = page.getByRole("alert");
-  await expect(said).toContainText(`${VAULT} on 127.0.0.1 wants you to sign in again. Capture runs there.`, { timeout: 30_000 });
+  await expect(said).toContainText(`Parachute's sign-in to ${VAULT} has ended. Capture runs there.`, { timeout: 30_000 });
   await expect(said.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", `/add?hub=${encodeURIComponent(origin)}`);
 });

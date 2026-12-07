@@ -3,6 +3,7 @@ import { VaultServerError, VaultUnreachableError, type Note } from "@openparachu
 import { listVaults, subscribeVaults, type VaultRecord } from "./store";
 import { clientFor } from "./client";
 import { failureNow, failureOf } from "./failure";
+import { SIGN_IN_ENDED_ANY } from "../copy/signInEnded";
 
 export const useVaults = (): VaultRecord[] => useSyncExternalStore(subscribeVaults, () => listVaults(), () => []);
 export function useVault(key: string | undefined): VaultRecord | null {
@@ -26,7 +27,7 @@ export function useVaultQuery<T>(rec: VaultRecord | null, fn: (c: ReturnType<typ
   return load;
 }
 
-const REFUSED = "The vault no longer accepts this app's sign-in. Sign out in Settings and add it again.";
+const REFUSED = SIGN_IN_ENDED_ANY;
 /** The vault client's "reached no hub", or a fetch's own words for it in each engine; not a bug's TypeError. */
 const reachedNoOne = (e: unknown) => (e instanceof VaultUnreachableError && !(e instanceof VaultServerError))
   || (e instanceof TypeError && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Network request failed)$/.test(e.message));

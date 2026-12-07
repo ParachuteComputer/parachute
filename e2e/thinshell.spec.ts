@@ -71,9 +71,9 @@ test("a way back: a record that doesn't load gives Parachute's own, a calm line 
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "broken" } } });
   await start(page);
   // Vault, the starting layout's home, says so above it
-  await expect(page.getByRole("status").filter({ hasText: "Your bundle didn't load, so this is Parachute's own." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Your bar didn't load, so this is Parachute's own." })).toBeVisible();
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
-  await expect(ui(page).getByText("Your bundle didn't load")).toBeVisible();
+  await expect(ui(page).getByText("Your bar didn't load")).toBeVisible();
   const list = ui(page).getByRole("list", { name: "Applets" });
   await expect(list.getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect(list.getByRole("link", { name: /Cook mode/ })).toBeVisible();
@@ -92,7 +92,7 @@ test("a record made for a newer Parachute gives the plain list and says to updat
   await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
   await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
   await expect(ui(page).getByText("Update Parachute to open Later.")).toBeVisible();
-  await expect(ui(page).getByText("Your bundle didn't load")).toHaveCount(0);
+  await expect(ui(page).getByText("Your bar didn't load")).toHaveCount(0);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();
 });
 

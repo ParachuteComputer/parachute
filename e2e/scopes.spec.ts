@@ -156,7 +156,7 @@ test("someone else's vault where the person may only read: an applet that writes
     await page.goto(`/v/${ORG_VAULT}/a/${journal.id}`);
     const card = page.getByRole("region", { name: /asking for access/ });
     // the hub's step is its own note (the other is the warning: someone else's vault)
-    await expect(card.getByRole("note").filter({ hasText: "Then your hub" })).toContainText(`change notes in ${ORG_VAULT}`);
+    await expect(card.getByRole("note").filter({ hasText: "Then your Parachute" })).toContainText(`change notes in ${ORG_VAULT}`);
     const app = new URL(page.url()).origin;
     await card.getByRole("button", { name: "Allow" }).click();
     await page.waitForURL((u) => u.origin === org.origin || u.pathname === "/oauth/callback");
@@ -184,7 +184,7 @@ test("a link from outside to an applet that needs write: Allow, the hub's yes, a
     await page.goto(`/v/${OTHER}/a/${journal.id}`);
     const app = new URL(page.url()).origin;
     const card = page.getByRole("region", { name: /asking for access/ });
-    await expect(card.getByRole("note").filter({ hasText: "Then your hub" })).toContainText(`change notes in ${OTHER}`);
+    await expect(card.getByRole("note").filter({ hasText: "Then your Parachute" })).toContainText(`change notes in ${OTHER}`);
     await card.getByRole("button", { name: "Allow" }).click();
     await page.waitForURL((u) => u.origin === hub.origin || u.pathname === "/oauth/callback");
     expect(await approveUntilBack(page, hub.origin, app, undefined, `/v/${OTHER}/a/${journal.id}`)).toBe(1);

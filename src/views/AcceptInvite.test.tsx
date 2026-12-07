@@ -13,7 +13,8 @@ describe("an invite by email", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ vault: "Recipes", from: "Wren", from_email: "wren.owner@example.com", name: "Priya", can: "read and write", email: "priya@example.com", expires_at: "2026-12-08T00:00:00Z", join: "email" })));
     const view = render(<MemoryRouter><AcceptInvite /></MemoryRouter>);
     await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(view.container.textContent).toContain("Wren invites you to Recipes");
+    expect(view.container.textContent).toContain("Wren invites you to Recipes, a vault on");
+    expect(view.container.textContent).not.toMatch(/notebook/i);
     expect(view.container.textContent).not.toContain("wren.owner@example.com");
   });
 });

@@ -115,7 +115,7 @@ export function hubLists(rec: Where): Promise<boolean> {
     p = fetch(`${hub}/account/vaults/${encodeURIComponent(rec.vault)}/statements`, { cache: "no-store", signal: AbortSignal.timeout(4000) })
       .then((r) => r.status === 401, (e: unknown) => {
         // too slow to say: not "no list" (Sharing shows the error, with Retry), and asked again at once next time
-        if ((e as { name?: string })?.name === "TimeoutError") { lists.delete(hub); throw new Error("Your hub didn't answer in time."); }
+        if ((e as { name?: string })?.name === "TimeoutError") { lists.delete(hub); throw new Error("Your Parachute didn't answer in time."); }
         // refused, or not readable from here: an older hub (a blocked read and a dropped line look the same)
         return false;
       });
@@ -146,7 +146,7 @@ async function call<T>(rec: Where, applet: string, method: string, path: string,
   if (res.status === 401) { endManage(rec); throw new ManageEndedError(); }
   if (!res.ok) {
     const m = (json as { message?: unknown } | null)?.message;
-    throw new Error(typeof m === "string" && m ? m : `Your hub answered ${res.status}.`);
+    throw new Error(typeof m === "string" && m ? m : `Your Parachute answered ${res.status}.`);
   }
   return json as T;
 }

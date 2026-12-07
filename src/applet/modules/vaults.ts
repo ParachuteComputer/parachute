@@ -1033,7 +1033,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         async run({ vault }: { vault: string }, _s, ctx) {
           const v = held(vault); ctx.charge(1);
           if (!deps.manage) throw refuse("this Parachute can't manage who reaches a vault");
-          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your hub (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing. On your hub's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
+          await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your Parachute (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing. On your Parachute's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
           await deps.manage(vault);
           return null;
         },
@@ -1069,7 +1069,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (!deps.reach || !deps.endReach) throw refuse("this Parachute can't end what reaches a vault");
           let rows: ReachRow[] | null | false;
           try { rows = await deps.reach(vault); } catch (e) { throw failed(e); }
-          if (rows === false) throw refuse("this vault's hub has no list of who reaches it");
+          if (rows === false) throw refuse("this vault's Parachute has no list of who reaches it");
           if (rows === null) throw new ContractError(ERROR_CODES.failed, "managing_ended: managing this vault has ended; ask again to see who reaches it");
           const r = rows.find((x) => x.id === id);
           if (!r) throw refuse("nothing by that name reaches the vault now");
@@ -1094,7 +1094,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         cap: null, validate: one(vaultOnly(), "sharing"),
         async run({ vault }: { vault: string }, _s, ctx) {
           const v = held(vault); ctx.charge(1);
-          await askFirst(deps, { title: `Let Parachute only read ${sheetText(v.name)}?`, body: `${sheetText(v.name)} (${sheetText(v.host)}): a change there, yours or an applet's, asks you again on your hub.`, act: "Read only" });
+          await askFirst(deps, { title: `Let Parachute only read ${sheetText(v.name)}?`, body: `${sheetText(v.name)} (${sheetText(v.host)}): a change there, yours or an applet's, asks you again on your Parachute.`, act: "Read only" });
           await deps.readOnly(vault);
           return null;
         },

@@ -115,7 +115,7 @@ export async function startSignIn(hub: string, whose: "mine" | "theirs", withKey
   // (an older one, or one whose account MCP is elsewhere) gets the listing sign-in instead, through the same key door
   const listed: Listed | null = await listWithKey(parachute);
   if (listed) { noteEvery(hub, listed.all); noteAdmin(hub, listed.all); }
-  if (listed && !listed.vaults.length) throw { code: "no_vaults", message: "Your key is known there, but no vault is yours yet. Ask the hub's owner to give you one." } satisfies Refusal;
+  if (listed && !listed.vaults.length) throw { code: "no_vaults", message: "Your key is known there, but no vault is yours yet. Ask the owner to give you one." } satisfies Refusal;
   const door = async (b: Parameters<typeof beginSignIn>[0]) => {
     const authorize = await beginSignIn(b, f);
     try {
@@ -337,7 +337,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     }
     if (!listed.vaults.length) throw new Error(p.door === "cloud"
       ? "You're signed in, but you have no vault there yet. Make one on Parachute Cloud's website, then sign in again."
-      : "You're signed in there, but no vault is yours yet. Ask the hub's owner to give you one.");
+      : "You're signed in there, but no vault is yours yet. Ask the owner to give you one.");
     // the hub's session is still in place: its consent for the one vault comes next
     const whose = pending.whose ?? "theirs";
     const next = readFirst(p, listed, whose, (first, home, marks) => beginSignIn({ parachute: p, step: "open", vault: first, level: home ? "write" : levelAt(p, first), why: "signin", whose, how: pending.how, home, marks }, f));
@@ -378,7 +378,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
   // the person's own change needed write, and the hub gave it: kept as theirs (vault/reach.ts)
   if (pending.why === "write" && level === "write") noteOwnWrite(rec);
   // the hub gave read where the person asked to change notes: they hold read only there, and asking again won't help
-  if (pending.why === "write" && level !== "write") throw new Error(`Your hub lets you read ${vault} only, so Parachute can't change notes there.`);
+  if (pending.why === "write" && level !== "write") throw new Error(`Your Parachute lets you read ${vault} only, so Parachute can't change notes there.`);
   // an applet allowed on its card is recorded only now that the hub gave what it needs
   if (pending.allow) {
     if (level === "write" || pending.level !== "write") {
@@ -386,7 +386,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       deviceGrants().grant(a.subject, a.scope, a.html, a.mode, grantExpiry, a.asked);
       if (a.home) chooseStart(a.home.vault, a.home.noteId);
       if (a.source || a.carry) void import("../applet/carriedStore").then((m) => { if (a.source) { m.keepSource(a.subject, a.source); m.releaseHere(a.subject, a.source.code); } const c = a.carry ? carriedOf(a.carry) : null; if (c) { m.markWithdrawn(c.subject, false); void m.keepCarried(c); } }, () => { /* the next Allow carries it */ });
-    } else throw new Error(`Your hub gave Parachute read only in ${vault}, so it can't let this applet change notes there. Nothing was allowed.`);
+    } else throw new Error(`Your Parachute allows read only in ${vault}, so it can't let this applet change notes there. Nothing was allowed.`);
   }
   return { done: rec, parachute: p, ...(pending.back ? { back: pending.back } : {}), signIn: pending.why === "signin", why: pending.why };
 }
@@ -411,7 +411,7 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
 }
 
 /** An error of a sign-in step, in words for the person. */
-export const signInWords = (err: unknown) => err instanceof TypeError ? "The hub didn't answer." : err instanceof Error ? err.message : "The hub didn't answer.";
+export const signInWords = (err: unknown) => err instanceof TypeError ? "Your Parachute didn't answer." : err instanceof Error ? err.message : "Your Parachute didn't answer.";
 
 /** Sign out of a whole Parachute on this device: each of its vaults, as Settings signs out of one. */
 export function signOutOf(issuer: string, signOut: (v: VaultRecord) => void) {

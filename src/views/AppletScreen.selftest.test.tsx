@@ -48,7 +48,7 @@ async function open() {
 }
 /** Let each probe frame answer, one stage after the next. */
 async function pass() { for (let i = 0; i < 20 && held.length; i++) await act(async () => { held.shift()!(); }); }
-const checking = () => screen.findByText("Checking this device's sandbox…", undefined, { timeout: 20000 });
+const checking = () => screen.findByText("Checking that applets are sealed on this device…", undefined, { timeout: 20000 });
 
 describe("an applet opened while the self-test is still deciding", () => {
   beforeEach(() => { localStorage.clear(); });
@@ -68,7 +68,7 @@ describe("an applet opened while the self-test is still deciding", () => {
     await checking();
     await pass();
     expect(await screen.findByRole("region", { name: "Counter is asking for access" }, { timeout: 20000 })).toBeTruthy();
-    expect(screen.queryByText("Checking this device's sandbox…")).toBeNull();
+    expect(screen.queryByText("Checking that applets are sealed on this device…")).toBeNull();
     expect(shown.filter((t) => /Applets are off/.test(t))).toEqual([]);
   }, 60000);
 
@@ -77,8 +77,8 @@ describe("an applet opened while the self-test is still deciding", () => {
     const run = await open();
     await checking();
     await act(async () => { vi.advanceTimersByTime(41000); });
-    expect(await screen.findByText("Applets are off on this device: the sandbox check didn't pass (it didn't finish).")).toBeTruthy();
-    expect(screen.queryByText("Checking this device's sandbox…")).toBeNull();
+    expect(await screen.findByText("Applets are off on this device: the self-test didn't pass (it didn't finish).")).toBeTruthy();
+    expect(screen.queryByText("Checking that applets are sealed on this device…")).toBeNull();
     expect(document.querySelector("iframe")).toBeNull();
     expect(screen.getByRole("link", { name: "Applets settings" }).getAttribute("href")).toBe("/settings/applets");
     // Try again: checking at once, and a pass this time opens it
@@ -94,7 +94,7 @@ describe("an applet opened while the self-test is still deciding", () => {
     vi.doMock("../applet/selftest/runtime", () => ({ runtimeFacts: () => Promise.resolve({ version: null, runtime: null }) }));
     try {
       await open();
-      expect(await screen.findByText("Applets are off on this device: the sandbox check couldn't run.", undefined, { timeout: 20000 })).toBeTruthy();
+      expect(await screen.findByText("Applets are off on this device: the self-test couldn't run.", undefined, { timeout: 20000 })).toBeTruthy();
       expect(screen.getByRole("link", { name: "Applets settings" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     } finally { vi.doUnmock("../applet/selftest/runtime"); }

@@ -6,12 +6,14 @@ import { heldLevel } from "../vault/reach";
 import { cleanFolder } from "../vault/folder";
 import { DRAFT_LATEST, DRAFT_RETURN } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault, useVaults } from "../vault/hooks";
 import { clientFor } from "../vault/client";
-import { endedWords } from "../vault/failure";
+import { endedWords, signInAgainHref } from "../vault/failure";
+import { isMine } from "../vault/whose";
+import type { VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
 import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
@@ -78,6 +80,7 @@ export default function NoteEdit() {
   const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, baseRev.current, v); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
+  const [endedRec, setEndedRec] = useState<VaultRecord | null>(null);
   // the note changed elsewhere (an AI, another device, a transcript) since it was opened: the person's text stays, and they choose.
   // `conflictAt` / `conflictRev`: as the hub said (Keep mine works with them even if their version can't be read)
   const [theirs, setTheirs] = useState<Note | null>(null);
@@ -110,7 +113,7 @@ export default function NoteEdit() {
         declaredRef.current = declared;
         setFields(fieldInputs(n.metadata, declared));
       });
-    }, (e: unknown) => { if (live) { setState("error"); setError(endedWords(rec, e) ?? (e instanceof Error ? e.message : "The note couldn't be read.")); } });
+    }, (e: unknown) => { if (live) { const ended = endedWords(rec, e); setEndedRec(ended ? rec : null); setState("error"); setError(ended ?? (e instanceof Error ? e.message : "The note couldn't be read.")); } });
     return () => { live = false; };
   }, [rec?.key, id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (state === "ready") box.current?.focus(); }, [state]);
@@ -121,7 +124,7 @@ export default function NoteEdit() {
   const asksFirst = !!target && heldLevel(target) !== "write";
   async function save(force = false) {
     if (!target || state === "saving") return;
-    setState("saving"); setError("");
+    setState("saving"); setError(""); setEndedRec(null);
     const c = clientFor(target);
     try {
       if (isNew) {
@@ -157,7 +160,9 @@ export default function NoteEdit() {
         setState("ready"); setError("This note changed since you opened it (an AI or another device wrote to it).");
         return;
       }
-      setState("ready"); setError(endedWords(target, e) ?? (e instanceof Error ? e.message : "That couldn't be saved."));
+      const ended = endedWords(target, e);
+      setEndedRec(ended ? target : null);
+      setState("ready"); setError(ended ?? (e instanceof Error ? e.message : "That couldn't be saved."));
     }
   }
 
@@ -180,6 +185,7 @@ export default function NoteEdit() {
         <textarea ref={box} className="note-text" aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
           value={text} onChange={(e) => setText(e.target.value)} />
         {error && <div className="error" role="alert"><p>{error}</p>
+          {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.issuer)}>Sign in again</Link>{!isMine(endedRec) && <> · <Link to="/settings/vaults">Remove in Settings</Link></>}</p>}
           {(theirs || conflictAt || conflictRev) && <>
             <p className="small">Keep mine saves your words over theirs. Use theirs drops your changes.</p>
             <div className="row-buttons">
@@ -190,10 +196,12 @@ export default function NoteEdit() {
         </div>}
         <div className="row-buttons note-edit-actions">
           <button type="button" className="primary" disabled={state === "saving" || !target || (isNew && !text.trim())} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
-          <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your hub asks you first." : ""}</span>
+          <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your Parachute asks you first." : ""}</span>
         </div>
       </>}
-      {state === "error" && <p className="error" role="alert">{error}</p>}
+      {state === "error" && <div className="error" role="alert"><p>{error}</p>
+        {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.issuer)}>Sign in again</Link>{!isMine(endedRec) && <> · <Link to="/settings/vaults">Remove in Settings</Link></>}</p>}
+      </div>}
     </main>
   );
 }

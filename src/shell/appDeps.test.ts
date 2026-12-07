@@ -160,3 +160,35 @@ describe("noteFinder", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("app.signInAgain", () => {
+  it("opens Sign in again for a known vault during a tap, or Settings › Vaults when requested or unknown", async () => {
+    const { saveVault, listVaults } = await import("../vault/store");
+    localStorage.clear();
+    saveVault({ issuer: "https://cloud.example", vault: "kitchen", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "c", accessToken: "t", scope: "vault:kitchen:read", addedAt: "" } as never);
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    frame.getClientRects = () => [{}] as unknown as DOMRectList;
+    frame.focus();
+    let active = false;
+    Object.defineProperty(navigator, "userActivation", { configurable: true, get: () => ({ isActive: active }) });
+    const went: string[] = [];
+    const kitchen = () => listVaults().find((v) => v.vault === "kitchen") ?? null;
+    const d = appDeps((h) => went.push(h), () => frame, { pick: async () => [] }, kitchen);
+    try {
+      // without a live tap: refused
+      expect(d.signInAgain?.("kitchen")).toBe(false);
+      expect(went).toEqual([]);
+      // during a tap: goes directly to Sign in again for that vault's Parachute
+      active = true;
+      expect(d.signInAgain?.("kitchen")).toBe(true);
+      expect(d.signInAgain?.("kitchen", true)).toBe(true);
+      expect(d.signInAgain?.("unknown")).toBe(true);
+      expect(went).toEqual([
+        "/add?hub=https%3A%2F%2Fcloud.example",
+        "/settings/vaults",
+        "/settings/vaults",
+      ]);
+    } finally { frame.remove(); }
+  });
+});

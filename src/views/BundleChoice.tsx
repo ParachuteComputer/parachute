@@ -77,7 +77,7 @@ export default function BundleChoice() {
         ? <p className="small" role="status">This device shows what a new person sees: Parachute's own, with your notes and applets. Nothing is changed from here. <button type="button" className="link-button" onClick={() => setNewPersonView(false)}>Back to yours</button></p>
         : <p className="small quiet"><button type="button" className="link-button" onClick={() => setNewPersonView(true)}>See what a new person sees</button> on this device. It writes nothing.</p>}
       {choose && !fresh && <fieldset className="plain" disabled={busy}>
-        <legend className="settings-sub">Which bundle opens</legend>
+        <legend className="settings-sub">Which bar opens</legend>
         {order.map((a) => (
           <label key={a.id} className="line"><span><input type="radio" name="bundle" checked={!there && a.id === bundle.id} onChange={() => pick(a.id)} /> <span aria-hidden="true"><Glyph g={a.glyph} /></span> <b>{a.name}</b>{a.note ? <>: {a.note.replace(/\.$/, "")}.</> : "."} {onBar(a, found)}{a.live ? <span className="quiet"> · from {siteOf(a.live.hub)}</span> : null}</span></label>
         ))}
@@ -85,7 +85,7 @@ export default function BundleChoice() {
           <label key={`${v.key} ${b.id}`} className="line"><span><input type="radio" name="bundle" checked={there === `${v.key} ${b.id}`} onChange={() => pickThere(v, b.id)} /> <span aria-hidden="true"><Glyph g={b.glyph} /></span> <b>{b.name}</b>, in {v.vault}. {onBar(b)}</span></label>
         ))}
       </fieldset>}
-      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bundle kept in another vault makes that vault your main vault." : ""}</p>}
+      {choose && !fresh && <p className="quiet small">The applets in your list, the bar and what opens first. Kept in {home.vault}, so your other devices show the same.{others_.length ? " Choosing a bar kept in another vault makes that vault your main vault." : ""}</p>}
       {/* someone else's bundle: its first screen is theirs, as its bar is */}
       {!bundle.live && !fresh && <fieldset className="plain" disabled={busy}>
         <legend className="settings-sub">Opens on</legend>

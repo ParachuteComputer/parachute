@@ -12,6 +12,7 @@ import NoteRows from "./NoteRows";
 import EmptyVault from "./EmptyVault";
 import { Loading, Problem, Search } from "../../kit/screen";
 import { appletPath, viewerHref } from "../../open/paths";
+import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 
 const LIMIT = 60;
 
@@ -62,7 +63,9 @@ function VaultVisit() {
       <p className="row-buttons"><Link className="secondary" to={`/v/${encodeURIComponent(rec.key)}/new`}>New note</Link></p>
       <Search label="Search this vault" onSearch={setTerm} live={250} />
       {load.state === "loading" && <Loading />}
-      {load.state === "error" && <Problem error={load.error}>Couldn't read {rec.vault}</Problem>}
+      {load.state === "error" && (load.error === SIGN_IN_ENDED_ANY
+        ? <Problem action={<Link to={signInAgainHref(rec.hub ?? rec.issuer)}>Sign in again</Link>}>{signInEndedText(rec.vault, (rec.whose ?? "mine") === "mine")}</Problem>
+        : <Problem error={load.error}>Couldn't read {rec.vault}</Problem>)}
       {load.state === "ok" && (mine.length
         ? <NoteRows label={term ? "Search results" : "Notes"} rows={mine.map((n) => ({
           key: n.id, to: noteHref(rec.key, n.id), title: titleOf(n), meta: [folderOf(n), entryTime(n), ...(n.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · "),

@@ -264,6 +264,8 @@ declare module "parachute" {
     open(href: string): Promise<boolean>;
     /** (open) During a tap: go to Settings › Your account (on Parachute Cloud: export, connected AIs, deleting it). */
     yourAccount(): Promise<boolean>;
+    /** (open) During a tap: open Sign in again for a vault (or Settings › Vaults when `settings` is true). */
+    signInAgain(opts?: { vault?: string; settings?: boolean }): Promise<boolean>;
     copy(text: string): Promise<boolean>;
     links(links: string[], from?: string): Promise<Record<string, "note" | "away" | null>>;
     follow(link: string, opts?: { from?: string; choose?: boolean }): Promise<boolean>;
@@ -415,7 +417,7 @@ declare module "parachute" {
   export function Drawer(props: { open: boolean; onClose: () => void; title?: ReactNode; label?: string; children?: ReactNode }): ReactNode;
   export function Empty(props: { children?: ReactNode }): ReactNode;
   export function Loading(props: { children?: ReactNode }): ReactNode;
-  export function Problem(props: { error?: unknown; onRetry?: () => unknown; children?: ReactNode }): ReactNode;
+  export function Problem(props: { error?: unknown; onRetry?: () => unknown; action?: ReactNode; children?: ReactNode }): ReactNode;
   /** The microphone button: the app's own recorder, for as long as the person records. With `note`, a voice note:
    *  `note(body, at)` makes the record your way, with `body` as its words for now and `at` when it began, and the hub writes the words in; a long
    *  one is sent while it records. Without, `onRecorded` gets the sound as one file (a long one also `parts`, its pieces). */

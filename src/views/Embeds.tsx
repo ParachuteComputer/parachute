@@ -36,7 +36,7 @@ import { tokensNow } from "../theme/store";
 import { cssOf } from "../theme/theme";
 import { frameHead } from "../kit/frameCss";
 import { clientFor } from "../vault/client";
-import { failureOf, settled } from "../vault/failure";
+import { endedSaying, failureOf, settled, signInAgainHref } from "../vault/failure";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { originOf, listVaults, hostOf, type VaultRecord } from "../vault/store";
 import { whoseOf, type Whose } from "../vault/whose";
@@ -56,7 +56,7 @@ type Place =
   | { state: "held" }
   | { state: "no-sign-in"; vault: string; host: string }
   | { state: "offline"; vault: string }
-  | { state: "refused"; vault: string }
+  | { state: "refused"; rec: VaultRecord }
   | { state: "gone"; name: string; vault: string }
   | { state: "invalid"; name: string; why: string }
   | { state: "newer"; name: string; why: string }
@@ -88,7 +88,7 @@ async function find(host: VaultRecord, embed: Embed): Promise<Place> {
   const got = await read(true);
   if (got && "failed" in got) {
     const f = got.failed;
-    if (f === "refused") return { state: "refused", vault: rec.vault };
+    if (f === "refused") return { state: "refused", rec };
     if (f === "large") return { state: "invalid", name: named?.pointer.name ?? embed.name, why: "its record is bigger than a component from someone else's vault may be" };
     return { state: "offline", vault: rec.vault };
   }
@@ -174,17 +174,17 @@ function EmbedPlace({ host, hostNote, embed, from }: { host: VaultRecord; hostNo
 
   const say = (text: React.ReactNode, extra?: React.ReactNode) => <div className="embed-place embed-said" data-embed={embed.name} role="status"><p>{text}</p>{extra}</div>;
   // still checking (a start, or the self-test running): it runs by itself once the check passes (T-590)
-  if (mode === "closed" && selfTestChecking(selfTest)) return say("Checking this device's sandbox…");
-  if (mode === "closed") return say(`Embeds are off on this device: the sandbox check ${selfTest.last ? `didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
+  if (mode === "closed" && selfTestChecking(selfTest)) return say("Checking that applets are sealed on this device…");
+  if (mode === "closed") return say(`Embeds are off on this device: the self-test ${selfTest.last ? `didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "couldn't run"}.`, <Link to="/settings/applets">Applets settings</Link>);
   if (place.state === "reading") return <div className="embed-place embed-said" data-embed={embed.name} aria-busy="true"><p className="quiet">Opening «{embed.name}»…</p></div>;
   if (place.state === "no-sign-in") return say(`This comes from «${place.vault}» at «${place.host}» (as its record says), and this device doesn't read that vault yet: open it in Settings, or add its Parachute.`, <Link to="/add">Add a Parachute</Link>);
   if (place.state === "offline") return say(`${place.vault} can't be reached right now.`);
-  if (place.state === "refused") return say(`${place.vault} no longer lets this device in. Sign in to ${place.vault} again.`, <Link to="/settings/vaults">Settings</Link>);
+  if (place.state === "refused") return say(endedSaying(place.rec), <Link to={signInAgainHref(place.rec.issuer)}>Sign in again</Link>);
   if (place.state === "gone") return say(`«${place.name}» is gone from ${place.vault}.`);
   if (place.state === "invalid") return say(`«${place.name}» can't run: ${place.why}.`);
   if (place.state === "newer") return say(<strong>{updateLine(place.name)}</strong>, <p className="quiet">It was made for a newer Parachute ({place.why}).</p>);
   if (!found || !keys) return null;
-  if (broke === "refused") return say(`${found.rec.vault} no longer lets this device in. Sign in to ${found.rec.vault} again.`, <Link to="/settings/vaults">Settings</Link>);
+  if (broke === "refused") return say(endedSaying(found.rec), <Link to={signInAgainHref(found.rec.issuer)}>Sign in again</Link>);
   if (broke === "offline") return say(`${found.rec.vault} can't be reached right now.`);
 
   const grant: Grant = { applet: { id: found.component.id, name }, vault: found.rec.key, allow: found.component.allow, opens: [], app: [] };
@@ -312,6 +312,6 @@ function EmbedIframe({ html, name, router, grant, ready, height, props, onPageSt
   useEffect(() => { if (first.current) { first.current = false; return; } session.current?.sendEvent("props", props); }, [JSON.stringify(props)]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (stopped === "unnamed") onPageStopped(); }, [stopped]); // eslint-disable-line react-hooks/exhaustive-deps
   if (stopped === "unnamed") return <p className="embed-said error" role="alert">{PAGE_STOPPED_MESSAGE}</p>;
-  if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sandbox and was stopped.</p>;
+  if (stopped) return <p className="embed-said error" role="alert">«{name}» tried to leave its sealed frame and was stopped.</p>;
   return <iframe ref={frame} className="embed-frame" title={name} sandbox="allow-scripts" allow={NO_DEVICES} referrerPolicy="no-referrer" srcDoc={live} onLoad={onLoad} style={{ height }} />;
 }

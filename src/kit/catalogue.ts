@@ -183,7 +183,7 @@ export const CATALOGUE: readonly Entry[] = [
 <p>{found ? \`Looking for “\${found}”\` : "Nothing typed yet."}</p>` },
   { name: "Record", group: "Taking words", live: false, given: `const [text, setText] = useState(""); const send = () => {};`, why: "it opens the app's recorder (`reach: [voice]` on its card)",
     what: "The microphone button: the app's own recorder.",
-    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began), the hub writes the words in, and `onRecorded` gets `{ note, type, duration }`. Without `note`, `onRecorded` is required and gets the sound on Send: `{ bytes, type, duration, parts? }`.",
+    use: "A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began), your Parachute writes the words in, and `onRecorded` gets `{ note, type, duration }`. Without `note`, `onRecorded` is required and gets the sound on Send: `{ bytes, type, duration, parts? }`.",
     instead: "Never the browser's microphone: the frame has none.",
     detail: "The microphone button: the app's own recorder (needs `reach: [voice]`), for as long as the person records. With `note(body, at)`, a voice note (`at`: when the recording began): the record is made your way when there is something to put in it, a long one is sent while it records so its words are mostly there by Send, and `onRecorded({ note, type, duration })` follows. Without, `onRecorded({ bytes, type, duration })` on Send (the whole of it; a long one also `parts`, its pieces). Held pressed while it records; another tap on it changes nothing.",
     code: `<Write label="Say something" value={text} onChange={setText} onSend={send} send="Send">
@@ -249,7 +249,7 @@ export const CATALOGUE: readonly Entry[] = [
     what: "What went wrong, said once, with Try again.",
     use: "A read that failed. Your words first; the error's own words sit under Details.",
     instead: "After an action that failed, a `toast` with `{ error: true }`.",
-    detail: "What went wrong, said once: your words, Try again with `onRetry`, and the error's own words (an address, a code, the hub's answer) under Details. With no words of yours, the error's are said.",
+    detail: "What went wrong, said once: your words, Try again with `onRetry`, and the error's own words (an address, a code, your Parachute's answer) under Details. With no words of yours, the error's are said.",
     code: `<Problem error={new Error("The vault didn't answer (timeout)")} onRetry={() => toast("Trying again")}>Couldn't read the shelf.</Problem>` },
 
   // ── notes and links ──
@@ -326,15 +326,15 @@ export const CATALOGUE: readonly Entry[] = [
     detail: "Whether nothing should move now: the device asks for less motion, an e-paper screen, Daylight on this screen, or a still theme ([LOOK.md](LOOK.md)). Ask it before any motion your own code makes (a `requestAnimationFrame` loop, `element.animate`, a drag that follows the finger): under still, land at once, and let a drag of 48 px do what letting go would. CSS on the theme's times (`--t-state`, …) needs nothing: they are 0 then. Level 7.",
     code: `<p>{still() ? "Nothing moves on this screen." : "This screen may move."}</p>` },
   { name: "voiceNote", group: "Time and state", live: false, why: "it writes a record and attaches the recording, so it needs a vault",
-    what: "A recording made a note: the record is created, the sound attached, the hub asked for its words.",
+    what: "A recording made a note: the record is created, the sound attached, your Parachute asked for its words.",
     use: "For sound you have as bytes (a Record's `onRecorded` without `note`; with `note`, Record does this itself). `create(body)` makes the record at a path of yours; it returns that record.",
-    detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and the hub writes the words in. A Record given `note` does this itself, and sends a long one while it records.",
+    detail: "A recording made a note: `create(body)` makes the record (its path is yours), the recording is attached with transcription asked, and your Parachute writes the words in. A Record given `note` does this itself, and sends a long one while it records.",
     code: `<Record onRecorded={(r) => voiceNote(r, (body) => vault.createRecord({ path: \`Journal/\${when.path(Date.now())}\`, body }))} />` },
-  { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads a vault again while the hub writes a voice note's words",
+  { name: "useTranscripts", group: "Time and state", live: false, given: `const notes = [{ id: "1", body: "Words" }]; const load = () => {};`, why: "it reads a vault again while your Parachute writes a voice note's words",
     what: "While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.",
-    use: "With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without the hub's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet \"Check again\" that calls `again()` and reads once.",
+    use: "With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without Parachute's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet \"Check again\" that calls `again()` and reads once.",
     setup: `const words = useTranscripts(notes.map((n) => n.body), load);`,
-    detail: "While a voice note waits for its words: reads again a few times; `say(body)` is the line to show, `strip(body)` the text without the hub's marker, `again()` after a new recording.",
+    detail: "While a voice note waits for its words: reads again a few times; `say(body)` is the line to show, `strip(body)` the text without Parachute's marker, `again()` after a new recording.",
     code: `<List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />` },
 ];
 

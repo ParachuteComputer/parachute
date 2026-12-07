@@ -100,7 +100,7 @@ const homeDeps = (from: "built-in" | "vault"): HostDeps["home"] => ({
   addVault: async (hub, vault) => {
     // only a vault the shell itself found on offer: the sheet below never words what a frame made up
     if (!newVaultsOn(hub).includes(vault)) throw new Error("not_allowed");
-    await confirmed(from, { title: `Add ${vault}?`, body: `Your frame asks to add the vault ${vault} from ${hostOf(hub)}. Your hub asks you to approve it first, unless you already have.`, act: "Add it" });
+    await confirmed(from, { title: `Add ${vault}?`, body: `Your frame asks to add the vault ${vault} from ${hostOf(hub)}. Your Parachute asks you to approve it first, unless you already have.`, act: "Add it" });
     await goTo(await startAddVault(hub, vault));
   },
   dismissVault: (hub, vault) => dismissVault(hub, vault),

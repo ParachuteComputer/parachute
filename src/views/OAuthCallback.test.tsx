@@ -39,4 +39,20 @@ describe("the sign-in's return page", () => {
     app("/oauth/callback?code=c2&state=never-started");
     expect((await screen.findByRole("alert")).textContent).toMatch(/expired or was already used/);
   });
+
+  it("shows plain Parachute wording on denied or failed sign-in without hub or raw OAuth codes", async () => {
+    app("/oauth/callback?error=access_denied");
+    const denied = (await screen.findByRole("alert")).textContent ?? "";
+    expect(denied).toBe("You said no on your Parachute. Nothing changed.");
+    expect(denied).not.toMatch(/\bhub\b|access_denied/i);
+    cleanup();
+
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({ parachute: { hub: "https://hub.example", issuer: "https://hub.example", accountMcp: "https://hub.example/account/mcp", vaultTemplate: "https://hub.example/vault/{name}" },
+      step: "open", vault: "home", level: "read", why: "signin", how: "page", issuer: "https://hub.example", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", codeVerifier: "v", state: "s2", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now() }));
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: { "content-type": "application/json" } }));
+    app("/oauth/callback?code=c2&state=s2");
+    const failed = (await screen.findByRole("alert")).textContent ?? "";
+    expect(failed).toContain("expired or was already used");
+    expect(failed).not.toMatch(/\bhub\b|invalid_grant|\b400\b/i);
+  });
 });

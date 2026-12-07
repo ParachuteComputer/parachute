@@ -154,7 +154,7 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
     if (busy) return;
     setBusy(true); setError("");
     // the app leaves for the hub; it stays busy until then
-    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your hub didn't answer."); setBusy(false); });
+    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your Parachute didn't answer."); setBusy(false); });
   };
   return (
     <details className="parachute-more">

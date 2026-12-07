@@ -49,11 +49,11 @@ test("a bundle someone else offers: its bar is theirs until the person makes it 
   try {
     await page.goto("/settings/you");
     const onBar = page.getByRole("group", { name: "On the bar" });
-    await expect(onBar).toContainText("This bar is the one the bundle's owner offers.");
+    await expect(onBar).toContainText("This bar is shared by its owner.");
     await expect(onBar.getByRole("button", { name: /Unpin/ })).toHaveCount(0);
     await onBar.getByRole("button", { name: "Make it mine" }).click();
     // copied: the bar is the person's now, with theirs on it
-    await expect(onBar).not.toContainText("This bar is the one the bundle's owner offers.");
+    await expect(onBar).not.toContainText("This bar is shared by its owner.");
     await expect(onBar.getByRole("list", { name: "On the bar now" }).getByRole("listitem")).toHaveText([/Recipe box/]);
     const mine = (await tagged("parachute-bundle")).find((r) => r.path.startsWith("Parachute/Bundles/desk"))!;
     expect(mine.metadata.bundle.live).toBeUndefined();
