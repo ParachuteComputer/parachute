@@ -252,6 +252,7 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         key::key_import,
         key::key_forget,
         key::key_backup,
+        key::screen_private,
         pairing::pair_start,
         pairing::pair_confirm,
         pairing::pair_cancel,

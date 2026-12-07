@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { forgetKey, keysHere, readKeyAgain, shortNpub, useKey, useKeyProblem } from "./key";
+import { forgetKey, keysHere, readKeyAgain, shortNpub, useKey, useKeyProblem, useUnbacked } from "./key";
 import { Npub } from "./Npub";
 import { BackUp } from "./Backup";
 
@@ -8,6 +8,7 @@ import { BackUp } from "./Backup";
 export default function KeySettings() {
   const key = useKey();
   const problem = useKeyProblem();
+  const unbacked = useUnbacked();
   const [sure, setSure] = useState(false);
   const [backing, setBacking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -17,8 +18,9 @@ export default function KeySettings() {
       <h3 id="s-key">Your key</h3>
       {key ? <>
         <Npub npub={key.npub} />
+        {unbacked && <p className="small">Not backed up yet. If this device is lost, so is this key.</p>}
         {backing ? <div className="stack">
-          <BackUp />
+          <BackUp onSaved={unbacked ? () => setBacking(false) : undefined} />
           <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => setBacking(false)}>Done</button></div>
         </div> : <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => { setSure(false); setBacking(true); }}>Back up your key</button></div>}
         {sure ? <div className="stack">

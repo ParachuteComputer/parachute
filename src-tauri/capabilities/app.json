@@ -57,6 +57,7 @@
     "allow-key-import",
     "allow-key-forget",
     "allow-key-backup",
+    "allow-screen-private",
     "allow-pair-start",
     "allow-pair-confirm",
     "allow-pair-cancel",

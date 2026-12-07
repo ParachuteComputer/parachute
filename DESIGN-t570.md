@@ -64,9 +64,14 @@ every other command (main window, the app's own origin), never through any route
    it's saved, copy something else over it.*
 4. Optional check: *Type its last 6 characters* → *That's it* / *Not quite*.
 5. *I saved it* (after creation; it is enabled once the key was shown) → done. *Later* stays possible: Settings →
-   Your key keeps *Back up your key*.
+   Your key keeps *Back up your key*, and says *Not backed up yet* (with its own *I saved it*) until it's done (2b below).
+6. On Android the window is private (`FLAG_SECURE`: no screenshot, recording or app-switcher picture) only while the key
+   shows (3b below): on before it is asked for, off on Hide, the 2 minutes, leaving the screen, or a refusal. Leaving
+   the app hides the key; the window stays private until the app is back, so the switcher's picture never holds it.
 
-**Settings → Your key**: the npub, *Back up your key* (the same `BackUp`), *Remove from this device* (its words say to
+**Settings → Your key**: the npub, *Not backed up yet* for a key made here and not yet saved (a mark in local storage
+holding its npub, set by Make your key only; cleared by I saved it and by any other change of key, since a pasted or
+paired key is already kept elsewhere), *Back up your key* (the same `BackUp`), *Remove from this device* (its words say to
 back up first; "hubs" becomes "Parachutes").
 
 **Recover**: *Use an existing key* / *Paste your recovery key* (`key_import`) on the key screen and in `KeyNeeded`. The
@@ -109,6 +114,9 @@ The applet still gets its error, unchanged.
 - techneDeps' long 403 sentence stays for the applet; the person reads the guided step instead.
 
 ## Decisions for Aaron (from the independent review, 12-07)
+
+Aaron chose 1(a), 2(b) and 3(b) on 12-07 (T-570 follow-up): 2(b) shows its line in Settings only, since the key screen
+doesn't show a key that is already here.
 
 1. **The backup gate on Linux and Windows.** There's no device unlock there: without a passcode, the gate is a native
    Approve/Cancel dialog, so anyone at an unlocked desktop can show the recovery key in two clicks (approvals work the

@@ -9,6 +9,9 @@ package computer.parachute.app
 // The grace ends when the screen goes off (Aaron, 11-18: "5 min after an unlock, ends on screen lock"): the count goes
 // up on the screen turning off, not on leaving the app. And the idle lock's clock (src-tauri/src/levels.rs): the newest
 // touch the activity got, and the longest quiet gap between two touches since Rust last asked.
+//
+// And the window kept private (FLAG_SECURE: no screenshot, screen recording or recent-apps picture) while Back up shows
+// the recovery key (src-tauri/src/key.rs `screen_private`, src/key/Backup.tsx), and only then: notes stay capturable.
 
 import android.app.Activity
 import android.app.KeyguardManager
@@ -20,6 +23,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -36,6 +40,11 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.concurrent.atomic.AtomicLong
+
+@InvokeArg
+class PrivateArgs {
+  var on: Boolean = false
+}
 
 @InvokeArg
 class UnlockArgs {
@@ -165,6 +174,17 @@ class UnlockPlugin(private val activity: Activity) : Plugin(activity) {
     out.put("epoch", screenOff.get())
     out.put("resumed", resumed)
     invoke.resolve(out)
+  }
+
+  /** FLAG_SECURE on the activity's window while `on` (the recovery key is on screen), cleared when not. */
+  @Command
+  fun screenPrivate(invoke: Invoke) {
+    val on = try { invoke.parseArgs(PrivateArgs::class.java).on } catch (_: Exception) { false }
+    activity.runOnUiThread {
+      if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      invoke.resolve()
+    }
   }
 
   /** The idle lock's clock: the newest touch and the longest quiet gap since the last ask (which this resets). */

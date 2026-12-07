@@ -215,6 +215,27 @@ pub async fn key_backup<R: Runtime>(
     Ok(text.as_str().to_string())
 }
 
+/// Keep the app's window out of screenshots, screen recording and the recent-apps picture (`on`), or let it be captured
+/// again: Android's FLAG_SECURE (UnlockPlugin.kt `screenPrivate`), set only while Back up shows the recovery key, so
+/// a note can still be screenshotted. Elsewhere nothing: no other platform here has a per-window equivalent worth the
+/// difference. The main window's own pages alone may call it (capabilities/app.json).
+#[tauri::command]
+pub async fn screen_private<R: Runtime>(app: AppHandle<R>, on: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let h = app.try_state::<crate::android::UnlockPluginHandle<R>>().map(|h| h.0.clone()).ok_or_else(|| "The screen can't be made private yet.".to_string())?;
+        h.run_mobile_plugin_async::<serde_json::Value>("screenPrivate", serde_json::json!({ "on": on }))
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("The screen couldn't be made private ({e})."))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, on);
+        Ok(())
+    }
+}
+
 /// keyring.rs's words for a cancelled unlock (Android, Apple; the desktop's dialog), said for approvals.
 const CANCELLED: [&str; 2] = ["The device unlock was cancelled or failed.", "Cancelled: nothing was sent."];
 

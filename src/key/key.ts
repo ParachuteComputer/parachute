@@ -63,6 +63,7 @@ async function changing<T extends KeyInfo | void>(cmd: string, args?: Record<str
   try {
     const k = await invoke<T>(cmd, args);
     forgetOwnKey();
+    markUnbacked(null);
     set(k ? (k as KeyInfo) : null);
     return k;
   } catch (e) {
@@ -71,12 +72,46 @@ async function changing<T extends KeyInfo | void>(cmd: string, args?: Record<str
     throw e;
   }
 }
-export const createKey = () => changing<KeyInfo>("key_create");
+/** Make a new key here. Until the person says they saved its recovery key it is the one key that is nowhere else, so
+ *  Settings says it isn't backed up yet (`useUnbacked`). */
+export async function createKey(): Promise<KeyInfo> {
+  const k = await changing<KeyInfo>("key_create");
+  markUnbacked(k.npub);
+  return k;
+}
 export const importKey = (secret: string) => changing<KeyInfo>("key_import", { secret });
 export const forgetKey = () => changing<void>("key_forget");
 /** The recovery key, for the person to keep: after this device's passcode (when it keeps one) and the device unlock,
  *  except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
 export const backupKey = (passcode: string | null, step = false) => invoke<string>("key_backup", { passcode, step });
+
+// A key made here and not yet backed up: its npub (public), kept so the reminder outlives a restart. Set only by Make
+// your key; any other change of key (removed, pasted, paired) clears it, since those keys exist elsewhere already.
+const UNBACKED = "parachute.key.unbacked";
+const unbackedListeners = new Set<() => void>();
+const unbackedNpub = () => { try { return localStorage.getItem(UNBACKED); } catch { return null; } };
+function markUnbacked(npub: string | null) {
+  try { if (npub) localStorage.setItem(UNBACKED, npub); else localStorage.removeItem(UNBACKED); } catch { /* storage refused: no reminder */ }
+  unbackedListeners.forEach((f) => f());
+}
+/** The person said they saved the recovery key (I saved it): the reminder goes. */
+export const keyBackedUp = () => markUnbacked(null);
+/** Whether this device's key was made here and isn't backed up yet. */
+export function useUnbacked(): boolean {
+  const key = useKey();
+  const npub = useSyncExternalStore((cb) => { unbackedListeners.add(cb); return () => { unbackedListeners.delete(cb); }; }, unbackedNpub, () => null);
+  return !!key && npub === key.npub;
+}
+
+// Android only (UnlockPlugin.kt `screenPrivate`): while the recovery key is on screen the window is kept out of
+// screenshots, screen recording and the recent-apps picture; elsewhere the shell does nothing. One call at a time, in
+// order, so an off never overtakes the on before it.
+let privacy: Promise<unknown> = Promise.resolve();
+/** Keep the screen private (on) or let it be captured again (off). Resolves once the shell has answered. */
+export function screenPrivate(on: boolean): Promise<void> {
+  privacy = privacy.then(() => (inShell() ? invoke<void>("screen_private", { on }) : undefined)).catch(() => undefined);
+  return privacy.then(() => undefined);
+}
 
 export const pairStart = (link: string) => invoke<{ id: number; sas: string }>("pair_start", { link });
 export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { id });
