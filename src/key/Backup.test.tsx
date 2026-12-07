@@ -236,51 +236,89 @@ describe("the screen kept private while the recovery key shows", () => {
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
-  it("a key that arrives with the app in the background is never drawn; private until the app is back", async () => {
-    let answer: (s: string) => void = () => {};
-    render(<BackUp />);
-    await flush();
+  // Android 10 and older (and some phones' PIN screen): the device unlock is its own activity, so the page is hidden
+  // while the key is asked for, and the answer can come back before the page is visible again
+  const pendingKey = () => {
+    const box = { answer: (_: string) => {} };
     invoke.mockImplementation(async (cmd, args) => {
       asked.push({ cmd, args });
-      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
+      if (cmd === "key_backup") return new Promise<string>((r) => { box.answer = r; });
       return undefined;
     });
+    return box;
+  };
+
+  it("a key that comes back while the app is hidden waits, undrawn and private, and shows once the app is back", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
     try {
       await reveal();
-      await setVisibility("hidden");
-      await act(async () => { answer(SECRET); });
+      await setVisibility("hidden"); // the unlock's screen
+      await act(async () => { box.answer(SECRET); });
       await flush();
-      expect(shown()).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
       expect(isPrivate()).toBe(true);
       await setVisibility("visible");
+      expect(shown()?.textContent).toBe(SECRET);
+      expect(isPrivate()).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+      await flush();
       expect(isPrivate()).toBe(false);
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
   });
 
-  it("each load of the app starts capturable (a reload while the key showed runs no cleanup)", async () => {
-    vi.resetModules();
-    await import("./key");
-    await flush();
-    expect(asked.filter((a) => a.cmd === "screen_private").map((a) => a.args)).toEqual([{ on: false }]);
-  });
-
-  it("lets go on a quick return, even before the hidden key's render", async () => {
-    let answer: (s: string) => void = () => {};
+  it("a waiting key's two minutes run from when it came: past them it's dropped, never drawn", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<BackUp />);
     await flush();
-    invoke.mockImplementation(async (cmd, args) => {
-      asked.push({ cmd, args });
-      if (cmd === "key_backup") return new Promise<string>((r) => { answer = r; });
-      return undefined;
-    });
+    const box = pendingKey();
     try {
       await reveal();
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-      document.dispatchEvent(new Event("visibilitychange"));
-      // the key arrives while hidden, and the app is back before React draws anything
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      await act(async () => { vi.advanceTimersByTime(SHOWN_MS + 1_000); });
+      await flush();
+      expect(isPrivate()).toBe(true); // away: private until the app is back
+      await setVisibility("visible");
+      expect(shown()).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
+      expect(isPrivate()).toBe(false);
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown.");
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("past its two minutes a waiting key is never drawn, even when timers were paused in the background", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      vi.useFakeTimers({ toFake: ["Date"] }); // the clock moves on; the hide timer never ran (a paused webview)
+      vi.setSystemTime(Date.now() + SHOWN_MS + 1_000);
+      await setVisibility("visible");
+      expect(shown()).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET);
+      expect(screen.getByRole("alert").textContent).toBe("Two minutes passed, so it wasn't shown.");
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("an expired waiting key dropped on a return before anything was drawn still lets the window go", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      vi.useFakeTimers({ toFake: ["Date"] });
       await act(async () => {
-        answer(SECRET);
-        for (let i = 0; i < 20; i++) await Promise.resolve();
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // the key waits; React hasn't drawn `away` yet
+        vi.setSystemTime(Date.now() + SHOWN_MS + 1_000);
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
         document.dispatchEvent(new Event("visibilitychange"));
       });
@@ -288,6 +326,140 @@ describe("the screen kept private while the recovery key shows", () => {
       expect(shown()).toBeNull();
       expect(isPrivate()).toBe(false);
     } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("leaving and coming back before a just-arrived key is drawn hides it and lets the window go", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // the key is set, not yet drawn
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a waiting key shown within its two minutes stays only for what is left of them", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      await act(async () => { vi.advanceTimersByTime(SHOWN_MS - 30_000); });
+      await setVisibility("visible");
+      expect(shown()?.textContent).toBe(SECRET);
+      expect(isPrivate()).toBe(true);
+      await act(async () => { vi.advanceTimersByTime(31_000); });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a key that lands hidden, with the app back before anything is drawn, shows private", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await act(async () => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()?.textContent).toBe(SECRET);
+      expect(isPrivate()).toBe(true);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("leaving the app in the same moment the key lands still hides it", async () => {
+    render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // the key is set, not yet drawn
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flush();
+      expect(shown()).toBeNull();
+      expect(isPrivate()).toBe(true);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("the screen going in the same moment a key lands hidden still lets the window go", async () => {
+    const { unmount } = render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => {
+        box.answer(SECRET);
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        unmount();
+      });
+      await flush();
+      expect(isPrivate()).toBe(false);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("a waiting key goes with the screen, never drawn, and the window lets go", async () => {
+    const { unmount } = render(<BackUp />);
+    await flush();
+    const box = pendingKey();
+    try {
+      await reveal();
+      await setVisibility("hidden");
+      await act(async () => { box.answer(SECRET); });
+      await flush();
+      unmount();
+      await flush();
+      expect(isPrivate()).toBe(false);
+      expect(document.body.textContent).not.toContain(SECRET);
+    } finally { invoke.mockReset(); invoke.mockImplementation(fake); }
+  });
+
+  it("leaving and coming back quickly with the key showing hides it and lets go", async () => {
+    render(<BackUp />);
+    await flush();
+    await reveal();
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    expect(shown()).toBeNull();
+    expect(isPrivate()).toBe(false);
+  });
+
+  it("each load of the app starts capturable (a reload while the key showed runs no cleanup)", async () => {
+    vi.resetModules();
+    await import("./key");
+    await flush();
+    expect(asked.filter((a) => a.cmd === "screen_private").map((a) => a.args)).toEqual([{ on: false }]);
   });
 
   it("leaving the app with no key showing changes nothing", async () => {
