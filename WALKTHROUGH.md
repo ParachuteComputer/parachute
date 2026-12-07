@@ -1,41 +1,29 @@
-# Parachute's New Design System: Paper/Ink + OKLCH `derive()` + 10px + Sans Rows (T-589)
+# One theme: Paper and Ink, 10px controls, sans rows (T-589)
 
-**What is judged:** the production theme engine derives every surface, ink, border, corner, bubble, and Daylight state
-from one pure OKLCH `derive()` function with automatic WCAG 2.1 AA contrast clamping (≥ 4.5:1 text, ≥ 3.0:1 controls).
-All UI chrome and list row titles use clean `Instrument Sans`, `Literata` serif is reserved for note reading prose, and
-`Fraunces` names a place once at the top. Controls default to `10px` radius (`--radius-control`), pills are reserved for
-chips and toasts, and legacy v1 user preferences and vault theme notes (`almanac`, `book`, `daylight`, deprecated
-`STYLE_TOKENS`) migrate losslessly through `fromV1()`.
+**What is judged:** the look Aaron approved on `/workbench`, now in the real app. Look at three things: list rows in
+the sans with the serif kept for reading, calm 10px controls in place of pills, and Settings → Look with its six
+dials. Every shot is the real build against a real hub, before (`next`) beside after (this branch).
 
 ## Run it
 
 ```sh
-npm run typecheck && npx vitest run && npm run catalogue -- --check && npm run build
+PARACHUTE_CORE=<parachute-core 0.8.0> WALKTHROUGH_DIR=$PWD/walkthrough/t589/after \
+  npx playwright test walk-t589.spec.ts --project=phone
 ```
 
-For full hub-backed end-to-end verification (requires `parachute-core`):
-
-```sh
-PARACHUTE_CORE=<parachute-core binary> npx playwright test e2e/theme.spec.ts e2e/feel.spec.ts
-```
+The spec makes a note "Kitchen/Sourdough starter", shoots Vault, the note and Look in light, dark and Daylight on a
+phone (390×844) and a computer (1440×900), then deletes the note.
 
 ## Steps
 
-1. **Settings → Look, Paper Light (Desktop)** (`walkthrough/t589/01-desktop-look-paper-light.png`). Six semantic dials
-   (Look, Appearance, Accent, Corners, Density, Daylight) plus Motion alongside a live preview built from real kit parts
-   (`Card`, `Search`, `Choice`, `List`, `Button`, `Tag`) and live WCAG AA badge (`AA · 4.7:1`). Warm Paper ground
-   (`#fbf7ef`), `10px` control radius, clean sans rows, soft square marks (no double-ring medallions), and indented
-   dividers aligned to the text column.
-2. **Settings → Look, Paper Dark (Desktop)** (`walkthrough/t589/02-desktop-look-paper-dark.png`). Warm espresso OKLCH
-   surface ladder (`#181410` ground, `AA · 5.4:1`), live confirmation line via `Said`.
-3. **Settings → Look, Daylight (Desktop)** (`walkthrough/t589/03-desktop-look-daylight.png`). Pure black on white,
-   `2px` ink borders, inverted active controls, `0ms` motion (`AA · 15.1:1`) — computed entirely in `derive()` with
-   zero per-component Daylight CSS hacks.
-4. **Settings → Look, Ink + Sage (Desktop)** (`walkthrough/t589/04-desktop-look-ink-sage.png`). Crisp cool stone
-   surface ladder (`#f9fafc` ground) with Sage accent (`AA · 5.8:1`).
-5. **Settings list (Phone 390×844)** (`walkthrough/t589/05-phone-settings-list.png`). `Fraunces` display heading once
-   at the top, clean `Instrument Sans` list rows, hairline dividers, and `Paper · Light` status aside after migrating a
-   seeded legacy v1 `almanac` preference from `localStorage`.
-6. **Settings → Look, Paper Light / Dark / Daylight (Phone 390×844)** (`walkthrough/t589/06-phone-look-paper-light.png`,
-   `07-phone-look-paper-dark.png`, `08-phone-look-daylight.png`). Stacked responsive layout with dials above live kit
-   parts preview.
+1. **Vault, phone, light.** `before/phone-light-1-vault.png` → `after/phone-light-1-vault.png`.
+   "The list reads as a list now: titles in the sans, the times too. The search field and buttons have calm corners, and the sky at the top is gone."
+2. **A note, phone, light.** `after/phone-light-2-note.png`.
+   "Reading is still the serif. Sans for using, serif for reading, the display face names the place once."
+3. **Dark.** `before/phone-dark-1-vault.png` → `after/phone-dark-1-vault.png`, and `after/desktop-dark-1-vault.png`.
+   "Dark is the same system, warm espresso, worked out from the same rules."
+4. **Daylight.** `after/desktop-daylight-1-vault.png`, `after/phone-daylight-3-look.png`.
+   "Daylight is now a switch, not a look: black on white, heavier rules, nothing moves."
+5. **Settings → Look.** `before/desktop-light-3-look.png` → `after/desktop-light-3-look.png`, `after/phone-dark-3-look.png`.
+   "Six dials: Look, Appearance, Accent, Corners, Density and Daylight, with a live preview made of the real parts and an AA contrast check."
+6. **Existing themes.** No picture: an older theme note (Almanac, Book or Daylight, or old style tokens) opens as Paper and keeps its dark mode, density, Daylight and custom colours. Covered by `fromV1()` tests and an e2e that writes an old Book note while an applet runs.

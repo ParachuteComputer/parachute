@@ -9,8 +9,7 @@ const WALK = process.env.WALKTHROUGH_DIR;
 test.use({ storageState: "e2e/.signed-in.json" });
 const shot = async (page: Page, name: string) => { if (!WALK) return; await page.waitForTimeout(700); await page.screenshot({ path: `${WALK}/${name}.png` }); };
 
-const PROSE = `The starter wants feeding twice a day while the kitchen is cold. Rye takes it faster than white flour, and it smells
-of apples by the second morning.
+const PROSE = `The starter wants feeding twice a day while the kitchen is cold. Rye takes it faster than white flour, and it smells of apples by the second morning.
 
 Keep back a spoonful before each bake. The rest goes into the dough with warm water, salt, and time; nothing else.`;
 
