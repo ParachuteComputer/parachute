@@ -565,6 +565,15 @@ mod tests {
         assert!(super::find(app_at("0.1.9").handle(), feed, super::MAC_TARGET).await.unwrap().is_some());
         let feed = host(|b| mac_feed("0.1.9", &at(b, "b.tar.gz"), SIG_015)).await;
         assert!(super::find(app_at("0.1.10").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
+        // a build of next stays <major>.<minor>.<count> when tauri.conf.json moves to 0.9.1 (T-601): a Mac on 0.9.619
+        // takes 0.9.620. A 0.9.1-next.620 would not be taken: semver compares 0.9.1 with 0.9.619 first, and a
+        // pre-release reads below even its own release (0.9.620-next.1 below 0.9.620), so no suffix can lift it
+        let feed = host(|b| mac_feed("0.9.620", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.9.619").handle(), feed, super::MAC_TARGET).await.unwrap().is_some());
+        let feed = host(|b| mac_feed("0.9.1-next.620", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.9.619").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
+        let feed = host(|b| mac_feed("0.9.620-next.1", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find(app_at("0.9.620").handle(), feed, super::MAC_TARGET).await.unwrap().is_none());
 
         // no feed there: the way failed (the browser's dmg may still work)
         let gone = url::Url::parse("http://127.0.0.1:1/latest.json").unwrap();

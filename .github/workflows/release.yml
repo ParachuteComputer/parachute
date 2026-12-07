@@ -1,10 +1,11 @@
 name: Release
 # A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS, and makes a GitHub release with
-# RELEASE-NOTES.md as its notes: a plain version (v0.9.0) is a regular release, the one Obtainium and GitHub's "latest"
-# take; a version with a hyphen (v0.9.1-rc.1) is a pre-release. Run by hand (workflow_dispatch) it is a dry run: the
-# same build, a *draft* release that nobody sees until it is published or deleted. The version must end in .0 (the Mac's patch
-# is the commit count: scripts/mac-version.sh), so today a release is v0.9.0, v0.10.0, … and regular; a hyphenated
-# version waits for mac-version.sh to take one. It also builds the bundle for Google Play (play.yml), kept as the
+# RELEASE-NOTES.md as its notes: a regular release, the one Obtainium and GitHub's "latest" take (a version with a hyphen,
+# v0.9.1-rc.1, would be a pre-release, once the Mac takes one: see below). Run by hand (workflow_dispatch) it is a dry run: the
+# same build, a *draft* release that nobody sees until it is published or deleted. Any <major>.<minor>.<patch> is a release (v0.9.0,
+# v0.9.1, …), and every file in it carries that version: the Mac's too (scripts/mac-version.sh --release; only builds
+# of next take the commit count, for their update feed). A hyphenated version is refused for now: the Mac's version
+# string takes numbers only. It also builds the bundle for Google Play (play.yml), kept as the
 # run's artifact. docs/STORES.md says how the app reaches the stores; docs/LAUNCH.md what a public launch still needs.
 #
 # The APK is signed with the play-test key, from four repository secrets (names in docs/LAUNCH.md):
@@ -26,7 +27,7 @@ defaults:
     shell: bash  # -eo pipefail: a failed build piped into tee still fails the step
 
 jobs:
-  # before any build: a tag must be the app's version and sit on next or main
+  # before any build: a tag must be the app's version and sit on next or main, and the version one the Mac takes
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -41,11 +42,16 @@ jobs:
           [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "tag $GITHUB_REF_NAME, but tauri.conf.json says $version" >&2; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/next || git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "tag $GITHUB_REF_NAME is on a commit that isn't on next or main" >&2; exit 1; }
+      # before any build: the version is one the Mac's build takes (numbers only)
+      - name: The Mac takes the version
+        run: echo "Mac version $(scripts/mac-version.sh --release)." >> "$GITHUB_STEP_SUMMARY"
 
   # signed and notarised when the five Apple secrets are set (mac.yml); the update feed is never passed: a release has none
   mac:
     needs: check
     uses: ./.github/workflows/mac.yml
+    with:
+      release: true  # the Mac's version is the release's (0.9.1), not the commit count
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
