@@ -563,7 +563,7 @@ pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http:
         return Err(refusal("refused", "That Parachute asks to wait a moment before trying again."));
     }
     if status != 200 {
-        return Err(refusal("refused", format!("The hub wouldn't open a session for the key ({status}).")));
+        return Err(refusal("refused", format!("That Parachute wouldn't open a session for the key ({status}).")));
     }
     // the link must be the door's own verify step, on the origin signed in to: anything else isn't followed
     let link = body
@@ -628,7 +628,7 @@ pub async fn key_sign_in<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, key
 /// Put a hub's session in the calling webview and say where on the hub to go next.
 async fn plant_and_go<R: Runtime>(webview: &Webview<R>, origin: &url::Url, session: Session) -> Result<SignedIn, Refusal> {
     for raw in &session.set_cookies {
-        plant_cookie(&webview, &origin, raw).await.map_err(|_| refusal("refused", "The hub's session couldn't be kept in the app."))?;
+        plant_cookie(&webview, &origin, raw).await.map_err(|_| refusal("refused", "That Parachute's session couldn't be kept in the app."))?;
     }
     let go = on_hub(&origin, &session.redirect).ok_or_else(|| refusal("refused", "That Parachute's answer wasn't a sign-in."))?;
     Ok(SignedIn { go: go.to_string() })

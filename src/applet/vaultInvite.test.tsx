@@ -65,7 +65,7 @@ describe("Invite › Send on Parachute Cloud: what shows is what this Send did",
     expect(last().error).toBe(false);
     expect(last().text).toContain("Priya");
 
-    invite.mockRejectedValueOnce(new Error("Parachute's sign-in to shared has ended. Sign in again from Settings."));
+    invite.mockRejectedValueOnce(new Error("Parachute's sign-in to shared has ended. Sign in again in Settings › Vaults."));
     await send("jo@example.com", "Jo");
     expect(last().error).toBe(true);
     expect(screen.queryByText(/^Sent to /)).toBeNull();

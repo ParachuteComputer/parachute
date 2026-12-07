@@ -23,14 +23,10 @@ const SCAN_TARGETS = [
   "src/copy",
 ] as const;
 
-/** Files in those folders that hold no person's words, each with why (kept short and explicit, like the allowlist). */
+/** Files in those folders that hold no person's words at all, each with why. Kept to code held as a string: words in
+ *  any other file are scanned, and a technical one is allowlisted by its exact words below. */
 const SKIP_FILES: Record<string, string> = {
   "src/applet/kits/frameKit.ts": "the frame kit's own JavaScript, held as one string: code, not copy",
-  "src/applet/pointer.ts": "contract errors for applet authors, where `hub` is the pointer record's own field name",
-  "src/applet/services.ts": "contract errors for applet authors: a Parachute hub as a services address, in the protocol's words",
-  "src/applet/signals.ts": "contract errors for applet authors: a signal's `via` naming a Parachute hub, in the protocol's words",
-  "src/applet/techne.ts": "contract errors for applet authors: `techne.at` naming a Parachute hub, in the protocol's words",
-  "src/kit/conformance.ts": "the kit conformance checker's findings, read by applet authors and tests",
 };
 
 const BANNED: { word: string; re: RegExp }[] = [
@@ -73,6 +69,37 @@ const ALLOWLIST: { file: string; word: string; match: RegExp; reason: string }[]
     word: "nsec",
     match: /^nsec1…$/,
     reason: "Advanced Nostr key import placeholder shows the expected nsec1… prefix format.",
+  },
+  // contract errors for applet authors (the applet's code reads them, never a person), where `hub` is the protocol's word
+  {
+    file: "src/applet/pointer.ts",
+    word: "hub",
+    match: /^(a pointer is \{hub, vault|hub is the other hub's address|vault is the vault's name on that hub)/,
+    reason: "Pointer contract errors name the pointer record's own `hub` field for applet authors.",
+  },
+  {
+    file: "src/applet/services.ts",
+    word: "hub",
+    match: /is a Parachute hub, which no applet reaches as a service$/,
+    reason: "Services contract error for applet authors: an address that is a Parachute hub, in the protocol's words.",
+  },
+  {
+    file: "src/applet/signals.ts",
+    word: "hub",
+    match: /^: via is a Parachute hub$/,
+    reason: "Signals contract error for applet authors: a signal's `via` naming a Parachute hub.",
+  },
+  {
+    file: "src/applet/techne.ts",
+    word: "hub",
+    match: /^techne\.at is a Parachute hub, not Techne$/,
+    reason: "Techne contract error for applet authors: `techne.at` naming a Parachute hub.",
+  },
+  {
+    file: "src/kit/conformance.ts",
+    word: "hub",
+    match: /the hub's transcript marker handled itself/,
+    reason: "Kit conformance finding read by applet authors and tests, not shown in the app.",
   },
 ];
 

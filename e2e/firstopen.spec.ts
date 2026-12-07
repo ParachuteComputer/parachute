@@ -7,7 +7,7 @@ import { VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 const KEPT = "parachute.applets.selftest.v1";
-const vaultUi = (page: Page) => page.frameLocator(`iframe.applet-frame:visible:not([title="Sandbox self-test"])`);
+const vaultUi = (page: Page) => page.frameLocator(`iframe.applet-frame:visible:not([title="Applet self-test"])`);
 
 test("a first start opens Vault at once beside the running self-test, and the self-test's probes don't stop it", async ({ page }) => {
   test.setTimeout(90_000);
@@ -16,7 +16,7 @@ test("a first start opens Vault at once beside the running self-test, and the se
   await page.goto(`/v/${VAULT}/a/parachute%3Avault`);
   // (Vault opens where the person left it, T-476: on a wide screen that can be a note beside the list, a second heading)
   await expect(vaultUi(page).getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 5_000 });
-  await expect(page.locator('iframe[title="Sandbox self-test"]')).toHaveCount(1);
+  await expect(page.locator('iframe[title="Applet self-test"]')).toHaveCount(1);
   // the self-test was still running then, and finishes: it keeps its result, and Vault was never stopped
   expect(await page.evaluate((k) => localStorage.getItem(k), KEPT)).toBeNull();
   await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), KEPT), { timeout: 45_000 }).not.toBeNull();

@@ -61,13 +61,15 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // opens with its Sign in again ready for them, a sign-in for this vault alone
   const [params] = useSearchParams();
   const again = params.get("again") === v.key;
+  // each arrival counts, the screen already open or not (the route stays mounted across ?again= taps)
+  const arrival = useLocation().key;
   const more = useRef<HTMLDetailsElement>(null), againButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!again || !more.current) return;
     more.current.open = true;
     againButton.current?.focus({ preventScroll: true });
     more.current.scrollIntoView?.({ block: "center" });
-  }, [again]);
+  }, [again, arrival]);
   const g = deviceGrants();
   // the applets allowed here, by name, as Applets lists them: read again when the vault's applets are, and when a grant
   // here comes or goes (a Revoke in Applets, on this screen)

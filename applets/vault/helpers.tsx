@@ -81,11 +81,9 @@ export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault
 export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v: { key?: string; name: string; mine: boolean }; onRetry: () => void; children: string }) {
   if (refused(error)) {
     const signIn = (app as { signInAgain?: (o?: { vault?: string; settings?: boolean }) => Promise<boolean> }).signInAgain;
-    const go = (settings = false) => { if (typeof signIn === "function") void signIn({ ...(v.key ? { vault: v.key } : {}), ...(settings ? { settings: true } : {}) }).catch(() => false); };
-    const action = typeof signIn === "function" ? <>
-      <Button kind="primary" small onClick={() => go(false)}>Sign in again</Button>
-      {!v.mine && <Button kind="plain" small onClick={() => go(true)}>Manage in Settings</Button>}
-    </> : undefined;
+    const go = () => { if (typeof signIn === "function") void signIn(v.key ? { vault: v.key } : {}).catch(() => false); };
+    // the app's Sign in again opens this vault's row in Settings › Vaults, which has Sign out too: one action, as the app's screens
+    const action = typeof signIn === "function" ? <Button kind="primary" small onClick={() => go()}>Sign in again</Button> : undefined;
     return <Problem onRetry={onRetry} action={action}>{v.mine
       ? `Parachute's sign-in to ${v.name} has ended.`
       : `You no longer reach ${v.name}. Its owner may have ended your access.`}</Problem>;
