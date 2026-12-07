@@ -16,7 +16,9 @@
 .pa-list { margin: 0 0 var(--gap); }
 .pa-list-label { margin: 0 0 6px; font: 600 var(--fs-label)/1.2 var(--sans); letter-spacing: 0.01em; color: var(--ink-muted); }
 .pa-list ul { list-style: none; margin: 0; padding: 0; border-top: var(--divider-w) solid var(--line); }
-.pa-list li { position: relative; content-visibility: auto; contain-intrinsic-size: auto 3.6em; }
+/* an unrendered row is guessed a little taller than a row with a meta line (about 3.9em): a guess under the real height
+   leaves a scroll to the end short of it, one over is clamped by the browser */
+.pa-list li { position: relative; content-visibility: auto; contain-intrinsic-size: auto 4.2em; }
 .pa-row { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; width: 100%;
   min-height: var(--row); padding: calc(var(--gap) * .65) var(--pa-row-pad-x, 0px);
   border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }

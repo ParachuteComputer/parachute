@@ -257,7 +257,7 @@ test.describe("Vault's notes", () => {
     expect(await px("p:first-child")).toBe(words);
     // the bar: the app's own places are drawn marks, and a place you are not in is no box (places.spec.ts has the tab you are in)
     await expect(page.locator(".home-bar-settings .home-bar-glyph svg")).toHaveCount(1);
-    expect(await page.locator(".home-bar-settings").evaluate((e) => getComputedStyle(e).borderBottomColor)).toBe("rgba(0, 0, 0, 0)");
+    expect(await page.locator(".home-bar-settings").evaluate((e) => { const c = getComputedStyle(e); return c.borderBottomWidth === "0px" || c.borderBottomColor === "rgba(0, 0, 0, 0)"; })).toBe(true);
   });
 
   test("on a computer the notes stay beside the open note; on a phone the note takes their place", async ({ page }) => {

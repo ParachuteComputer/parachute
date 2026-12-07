@@ -107,7 +107,10 @@ final class Drive: XCTestCase {
     /// The page fills the screen: the bar at the foot reaches its bottom edge (src-tauri/src/lib.rs full_screen_page;
     /// UIKit's default left the page 82pt short, and on the list of applets the bar floated with the page's own colour
     /// under it). Read from the screen itself: the accessibility frames of the bar didn't move with the page.
-    private func footOnTheBottom(file: StaticString = #filePath, line: UInt = #line) {
+    /// The bar at the foot reaches the screen's bottom edge, under the home indicator: the colour at the bottom-left corner
+    /// is the bar's own, as it is beside the bar's places (T-589: the bar sits on the page's ground under a hairline, so
+    /// it is compared with itself, not with the page). `place` is one of the bar's places, to find the bar's height.
+    private func footOnTheBottom(_ place: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         guard let cg = XCUIScreen.main.screenshot().image.cgImage else { return XCTFail("no screenshot", file: file, line: line) }
         func colour(_ x: Int, _ y: Int) -> [Int] {
             var px = [UInt8](repeating: 0, count: 4)
@@ -116,11 +119,14 @@ final class Drive: XCTestCase {
             ctx.draw(cg, in: CGRect(x: -x, y: -(cg.height - 1 - y), width: cg.width, height: cg.height))
             return px.prefix(3).map { Int($0) }
         }
-        // the bottom-left corner (the bar, or the page under a floating bar) against the page beside the list
-        let bottom = colour(4, cg.height - 4), page = colour(4, cg.height / 2)
-        let apart = zip(bottom, page).map { abs($0 - $1) }.reduce(0, +)
-        print("the foot's corner \(bottom), the page \(page): \(apart) apart")
-        XCTAssertGreaterThan(apart, 8, "the screen's bottom edge is the page's colour: the bar at the foot doesn't reach it", file: file, line: line)
+        let scale = CGFloat(cg.height) / XCUIScreen.main.screenshot().image.size.height
+        let barY = Int(place.frame.midY * scale)
+        XCTAssertLessThan(barY, cg.height - 8, "the bar's places sit at the foot", file: file, line: line)
+        // the bottom-left corner against the bar's own ground, beside its places (x 4 is left of the first place)
+        let bottom = colour(4, cg.height - 4), bar = colour(4, barY)
+        let apart = zip(bottom, bar).map { abs($0 - $1) }.reduce(0, +)
+        print("the foot's corner \(bottom), the bar \(bar): \(apart) apart")
+        XCTAssertLessThanOrEqual(apart, 8, "the screen's bottom edge isn't the bar's colour: the bar at the foot doesn't reach it", file: file, line: line)
     }
 
     func testSignInAndRooms() {
@@ -162,7 +168,7 @@ final class Drive: XCTestCase {
         for _ in 0..<3 where !list.exists { tab.tap(); _ = list.waitForExistence(timeout: 20) }
         wait("write it down, say it, or record as long as you like", 30)
         shot("05-applets")
-        footOnTheBottom()
+        footOnTheBottom(tab)
 
         // Rooms, in the list of applets: its card asks once; Allow asks for Face ID (keyring.rs, through LocalAuthentication)
         let rooms = any("label CONTAINS %@", "your rooms on a Buzz relay")

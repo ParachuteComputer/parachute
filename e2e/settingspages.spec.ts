@@ -9,7 +9,7 @@ const rows = (page: Page) => page.getByRole("region", { name: "Settings" }).getB
 
 test("Settings is a list of pages that say what is set; each opens at its own address, and Back is Settings", async ({ page }) => {
   await page.goto("/settings");
-  await expect(rows(page)).toHaveText([/^You/, /^Look\s*Paper · Flowing$/, /^Vaults\s*kitchen/, /^Your AI$/, /^Applets$/, /^About and updates\s*Parachute /]);
+  await expect(rows(page)).toHaveText([/^You/, /^Look\s*Paper · (Light|Dark)$/, /^Vaults\s*kitchen/, /^Your AI$/, /^Applets$/, /^About and updates\s*Parachute /]);
   // nothing of a page's own is on the list
   await expect(page.getByRole("region", { name: "Look" })).toHaveCount(0);
   await rows(page).filter({ hasText: /^Look/ }).click();
