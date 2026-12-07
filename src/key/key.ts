@@ -1,22 +1,33 @@
 // The person's Nostr key, as the web side sees it: its public half and what can be asked of it. The key itself lives in
-// the shell's native side (src-tauri/src/key.rs, pairing.rs, door.rs) and never comes here. Only the shell's own
-// screens use this module; the frame and applets can't reach it (src/frame/boundary.test.ts, and they have no bridge).
+// the shell's native side (src-tauri/src/key.rs, pairing.rs, door.rs); it comes here only as the recovery key, when the
+// person asks to back it up (`backupKey`, behind the device unlock), and goes no further than that screen. Only the
+// shell's own screens use this module; the frame and applets can't reach it (src/frame/boundary.test.ts,
+// src/key/keyBoundary.test.ts, and they have no bridge).
 import { useSyncExternalStore } from "react";
 import { inShell } from "../vault/oauth";
 import { cleanVaultNames } from "../vault/address";
 import { HOME_WAIT_MS, rpcAnswer, type Parachute } from "../vault/parachute";
+import { forgetOwnKey } from "../applet/approvalStore";
 
 export type KeyInfo = { npub: string };
 /** Why a key sign-in didn't happen (src-tauri/src/door.rs `Refusal`). */
 export type Refusal = { code: "no_key" | "no_door" | "unknown_key" | "refused" | "unreachable" | "bad_hub" | "no_list" | "no_vaults"; message: string };
 
+/** The test build's stand-in for a device's key store (services/e2eKeys.ts), when the test asks for one. */
+const testKeys = () => import.meta.env.VITE_E2E_SIGNER === "1" && !inShell() && typeof window !== "undefined"
+  && (window as unknown as { __parachuteE2EKeyStore?: boolean }).__parachuteE2EKeyStore === true;
+
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (import.meta.env.VITE_E2E_SIGNER === "1" && testKeys() && /^(key_(status|create|import|forget|backup))$/.test(cmd)) {
+    const { e2eKeyCommand } = await import("../services/e2eKeys");
+    return e2eKeyCommand(cmd, args) as Promise<T>;
+  }
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
 
 /** Keys live in the app on a device (the shell), not in a browser tab. */
-export const keysHere = () => inShell();
+export const keysHere = () => inShell() || testKeys();
 
 // What the screens show: `undefined` until read, then the key or null; `problem` when a key is stored but can't be read.
 let known: KeyInfo | null | undefined;
@@ -51,9 +62,11 @@ export function useKeyProblem(): KeyProblem | null {
 async function changing<T extends KeyInfo | void>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
     const k = await invoke<T>(cmd, args);
+    forgetOwnKey();
     set(k ? (k as KeyInfo) : null);
     return k;
   } catch (e) {
+    forgetOwnKey();
     await read();
     throw e;
   }
@@ -61,6 +74,9 @@ async function changing<T extends KeyInfo | void>(cmd: string, args?: Record<str
 export const createKey = () => changing<KeyInfo>("key_create");
 export const importKey = (secret: string) => changing<KeyInfo>("key_import", { secret });
 export const forgetKey = () => changing<void>("key_forget");
+/** The recovery key, for the person to keep: after this device's passcode (when it keeps one) and the device unlock,
+ *  except right after the key was made here (key.rs `key_backup`). Show it, never keep it. */
+export const backupKey = (passcode: string | null) => invoke<string>("key_backup", { passcode });
 
 export const pairStart = (link: string) => invoke<{ id: number; sas: string }>("pair_start", { link });
 export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { id });

@@ -97,6 +97,11 @@ import { heldIn, KEEPS_NOTES, pickToSign, reachOf, type VaultRef } from "../appl
 import { CircleTicks } from "./CircleTicks";
 import { setDevicePick } from "../applet/pickStore";
 import { createTechneModule } from "../applet/modules/techne";
+import { keysHere, useKey } from "../key/key";
+import { needsKey } from "../key/needsKey";
+import { KeyNeeded } from "../key/KeyNeeded";
+import { TechneKeyStep } from "../key/TechneKeyStep";
+import { accountPageOf, techneHost } from "../applet/techne";
 import { techneDeps } from "../shell/techneDeps";
 import { lineOptions, useKeyring } from "../services/keyring";
 import { launchOf, vaultLaunchOf } from "../services/notifyLink";
@@ -257,6 +262,13 @@ export default function AppletScreen() {
   const kept = useKept();
   // shown again after being kept hidden: its note is read again (below), quietly while nothing changed
   const [recheck, setRecheck] = useState(0);
+  // this device's key: an applet that needs it, opened with none here, offers it first (key/KeyNeeded.tsx); `keyFlow`
+  // keeps that card through the backup step after Make your key
+  const deviceKey = useKey();
+  const [keyFlow, setKeyFlow] = useState(false);
+  // Techne said this key can't sign in yet (key/TechneKeyStep.tsx); `frameRun` starts the applet again once it can
+  const [techneStep, setTechneStep] = useState(false);
+  const [frameRun, setFrameRun] = useState(0);
   const rechecked = useRef(0);
   const was = useRef({ loaded, keys });
   was.current = { loaded, keys };
@@ -710,7 +722,7 @@ export default function AppletScreen() {
   const techne = useMemo(() => (rec && entry?.techne ? techneDeps({ techne: entry.techne, name: entry.manifest.name, subject: subjectOf(rec.key, entry.noteId),
     // only while it is allowed here: a frame still going for a moment after Revoke holds nothing
     now: () => (grants.record(subjectOf(rec.key, entry.noteId)) ? techneNow.current : null),
-    confirm: (q) => sheetsRef.current.confirm(q), shell: () => sheetsRef.current.shell }) : null), [rec?.key, allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    confirm: (q) => sheetsRef.current.confirm(q), shell: () => sheetsRef.current.shell, notLinked: () => setTechneStep(true) }) : null), [rec?.key, allowedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => techne?.close(), [techne]);
   // left (another applet, the launcher, the shell's Back): whatever this applet was managing ends with it
   const managing = rec && entry ? subjectOf(rec.key, entry.noteId) : null;
@@ -1053,6 +1065,11 @@ export default function AppletScreen() {
   if (loaded.state === "refused") return shell(<div className="card" role="alert"><p>This applet can't open. It was not run: {loaded.error}.</p>{plainNote}</div>);
   if (loaded.state === "newer") return shell(<div className="card" role="status"><p><strong>{updateLine(loaded.entry.manifest.name)}</strong></p><p className="quiet">It was made for a newer Parachute than this one, so nothing of it ran here{loaded.entry.newerWhy ? ` (${loaded.entry.newerWhy})` : ""}.</p>{plainNote}</div>);
   if (!entry || !keys || !subject) return null;
+  // the first place an email-only person meets keys: an applet that talks on Buzz or Techne as them, on a device with
+  // no key yet. Make one (and back it up), pair it, or paste a recovery key; then the applet goes on as it would have
+  const keyNeed = keysHere() ? needsKey(entry) : null;
+  if (keyNeed && deviceKey === undefined) return shell(<p className="quiet" role="status">Opening…</p>);
+  if (keyNeed && (deviceKey === null || keyFlow)) return shell(<KeyNeeded name={name} need={keyNeed} onMaking={setKeyFlow} onDone={() => setKeyFlow(false)} />);
 
   // Connect left the bar: at the top of Vault (Parachute's, or the person's copy), one line until an AI has written here
   const missing = bundleMissing(), missingNewer = missing ? bundleNewer(missing) : null;
@@ -1204,7 +1221,9 @@ export default function AppletScreen() {
     {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}
-    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
+    {techneStep && entry.techne && techne && <TechneKeyStep name={name} npub={deviceKey?.npub ?? null} host={techneHost(entry.techne)} account={accountPageOf(entry.techne)}
+      onCheck={async () => { const ok = await techne.check(); if (ok) { setTechneStep(false); setFrameRun((n) => n + 1); } return ok; }} onClose={() => setTechneStep(false)} />}
+    {router && page && savedNow && <AppletFrame key={`${keys.html}:${handed?.note.id ?? ""}:${embedsKey}:${pickNow.key}:${frameRun}`} html={page} title={name} router={router} grant={grant} ready={ready} onSession={onSession} onElement={(el) => { frameEl.current = el; }} height={sized ? Math.max(hostHeight.h, 80) : undefined} />}
     {sheets.ui}
     {picking && <PickSheet name={name} initial={picking.add && !pickNow.reach.some((r) => r.hub === picking.add!.hub && r.vault === picking.add!.vault) ? [...pickNow.reach, picking.add] : pickNow.reach}
       onSave={savePick} onCancel={() => { picking.done?.(false); setPicking(null); setPickError(null); }} error={pickError} passcode={needsPasscode ? { value: passcode, set: setPasscode } : null}

@@ -20,7 +20,14 @@ export type TechneShell = {
   now: () => { grantKey: string; code: string; asks: string; approval: Subject; under: number | null; circles: readonly string[] } | null;
   confirm: (q: { title: string; body: string; act: string }) => Promise<"yes" | "no" | "untapped">;
   shell: () => Shell;
+  /** Techne answered that this key can't sign in (403 access_denied: it isn't on the person's account, or its switch
+   *  is off): the screen shows the person how to turn it on (key/TechneKeyStep.tsx). */
+  notLinked?: () => void;
 };
+
+/** Techne's own no to a program sign-in (program.rs `Doors::Door`, e2eNative): turn the switch on. */
+export const keyNotLinked = (r: { status: number; body: unknown }) =>
+  r.status === 403 && !!r.body && typeof r.body === "object" && (r.body as { error?: unknown }).error === "access_denied";
 
 /** A taking back, whatever becomes of its signature: this device never takes an approval made before it again (as
  *  approvalStore.ts `takeBack` does for an applet), then the signed one tells every other device. */
@@ -57,7 +64,7 @@ export async function takeBackTechne(o: Pick<TechneShell, "subject" | "name"> & 
   await deviceTechne().takeBack(o.subject, cap, signed);
 }
 
-export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
+export function techneDeps(o: TechneShell): TechneDeps & { close(): void; check(): Promise<boolean> } {
   const writes = o.techne.can.filter(isWrite);
   let broker: Promise<Broker | null> | null = null;
   // the circles ticked now (in the applet's signed approval): a new pick opens a new broker with them
@@ -82,7 +89,9 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
     const service = serviceOf(nsid);
     const r = await b.fetch({ service, path: `${nsid}${q ? `?${q}` : ""}`, method: http, as: "json",
       ...(http === "POST" ? { headers: { "content-type": "application/json" }, body: JSON.stringify(input ?? {}) } : {}) });
-    return { status: r.status, body: r.body };
+    const res = { status: r.status, body: r.body };
+    if (keyNotLinked(res)) o.notLinked?.();
+    return res;
   };
   return {
     held: async () => { const n = o.now(); return n ? deviceTechne().held(o.subject, n.grantKey, writes, await signedFor(o)) : new Set(); },
@@ -98,6 +107,8 @@ export function techneDeps(o: TechneShell): TechneDeps & { close(): void } {
       if (r.status !== 200 || typeof b.did !== "string") throw new Error(`Techne didn't sign you in (${r.status})`);
       return { did: b.did, ...(typeof b.handle === "string" ? { handle: b.handle } : {}) };
     },
+    /** Does Techne let this key sign in now? (Check again, on the key step: the shell's own who-am-I, signed.) */
+    check: async () => (await send("GET", WHO_AM_I, {}, undefined)).status === 200,
     close: () => { void broker?.then((b) => b?.close()); broker = null; },
   };
 }

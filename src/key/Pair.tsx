@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Bar } from "../ui/Bar";
 import { errorText, pairCancel, pairConfirm, pairStart } from "./key";
 import { deviceAgent } from "../shell/agent";
+import { backPath } from "./needsKey";
 
 type Step = "link" | "scanning" | "connecting" | "code" | "receiving";
 const isLink = (s: string) => s.trim().startsWith("nostrpair://");
@@ -13,6 +14,9 @@ const canScan = () => /Android|iPhone|iPad/i.test(deviceAgent());
  *  both show a 6-digit code, the person checks they match, and the key comes over encrypted (src-tauri/src/pairing.rs). */
 export default function Pair() {
   const nav = useNavigate();
+  // where to go once the key is here: an applet that asked for it (key/KeyNeeded.tsx), or the start
+  const back = backPath(useSearchParams()[0].get("back"));
+  const others = back ? `/key?back=${encodeURIComponent(back)}` : "/key";
   const [link, setLink] = useState("");
   const [step, setStep] = useState<Step>("link");
   const [sas, setSas] = useState("");
@@ -53,7 +57,7 @@ export default function Pair() {
     try {
       await pairConfirm(id);
       pairing.current = null;
-      if (live.current) nav("/", { replace: true });
+      if (live.current) nav(back ?? "/", { replace: true });
     } catch (e) { if (pairing.current !== id) return; /* the person cancelled: nothing to report */ pairing.current = null; if (live.current) { say(e); setLink(""); setStep("link"); } }
   }
   async function cancel(codesDiffer: boolean) {
@@ -66,7 +70,7 @@ export default function Pair() {
 
   return (
     <main className="screen">
-      <Bar title="Pair your key" back={step === "link" ? "/key" : undefined} />
+      <Bar title="Pair your key" back={step === "link" ? (back ?? "/key") : undefined} />
       <section className="card stack">
         {(step === "link" || step === "connecting" || step === "scanning") && <>
           <ol className="steps">
@@ -93,7 +97,7 @@ export default function Pair() {
         </>}
         {error && <p className="error" role="alert">{error}</p>}
       </section>
-      {step === "link" && <p className="screen-foot quiet small">Your key travels encrypted end to end and is kept in this device's secure storage. <Link to="/key">Other ways to get a key</Link></p>}
+      {step === "link" && <p className="screen-foot quiet small">Your key travels encrypted end to end and is kept in this device's secure storage. <Link to={others}>Other ways to get a key</Link></p>}
     </main>
   );
 }
