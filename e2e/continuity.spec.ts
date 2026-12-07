@@ -61,7 +61,7 @@ test("a capture: Open goes straight to it in Vault, its first line said once; it
   await shot(page, "03-vault-today");
 });
 
-test("a capture's row opens it in one tap; Sort, beside it, moves it or gives it a type; More shows past twelve", async ({ page }) => {
+test("a capture's row opens it in one tap; its mode button, beside it, moves it or gives it a type; More shows past twelve", async ({ page }) => {
   for (let i = 1; i <= 13; i++) { const r = await api(hub(), "POST", "notes", { path: `Inbox/Row ${i} ${stamp}`, content: `Row ${i} ${stamp}\nsecond line ${i}` }) as Row; made.add(r.id); }
   await openCapture(page);
   const list = capture(page).getByRole("region", { name: "Captured" });
@@ -70,7 +70,7 @@ test("a capture's row opens it in one tap; Sort, beside it, moves it or gives it
   await expect(list.getByRole("button", { name: new RegExp(`^Row 13 ${stamp}`) })).toContainText("second line 13");
   await list.getByRole("button", { name: "More" }).click();
   await expect(list.getByRole("listitem")).toHaveCount(13);
-  await list.getByRole("button", { name: `Sort Row 13 ${stamp}` }).click();
+  await list.getByRole("button", { name: `Move Row 13 ${stamp} to mode` }).click();
   await expect(capture(page).getByRole("dialog", { name: `Row 13 ${stamp}` }).getByRole("button", { name: "Move to…" })).toBeVisible();
   await shot(page, "04-sort");
   await page.keyboard.press("Escape");

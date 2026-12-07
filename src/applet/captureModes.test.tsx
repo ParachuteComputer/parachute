@@ -1,0 +1,481 @@
+// Red-first unit tests for T-593: Capture as a configurable mode-based entry space.
+// Covers:
+//   - Path template resolution ({year}, {month}, {day}, {date}) in local time & folder sanitization
+//   - Backwards-compatible migration of legacy Settings/Capture notes (folder/type/tag/chips)
+//   - Mode switching before save, during active voice recording, and after save (in-place move + tag/type swap)
+//   - Preserving unrelated user tags/types and handling path_taken collisions cleanly
+//   - Sitting persistence vs fresh-open reset to default mode
+// @vitest-environment jsdom
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import React from "react";
+import * as JSXRuntime from "react/jsx-runtime";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { transpile } from "./code";
+import * as KitParts from "../kit/parts";
+import * as KitScreen from "../kit/screen";
+import * as KitData from "../kit/parts-data";
+import * as KitFigures from "../kit/parts-figures";
+import * as KitSettings from "../kit/settings";
+import * as KitNote from "../kit/parts-note";
+import { Drawer } from "../kit/drawer";
+import { when } from "../kit/when";
+
+configure({ asyncUtilTimeout: 5000 });
+
+type Rec = { id: string; path: string; updatedAt: string; createdAt: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[] };
+const HERE = "kitchen";
+let recs: Map<string, Rec>;
+let n = 0;
+const stamp = () => `2026-12-07T10:${String(Math.floor(++n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`;
+const conflict = (msg = "conflict: edited elsewhere") => Object.assign(new Error(msg), { status: 409 });
+const byId = (id: string) => [...recs.values()].find((r) => r.id === id);
+const inFolders = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Settings/Capture";
+
+function make(o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }): Rec {
+  if (recs.has(o.path)) throw conflict("path_taken: already exists");
+  const at = stamp();
+  const r: Rec = { id: `r${n}`, path: o.path, body: o.body, updatedAt: at, createdAt: at, fields: { ...(o.fields ?? {}) }, types: [...(o.types ?? [])], tags: [...(o.tags ?? [])] };
+  recs.set(r.path, r);
+  return r;
+}
+function change(id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Rec {
+  const r = byId(id);
+  if (!r) throw Object.assign(new Error("not found"), { status: 404 });
+  if (c.if_updated_at !== r.updatedAt) throw conflict();
+  const types = [...r.types.filter((t) => !c.types?.remove?.includes(t)), ...(c.types?.add ?? []).filter((t) => !r.types.includes(t))];
+  const tags = [...r.tags.filter((t) => !c.tags?.remove?.includes(t)), ...(c.tags?.add ?? []).filter((t) => !r.tags.includes(t))];
+  const next = { ...r, updatedAt: stamp(), body: c.body ?? r.body, fields: { ...r.fields, ...(c.fields ?? {}) }, types, tags };
+  recs.set(r.path, next);
+  return next;
+}
+const out = (r: Rec) => ({ ...r });
+
+const plainVal = (v: unknown) => v === null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || typeof v === "string";
+const validFields = (f?: Record<string, unknown>) => !f || Object.values(f).every((x) => plainVal(x) || (Array.isArray(x) && x.every((y) => y !== null && plainVal(y))));
+
+const vault = {
+  queryRecords: vi.fn(async (q: { pathPrefix?: string; limit?: number }) => {
+    if (!q.pathPrefix || !inFolders(q.pathPrefix)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    return [...recs.values()].filter((r) => r.path.startsWith(q.pathPrefix!)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, q.limit ?? 50).map(out);
+  }),
+  getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && inFolders(r.path) ? out(r) : null; }),
+  createRecord: vi.fn(async (o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => {
+    if (!inFolders(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!validFields(o.fields)) throw Object.assign(new Error("bad_params: fields must be plain values or arrays of plain values"), { status: 400 });
+    if ((o.types?.length && !(o.path.startsWith("Recordings/") && o.types.join() === "recording")) || o.tags?.length) throw Object.assign(new Error("its card names no such type"), { status: 403 });
+    return out(make(o));
+  }),
+  updateRecord: vi.fn(async (id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown> }) => {
+    const r = byId(id);
+    if (!r || !inFolders(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!validFields(c.fields)) throw Object.assign(new Error("bad_params: fields must be plain values or arrays of plain values"), { status: 400 });
+    return out(change(id, c));
+  }),
+  attach: vi.fn(async (id: string) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return {}; }),
+};
+const vaults = {
+  list: vi.fn(async () => [{ key: HERE, name: HERE, home: true, mine: true, level: "write", here: true }]),
+  types: vi.fn(async () => [{ name: "task", kind: "type", count: 2, description: null, fields: {} }, { name: "journal", kind: "type", count: 1, description: null, fields: {} }]),
+  folders: vi.fn(async () => [{ name: "Ideas", count: 2 }, { name: "Journal", count: 1 }]),
+  query: vi.fn(async (key: string, q: { path?: string; limit?: number }) => {
+    expect(key).toBe(HERE);
+    return { records: [...recs.values()].filter((r) => !q.path || r.path.startsWith(q.path)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, q.limit ?? 50).map(out), more: false };
+  }),
+  get: vi.fn(async (key: string, id: string) => { expect(key).toBe(HERE); const r = byId(id); if (!r) throw new Error("not found"); return out(r); }),
+  create: vi.fn(async (key: string, o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => { expect(key).toBe(HERE); return out(make(o)); }),
+  update: vi.fn(async (key: string, id: string, c: Parameters<typeof change>[1]) => { expect(key).toBe(HERE); return out(change(id, c)); }),
+  move: vi.fn(async (key: string, id: string, ifUpdatedAt: string, to: string, folder: string, name?: string) => {
+    expect(key).toBe(HERE); expect(to).toBe(HERE);
+    const r = byId(id)!;
+    if (r.updatedAt !== ifUpdatedAt) throw conflict();
+    const path = `${folder ? `${folder}/` : ""}${name ?? r.path.slice(r.path.lastIndexOf("/") + 1)}`;
+    if (recs.has(path)) throw conflict("path_taken: already exists");
+    recs.delete(r.path);
+    const moved = { ...r, path, updatedAt: stamp() };
+    recs.set(path, moved);
+    return { id, vault: HERE, path };
+  }),
+};
+
+const toasts: { text: string; error: boolean }[] = [];
+const keptHere = new Map<string, unknown>();
+const saved = { get: (k: string) => keptHere.get(k), set: vi.fn((k: string, v: unknown) => { if (v === null) keptHere.delete(k); else keptHere.set(k, v); }) };
+
+/** Controllable voice recorder mock so tests can switch modes WHILE recording is active. */
+let pendingRecord: {
+  note?: (body: string, at: Date) => Promise<{ id: string }>;
+  resolve: (v: { note: { id: string }; type: string; duration: number; parts: number } | null) => void;
+} | null = null;
+let autoFinishVoice = true;
+
+const voice = {
+  record: vi.fn((o: { note?: (body: string, at: Date) => Promise<{ id: string }> }) => {
+    if (autoFinishVoice) {
+      return (async () => {
+        const made = await o.note!("_Transcript pending (part 1)._", new Date(2026, 11, 7, 9, 30));
+        await vault.attach(made.id);
+        return { note: made, type: "audio/ogg", duration: 15, parts: 1 };
+      })();
+    }
+    return new Promise<{ note: { id: string }; type: string; duration: number; parts: number } | null>((resolve) => {
+      pendingRecord = { note: o.note, resolve };
+    });
+  }),
+};
+
+const kit: Record<string, unknown> = {
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when,
+  link: { open: vi.fn(async () => true) },
+  toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
+  ready: vi.fn(async () => ({})),
+  onBack: vi.fn(() => () => {}),
+  onLaunch: vi.fn(() => () => {}),
+  onOpen: vi.fn(() => () => {}),
+  vault, vaults,
+};
+(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice };
+
+async function loadModule(file: string): Promise<Record<string, unknown>> {
+  const full = join(process.cwd(), "applets", file);
+  const compiled = await transpile(readFileSync(full, "utf8"), "tsx");
+  if (!compiled.ok) throw new Error(`applets/${file} failed to compile: ${compiled.error}`);
+  const own = new Map<string, Record<string, unknown>>();
+  for (const m of compiled.js.matchAll(/require\(['"]\.\/([a-z-]+)['"]\)/g)) own.set(`./${m[1]}`, await loadModule(`capture/${m[1]}.tsx`));
+  const loaded: Record<string, unknown> = {};
+  new Function("require", "exports", compiled.js)((id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : own.get(id) ?? (() => { throw new Error(id); })()), loaded);
+  return loaded;
+}
+
+const captureMod = await loadModule("capture.tsx");
+const Capture = captureMod.default as React.ComponentType;
+const modesMod = existsSync(join(process.cwd(), "applets", "capture", "modes.tsx")) ? await loadModule("capture/modes.tsx") : null;
+
+const box = () => screen.getByLabelText("Write it down");
+async function captureText(text: string) {
+  fireEvent.change(box(), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(box()).toHaveProperty("value", ""));
+}
+const paths = () => [...recs.keys()].sort();
+async function settle() {
+  await screen.findByRole("heading", { name: "Capture" });
+  await waitFor(() => expect(vault.queryRecords.mock.calls.length + vaults.query.mock.calls.length).toBeGreaterThan(0));
+}
+
+beforeEach(() => { recs = new Map(); keptHere.clear(); n = 0; pendingRecord = null; autoFinishVoice = true; });
+afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
+
+describe("Mode path template resolution, sanitization, and legacy migration", () => {
+  it("resolves {year}, {month}, {day}, {date} in local time and sanitizes invalid templates to Inbox/", () => {
+    expect(modesMod, "applets/capture/modes.tsx should exist").toBeTruthy();
+    const resolveFolderTemplate = modesMod!.resolveFolderTemplate as (tpl: string, at?: Date) => string;
+    const sanitizeFolderTemplate = modesMod!.sanitizeFolderTemplate as (tpl: string) => string | null;
+
+    const at = new Date(2026, 11, 7, 14, 5); // 2026-12-07 local time
+    expect(resolveFolderTemplate("Journal/{year}/{month}-{day}/", at)).toBe("Journal/2026/12-07/");
+    expect(resolveFolderTemplate("Daily/{date}", at)).toBe("Daily/2026-12-07/");
+    expect(resolveFolderTemplate("/Work/Logs/", at)).toBe("Work/Logs/");
+    expect(resolveFolderTemplate("", at)).toBe("Inbox/");
+
+    // Invalid / dangerous templates rejected by sanitize and fall back to Inbox/ on resolve
+    expect(sanitizeFolderTemplate("../Secrets")).toBeNull();
+    expect(sanitizeFolderTemplate("Work/../Inbox")).toBeNull();
+    expect(sanitizeFolderTemplate("Settings/Capture")).toBeNull();
+    expect(sanitizeFolderTemplate("Applets/Hack")).toBeNull();
+    expect(sanitizeFolderTemplate("Journal/{unknown}/")).toBeNull();
+    expect(sanitizeFolderTemplate("Journal/{year/")).toBeNull();
+    expect(resolveFolderTemplate("../Settings/", at)).toBe("Inbox/");
+    expect(resolveFolderTemplate("Journal/{bad}/", at)).toBe("Inbox/");
+  });
+
+  it("provides the 4 starter modes by default and preserves legacy Settings/Capture custom folder/type/tag as the default mode", () => {
+    expect(modesMod, "applets/capture/modes.tsx should exist").toBeTruthy();
+    const resolveModes = modesMod!.resolveModes as (raw: Record<string, unknown>, saved: boolean) => { modes: { id: string; name: string; folder: string; type?: string; tags?: string[] }[]; defaultMode: string };
+
+    // Fresh vault: 4 starter modes, Inbox default
+    const fresh = resolveModes({ folder: "Inbox/", chips: [], put: true, type: "", tag: "", modes: [], defaultMode: "" }, false);
+    expect(fresh.modes.map((m) => m.id)).toEqual(["inbox", "journal", "work-log", "brainstorming"]);
+    expect(fresh.defaultMode).toBe("inbox");
+    expect(fresh.modes[1]).toMatchObject({ id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] });
+    expect(fresh.modes[2]).toMatchObject({ id: "work-log", name: "Work log", folder: "Work/", tags: ["work-log"] });
+    expect(fresh.modes[3]).toMatchObject({ id: "brainstorming", name: "Brainstorming", folder: "Brainstorming/", tags: ["brainstorm"] });
+
+    // Legacy user with custom folder/type/tag: preserved seamlessly as default mode!
+    const legacy = resolveModes({ folder: "Ideas/", chips: ["task"], put: true, type: "task", tag: "captured", modes: [], defaultMode: "" }, true);
+    expect(legacy.defaultMode).toBe("ideas");
+    expect(legacy.modes[0]).toMatchObject({ id: "ideas", name: "Ideas", folder: "Ideas/", type: "task", tags: ["captured"] });
+    expect(legacy.modes.map((m) => m.id)).toContain("inbox");
+    expect(legacy.modes.map((m) => m.id)).toContain("journal");
+
+    // Legacy user with Inbox/ + custom tag/type
+    const legacyInbox = resolveModes({ folder: "Inbox/", chips: [], put: true, type: "idea", tag: "quick", modes: [], defaultMode: "" }, true);
+    expect(legacyInbox.defaultMode).toBe("inbox");
+    expect(legacyInbox.modes[0]).toMatchObject({ id: "inbox", folder: "Inbox/", type: "idea", tags: ["quick"] });
+
+    // Reads both plain-string encoded modes (from sealed vault fields) and structured objects (AI-written YAML)
+    const mixed = resolveModes({
+      modes: [
+        "essays | Essays | Essays/ | type:essay | #essay #draft",
+        { id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] },
+      ],
+      defaultMode: "essays",
+    }, true);
+    expect(mixed.defaultMode).toBe("essays");
+    expect(mixed.modes[0]).toMatchObject({ id: "essays", name: "Essays", folder: "Essays/", type: "essay", tags: ["essay", "draft"] });
+    expect(mixed.modes[1]).toMatchObject({ id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] });
+  });
+
+  it("reads the short line an AI writes (Name | Folder | tag) and a tags string; a legacy note's chips become modes", () => {
+    const resolveModes = modesMod!.resolveModes as (raw: Record<string, unknown>, saved: boolean) => { modes: { id: string; name: string; folder: string; type?: string; tags?: string[] }[]; defaultMode: string };
+    const ai = resolveModes({ modes: ["Work log | Work/ | work-log", { name: "Essays", folder: "Essays/", tags: "essay, draft" }] }, true);
+    expect(ai.modes[0]).toMatchObject({ id: "work-log", name: "Work log", folder: "Work/", tags: ["work-log"] });
+    expect(ai.modes[1]).toMatchObject({ id: "essays", folder: "Essays/", tags: ["essay", "draft"] });
+
+    // chips only (task, book): Inbox stays the default, each chip a mode of its type in the same folder
+    const chips = resolveModes({ folder: "Inbox/", chips: ["task", "book"], put: true, type: "", tag: "", modes: [], defaultMode: "" }, true);
+    expect(chips.defaultMode).toBe("inbox");
+    expect(chips.modes.find((m) => m.id === "task")).toMatchObject({ name: "Task", folder: "Inbox/", type: "task" });
+    expect(chips.modes.find((m) => m.id === "book")).toMatchObject({ name: "Book", folder: "Inbox/", type: "book" });
+  });
+
+  it("tells a note already in a mode's folder (any day, for a dated one) from one that isn't", () => {
+    const inModeFolder = modesMod!.inModeFolder as (path: string, m: { id: string; name: string; folder: string }) => boolean;
+    const journal = { id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/" };
+    expect(inModeFolder("Journal/2026/12-06/Frost", journal)).toBe(true);
+    expect(inModeFolder("Journal/Frost", journal)).toBe(false);
+    expect(inModeFolder("Inbox/Frost", journal)).toBe(false);
+    expect(inModeFolder("Work/Frost", { id: "w", name: "Work", folder: "Work/" })).toBe(true);
+    expect(inModeFolder("Work/Old/Frost", { id: "w", name: "Work", folder: "Work/" })).toBe(false);
+  });
+});
+
+describe("Mode Pill: before, during (text & voice), and after", () => {
+  it("switches mode before saving, keeps sitting persistence across captures, and resets to default on fresh open", async () => {
+    const first = render(<Capture />);
+    await settle();
+    const pill = await screen.findByRole("button", { name: /Capture mode: Inbox/ });
+    expect(pill.textContent).toContain("Inbox");
+
+    // Pick Brainstorming
+    fireEvent.click(pill);
+    const sheet = await screen.findByRole("dialog", { name: "Capture mode" });
+    fireEvent.click(within(sheet).getByRole("button", { name: /Brainstorming/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    expect((await screen.findByRole("button", { name: /Capture mode: Brainstorming/ })).textContent).toContain("Brainstorming");
+
+    // Save two notes in a row: pill stays on Brainstorming for this sitting!
+    await captureText("First wild idea");
+    await captureText("Second wild idea");
+    expect(paths()).toEqual(["Brainstorming/First wild idea", "Brainstorming/Second wild idea"]);
+    expect(recs.get("Brainstorming/First wild idea")!.tags).toEqual(["brainstorm"]);
+    expect(recs.get("Brainstorming/Second wild idea")!.tags).toEqual(["brainstorm"]);
+    expect(screen.getByRole("button", { name: /Capture mode: Brainstorming/ })).toBeTruthy();
+
+    // Fresh open resets to default mode (Inbox)
+    first.unmount();
+    render(<Capture />);
+    await settle();
+    expect(await screen.findByRole("button", { name: /Capture mode: Inbox/ })).toBeTruthy();
+    await captureText("Back in inbox");
+    expect(recs.get("Inbox/Back in inbox")).toBeTruthy();
+  });
+
+  it("allows changing mode WHILE a voice note is actively recording (both short and already-started multi-part)", async () => {
+    autoFinishVoice = false;
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: /Capture mode: Inbox/ });
+
+    // Start recording while mode is Inbox
+    fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
+    await waitFor(() => expect(pendingRecord).toBeTruthy());
+
+    // Simulate multi-part voice note where part 1 already created the note in Inbox/
+    const created = await pendingRecord!.note!("_Transcript pending (part 1)._", new Date(2026, 11, 7, 9, 30));
+    await vault.attach(created.id);
+    expect(recs.has(byId(created.id)!.path)).toBe(true);
+    expect(byId(created.id)!.path).toMatch(/^Inbox\/Voice note /);
+
+    // WHILE still recording, tap Mode Pill and switch to Journal!
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Capture mode" });
+    fireEvent.click(within(sheet).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Now finish recording (user presses Send)
+    await act(async () => {
+      pendingRecord!.resolve({ note: created, type: "audio/ogg", duration: 15, parts: 2 });
+    });
+
+    const today = when.stamp(new Date(2026, 11, 7, 9, 30)).slice(0, 10);
+    const [yyyy, mm, dd] = today.split("-");
+    await waitFor(() => {
+      const moved = byId(created.id)!;
+      expect(moved.path).toMatch(new RegExp(`^Journal/${yyyy}/${mm}-${dd}/Voice note `));
+      expect(moved.tags).toEqual(["journal"]);
+    });
+    // Zero duplicates left in Inbox/
+    expect([...recs.keys()].filter((p) => p.startsWith("Inbox/"))).toEqual([]);
+  });
+
+  it("re-routes a saved note after capture from the confirmation line AND from the list, swapping mode tags cleanly while preserving unrelated tags and handling path_taken collisions", async () => {
+    const today = when.stamp(new Date()).slice(0, 10);
+    const [yyyy, mm, dd] = today.split("-");
+    // Pre-seed a colliding note at Journal/YYYY/MM-DD/My idea to test path_taken collision handling
+    make({ path: `Journal/${yyyy}/${mm}-${dd}/My idea`, body: "Existing journal entry", tags: ["journal"] });
+
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: /Capture mode: Inbox/ });
+
+    // Capture in Inbox
+    await captureText("My idea");
+    const note = recs.get("Inbox/My idea")!;
+    // Add an unrelated user tag to verify it survives mode swaps
+    recs.set(note.path, { ...note, tags: ["keep-me"] });
+
+    // Re-route from the "Saved to Inbox." confirmation line directly to Journal!
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Saved to Inbox.");
+    fireEvent.click(within(status).getByRole("button", { name: /Move to mode|→ Inbox/ }));
+    const routeSheet = await screen.findByRole("dialog", { name: "My idea" });
+    fireEvent.click(within(routeSheet).getByRole("button", { name: /Journal/ }));
+
+    // Should move the exact same note ID into Journal/YYYY/MM-DD/ with collision suffix, adding "journal" and keeping "keep-me"
+    await waitFor(() => {
+      const moved = byId(note.id)!;
+      expect(moved.path).toMatch(new RegExp(`^Journal/${yyyy}/${mm}-${dd}/My idea \\d{4}-\\d{2}-\\d{2} \\d{2}-\\d{2}`));
+      expect(moved.tags.sort()).toEqual(["journal", "keep-me"]);
+    });
+    // No duplicate left in Inbox/ and no Filed/ shadow copy
+    expect([...recs.keys()].filter((p) => p.startsWith("Inbox/") || p.startsWith("Filed/"))).toEqual([]);
+
+    // Now switch Capture pill to Journal so the note is visible in the list, and re-route from the list row to Brainstorming!
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const rowBtn = await screen.findByRole("button", { name: new RegExp(`Move My idea \\d{4}-\\d{2}-\\d{2} .*to mode`) });
+    fireEvent.click(rowBtn);
+    const listRouteSheet = await screen.findByRole("dialog");
+    fireEvent.click(within(listRouteSheet).getByRole("button", { name: /Brainstorming/ }));
+
+    // Mode tag swapped: "journal" removed, "brainstorm" added, unrelated "keep-me" preserved!
+    await waitFor(() => {
+      const movedAgain = byId(note.id)!;
+      expect(movedAgain.path).toMatch(/^Brainstorming\/My idea/);
+      expect(movedAgain.tags.sort()).toEqual(["brainstorm", "keep-me"]);
+    });
+    expect([...recs.values()].filter((r) => r.id === note.id)).toHaveLength(1);
+  });
+
+  it("a note whose words land twice while it moves keeps its own name (a version changed is no name taken)", async () => {
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: /Capture mode: Inbox/ });
+    await captureText("Plant the garlic");
+    const note = recs.get("Inbox/Plant the garlic")!;
+    // twice, the hub writes to the note just before the move reaches it
+    const landed = () => { const r = byId(note.id)!; recs.set(r.path, { ...r, updatedAt: stamp() }); throw conflict(); };
+    vaults.move.mockImplementationOnce(async () => landed()).mockImplementationOnce(async () => landed());
+    fireEvent.click(within(await screen.findByRole("status")).getByRole("button", { name: /Move to mode/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Plant the garlic" })).getByRole("button", { name: /Brainstorming/ }));
+    await waitFor(() => expect(byId(note.id)!.path).toBe("Brainstorming/Plant the garlic"));
+  });
+
+  it("an older Settings/Capture with folder Inbox/Ideas/ becomes an Ideas mode, and plain Inbox stays", () => {
+    const resolveModes = modesMod!.resolveModes as (raw: Record<string, unknown>, saved: boolean) => { modes: { id: string; folder: string }[]; defaultMode: string };
+    const r = resolveModes({ folder: "Inbox/Ideas/", chips: [], put: true, type: "", tag: "", modes: [], defaultMode: "" }, true);
+    expect(r.defaultMode).toBe("ideas");
+    expect(r.modes.find((m) => m.id === "ideas")?.folder).toBe("Inbox/Ideas/");
+    expect(r.modes.find((m) => m.id === "inbox")?.folder).toBe("Inbox/");
+  });
+
+  it("allows switching mode WHILE a short voice note is recording (before Send creates the note)", async () => {
+    autoFinishVoice = false;
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: /Capture mode: Inbox/ });
+
+    // Start recording while mode is Inbox
+    fireEvent.click(screen.getByRole("button", { name: "Say it: record a voice note" }));
+    await waitFor(() => expect(pendingRecord).toBeTruthy());
+
+    // Switch mode pill to Work log while recording
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Inbox/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Work log/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // User taps Send -> note is created and moved straight into Work/ with tag work-log
+    await act(async () => {
+      const made = await pendingRecord!.note!("_Transcript pending._", new Date(2026, 11, 7, 11, 15));
+      await vault.attach(made.id);
+      pendingRecord!.resolve({ note: made, type: "audio/ogg", duration: 9, parts: 1 });
+    });
+
+    await waitFor(() => {
+      const voiceRec = [...recs.values()].find((r) => r.path.startsWith("Work/Voice note "));
+      expect(voiceRec).toBeTruthy();
+      expect(voiceRec!.tags).toEqual(["work-log"]);
+    });
+    expect([...recs.keys()].filter((p) => p.startsWith("Inbox/"))).toEqual([]);
+  });
+
+  it("supports managing modes in Capture settings: edit, make default, reorder, and remove", async () => {
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: "Capture settings" }));
+    await screen.findByRole("heading", { name: "Capture settings" });
+
+    // Edit Journal -> make it default and move up
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string }[];
+    fireEvent.click(screen.getByRole("button", { name: /Journal/ }));
+    const editSheet = await screen.findByRole("dialog", { name: "Edit Journal" });
+    fireEvent.click(within(editSheet).getByRole("button", { name: "Move up" }));
+    await waitFor(() => {
+      const s = recs.get("Settings/Capture")!;
+      expect(sanitizeModes(s.fields.modes)[0].id).toBe("journal");
+    });
+    fireEvent.click(within(editSheet).getByRole("button", { name: "Make default" }));
+    await waitFor(() => expect(recs.get("Settings/Capture")!.fields.defaultMode).toBe("journal"));
+    // (the legacy folder an older Capture reads is the fixed part: it knows no {year})
+    expect(recs.get("Settings/Capture")!.fields).toMatchObject({ folder: "Journal/", tag: "journal" });
+
+    // Remove Work log
+    fireEvent.click(screen.getByRole("button", { name: /Work log/ }));
+    const workSheet = await screen.findByRole("dialog", { name: "Edit Work log" });
+    fireEvent.click(within(workSheet).getByRole("button", { name: "Remove mode" }));
+    await waitFor(() => expect(sanitizeModes(recs.get("Settings/Capture")!.fields.modes).map((m) => m.id)).not.toContain("work-log"));
+  });
+
+  it("lets a person add a custom mode (+ Add mode) that persists in Settings/Capture and works immediately", async () => {
+    const first = render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Capture mode" });
+    fireEvent.click(within(sheet).getByRole("button", { name: "+ Add mode" }));
+
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Essays" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Essays/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "essay" } });
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+
+    await waitFor(() => expect(recs.get("Settings/Capture")).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Essays/ })).toBeTruthy());
+
+    await captureText("On calm tools");
+    expect(recs.get("Essays/On calm tools")).toMatchObject({ tags: ["essay"] });
+
+    // Persists across fresh mount
+    first.unmount();
+    render(<Capture />);
+    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    const reopened = await screen.findByRole("dialog", { name: "Capture mode" });
+    expect(within(reopened).getByRole("button", { name: /Essays/ })).toBeTruthy();
+  });
+});
