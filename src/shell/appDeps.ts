@@ -1,6 +1,7 @@
 // The shell's answers to an applet's `app` calls (applet/modules/app.ts), from what the shell holds.
 import type { Note } from "@openparachute/surface-client";
-import { notTapped, type AppDeps, type HandedFile, type PickedFile, type RecentNote } from "../applet/modules/app";
+import { notTapped, VAULTS_SETTINGS, type AppDeps, type HandedFile, type PickedFile, type RecentNote } from "../applet/modules/app";
+import { signInAgainHref } from "../copy/signInEnded";
 import { openLinkOut, pictureOut, saveFileOut } from "./device";
 import { markTap } from "../open/mark";
 import { clientFor, keptClientFor } from "../vault/client";
@@ -50,7 +51,7 @@ export const MISS_MS = 60_000;
 export const READ_MS = 5_000, TAP_READ_MS = 1_500;
 const timed = <T>(p: Promise<T>, ms: number): Promise<T> => {
   let t: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("the hub didn't answer in time")), ms); })]).finally(() => clearTimeout(t));
+  return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("your Parachute didn't answer in time")), ms); })]).finally(() => clearTimeout(t));
 };
 /** Which notes are there, asked of their vaults once a session (a note that was there is taken to be there still). */
 export function noteFinder(read: (rec: VaultRecord, idOrPath: string) => Promise<VaultNote | null>) {
@@ -178,6 +179,15 @@ export function appDeps(go: (href: string) => void, frame: () => HTMLIFrameEleme
       if (!tappingInApplet()) return false;
       markTap(new URL(href, "http://app.invalid").pathname);
       go(href);
+      return true;
+    },
+    signInAgain(vault, settings) {
+      if (!tappingInApplet()) return false;
+      // only a vault this applet was given, or the one it runs in: never a way to name another vault on the device
+      const rec = vault ? listVaults().find((v) => v.key === vault && (given(v.key) || ownVault(v))) : here();
+      const to = settings || !rec ? VAULTS_SETTINGS : signInAgainHref(rec.key);
+      markTap(new URL(to, "http://app.invalid").pathname);
+      go(to);
       return true;
     },
     async copy(text) {

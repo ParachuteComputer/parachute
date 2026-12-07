@@ -41,7 +41,7 @@ export default function AcceptInvite() {
       const v = await lookInvite(at.hub, at.code);
       if (!v) setError("That invite isn't open: it may be used, taken back or past its date. Ask for a new one.");
       else setInvite({ ...v, ...at });
-    } catch (x) { setError(x instanceof Error ? x.message : "The hub didn't answer."); } finally { setBusy(false); }
+    } catch (x) { setError(x instanceof Error ? x.message : "That Parachute didn't answer."); } finally { setBusy(false); }
   }
 
   // opened from the mailed link: read it at once (reading changes nothing; Join and the code are buttons)
@@ -50,7 +50,7 @@ export default function AcceptInvite() {
   async function read(e: FormEvent) {
     e.preventDefault();
     const at = parseInviteLink(link);
-    if (!at) { setError("That isn't an invite link. It looks like https://their-hub.example/invite#…"); return; }
+    if (!at) { setError("That isn't an invite link. It looks like https://their-parachute.example/invite#…"); return; }
     await lookAt(at);
   }
 
@@ -118,17 +118,17 @@ export default function AcceptInvite() {
       </section> : <form className="card stack" onSubmit={read}>
         <label className="field">
           <span>The invite link</span>
-          <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://their-hub.example/invite#…"
+          <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://their-parachute.example/invite#…"
             value={link} onChange={(e) => setLink(e.target.value)} aria-invalid={!!error} aria-describedby={error ? "accept-error" : undefined} />
         </label>
         {error && <p className="error" id="accept-error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a notebook on {hostOf(invite.hub)}.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {hostOf(invite.hub)}.</p>
         {/* read only: there are no changes of theirs to name */}
         <p>{invite.can === "read" ? `You can read everything in it, and ${invite.from ?? "its owner"} can end your access any time.`
           : `${can} Your changes show under the name ${invite.name}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
-        {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a notebook shared with you opens there.</p>
+        {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a vault shared with you opens there.</p>
           : !mailed ? <>
             {error && <p className="error" role="alert">{error}</p>}
             <button className="primary" type="button" disabled={busy} onClick={() => void join()}>{busy ? "Sending…" : `Join as ${invite.email}`}</button>
@@ -144,7 +144,7 @@ export default function AcceptInvite() {
             <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>
           </form>}
       </section> : <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, on {hostOf(invite.hub)}.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {hostOf(invite.hub)}.</p>
         <p>You can read and change everything in it. Your changes show as {invite.name}'s{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {accepted

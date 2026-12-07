@@ -74,7 +74,7 @@ test("the guide's example on the parts: a recipe drawn richly by Note, its links
     await app.getByRole("link", { name: "the web" }).click();
     await page.waitForTimeout(300);
     expect(page.url()).toBe(here);
-    await expect(page.getByText("tried to leave its sandbox")).toHaveCount(0);
+    await expect(page.getByText("tried to leave its sealed frame")).toHaveCount(0);
     await expect(app.getByRole("heading", { name: "Recipe cards" })).toBeVisible();
     // Field adds one, through createRecord, and it opens
     await app.getByLabel("New recipe").fill("Barley stew");
@@ -100,7 +100,7 @@ test("Note keeps a plain note's links inside the applet: a wikilink and a web li
     await app.getByRole("link", { name: "the web" }).click();
     await expect(app.locator("body")).toHaveAttribute("data-link", "https://example.com/x");
     expect(page.url()).toBe(here);
-    await expect(page.getByText("tried to leave its sandbox")).toHaveCount(0);
+    await expect(page.getByText("tried to leave its sealed frame")).toHaveCount(0);
     await expect(app.getByRole("heading", { name: "Plain" })).toBeVisible();
   });
 });

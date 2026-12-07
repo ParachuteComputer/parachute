@@ -120,7 +120,7 @@ import { BUNDLED, inParachuteSpace, officialFace, officialImports, officialNow, 
 import { copiedDay, copiedFromOf, MINE_NAMES, sameFiles, shippedWith, type CopyNote } from "../applet/mine";
 import MineSheet from "./MineSheet";
 import { ContractError, ERROR_CODES, plain } from "../applet/contract";
-import { failureNow, settled, type Failure } from "../vault/failure";
+import { endedSaying, failureNow, settled, signInAgainHref, type Failure } from "../vault/failure";
 import { OtherHomes } from "./HomeChoice";
 import { siteOf } from "../vault/site";
 import { goTo } from "../vault/hubPage";
@@ -312,7 +312,7 @@ export default function AppletScreen() {
         if (!n) { if (on) setLoaded({ state: "refused", error: "its note is gone" }); return; }
         // the note is the one asked for: a hub that answers with another id (one in Parachute's own space, say) would
         // give it another applet's saved state, counts and Revoke
-        if (!o && (n.id !== appletId || inParachuteSpace(n.id))) { if (on) setLoaded({ state: "refused", error: "the hub answered with another note than the one asked for" }); return; }
+        if (!o && (n.id !== appletId || inParachuteSpace(n.id))) { if (on) setLoaded({ state: "refused", error: "your Parachute answered with another note than the one asked for" }); return; }
         // Make it mine (applet/mine.ts): a copy of Parachute's own in the person's home vault that is still, byte for
         // byte, what this app ships runs as Parachute's own does, with no card; changed in any way, its card asks
         const copyOf = !o && isMine(rec) && rec.key === homeVault()?.key ? copiedFromOf(plain(n.metadata) ? (n.metadata as Record<string, unknown>).copied_from : undefined) : null;
@@ -920,7 +920,7 @@ export default function AppletScreen() {
   }
   // a vault picked that this device doesn't hold: its hub is asked for read (write, where Journal or Capture keeps notes)
   const openPicked = (r: VaultRef, level: "read" | "write" = ownName && pickNow.one ? "write" : "read") => void askVault({ issuer: r.hub, vault: r.vault }, level, "open", `${location.pathname}${location.search}`)
-    .then((url) => goTo(url), (e: unknown) => setPickError(e instanceof Error ? e.message : "Its hub didn't answer."));
+    .then((url) => goTo(url), (e: unknown) => setPickError(e instanceof Error ? e.message : "Its Parachute didn't answer."));
   const savePick = (ticked: VaultRef[]) => void (async () => {
     setPickError(null);
     let mine: Content | null;
@@ -997,9 +997,9 @@ export default function AppletScreen() {
   if (mode === "closed" && !asOfficial && loaded.state === "loading") return shell(<p className="quiet" role="status">Opening…</p>);
   // closed while the self-test is still deciding (its facts unread at a start, a run about to start or running): it
   // opens by itself once the check passes, as the gate opens (T-590: it read "off" for those seconds after each update)
-  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking this device's sandbox…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
+  if (mode === "closed" && !asOfficial && selfTestChecking(selfTest)) return shell(<div className="card" role="status"><p>Checking that applets are sealed on this device…</p><p className="quiet">{entry ? name : "The applet"} opens by itself when it passes. It takes a few seconds.</p>{plainNote}</div>);
   if (mode === "closed" && !asOfficial) return shell(<div className="card" role="status">
-    <p>Applets are off on this device: {selfTest.last ? `the sandbox check didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the sandbox check couldn't run"}.</p>
+    <p>Applets are off on this device: {selfTest.last ? `the self-test didn't pass${selfTest.timedOut ? " (it didn't finish)" : ""}` : "the self-test couldn't run"}.</p>
     <p className="selftest-actions">{selfTest.version && selfTest.runtime && <button type="button" className="quiet-button" onClick={runSelfTest}>Try again</button>}<Link to="/settings/applets">Applets settings</Link></p>
     {plainNote}</div>);
   if (loaded.state === "loading" || (loaded.state === "ok" && !keys)) return shell(<p className="quiet" role="status">Opening…</p>);
@@ -1022,8 +1022,8 @@ export default function AppletScreen() {
           <p className="small quiet">Its Parachute is {siteOf(rec.issuer)}.{isHome ? <> In <Link to="/settings/vaults">Settings</Link> you can choose another main vault.</> : null}</p>
           {/* the person's other vaults, one tap to make one home: one of Parachute's own then opens there */}
           {isHome && which && <OtherHomes onChosen={() => setRecheck((n) => n + 1)} />}</>
-        : <><p>{rec.vault} on {siteOf(rec.issuer)} wants you to sign in again.{runs}</p>
-          <p className="small quiet"><Link to={`/add?hub=${encodeURIComponent(originOf(rec.issuer))}`}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings/you">Settings</Link></> : null}.</p></>}
+        : <><p>{endedSaying(rec)}{runs}</p>
+          <p className="small quiet"><Link to={signInAgainHref(rec.key)}>Sign in again</Link>{isHome ? <>, or choose another main vault in <Link to="/settings/you">Settings</Link></> : null}.</p></>}
       <p><button type="button" className="quiet-button" onClick={() => void tryAgain(loaded.failure)}>Try again</button></p>
     </div>);
   }
@@ -1119,7 +1119,7 @@ export default function AppletScreen() {
               // tapped on the screen a start led to: their choice of it as home, recorded with the grant when the hub says
               // yes (the page goes to the hub and comes back as another)
               ...(atStart && !atStart.chosen ? { home: { vault: atStart.vault, noteId: atStart.noteId } } : {}), ...carryAfterHub(asked) })
-              .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your hub didn't answer."));
+              .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
             return;
           }
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
@@ -1200,7 +1200,7 @@ export default function AppletScreen() {
     {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
     {carriedLine()}
     {/* the bundle chosen here didn't load: the starting layout opened in its place, and says so (Applets says it too) */}
-    {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bundle didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
+    {missingLine && <p className="pick-line" role="status"><span>{missingNewer ? `${updateLine(missingNewer)} For now this is Parachute's own.` : "Your bar didn't load, so this is Parachute's own."}</span> · <Link className="link-button" to="/settings">Settings</Link></p>}
     {/* connecting an AI comes before the line that only says what Vault reaches; a line that asks something stays */}
     {pickLines()}
     {late && "error" in late && late.hash === keys.html && <p className="error" role="alert">This applet can't run: its code doesn't compile: {late.error}.</p>}

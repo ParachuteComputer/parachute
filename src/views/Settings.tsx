@@ -2,9 +2,9 @@ import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
 import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { List } from "../kit/parts";
 import { useTheme } from "../theme/store";
 import { onCloud } from "../vault/onCloud";
@@ -57,6 +57,19 @@ const PRIVACY = "https://parachute.computer/privacy/";
 
 function VaultRow({ v }: { v: VaultRecord }) {
   const whose = useWhose()(v);
+  // ?again=<key> (copy/signInEnded.ts signInAgainHref): a screen whose sign-in ended sent the person here; this row
+  // opens with its Sign in again ready for them, a sign-in for this vault alone
+  const [params] = useSearchParams();
+  const again = params.get("again") === v.key;
+  // each arrival counts, the screen already open or not (the route stays mounted across ?again= taps)
+  const arrival = useLocation().key;
+  const more = useRef<HTMLDetailsElement>(null), againButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!again || !more.current) return;
+    more.current.open = true;
+    againButton.current?.focus({ preventScroll: true });
+    more.current.scrollIntoView?.({ block: "center" });
+  }, [again, arrival]);
   const g = deviceGrants();
   // the applets allowed here, by name, as Applets lists them: read again when the vault's applets are, and when a grant
   // here comes or goes (a Revoke in Applets, on this screen)
@@ -85,14 +98,14 @@ function VaultRow({ v }: { v: VaultRecord }) {
   const giveable = level === "write" && needing !== null && !needing.length && !home;
   return (
     <li className="vault-row">
-      <details className="vault-more">
+      <details className="vault-more" ref={more}>
         <summary><strong className="vault-name">{v.vault}</strong><span className="vault-reach">{reachLine(facts)}</span></summary>
         <div className="vault-detail">
           <p className="small">{why(facts).long}</p>
           <WhoseLine v={v} />
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
-            <button type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
+            <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
@@ -154,7 +167,7 @@ function VaultsToAdd({ hub, name }: { hub: string; name: string }) {
     if (busy) return;
     setBusy(true); setError("");
     // the app leaves for the hub; it stays busy until then
-    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your hub didn't answer."); setBusy(false); });
+    startAddVault(hub, v).then((u) => goTo(u), (e: unknown) => { setError(e instanceof Error ? e.message : "Your Parachute didn't answer."); setBusy(false); });
   };
   return (
     <details className="parachute-more">

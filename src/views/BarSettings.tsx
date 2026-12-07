@@ -43,8 +43,8 @@ export default function BarSettings() {
     <fieldset className="plain bar-settings" aria-busy={busy}>
       <legend className="settings-sub">On the bar</legend>
       {bundle.live && (bundle.hubOf
-        ? <p className="small">This bar is the one the bundle's owner offers. <button type="button" className="quiet-button" onClick={() => act(copyBundle)}>Make it mine</button> to change it; their later changes then no longer reach it.</p>
-        : <p className="small">This bar is the one the bundle's owner offers, and it can't be read here now, so it can't be copied yet.</p>)}
+        ? <p className="small">This bar is shared by its owner. <button type="button" className="quiet-button" onClick={() => act(copyBundle)}>Make it mine</button> to change it; their later changes then no longer reach it.</p>
+        : <p className="small">This bar is shared by its owner, and it can't be read here now, so it can't be copied yet.</p>)}
       {bar.entries.length ? <ol className="plain bar-pins" aria-label="On the bar now">
         {bar.entries.map((e, i) => "href" in e ? (
           <li key={e.href} className="line">
@@ -54,7 +54,7 @@ export default function BarSettings() {
               <button type="button" className="quiet-button" aria-label={`Move ${e.name} down`} aria-disabled={bar.pins.at(-1)?.href === e.href} onClick={() => bar.pins.at(-1)?.href !== e.href && act(() => move(e.place, 1))}>↓</button>
               <button type="button" className="quiet-button" aria-label={`Unpin ${e.name}`} onClick={() => act(() => pinApplet(e.vault, e.noteId, false))}>Unpin</button>
             </span>}
-          </li>) : <li key={`app ${i}`} className="line"><span>{appName(e)}</span><span className="quiet small">the bundle's own</span></li>)}
+          </li>) : <li key={`app ${i}`} className="line"><span>{appName(e)}</span><span className="quiet small">built in</span></li>)}
       </ol> : <p className="quiet small">Nothing pinned yet.</p>}
       {!bundle.live && more.length > 0 && <details className="bar-more">
         <summary>Pin another applet</summary>

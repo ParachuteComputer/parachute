@@ -1334,8 +1334,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
         <p className="note-meta">{!published ? "Only you, and what you let in, can read it." : v.view === null ? "Marked published. This Parachute has no link for published records yet." : "Published: anyone with its link can read it."}</p>
         {published && link && <p className="addr">{link}</p>}
         {published && link && (v.reach === "this-device"
-          ? <p className="note-meta">Only this computer can open it: your Parachute is on this computer's own address. To send it on, your Parachute needs an address others can reach (its setup's Expose step).</p>
-          : v.reach === "network" ? <p className="note-meta">Only devices on your own network can open it. To send it further, your Parachute needs a public address (its setup's Expose step).</p> : null)}
+          ? <p className="note-meta">Only this computer can open it: your Parachute is on this computer's own address. To share links with others, give your Parachute a public web address in its setup.</p>
+          : v.reach === "network" ? <p className="note-meta">Only devices on your own network can open it. To share links further, give your Parachute a public web address in its setup.</p> : null)}
         {published && link && !canCopy && <p className="note-meta">Press and hold the link to select it.</p>}
         {/* a Parachute with no page for published records (v.view null: Parachute Cloud for now) has no link to give, so
             nothing to publish there (11-29 walks: Publish, then "there is no link"); one already published can be taken back */}

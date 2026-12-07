@@ -109,9 +109,10 @@ it. The slice changes no stamp; the app names `by` through `names`.
     opened straight from a link draws at once from the kept copy with the names already known, and asks for the rest
     (people and writers) behind it, drawing again once they are read.
 - **Ended**: when a vault answers 401 and the hub refuses to refresh the sign-in, Vault (and the note editor) says "You no longer reach
-  recipes. Its owner may have ended your access; you can remove it in Settings." in place of "Vault rejected the token
-  (401)"; for your own vault, "Parachute's sign-in to recipes has ended. Sign in again from Settings." (one helper,
-  src/vault/failure.ts `endedSaying`; Vault keeps a copy, as an applet can't import app code). The same for a record and for a read again; the code never shows. A hub that doesn't
+  recipes. Its owner may have ended your access." in place of "Vault rejected the token
+  (401)"; for your own vault, "Parachute's sign-in to recipes has ended." Each comes with a Sign in again link that
+  opens that vault's row in Settings › Vaults, ready to sign in to it alone (T-592: one helper, src/copy/signInEnded.ts;
+  Vault keeps a copy, as an applet can't import app code, and reaches the link through `app.signInAgain`). The same for a record and for a read again; the code never shows. A hub that doesn't
   answer keeps the ordinary problem. Try again stays in each.
 
 ### The invite link
@@ -180,7 +181,7 @@ before anything opens; can change or can only read, the whole vault, free, owns 
 
 The sharing calls (people, invite, take back, end, leave) use the vault's own sign-in: one past its time (about half
 an hour) is renewed once and the call sent again; a renewal Cloud refuses says "Parachute's sign-in to recipes has
-ended. Sign in again from Settings." An applet's call that asks on the app's own sheet waits for the person as long as
+ended. Sign in again in Settings › Vaults." An applet's call that asks on the app's own sheet waits for the person as long as
 the sheet is up, so the answer after Send always lands (the Sent line, the row, or what Cloud said, in its words).
 
 Not in this slice: phones and Macs open a shared Cloud vault in the browser for now (the installed app's sign-in to a

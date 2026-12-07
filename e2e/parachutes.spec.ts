@@ -117,7 +117,7 @@ test("a no on the hub's page for one vault keeps what the app held, and says so"
   await page.goto("/settings/vaults");
   await moreVaults(page);
   await page.getByRole("button", { name: "Open pantry", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("You said no on the hub. Nothing changed.");
+  await expect(page.getByRole("alert")).toContainText("You said no on your Parachute. Nothing changed.");
   await page.getByRole("link", { name: "Open your applets" }).click();
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   await page.goto("/settings/vaults");

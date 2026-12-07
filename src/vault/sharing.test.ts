@@ -73,7 +73,7 @@ describe("an invite by email, as Cloud answers it", () => {
     await expect(copyOf(findVault("shared")!)).rejects.toThrow("The copy couldn't be made (500).");
     setWhose(rec, "mine");
     cloud({ refuses: true });
-    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended. Sign in again from Settings.");
+    await expect(copyOf(findVault("shared")!, "download")).rejects.toThrow("Parachute's sign-in to shared has ended.");
   });
   it("an export larger than the caller can save is refused before it is read; a renewal that couldn't be asked for is \"try again\", not an ended sign-in; a fetch that throws is said plainly", async () => {
     // (its body is let go, not read to the end)
@@ -93,12 +93,12 @@ describe("an invite by email, as Cloud answers it", () => {
   it("a sign-in Cloud won't renew says so in plain words, not a bare 401", async () => {
     setWhose(rec, "mine");
     cloud({ refuses: true });
-    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Parachute's sign-in to shared has ended. Sign in again from Settings.");
+    await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Parachute's sign-in to shared has ended.");
   });
   it("a guest whose access was ended (Leave after End): no longer reached, not \"sign in again\"", async () => {
     setWhose(rec, "theirs");
     cloud({ refuses: true });
-    await expect(leaveVault(findVault("shared")!)).rejects.toThrow("You no longer reach shared. Its owner may have ended your access; you can remove it in Settings.");
+    await expect(leaveVault(findVault("shared")!)).rejects.toThrow("You no longer reach shared. Its owner may have ended your access.");
   });
   it("a renewal Cloud never answers: Send stops at the call's own limit, in the words for no answer", async () => {
     let answer: (r: Response) => void = () => {};

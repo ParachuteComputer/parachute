@@ -8,6 +8,7 @@ import { useVault, useVaultQuery } from "../data";
 import { call } from "../bridge";
 import { folderOf, isAppOwn, isAppPath, isCodeNote, noteHref, titleOf } from "../../vault/notes";
 import NoVault from "./NoVault";
+import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 import { linkFor } from "../../links/parse";
 import { fieldRows } from "../../vault/fields";
 
@@ -39,7 +40,7 @@ export default function NoteView({ above, note: given }: { above?: ReactNode; /*
       <Bar title={note ? titleOf(note) : "Note"} back={true} />
       {above}
       {load.state === "loading" && <p className="quiet" role="status">Loading…</p>}
-      {load.state === "error" && <p className="error" role="alert">{load.error} <button type="button" className="link-button" onClick={() => setTries((n) => n + 1)}>Try again</button></p>}
+      {load.state === "error" && <p className="error" role="alert">{load.error === SIGN_IN_ENDED_ANY ? <>{signInEndedText(rec.vault, (rec.whose ?? "mine") === "mine")} <Link to={signInAgainHref(rec.key)}>Sign in again</Link> ·</> : load.error} <button type="button" className="link-button" onClick={() => setTries((n) => n + 1)}>Try again</button></p>}
       {load.state === "ok" && !note && <p className="error" role="alert">There's no such note.</p>}
       {note && (
         <article className="note">

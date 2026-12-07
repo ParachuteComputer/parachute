@@ -8,7 +8,7 @@ export const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 export const MAX_CODE_CHARS = 200_000;
 
 export class TooLargeError extends Error {
-  constructor() { super("The hub's answer was too large to read."); this.name = "TooLargeError"; }
+  constructor() { super("That Parachute's answer was too large to read."); this.name = "TooLargeError"; }
 }
 
 /** A fetch that reads each reply's body up to `max` bytes, and refuses a bigger one. */

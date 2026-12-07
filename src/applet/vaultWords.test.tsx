@@ -28,7 +28,7 @@ const kit = {
   ...KitParts, ...KitScreen, ...KitData, when,
   Note: ({ body }: { body: string }) => <div data-testid="note-body">{body}</div>,
   link: { parse: () => null, follow: vi.fn() },
-  app: { open: vi.fn(), copy: vi.fn() },
+  app: { open: vi.fn(), copy: vi.fn(), signInAgain: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, opts }); },
   ready: vi.fn(async () => ({ launch: { vault: "home", record: "r-inv" } })),
   onLaunch: () => () => {},
@@ -59,6 +59,7 @@ describe("Vault's words on a record", () => {
     saved.clear(); toasts.length = 0; watchers.length = 0;
     getFn.mockReset().mockImplementation(async () => INVOICE);
     kit.vaults.create.mockReset();
+    kit.app.signInAgain.mockReset().mockResolvedValue(true);
     updateFn.mockReset().mockImplementation(async (_v: string, _id: string, c: { types?: { remove?: string[] } }) => ({ ...INVOICE, types: INVOICE.types.filter((t) => !c.types?.remove?.includes(t)) }));
   });
   afterEach(() => { cleanup(); });
@@ -73,13 +74,15 @@ describe("Vault's words on a record", () => {
     expect(toasts.map((t) => t.text).join(" ")).not.toMatch(/\ba invoice\b/);
   });
 
-  it("a record the vault no longer lets this app read says so in words, with no code on the screen", async () => {
+  it("a record the vault no longer lets this app read says so in words with a working Sign in again button, no code on screen", async () => {
     getFn.mockReset().mockRejectedValue(NO_REACH);
     render(<Vault />);
     await waitFor(() => expect(document.querySelector(".pa-problem")).not.toBeNull());
-    // the app's words for it (src/vault/failure.ts endedSaying), one sentence per cause
-    expect(document.body.textContent).toMatch(/Parachute's sign-in to \S+ has ended\. Sign in again from Settings\./);
-    expect(document.body.textContent).not.toMatch(/no_reach/);
+    // the app's words for it (src/copy/signInEnded.ts), one sentence per cause, with a real working Sign in again action
+    expect(document.body.textContent).toMatch(/Parachute's sign-in to \S+ has ended\./);
+    expect(document.body.textContent).not.toMatch(/no_reach|from Settings|See Settings/);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    expect(kit.app.signInAgain).toHaveBeenCalledWith({ vault: "home" });
   });
 
   it("a record shown, read again after the vault stopped letting this app in: words in the toast, no code", async () => {
@@ -89,8 +92,8 @@ describe("Vault's words on a record", () => {
     watchers.forEach((w) => w({ upsert: { id: "r-inv" } }));
     await waitFor(() => expect(toasts.some((t) => t.opts?.error)).toBe(true));
     const said = toasts.filter((t) => t.opts?.error).map((t) => t.text).join(" ");
-    expect(said).toMatch(/Parachute's sign-in to this vault has ended, or its owner ended your access/);
-    expect(said).not.toMatch(/no_reach/);
+    expect(said).toMatch(/Parachute's sign-in to this vault has ended/);
+    expect(said).not.toMatch(/no_reach|See Settings/);
   });
 
   it("sends if_body_rev on a whole-body save, keeps words on a transcript conflict, and reloads on Keep mine", async () => {

@@ -201,7 +201,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         </div>}
         {open === "invite" && <div className="give">
           {peopleWhy ? <p className="note-meta">{peopleWhy === "no_key" ? `Inviting people to ${v.name} is signed with your key: open Parachute on your phone or Mac.`
-            : peopleWhy === "unknown_key" ? "This hub doesn't know your key yet, so it can't take an invite from it. Link your key to your account on the hub first."
+            : peopleWhy === "unknown_key" ? "This Parachute doesn't know your key yet, so it can't take an invite from it. Link your key to your account there first."
             : peopleWhy === "not_owner" ? `Only the owner of ${v.name} invites people to it.`
             : `Sharing ${v.name} with people isn't on this host yet.`}</p>
             : from === null
@@ -221,7 +221,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
           {typeof (app as { yourAccount?: unknown }).yourAccount === "function" && <Button small kind="quiet" onClick={() => void (app as unknown as { yourAccount(): Promise<boolean> }).yourAccount().catch(() => false)}>Settings › Your account</Button>}</div>}
         {listed && !v.cloud && (reach.failed ? <Problem error={reach.failed} onRetry={reach.load}>Who reaches {v.name} couldn't be read</Problem>
           : managing === null ? <Loading />
-          : !managing && <div className="acts"><p className="note-meta">Your hub keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
+          : !managing && <div className="acts"><p className="note-meta">Your Parachute keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
@@ -236,7 +236,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
           ...a.applets.map((x) => ({ key: `applet:${x.noteId}`, glyph: x.glyph, title: x.name, meta: `an applet on this device · ${x.changes ? "reads and changes" : "reads"}${x.since ? ` · since ${when.date(x.since)}` : ""}`,
             aside: <Button small kind="quiet" onClick={() => vaults.revoke(v.key, x.noteId).then(() => { toast(`${x.name} revoked.`); return load(); }, (e: unknown) => quiet(e, "Not revoked"))}>Revoke</Button> })),
           ...apps, ...endedRows("apps")]} />
-        {!listed && !v.cloud && <p className="note-meta">The keys and AIs your hub has let in are listed on your hub, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your hub can't list them here yet."}</p>}
+        {!listed && !v.cloud && <p className="note-meta">The keys and AIs your Parachute has let in are listed on your Parachute, where you can end them. {!reach.can ? "This Parachute can't list them yet." : "Your Parachute can't list them here yet."}</p>}
         {pub && pub.length > 0 && <List label="Anyone with the link" rows={pub.map((r) => ({ key: r.id, title: r.title, meta: v.view === null ? "marked published: this Parachute has no link for it yet" : "published: anyone with its link can read it" }))} />}
       </section>}
     </Page>

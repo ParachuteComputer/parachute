@@ -193,13 +193,13 @@ export function Loading({ children }: { children?: ReactNode }) {
 }
 
 /** What went wrong: your words, then the error's ("Couldn't read your rooms: offline"), and Try again with `onRetry`. */
-export function Problem({ error, onRetry, children }: { error?: unknown; onRetry?: () => void; children?: ReactNode }) {
+export function Problem({ error, onRetry, action, children }: { error?: unknown; onRetry?: () => void; action?: ReactNode; children?: ReactNode }) {
   const why = error === undefined || error === null || error === "" ? "" : said(error);
   // the plain sentence says what failed; the error's own words (an address, a code, the hub's answer) are under Details
   return (
     <div className="pa-problem" role="alert">
       <p>{children ?? why}{typeof children === "string" && !/[.!?…:]$/.test(children.trim()) ? "." : ""}</p>
-      {onRetry && <Button kind="plain" small onClick={onRetry}>Try again</Button>}
+      {(action || onRetry) && <div className="pa-actions">{action}{onRetry && <Button kind="plain" small onClick={onRetry}>Try again</Button>}</div>}
       {children && why && <details className="pa-problem-why"><summary>Details</summary>{why}</details>}
     </div>
   );
@@ -438,7 +438,7 @@ export function useTranscripts(bodies: readonly (string | null | undefined)[], r
     return () => clearTimeout(t);
   }, [waiting, looks, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
-    say: (body: string | null | undefined) => (PENDING_ANY.test(body ?? "") ? (looks >= times ? "No words yet: still transcribing, or this hub doesn't transcribe" : "Transcribing…") : null),
+    say: (body: string | null | undefined) => (PENDING_ANY.test(body ?? "") ? (looks >= times ? "No words yet: still transcribing, or this Parachute doesn't transcribe" : "Transcribing…") : null),
     strip: (body: string | null | undefined) => (body ?? "").replace(/ ?_Transcript pending(?: \(part \d+\))?\._/g, "").trim(),
     again: () => setLooks(0),
     stalled: waiting && looks >= times,

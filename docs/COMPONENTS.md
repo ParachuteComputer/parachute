@@ -49,7 +49,7 @@ phone and a computer, with no CSS of its own.
 | An applet's settings record, `Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
 | The person's look as values: its colours, `scheme`, `density`, `motion` | [`useTheme`](#usetheme) |
 | Whether nothing should move now: reduced motion, an e-paper screen, a still theme | [`still`](#still) |
-| A recording made a note: the record is created, the sound attached, the hub asked for its words | [`voiceNote`](#voicenote) |
+| A recording made a note: the record is created, the sound attached, your Parachute asked for its words | [`voiceNote`](#voicenote) |
 | While a voice note waits for its words: reads again a few times, and says the line to show meanwhile | [`useTranscripts`](#usetranscripts) |
 | Buttons side by side, wrapping when there is no room: a card's, a drawer's, a form's | [`pa-actions`](#pa-actions) |
 | Lists or cards side by side where there is room (about 280 px each), stacked on a phone. With `Page wide` for a board | [`pa-grid`](#pa-grid) |
@@ -470,7 +470,7 @@ const [found, setFound] = useState("");
 
 The microphone button: the app's own recorder.
 
-**When.** A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began), the hub writes the words in, and `onRecorded` gets `{ note, type, duration }`. Without `note`, `onRecorded` is required and gets the sound on Send: `{ bytes, type, duration, parts? }`.
+**When.** A voice note: `note(body, at)` makes the record at a path of yours (`at`: when it began), your Parachute writes the words in, and `onRecorded` gets `{ note, type, duration }`. Without `note`, `onRecorded` is required and gets the sound on Send: `{ bytes, type, duration, parts? }`.
 
 **Instead.** Never the browser's microphone: the frame has none.
 
@@ -638,6 +638,7 @@ What went wrong, said once, with Try again.
 |---|---|
 | `error?` | `unknown` |
 | `onRetry?` | `() => unknown` |
+| `action?` | `ReactNode` |
 | `children?` | `ReactNode` |
 
 ## Notes and links
@@ -854,7 +855,7 @@ Level 7: not in older apps; fall back, or set `"needs": 7` ([Older apps](WRITE-A
 
 ### voiceNote
 
-A recording made a note: the record is created, the sound attached, the hub asked for its words.
+A recording made a note: the record is created, the sound attached, your Parachute asked for its words.
 
 **When.** For sound you have as bytes (a Record's `onRecorded` without `note`; with `note`, Record does this itself). `create(body)` makes the record at a path of yours; it returns that record.
 
@@ -872,7 +873,7 @@ voiceNote<R extends { id: string; updatedAt?: string | null; body_rev?: string |
 
 While a voice note waits for its words: reads again a few times, and says the line to show meanwhile.
 
-**When.** With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without the hub's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet "Check again" that calls `again()` and reads once.
+**When.** With `voiceNote`, on the list showing the new note: `say(body)` is the waiting line (null once the words are in), `strip(body)` the text without Parachute's marker. Once its reads run out with a note still waiting, `stalled` is true: offer a quiet "Check again" that calls `again()` and reads once.
 
 ```tsx
 const words = useTranscripts(notes.map((n) => n.body), load);
@@ -880,7 +881,7 @@ const words = useTranscripts(notes.map((n) => n.body), load);
 <List label="Notes" rows={notes.map((n) => ({ key: n.id, title: words.say(n.body) ?? words.strip(n.body) }))} />
 ```
 
-Not drawn in Parts: it reads a vault again while the hub writes a voice note's words.
+Not drawn in Parts: it reads a vault again while your Parachute writes a voice note's words.
 
 ```ts
 useTranscripts(bodies: readonly (string | null | undefined)[], reload: () => unknown, opts?: { every?: number; times?: number }): { say(body: string | null | undefined): string | null; strip(body: string | null | undefined): string; again(): void; stalled?: boolean }

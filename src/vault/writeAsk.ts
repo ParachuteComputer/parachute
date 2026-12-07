@@ -5,7 +5,7 @@ import { findVault, originOf, type VaultRecord } from "./store";
 
 /** A change refused before it was sent: this device holds only read of the vault. */
 export class NeedsWriteError extends Error {
-  constructor(public vault: string, public key: string) { super(`Parachute can only read ${vault}. Changing notes there needs your OK on your hub.`); this.name = "NeedsWriteError"; }
+  constructor(public vault: string, public key: string) { super(`Parachute can only read ${vault}. Changing notes there needs your OK on your Parachute.`); this.name = "NeedsWriteError"; }
 }
 /** Is this failure the refusal of a change in `vault` (as thrown, or as the vault client wraps it: "POST … failed: …")? */
 export function isWriteRefusal(e: unknown, vault: string): boolean {

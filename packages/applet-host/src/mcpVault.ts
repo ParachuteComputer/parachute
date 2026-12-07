@@ -36,7 +36,7 @@ export function noteOf(r: Rec): VaultNote {
 /** A batch's answer: one record per record sent, or the write is treated as failed (its records may be there). */
 const batchRows = (r: unknown, n: number): Rec[] => {
   const out = rows(r);
-  if (out.length !== n) throw new Error(`failed: the hub answered a batch of ${n} with ${out.length}`);
+  if (out.length !== n) throw new Error(`failed: your Parachute answered a batch of ${n} with ${out.length}`);
   return out;
 };
 const rows = (r: unknown): Rec[] => (Array.isArray(r) ? (r as Rec[]) : Array.isArray((r as Rec | null)?.records) ? ((r as Rec).records as Rec[]) : []);

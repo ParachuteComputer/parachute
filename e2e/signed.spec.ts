@@ -61,7 +61,7 @@ test("one approval covers every device; changed code stops until approved again;
     await expect(journal(laptopB)).toHaveCount(0);
     // and says who changed it, when, which version of the day, and where the other version was approved (the hub's
     // record of the write: the test's token is the person's own account, through the API)
-    await expect(card(laptopB)).toContainText("You approved another version on Android, just now. Changed just now by your account (through the hub's API). The 2nd version today.");
+    await expect(card(laptopB)).toContainText("You approved another version on Android, just now. Changed just now by your account (through the API). The 2nd version today.");
     // approved once, on the phone: the laptop runs the new version
     await open(phoneA);
     await phoneA.getByRole("button", { name: "Allow this version" }).click();

@@ -39,7 +39,7 @@ const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "searc
     for (const [k, v] of q.meta) p.append(k, v);
     try { return (await c.queryNotes(p)).map((n) => n as VaultNote); } catch (e) {
       // the hub refusing the words (0.8 orders only by an indexed field): said as a 400, for the module to pass on
-      if (/\bfailed \(400\)/.test(String((e as Error)?.message))) throw Object.assign(new Error("the hub refused the query"), { status: 400 });
+      if (/\bfailed \(400\)/.test(String((e as Error)?.message))) throw Object.assign(new Error("your Parachute refused the query"), { status: 400 });
       throw e;
     }
   },
@@ -80,7 +80,7 @@ export function vaultDeps(c: VaultClient, kept?: VaultClient): VaultDeps {
       if (batchCreate !== false) {
         try {
           const made = (await c.createNotes(payloads)) as unknown;
-          if (!Array.isArray(made) || made.length !== items.length) throw new Error(`failed: the hub answered a batch of ${items.length} with ${Array.isArray(made) ? made.length : "no list"}`);
+          if (!Array.isArray(made) || made.length !== items.length) throw new Error(`failed: your Parachute answered a batch of ${items.length} with ${Array.isArray(made) ? made.length : "no list"}`);
           batchCreate = true;
           return made as VaultNote[];
         } catch (e) {

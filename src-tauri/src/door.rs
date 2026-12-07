@@ -61,12 +61,12 @@ impl std::fmt::Debug for Session {
 
 /// The hub's origin, when it is one the app signs in to: https, or http on this machine.
 pub fn hub_origin(raw: &str) -> Result<url::Url, Refusal> {
-    let u = url::Url::parse(raw).map_err(|_| refusal("bad_hub", "That isn't a hub address."))?;
+    let u = url::Url::parse(raw).map_err(|_| refusal("bad_hub", "That isn't a Parachute address."))?;
     let loopback = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(u.scheme() == "https" || (u.scheme() == "http" && loopback)) || u.host_str().is_none() {
-        return Err(refusal("bad_hub", "A hub is signed in to over https."));
+        return Err(refusal("bad_hub", "A Parachute is signed in to over https."));
     }
-    url::Url::parse(&u.origin().ascii_serialization()).map_err(|_| refusal("bad_hub", "That isn't a hub address."))
+    url::Url::parse(&u.origin().ascii_serialization()).map_err(|_| refusal("bad_hub", "That isn't a Parachute address."))
 }
 
 /// The hub's account MCP, where `list-vaults` answers which vaults a key's person may reach (docs/design/ONE-SIGN-IN.md).
@@ -92,7 +92,7 @@ fn account_event(origin: &url::Url, nonce: &str, body: &str) -> Result<EventBuil
 
 /// The NIP-98 event for one POST of `body` to `path` on the hub's own origin.
 fn signed_post_event(origin: &url::Url, path: &str, nonce: &str, body: &str) -> Result<EventBuilder, Refusal> {
-    let bad = || refusal("refused", "The request to your hub couldn't be made.");
+    let bad = || refusal("refused", "The request to your Parachute couldn't be made.");
     let u = format!("{}{path}", origin.origin().ascii_serialization());
     let payload = nostr::hashes::sha256::Hash::hash(body.as_bytes()).to_string();
     let tag = |k: &str, v: &str| Tag::parse([k, v]).map_err(|_| bad());
@@ -155,14 +155,14 @@ async fn post_signed(origin: &url::Url, path: &str, keys: &nostr::Keys, body: &s
     let event = signed_post_event(origin, path, &nonce(), body)?.sign_with_keys(keys).map_err(|_| refusal("refused", "The key couldn't sign."))?;
     let auth = crate::services::authorization(&event);
     let res = http
-        .post(origin.join(path).map_err(|_| refusal("bad_hub", "That isn't a hub address."))?)
+        .post(origin.join(path).map_err(|_| refusal("bad_hub", "That isn't a Parachute address."))?)
         .header("Authorization", auth)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
         .body(body.to_string())
         .send()
         .await
-        .map_err(|_| refusal("unreachable", "The hub didn't answer."))?;
+        .map_err(|_| refusal("unreachable", "That Parachute didn't answer."))?;
     let status = res.status().as_u16();
     Ok((status, res.text().await.unwrap_or_default()))
 }
@@ -171,12 +171,12 @@ async fn post_signed(origin: &url::Url, path: &str, keys: &nostr::Keys, body: &s
 pub async fn list_vaults(origin: &url::Url, keys: &nostr::Keys) -> Result<HubVaults, Refusal> {
     let (status, body) = post_account(origin, keys, LIST_VAULTS_BODY, client()?).await?;
     match status {
-        200 => vault_names(&body).ok_or_else(|| refusal("no_list", "The hub didn't list your vaults.")),
-        401 if body.contains("not linked") || body.contains("unknown_pubkey") => Err(refusal("unknown_key", "This hub doesn't know your key yet.")),
-        429 => Err(refusal("refused", "The hub asks to wait a moment before trying again.")),
-        500..=599 => Err(refusal("unreachable", format!("The hub didn't answer ({status}). Try again in a moment."))),
+        200 => vault_names(&body).ok_or_else(|| refusal("no_list", "That Parachute didn't list your vaults.")),
+        401 if body.contains("not linked") || body.contains("unknown_pubkey") => Err(refusal("unknown_key", "This Parachute doesn't know your key yet.")),
+        429 => Err(refusal("refused", "That Parachute asks to wait a moment before trying again.")),
+        500..=599 => Err(refusal("unreachable", format!("That Parachute didn't answer ({status}). Try again in a moment."))),
         // no account MCP, or one that doesn't take a key: the app signs in to list them instead
-        _ => Err(refusal("no_list", "This hub doesn't list vaults for a key.")),
+        _ => Err(refusal("no_list", "This Parachute doesn't list vaults for a key.")),
     }
 }
 
@@ -218,9 +218,9 @@ fn answered_as_hub<T>(r: &Result<T, Refusal>) -> bool {
 
 /// A same-hub path to go to after signing in (the authorize address), as the hub's `next` takes it.
 pub fn next_path(origin: &url::Url, next: &str) -> Result<String, Refusal> {
-    let u = origin.join(next).map_err(|_| refusal("bad_hub", "The sign-in's next step isn't on the hub."))?;
+    let u = origin.join(next).map_err(|_| refusal("bad_hub", "The sign-in's next step isn't on that Parachute."))?;
     if u.origin() != origin.origin() {
-        return Err(refusal("bad_hub", "The sign-in's next step isn't on the hub."));
+        return Err(refusal("bad_hub", "The sign-in's next step isn't on that Parachute."));
     }
     Ok(match u.query() {
         Some(q) => format!("{}?{}", u.path(), q),
@@ -234,7 +234,7 @@ pub fn next_path(origin: &url::Url, next: &str) -> Result<String, Refusal> {
 /// at, `http://` on the same host, while its verify step answers only to its public `https://` address; the statement
 /// is then re-headed with the public address, which is the statement the hub checks for (`signInStatement(origin)`).
 pub fn sign_in_event(origin: &url::Url, challenge: &Value) -> Result<EventBuilder, Refusal> {
-    let bad = || refusal("refused", "The hub's sign-in challenge wasn't one this app can sign.");
+    let bad = || refusal("refused", "That Parachute's sign-in challenge wasn't one this app can sign.");
     let nonce = challenge.get("challenge").and_then(Value::as_str).ok_or_else(bad)?;
     if nonce.len() < 32 || nonce.len() > 128 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(bad());
@@ -344,12 +344,12 @@ pub fn sharing_tool_body(tool: &str, args: &serde_json::Map<String, Value>) -> R
 pub fn tool_answer(status: u16, body: &str) -> Result<Value, Refusal> {
     match status {
         200 => {}
-        401 => return Err(refusal("unknown_key", "This hub doesn't take your key for that.")),
-        429 => return Err(refusal("refused", "The hub asks to wait a moment before trying again.")),
-        _ => return Err(refusal("unreachable", format!("The hub didn't answer ({status}). Try again in a moment."))),
+        401 => return Err(refusal("unknown_key", "This Parachute doesn't take your key for that.")),
+        429 => return Err(refusal("refused", "That Parachute asks to wait a moment before trying again.")),
+        _ => return Err(refusal("unreachable", format!("That Parachute didn't answer ({status}). Try again in a moment."))),
     }
     let json = if body.trim_start().starts_with('{') { body.to_string() } else { body.lines().find_map(|l| l.strip_prefix("data:")).map(|d| d.trim().to_string()).unwrap_or_default() };
-    let v: Value = serde_json::from_str(&json).map_err(|_| refusal("refused", "The hub's answer couldn't be read."))?;
+    let v: Value = serde_json::from_str(&json).map_err(|_| refusal("refused", "That Parachute's answer couldn't be read."))?;
     // The hub's own reason (core account-mcp.ts `error_type`): not this person's to do, or a name or vault it refuses.
     // A hub from 0.9.1 says a refusal as an isError result with `structuredContent {error_type, message}` (T-476, one
     // way to refuse); an older one as a JSON-RPC error with `data.error_type`, or bare isError text.
@@ -370,7 +370,7 @@ pub fn tool_answer(status: u16, body: &str) -> Result<Value, Refusal> {
         // "Unknown tool": the tool isn't listed for this connection (it can't run any vault), or the hub has no sharing
         return Err(refusal(if text.starts_with("Unknown tool") { "not_owner" } else { "refused" }, text.chars().take(300).collect::<String>()));
     }
-    serde_json::from_str(text).map_err(|_| refusal("refused", "The hub's answer couldn't be read."))
+    serde_json::from_str(text).map_err(|_| refusal("refused", "That Parachute's answer couldn't be read."))
 }
 
 /// One sharing tool on `hub`'s account MCP, signed by this device's key: its answer.
@@ -413,10 +413,10 @@ pub async fn accept_invite(origin: &url::Url, keys: &nostr::Keys, code: &str) ->
     let body = json!({ "code": code }).to_string();
     let (status, text) = post_signed(origin, ACCEPT_PATH, keys, &body, client()?).await?;
     match status {
-        200 => serde_json::from_str(&text).map_err(|_| refusal("refused", "The hub's answer couldn't be read.")),
+        200 => serde_json::from_str(&text).map_err(|_| refusal("refused", "That Parachute's answer couldn't be read.")),
         404 => Err(refusal("no_invite", "That invite isn't open: it may be used, taken back or past its date.")),
-        429 => Err(refusal("refused", "The hub asks to wait a moment before trying again.")),
-        _ => Err(refusal("unreachable", format!("The hub didn't take it ({status}). Try again in a moment."))),
+        429 => Err(refusal("refused", "That Parachute asks to wait a moment before trying again.")),
+        _ => Err(refusal("unreachable", format!("That Parachute didn't take it ({status}). Try again in a moment."))),
     }
 }
 
@@ -461,17 +461,17 @@ fn note_hub<R: Runtime>(app: &AppHandle<R>, origin: &url::Url) {
 /// Ask the hub for a challenge, sign it with `keys`, and hand it back: the hub's session, or why not.
 pub async fn sign_in(origin: &url::Url, next: &str, keys: &nostr::Keys) -> Result<Session, Refusal> {
     let http = client()?;
-    let unreachable = |_| refusal("unreachable", "The hub didn't answer.");
+    let unreachable = |_| refusal("unreachable", "That Parachute didn't answer.");
     let res = http.get(origin.join(CHALLENGE_PATH).expect("fixed path")).header("Accept", "application/json").send().await.map_err(unreachable)?;
     let status = res.status();
     let challenge: Option<Value> = res.json().await.ok().filter(|v: &Value| v.get("challenge").is_some() && v.get("event_template").is_some());
     let challenge = match (status.as_u16(), challenge) {
         (200, Some(c)) => c,
-        (429, _) => return Err(refusal("refused", "The hub asks to wait a moment before trying again.")),
+        (429, _) => return Err(refusal("refused", "That Parachute asks to wait a moment before trying again.")),
         // no such route, a page that isn't the door's answer, a redirect to a login, or something in front of the hub
         // that wants its own sign-in: no key door here (an older hub, Cloud)
-        (200 | 300..=399 | 401 | 403 | 404 | 405 | 410, _) => return Err(refusal("no_door", "This hub doesn't take a key to sign in.")),
-        (s, _) => return Err(refusal("unreachable", format!("The hub didn't answer the key sign-in ({s}). Try again in a moment."))),
+        (200 | 300..=399 | 401 | 403 | 404 | 405 | 410, _) => return Err(refusal("no_door", "This Parachute doesn't take a key to sign in.")),
+        (s, _) => return Err(refusal("unreachable", format!("That Parachute didn't answer the key sign-in ({s}). Try again in a moment."))),
     };
     let event = sign_in_event(origin, &challenge)?.sign_with_keys(keys).map_err(|_| refusal("refused", "The key couldn't sign."))?;
     let res = http
@@ -486,15 +486,15 @@ pub async fn sign_in(origin: &url::Url, next: &str, keys: &nostr::Keys) -> Resul
     let body: Value = res.json().await.unwrap_or(Value::Null);
     let error = body.get("error").and_then(Value::as_str).unwrap_or_default();
     if status.as_u16() == 401 && error == "unknown_pubkey" {
-        return Err(refusal("unknown_key", "This hub doesn't know your key yet."));
+        return Err(refusal("unknown_key", "This Parachute doesn't know your key yet."));
     }
     if !status.is_success() {
         let said = body.get("error_description").and_then(Value::as_str).unwrap_or(error);
-        return Err(refusal("refused", format!("The hub refused the key ({}{}).", status.as_u16(), if said.is_empty() { String::new() } else { format!(": {}", said.chars().take(120).collect::<String>()) })));
+        return Err(refusal("refused", format!("That Parachute refused the key ({}{}).", status.as_u16(), if said.is_empty() { String::new() } else { format!(": {}", said.chars().take(120).collect::<String>()) })));
     }
     let redirect = body.get("redirect").and_then(Value::as_str).unwrap_or("/");
     if on_hub(origin, redirect).is_none() || set_cookies.is_empty() {
-        return Err(refusal("refused", "The hub's answer wasn't a sign-in."));
+        return Err(refusal("refused", "That Parachute's answer wasn't a sign-in."));
     }
     Ok(Session { set_cookies, redirect: redirect.to_string() })
 }
@@ -502,7 +502,7 @@ pub async fn sign_in(origin: &url::Url, next: &str, keys: &nostr::Keys) -> Resul
 /// The NIP-98 event for the owner's sign-in at a single-owner door: kind 27235, `u` its `/account/token` on the door's
 /// own origin, `method` POST, a fresh `nonce`, no body.
 pub fn owner_token_event(origin: &url::Url, nonce: &str) -> Result<EventBuilder, Refusal> {
-    let bad = || refusal("refused", "The request to your hub couldn't be made.");
+    let bad = || refusal("refused", "The request to your Parachute couldn't be made.");
     let u = format!("{}{ACCOUNT_TOKEN_PATH}", origin.origin().ascii_serialization());
     let tag = |k: &str, v: &str| Tag::parse([k, v]).map_err(|_| bad());
     Ok(EventBuilder::new(Kind::from(SIGN_IN_KIND), "").tags([tag("u", &u)?, tag("method", "POST")?, tag("nonce", nonce)?]))
@@ -515,7 +515,7 @@ pub fn owner_token_event(origin: &url::Url, nonce: &str) -> Result<EventBuilder,
 /// the one `/account/token` request, built here; the one-time link the door answers with is opened here too, so the
 /// web side never holds it (it is a whole session, as the box path's cookies are).
 pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http: &reqwest::Client) -> Result<Option<Session>, Refusal> {
-    let unreachable = |_| refusal("unreachable", "The hub didn't answer.");
+    let unreachable = |_| refusal("unreachable", "That Parachute didn't answer.");
     let error_of = |b: &Value| b.get("error").and_then(Value::as_str).unwrap_or("").to_string();
     let link_at = origin.join(SESSION_LINK_PATH).expect("fixed path");
     // a probe that doesn't get through leaves the hub as it was (no key door), not unreachable
@@ -538,17 +538,17 @@ pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http:
     let said = format!("{} {}", error_of(&body), body.get("error_description").and_then(Value::as_str).unwrap_or(""));
     match status {
         200 => {}
-        401 if said.contains("unknown_pubkey") => return Err(refusal("unknown_key", "This hub doesn't know your key yet.")),
+        401 if said.contains("unknown_pubkey") => return Err(refusal("unknown_key", "This Parachute doesn't know your key yet.")),
         // a 401 that isn't the door's key refusal: not a door that takes the key here after all
         401 if error_of(&body) != "invalid_nostr_auth" => return Ok(None),
-        429 => return Err(refusal("refused", "The hub asks to wait a moment before trying again.")),
-        500..=599 => return Err(refusal("unreachable", format!("The hub didn't answer the key sign-in ({status}). Try again in a moment."))),
+        429 => return Err(refusal("refused", "That Parachute asks to wait a moment before trying again.")),
+        500..=599 => return Err(refusal("unreachable", format!("That Parachute didn't answer the key sign-in ({status}). Try again in a moment."))),
         _ => {
             let said = said.trim();
-            return Err(refusal("refused", format!("The hub refused the key ({status}{}).", if said.is_empty() { String::new() } else { format!(": {}", said.chars().take(120).collect::<String>()) })));
+            return Err(refusal("refused", format!("That Parachute refused the key ({status}{}).", if said.is_empty() { String::new() } else { format!(": {}", said.chars().take(120).collect::<String>()) })));
         }
     }
-    let pass = body.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| refusal("refused", "The hub's answer wasn't a sign-in."))?;
+    let pass = body.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| refusal("refused", "That Parachute's answer wasn't a sign-in."))?;
     let res = http
         .post(link_at)
         .bearer_auth(pass)
@@ -560,10 +560,10 @@ pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http:
     let status = res.status().as_u16();
     let body: Value = res.json().await.unwrap_or(Value::Null);
     if status == 429 {
-        return Err(refusal("refused", "The hub asks to wait a moment before trying again."));
+        return Err(refusal("refused", "That Parachute asks to wait a moment before trying again."));
     }
     if status != 200 {
-        return Err(refusal("refused", format!("The hub wouldn't open a session for the key ({status}).")));
+        return Err(refusal("refused", format!("That Parachute wouldn't open a session for the key ({status}).")));
     }
     // the link must be the door's own verify step, on the origin signed in to: anything else isn't followed
     let link = body
@@ -571,7 +571,7 @@ pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http:
         .and_then(Value::as_str)
         .and_then(|u| url::Url::parse(u).ok())
         .filter(|u| u.origin() == origin.origin() && u.path() == LINK_VERIFY_PATH)
-        .ok_or_else(|| refusal("refused", "The hub's answer wasn't a sign-in."))?;
+        .ok_or_else(|| refusal("refused", "That Parachute's answer wasn't a sign-in."))?;
     // open it here (the client follows no redirect): the door answers with its session cookie and where to go
     let res = http.get(link).header("Accept", "text/html").send().await.map_err(unreachable)?;
     let set_cookies: Vec<String> = res.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok().map(str::to_string)).collect();
@@ -581,7 +581,7 @@ pub async fn owner_door(origin: &url::Url, next: &str, keys: &nostr::Keys, http:
         None => u.path().to_string(),
     }).unwrap_or(location);
     if !res.status().is_redirection() || set_cookies.is_empty() || on_hub(origin, &redirect).is_none() {
-        return Err(refusal("refused", "The hub's answer wasn't a sign-in."));
+        return Err(refusal("refused", "That Parachute's answer wasn't a sign-in."));
     }
     Ok(Some(Session { set_cookies, redirect }))
 }
@@ -628,9 +628,9 @@ pub async fn key_sign_in<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, key
 /// Put a hub's session in the calling webview and say where on the hub to go next.
 async fn plant_and_go<R: Runtime>(webview: &Webview<R>, origin: &url::Url, session: Session) -> Result<SignedIn, Refusal> {
     for raw in &session.set_cookies {
-        plant_cookie(&webview, &origin, raw).await.map_err(|_| refusal("refused", "The hub's session couldn't be kept in the app."))?;
+        plant_cookie(&webview, &origin, raw).await.map_err(|_| refusal("refused", "That Parachute's session couldn't be kept in the app."))?;
     }
-    let go = on_hub(&origin, &session.redirect).ok_or_else(|| refusal("refused", "The hub's answer wasn't a sign-in."))?;
+    let go = on_hub(&origin, &session.redirect).ok_or_else(|| refusal("refused", "That Parachute's answer wasn't a sign-in."))?;
     Ok(SignedIn { go: go.to_string() })
 }
 

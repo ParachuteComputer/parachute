@@ -9,6 +9,9 @@ import { lastRefreshFailure, signInState } from "./client";
 import { TooLargeError } from "./limited";
 import type { VaultRecord } from "./store";
 import { isMine } from "./whose";
+import { signInAgainHref, signInEndedText } from "../copy/signInEnded";
+
+export { signInAgainHref, signInEndedText };
 
 export type Failure = "refused" | "offline" | "large" | "other";
 
@@ -42,9 +45,8 @@ export function failureNow(rec: Pick<VaultRecord, "key">, e: unknown): Failure {
 /** What it means when a vault refuses this device's sign-in and the hub refused to renew it too, in plain words (as
  *  Vault says it: applets/vault.tsx ReadProblem): someone else's, "you no longer reach it" (End on a vault shared with
  *  you does this; a 401 can't say who, docs/design/SHARING.md); your own, "sign in again". */
-export const endedSaying = (rec: Pick<VaultRecord, "issuer" | "vault">): string => (isMine(rec)
-  ? `Parachute's sign-in to ${rec.vault} has ended. Sign in again from Settings.`
-  : `You no longer reach ${rec.vault}. Its owner may have ended your access; you can remove it in Settings.`);
+export const endedSaying = (rec: Pick<VaultRecord, "issuer" | "vault">): string =>
+  signInEndedText(rec.vault, isMine(rec));
 
 /** Those words for a failure that is that (a refusal the browser couldn't read counts too: `failureNow`); null for
  *  anything else: a hub that didn't answer the renewal is no ending. */

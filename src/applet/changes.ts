@@ -369,9 +369,9 @@ export function writerName(via: string | null, mine: boolean, who?: { by: string
     return name;
   }
   if (via.startsWith("nostr:")) return `A key (${via.slice(6, 14)}…)`;
-  if (via === "operator") return "Your hub's operator";
+  if (via === "operator") return "Your Parachute's operator";
   const c = channelWriter(via, who?.by ?? null, who?.account ?? null);
-  if (c) return c === "you" ? "You, in another app" : c === "operator" ? "Your hub's operator" : c === "other" ? "Someone else on your hub" : "An app without a name";
+  if (c) return c === "you" ? "You, in another app" : c === "operator" ? "Your Parachute's operator" : c === "other" ? "Someone else on your Parachute" : "An app without a name";
   if (via === "git-import") return "An import";
   return via;
 }

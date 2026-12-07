@@ -1,4 +1,4 @@
-import { app, Problem, toast, vaults, when } from "parachute";
+import { app, Button, Problem, toast, vaults, when } from "parachute";
 
 export type Held = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** the person reaches more than this one vault (T-476); absent from an older app */
@@ -74,14 +74,20 @@ export const placeOf = (v: Held, list: Held[]) => {
 /** The hub turned down this device's sign-in to the vault, and its refresh (shell/vaultsDeps.ts): its sign-in ended, its
  *  access was taken back, or the account is gone. Said in words, never as the code (T-476 walk: `no_reach` on screen). */
 export const refused = (e: any) => /no_reach/.test(String(e?.message ?? e ?? ""));
-export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. See Settings" : String(e?.message ?? e ?? "it failed").slice(0, 200));
-/** A read that failed: a vault whose hub refused this device's sign-in in its own words (someone else's: they may have
- *  ended your access; yours: sign in again); anything else as a problem. Try again either way. The words are the app's
- *  (src/vault/failure.ts endedSaying), copied here because an applet can't import app code: keep the two the same. */
-export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v: { name: string; mine: boolean }; onRetry: () => void; children: string }) {
-  if (refused(error)) return <Problem onRetry={onRetry}>{v.mine
-    ? `Parachute's sign-in to ${v.name} has ended. Sign in again from Settings.`
-    : `You no longer reach ${v.name}. Its owner may have ended your access; you can remove it in Settings.`}</Problem>;
+export const said = (e: any) => (refused(e) ? "Parachute's sign-in to this vault has ended, or its owner ended your access. Sign in again in Settings › Vaults." : String(e?.message ?? e ?? "it failed").slice(0, 200));
+/** A read that failed: a vault whose Parachute refused this device's sign-in in its own words (someone else's: they may
+ *  have ended your access; yours: sign in again), with a real working Sign in again action. The words match the app's
+ *  (src/copy/signInEnded.ts), copied here because an applet can't import app code: keep the two the same. */
+export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v: { key?: string; name: string; mine: boolean }; onRetry: () => void; children: string }) {
+  if (refused(error)) {
+    const signIn = (app as { signInAgain?: (o?: { vault?: string; settings?: boolean }) => Promise<boolean> }).signInAgain;
+    const go = () => { if (typeof signIn === "function") void signIn(v.key ? { vault: v.key } : {}).catch(() => false); };
+    // the app's Sign in again opens this vault's row in Settings › Vaults, which has Sign out too: one action, as the app's screens
+    const action = typeof signIn === "function" ? <Button kind="primary" small onClick={() => go()}>Sign in again</Button> : undefined;
+    return <Problem onRetry={onRetry} action={action}>{v.mine
+      ? `Parachute's sign-in to ${v.name} has ended.`
+      : `You no longer reach ${v.name}. Its owner may have ended your access.`}</Problem>;
+  }
   return <Problem error={error} onRetry={onRetry}>{children}</Problem>;
 }
 

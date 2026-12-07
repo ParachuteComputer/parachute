@@ -110,6 +110,6 @@ test("a hub that answers a note's read with another id (one of Parachute's own) 
     await r.fulfill({ response: res, body: text.split(copy.id).join("parachute:capture") });
   });
   await page.goto(`/v/${VAULT}/a/${copy.id}`);
-  await expect(page.getByRole("alert")).toContainText("the hub answered with another note than the one asked for");
+  await expect(page.getByRole("alert")).toContainText("your Parachute answered with another note than the one asked for");
   await expect(page.getByRole("region", { name: /asking for access/ })).toHaveCount(0);
 });

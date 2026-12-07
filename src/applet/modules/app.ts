@@ -46,6 +46,8 @@ export type AppDeps = {
   changes(charge: (n: number) => void): Promise<ChangedToday>;
   /** Go there if the person is tapping in this applet now (and the address is one of the app's): whether it went. */
   open(href: string): boolean;
+  /** Go to Sign in again for `vault` (or Settings › Vaults when `settings` is true or the vault isn't found), during a tap only. */
+  signInAgain?(vault?: string, settings?: boolean): boolean;
   /** Put text on the clipboard if the person is tapping in this applet now: whether it went. */
   copy(text: string): Promise<boolean>;
   /** Open it in the browser if the person is tapping in this applet now: whether it went. */
@@ -74,6 +76,8 @@ export const notTapped = () => new ContractError(ERROR_CODES.failed, "it asks on
 export const RECENT_MAX = 40;
 /** Settings › Your account, its own page (views/Settings.tsx): never an address an applet names itself. */
 export const YOUR_ACCOUNT = "/settings/account";
+/** Settings › Vaults (views/Settings.tsx): where a person signs in again or removes a vault. */
+export const VAULTS_SETTINGS = "/settings/vaults";
 /** The most note links one `links` call asks about. */
 export const LINKS_MAX = LINKS_PER_CALL;
 /** What a links call over the frame's read budget hears: wait, then ask again (kit/links.tsx). */
@@ -125,6 +129,17 @@ export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now:
         cap: null,
         validate: (p) => { need("open"); return plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }; },
         run: async () => deps.open(YOUR_ACCOUNT),
+      },
+      signInAgain: {
+        cap: null,
+        validate: (p) => {
+          need("open");
+          if (!plain(p) || !hasOnly(p, ["vault", "settings"])) return { ok: false };
+          if (p.vault !== undefined && (typeof p.vault !== "string" || p.vault.length === 0 || p.vault.length > 120)) return { ok: false };
+          if (p.settings !== undefined && typeof p.settings !== "boolean") return { ok: false };
+          return { ok: true, value: { vault: p.vault as string | undefined, settings: p.settings === true } };
+        },
+        run: async (v: { vault?: string; settings: boolean }) => (deps.signInAgain ? deps.signInAgain(v.vault, v.settings) : deps.open(VAULTS_SETTINGS)),
       },
       open: {
         cap: null,

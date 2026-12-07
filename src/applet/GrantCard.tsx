@@ -80,7 +80,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
       rows.push({ mark: writes ? "✎" : "◫", title: one ? `${writes ? "Keep" : "Read"} ${rule.path}` : `${writes ? "Write in" : "Read"} ${folderName(rule.path)}`, line: l, text: t, detail: ({ vault, host }) => <>
         <table className="grant-table"><thead><tr><th scope="col">{one ? "Note" : "Folder"}</th><th scope="col">Read</th><th scope="col">Create</th><th scope="col">Update</th><th scope="col">Delete</th></tr></thead>
           <tbody><tr><th scope="row">{rule.path || "every folder"}</th>{(["read", "create", "update"] as const).map((v) => <td key={v}>{rule.verbs.includes(v) ? "✓" : "–"}</td>)}<td>–</td></tr></tbody></table>
-        <p>Towards: <strong>{vault}</strong>{host ? <> on {host}</> : null}. Your hub's scope: <code>vault:{vault}:{writes ? "write" : "read"}</code>.</p>
+        <p>Parachute's own access to <strong>{vault}</strong>{host ? <> on {host}</> : null}, which this rule stays inside: {writes ? "read and change notes" : "read notes only"}.</p>
       </> });
       continue;
     }
@@ -195,7 +195,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
       </header>
       <p className="grant-sub grant-from">{what === "component" ? <>A component, in its own sealed frame on your page. {from}.</> : <>{from}.</>} <span className="quiet">Its name is its note's, not verified.</span></p>
       {whose !== "mine" && <p className="grant-warn" role="note"><strong>Not made by you. Only continue if you trust the people who made it.</strong> It acts as you in {vault}, with your sign-in there. It sees nothing in your own vaults.{what === "component" && <> Your page and it could pass words between them, and those could reach {vault}.</>}</p>}
-      {approvedElsewhere && <p className="grant-changed" role="status"><strong>You approved this exact version on {approvedElsewhere}.</strong> On this device your hub asks first.</p>}
+      {approvedElsewhere && <p className="grant-changed" role="status"><strong>You approved this exact version on {approvedElsewhere}.</strong> On this device your Parachute asks first.</p>}
       {!approvedElsewhere && notice && <p className="grant-changed" role="status"><strong>{notice}</strong></p>}
       {!approvedElsewhere && (history?.other || ((codeChanged || broughtChanged) && history?.changed)) && <p className="grant-sub grant-who">{[history?.other, history?.changed].filter(Boolean).join(" ")}</p>}
       {rows.length ? <ul className="grant-face grant-rows" role="list" aria-label="What it would do">{rows.map((r, i) => (
@@ -216,7 +216,7 @@ export default function GrantCard({ name, glyph, vault, whose = "mine", host, ru
         : <><strong>Nothing else.</strong> It can't delete notes or reach the internet.</>}
         {whose === "mine" && what === "component" && <> It reads only that vault.</>}</p>
       {pick}
-      {hubAsk && <p className="grant-hub" role="note">Then your hub ({siteOfHost(hubAsk.host)}) asks you to let Parachute {hubAsk.level === "write" ? <>change notes in <strong>{vault}</strong></> : <>read <strong>{vault}</strong></>}: only this vault.</p>}
+      {hubAsk && <p className="grant-hub" role="note">Then your Parachute ({siteOfHost(hubAsk.host)}) asks you to let Parachute {hubAsk.level === "write" ? <>change notes in <strong>{vault}</strong></> : <>read <strong>{vault}</strong></>}: only this vault.</p>}
       {signing && <p className="error" role="alert">{signing}</p>}
       <div className="grant-actions">
         <button type="button" className="grant-more" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((o) => !o)}>{open ? "Hide details" : "Show details"}</button>

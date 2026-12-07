@@ -62,7 +62,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
         {first && <p className="lead">Your notes live on your Parachute. Sign in there once, and Parachute opens them here.</p>}
         <label className="field">
           <span>Your Parachute's address</span>
-          <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="your-hub.example"
+          <input type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="your-parachute.example"
             value={input} onChange={(e) => setInput(e.target.value)} aria-invalid={!!error} aria-describedby={error ? "add-error" : undefined} />
         </label>
         <fieldset className="plain whose">
@@ -73,16 +73,16 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
         {error && <p className="error" id="add-error" role="alert">{error}</p>}
         {refusal && <div className="error" role="alert">
           {refusal.code === "unknown_key" ? <>
-            <p>This hub doesn't know your key yet. Ask its owner to link it to your account; this is your key's public half:</p>
+            <p>This Parachute doesn't know your key yet. Ask its owner to link it to your account; this is your key's public half:</p>
             {key && <Npub npub={key.npub} />}
-          </> : refusal.code === "no_door" ? <p>This hub doesn't take a key to sign in. Use another way below.</p>
+          </> : refusal.code === "no_door" ? <p>This Parachute doesn't take a key to sign in. Use another way below.</p>
             : <p>{refusal.message}</p>}
         </div>}
         {key ? <>
           <button className="primary" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in with your key"}</button>
           <button className="secondary" type="button" disabled={busy} onClick={() => void go(input, false)}>Other ways to sign in</button>
         </> : <>
-          <button className="primary" type="submit" disabled={busy || reading}>{busy ? "Opening your hub…" : reading ? "Reading your key…" : "Sign in"}</button>
+          <button className="primary" type="submit" disabled={busy || reading}>{busy ? "Opening your Parachute…" : reading ? "Reading your key…" : "Sign in"}</button>
           {keysHere() && key === null && <p className="small"><Link to="/key">Sign in with your Nostr key instead</Link></p>}
         </>}
         {/* Parachute Cloud signs in by an emailed link, on its own page */}

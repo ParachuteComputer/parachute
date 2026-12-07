@@ -13,7 +13,7 @@ test.use({ storageState: "e2e/.signed-in.json" });
 test("Parachute's own Capture and the Connect screen open in WebKit", async ({ page }) => {
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const capture = page.frameLocator("iframe.applet-frame:visible");
-  await expect(capture.getByRole("heading", { name: "Capture" })).toBeVisible({ timeout: 30_000 });
+  await expect(capture.getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(capture.getByLabel("Write it down")).toBeVisible();
   await page.goto("/connect");
   await expect(page.getByRole("heading", { level: 1, name: "Connect an AI" })).toBeVisible();
@@ -59,7 +59,7 @@ test("a Parachute that doesn't answer: the list and Capture say so in plain word
   // answering again: Try again opens it
   await page.unroute(hub);
   await said.getByRole("button", { name: "Try again" }).click();
-  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture" })).toBeVisible();
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible();
 });
 
 // last: it ends this browser's sign-in, as a hub that refused it would
@@ -69,6 +69,11 @@ test("a Parachute that refuses this device's sign-in: Capture says to sign in ag
   await page.route(`${origin}/oauth/token`, (r) => r.fulfill({ status: 400, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"error":"invalid_grant"}' }));
   await page.goto(`/v/${VAULT}/a/parachute:capture`);
   const said = page.getByRole("alert");
-  await expect(said).toContainText(`${VAULT} on 127.0.0.1 wants you to sign in again. Capture runs there.`, { timeout: 30_000 });
-  await expect(said.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", `/add?hub=${encodeURIComponent(origin)}`);
+  await expect(said).toContainText(`Parachute's sign-in to ${VAULT} has ended. Capture runs there.`, { timeout: 30_000 });
+  // Sign in again leads to this vault's own row in Settings › Vaults, open, its Sign in again ready (a sign-in for this vault alone)
+  await expect(said.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /^\/settings\/vaults\?again=/);
+  await said.getByRole("link", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(/\/settings\/vaults\?again=/);
+  await expect(page.getByRole("button", { name: `Sign in again to ${VAULT}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Sign in again to ${VAULT}` })).toBeFocused();
 });

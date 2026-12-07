@@ -14,7 +14,7 @@ export function whoseCard(v: Pick<VaultRecord, "vault" | "issuer">, to: Whose): 
   if (to === "mine") return { title: `Is ${v.vault} yours?`, act: `${v.vault} is mine`, lines: [
     `Its applets could then ask the app for things across your vaults (the titles of your newest notes, your bar, or every record in the vaults you tick for them, to read and change), if their card says so.`,
     `Its applets could show things from other Parachutes on their page, and it could be your main vault.`,
-    `Say so only for a vault that is yours, on a hub you trust (${siteOf(v.issuer)}).`] };
+    `Say so only for a vault that is yours, on a Parachute you trust (${siteOf(v.issuer)}).`] };
   if (to === "trusted") return { title: `Trust ${v.vault}?`, act: `Trust ${v.vault}`, lines: [
     `Code from ${v.vault} could then run inside your own applets, with everything they reach: your notes included.`,
     `Embedding is the safer way: it keeps ${v.vault}'s code in its own frame, seeing only ${v.vault}.`,

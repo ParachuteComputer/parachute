@@ -285,8 +285,8 @@ export function e2eNative(secretHex: string): Native {
       const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } });
       const res = await signedPost(`${origin}/account/mcp`, body, { accept: "application/json, text/event-stream" });
       const text = await res.text();
-      if (res.status === 401) throw { code: "unknown_key", message: "This hub doesn't take your key for that." };
-      if (res.status !== 200) throw { code: "unreachable", message: `The hub didn't answer (${res.status}). Try again in a moment.` };
+      if (res.status === 401) throw { code: "unknown_key", message: "This Parachute doesn't take your key for that." };
+      if (res.status !== 200) throw { code: "unreachable", message: `That Parachute didn't answer (${res.status}). Try again in a moment.` };
       const j = JSON.parse(text.trim().startsWith("{") ? text : (text.split("\n").find((l) => l.startsWith("data:")) ?? "data:{}").slice(5)) as { error?: { message?: string; data?: { error_type?: string } }; result?: { isError?: boolean; content?: { text?: string }[]; structuredContent?: { error_type?: string; message?: string } } };
       const t = j.result?.content?.[0]?.text ?? "";
       // the same reading as door.rs `tool_answer`: a hub from 0.9.1 refuses with structuredContent, an older one with a JSON-RPC error or bare text
@@ -301,7 +301,7 @@ export function e2eNative(secretHex: string): Native {
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(code)) throw { code: "no_invite", message: "That isn't an invite link." };
       const res = await signedPost(`${new URL(hub).origin}/account/invites/accept`, JSON.stringify({ code }), {});
       if (res.status === 404) throw { code: "no_invite", message: "That invite isn't open: it may be used, taken back or past its date." };
-      if (res.status !== 200) throw { code: "unreachable", message: `The hub didn't take it (${res.status}). Try again in a moment.` };
+      if (res.status !== 200) throw { code: "unreachable", message: `That Parachute didn't take it (${res.status}). Try again in a moment.` };
       return await res.json() as never;
     },
   };

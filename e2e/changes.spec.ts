@@ -61,7 +61,7 @@ test("an AI changes three records and deletes one; Changes shows them under its 
   await expect(run.getByRole("button")).toHaveCount(n);
   for (const t of ["Soup", "Bread", "Jam", ...(deletes ? ["Pie"] : [])]) await expect(run.getByRole("button", { name: new RegExp(`${t}: see what changed`) })).toBeVisible();
   if (deletes) await expect(run.getByRole("button", { name: /Deleted Pie/ })).toBeVisible();
-  else await expect(vault.getByText("Deleted records aren't listed: this vault's hub shows them only to its admin.")).toBeVisible();
+  else await expect(vault.getByText("Deleted records aren't listed: this vault's Parachute shows them only to whoever runs it.")).toBeVisible();
   // the person's own hub token reads as them, in plain words: not "A key with no name (REST)"
   // (other specs on the same hub write as the person too: the run that holds the cake)
   // (another writer that reads alike, the token over MCP from another spec, is numbered: "You, in another app (2)")

@@ -53,7 +53,7 @@ export function HomeUnreached() {
     <section className="card" role="region" aria-labelledby="s-home-unreached">
       <h2 id="s-home-unreached" className="sr-only">Your main vault</h2>
       <p>Parachute can't reach {home.vault}, your main vault. Its Parachute is {siteOf(home.issuer)}.</p>
-      <p className="small quiet">Parachute's own applets and your bundle live in your main vault. Choose another:</p>
+      <p className="small quiet">Parachute's own applets and your bar live in your main vault. Choose another:</p>
       <OtherHomes onChosen={(v) => setChosen(v.vault)} />
     </section>
   );

@@ -20,7 +20,7 @@ test("Your bar lists the bundles in the person's other vaults and says what each
     contract: 1, id: "uni", name: "Uni", glyph: "◉", sources: [{ vault: PANTRY, applet: "*" }], bar: [{ vault: PANTRY, applet: "Applets/Shelves" }] } } }, PANTRY);
   try {
     await page.goto("/settings/you");
-    const choice = page.getByRole("group", { name: "Which bundle opens" });
+    const choice = page.getByRole("group", { name: "Which bar opens" });
     // Parachute's own starting layout, in plain words; the old ones are offered to nobody new
     await expect(choice.getByRole("radio", { name: /Parachute's own/ })).toBeChecked();
     await expect(choice).toContainText("Parachute's own: Vault, with every applet one tap away in Applets. On the bar: Vault.");
@@ -30,7 +30,7 @@ test("Your bar lists the bundles in the person's other vaults and says what each
     const uni = choice.getByRole("radio", { name: /Uni/ });
     await expect(uni).toBeVisible();
     await expect(choice).toContainText("Uni, in pantry. On the bar: Shelves, Applets.");
-    await expect(page.getByText("Choosing a bundle kept in another vault makes that vault your main vault.")).toBeVisible();
+    await expect(page.getByText("Choosing a bar kept in another vault makes that vault your main vault.")).toBeVisible();
 
     await uni.check();
     await expect(uni).toBeChecked();
@@ -54,7 +54,7 @@ test("one bundle: no chooser; the settings note's pins follow the starting layou
   try {
     await page.goto("/settings/you");
     await expect(page.getByRole("heading", { name: "Your bar" })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Which bundle opens" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Which bar opens" })).toHaveCount(0);
     await expect(bar(page).getByRole("link")).toHaveText([/Vault/, /Post/, /Applets/, /Settings/]);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }
 });
@@ -64,7 +64,7 @@ test("choosing a bundle in another vault that can't be saved there leaves the ho
     contract: 1, id: "uni", name: "Uni", glyph: "◉", sources: [{ vault: PANTRY, applet: "*" }], bar: [{ vault: PANTRY, applet: "Applets/Shelves" }] } } }, PANTRY);
   try {
     await page.goto("/settings/you");
-    const choice = page.getByRole("group", { name: "Which bundle opens" });
+    const choice = page.getByRole("group", { name: "Which bar opens" });
     await expect(choice.getByRole("radio", { name: /Uni/ })).toBeVisible();
     // pantry reads, but takes no change (a Parachute that refuses writes there)
     await page.route(`${hubState().origin}/vault/${PANTRY}/**`, (r) => (r.request().method() === "GET" ? r.continue() : r.fulfill({ status: 500, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: '{"error":"no"}' })));

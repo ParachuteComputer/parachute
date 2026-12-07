@@ -32,7 +32,7 @@ describe("completeSignIn", () => {
     const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: "t", scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
     for (const iss of [null, "https://evil.example", "https://hub.example.evil"]) {
       localStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
-      await expect(completeSignIn("code", "s1", counting, iss)).rejects.toThrow(/came back from somewhere other than the hub/);
+      await expect(completeSignIn("code", "s1", counting, iss)).rejects.toThrow(/came back from somewhere other than the Parachute/);
     }
     expect(called).toBe(0);
     localStorage.setItem(PENDING, JSON.stringify(pending({ iss: true })));
@@ -43,7 +43,7 @@ describe("completeSignIn", () => {
     let called = 0;
     const counting = (async () => { called++; return new Response(JSON.stringify({ access_token: "t", scope: "vault:recipes:read" })); }) as unknown as typeof fetch;
     localStorage.setItem(PENDING, JSON.stringify(pending()));
-    await expect(completeSignIn("code", "s1", counting, "https://cloud.parachute.computer")).rejects.toThrow(/came back from somewhere other than the hub/);
+    await expect(completeSignIn("code", "s1", counting, "https://cloud.parachute.computer")).rejects.toThrow(/came back from somewhere other than the Parachute/);
     expect(called).toBe(0);
     // none named, from a hub that never said it would: as before
     localStorage.setItem(PENDING, JSON.stringify(pending()));
@@ -61,19 +61,19 @@ describe("completeSignIn", () => {
   });
   it("refuses an account-wide token for a vault step: it can't read the vault", async () => {
     localStorage.setItem(PENDING, JSON.stringify(pending()));
-    await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "account:self:vaults" }))).rejects.toThrow(/didn't give Parachute the recipes vault/);
+    await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "account:self:vaults" }))).rejects.toThrow(/didn't give this app the recipes vault/);
   });
   it("refuses a token for another vault than the one asked for", async () => {
     localStorage.setItem(PENDING, JSON.stringify(pending()));
-    await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "vault:secret:read vault:secret:write" }))).rejects.toThrow(/didn't give Parachute the recipes vault/);
+    await expect(completeSignIn("code", "s1", hub(200, { access_token: "t", scope: "vault:secret:read vault:secret:write" }))).rejects.toThrow(/didn't give this app the recipes vault/);
     localStorage.setItem(PENDING, JSON.stringify(pending()));
     await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.secret"), scope: "vault:recipes:read" }))).rejects.toThrow(/wasn't asked for/);
   });
   it("refuses more than was asked (extra access ticked on the hub's page): the app holds only what it asked for", async () => {
     localStorage.setItem(PENDING, JSON.stringify(pending()));
-    await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:admin" }))).rejects.toThrow(/more than Parachute asked for \(vault:recipes:admin\)/);
+    await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:admin" }))).rejects.toThrow(/more access than this app asked for/);
     localStorage.setItem(PENDING, JSON.stringify(pending()));
-    await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:write" }))).rejects.toThrow(/more than Parachute asked for/);
+    await expect(completeSignIn("code", "s1", hub(200, { access_token: jwt("vault.recipes"), scope: "vault:recipes:read vault:recipes:write" }))).rejects.toThrow(/more access than this app asked for/);
   });
   it("says what the hub gave of the vault: read where read was asked, read where it capped a write ask", async () => {
     localStorage.setItem(PENDING, JSON.stringify(pending()));
@@ -269,7 +269,7 @@ describe("beginSignIn", () => {
     expect(localStorage.getItem(PENDING)).toBeNull();
   });
   it("refuses sign-in addresses off the hub's origin", async () => {
-    await expect(beginSignIn(begin({ vault: "notes" }), discovery({ ...META, token_endpoint: "https://evil.example/token" }, []))).rejects.toThrow(/aren't on the hub/);
+    await expect(beginSignIn(begin({ vault: "notes" }), discovery({ ...META, token_endpoint: "https://evil.example/token" }, []))).rejects.toThrow(/aren't on the same site/);
   });
 });
 
@@ -313,7 +313,7 @@ describe("completeSignIn, managing who reaches a vault (T-476)", () => {
       // the end goes out on the app's own fetch
       vi.stubGlobal("fetch", f);
       try {
-        await expect(completeSignIn("code", "s1", f)).rejects.toThrow(/didn't let Parachute manage who reaches recipes/);
+        await expect(completeSignIn("code", "s1", f)).rejects.toThrow(/didn't let this app manage who reaches recipes/);
       } finally { vi.unstubAllGlobals(); }
       expect(ended).toEqual(["r-ended"]);
     }

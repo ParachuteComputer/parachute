@@ -36,9 +36,9 @@ export const holds = (level: Level | null) => (level === "write" ? "reads and ch
 
 /** What it holds it for: the home, the applets allowed there, the person's own change; else nothing (`idle`). */
 export function why(f: ReachFacts): { short: string; long: string; idle: boolean } {
-  if (f.home && f.alone) return { short: "", idle: false, long: "Your settings and bundle are kept here, and Parachute's own Capture writes here." };
+  if (f.home && f.alone) return { short: "", idle: false, long: "Your settings and bar are kept here, and Parachute's own Capture writes here." };
   if (f.home) return { short: "your main vault", idle: false,
-    long: "Your main vault: your settings and bundle are kept here, and Parachute's own Capture writes here." };
+    long: "Your main vault: your settings and bar are kept here, and Parachute's own Capture writes here." };
   const one = new Set(f.applets).size === 1;
   if (f.applets.length) return { short: `for ${names(f.applets)}`, idle: false,
     long: `${names(f.applets)} ${one ? "reaches" : "reach"} it, as you allowed on ${one ? "its card" : "their cards"}. Revoking one in Applets gives back what it needed.` };
