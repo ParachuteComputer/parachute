@@ -26,7 +26,7 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
         {pick.vaults.map((v) => (
           <label key={v} className="line"><span><input type="checkbox" checked={mine.includes(v)} onChange={() => flip(v)} /> {v}</span></label>
         ))}
-        <p className="small quiet">The others are someone else's: their applets can't ask the app for anything, show things from elsewhere, or be your main vault.</p>
+        <p className="small quiet">Yours can hold your bar and applets as your main vault. The others are someone else's: their applets are kept apart, and can't ask the app for anything or show things from elsewhere.</p>
       </fieldset>}
       {choices.length > 1 && <fieldset className="plain">
         <legend>{pick.home ? "Which one is your main vault?" : "Which vault do you want to open?"}</legend>
@@ -34,7 +34,7 @@ export default function PickVaults({ pick, onError, onCancel }: { pick: VaultPic
           <label key={v} className="line"><span><input type="radio" name="first" checked={chosen === v} onChange={() => setFirst(v)} /> {v}</span></label>
         ))}
       </fieldset>}
-      <p className="small quiet">{pick.home ? "Parachute reads and writes your main vault now. Your other vaults are asked for one at a time, when you open one or allow an applet in it." : "Parachute reads this one now. The others are asked for one at a time, when you open them."}</p>
+      <p className="small quiet">{pick.home ? "Parachute reads and writes your main vault now. Your other vaults are asked for one at a time, when you open one or allow an applet in it. You can change your main vault in Settings." : "Parachute reads this one now. The others are asked for one at a time, when you open them."}</p>
       <button className="primary" type="button" disabled={busy || !chosen} onClick={() => void go()}>{busy ? "Signing in…" : "Continue"}</button>
       <button className="quiet-button" type="button" disabled={busy} onClick={onCancel}>Back</button>
     </div>

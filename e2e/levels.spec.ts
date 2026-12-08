@@ -40,7 +40,8 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     await page.goto("/settings/device");
     await expect(group(page, "Lock after").getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true");
     await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock" })).toHaveAttribute("aria-pressed", "true");
-    await expect(group(page, "Joining a network").getByRole("button", { name: "Passcode" })).toHaveAttribute("aria-pressed", "true");
+    // T-616: no applet declares `join` and `join` is at its default, so the toggle is hidden while enforcement stays intact
+    await expect(group(page, "Joining a network")).toHaveCount(0);
 
     // stricter is a tap: kept here, and in the app's record for the other devices
     await group(page, "Lock after").getByRole("button", { name: "1 min", exact: true }).click();
@@ -76,7 +77,8 @@ test("the idle lock engages after its minutes, only the unlock opens it, turning
     await page.goto("about:blank");
     await page.goto("/settings/device");
     await expect(group(page, "Approval cards").getByRole("button", { name: "Unlock" })).toHaveAttribute("aria-pressed", "true");
-    await expect(group(page, "Joining a network").getByRole("button", { name: "Passcode" })).toHaveAttribute("aria-pressed", "true");
+    // join stayed at its default ("passcode"), so it was neither loosened nor shown as customized
+    await expect(group(page, "Joining a network")).toHaveCount(0);
     // and a stricter edit is taken at once
     const r2 = (await appRecord())!;
     await api(hubState(), "PATCH", `notes/${r2.id}`, { metadata: { app: { ...r2.metadata.app, security: { idle: 5 } } }, if_updated_at: r2.updatedAt });

@@ -118,6 +118,30 @@ group("the vaults a hub lists and grants", () => {
     // an MCP door may answer as one server-sent event
     expect(listFrom(rpcAnswer(`event: message\ndata: ${JSON.stringify(listed([{ name: "kim" }]))}\n\n`)).vaults).toEqual(["kim"]);
   });
+  it("reads the main vault the hub names, only when one unshared vault says so (T-617)", () => {
+    expect(listFrom(listed([
+      { name: "aaron", main: true, shared: false },
+      { name: "work", shared: false },
+      { name: "family", shared: true },
+    ], "all"))).toEqual({
+      vaults: ["aaron", "family", "work"],
+      all: true,
+      main: "aaron",
+      own: ["aaron", "work"],
+    });
+    // two vaults claiming main: ambiguous, so main is dropped
+    expect(listFrom(listed([
+      { name: "aaron", main: true, shared: false },
+      { name: "work", main: true, shared: false },
+    ])).main).toBeUndefined();
+    // a name listed twice, once shared: not main
+    expect(listFrom(listed([{ name: "team", main: true }, { name: "team", shared: true }])).main).toBeUndefined();
+    // a shared vault claiming main: never taken as unambiguous main
+    expect(listFrom(listed([
+      { name: "team", main: true, shared: true },
+      { name: "work", shared: false },
+    ])).main).toBeUndefined();
+  });
   it("asks for one vault at one level, and reads what a token holds of a vault", () => {
     expect(scopeFor("a", "read")).toBe("vault:a:read");
     expect(scopeFor("a", "write")).toBe("vault:a:read vault:a:write");

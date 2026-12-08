@@ -45,7 +45,7 @@ import { DEFAULTS } from "../shell/levelRules";
 import { onLevels } from "../shell/levels";
 import { useWhose } from "../vault/whose";
 import { useSeveral } from "../vault/several";
-import { ownFrame, settingsShown, usesCards } from "./settingsShown";
+import { ownFrame, settingsShown, usesCards, usesJoin } from "./settingsShown";
 import { goTo } from "../vault/hubPage";
 
 /** What the app does with a person's data (docs/PRIVACY.md); the stores ask that it be reachable in the app. */
@@ -223,7 +223,7 @@ function useShown(vaults: VaultRecord[]) {
   useEffect(() => { void readFrameRecord(); }, [home?.key]);
   const shown = settingsShown({ key, home: !!home && isMine(home) === "mine", applets, securitySet, anchor: !!anchorNow(),
     frame: ownFrame(fs.read, fs.choice.run), ownVaults: vaults.filter((v) => isMine(v) === "mine").length });
-  return { ...shown, cards: key && applets.some(usesCards) };
+  return { ...shown, cards: key && applets.some(usesCards), join: applets.some(usesJoin) };
 }
 
 /** A Parachute in a sentence: "your Parachute" for the one with the home vault, else its name, else its site (its whole
@@ -354,7 +354,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
       {page === "account" && !onCloud(homeVault(vaults)) && <p className="quiet settings-none">Your account is kept by Parachute Cloud. Your vaults here are on a Parachute of your own, which has no account page.</p>}
       {page === "device" && !shown.security && !inShell() && <p className="quiet settings-none">Nothing to set on this device in a browser. The installed app has its unlock and notifications here.</p>}
       {page === "device" && <Group id="g-device" title="This device">
-        {shown.security && <SecuritySettings />}
+        {shown.security && <SecuritySettings join={shown.join} />}
         <NotifySettings />
       </Group>}
       {page === "about" && <Group id="g-updates" title="Updates">

@@ -12,8 +12,19 @@ const said = (origin: string) => (origin === hubState().origin ? "your Parachute
 const parachute = (page: Page, origin: string) => page.getByRole("region", { name: `Parachute: ${said(origin)}` });
 const home = (method: string, path: string, body?: unknown) => api(hubState(), method, path, body, VAULT);
 
-/** Sign out of everything this test signed in to on the hubs' side: the settings note's list goes too. */
+/** What the home hub is told of a vault's place (core's `PUT /account/vaults/<v>/brief`, from 0.9.1): `main`, so its
+ *  `list-vaults` names that vault the person's main one. False when this core has no such door. */
+async function hubMain(vault: string, main: boolean): Promise<boolean> {
+  const res = await fetch(`${hubState().origin}/account/vaults/${vault}/brief`, {
+    method: "PUT", headers: { Authorization: `Bearer ${mintToken(`vault:${vault}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main }),
+  });
+  return res.ok;
+}
+
+/** Sign out of everything this test signed in to on the hubs' side: the settings note's list goes too. The hub names no
+ *  main vault (a sign-in tells it one, src/vault/words.ts), so each test starts where the hub hasn't said. */
 async function tidy() {
+  for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await hubMain(v, false);
   for (const n of await home("GET", "notes?tag=parachute-settings&include_metadata=true")) {
     const meta = { ...(n.metadata ?? {}) };
     if (meta.parachute) { delete meta.parachute.hubs; await home("PATCH", `notes/${n.id}`, { metadata: meta, if_updated_at: n.updatedAt }); }
@@ -142,6 +153,24 @@ test("on a hub the person runs, they say which of its vaults are theirs; the oth
   await expect(page.getByRole("combobox", { name: "Whose pantry is" })).toHaveValue("theirs");
   await vaultRow(page, VAULT);
   await expect(page.getByRole("combobox", { name: `Whose ${VAULT} is` })).toHaveValue("mine");
+});
+
+test("on a hub that names the person's main vault, a new device opens it as home without asking which vaults are theirs (T-617)", async ({ page }) => {
+  test.skip(!(await hubMain("letters", true)), "this core names no main vault (core 0.9.1 and later do)");
+  // what the sign-in writes in letters as the home (its settings), taken out after: the other tests read the homes
+  const letters = { ...hubState(), token: mintToken("vault:letters:write") };
+  const ids = async () => ((await api(letters, "GET", "notes?limit=500", undefined, "letters")) as { id: string }[]).map((n) => n.id);
+  const before = new Set(await ids());
+  try {
+    await signInWithKey(page, hubState(), "letters", "Mine", async () => { throw new Error("asked which vaults are theirs, though the hub named the main one"); });
+    expect(Object.keys(await held(page))).toEqual(["letters"]);
+    await page.goto("/settings/vaults");
+    await vaultRow(page, "letters");
+    await expect(page.getByRole("combobox", { name: "Whose letters is" })).toHaveValue("mine");
+  } finally {
+    await page.close();
+    for (const id of await ids()) if (!before.has(id)) await api(letters, "DELETE", `notes/${id}`, undefined, "letters");
+  }
 });
 
 test("a new device that signs in to someone else's Parachute first takes none of it for its own", async ({ page }) => {

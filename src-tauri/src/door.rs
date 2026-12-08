@@ -99,12 +99,18 @@ fn signed_post_event(origin: &url::Url, path: &str, nonce: &str, body: &str) -> 
     Ok(EventBuilder::new(Kind::from(SIGN_IN_KIND), "").tags([tag("u", &u)?, tag("method", "POST")?, tag("nonce", nonce)?, tag("payload", &payload)?]))
 }
 
-/// What the hub answered to `list-vaults`: the vault names (each once, sorted, only names a vault can have), and whether
-/// they are every vault on the hub (`covered: "all"`: the person runs the hub) rather than the ones given to them.
+/// What the hub answered to `list-vaults`: the vault names (each once, sorted, only names a vault can have), whether
+/// they are every vault on the hub (`covered: "all"`: the person runs the hub) rather than the ones given to them, and
+/// the person's main vault when the hub names exactly one (`main: true` on a vault not `shared`, T-617), and the vaults
+/// it says no one else is in (`shared: false`, said only to a hub's sole admin).
 #[derive(Serialize, Debug, PartialEq)]
 pub struct HubVaults {
     pub vaults: Vec<String>,
     pub all: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<String>,
 }
 
 /// Read the hub's answer to `list-vaults` (JSON, or one server-sent event carrying it).
@@ -117,9 +123,8 @@ pub fn vault_names(body: &str) -> Option<HubVaults> {
     let text = v.pointer("/result/content")?.as_array()?.iter().find(|c| c.get("type").and_then(Value::as_str) == Some("text"))?.get("text")?.as_str()?;
     let inner: Value = serde_json::from_str(text).ok()?;
     let all = inner.get("covered").and_then(Value::as_str) == Some("all");
-    let mut names: Vec<String> = inner
-        .get("vaults")?
-        .as_array()?
+    let raw = inner.get("vaults")?.as_array()?;
+    let mut names: Vec<String> = raw
         .iter()
         .filter_map(|x| x.get("name").and_then(Value::as_str))
         .filter(|n| vault_name_ok(n))
@@ -128,7 +133,19 @@ pub fn vault_names(body: &str) -> Option<HubVaults> {
     names.sort();
     names.dedup();
     names.truncate(MAX_VAULTS);
-    Some(HubVaults { vaults: names, all })
+    let shared_true = |n: &str| raw.iter().any(|x| x.get("name").and_then(Value::as_str) == Some(n) && x.get("shared").and_then(Value::as_bool) == Some(true));
+    let mut mains: Vec<&str> = raw
+        .iter()
+        .filter(|x| x.get("main").and_then(Value::as_bool) == Some(true))
+        .filter_map(|x| x.get("name").and_then(Value::as_str))
+        .filter(|n| names.iter().any(|k| k == n) && !shared_true(n))
+        .collect();
+    mains.sort_unstable();
+    mains.dedup();
+    let main = if mains.len() == 1 { Some(mains[0].to_string()) } else { None };
+    let shared_is = |n: &str, want: bool| raw.iter().any(|x| x.get("name").and_then(Value::as_str) == Some(n) && (x.get("shared").and_then(Value::as_bool) == Some(false)) == want);
+    let own = names.iter().filter(|n| shared_is(n, true) && !shared_is(n, false)).cloned().collect();
+    Some(HubVaults { vaults: names, all, main, own })
 }
 
 /// The most vaults one sign-in brings (each is a page load of its own sign-in).
@@ -905,12 +922,22 @@ mod tests {
     fn reads_the_list_of_vaults() {
         let inner = r#"{"covered":"listed","vaults":[{"name":"work","url":"x"},{"name":"kim"},{"name":"Bad Name"},{"name":"kim"},{"nope":1}]}"#;
         let body = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": inner }] } }).to_string();
-        let want = HubVaults { vaults: vec!["kim".to_string(), "work".to_string()], all: false };
+        let want = HubVaults { vaults: vec!["kim".to_string(), "work".to_string()], all: false, main: None, own: vec![] };
         assert_eq!(vault_names(&body).unwrap(), want);
         assert_eq!(vault_names(&format!("event: message\ndata: {body}\n\n")).unwrap(), want);
-        // the hub's admin is given every vault on it
-        let every = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a"}]}"# }] } }).to_string();
-        assert!(vault_names(&every).unwrap().all);
+        // the hub's admin is given every vault on it; the main vault is the one the hub marks main and not shared
+        let every = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true,"shared":false},{"name":"b","shared":true}]}"# }] } }).to_string();
+        let parsed = vault_names(&every).unwrap();
+        assert!(parsed.all);
+        assert_eq!(parsed.main.as_deref(), Some("a"));
+        assert_eq!(parsed.own, vec!["a".to_string()]);
+        // two marked main, or one marked main and shared: no main
+        let two_mains = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true},{"name":"b","main":true}]}"# }] } }).to_string();
+        assert_eq!(vault_names(&two_mains).unwrap().main, None);
+        let shared_main = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true,"shared":true}]}"# }] } }).to_string();
+        assert_eq!(vault_names(&shared_main).unwrap().main, None);
+        let twice = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true},{"name":"a","shared":true}]}"# }] } }).to_string();
+        assert_eq!(vault_names(&twice).unwrap().main, None);
         assert!(vault_names(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-1}}"#).is_none());
         assert!(vault_names(r#"{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[]}}"#).is_none());
         assert!(vault_names("not json").is_none());

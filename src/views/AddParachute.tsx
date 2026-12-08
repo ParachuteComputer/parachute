@@ -69,6 +69,7 @@ export default function AddParachute({ first = false, hub }: { first?: boolean; 
           <legend>Whose Parachute is this?</legend>
           <label className="line"><span><input type="radio" name="whose" checked={whose === "mine"} onChange={() => setWhoseHere("mine")} /> Mine</span></label>
           <label className="line"><span><input type="radio" name="whose" checked={whose === "theirs"} onChange={() => setWhoseHere("theirs")} /> Someone else's <span className="quiet">(an org's, a friend's)</span></span></label>
+          <p className="small quiet">Yours can hold your bar and applets as your main vault. Someone else's keeps its applets apart from yours.</p>
         </fieldset>
         {error && <p className="error" id="add-error" role="alert">{error}</p>}
         {refusal && <div className="error" role="alert">

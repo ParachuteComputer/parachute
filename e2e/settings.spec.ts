@@ -75,7 +75,8 @@ test("with the person's key here, an applet to approve and a frame of theirs, th
     await page.goto("/settings/device");
     await expect(heading(page, "Security")).toBeVisible({ timeout: 45_000 });
     await expect(page.getByText("your agent's approval cards", { exact: false })).toBeVisible();
-    await expect(page.getByText("a private network", { exact: false })).toBeVisible();
+    // no applet here asks to join a network, so that row isn't shown (T-616)
+    await expect(page.getByText("a private network", { exact: false })).toHaveCount(0);
     await shot(page, "settings-keyed-390.png");
     await expect(page.locator("main")).not.toContainText(NAMES);
   } finally {
