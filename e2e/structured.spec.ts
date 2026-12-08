@@ -39,6 +39,10 @@ test("a .csv is a table, a .yaml and .json their keys; a broken one shows its so
   // the list: each says what it is, quietly
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
   const row = vaultUi(page).locator(".pa-row", { hasText: "Expenses" }).first();
+  // (a hub that groups by folder lists them in Structured, folded until it opens; an older one in one list)
+  const folder = vaultUi(page).locator('details.folder[data-folder="Structured"]');
+  await expect(row.or(folder)).toBeVisible({ timeout: 20_000 });
+  if (await folder.isVisible() && (await folder.getAttribute("open")) === null) await folder.locator("> summary").click();
   await expect(row.locator(".fmt-badge")).toHaveText("CSV", { timeout: 20_000 });
   await expect(vaultUi(page).locator(".pa-row", { hasText: "Greenhouse" }).first().locator(".fmt-badge")).toHaveText("YAML");
   await shot(page, "01-list-badges");
