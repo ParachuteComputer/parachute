@@ -70,11 +70,12 @@ export function PairOut({ onClose }: { onClose: () => void }) {
       if (!live.current || run.current !== mine) return;
       const code = codeOf(e);
       setError(said(e, "The key wasn't sent."));
-      // the unlock or the passcode said no: the pairing still waits, so the person can try again
-      if (code === "unlock" || code === "passcode" || code === "passcode_unset" || code === "locked") {
+      // the gate said no (the unlock, the passcode, the idle lock, an unlock already showing): the shell keeps the
+      // pairing waiting, so the person can try again. Anything else ended it; the shell is told, in case it didn't.
+      if (code !== "pairing" && code !== "no_key") {
         if (code === "passcode") { setPasscodeKept(true); setPasscode(""); }
         setStep("code");
-      } else { pairing.current = null; setStep("failed"); }
+      } else { pairing.current = null; void pairSendCancel(id, false); setStep("failed"); }
     }
   }
 
@@ -112,10 +113,11 @@ export function PairOut({ onClose }: { onClose: () => void }) {
         {passcodeKept && step === "code" && <label className="field"><span>Your passcode</span><input type="password" autoComplete="off" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
         <button type="button" className="primary" disabled={step === "sending" || (passcodeKept && !passcode)} onClick={() => void send()}>{step === "sending" ? "Waiting for the other device…" : "The codes match: send my key"}</button>
         {step === "sending" && <p className="quiet small" role="status">Confirm the code on the other device too.</p>}
-        <div className="row-buttons">
-          {step === "code" && <button type="button" className="secondary" onClick={() => void stop(true)}>They're different</button>}
+        {/* once the unlock passed the key may be on its way: no Cancel then, the shell's answer says what happened */}
+        {step === "code" && <div className="row-buttons">
+          <button type="button" className="secondary" onClick={() => void stop(true)}>They're different</button>
           <button type="button" className="quiet-button" onClick={() => void stop(false)}>Cancel</button>
-        </div>
+        </div>}
       </>}
       {step === "done" && <>
         <p role="status">Your key is on the other device now.</p>

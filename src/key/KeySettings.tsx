@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { forgetKey, keysHere, readKeyAgain, shortNpub, useKey, useKeyProblem, useUnbacked } from "./key";
 import { Npub } from "./Npub";
@@ -14,6 +14,8 @@ export default function KeySettings() {
   const [backing, setBacking] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the key went while Pair another device was open: it doesn't come back on its own with the next key
+  useEffect(() => { if (!key) setPairing(false); }, [key]);
   if (!keysHere()) return null;
   return (
     <section className="card" aria-labelledby="s-key">

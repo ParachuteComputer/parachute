@@ -193,25 +193,10 @@ impl Pending {
         &self.sas
     }
 
-    async fn next_pairing_event(&mut self) -> Result<Event, String> {
-        next_pairing_event(&mut self.conn, &mut self.session, self.deadline).await
-    }
-
     /// The next pairing event, unless the person stops first. A dropped stop sender is not a stop: the finished
     /// receiver is put away then, never polled again (a oneshot polled after it completes panics).
     async fn next_or_stop(&mut self, stop: &mut Option<oneshot::Receiver<()>>) -> Result<Event, String> {
-        let stopped = match stop.as_mut() {
-            None => return self.next_pairing_event().await,
-            Some(rx) => tokio::select! {
-                ev = self.next_pairing_event() => return ev,
-                r = rx => r.is_ok(),
-            },
-        };
-        if stopped {
-            return Err(STOPPED.into());
-        }
-        *stop = None;
-        self.next_pairing_event().await
+        next_or_stop(&mut self.conn, &mut self.session, self.deadline, stop).await
     }
 
     /// Step 2, after the person says the codes match: receive the key and hand it to `keep`. The sender hears
@@ -390,6 +375,28 @@ pub const RELAY: &str = "wss://pairing.buzz.xyz";
 const TIMED_OUT: &str = "The pairing timed out. Start again.";
 const NOT_SENT: &str = "Nothing was sent.";
 
+/// The shared relay steps word things for the receiving side: say them for this one, where the person starts again
+/// here and nothing was kept because nothing was sent.
+fn sender_words(why: String) -> String {
+    if why == STOPPED {
+        return format!("The pairing was stopped. {NOT_SENT}");
+    }
+    why.replace(" Start again on the other device.", " Start again.")
+}
+
+/// Has this stop fired, or its sender gone (only a cancel or a newer step drops it)? Only an empty channel says go.
+fn stopped_now(mut rx: oneshot::Receiver<()>) -> bool {
+    !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+}
+
+/// Has the person stopped (or has the stop gone, which only a cancel or a newer step does)? Only an empty channel says go.
+fn stopped(stop: &mut Option<oneshot::Receiver<()>>) -> bool {
+    match stop.as_mut() {
+        None => false,
+        Some(rx) => !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
+    }
+}
+
 /// The next pairing event, unless the person stops first. A dropped stop sender is not a stop (see `Pending::next_or_stop`).
 async fn next_or_stop(conn: &mut NostrWsConnection, session: &mut PairingSession, deadline: Instant, stop: &mut Option<oneshot::Receiver<()>>) -> Result<Event, String> {
     let stopped = match stop.as_mut() {
@@ -461,7 +468,15 @@ impl Outgoing {
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
         // once the key has gone, the words say so: the other device may have kept it
-        result.map_err(|why| if sent { format!("Your key was sent, but the other device didn't say it kept it ({}). Check the other device.", why.trim_end_matches('.')) } else { why })
+        result.map_err(|why| {
+            if !sent {
+                sender_words(why)
+            } else if why == STOPPED {
+                "Your key was sent before the pairing stopped. Check the other device.".into()
+            } else {
+                format!("Your key was sent, but the other device didn't say it kept it ({}). Check the other device.", sender_words(why).trim_end_matches('.'))
+            }
+        })
     }
 
     async fn transfer(&mut self, nsec: Zeroizing<String>, sent: &mut bool, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), String> {
@@ -476,7 +491,12 @@ impl Outgoing {
             PairingError::SessionExpired => TIMED_OUT.to_string(),
             _ => format!("The pairing couldn't continue. {NOT_SENT}"),
         })?;
+        // the last moment to stop: a Cancel since the unlock (while the key was read) sends nothing
+        if stopped(stop) {
+            return Err(STOPPED.into());
+        }
         publish(&mut self.conn, &confirm).await?;
+        // from here the key may be on its way: a failed publish can still have reached the relay
         *sent = true;
         publish(&mut self.conn, &payload).await?;
         loop {
@@ -552,14 +572,16 @@ impl SendState {
     }
 
     /// Put pairing `id` back between steps, unless it was stopped meanwhile (then it is cancelled).
-    async fn put_back(&self, id: u64, out: Outgoing, mut stopped: oneshot::Receiver<()>) -> Result<(), String> {
+    async fn put_back(&self, id: u64, out: Outgoing, stopped: oneshot::Receiver<()>) -> Result<(), String> {
         let mut slot = self.idle.lock().await;
         let mut busy = self.busy.lock().await;
         let ours = matches!(*busy, Some((held, _)) if held == id);
+        // read the stop while its sender is still in `busy` (taking it out closes the channel)
+        let fired = stopped_now(stopped);
         if ours {
             busy.take();
         }
-        if !ours || stopped.try_recv().is_ok() {
+        if !ours || fired {
             drop((slot, busy));
             out.cancel(false).await;
             return Err(STOPPED.into());
@@ -580,15 +602,19 @@ impl SendState {
         let (mut out, stopped) = self.take(id).await.ok_or_else(|| "No pairing is waiting. Start again.".to_string())?;
         let mut stop = Some(stopped);
         match out.offer(&mut stop).await {
-            Ok(sas) => {
-                // a dropped stop (the stop was fired and taken) still counts as stopped in put_back
-                let stopped = stop.unwrap_or_else(|| oneshot::channel().1);
-                self.put_back(id, out, stopped).await.map(|()| sas)
-            }
+            Ok(sas) => match stop {
+                Some(stopped) => self.put_back(id, out, stopped).await.map(|()| sas).map_err(sender_words),
+                // the stop's sender went without a stop, which only a cancel or a newer step does: this pairing is over
+                None => {
+                    out.cancel(false).await;
+                    self.done(id).await;
+                    Err(sender_words(STOPPED.into()))
+                }
+            },
             Err(why) => {
                 out.cancel(false).await;
                 self.done(id).await;
-                Err(why)
+                Err(sender_words(why))
             }
         }
     }
@@ -602,7 +628,7 @@ impl SendState {
         KFut: std::future::Future<Output = Result<Keys, String>>,
     {
         let refused = |m: String| Refusal { code: "pairing", message: m };
-        let (out, mut stopped) = self.take(id).await.ok_or_else(|| refused("No pairing is waiting. Start again.".into()))?;
+        let (out, stopped) = self.take(id).await.ok_or_else(|| refused("No pairing is waiting. Start again.".into()))?;
         if !out.answered() {
             self.put_back(id, out, stopped).await.map_err(refused)?;
             return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
@@ -611,8 +637,10 @@ impl SendState {
             self.put_back(id, out, stopped).await.map_err(refused)?;
             return Err(r);
         }
-        // the person cancelled while the unlock showed: nothing goes
-        if stopped.try_recv().is_ok() {
+        // the person cancelled while the unlock showed: nothing is read, nothing goes (`send` checks again just before
+        // it publishes, for a Cancel while the key is read)
+        let mut stop = Some(stopped);
+        if self::stopped(&mut stop) {
             out.cancel(false).await;
             self.done(id).await;
             return Err(refused(format!("The pairing was stopped. {NOT_SENT}")));
@@ -625,10 +653,17 @@ impl SendState {
                 return Err(Refusal { code: "no_key", message: m });
             }
         };
-        let nsec = crate::key::recovery_text(&keys).map_err(refused)?;
+        let nsec = match crate::key::recovery_text(&keys) {
+            Ok(n) => n,
+            Err(m) => {
+                out.cancel(false).await;
+                self.done(id).await;
+                return Err(refused(m));
+            }
+        };
         let info = KeyInfo::of(&keys);
         drop(keys);
-        let result = out.send(nsec, Some(stopped)).await;
+        let result = out.send(nsec, stop).await;
         self.done(id).await;
         result.map(|()| info).map_err(refused)
     }
@@ -670,6 +705,14 @@ impl SendState {
         };
         if let Some(out) = out {
             out.cancel(false).await;
+        }
+    }
+
+    /// The code pairing `id` shows, once the other device has answered.
+    pub async fn sas(&self, id: u64) -> Option<String> {
+        match &*self.idle.lock().await {
+            Some((held, out)) if *held == id => out.session.sas_code(),
+            _ => None,
         }
     }
 
@@ -740,10 +783,12 @@ pub async fn pair_send_confirm<R: Runtime>(
     passcode: Option<String>,
 ) -> Result<KeyInfo, Refusal> {
     let passcode = passcode.map(Zeroizing::new);
+    // the device unlock names the code, so the system's own prompt ties the unlock to the codes the person compared
+    let sas = sending.sas(id).await.unwrap_or_default();
     let ask = crate::key::Unlock {
         subject: SEND_SUBJECT,
         title: "Send your key",
-        reason: "Parachute will send your key to the other device. It can then act as you.",
+        reason: format!("Parachute will send your key to the device showing {} {}. It can then act as you.", sas.get(..3).unwrap_or(""), sas.get(3..).unwrap_or("")),
         cancelled: "The device unlock was cancelled, so nothing was sent.",
     };
     let unlock = crate::key::secret_gate(&app, &ring, &levels, passcode.as_ref().map(|p| p.as_str()), ask);

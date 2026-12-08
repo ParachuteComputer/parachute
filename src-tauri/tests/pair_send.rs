@@ -250,3 +250,25 @@ async fn over_the_live_pairing_relay() {
     assert_eq!(sent, KeyInfo::of(&account));
     assert_eq!(got.await.unwrap().unwrap().public_key(), account.public_key());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_while_the_key_is_read_sends_nothing() {
+    setup();
+    let relay = relay().await;
+    let sending = Arc::new(SendState::default());
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    let (_stop, got) = receive(pending);
+    let account = Keys::generate();
+    let canceller = sending.clone();
+    // the person presses Cancel after the unlock passed, while the key store answers
+    let key = move || async move {
+        canceller.cancel(id, false).await;
+        Ok::<_, String>(account)
+    };
+    let r = sending.confirm(id, unlocked(), key).await;
+    assert!(r.is_err(), "nothing goes once cancelled");
+    let e = got.await.unwrap().unwrap_err();
+    assert!(e.contains("stopped the pairing"), "the other device got no key: {e}");
+}
