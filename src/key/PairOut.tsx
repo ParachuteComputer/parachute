@@ -74,7 +74,8 @@ export function PairOut({ onClose }: { onClose: () => void }) {
     } catch (e) {
       if (!live.current || run.current !== mine) return;
       const code = codeOf(e);
-      setError(said(e, "The key wasn't sent."));
+      // stopped while the gate asked: the gate's words (unlock cancelled…) would hide that the pairing is over
+      setError(stopped.current && RETRY.has(code) ? "The pairing was stopped. Nothing was sent." : said(e, "The key wasn't sent."));
       // the gate said no (the unlock, the passcode, the idle lock, an unlock already showing, storage): the shell keeps
       // the pairing waiting, so the person can try again. Anything else ended it; the shell is told, in case it didn't.
       if (RETRY.has(code) && !stopped.current) {

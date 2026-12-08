@@ -373,6 +373,8 @@ pub async fn pair_cancel(pairing: State<'_, PairState>, id: u64, codes_differ: b
 pub const RELAY: &str = "wss://pairing.buzz.xyz";
 
 const TIMED_OUT: &str = "The pairing timed out. Start again.";
+/// How long `Outgoing::declined` waits for each next message: enough for frames already on their way to be read.
+const DECLINE_WAIT: Duration = Duration::from_millis(50);
 const NOT_SENT: &str = "Nothing was sent.";
 
 /// The shared relay steps word things for the receiving side: say them for this one, where the person starts again
@@ -448,6 +450,28 @@ impl Outgoing {
         }
     }
 
+    /// Has the other device declined, or the relay ended the pairing, since anyone last listened? Nobody reads the
+    /// connection between steps (the code on screen, the unlock), so an abort can wait there unread: read what has come,
+    /// waiting `DECLINE_WAIT` for each next message so frames already in flight are seen, before anything goes.
+    pub async fn declined(&mut self) -> Result<(), String> {
+        loop {
+            match self.conn.next_event(DECLINE_WAIT).await {
+                Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
+                    if let Ok(reason) = self.session.handle_abort(&event) {
+                        return Err(format!("The other device stopped the pairing: {}. {NOT_SENT}", abort_text(reason)));
+                    }
+                }
+                Ok(RelayMessage::Ok(ok)) if !ok.accepted => return Err(format!("The pairing relay refused a message. {NOT_SENT}")),
+                Ok(RelayMessage::Closed { subscription_id, .. }) if subscription_id == SUB_ID => {
+                    return Err(format!("The pairing relay closed the pairing. {NOT_SENT}"))
+                }
+                Ok(_) | Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
+                Err(WsClientError::Timeout) => return Ok(()),
+                Err(e) => return Err(ws(e)),
+            }
+        }
+    }
+
     /// Whether the other device has answered (its code is known): only then can the key go.
     pub fn answered(&self) -> bool {
         matches!(self.session.state(), SessionState::Confirming)
@@ -496,20 +520,7 @@ impl Outgoing {
             PairingError::SessionExpired => TIMED_OUT.to_string(),
             _ => format!("The pairing couldn't continue. {NOT_SENT}"),
         })?;
-        // the other device may have declined while this side's unlock showed (its abort waits unread): read what has
-        // already come, without waiting, before anything goes
-        loop {
-            match self.conn.next_event(Duration::ZERO).await {
-                Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
-                    if let Ok(reason) = self.session.handle_abort(&event) {
-                        return Err(format!("The other device stopped the pairing: {}. {NOT_SENT}", abort_text(reason)));
-                    }
-                }
-                Ok(_) | Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
-                Err(WsClientError::Timeout) => break,
-                Err(e) => return Err(ws(e)),
-            }
-        }
+        self.declined().await?;
         // a Cancel since the unlock (while the key was read) sends nothing
         if stopped(stop) {
             return Err(STOPPED.into());
@@ -519,6 +530,7 @@ impl Outgoing {
         if stopped(stop) {
             return Err(STOPPED.into());
         }
+        self.declined().await?;
         // from here the key may be on its way: a failed publish can still have reached the relay
         *sent = true;
         publish(&mut self.conn, &payload).await?;
@@ -655,6 +667,13 @@ impl SendState {
         if !out.answered() {
             self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
             return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
+        }
+        // the other device declined while the code showed: no unlock asked, no key read
+        let mut out = out;
+        if let Err(why) = out.declined().await {
+            out.cancel(false).await;
+            self.done(id).await;
+            return Err(refused(why));
         }
         if let Err(r) = unlock.await {
             self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
