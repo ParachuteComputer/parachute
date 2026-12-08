@@ -332,6 +332,26 @@ async fn a_decline_that_came_while_the_code_showed_sends_nothing() {
     assert!(!sending.holds().await);
 }
 
+/// The other device declined (its codes differed) while this side's unlock showed: the key doesn't go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decline_that_came_during_the_unlock_sends_nothing() {
+    setup();
+    let relay = relay().await;
+    let sending = SendState::default();
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    // the other device's person says the codes differ while this side's unlock shows, then the unlock passes
+    let unlock = async move {
+        pending.cancel(true).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Ok(())
+    };
+    let read = Arc::new(AtomicBool::new(false));
+    let r = sending.confirm(id, unlock, key_of(&Keys::generate(), &read)).await.unwrap_err();
+    assert_eq!(r.message, "The other device stopped the pairing: the codes didn't match. Nothing was sent.");
+}
+
 /// The other device took the key but couldn't keep it: its reason shows, not a timeout.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_other_devices_refusal_after_the_key_went_is_said() {
