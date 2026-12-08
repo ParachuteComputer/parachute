@@ -85,8 +85,9 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   await page.getByLabel(/What it's for/).fill("The podcast I make with Yun");
   const app = new URL(page.url()).origin;
   await page.getByRole("button", { name: "Make the vault" }).click();
-  // made on the hub, then opened for writing (the hub's page asks once, without a key on this browser), and Vault shows it
-  const heading = vaultUi(page).getByRole("heading", { level: 1, name: "podcast" });
+  // made on the hub, then opened for writing (the hub's page asks once, without a key on this browser), and Vault shows
+  // its Sharing: a vault for people lands where they are invited (T-629), as Share this folder does
+  const heading = vaultUi(page).getByRole("heading", { level: 1, name: "Sharing" });
   const approve = page.getByRole("button", { name: "Approve" });
   let asked = 0;
   await expect.poll(async () => {
@@ -96,6 +97,7 @@ test("New vault: from Vault's list and from Settings; it asks who it is for, off
   }, { timeout: 45_000, intervals: [500] }).toBe("open");
   expect(asked).toBeLessThanOrEqual(2);
   expect(new URL(page.url()).origin).toBe(app);
+  await expect(vaultUi(page).getByText("podcast", { exact: true }).first()).toBeVisible();
   const listed = JSON.stringify(cli(hubState(), ["vault", "list", "--json"]));
   expect(listed).toContain("podcast");
   const recs = await page.evaluate(() => (JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string; scope: string }[]));
