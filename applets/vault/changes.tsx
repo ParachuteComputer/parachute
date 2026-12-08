@@ -11,7 +11,7 @@ export function historyRows(r: Rec, history: { ix: number; at: string; via: stri
     || [...r.types, ...r.tags].some((t) => /^parachute/i.test(t) || /^(?:applet|component)(?:\/|$)/.test(t));
   const base = { id: r.id, path: r.path, title: r.title, by: null, gone: false, own, seen: r.updatedAt };
   const rows: Change[] = history.map((h, i) => ({ ...base, key: `${r.id}:${h.ix}`, op: h.op === "restore" ? "restored" as const : h.op === "delete" ? "deleted" as const : "changed" as const,
-    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, ...honestWho(h.who ?? h.via ?? NOT_RECORDED, r, false, shared), from: h.from, before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
+    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, ...honestWho(h.who ?? h.via ?? NOT_RECORDED, r, h.op === "create", shared), from: h.from, before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
     ...(h.op === "restore" && history[i + 1]?.op === "delete" ? { recreated: true } : {}) }));
   if (r.createdAt) rows.push({ ...base, key: `${r.id}:new`, op: "created", at: r.createdAt, via: r.createdVia ?? null, kind: null, mine: !!r.madeMine, ...honestWho(r.madeBy ?? r.createdVia ?? NOT_RECORDED, r, true, shared), from: r.madeFrom,
     before: null, after: history.length ? history[history.length - 1].ix : null });
@@ -268,7 +268,7 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   const canWrite = mayChange(v);
   // two writers shown alike, numbered over all that shows (pages merged by Older changes too)
   // a write the hub stamped nothing on says what is known of it, run together apart from any writer's (T-641)
-  const all = useMemo(() => numberedWho((page?.changes ?? []).map((c) => (c.who === NOT_RECORDED ? { ...c, ...honestWho(c.who, null, false, isShared(v)), from: `unstamped|${c.from ?? ""}` } : c))), [page]);
+  const all = useMemo(() => numberedWho((page?.changes ?? []).map((c) => (c.who === NOT_RECORDED ? { ...c, ...honestWho(c.who, null, false, isShared(v)), from: `unstamped|${c.from ?? ""}` } : c))), [page, v.key, isShared(v)]);
   // each writer's changes in a row, under the day the newest of them was made: by which writer it was, not its name, so
   // putting back one writer's run never takes another's (two apps of one name stay two runs)
   const runs: { key: string; day: string; who: string; from: string; mine: boolean; changes: Change[] }[] = [];

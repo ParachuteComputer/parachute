@@ -110,7 +110,7 @@ function YourName({ home }: { home: VaultRecord }) {
       <h4 className="settings-sub">Your name</h4>
       <label className="field">
         <span>Your name, as the people you share with see it</span>
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Like Aaron" autoComplete="name" maxLength={40} />
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Like Aaron" autoComplete="name" />
       </label>
       <p className="vault-acts"><button type="submit" className="quiet-button" disabled={busy || !draft.trim() || draft.trim() === now.name}>{busy ? "Saving…" : "Save"}</button></p>
       <p className="small" role="status">{said?.ok ? said.line : ""}</p>

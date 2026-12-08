@@ -251,7 +251,13 @@ let namedOk = true;
 async function query(vault: string, q: Record<string, unknown>): Promise<{ records: Rec[]; more: boolean; read?: number }> {
   if (namedOk) {
     try { return await vaults.query(vault, { ...q, named: true }); }
-    catch (e) { if ((e as { code?: string })?.code !== "bad_params") throw e; namedOk = false; }
+    catch (e) {
+      if ((e as { code?: string })?.code !== "bad_params" || q.createdBy !== undefined) throw e;
+      // only when the same read without `named` is taken is it `named` the app refused (not a folder it refuses)
+      const plain = await vaults.query(vault, q);
+      namedOk = false;
+      return plain;
+    }
   }
   if (q.createdBy !== undefined) return { records: [], more: false, read: 0 };
   return vaults.query(vault, q);
@@ -500,7 +506,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   useEffect(() => {
     if (!term) { setFound(null); return; }
     let on = true;
-    vaults.query(v.key, { search: term, limit: 50 }).then((x: { records: Rec[] }) => { if (on) setFound(x.records.filter((r) => !r.own)); }, (e: unknown) => toast(`Search failed: ${said(e)}`, { error: true }));
+    // (each found note says who made it, as the list's rows do)
+    query(v.key, { search: term, limit: 50 }).then((x: { records: Rec[] }) => { if (on) setFound(x.records.filter((r) => !r.own)); }, (e: unknown) => toast(`Search failed: ${said(e)}`, { error: true }));
     return () => { on = false; };
   }, [term, v.key]);
   // the older notes come as the list's end scrolls into view (the button under it does the same): watched wherever
