@@ -133,11 +133,12 @@ pub fn vault_names(body: &str) -> Option<HubVaults> {
     names.sort();
     names.dedup();
     names.truncate(MAX_VAULTS);
+    let shared_true = |n: &str| raw.iter().any(|x| x.get("name").and_then(Value::as_str) == Some(n) && x.get("shared").and_then(Value::as_bool) == Some(true));
     let mut mains: Vec<&str> = raw
         .iter()
-        .filter(|x| x.get("main").and_then(Value::as_bool) == Some(true) && x.get("shared").and_then(Value::as_bool) != Some(true))
+        .filter(|x| x.get("main").and_then(Value::as_bool) == Some(true))
         .filter_map(|x| x.get("name").and_then(Value::as_str))
-        .filter(|n| names.iter().any(|k| k == n))
+        .filter(|n| names.iter().any(|k| k == n) && !shared_true(n))
         .collect();
     mains.sort_unstable();
     mains.dedup();
@@ -935,6 +936,8 @@ mod tests {
         assert_eq!(vault_names(&two_mains).unwrap().main, None);
         let shared_main = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true,"shared":true}]}"# }] } }).to_string();
         assert_eq!(vault_names(&shared_main).unwrap().main, None);
+        let twice = json!({ "jsonrpc": "2.0", "id": 1, "result": { "content": [{ "type": "text", "text": r#"{"covered":"all","vaults":[{"name":"a","main":true},{"name":"a","shared":true}]}"# }] } }).to_string();
+        assert_eq!(vault_names(&twice).unwrap().main, None);
         assert!(vault_names(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-1}}"#).is_none());
         assert!(vault_names(r#"{"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[]}}"#).is_none());
         assert!(vault_names("not json").is_none());

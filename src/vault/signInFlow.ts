@@ -96,20 +96,17 @@ function readFirst(parachute: Parachute, listed: Listed, whose: "mine" | "theirs
   // the vault read first is the home when the Parachute is the person's and this device has no home elsewhere
   const home = whose === "mine" && (!homeVault() || !!known);
   const marks = (m: string[] | null): Marks => ({ listed: listed.vaults, whose, mine: m });
-  // the hub named the person's main vault (T-617): opened without asking. On a hub they run, each vault not yet said
-  // of here is said as the hub tells it: theirs when no one else is in it (`own`), else someone else's (a vault
-  // left unsaid there would open as theirs later: newVaults.ts opensAs)
+  // the hub named the person's main vault (T-617): opened without asking, when nothing is left to ask. On a hub they
+  // run that is when the hub says no one else is in each vault not yet said of here (`own`): those come in as theirs.
+  // Any other vault there (one someone else is in) is still asked, with the main vault offered first
   const main = known ? null : hubMain(parachute, whose, listed);
-  if (main) {
-    const unsaid = listed.vaults.filter((v) => v === main || whoseSaid(at(v)) === null);
-    return { go: open(main, home, listed.all ? { listed: unsaid, whose, mine: unsaid.filter((v) => v === main || !!listed.own?.includes(v)) } : marks(null)) };
-  }
+  if (main && (!listed.all || listed.vaults.every((v) => v === main || whoseSaid(at(v)) !== null || !!listed.own?.includes(v)))) return { go: open(main, home, marks(null)) };
   const askMine = whose === "mine" && listed.all && listed.vaults.length > 1;
   const mine = whose !== "mine" ? [] : listed.vaults.filter((v) => !askMine || [null, "mine"].includes(whoseSaid(at(v))));
   const candidates = whose === "mine" ? mine : listed.vaults;
-  // offered first: the home this device has there, else the vault that holds the person's settings or app record, else
-  // the first by name
-  const first = known ?? (listed.home && candidates.includes(listed.home) ? listed.home : null) ?? [...candidates].sort()[0] ?? listed.vaults[0];
+  // offered first: the home this device has there, else the hub's main vault, else the vault that holds the person's
+  // settings or app record, else the first by name
+  const first = known ?? main ?? (listed.home && candidates.includes(listed.home) ? listed.home : null) ?? [...candidates].sort()[0] ?? listed.vaults[0];
   if (!askMine && (known || candidates.length <= 1)) return { go: open(first, home, marks(null)) };
   return { pick: { hub: parachute.hub, vaults: listed.vaults, askMine, mine, first, home,
     go: (m, f) => open(f, home && (!askMine || m.includes(f)), marks(askMine ? m : null)) } };

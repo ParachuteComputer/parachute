@@ -6,12 +6,9 @@ import type { Native } from "../services/native";
 
 let status: LevelsStatus = { levels: { ...DEFAULTS }, passcode: false, locked: false, left_ms: null };
 
+// the native shell (its levels) is the one thing faked: the app's own modules are real
 vi.mock("../services/native", () => ({
   nativeNow: vi.fn(async () => ({ levelsStatus: vi.fn(async () => status) }) as unknown as Native),
-}));
-vi.mock("../shell/homeSettings", () => ({
-  useSettings: () => ({ bundle: { id: "start", name: "Parachute's own", live: undefined } }),
-  changeSecurity: vi.fn(async () => {}),
 }));
 
 afterEach(() => { cleanup(); status = { levels: { ...DEFAULTS }, passcode: false, locked: false, left_ms: null }; });

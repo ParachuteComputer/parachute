@@ -134,6 +134,8 @@ group("the vaults a hub lists and grants", () => {
       { name: "aaron", main: true, shared: false },
       { name: "work", main: true, shared: false },
     ])).main).toBeUndefined();
+    // a name listed twice, once shared: not main
+    expect(listFrom(listed([{ name: "team", main: true }, { name: "team", shared: true }])).main).toBeUndefined();
     // a shared vault claiming main: never taken as unambiguous main
     expect(listFrom(listed([
       { name: "team", main: true, shared: true },

@@ -217,31 +217,46 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     expect(whoseOf({ issuer: P.issuer, vault: "club" })).toBe("theirs");
   });
 
-  it("auto-selects main: true on a self-hosted hub the user runs without blocking on PickVaults, and never silently marks other/shared vaults as mine", async () => {
+  it("on a hub the person runs alone, opens the main vault without the pick; the vaults no one else is in come in as theirs", async () => {
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [
+        { name: "alpha", shared: false },
+        { name: "aaron", main: true, shared: false },
+      ],
+    }, ["alpha", "aaron"]));
+    listPending(SELF_P, "mine");
+
+    const next = await finishStep("code", "s-auto");
+    expect("pick" in next).toBe(false);
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    expect([pending.step, pending.vault, pending.home]).toEqual(["open", "aaron", true]);
+
+    await completeOpen(SELF_P);
+    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "aaron" })).toBe("mine");
+    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "alpha" })).toBe("mine");
+  });
+
+  it("on a hub the person runs where someone else is in a vault, still asks which are theirs, the main vault offered first", async () => {
     vi.stubGlobal("fetch", multiHub(SELF_P, {
       covered: "all",
       vaults: [
         { name: "alpha", shared: false },
         { name: "aaron", main: true, shared: false },
         { name: "family", shared: true },
-        { name: "kim" },
       ],
-    }, ["alpha", "aaron", "family", "kim"]));
+    }, ["alpha", "aaron", "family"]));
     listPending(SELF_P, "mine");
 
     const next = await finishStep("code", "s-auto");
-    expect("go" in next).toBe(true);
-    expect("pick" in next).toBe(false);
-    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
-    expect([pending.step, pending.vault, pending.home]).toEqual(["open", "aaron", true]);
-
+    expect("pick" in next).toBe(true);
+    if (!("pick" in next)) return;
+    expect([next.pick.askMine, next.pick.first, next.pick.home]).toEqual([true, "aaron", true]);
+    // the person says family is someone else's
+    await next.pick.go(["aaron", "alpha"], "aaron");
     await completeOpen(SELF_P);
-    expect(whoseOf({ issuer: SELF_P.issuer, vault: "aaron" })).toBe("mine");
-    // the hub says no one else is in alpha: theirs. A vault someone else is in, or one it says nothing of, is said to be
-    // someone else's, never left to open as theirs later
-    expect(whoseOf({ issuer: SELF_P.issuer, vault: "alpha" })).toBe("mine");
     expect(whoseSaid({ issuer: SELF_P.issuer, vault: "family" })).toBe("theirs");
-    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "kim" })).toBe("theirs");
+    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "aaron" })).toBe("mine");
   });
 
   it("signing into someone else's Parachute still prompts for multi-vault hubs and never promotes any vault to mine, even if main: true is present", async () => {

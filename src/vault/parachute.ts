@@ -151,10 +151,10 @@ export function listedFrom(body: unknown): Listed {
   const parsed = (body && typeof body === "object" ? body : {}) as { vaults?: { name?: unknown; main?: unknown; shared?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
   const rawVaults = Array.isArray(parsed.vaults) ? parsed.vaults : [];
   const vaults = cleanVaultNames(rawVaults.map((v) => v?.name));
-  // the hub's main vault: one it marks main and not shared, among the names kept; none when two say so
-  const mains = new Set(rawVaults.flatMap((v) => (v?.main === true && v.shared !== true && typeof v.name === "string" && vaults.includes(v.name) ? [v.name] : [])));
-  const main = mains.size === 1 ? [...mains][0] : undefined;
+  // the hub's main vault: one it marks main and never shared, among the names kept; none when two say so
   const own = vaults.filter((n) => rawVaults.some((v) => v?.name === n && v.shared === false) && !rawVaults.some((v) => v?.name === n && v.shared !== false));
+  const mains = new Set(rawVaults.flatMap((v) => (v?.main === true && typeof v.name === "string" && vaults.includes(v.name) && !rawVaults.some((x) => x?.name === v.name && x.shared === true) ? [v.name] : [])));
+  const main = mains.size === 1 ? [...mains][0] : undefined;
   const rows = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; vault?: unknown; level?: unknown; door?: unknown; to_write?: unknown }[] : []).slice(0, MAX_VAULTS);
   const may = (x: { level?: unknown; to_write?: unknown }): Level => (x.level === "write" || (typeof x.to_write === "string" && x.to_write.length > 0) ? "write" : "read");
   const shared: SharedRow[] = rows.flatMap((x) =>
