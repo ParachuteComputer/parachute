@@ -17,6 +17,23 @@ Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
   service account key isn't yet. Aaron's Play Console steps are in FOR-AARON.
 - Read from outside once (Gemini Neon, 11-23); what it caught is folded in below.
 
+## The beta channel (T-630)
+
+Pre-releases on this repository's GitHub releases, for testers who want builds before everyone else, with no Tailscale.
+
+- **Android (Obtainium):** in the app's Obtainium settings, turn on **Include prereleases**. Obtainium then takes the
+  newest release, beta or not, by date. Off (the default), it keeps to regular releases.
+- **Mac:** install a beta's dmg once (`Parachute_0.9.1-beta.2_aarch64.dmg`). It updates itself in place to each newer
+  beta (it reads GitHub's list of releases and takes the pre-release with the highest version: `src-tauri/src/updates.rs`).
+  It stays on betas: to go back to regular releases, install a regular release's dmg. A regular release's Mac app updates
+  to each later regular release (`releases/latest/download/latest.json`).
+- **Cutting a beta** (Aaron or Uni): `tauri.conf.json`'s version is the coming release (0.9.1; move it in a pull request
+  first if it isn't). Tag a commit on `next` and push the tag: `git tag v0.9.1-beta.1 && git push origin v0.9.1-beta.1`.
+  `.github/workflows/release.yml` builds it as a pre-release with one APK, one dmg, `SHA256SUMS` and `latest.json` (the Mac's
+  signed update and its feed). Next beta: `-beta.2`; a release candidate: `-rc.1`; then `v0.9.1` itself. Semver orders
+  them 0.9.0 < 0.9.1-beta.1 < 0.9.1-beta.2 < 0.9.1-rc.1 < 0.9.1. The APK's version name is the tag's and its version code
+  the commit's time, so each installs over the one before.
+
 ## Google Play
 
 ### The tracks

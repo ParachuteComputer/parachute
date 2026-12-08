@@ -38,6 +38,19 @@ describe("update-feed.sh --mac-update", () => {
     expect(offerFor(feed, { at: 1, commit: "1111111" }, "mac")?.url).toBe("https://builds.example.org/parachute/p.dmg");
   });
 
+  it("announces a pre-release's version as its signature names it (a beta release's feed on GitHub)", () => {
+    const beta = Buffer.from(Buffer.from(SIG_015, "base64").toString("utf8").replace("\tversion:0.1.5", "\tversion:0.9.1-beta.2")).toString("base64");
+    const f = JSON.parse(write(beta, "--mac-update", "p.app.tar.gz", "--base", "https://github.com/ParachuteComputer/parachute/releases/download/v0.9.1-beta.2/"));
+    expect(f.version).toBe("0.9.1-beta.2");
+    expect(f.platforms["darwin-aarch64"].url).toBe("https://github.com/ParachuteComputer/parachute/releases/download/v0.9.1-beta.2/p.app.tar.gz");
+    // the dmg, for the browser, beside it in the same release
+    expect(parseFeed(JSON.stringify(f), "https://github.com/ParachuteComputer/parachute/releases/download/v0.9.1-beta.2/latest.json")?.files.mac)
+      .toBe("https://github.com/ParachuteComputer/parachute/releases/download/v0.9.1-beta.2/p.dmg");
+    // only the pre-releases release.yml cuts
+    const alpha = Buffer.from(Buffer.from(SIG_015, "base64").toString("utf8").replace("\tversion:0.1.5", "\tversion:0.9.1-alpha.1")).toString("base64");
+    expect(() => write(alpha, "--mac-update", "p.app.tar.gz", "--base", "https://b.example/")).toThrow(/names no version/);
+  });
+
   it("refuses a signature that names no version, and a Mac update without the folder's https address", () => {
     expect(() => write(NO_VERSION, "--mac-update", "p.app.tar.gz", "--base", "https://b.example/")).toThrow(/names no version/);
     expect(() => write(SIG_015, "--mac-update", "p.app.tar.gz")).toThrow(/--base/);

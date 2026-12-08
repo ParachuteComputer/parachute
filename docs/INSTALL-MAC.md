@@ -71,10 +71,18 @@ Add another Parachute later from **Add a Parachute** at the foot of the launcher
 
 ## Updates
 
-You install by hand once. After that, a build from next updates itself: when a newer one is out, a line above the bar
-says so with **Restart** (and Settings → Updates says the same). One tap downloads it, checks it is signed as
-Parachute's own build, puts it in place of this one and restarts. Nothing to download or drag. Builds made before
-2 December 2026 can't do this: install the next one by hand, then never again.
+You install by hand once. After that, the app updates itself: when a newer one is out, a line above the bar says so
+with **Restart** (and Settings → Updates says the same). One tap downloads it, checks it is signed as Parachute's own
+build, puts it in place of this one and restarts. Nothing to download or drag. Which builds it takes depends on the dmg
+you installed:
+
+- a regular release (`Parachute_0.9.1_aarch64.dmg`): each later regular release;
+- a beta (`Parachute_0.9.1-beta.2_aarch64.dmg`, a pre-release on the releases page): each newer beta or release
+  candidate. To leave the betas, install a regular release's dmg;
+- a build of next: each newer build of next (on the tailnet).
+
+Builds of next made before 2 December 2026, and the 0.9.0 release, can't do this: install the next one by hand, then
+never again.
 
 ## If something goes wrong
 

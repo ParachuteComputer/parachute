@@ -13,7 +13,8 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
 1. **Get the app** from the [releases page](https://github.com/ParachuteComputer/parachute/releases):
    - **Android** (8 or newer, 64-bit ARM): download the `.apk` on the phone and open it, or add
      `https://github.com/ParachuteComputer/parachute` in [Obtainium](https://github.com/ImranR98/Obtainium), which
-     installs it and offers each new release.
+     installs it and offers each new release (with **Include prereleases** on, each beta too:
+     [docs/STORES.md](docs/STORES.md#the-beta-channel-t-630)).
    - **Mac** (Apple Silicon): the `.dmg`, signed and notarised: open it and drag Parachute to Applications
      ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). The newest build of `next` is in the
      [Mac workflow's](https://github.com/ParachuteComputer/parachute/actions/workflows/mac.yml) artifacts.

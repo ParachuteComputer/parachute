@@ -5,13 +5,16 @@
 #   scripts/android-build.sh --play [--target aarch64|x86_64]: the app bundle (.aab) for Google Play, signed with the
 #     upload key, with no in-app update: no right to install apps, no update feed (docs/STORES.md)
 # PARACHUTE_UPDATE_FEED=<https://…/latest.json> makes an APK that looks there for newer ones (src-tauri/src/updates.rs).
+#   --version <v>: the app's version name, in place of tauri.conf.json's: a release's (release.yml: 0.9.1-beta.2, which
+#   Obtainium compares with the release's tag). The version code stays the commit's time.
 # Needs ANDROID_HOME, NDK_HOME, Java 17, and the key: the play-test key at ~/.config/parachute-playtest/keystore.properties,
 # the upload key at ~/.config/parachute-play-upload/keystore.properties (or PARACHUTE_KEYSTORE_PROPERTIES for either).
 # Gradle's own debug key is kept in a folder of the key's, never another app's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mode=release target=aarch64 play=
-while [ $# -gt 0 ]; do case "$1" in --debug) mode=debug ;; --play) play=1 ;; --target) target=$2; shift ;; *) echo "unknown: $1" >&2; exit 2 ;; esac; shift; done
+mode=release target=aarch64 play= version=
+while [ $# -gt 0 ]; do case "$1" in --debug) mode=debug ;; --play) play=1 ;; --target) target=$2; shift ;; --version) version=$2; shift ;; *) echo "unknown: $1" >&2; exit 2 ;; esac; shift; done
+[ -z "$version" ] || [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] || { echo "--version $version: <major>.<minor>.<patch>, or with -beta.<n> or -rc.<n>" >&2; exit 2; }
 if [ -n "$play" ]; then
   [ "$mode" = release ] || { echo "--play is a release build" >&2; exit 2; }
   [ -z "${PARACHUTE_UPDATE_FEED:-}" ] || { echo "--play: Play updates the app, so its build has no update feed: unset PARACHUTE_UPDATE_FEED" >&2; exit 2; }
@@ -33,7 +36,8 @@ mkdir -p "$ANDROID_USER_HOME"
 export PARACHUTE_BUILD_AT=${PARACHUTE_BUILD_AT:-$(git log -1 --format=%ct)} PARACHUTE_BUILD_COMMIT=${PARACHUTE_BUILD_COMMIT:-$(git rev-parse --short=7 HEAD)}
 [[ $PARACHUTE_BUILD_AT =~ ^[0-9]+$ && -n $PARACHUTE_BUILD_COMMIT ]] || { echo "no build identity (git, or PARACHUTE_BUILD_AT and PARACHUTE_BUILD_COMMIT)" >&2; exit 1; }
 if [ -n "$play" ]; then code=$(scripts/play-version-code.sh); else code=$PARACHUTE_BUILD_AT; fi
-flags=(--target "$target" --config "{\"bundle\":{\"android\":{\"versionCode\":$code}}}")
+conf="{\"bundle\":{\"android\":{\"versionCode\":$code}}${version:+,\"version\":\"$version\"}}"
+flags=(--target "$target" --config "$conf")
 if [ -n "$play" ]; then flags+=(--aab); else flags+=(--apk); fi
 [ "$mode" = debug ] && flags+=(--debug)
 npx tauri android build "${flags[@]}"

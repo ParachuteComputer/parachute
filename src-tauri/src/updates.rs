@@ -8,6 +8,17 @@
 //! `darwin-aarch64`, checks its minisign signature against the key in tauri.conf.json (bound to the version the feed
 //! announces), swaps the app and restarts it. A feed with no such entry (an older publish) still opens the dmg in the
 //! browser.
+//!
+//! Three feeds a build can have (T-630):
+//! - a build of next: the tailnet's (the repository secret `PARACHUTE_UPDATE_FEED`, written by parachute-publish);
+//! - a release (release.yml, `v0.9.1`): `https://github.com/<repo>/releases/latest/download/latest.json`, the newest
+//!   regular release's feed (GitHub's "latest" skips pre-releases), written into each release by scripts/update-feed.sh;
+//! - a pre-release (`v0.9.1-beta.2`), the beta channel: `https://api.github.com/repos/<repo>/releases`, GitHub's list of
+//!   releases. GitHub has no address for "the newest pre-release", so the app reads the list and takes the feed of the
+//!   pre-release with the highest version (`newest_prerelease`): `…/releases/download/<tag>/latest.json`. A beta Mac
+//!   follows betas; a regular release (0.9.1 after 0.9.1-rc.2) isn't offered there, as its app reads the regular feed.
+//! A release's files answer with a redirect to GitHub's storage, so the feed is read following https redirects (no key
+//! goes with it); its files must still be named on the feed's own origin (github.com).
 
 // The download and its checks run only on Android and the Mac; elsewhere only the tests use them.
 #![cfg_attr(not(any(target_os = "android", target_os = "macos")), allow(dead_code))]
@@ -70,24 +81,96 @@ pub async fn update_feed() -> Result<Option<Feed>, String> {
     Ok(Some(Feed { feed: url.to_string(), body, platform: PLATFORM, in_place }))
 }
 
-/// This build's feed and what it says now; `None` when this build has none.
-async fn read_feed() -> Result<Option<(url::Url, String)>, String> {
-    let Some(raw) = FEED.filter(|f| !f.trim().is_empty()) else { return Ok(None) };
-    let url = feed_url(raw)?;
-    let http = crate::door::http_client(Duration::from_secs(15)).map_err(|_| "Couldn't check for updates.".to_string())?;
-    let mut res = http.get(url.clone()).send().await.map_err(|_| "Couldn't reach the update address.".to_string())?;
+/// GitHub's list of releases is a few KB a release; 30 of them stay well under this.
+const LIST_MAX: usize = 4 << 20;
+
+/// The client the feed is read with: GitHub's release files redirect to its storage, so it follows https redirects.
+fn feed_client() -> Result<reqwest::Client, String> {
+    crate::door::http_client_redirecting(Duration::from_secs(15)).map_err(|_| "Couldn't check for updates.".to_string())
+}
+
+/// `url`'s body, at most `max` bytes, as text.
+async fn get(http: &reqwest::Client, url: url::Url, max: usize) -> Result<String, String> {
+    // GitHub's API answers only a request that names its client
+    let mut res = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "Parachute")
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|_| "Couldn't reach the update address.".to_string())?;
     if !res.status().is_success() {
         return Err(format!("The update address answered {}.", res.status().as_u16()));
     }
     let mut body = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| "Couldn't read the update address.".to_string())? {
         body.extend_from_slice(&chunk);
-        if body.len() > FEED_MAX {
+        if body.len() > max {
             return Err("The update address sent too much.".into());
         }
     }
-    let body = String::from_utf8(body).map_err(|_| "The update address sent something else.".to_string())?;
+    String::from_utf8(body).map_err(|_| "The update address sent something else.".to_string())
+}
+
+/// This build's feed address now: the one it was built with, or on the beta channel (GitHub's list of releases) the
+/// newest pre-release's feed. `None` when this build has none.
+async fn feed_address(http: &reqwest::Client) -> Result<Option<url::Url>, String> {
+    let Some(raw) = FEED.filter(|f| !f.trim().is_empty()) else { return Ok(None) };
+    resolve(http, feed_url(raw)?).await.map(Some)
+}
+
+/// `url` itself, or when it is GitHub's list of releases, the newest pre-release's feed.
+async fn resolve(http: &reqwest::Client, url: url::Url) -> Result<url::Url, String> {
+    let Some((owner, repo)) = releases_list(&url) else { return Ok(url) };
+    let mut list = url;
+    list.query_pairs_mut().append_pair("per_page", "30");
+    newest_prerelease(&get(http, list, LIST_MAX).await?, &owner, &repo)
+}
+
+/// This build's feed and what it says now; `None` when this build has none.
+async fn read_feed() -> Result<Option<(url::Url, String)>, String> {
+    let http = feed_client()?;
+    let Some(url) = feed_address(&http).await? else { return Ok(None) };
+    let body = get(&http, url.clone(), FEED_MAX).await?;
     Ok(Some((url, body)))
+}
+
+/// The owner and repository when `url` is GitHub's list of a repository's releases (the beta channel's feed):
+/// `https://api.github.com/repos/<owner>/<repo>/releases`, nothing more.
+fn releases_list(url: &url::Url) -> Option<(String, String)> {
+    if url.scheme() != "https" || url.host_str() != Some("api.github.com") || url.port().is_some() || url.query().is_some() {
+        return None;
+    }
+    let name = |s: &str| !s.is_empty() && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    match url.path_segments()?.collect::<Vec<_>>()[..] {
+        ["repos", owner, repo, "releases"] if name(owner) && name(repo) => Some((owner.to_string(), repo.to_string())),
+        _ => None,
+    }
+}
+
+/// From GitHub's list of releases: the feed of the pre-release with the highest version, among those cut as release.yml
+/// cuts them (`v<major>.<minor>.<patch>-beta.<n>` or `-rc.<n>`, published, with a latest.json). By version, not by date:
+/// a fix to an older beta line published later doesn't take a Mac back.
+fn newest_prerelease(list: &str, owner: &str, repo: &str) -> Result<url::Url, String> {
+    let bad = || "GitHub's list of releases isn't one.".to_string();
+    let list: Vec<serde_json::Value> = serde_json::from_str(list).map_err(|_| bad())?;
+    let newest = list
+        .iter()
+        .filter(|r| r.get("prerelease").and_then(|p| p.as_bool()) == Some(true) && r.get("draft").and_then(|d| d.as_bool()) == Some(false))
+        .filter(|r| {
+            r.get("assets").and_then(|a| a.as_array()).is_some_and(|a| a.iter().any(|f| f.get("name").and_then(|n| n.as_str()) == Some("latest.json")))
+        })
+        .filter_map(|r| {
+            let tag = r.get("tag_name")?.as_str()?;
+            let v = semver::Version::parse(tag.strip_prefix('v')?).ok()?;
+            let pre = v.pre.as_str();
+            let n = pre.strip_prefix("beta.").or_else(|| pre.strip_prefix("rc."))?;
+            let n_ok = !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit());
+            (v.build.is_empty() && n_ok).then_some((v, tag))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .ok_or("There's no beta build on GitHub yet.")?;
+    url::Url::parse(&format!("https://github.com/{owner}/{repo}/releases/download/{}/latest.json", newest.1)).map_err(|_| bad())
 }
 
 // ── Download and install (Android) ──
@@ -354,8 +437,8 @@ async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, 
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
-    let Some(raw) = FEED.filter(|f| !f.trim().is_empty()) else { return Err(file("This build has no updates.")) };
-    let feed = feed_url(raw).map_err(file)?;
+    let http = feed_client().map_err(transfer)?;
+    let Some(feed) = feed_address(&http).await.map_err(transfer)? else { return Err(file("This build has no updates.")) };
     let update = find(&app, feed, MAC_TARGET).await?.ok_or_else(|| file("This is the newest build already."))?;
     let bytes = fetch(&update, |got, total| {
         let _ = on_step.send(Step::Download { got, total });
@@ -470,11 +553,15 @@ mod tests {
     /// for the feed on this machine).
     #[cfg(desktop)]
     fn app_at(version: &str) -> tauri::App<tauri::test::MockRuntime> {
+        app_with(version, TEST_PUB)
+    }
+    #[cfg(desktop)]
+    fn app_with(version: &str, pubkey: &str) -> tauri::App<tauri::test::MockRuntime> {
         let mut ctx = tauri::test::mock_context(tauri::test::noop_assets());
         ctx.package_info_mut().version = version.parse().unwrap();
         ctx.config_mut().plugins.0.insert(
             "updater".into(),
-            serde_json::json!({ "pubkey": TEST_PUB, "requireSignedVersion": true, "dangerousInsecureTransportProtocol": true }),
+            serde_json::json!({ "pubkey": pubkey, "requireSignedVersion": true, "dangerousInsecureTransportProtocol": true }),
         );
         tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(ctx).unwrap()
     }
@@ -578,6 +665,116 @@ mod tests {
         // no feed there: the way failed (the browser's dmg may still work)
         let gone = url::Url::parse("http://127.0.0.1:1/latest.json").unwrap();
         assert!(find(gone).await.map(|u| u.is_some()).unwrap_err().browser);
+    }
+
+    // ── the beta channel (T-630): pre-releases cut as release.yml cuts them, v0.9.1-beta.<n> and -rc.<n> ──
+    // A second throwaway key (`tauri signer generate`), and its signatures of BUILD bound to 0.9.1-beta.2 and 0.9.1-beta.1
+    // (`tauri signer sign --app-version`), as mac.yml's build of such a tag signs its update.
+    const BETA_PUB: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM1NUE4RTc4M0NBRTRDQUUKUldTdVRLNDhlSTVheFI5YTBHeHJSUVZiY0NrWXJJSW5MbFAvVjAzQmdrdFdzaWF3VUZOUG44NHMK";
+    const SIG_BETA2: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVRLNDhlSTVheGZoYUM3Y1ZrWm95eGFqdlI0M1k2Mk9xUVl6emN6Q3pVTGI4aXorYWYydk5TNGkxbXhXUFVoQll1ckd1Y2ZndjFEZkg1dTI2d0g0MWhZWHZKN2hkOHcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQ2ODM4CWZpbGU6Yi50YXIuZ3oJdmVyc2lvbjowLjkuMS1iZXRhLjIKMDdKNzFoeGVYOTFXT1FXQ1UzR2JyU0tGRUdiakp2SFhDZUVIa1NpYzFoMkxnajgxeE5MRk5pYWYxWEErYi9pT3VNV1NZdWlDR2NtUnNQTFRyQWJYQlE9PQo=";
+    const SIG_BETA1: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdVRLNDhlSTVheFFFeDdTNnM1MTVHWnhHWVc5V2NFWlV4RXVaWkk3cXRLOXBxMnBBREl1dHlZaU1GRWhjRnNlZk95R0srcStVTmpUZGVCdWtuNE12TkJ0c1JrL1FSTVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQ2ODM4CWZpbGU6Yi50YXIuZ3oJdmVyc2lvbjowLjkuMS1iZXRhLjEKSW5ZN1h3K3VMT1VEbDIrWW11Smp3V0ViQVlPSmF4NUlOSGxPa1A0Vk1CQkNuN0ZZME1GSkk5b0lFc0tPcmdoNTNDYmxrc0FDVU8rSUFWM2J6Y3QwQWc9PQo=";
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_beta_mac_takes_each_newer_pre_release_in_order() {
+        let at = |b: &url::Url, name: &str| b.join(name).unwrap().to_string();
+        let newer = |current: &'static str, offered: &'static str| async move {
+            let feed = host(|b| mac_feed(offered, &at(b, "b.tar.gz"), SIG_BETA2)).await;
+            super::find(app_with(current, BETA_PUB).handle(), feed, super::MAC_TARGET).await.unwrap().is_some()
+        };
+        // semver's order, as Tauri's updater compares: 0.9.0 < 0.9.1-beta.1 < … < 0.9.1-beta.10 < 0.9.1-rc.1 < 0.9.1
+        assert!(newer("0.9.0", "0.9.1-beta.1").await, "the stable 0.9.0 reads below the first beta of 0.9.1");
+        assert!(newer("0.9.1-beta.1", "0.9.1-beta.2").await);
+        assert!(newer("0.9.1-beta.9", "0.9.1-beta.10").await, "by number, not as text");
+        assert!(newer("0.9.1-beta.10", "0.9.1-rc.1").await);
+        assert!(newer("0.9.1-rc.2", "0.9.1").await);
+        assert!(newer("0.9.1", "0.9.2-beta.1").await);
+        assert!(!newer("0.9.1-beta.2", "0.9.1-beta.1").await, "never back to an older beta");
+        assert!(!newer("0.9.1-beta.2", "0.9.1-beta.2").await);
+        assert!(!newer("0.9.1", "0.9.1-rc.3").await, "a release never goes back to its own pre-release");
+
+        // the whole update at a pre-release version: found, downloaded, and the signature (naming 0.9.1-beta.2) checks out
+        let app = app_with("0.9.1-beta.1", BETA_PUB);
+        let feed = host(|b| mac_feed("0.9.1-beta.2", &at(b, "b.tar.gz"), SIG_BETA2)).await;
+        let update = super::find(app.handle(), feed, super::MAC_TARGET).await.unwrap().expect("beta.2 is newer than beta.1");
+        assert_eq!(super::fetch(&update, |_, _| {}).await.unwrap(), BUILD);
+        // beta.1's real signature announced as beta.2: refused
+        let feed = host(|b| mac_feed("0.9.1-beta.2", &at(b, "b.tar.gz"), SIG_BETA1)).await;
+        let replayed = super::fetch(&super::find(app.handle(), feed, super::MAC_TARGET).await.unwrap().unwrap(), |_, _| {}).await.unwrap_err();
+        assert!(replayed.message.contains("isn't signed"), "{replayed:?}");
+    }
+
+    #[test]
+    fn the_beta_channel_is_github_s_list_of_releases() {
+        let list = |s: &str| super::releases_list(&url::Url::parse(s).unwrap());
+        assert_eq!(list("https://api.github.com/repos/ParachuteComputer/parachute/releases"), Some(("ParachuteComputer".into(), "parachute".into())));
+        for not in [
+            // a build of next's feed, and a release's: read as they are
+            "https://parachute.example.ts.net/builds/latest.json",
+            "https://github.com/ParachuteComputer/parachute/releases/latest/download/latest.json",
+            // anything else on GitHub's API, or a look-alike
+            "https://api.github.com/repos/ParachuteComputer/parachute/releases/latest",
+            "https://api.github.com/repos/ParachuteComputer/parachute/releases?per_page=100",
+            "https://api.github.com/repos/ParachuteComputer/releases",
+            "https://api.github.com:8443/repos/ParachuteComputer/parachute/releases",
+            "https://api.github.com.example.org/repos/ParachuteComputer/parachute/releases",
+            "http://api.github.com/repos/ParachuteComputer/parachute/releases",
+        ] {
+            assert_eq!(list(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn the_beta_channel_takes_the_highest_pre_release_with_a_feed() {
+        let rel = |tag: &str, pre: bool, draft: bool, feed: bool| {
+            let assets = if feed { serde_json::json!([{ "name": "Parachute_x.dmg" }, { "name": "latest.json" }]) } else { serde_json::json!([{ "name": "Parachute_x.dmg" }]) };
+            serde_json::json!({ "tag_name": tag, "prerelease": pre, "draft": draft, "assets": assets })
+        };
+        let pick = |rels: Vec<serde_json::Value>| super::newest_prerelease(&serde_json::Value::Array(rels).to_string(), "ParachuteComputer", "parachute");
+        let at = |tag: &str| Ok(url::Url::parse(&format!("https://github.com/ParachuteComputer/parachute/releases/download/{tag}/latest.json")).unwrap());
+        // GitHub lists newest first; a later beta of an older line, or one published out of order, doesn't win by date
+        assert_eq!(
+            pick(vec![rel("v0.9.1-beta.9", true, false, true), rel("v0.9.1-beta.10", true, false, true), rel("v0.9.1-beta.2", true, false, true)]),
+            at("v0.9.1-beta.10")
+        );
+        assert_eq!(pick(vec![rel("v0.9.1-beta.3", true, false, true), rel("v0.9.1-rc.1", true, false, true)]), at("v0.9.1-rc.1"));
+        assert_eq!(pick(vec![rel("v0.9.2-beta.1", true, false, true), rel("v0.9.1-rc.4", true, false, true)]), at("v0.9.2-beta.1"));
+        // a regular release, a draft, a pre-release without its feed (an unsigned run), or a tag not cut as release.yml
+        // cuts them: passed over
+        assert_eq!(
+            pick(vec![
+                rel("v0.9.1", false, false, true),
+                rel("v0.9.3-beta.1", true, true, true),
+                rel("v0.9.2-beta.1", true, false, false),
+                rel("v0.9.9-alpha.1", true, false, true),
+                rel("v0.9.9-beta.01", true, false, true),
+                rel("v0.9.9-beta.1+x", true, false, true),
+                rel("0.9.9-beta.1", true, false, true),
+                rel("dry-run-0.9.9.123", true, false, true),
+                rel("v0.9.1-beta.1", true, false, true),
+            ]),
+            at("v0.9.1-beta.1")
+        );
+        assert_eq!(pick(vec![rel("v0.9.0", false, false, true)]).unwrap_err(), "There's no beta build on GitHub yet.");
+        assert!(pick(vec![]).is_err());
+        assert!(super::newest_prerelease(r#"{"message":"API rate limit exceeded"}"#, "o", "r").is_err());
+    }
+
+    /// GitHub as it is, by hand (`cargo test --lib github_as_it_is -- --ignored`): the beta channel's list reads, and a
+    /// release's file is read through GitHub's redirect to its storage, as a release's feed is.
+    #[tokio::test]
+    #[ignore = "reads github.com"]
+    async fn github_as_it_is() {
+        let http = super::feed_client().unwrap();
+        let list = url::Url::parse("https://api.github.com/repos/ParachuteComputer/parachute/releases").unwrap();
+        match super::resolve(&http, list).await {
+            Ok(feed) => println!("beta channel: {feed}"),
+            Err(e) => println!("beta channel: {e}"),
+        }
+        let sums = url::Url::parse("https://github.com/ParachuteComputer/parachute/releases/download/v0.9.0/SHA256SUMS").unwrap();
+        let body = super::get(&http, sums, super::FEED_MAX).await.unwrap();
+        assert!(body.contains(".apk") && body.contains(".dmg"), "{body}");
+        println!("v0.9.0's SHA256SUMS through the redirect:\n{body}");
     }
 
     /// A real build's dry run, by hand: PARACHUTE_DRYRUN_FEED=<a feed on this machine, written by update-feed.sh

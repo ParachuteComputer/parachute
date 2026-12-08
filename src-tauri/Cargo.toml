@@ -39,6 +39,8 @@ zeroize = "1.8"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # net: a web picture's name resolved by the shell itself, so only public addresses are dialled (pictures.rs)
 tokio = { version = "1", features = ["time", "sync", "fs", "io-util", "net"] }
+# the beta channel orders GitHub's pre-releases by version (updates.rs), as Tauri's updater does
+semver = "1"
 url = "2"
 # An upload's body, shared (not copied) between the broker's two tries (services.rs).
 bytes = "1"

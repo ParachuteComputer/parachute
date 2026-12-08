@@ -8,7 +8,9 @@
 # "version", "pub_date" and "platforms": {"darwin-aarch64": {"url", "signature"}}. Its signature is <app.tar.gz>.sig in the
 # folder (mac.yml signs it with the updater key); the version is the one the signature names, so the feed announces what
 # was signed. --base: the folder's https address (http to this machine for a dry run), as Tauri wants the file's whole
-# address.
+# address. A release (release.yml) writes one into the GitHub release too, beside its files: --base is the release's download
+# folder (https://github.com/<repo>/releases/download/<tag>/), and a pre-release's version (0.9.1-beta.2) is announced as
+# signed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=$1; shift
@@ -34,9 +36,9 @@ const [at, commit, files, sums, update, base, dir] = process.argv.slice(1);
 const feed = { v: 1, at: Number(at), commit, files: JSON.parse(files), sha256: JSON.parse(sums) };
 if (update) {
   const signature = require("fs").readFileSync(`${dir}/${update}.sig`, "utf8").trim();
-  // the trusted comment (signed with the file): "timestamp:…\tfile:…\tversion:0.9.620"
+  // the trusted comment (signed with the file): "timestamp:…\tfile:…\tversion:0.9.620" (a pre-release: 0.9.1-beta.2)
   const comment = Buffer.from(signature, "base64").toString("utf8").split("\n").find((l) => l.startsWith("trusted comment: ")) ?? "";
-  const version = /(?:^|\t)version:(\d+\.\d+\.\d+)(?:\t|$)/.exec(comment.slice("trusted comment: ".length))?.[1];
+  const version = /(?:^|\t)version:(\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?)(?:\t|$)/.exec(comment.slice("trusted comment: ".length))?.[1];
   if (!version) { console.error(`${update}.sig names no version: sign it with the version (tauri signer sign --app-version, or tauri build)`); process.exit(2); }
   feed.version = version;
   feed.pub_date = new Date(Number(at) * 1000).toISOString().replace(/\.000Z$/, "Z");

@@ -2,7 +2,8 @@
 // (0.9.<count> since 0.9.0), its own patch left out. Tauri's updater offers a build only when its version is higher
 // (semver) than the running one's, so a newer commit must read higher, and as a number: 0.1.10 after 0.1.9, and still
 // after tauri.conf.json moves from 0.9.0 to 0.9.1. Before T-476 every Mac build was 0.1.0, which the updater reads as
-// "nothing newer". A release (--release, T-601): tauri.conf.json's version as it is, as its tag and APK.
+// "nothing newer". A release (--release <tag>, T-601, T-630): the tag's version, which is tauri.conf.json's or a
+// pre-release of it (v0.9.1-beta.2 while tauri.conf.json says 0.9.1), as its APK.
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -104,6 +105,30 @@ describe("Mac version", () => {
       commit(zero.clone, "only here");
       expect(run(zero.clone, {}, ["--release"])).toBe("0.9.0");
       expect(() => run(zero.clone)).toThrow(/origin\/next/);
+    } finally { cleanup(); }
+  });
+
+  it("a release tag (--release <tag>) is tauri.conf.json's version, or a beta or rc of it, and nothing else", () => {
+    try {
+      const { clone } = repoWith(7, "0.9.1");
+      const rel = (tag: string) => run(clone, {}, ["--release", tag]);
+      expect(rel("v0.9.1")).toBe("0.9.1");
+      // betas and release candidates of 0.9.1 are cut without touching tauri.conf.json
+      expect(rel("v0.9.1-beta.1")).toBe("0.9.1-beta.1");
+      expect(rel("v0.9.1-beta.12")).toBe("0.9.1-beta.12");
+      expect(rel("v0.9.1-rc.2")).toBe("0.9.1-rc.2");
+      // each reads newer than the stable before it and the beta before it, and the release newer than all of them
+      // (the full order, through Tauri's own updater, is src-tauri/src/updates.rs a_beta_mac_takes_each_newer_pre_release_in_order)
+      expect(newer(rel("v0.9.1-beta.1"), "0.9.0")).toBe(true);
+      expect(newer(rel("v0.9.1-rc.2"), rel("v0.9.1-beta.12"))).toBe(true);
+      expect(newer(rel("v0.9.1"), rel("v0.9.1-rc.2"))).toBe(true);
+      // another version than tauri.conf.json's: move it first
+      expect(() => rel("v0.9.2-beta.1")).toThrow(/tauri\.conf\.json says 0\.9\.1/);
+      expect(() => rel("v0.9.0")).toThrow(/tauri\.conf\.json says 0\.9\.1/);
+      // not a release tag: no v, another pre-release word, a zero-led or missing number, build metadata, a fourth part
+      for (const bad of ["0.9.1", "v0.9.1-alpha.1", "v0.9.1-beta", "v0.9.1-beta.0", "v0.9.1-beta.01", "v0.9.1-beta1", "v0.9.1-rc.1.2", "v0.9.1+5", "v0.9.1.2", "v0.9.1-next.700", "dry-run-0.9.1.5", "v0.9.1-beta.1 "])
+        expect(() => rel(bad), bad).toThrow(/v<major>\.<minor>\.<patch>/);
+      expect(() => run(clone, {}, ["--release", "v0.9.1", "extra"])).toThrow(/one tag at most/);
     } finally { cleanup(); }
   });
 

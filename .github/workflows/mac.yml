@@ -12,10 +12,13 @@ name: Mac
 #
 # Updates in place (T-476): a build's version is tauri.conf.json's <major>.<minor>.<commit count> (scripts/mac-version.sh),
 # so each build of next reads higher than the one before, whatever tauri.conf.json's patch; a release (release.yml, with
-# `release: true`) is tauri.conf.json's version as it is (0.9.1), as its tag and APK. A build of next
-# with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
-# Parachute_<version>_aarch64.app.tar.gz and its .sig, which parachute-publish hosts and names in the feed
-# (scripts/update-feed.sh --mac-update). The app checks the .sig against the key in tauri.conf.json (updates.rs).
+# `release: true`) is its tag's version (0.9.1, or a pre-release of it: 0.9.1-beta.2), as its APK. A build with the
+# updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD) also makes the signed update: the
+# Parachute_<version>_aarch64.app.tar.gz and its .sig. A build of next's is hosted by parachute-publish, which names it
+# in the tailnet feed; a release's goes into the GitHub release with its feed, latest.json (release.yml), and the app is
+# built to read that release channel's feed (`update_feed`, src-tauri/src/updates.rs). The app checks the .sig against
+# the key in tauri.conf.json (updates.rs). A pre-release's version tells macOS numbers only (CFBundleShortVersionString
+# 0.9.1); Tauri's updater and the signature read the whole version.
 permissions:
   contents: read
 on:
@@ -36,6 +39,12 @@ on:
         type: boolean
         required: false
         default: false
+      # a release's update feed (release.yml: the regular channel's or the beta channel's, on GitHub), built in only when
+      # the updater key signs the update, as the release then carries the feed
+      update_feed:
+        type: string
+        required: false
+        default: ""
     secrets:
       APPLE_CERTIFICATE:
         required: false
@@ -85,20 +94,23 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml
           cargo build --locked --manifest-path src-tauri/Cargo.toml --example pair_send
           echo "PAIR_SEND=$PWD/src-tauri/target/debug/examples/pair_send" >> "$GITHUB_ENV"
-      # a release: tauri.conf.json's version as it is (0.9.1). Otherwise <major>.<minor>.<commit count>; only a push to
-      # next is offered to anyone (the feed), so a pull request's count, or a run by hand's, is never checked against next
+      # a release: its tag's version (0.9.1, 0.9.1-beta.2; a dry run's is tauri.conf.json's). Otherwise
+      # <major>.<minor>.<commit count>; only a push to next is offered to anyone (the feed), so a pull request's count, or
+      # a run by hand's, is never checked against next. `short`: the numbers macOS is told (0.9.1 for 0.9.1-beta.2)
       - name: Version (${{ inputs.release && 'the release' || '<major>.<minor>.<commit count>' }})
         id: version
         env:
           RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           if [ -n "$RELEASE" ]; then
-            version=$(scripts/mac-version.sh --release)
+            tag=; [[ $GITHUB_REF == refs/tags/v* ]] && tag=$GITHUB_REF_NAME
+            version=$(scripts/mac-version.sh --release $tag)
           else
             if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
             version=$(scripts/mac-version.sh)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "short=${version%%-*}" >> "$GITHUB_OUTPUT"
           echo "Version $version." >> "$GITHUB_STEP_SUMMARY"
       - name: Signed, or ad-hoc
         id: sign
@@ -130,12 +142,14 @@ jobs:
             exit 1
           fi
       - name: Build the app (${{ steps.sign.outputs.signed && 'Developer ID, notarised' || 'ad-hoc signed' }})
-        # a build of next looks for newer ones at the repository's update feed, when it has one (src-tauri/src/updates.rs).
+        # a build of next looks for newer ones at the repository's update feed, when it has one, and a release at its
+        # channel's feed on GitHub when its update is signed (src-tauri/src/updates.rs).
         # Signed: Tauri imports the certificate into a keychain of its own, signs the app with the hardened runtime
         # (Entitlements.plist), notarises and staples it, and signs the dmg; any "Developer ID Application" identity in
         # the certificate is the one.
         env:
-          PARACHUTE_UPDATE_FEED: ${{ github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '' }}
+          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || (github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '') }}
+          RELEASE: ${{ inputs.release && '1' || '' }}
           APPLE_CERTIFICATE: ${{ steps.sign.outputs.signed && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ steps.sign.outputs.signed && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ steps.sign.outputs.signed && 'Developer ID Application' || '' }}
@@ -145,14 +159,25 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           VERSION: ${{ steps.version.outputs.version }}
+          SHORT: ${{ steps.version.outputs.short }}
         run: |
           [ -n "$APPLE_SIGNING_IDENTITY" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
+          conf="{\"version\":\"$VERSION\"}"
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            conf="{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+            conf=$(node -e 'const c=JSON.parse(process.argv[1]);c.bundle={...c.bundle,createUpdaterArtifacts:true};console.log(JSON.stringify(c))' "$conf")
             echo "Signed update made (updater key)." >> "$GITHUB_STEP_SUMMARY"
           else
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-            conf="{\"version\":\"$VERSION\"}"
+            # a release without a signed update carries no feed, so its app reads none
+            [ -z "$RELEASE" ] || unset PARACHUTE_UPDATE_FEED
+          fi
+          [ -z "${PARACHUTE_UPDATE_FEED:-}" ] || echo "Reads its updates at $PARACHUTE_UPDATE_FEED." >> "$GITHUB_STEP_SUMMARY"
+          # a pre-release (0.9.1-beta.2): macOS is told 0.9.1, merged over Tauri's Info.plist (src-tauri/Info.plist too)
+          if [ "$SHORT" != "$VERSION" ]; then
+            plist="$RUNNER_TEMP/version.plist"
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>\n' "$SHORT" "$SHORT" > "$plist"
+            plutil -lint "$plist"
+            conf=$(node -e 'const c=JSON.parse(process.argv[1]);c.bundle={...c.bundle,macOS:{infoPlist:process.argv[2]}};console.log(JSON.stringify(c))' "$conf" "$plist")
           fi
           npx tauri build --ci --config "$conf" && scripts/no-test-signer.sh dist
       # with the updater key, the .app.tar.gz is Tauri's signed update, and its .sig must name this version (the app
@@ -161,8 +186,14 @@ jobs:
         id: files
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          SHORT: ${{ steps.version.outputs.short }}
         run: |
           bundle=src-tauri/target/release/bundle
+          # macOS is told numbers only, a pre-release's too (0.9.1 for 0.9.1-beta.2)
+          for k in CFBundleShortVersionString CFBundleVersion; do
+            got=$(/usr/libexec/PlistBuddy -c "Print :$k" "$bundle/macos/Parachute.app/Contents/Info.plist")
+            [ "$got" = "$SHORT" ] || { echo "the app's $k is $got, not $SHORT" >&2; exit 1; }
+          done
           mkdir -p out
           cp "$bundle/dmg/Parachute_${VERSION}_aarch64.dmg" out/
           tgz="out/Parachute_${VERSION}_aarch64.app.tar.gz"
@@ -195,7 +226,7 @@ jobs:
           tar -xzf "${{ steps.files.outputs.update }}" -C "$d"
           [ -d "$d/Parachute.app" ] || { echo "no Parachute.app at the top of the update" >&2; exit 1; }
           got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$d/Parachute.app/Contents/Info.plist")
-          [ "$got" = "${{ steps.version.outputs.version }}" ] || { echo "the update's app is $got, not ${{ steps.version.outputs.version }}" >&2; exit 1; }
+          [ "$got" = "${{ steps.version.outputs.short }}" ] || { echo "the update's app is $got, not ${{ steps.version.outputs.short }}" >&2; exit 1; }
           codesign --verify --deep --strict "$d/Parachute.app"
           if [ -n "$SIGNED" ]; then xcrun stapler validate "$d/Parachute.app" && spctl -a -vv -t exec "$d/Parachute.app"; fi
       - name: Remove the App Store Connect key from the runner
