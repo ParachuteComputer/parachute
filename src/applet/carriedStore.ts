@@ -1,9 +1,7 @@
 // Fewer Allows on Parachute Cloud, on this device (carried.ts is the rule; docs/design/PERMISSIONS.md "Fewer Allows on
-// Cloud"): the carried Allow read from and written to the person's home vault, who wrote what (GET /api/writers), and
-// what this device knows of the version it allowed (its raw source's hash, and that a card allowed it), which the quiet
-// change needs and the grant store doesn't keep.
+// Cloud"): the carried Allow read from and written to the person's home vault, and who wrote what (GET /api/writers).
 import { hostedNow, servedBy } from "../vault/hosted";
-import { clientFor, versionsOf } from "../vault/client";
+import { clientFor } from "../vault/client";
 import { originOf, type VaultRecord } from "../vault/store";
 import { userOf } from "../services/signals";
 import { homeVault } from "../shell/frameSource";
@@ -27,9 +25,6 @@ export const accountOf = (rec: VaultRecord): string | null => userOf(rec.accessT
 const WAIT_MS = 5000;
 const within = <T,>(p: Promise<T>, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), WAIT_MS))]);
 type Requesting = { request<T>(path: string, init?: RequestInit): Promise<T> };
-
-/** The applet's kept versions (vault/client.ts `versionsOf`), given up after a while as the other reads are. */
-export const versionsWithin = (rec: VaultRecord, id: string) => within(versionsOf(rec, id), null);
 
 /** Who wrote in a vault (GET /api/writers), asked of the hub itself; null where it doesn't say (404 on a released core,
  *  an error, a slow answer): then nothing here applies. */
@@ -125,38 +120,18 @@ export async function withdrawCarried(rec: Pick<VaultRecord, "issuer" | "vault">
   await keepCarried({ v: 1, subject: carriedSubject(rec, record, applet), allowed: false, code: "", src: "", asks: "", face: [], others: [], runs: "sealed", from: "card", at, expires: at });
 }
 
-// ── what this device knows of the version it allowed ──
-const KNOWN_KEY = "parachute.applets.allowedSource.v1";
-type Known = { code: string; src: string; from: "card" };
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
-const readKnown = (): Record<string, Known> => { try { const v = JSON.parse(store()?.getItem(KNOWN_KEY) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, Known> : {}; } catch { return {}; } };
-/** The raw source's hash of the code this device allowed for a grant subject (grants.ts `subjectOf`), and that a card
- *  allowed it; null when it isn't known for this code. */
-export function knownSource(subject: string, code: string): Known | null {
-  const k = readKnown()[subject];
-  return k && k.code === code && typeof k.src === "string" && k.from === "card" ? k : null;
-}
-export function keepSource(subject: string, k: Known | null): void {
-  const m = { ...readKnown() };
-  if (k) m[subject] = k; else delete m[subject];
-  try { store()?.setItem(KNOWN_KEY, JSON.stringify(m)); } catch { /* this session */ }
-}
 
-// ── versions the person stopped here (Stop it), held at once, whatever the home vault's write does ──
+// ── versions the person stopped here (Stop it, retired in T-625: still read, so a version stopped stays stopped) ──
 const HELD_KEY = "parachute.applets.held.v1";
 const readHeld = (): Record<string, string[]> => { try { const v = JSON.parse(store()?.getItem(HELD_KEY) ?? "{}") as unknown; return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string[]> : {}; } catch { return {}; } };
 /** The code this device's person stopped for a grant subject. */
 export const heldHere = (subject: string): string[] => { const h = readHeld()[subject]; return Array.isArray(h) ? h.filter((x) => typeof x === "string") : []; };
-export function holdHere(subject: string, code: string): void {
-  const m = readHeld();
-  m[subject] = [...new Set([...heldHere(subject), code])].slice(-50);
-  try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
-}
 /** Allowed on a card after all: no longer held here. */
 export function releaseHere(subject: string, _code: string): void {
   const m = readHeld();
   if (!m[subject]) return;
-  // an Allow on a card ends the Stop: later changes may be quiet again
+  // an Allow on a card ends the Stop
   delete m[subject];
   try { store()?.setItem(HELD_KEY, JSON.stringify(m)); } catch { /* this session */ }
 }

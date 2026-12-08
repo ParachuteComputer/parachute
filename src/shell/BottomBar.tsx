@@ -18,6 +18,7 @@ import { homeVault } from "./frameSource";
 import { officialFace, officialPath, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { useVaults } from "../vault/hooks";
 import { useBadge } from "../services/signals";
+import { useUpdateWaits } from "../applet/approvedStore";
 import { fromTab } from "./placeMotion";
 import { Glyph } from "../ui/Glyph";
 import { madeLine, notNow, pinNew, useNewPlaces, type NewPlace } from "./newApplets";
@@ -144,11 +145,14 @@ function Place({ item, current, onHold }: { item: Item; current: boolean; onHold
   // the applet's signals (services/signals.ts): nothing while it is the screen in front
   const count = useBadge(item.vault, item.noteId);
   const shown = current ? 0 : count;
+  // a newer version of it waits for review (applet/approvedStore.ts): a quiet dot, where no count is
+  const update = useUpdateWaits(item.vault, item.noteId);
   return (
     <Link className="home-bar-place" to={item.href} aria-current={current ? "page" : undefined} {...hold}>
       <span className="home-bar-glyph" aria-hidden="true"><Glyph g={item.glyph} /></span>
       {shown > 0 && <span className="home-bar-badge" aria-hidden="true">{shown > 99 ? "99+" : shown}</span>}
-      <span className="home-bar-name">{item.name}</span>{shown > 0 && <span className="sr-only">, {shown} new</span>}{item.home && <span className="sr-only"> (home)</span>}
+      {update && !shown && <span className="home-bar-dot" aria-hidden="true" />}
+      <span className="home-bar-name">{item.name}</span>{shown > 0 && <span className="sr-only">, {shown} new</span>}{update && <span className="sr-only">, a new version is ready</span>}{item.home && <span className="sr-only"> (home)</span>}
     </Link>
   );
 }

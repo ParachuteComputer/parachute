@@ -263,6 +263,8 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--ink-muted, currentColor); }
 .update-progress { display: block; width: 100%; height: 6px; margin: 8px 0 2px; accent-color: var(--accent-solid); }
 .home-bar-badge { position: absolute; top: 1px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 5px; box-sizing: border-box; border-radius: var(--radius-pill); background: var(--accent-solid); color: var(--on-accent); font: 700 10px/17px var(--sans); text-align: center; font-variant-numeric: tabular-nums; }
+/* a newer version of a pinned applet waits for review (T-625): a quiet dot, no number */
+.home-bar-dot { position: absolute; top: 4px; left: calc(50% + 9px); width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
 .home-bar-new { position: absolute; top: 2px; left: calc(50% + 7px); padding: 0 4px; border-radius: 6px; background: var(--ground); color: var(--accent); font: 700 var(--fs-label)/15px var(--sans); }
 .home-bar-held { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 2px; background: var(--ground); padding-left: 2px; }
 .home-bar .home-bar-settings { flex: none; }
@@ -307,8 +309,6 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .pin-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-fill); }
 .pin-toggle:active { transition: none; background: var(--fill); }
 .pin-mark { font-size: 0.85em; line-height: 1; }
-.applet-screen > .bar .pin-toggle { margin-left: auto; }
-.applet-screen > .bar .pin-toggle + .bar-menu { margin-left: 0; }
 .launcher-closed { margin-top: 6px; }
 .launcher-closed > .small { margin: 0; }
 .entry-quiet { padding: 10px 0; font: 400 var(--fs-small) var(--sans); color: var(--ink-muted); }
@@ -363,6 +363,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
   .home-bar-glyph { font-size: var(--fs-lead); }
   .home-bar-glyph .glyph { width: 19px; height: 19px; }
   .home-bar-badge { top: 3px; left: 24px; }
+  .home-bar-dot { top: 5px; left: 26px; }
   .home-bar-name { min-width: 0; }
   .home-bar-new { position: static; order: 1; margin-left: auto; background: none; }
   .home-bar { scroll-padding-block-end: 80px; }

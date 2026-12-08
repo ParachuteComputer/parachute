@@ -1,0 +1,181 @@
+// The last approved release of each applet, kept on this device (T-625, "stale-while-unapproved"). When an applet the
+// person allowed changes in its vault (their AI writes its code, or one file of a folder applet), the screen keeps
+// running the version they allowed, from here, under a quiet line "A new version of <Name> is ready · Review", instead
+// of taking the running screen away for the card. The card shows only when they tap Review.
+//
+// A release holds everything both hashes cover: the applet's record (its code, extension, path and every field: the
+// manifest, `opens`, `app`, `services`, `embeds`, `signals`, `techne`, …), each module it imports with its code, and
+// what its embeds were judged on. Old code never runs under newly edited fields: a release is booted only after its
+// code hash and its grant key are worked out again from its own bytes (`verifyRelease`) and match what this device
+// allowed, now (grants.ts `status` "ok": not revoked, not expired). Its asks hash is worked out again too, so the signed
+// approval the screen checks is the one for this release; a revoke or an expiry stops it as it stops any applet.
+//
+// Kept in IndexedDB (localStorage holds a few MB at most), one release per applet record (a new Allow replaces it),
+// 64 records and 24 MB at most, the oldest dropped first; in memory where there is no IndexedDB. Never synced.
+import { useSyncExternalStore } from "react";
+import type { Note } from "@openparachute/surface-client";
+import type { VaultRecord } from "../vault/store";
+import { readApplet, type AppletEntry } from "./discovery";
+import { codeHash, codeKindOf, type CodeKind } from "./code";
+import { compositeHash } from "./imports";
+import { grantKey, grantOf } from "./grant";
+import { withoutRoles } from "./opens";
+import { asksOf } from "./approvals";
+import { subjectOf as approvalSubject } from "./approvalStore";
+import type { Imported } from "./resolveImports";
+import type { VaultRef } from "./vaultPick";
+
+/** The applet's record as the hub gave it: what readApplet reads, and who made and wrote it (the card's history). */
+export type ReleaseRecord = {
+  id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>;
+  createdAt: string | null; createdBy: string | null; createdVia: string | null; updatedAt: string | null; lastUpdatedBy: string | null; lastUpdatedVia: string | null;
+};
+export type Release = {
+  v: 1;
+  /** the hub's origin, the vault's name there and the record's id: where it is kept */
+  origin: string; vault: string; record: string;
+  /** what it was approved as: its grant key, its code hash (code.ts, with what it imports) and its asks hash */
+  scope: string; code: string; asks: string;
+  rec: ReleaseRecord; imports: Imported[];
+  /** what its embeds were judged on: the vaults they come from (in the grant key) and their targets (in the asks) */
+  from: string[]; targets: string[];
+  at: string; size: number;
+};
+
+/** One release at most this big (bytes of code and fields): a bigger one isn't kept, and a change asks on the card. */
+export const RELEASE_MAX = 4 * 1024 * 1024;
+export const RELEASES_MAX = 24 * 1024 * 1024;
+export const RELEASES_ROWS = 64;
+
+const str = (x: unknown) => (typeof x === "string" ? x : null);
+const idOf = (r: { origin: string; vault: string; record: string }) => `${r.origin}\u0000${r.vault}\u0000${r.record}`;
+
+/** A release of what is in memory now: the record as read and what it imports, with the hashes worked out from them. */
+export function releaseOf(o: { rec: Pick<VaultRecord, "issuer" | "vault">; note: Note | Record<string, unknown>; imports: readonly Imported[]; from: readonly string[]; targets: readonly string[]; scope: string; code: string; asks: string; now?: number }): Release {
+  const n = o.note as Record<string, unknown>;
+  const rec: ReleaseRecord = {
+    id: String(n.id ?? ""), path: String(n.path ?? ""), extension: String(n.extension ?? ""), content: String(n.content ?? ""),
+    tags: Array.isArray(n.tags) ? (n.tags as unknown[]).filter((t): t is string => typeof t === "string") : [],
+    // a deep copy: nothing that changes the object read later changes what was approved
+    metadata: n.metadata && typeof n.metadata === "object" ? JSON.parse(JSON.stringify(n.metadata)) as Record<string, unknown> : {},
+    createdAt: str(n.createdAt), createdBy: str(n.createdBy), createdVia: str(n.createdVia), updatedAt: str(n.updatedAt), lastUpdatedBy: str(n.lastUpdatedBy), lastUpdatedVia: str(n.lastUpdatedVia),
+  };
+  const imports = o.imports.map((i) => ({ ...i }));
+  const size = rec.content.length + JSON.stringify(rec.metadata).length + imports.reduce((t, i) => t + i.source.length, 0);
+  return { v: 1, origin: originOf(o.rec.issuer), vault: o.rec.vault, record: rec.id, scope: o.scope, code: o.code, asks: o.asks, rec, imports, from: [...o.from], targets: [...o.targets], at: new Date(o.now ?? Date.now()).toISOString(), size };
+}
+const originOf = (issuer: string) => { try { return new URL(issuer).origin; } catch { return issuer; } };
+
+/** The grant key of an applet as read: what the device's Allow is stored under (grants.ts). */
+export const scopeOf = (vaultKey: string, entry: AppletEntry, from: readonly string[]) =>
+  grantKey({ ...grantOf(entry.manifest, vaultKey, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: [...from] }, entry.path);
+/** Its code hash: its code, and what it imports (each module's hash worked out again from its code). */
+export const codeOf = async (kind: CodeKind, source: string, imports: Imported[]) =>
+  imports.length && kind !== "html" ? compositeHash(kind, source, imports) : codeHash(kind, source);
+/** Its asks hash (approvals.ts), with a pick of vaults and circles in it when there is one. */
+export const asksForOf = (rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string, entry: AppletEntry, fields: Record<string, unknown>, targets: readonly string[]) =>
+  (vaults: VaultRef[] | null, circles: string[] | null = null) => asksOf(approvalSubject(rec, recordId, entry.manifest.id), entry, fields, targets, vaults, circles);
+
+export type Verified = { entry: AppletEntry; kind: CodeKind; source: string; imports: Imported[]; note: Note; scope: string; code: string; asks: string; asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string> };
+/** A release read again from its own bytes, as the screen reads a record: its entry (from its own fields, never the
+ *  vault's now), and its grant key, code hash and asks hash worked out again. Null unless all three are the ones it was
+ *  kept under, and it is the record asked for. `roles`: the vault's role tags now (dropped from what it opens, as the
+ *  screen drops them). */
+export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId: string; theirs: boolean; isHub: (origin: string) => boolean; roles: readonly string[] }): Promise<Verified | null> {
+  if (r.v !== 1 || r.rec.id !== o.recordId || r.record !== o.recordId || r.origin !== originOf(o.rec.issuer) || r.vault !== o.rec.vault) return null;
+  const note = { ...r.rec, metadata: JSON.parse(JSON.stringify(r.rec.metadata)) as Record<string, unknown> } as unknown as Note;
+  const kind = codeKindOf(r.rec);
+  if (!kind) return null;
+  const a = readApplet(note as unknown as Parameters<typeof readApplet>[0], o.rec.key, o.theirs, o.isHub);
+  if (!a.ok || a.entry.newer) return null;
+  const entry = { ...a.entry, opens: withoutRoles(a.entry.opens, o.roles) };
+  // each module's hash from its own code: a hash kept beside it is never trusted
+  const imports = await Promise.all(r.imports.map(async (i) => ({ ...i, hash: await codeHash(i.kind, i.source) })));
+  const [scope, code] = await Promise.all([scopeOf(o.rec.key, entry, r.from), codeOf(kind, r.rec.content, imports)]);
+  const asksFor = asksForOf(o.rec, r.rec.id, entry, note.metadata as Record<string, unknown>, r.targets);
+  const asks = await asksFor(null);
+  if (scope !== r.scope || code !== r.code || asks !== r.asks) return null;
+  return { entry, kind, source: r.rec.content, imports, note, scope, code, asks, asksFor };
+}
+
+// ── where they are kept ──
+
+export type ReleaseBackend = { all(): Promise<Release[]>; put(r: Release): Promise<void>; drop(id: string): Promise<void> };
+type Row = { id: string; release: Release };
+
+export const memoryReleases = (): ReleaseBackend => {
+  const m = new Map<string, Release>();
+  return { all: async () => [...m.values()], put: async (r) => { m.set(idOf(r), structuredClone(r)); }, drop: async (id) => { m.delete(id); } };
+};
+
+const DB = "parachute.approved-releases.v1", STORE = "releases";
+export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
+  let db: Promise<IDBDatabase> | null = null;
+  const open = () => (db ??= new Promise<IDBDatabase>((res, rej) => {
+    const r = idb.open(DB, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore(STORE, { keyPath: "id" }); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { db = null; rej(r.error ?? new Error("approved releases can't be opened")); };
+  }));
+  const run = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> => {
+    const tx = (await open()).transaction(STORE, mode);
+    const req = f(tx.objectStore(STORE));
+    return new Promise<T | undefined>((res, rej) => {
+      tx.oncomplete = () => res(req ? req.result : undefined);
+      tx.onerror = () => rej(tx.error ?? new Error("approved releases can't be written"));
+      tx.onabort = () => rej(tx.error ?? new Error("approved releases can't be written"));
+    });
+  };
+  return {
+    all: async () => ((await run<Row[]>("readonly", (s) => s.getAll() as IDBRequest<Row[]>)) ?? []).map((x) => x.release),
+    put: async (r) => { await run("readwrite", (s) => { s.put({ id: idOf(r), release: r } satisfies Row); }); },
+    drop: async (id) => { await run("readwrite", (s) => { s.delete(id); }); },
+  };
+};
+
+export function createReleaseStore(backend: ReleaseBackend) {
+  return {
+    /** The release kept for this record (one at most), or null. */
+    async get(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<Release | null> {
+      const id = idOf({ origin: originOf(rec.issuer), vault: rec.vault, record: recordId });
+      return (await backend.all().catch(() => [] as Release[])).find((r) => idOf(r) === id) ?? null;
+    },
+    /** Kept in place of the one before it; the oldest others go while there are too many, or too much. */
+    async put(r: Release): Promise<void> {
+      if (r.size > RELEASE_MAX) { await backend.drop(idOf(r)); return; }
+      await backend.put(r);
+      const all = (await backend.all()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+      let total = 0;
+      for (const [i, x] of all.entries()) { total += x.size; if (idOf(x) !== idOf(r) && (i >= RELEASES_ROWS || total > RELEASES_MAX)) await backend.drop(idOf(x)); }
+    },
+    /** Revoked, taken back, signed out: what was approved here isn't kept. */
+    async drop(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<void> {
+      await backend.drop(idOf({ origin: originOf(rec.issuer), vault: rec.vault, record: recordId })).catch(() => {});
+    },
+  };
+}
+export type ReleaseStore = ReturnType<typeof createReleaseStore>;
+
+let device: ReleaseStore | null = null;
+/** This device's releases: IndexedDB in a browser and the app's webview, memory without it. */
+export const approvedReleases = (): ReleaseStore => (device ??= createReleaseStore(typeof indexedDB === "undefined" ? memoryReleases() : browserReleases(indexedDB)));
+/** Tests: another backend. */
+export const setApprovedReleases = (s: ReleaseStore | null) => { device = s; };
+
+// ── a new version waiting to be reviewed ──
+// The shell's bar marks an applet whose screen runs its approved release while a newer one waits (shell/BottomBar.tsx):
+// a quiet dot, until the person allows it or it is gone. This session only.
+
+const waiting = new Set<string>();
+const listeners = new Set<() => void>();
+const waitKey = (vaultKey: string, noteId: string) => `${vaultKey}\u0000${noteId}`;
+export function markUpdate(vaultKey: string, noteId: string, on: boolean): void {
+  const k = waitKey(vaultKey, noteId);
+  if (on === waiting.has(k)) return;
+  if (on) waiting.add(k); else waiting.delete(k);
+  listeners.forEach((f) => f());
+}
+export const updateWaits = (vaultKey: string, noteId: string): boolean => waiting.has(waitKey(vaultKey, noteId));
+export function onUpdates(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
+/** Whether a newer version of this applet waits for review: the bar's dot follows it. */
+export const useUpdateWaits = (vaultKey: string, noteId: string): boolean => useSyncExternalStore(onUpdates, () => updateWaits(vaultKey, noteId));

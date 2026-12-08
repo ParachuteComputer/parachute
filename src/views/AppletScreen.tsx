@@ -22,7 +22,6 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { subscribeNewVaults } from "../vault/newVaults";
 import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
-import { PinButton } from "../ui/PinButton";
 import { useVault } from "../vault/hooks";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
 import { askAgain, onFresh } from "../vault/readCache";
@@ -34,11 +33,11 @@ import { updateLine } from "../applet/level";
 import { claimOf, parseOpens, withoutRoles, type Opens } from "../applet/opens";
 import { parseManifest } from "../applet/manifest";
 import { readRoleTags } from "../open/roles";
-import { fingerprint, grantExpiry, grantKey, grantOf } from "../applet/grant";
+import { fingerprint, grantExpiry, grantOf } from "../applet/grant";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { codeHash, codeKindOf, extensionOf, modulePage, prepare, usesNote, type CodeKind } from "../applet/code";
 import { newestFile, readImports, type Imported } from "../applet/resolveImports";
-import { compositeHash, filesFolder, importsOf } from "../applet/imports";
+import { filesFolder, importsOf } from "../applet/imports";
 import reactKitSource from "virtual:react-kit";
 import reactNoteKitSource from "virtual:react-note-kit";
 import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from "../applet/pointers";
@@ -52,7 +51,7 @@ import { PageEmbeds, PAGE_MAX } from "./Embeds";
 import { isMine, useWhose, whoseOf } from "../vault/whose";
 import { pageMarks } from "../applet/pageMark";
 import { MAX_CODE_CHARS } from "../vault/limited";
-import { findVault, hostOf, listVaults, originOf } from "../vault/store";
+import { findVault, hostOf, listVaults, originOf, type VaultRecord } from "../vault/store";
 import { covers } from "../vault/parachute";
 import { appletLevel, canWrite, giveBack, heldLevel } from "../vault/reach";
 import { homeVault, LINK_OUT_HOLD_MS } from "../shell/frameSource";
@@ -73,12 +72,12 @@ import { vaultsDeps } from "../shell/vaultsDeps";
 import { createStorageModule } from "../applet/modules/storage";
 import { storageFor } from "../shell/device";
 import { deviceSaved, forgetSaved } from "../shell/saved";
-import { asksOf, dOf } from "../applet/approvals";
+import { dOf } from "../applet/approvals";
 import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
 import { useCarried } from "../applet/useCarried";
-import { carriedNow, carriedSubject, keepCarried, keepSource, markWithdrawn, onCloud, releaseHere } from "../applet/carriedStore";
+import { carriedNow, carriedSubject, keepCarried, markWithdrawn, onCloud, releaseHere } from "../applet/carriedStore";
 import { versionsOf } from "../vault/client";
 import { sha256Hex } from "../applet/needs";
 import { userOf } from "../services/signals";
@@ -113,6 +112,7 @@ import { runDecision } from "../applet/selftest/gate";
 import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
 import { chosenFiles } from "../applet/upload";
+import { approvedReleases, asksForOf, codeOf, markUpdate, releaseOf, scopeOf, verifyRelease } from "../applet/approvedStore";
 import { takeMark } from "../open/mark";
 import { chooseStart, startChosenHere, takeStart } from "../shell/start";
 import { barNow, barOwnIds, bundleMissing, bundleNewer, pinApplet, settingsReadNow, useSettings } from "../shell/homeSettings";
@@ -142,6 +142,30 @@ async function buildPage(kind: CodeKind, source: string, imports: readonly Impor
   const js = (c: Awaited<ReturnType<typeof prepare>>) => (c.compiled && c.compiled.ok ? c.compiled.js : "");
   const note = usesNote(source) || imports.some((i) => usesNote(i.source));
   return { ok: true, page: modulePage(js(host), note ? reactNoteKitSource : reactKitSource, imports.map((i, k) => ({ id: i.id, js: js(parts[k]) })), name) };
+}
+
+/** The release this device allowed of an applet, kept on it (applet/approvedStore.ts), as the screen runs it: only when
+ *  this device's Allow is for exactly that release now (not revoked, not expired), worked out again from its own bytes,
+ *  and it runs under its own fields, never the vault's now. `note`: the note it was asked to open, judged by its own
+ *  `opens`. Null: the card, as before. */
+async function pinnedRelease(rec: VaultRecord, noteId: string, theirs: boolean, roles: readonly string[], note: Note | null): Promise<{ loaded: LoadedOk; keys: Keys } | null> {
+  const subject = subjectOf(rec.key, noteId);
+  const r = grants.record(subject);
+  if (!r) return null;
+  const kept = await approvedReleases().get(rec, noteId).catch(() => null);
+  if (!kept || kept.code !== r.code || kept.scope !== r.scope) return null;
+  const v = await verifyRelease(kept, { rec, recordId: noteId, theirs, isHub: hubCheck(), roles });
+  if (!v || grants.status(subject, v.scope, v.code) !== "ok") return null;
+  // someone else's code (or code it imports from someone else's vault) is transpiled once it runs, as always
+  const late = theirs || v.imports.some((i) => i.whose !== "mine");
+  let page: string | null = null;
+  if (v.kind === "html") page = v.source;
+  else if (!late && !v.imports.length) { const c = await prepare(v.source, v.kind); if (!c.compiled || !c.compiled.ok) return null; page = appletPage(v.kind, v.source, c.compiled.js, v.entry.manifest.name); }
+  else if (!late) { const b = await buildPage(v.kind, v.source, v.imports, v.entry.manifest.name); if (!b.ok) return null; page = b.page; }
+  const k = kept.rec;
+  const now: NoteNow = { hash: await sha256Hex(v.source), createdAt: k.createdAt, createdBy: k.createdBy, createdVia: k.createdVia, updatedAt: k.updatedAt, updatedBy: k.lastUpdatedBy, updatedVia: k.lastUpdatedVia };
+  return { loaded: { state: "ok", entry: v.entry, official: false, page, source: { kind: v.kind, text: v.source }, imports: v.imports, note, from: [...kept.from], asks: v.asks, asksFor: v.asksFor, now, raw: v.note, targets: [...kept.targets], pinned: true },
+    keys: { scope: v.scope, html: v.code } };
 }
 
 /** A page with embeds grows to its content, up to PAGE_MAX; one that grows by the same amount three times running (a
@@ -189,7 +213,16 @@ type Loaded = { state: "loading" } | { state: "error"; error: string; failure: F
       /** that hash with a pick in it (docs/ACCESS.md proposal 5): the pick is read from the approval first */
       asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string>;
       /** its note as the hub says it is now: its content's hash, who made it and wrote it last (applet/changedBy.ts) */
-      now: NoteNow };
+      now: NoteNow;
+      /** its record as the hub gave it, and its embeds' targets (in the asks): what an approved release keeps */
+      raw: Note; targets: string[];
+      /** the release this device approved, kept here (applet/approvedStore.ts), running while a newer version waits */
+      pinned?: true };
+type LoadedOk = Extract<Loaded, { state: "ok" }>;
+type Keys = { scope: string; html: string };
+/** How long a changed applet's files must be quiet before "A new version … is ready" shows: an AI writing four files
+ *  of a folder applet shows it once, not four times. */
+export const UPDATE_SETTLE_MS = 2500;
 
 /** The pointer in the home is repinned only while the app may change notes there (a home read only waits: no ask is
  *  raised for something the person didn't do). */
@@ -258,7 +291,16 @@ export default function AppletScreen() {
   const [, setBump] = useState(0);
   const bump = () => setBump((n) => n + 1);
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  const [keys, setKeys] = useState<{ scope: string; html: string } | null>(null);
+  const [keys, setKeys] = useState<Keys | null>(null);
+  // a newer version than the approved release running (T-625): what the vault holds now, to review on the card
+  // (`settle`: changed while it ran, so the line waits for its files to be quiet; `at`: when it was first seen)
+  const [update, setUpdate] = useState<{ loaded: LoadedOk; keys: Keys; at: number; settle: boolean } | null>(null);
+  // the person tapped Review: the card is for the new version, and no recheck puts the release back over it
+  const [reviewing, setReviewing] = useState(false);
+  const reviewingRef = useRef(false);
+  reviewingRef.current = reviewing;
+  // Keep current: the release runs again, and its line shows at once
+  const keptCurrent = useRef(false);
   const kept = useKept();
   // shown again after being kept hidden: its note is read again (below), quietly while nothing changed
   const [recheck, setRecheck] = useState(0);
@@ -335,15 +377,20 @@ export default function AppletScreen() {
         const shippedAs = copyOf ? await shippedWith(n as CopyNote, [BUNDLED[copyOf.applet], await officialNow(copyOf.applet)], (o2) => sameFiles(o2, rec, n.content ?? "", (n as { path?: string }).path ?? "")) : null;
         const asShipped = shippedAs ? shippedAs.name : null;
         if (!on) return;
+        // a recheck that finds its record half written (one file of a folder applet before the next, code that doesn't
+        // compile yet) leaves the version this device allowed running, as a recheck the vault couldn't answer does
+        const holds = () => quiet && was.current.loaded.state === "ok" && !was.current.loaded.official && !!was.current.keys && grants.status(subjectOf(rec.key, appletId), was.current.keys.scope, was.current.keys.html) === "ok";
+        const refuse = (l: Loaded) => { if (on && !holds()) setLoaded(l); };
         const kind = codeKindOf(n as { extension?: string });
-        if (!kind) { if (on) setLoaded({ state: "refused", error: `its note is ${extensionOf(n as { extension?: string })}, and an applet's note is html, tsx or jsx` }); return; }
-        if (notMine && (n.content ?? "").length > MAX_CODE_CHARS) { if (on) setLoaded({ state: "refused", error: "its code is bigger than an applet from someone else's vault may be" }); return; }
+        if (!kind) { refuse({ state: "refused", error: `its note is ${extensionOf(n as { extension?: string })}, and an applet's note is html, tsx or jsx` }); return; }
+        if (notMine && (n.content ?? "").length > MAX_CODE_CHARS) { refuse({ state: "refused", error: "its code is bigger than an applet from someone else's vault may be" }); return; }
         const a = readApplet(n, rec.key, notMine, hubCheck());
-        if (!a.ok) { if (on) setLoaded({ state: "refused", error: a.error }); return; }
+        if (!a.ok) { refuse({ state: "refused", error: a.error }); return; }
         // written for a newer app (level.ts): nothing of it is compiled, asked or run
-        if (a.entry.newer) { if (on) setLoaded({ state: "newer", entry: a.entry }); return; }
+        if (a.entry.newer) { refuse({ state: "newer", entry: a.entry }); return; }
         // the vault's role tags are no applet's to open or to tag with: dropped before the card, the key and the writer
-        a.entry.opens = withoutRoles(a.entry.opens, await readRoleTags(c));
+        const roles = await readRoleTags(c);
+        a.entry.opens = withoutRoles(a.entry.opens, roles);
         const note = askedNote ? await c.getNote(askedNote).catch(() => null) : null;
         const source = n.content ?? "";
         // someone else's code is only hashed here; it is transpiled once it is allowed (below)
@@ -355,26 +402,26 @@ export default function AppletScreen() {
         // what it imports (component:<id>), from the person's own vaults or ones they trust: its hash covers each
         const ownOf = o ?? shippedAs;
         const imp = kind === "html" ? { ok: true as const, imports: [] } : ownOf ? await officialImports({ ...ownOf, body: source }, rec) : await readImports(rec, source, a.entry.path);
-        if (!imp.ok) { if (on) setLoaded(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error }); return; }
+        if (!imp.ok) { refuse(imp.newer ? { state: "newer", entry: { ...a.entry, newerWhy: imp.error } } : { state: "refused", error: imp.error }); return; }
         const imports = imp.imports;
         // code from someone else's vault, its own or imported, is transpiled only once it is allowed
         const late = notMine || imports.some((i) => i.whose !== "mine");
-        const [scope, code, pointer] = await Promise.all([grantKey({ ...grantOf(a.entry.manifest, rec.key, a.entry.opens, a.entry.app, a.entry.services, a.entry.signals, a.entry.settings, a.entry.techne, !!a.entry.pickOne), embedsFrom: from }, a.entry.path),
+        const [scope, code, pointer] = await Promise.all([scopeOf(rec.key, a.entry, from),
           late || imports.length ? codeHash(kind, source).then((hash) => ({ hash, compiled: null })) : prepare(source, kind), o || asShipped ? null : pointerFor(rec, n.id).catch(() => null)]);
-        const hash = imports.length && kind !== "html" ? await compositeHash(kind, source, imports) : code.hash;
+        const hash = await codeOf(kind, source, imports);
         if (!on) return;
         // a recheck that finds what it allowed as it was keeps the screen as it is, unless its note itself changed (a page
         // drawn from the copy kept of it, whose record now hands its embeds other props, say)
         const prev = was.current.loaded.state === "ok" ? was.current.loaded : null;
         const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
         if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote) return;
-        if (code.compiled && !code.compiled.ok) { setLoaded({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
+        if (code.compiled && !code.compiled.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
         let page: string | null = null;
         if (kind === "html") page = source;
         else if (!late && !imports.length) page = appletPage(kind, source, code.compiled?.js ?? null, a.entry.manifest.name);
-        else if (!late) { const built = await buildPage(kind, source, imports, a.entry.manifest.name); if (!on) return; if (!built.ok) { setLoaded({ state: "refused", error: `its code doesn't compile: ${built.error}` }); return; } page = built.page; }
+        else if (!late) { const built = await buildPage(kind, source, imports, a.entry.manifest.name); if (!on) return; if (!built.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${built.error}` }); return; } page = built.page; }
         const targets = await embedTargets(a.entry.embeds).catch(() => ["unread"]);
-        const asksFor = (vaults: VaultRef[] | null, circles: string[] | null = null) => asksOf(approvalSubject(rec, n.id, a.entry.manifest.id), a.entry, (n.metadata ?? {}) as Record<string, unknown>, targets, vaults, circles);
+        const asksFor = asksForOf(rec, n.id, a.entry, (n.metadata ?? {}) as Record<string, unknown>, targets);
         const asks = await asksFor(null);
         if (!on) return;
         const said = n as unknown as Record<string, unknown>;
@@ -382,8 +429,29 @@ export default function AppletScreen() {
         const now: NoteNow = { hash: await sha256Hex(source), createdAt: str(said.createdAt), createdBy: str(said.createdBy), createdVia: str(said.createdVia), updatedAt: str(said.updatedAt), updatedBy: str(said.lastUpdatedBy), updatedVia: str(said.lastUpdatedVia) };
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
+        const live: LoadedOk = { state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, raw: n, targets };
+        // allowed here, and changed since (T-625): the version this device allowed keeps running, from what it kept of it,
+        // and the new one waits for the person to review it. Never while they are reviewing it, and never without a kept
+        // release that is, byte for byte, what is allowed now: else the card, as before
+        if (!o && !asShipped && !reviewingRef.current && grants.status(subjectOf(rec.key, n.id), scope, hash) !== "ok") {
+          const pin = await pinnedRelease(rec, n.id, notMine, roles, note);
+          if (!on) return;
+          if (pin) {
+            const running = was.current.loaded;
+            if (!quiet) { setSigned(null); setWaitedFor(null); }
+            // the same release still running: left as it is (its frame isn't made again)
+            if (!(running.state === "ok" && running.pinned && was.current.keys?.html === pin.keys.html && was.current.keys.scope === pin.keys.scope)) { setLoaded(pin.loaded); setKeys(pin.keys); }
+            const settle = quiet && !keptCurrent.current;
+            keptCurrent.current = false;
+            setUpdate((u) => (u && u.keys.html === hash && u.keys.scope === scope ? { ...u, loaded: live } : { loaded: live, keys: { scope, html: hash }, at: Date.now(), settle }));
+            setBrought(pointer);
+            return;
+          }
+        }
+        keptCurrent.current = false;
+        setUpdate(null);
         if (!quiet) { setSigned(null); setWaitedFor(null); }
-        setLoaded({ state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now });
+        setLoaded(live);
         setKeys({ scope, html: hash });
         setBrought(pointer);
       } catch (e) {
@@ -564,12 +632,12 @@ export default function AppletScreen() {
     // a section of Settings is out of the approval's hash: the card that was signed must have said it
     && approvalCoversSection(entry?.settings, entry?.manifest.name ?? "", signedNow.content.face);
   const hubCovers = !!entry && !!rec && covers(heldLevel(rec), appletLevel(entry.manifest));
-  // fewer Allows on Parachute Cloud (applet/useCarried.ts): allowed on another device, or changed by the person's own AI
-  // asking nothing new. What the card would say is the measure: worked out as the card does
+  // fewer Allows on Parachute Cloud (applet/useCarried.ts): allowed on another device. What the card would say is the
+  // measure: worked out as the card does
   const cardGrant = useMemo(() => (entry && rec ? { ...grantOf(entry.manifest, rec.key, entry.opens, entry.app, entry.services, entry.signals, entry.settings, entry.techne, !!entry.pickOne), embedsFrom: loaded.state === "ok" ? loaded.from : [] } : null), [entry, rec?.key, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const cardAsked = useMemo(() => (cardGrant && entry && loaded.state === "ok" ? askedOf(cardGrant, ownFolder(entry.path), lineOptions(keyring), loaded.imports) : null), [cardGrant, keyring]); // eslint-disable-line react-hooks/exhaustive-deps
   const carried = useCarried({ grants, rec, subject, keys, status, runs: mode === "approved-code" || mode === "sealed" ? mode : null, asked: cardAsked, signed: signedNow, brought: !!brought, hubCovers, recheck,
-    at: entry && loaded.state === "ok" && !loaded.official && cardGrant ? { noteId: entry.noteId, applet: entry.manifest.id, embeds: entry.embeds.length, imports: loaded.imports, src: loaded.now.hash, asks: loaded.asks, grant: cardGrant, live: { createdBy: loaded.now.createdBy, createdVia: loaded.now.createdVia, updatedBy: loaded.now.updatedBy, updatedVia: loaded.now.updatedVia } } : null,
+    at: entry && loaded.state === "ok" && !loaded.official ? { noteId: entry.noteId, applet: entry.manifest.id, asks: loaded.asks } : null,
     stopped: () => bump() });
   useEffect(() => {
     if (!approvedElsewhere || !hubCovers || !subject || !keys || !signedNow?.run) return;
@@ -582,6 +650,63 @@ export default function AppletScreen() {
   const takenBack = !!subject && !!signedNow && !signedNow.run && (signedNow.why === "withdrawn" || signedNow.why === "other") && !!signedNow.newest
     && Date.parse(grants.record(subject)?.grantedAt ?? "") < Date.parse(signedNow.newest.at);
   const granted = official || (decision === "run" && !takenBack);
+  // ── a newer version waiting (T-625, applet/approvedStore.ts) ──
+  useEffect(() => { setUpdate(null); setReviewing(false); }, [rec?.key, appletId]);
+  // its line shows once its files have been quiet a moment (a folder applet written file by file shows it once)
+  const [updateShown, setUpdateShown] = useState<string | null>(null);
+  const updateKey = update ? `${update.keys.scope}|${update.keys.html}` : null;
+  useEffect(() => {
+    if (!update || !updateKey) return;
+    if (!update.settle) { setUpdateShown(updateKey); return; }
+    const t = setTimeout(() => setUpdateShown(updateKey), UPDATE_SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pinned = loaded.state === "ok" && !!loaded.pinned;
+  const updateReady = pinned && !!updateKey && updateShown === updateKey;
+  // the bar's dot on its place (shell/BottomBar.tsx): while a newer version waits for review
+  useEffect(() => { if (rec && appletId && (updateReady || !update)) markUpdate(rec.key, appletId, updateReady); }, [updateReady, !update, rec?.key, appletId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // revoked (here, or taken back on another device: the effect above forgets the grant) or run out: the release it
+  // kept stops at once and is forgotten, and the screen reads the vault's version (the card)
+  useEffect(() => {
+    if (!pinned || !rec || !entry || status === "ok") return;
+    void approvedReleases().drop(rec, entry.noteId);
+    setUpdate(null);
+    setRecheck((n) => n + 1);
+  }, [pinned, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runsOutAt = pinned && subject ? grants.record(subject)?.expires ?? null : null;
+  useEffect(() => {
+    if (!runsOutAt) return;
+    const t = setTimeout(bump, Math.min(Math.max(0, Date.parse(runsOutAt) - Date.now()) + 50, 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [runsOutAt]);
+  // what runs allowed here (its bytes hash to what this device allows): kept, so a later change can wait for review
+  // while this keeps running. Parachute's own aren't: they come from the app itself
+  const keepKey = granted && !official && !pinned && status === "ok" && loaded.state === "ok" && keys ? `${keys.scope}|${keys.html}|${loaded.asks}` : null;
+  useEffect(() => {
+    if (!keepKey || !rec || loaded.state !== "ok" || !keys) return;
+    void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks })).catch(() => {});
+  }, [keepKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Review: the card for the vault's version, in place of the release (Allow runs it; Keep current goes back)
+  const heldRelease = useRef<{ loaded: LoadedOk; keys: Keys; update: NonNullable<typeof update> } | null>(null);
+  const review = () => {
+    if (!update || loaded.state !== "ok" || !loaded.pinned || !keys) return;
+    heldRelease.current = { loaded, keys, update };
+    setReviewing(true); reviewingRef.current = true;
+    setSigned(null); setWaitedFor(null);
+    setLoaded(update.loaded); setKeys(update.keys); setUpdate(null);
+  };
+  // Keep current (or Deny, or Back, on that card): the release again, and its line at once. A grant gone meanwhile
+  // stops it (above)
+  const keepCurrent = () => {
+    const h = heldRelease.current;
+    heldRelease.current = null;
+    setReviewing(false); reviewingRef.current = false;
+    if (!h) { keptCurrent.current = true; setRecheck((n) => n + 1); return; }
+    setSigned(null); setWaitedFor(null);
+    setLoaded(h.loaded); setKeys(h.keys); setUpdate({ ...h.update, settle: false });
+  };
+  // allowed: the new version runs, and nothing is under review any more
+  useEffect(() => { if (reviewing && granted) { setReviewing(false); reviewingRef.current = false; heldRelease.current = null; } }, [reviewing, granted]);
   // the passcode is typed for one card: gone once that card is answered, and when another takes its place (changed code
   // on a screen kept running would otherwise find it still filled in, and Allow would ask the unlock alone)
   useEffect(() => { setPasscode(""); }, [signedFor, granted]);
@@ -802,7 +927,7 @@ export default function AppletScreen() {
   const handed = (official || decision === "run") && claim && note ? { note: { id: note.id, path: note.path ?? "" }, screen: screenOf(entry!.manifest, claim.screen ?? askedScreen).id } : null;
   const name = entry?.manifest.name ?? "Applet";
   const sized = !!entry?.embeds.length;
-  // Pin, in the top bar: one tap puts it on the bar or takes it off, written to the open bundle's record (as the list's
+  // Pin, in the ⋯ menu: one tap puts it on the bar or takes it off, written to the open bundle's record (as the list's
   // Pin and Settings → On the bar do). Pinning runs nothing, so it is there while the applet asks or is stopped too
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -975,7 +1100,6 @@ export default function AppletScreen() {
     ? carriedNow({ subject: carriedSubject(rec, entry.noteId, entry.manifest.id), code: keys.html, src: loaded.now.hash, asks: loaded.asks, face: asked.face, others: asked.others, runs: mode === "approved-code" ? "approved-code" : "sealed" }) : null);
   const carryAllow = (asked: { face: string[]; others: string[] }) => {
     if (!subject || !keys || loaded.state !== "ok") return;
-    keepSource(subject, { code: keys.html, src: loaded.now.hash, from: "card" });
     releaseHere(subject, keys.html);
     if (rec && entry) markWithdrawn(carriedSubject(rec, entry.noteId, entry.manifest.id), false);
     const c = carryOf(asked);
@@ -996,11 +1120,21 @@ export default function AppletScreen() {
   const ownHere = officialOf(pinId);
   const canPin = !!pinVault && !bundleHere.live && !(pinVault === homeVault()?.key && barOwnIds(barHere.entries, bundleHere).includes(pinId)) && !(ownHere && !offersOwn(bundleHere, ownHere));
   const pinName = !canPin ? null : entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : null;
-  const shell = (body: React.ReactNode, onMenu?: () => void) => <main className="screen applet-screen"><Bar title={entry ? `${entry.manifest.glyph} ${name}${theirsLabel}` : loaded.state === "newer" ? `${loaded.entry.manifest.glyph} ${loaded.entry.manifest.name}${theirsLabel}` : "Applet"}
-    named={entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={onMenu}>
-    {pinName && <PinButton name={pinName} pinned={pinnedHere} busy={pinBusy} onToggle={togglePin} />}
-    {fresh && <button type="button" className="quiet-button" disabled={pinBusy} title={madeLine(fresh)} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button>}
-  </Bar>{pinError && <p className="error" role="alert">{pinError}</p>}{atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}{body}</main>;
+  // Pin, in the ⋯ menu (T-616: a Pin always in the top bar sat over the applet's own header): the same write as the
+  // list's Pin. Pinning runs nothing, so the menu offers it while the applet asks or is stopped too
+  const closeMenu = () => setMenu(false);
+  const pinChoice = pinName ? { label: pinnedHere ? "Unpin from the bar" : "Pin to the bar", busy: pinBusy, onPin: () => { closeMenu(); togglePin(); } } : null;
+  const shownName = entry ? name : loaded.state === "newer" ? loaded.entry.manifest.name : undefined;
+  const shownGlyph = entry ? entry.manifest.glyph : loaded.state === "newer" ? loaded.entry.manifest.glyph : "·";
+  // `full`: the running applet's own menu, drawn by that screen; any other screen's menu is Pin and Settings
+  const shell = (body: React.ReactNode, full = false) => <main className="screen applet-screen"><Bar title={shownName ? `${shownGlyph} ${shownName}${theirsLabel}` : "Applet"}
+    named={shownName} label={kept.shown && given > 0 ? heldLabel ?? name : undefined} back={true} onBack={back} onMenu={full || pinChoice ? () => setMenu(true) : undefined} />
+    {pinError && <p className="error" role="alert">{pinError}</p>}
+    {/* one the person's AI just made, on the bar as New: one quiet line answers it, Pin or Not now */}
+    {fresh && <p className="pick-line" role="status"><span>{madeLine(fresh)}</span>{pinName && !pinnedHere && <> · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Pin ${fresh.name} to the bar`} onClick={togglePin}>Pin</button></>} · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button></p>}
+    {atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}
+    {menu && kept.shown && !full && pinChoice && <AppletMenu glyph={shownGlyph} name={shownName ?? "Applet"} pin={pinChoice} onClose={closeMenu} />}
+    {body}</main>;
 
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the
   // app's own (docs/design/PARACHUTE-SOURCE.md). Nor do they wait while it runs (T-476 demo snag 12: a new vault's
@@ -1085,11 +1219,14 @@ export default function AppletScreen() {
       onDone={(to) => { setMineAsk(null); if (to) offSteps(() => navigate(`/v/${encodeURIComponent(to.vault)}/a/${encodeURIComponent(to.noteId)}`, { replace: true, state: { mine: "made" } })); }} />
     : mineAsk === "back" && copyFrom ? <MineSheet which={copyFrom.applet} back={{ vault: rec.key, noteId: entry.noteId }} vaultName={rec.vault} onClose={closeMine}
       onDone={() => { setMineAsk(null); offSteps(() => navigate(officialPath(rec.key, copyFrom.applet), { replace: true })); }} /> : null;
+  // a release whose Allow went (revoked, taken back, run out) never runs: the vault's version is read (above)
+  if (pinned && !granted) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted && (signedNow === undefined || carried.reading)) return shell(<p className="quiet" role="status">Opening…</p>);
   if (!granted) {
     if (declined) return shell(<div className="card"><p>{name} isn't allowed to run.</p><button type="button" className="primary" onClick={tap(() => setDeclined(false))}>Ask again</button> {plainNote}</div>);
     return shell(<>
       {mineSheet}
+      {reviewing && <p className="pick-line" role="status"><span>The new version of {name}</span> · <button type="button" className="link-button" onClick={tap(keepCurrent)}>Keep current</button></p>}
       {note && <p className="quiet">{name} asks before it opens {titleOf(note)}.</p>}
       {hubError && <p className="error" role="alert">{hubError}</p>}
       {needsPasscode && !approvedElsewhere && <label className="line passcode-line"><span>Your passcode, to approve it</span> <input type="password" autoComplete="off" aria-label="Your passcode" value={passcode} onChange={(e) => setPasscode(e.target.value)} /></label>}
@@ -1106,6 +1243,9 @@ export default function AppletScreen() {
           {entry.techne?.circles && <CircleTicks circles={entry.techne.circles} ticked={circlesTicked} onChange={(next) => { circlesTouched.current = true; setCirclesTicked(next); }} />}
         </> : undefined}
         onAllow={(asked) => void (async () => {
+          // what the card shows, kept now, before anything is awaited: what runs from here on, never what the vault
+          // holds by the time the Allow is done (an AI may write again meanwhile)
+          const shown = loaded.state === "ok" && !loaded.official ? releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks }) : null;
           // on a device with the person's key, Allow is an approval for every device: signed here, after the device
           // unlock (and the passcode, when one is set), and kept in the home vault. Approved elsewhere already: no new one
           let mine: Content | null = null;
@@ -1141,13 +1281,14 @@ export default function AppletScreen() {
               .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
             return;
           }
+          if (shown) await approvedReleases().put(shown).catch(() => {});
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           carryAllow(asked);
           // the approval just signed here is the newest: an older read (a taking back dated by a clock that runs ahead)
           // can't hold the card up
           if (mine && signedFor) setSigned({ for: signedFor, d: { run: true, content: mine } });
           if (brought && pinMoved && homeWritable()) void repin(brought, keys.html).then((pinned) => { if (pinned) setBrought({ ...brought, pointer: { ...brought.pointer, code: keys.html } }); }, () => {}); chooseHere(); startByTap(); bump(); })()}
-        onNotNow={() => setDeclined(true)} onBack={() => back((to, o) => (typeof to === "number" ? navigate(to) : navigate(to, o)))} />
+        onNotNow={() => (reviewing ? keepCurrent() : setDeclined(true))} onBack={() => (reviewing ? keepCurrent() : back((to, o) => (typeof to === "number" ? navigate(to) : navigate(to, o))))} />
     </>);
   }
   // revoked: when nothing else allowed here needs write, the app gives write back to the hub (vault/reach.ts)
@@ -1159,6 +1300,7 @@ export default function AppletScreen() {
       const seen = signedNow && (signedNow.run ? signedNow.content : signedNow.newest);
       const said = await takeBack(rec, entry.noteId, name, entry.manifest.id, seen?.n ?? null);
       stoppedHere.add(`${rec.key} ${entry.noteId}`);
+      void approvedReleases().drop(rec, entry.noteId);
       grants.revoke(subject); forgetSaved(subject); if (approvalAt) setDevicePick(dOf(approvalAt), null); setSigned(null); setStarted(false); setHubError(said); bump(); setRecheck((n) => n + 1);
       void giveBack(rec.key, `${location.pathname}${location.search}`);
     })();
@@ -1173,16 +1315,14 @@ export default function AppletScreen() {
     <p>{stoppedHere.has(`${rec.key} ${entry.noteId}`) ? `${name} is stopped.${note && claim ? ` It will open ${titleOf(note)}.` : ""}` : note && claim ? `${name} will open ${titleOf(note)}.` : `${name} is ready to open.`}</p>
     <button type="button" className="primary" onClick={tap(() => { stoppedHere.delete(`${rec.key} ${entry.noteId}`); chooseHere(); startByTap(); })}>Open {name}</button> {plainNote}
   </div>);
-  // allowed on another device, or changed just now by the person's own AI (applet/useCarried.ts): one quiet line
+  // allowed on another device (applet/useCarried.ts): one quiet line
   const carriedLine = () => {
     const l = carried.line;
     if (!l) return null;
     const hide = <button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={carried.dismiss}>×</button>;
-    if (l.kind === "carried") return <p className="pick-line" role="status"><span>Allowed on your other device</span>{hide}</p>;
-    return <p className="pick-line" role="status"><span>{l.name ?? "Your AI"} changed this {ago(l.at, Date.now()) ?? "just now"}</span> · <button type="button" className="link-button" onClick={tap(l.stop)}>Stop it</button>{hide}</p>;
+    return <p className="pick-line" role="status"><span>Allowed on your other device</span>{hide}</p>;
   };
-  // how it runs, and Stop and Revoke: in the bar's menu (⋯), so the applet has the screen
-  const closeMenu = () => setMenu(false);
+  // how it runs, Pin, Stop and Revoke: in the bar's menu (⋯), so the applet has the screen
   // over it, one line at most: a vault it was opened on that it wasn't given (Home's count of changes), a vault it was
   // given that this device doesn't hold, or, for one of Parachute's own with no pick yet, what it reaches
   const pickLines = () => {
@@ -1213,7 +1353,9 @@ export default function AppletScreen() {
       onMine={canMake ? tap(() => { closeMenu(); setMineAsk("make"); }) : copyFrom ? tap(() => { closeMenu(); setMineAsk("back"); }) : null} mineLabel={copyFrom ? `Go back to Parachute's ${officialFace(copyFrom.applet).name}` : "Make it mine"}
       note={note ? { title: handed ? titleOf(note) : undefined, href: `${noteHref(rec.key, note.id)}?with=vault` } : null}
       onStop={tap(() => { closeMenu(); stoppedHere.add(`${rec.key} ${entry.noteId}`); setStarted(false); })} onRevoke={official ? null : tap(() => { closeMenu(); revoke(); })}
-      onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} vaultsLabel={pickNow.one ? "Where it works" : undefined} />}
+      onVaults={pickNow.asks && several ? tap(() => { closeMenu(); setPicking({ add: null }); }) : null} vaultsLabel={pickNow.one ? "Where it works" : undefined} pin={pinChoice} />}
+    {/* a newer version than the one allowed, waiting (T-625): drawn by the shell, never by the applet */}
+    {updateReady && <p className="pick-line" role="status"><span>A new version of {name} is ready</span> · <button type="button" className="link-button" onClick={tap(review)}>Review</button></p>}
     {/* its code changed while the person had words typed in it (above): it waits for them */}
     {newerWaits && <p className="pick-line" role="status"><span>Updates when you're done typing</span> · <button type="button" className="link-button" onClick={tap(takeNewer)}>Show it now</button></p>}
     {(location.state as { mine?: unknown } | null)?.mine === "made" && copyFrom && !madeHidden && <p className="pick-line" role="status"><span>{name} is yours now. Go back from its menu.</span><button type="button" className="link-button pick-line-x" aria-label="Hide this line" onClick={() => { madeDone.add(location.key); setMadeHidden(true); }}>×</button></p>}
@@ -1233,26 +1375,29 @@ export default function AppletScreen() {
     {router && page && sized && rec && isMine(rec) && <PageEmbeds host={rec} hostNote={entry.noteId} embeds={entry.embeds} from={loaded.state === "ok" ? loaded.from : []} />}
     {/* last: the recorder rests at the screen's foot, below the frame and its embeds */}
     {device.ui}
-  </>, () => setMenu(true));
+  </>, true);
 }
 
-/** A running applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault,
- *  Stop, Revoke and Settings. A sheet over the frame, as the bar's own long-press menu is. */
-function AppletMenu({ glyph, name, runs, note, onStop, onRevoke, onVaults, vaultsLabel = "Vaults it reaches", onMine, mineLabel, onClose }: { glyph: string; name: string; runs: string; note: { title?: string; href: string } | null;
+/** An applet's menu, from the bar's ⋯: how it runs (and the note it was handed), then the note in the vault, Pin,
+ *  Stop, Revoke and Settings; on a screen where it doesn't run, Pin and Settings. A sheet over the frame, as the bar's
+ *  own long-press menu is. */
+function AppletMenu({ glyph, name, runs, note = null, pin, onStop = null, onRevoke = null, onVaults = null, vaultsLabel = "Vaults it reaches", onMine = null, mineLabel = "", onClose }: { glyph: string; name: string; runs?: string; note?: { title?: string; href: string } | null;
+  /** Pin to the bar, or Unpin (the open bundle's record, as the list's Pin) */ pin: { label: string; busy: boolean; onPin: () => void } | null;
   /** Journal and Capture work in one vault: "Where it works" (T-476) */ vaultsLabel?: string;
-  onStop: (e: React.MouseEvent) => void; onRevoke: ((e: React.MouseEvent) => void) | null; onVaults: ((e: React.MouseEvent) => void) | null;
-  /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine: ((e: React.MouseEvent) => void) | null; mineLabel: string; onClose: () => void }) {
+  onStop?: ((e: React.MouseEvent) => void) | null; onRevoke?: ((e: React.MouseEvent) => void) | null; onVaults?: ((e: React.MouseEvent) => void) | null;
+  /** Make it mine (one of Parachute's own), or Go back (a copy of one) */ onMine?: ((e: React.MouseEvent) => void) | null; mineLabel?: string; onClose: () => void }) {
   useSheetBack(onClose);
   return (
     <div className="sheet-scrim sheet-over-frames" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="sheet" role="dialog" aria-modal="true" aria-label={`${name} menu`}>
         <h2><span aria-hidden="true"><Glyph g={glyph} /></span> {name}</h2>
-        <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>
+        {runs && <p className="quiet sheet-line">{runs}{note?.title ? ` · ${note.title}` : ""}</p>}
         <ul className="plain sheet-list">
           {note && <li><Link className="sheet-choice" to={note.href} onClick={onClose}>Open the note in the vault view</Link></li>}
           {onVaults && <li><button type="button" className="sheet-choice" onClick={onVaults}>{vaultsLabel}</button></li>}
+          {pin && <li><button type="button" className="sheet-choice" disabled={pin.busy} onClick={(e) => { if (e.isTrusted) pin.onPin(); }}>{pin.label}</button></li>}
           {onMine && <li><button type="button" className="sheet-choice" onClick={onMine}>{mineLabel}</button></li>}
-          <li><button type="button" className="sheet-choice" onClick={onStop}>Stop</button></li>
+          {onStop && <li><button type="button" className="sheet-choice" onClick={onStop}>Stop</button></li>}
           {onRevoke && <li><button type="button" className="sheet-choice" onClick={onRevoke}>Revoke</button></li>}
           <li><Link className="sheet-choice" to="/settings" onClick={onClose}>Settings</Link></li>
         </ul>
