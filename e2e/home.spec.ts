@@ -3,7 +3,7 @@
 // (the settings note's are still read, as an alias, while there is no record). A home applet set only by a write opens
 // on start after the person's own tap, never by itself.
 import { expect, test, type Page } from "./test";
-import { bundleOf, clearBarAndHome, ui, writeBundle } from "./helpers";
+import { bundleOf, clearBarAndHome, reviewUpdate, ui, writeBundle } from "./helpers";
 import { api, hubState, mcp, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -124,13 +124,15 @@ test("hostile: a home the record retargets to another allowed applet waits for a
   await expect(page.getByText("Your settings open Cook mode when the app starts.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Open Cook mode$/ })).toBeVisible();
   await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
-  // back to Recipe box, whose code then changes: its card again, nothing runs
+  // back to Recipe box, whose code then changes: the version allowed keeps running, the new one waits for its card
   await writeBundle({ start: { vault: VAULT, applet: "Applets/Recipes" } });
   const id = await idOf("Applets/Recipes");
   const note = await api(hubState(), "GET", `notes/${id}`);
   await api(hubState(), "PATCH", `notes/${id}`, { content: `${note.content}\n<!-- changed -->`, if_updated_at: note.updatedAt });
   try {
     await start(page);
+    await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await reviewUpdate(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally {

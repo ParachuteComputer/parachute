@@ -1311,8 +1311,10 @@ export default function AppletScreen() {
               .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
             return;
           }
-          if (shown) await approvedReleases().put(shown, subject).catch(() => {});
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
+          // the bytes shown, kept after the grant (never awaited: a tap that leaves at once keeps its Allow). A version
+          // written before this lands finds no release and asks with its card, which is the safe side
+          if (shown) void approvedReleases().put(shown, subject).catch(() => {});
           carryAllow(asked);
           // a review answered: read again, so a version written while the card was up waits over the one just allowed
           if (reviewingRef.current) { reviewingRef.current = false; setReviewing(false); heldRelease.current = null; setRecheck((n) => n + 1); }
