@@ -74,6 +74,7 @@ test("with the person's key here, an applet to approve and a frame of theirs, th
     await page.goto("/settings/you");
     for (const s of SHOWN_WITH_KEY) await expect(heading(page, s)).toBeVisible({ timeout: 45_000 });
     await expect(heading(page, "Root key")).toHaveCount(0);
+    if (process.env.WALKTHROUGH_DIR) await page.getByRole("heading", { name: "Approving code", exact: true }).scrollIntoViewIfNeeded().then(() => page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/04-approving-code-no-root-key.png` }));
     await expect(page.locator("main")).not.toContainText(NAMES);
     await page.goto("/settings/device");
     await expect(heading(page, "Security")).toBeVisible({ timeout: 45_000 });

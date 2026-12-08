@@ -44,6 +44,8 @@ async function pick(page: Page, set: Record<string, boolean>) {
 const yours = (page: Page) => frame(page).getByRole("region", { name: "Yours" });
 const hiddenLine = (page: Page, n: number) => frame(page).getByRole("button", { name: `Hidden · ${n}` });
 /** Hide a vault from Vault's list, as a person does: Hide a vault, its Hide, Done. */
+// Screenshots for the walkthrough only when WALKTHROUGH_DIR is set
+const walk = async (page: Page, name: string) => { if (process.env.WALKTHROUGH_DIR) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/${name}.png` }); } };
 async function hide(page: Page, vault: string) {
   await frame(page).getByRole("button", { name: "Hide a vault" }).click();
   await frame(page).getByRole("button", { name: `Hide ${vault}` }).click();
@@ -124,7 +126,12 @@ test("with the person's key: a vault hidden is kept in the main vault's settings
   await a.goto(vaultApplet);
   await frame(a).getByRole("button", { name: "Your vaults" }).first().click();
   await expect(yours(a).locator('[data-vault="letters"]')).toBeVisible();
-  await hide(a, "letters");
+  await frame(a).getByRole("button", { name: "Hide a vault" }).click();
+  await walk(a, "01-hide-a-vault");
+  await frame(a).getByRole("button", { name: "Hide letters" }).click();
+  await expect(yours(a).locator('[data-vault="letters"]')).toHaveCount(0);
+  await frame(a).getByRole("button", { name: "Done" }).click();
+  await walk(a, "02-hidden-no-unlock");
   // kept in Parachute/Settings (fields.parachute.hiddenVaults, T-625): no device unlock, no signed approval
   const hiddenIn = async () => ((await tagged("parachute-settings")) as { metadata?: { parachute?: { hiddenVaults?: { vault: string }[] } } }[])
     .flatMap((n) => n.metadata?.parachute?.hiddenVaults ?? []).map((r) => r.vault);
@@ -139,6 +146,7 @@ test("with the person's key: a vault hidden is kept in the main vault's settings
   await expect(yours(b).locator(`[data-vault="${VAULT}"]`)).toBeVisible();
   await expect(yours(b).locator('[data-vault="letters"]')).toHaveCount(0);
   await expect(hiddenLine(b, 1)).toBeVisible();
+  await walk(b, "03-second-device-follows");
 
   // the first shows it again: the second, opened again, follows
   await hiddenLine(a, 1).click();
