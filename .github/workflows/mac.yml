@@ -114,8 +114,6 @@ jobs:
           else
             if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
             version=$(scripts/mac-version.sh)
-            # TEMPORARY (T-630 verification, reverted before merge): this pull request's Mac build as a pre-release
-            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then version="$version-beta.1"; fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "short=${version%%-*}" >> "$GITHUB_OUTPUT"
