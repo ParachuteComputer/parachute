@@ -569,14 +569,17 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     if (!r) throw new ContractError(ERROR_CODES.failed, "not_found");
     return r;
   }
-  /** Parachute's trust records are no applet's, nor their history (T-625): a record's versions are judged on every path
-   *  known for it, the record's now and each version's (`path: null`: a note with no path, named by its id), and refused
-   *  when none is known (a gone record whose versions say nothing of a path). Resolves the record's path now, or null
-   *  when it is gone. `now`: the record as read already. */
-  async function historyOpen(vault: string, id: string, versions: readonly unknown[], now?: Promise<Rec | null>): Promise<string | null> {
-    const rec = await (now ?? recNow(vault, id));
-    const paths = [rec?.path, ...versions.map((v) => (plain(v) ? (v.path === null ? id : v.path) : undefined))].filter((p): p is string => typeof p === "string");
-    if (!paths.length || paths.some((p) => !canVaultsRead(p))) throw refuse("this record is private to Parachute");
+  /** Parachute's trust records are no applet's, nor their history (T-625): a record's versions are judged on each
+   *  version's path (`path: null`: a note with no path, named by its id). Only when a version says nothing of its path
+   *  (a hub that keeps none) is the record read as it is now, and charged: refused when that is gone too. Resolves the
+   *  record's path now when it was read. `now`: the record as read already. */
+  async function historyOpen(vault: string, id: string, versions: readonly unknown[], charge: (n: number) => void, now?: () => Promise<Rec | null>): Promise<string | null> {
+    const said = versions.map((v) => (plain(v) && "path" in v ? (v.path === null ? id : v.path) : undefined));
+    let rec: Rec | null = null;
+    if (said.some((p) => typeof p !== "string")) { if (!now) charge(1); rec = await (now ? now() : recNow(vault, id)); }
+    const paths = [rec?.path, ...said].filter((p): p is string => typeof p === "string");
+    if (!paths.length && versions.length) throw refuse("this record is private to Parachute");
+    if (paths.some((p) => !canVaultsRead(p))) throw refuse("this record is private to Parachute");
     return rec?.path ?? null;
   }
   /** The record as it is now, or null when it is gone (any other failure is said). */
@@ -771,8 +774,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             throw failed(e);
           });
           const list = plain(raw) && Array.isArray(raw.versions) ? raw.versions : [];
-          ctx.charge(1);
-          await historyOpen(vault, id, list);
+          await historyOpen(vault, id, list, (n) => ctx.charge(n));
           const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
           const [names, writers] = await Promise.all([peopleNamesOf(people(vault), list.map((v: unknown) => (plain(v) ? strOr(v.actor) : null))),
             writersOf(vault, door, (n) => ctx.charge(n), false).writers]);
@@ -793,8 +795,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`).catch((e) => { throw failed(e); });
           const v = plain(raw) && plain(raw.version) ? raw.version : raw;
           if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
-          ctx.charge(1);
-          await historyOpen(vault, id, [v]);
+          await historyOpen(vault, id, [v], (n) => ctx.charge(n));
           const body = typeof v.body === "string" ? v.body : typeof v.content === "string" ? v.content : "";
           const fields = plain(v.fields) ? v.fields : plain(v.metadata) ? v.metadata : null;
           return { ix, body, fields, at: strOr(v.superseded_at) };
@@ -824,7 +825,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         validate: one((p) => (vaultOnly(["id", "before", "after"])(p) && typeof p.id === "string" && ID.test(p.id) && [p.before, p.after].every((x) => x === null || (Number.isInteger(x) && (x as number) >= 0))
           ? p as { vault: string; id: string; before: number | null; after: number | null } : null)),
         async run({ vault, id, before, after }: { vault: string; id: string; before: number | null; after: number | null }, _s, ctx) {
-          held(vault); ctx.charge(3);
+          held(vault); ctx.charge(2);
           try {
             const door = await deps.door(vault);
             // the record's path now, read once for both sides (a trust record's versions are judged on it too)
@@ -842,7 +843,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
               const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`);
               const v = plain(raw) && plain(raw.version) ? raw.version : raw;
               if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
-              const now = await historyOpen(vault, id, [v], current());
+              const now = await historyOpen(vault, id, [v], () => {}, current);
               const path = typeof v.path === "string" ? v.path : now ?? id;
               if (isCodeExtension({ path, extension: typeof v.extension === "string" ? v.extension : null })) throw refuse("an applet's code isn't handed over");
               const names = (k: string) => (Array.isArray(v[k]) ? (v[k] as unknown[]).filter((t): t is string => typeof t === "string") : undefined);

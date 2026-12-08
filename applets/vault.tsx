@@ -615,7 +615,8 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
   const [failed, setFailed] = useState<unknown>(null);
   const [term, setTerm] = useState("");
   const [found, setFound] = useState<Rec[] | null>(null);
-  // "Parachute's own": the records the app keeps for itself here (settings, approvals, saved views), in place of Lately,
+  // "Parachute's own": the records the app keeps for itself here (settings, bundles, saved views; never its approvals and
+  // keys, which no applet reads: src/applet/tiers.ts), in place of Lately,
   // and in search; out of both otherwise
   const [own, setOwn] = useState(false);
   const [owned, setOwned] = useState<Rec[] | null>(null);
@@ -623,10 +624,10 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
   const ownRef = useRef(own);
   ownRef.current = own;
   const asked = useRef(0);
-  // Parachute's own: its two folders, newest first (a record of its own elsewhere, by its tag alone, shows in search)
+  // Parachute's own: its folder, newest first (a record of its own elsewhere, by its tag alone, shows in search)
   const readOwned = () => {
     const n = ++asked.current;
-    return Promise.all(["Parachute/", ".parachute/"].map((path) => vaults.query(v.key, { path, limit: 100 }).then((x: { records: Rec[] }) => x.records, () => [] as Rec[])))
+    return Promise.all(["Parachute/"].map((path) => vaults.query(v.key, { path, limit: 100 }).then((x: { records: Rec[] }) => x.records, () => [] as Rec[])))
       .then((all: Rec[][]) => { if (n === asked.current) { setOwnedCut(all.some((x) => x.length >= 100)); setOwned(all.flat().filter((r) => r.own).sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))); } });
   };
   const load = () => vaults.types(v.key).then((t: TypeRow[]) => { setTypes(t); setFailed(null); if (ownRef.current) void readOwned(); }, setFailed);
@@ -686,7 +687,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
               {own
                 ? <>
                     <List label="Parachute's own" rows={(owned ?? []).map((r) => ({ key: r.id, title: r.title, meta: r.types.join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
-                    {owned === null ? <Loading /> : <p className="lede">{owned.length ? `What Parachute keeps for itself here: its settings, the applets you allowed, saved views${ownedCut ? " (the newest of them)" : ""}. Parachute changes these, not you.` : "Parachute keeps nothing of its own here."}</p>}
+                    {owned === null ? <Loading /> : <p className="lede">{owned.length ? `What Parachute keeps for itself here: its settings, your bars and saved views${ownedCut ? " (the newest of them)" : ""}. Parachute changes these, not you.` : "Parachute keeps nothing of its own here."}</p>}
                   </>
                 : null}
             </section>
