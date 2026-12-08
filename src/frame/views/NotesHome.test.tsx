@@ -36,7 +36,8 @@ describe("NotesHome for shared vaults (P0-1)", () => {
     await screen.findByText("Sourdough");
 
     expect(screen.queryByRole("link", { name: "New note" })).toBeNull();
-    expect(screen.getByText(/Shared with you · you can read it/)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Notes" })).toBeTruthy();
+    expect(screen.getByText(/recipes · Shared with you · you can read it/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Leave or take a copy" }).getAttribute("href")).toBe("/settings/vaults");
   });
 
@@ -83,6 +84,15 @@ describe("NotesHome for shared vaults (P0-1)", () => {
     expect(screen.getByRole("link", { name: "New note" })).toBeTruthy();
     expect(screen.getByText(/Shared with you · you can change it/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Leave or take a copy" })).toBeNull();
+  });
+
+  it("an empty vault said to be someone else's that they may write in: the same welcome as their own", async () => {
+    mockVaults = [{ key: "attic", vault: "attic", host: "box.example", issuer: "https://box.example", whose: "theirs", level: "read" }];
+    mockNotes = [];
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    await screen.findByText(/A vault keeps your notes\./);
+    expect(screen.getByText("Write a note")).toBeTruthy();
   });
 
   it("shows New note and no shared badge for the person's own vault", async () => {
