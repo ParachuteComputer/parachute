@@ -464,8 +464,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   // (a note opened from it and closed again finds it as it was: only another pick, or vault, reads it anew)
   useEffect(() => { setByMade(null); }, [pick?.key, v.key]);
   useEffect(() => { if (pick && listed && (!byMade || byMade.key !== pick.key)) void readMade(pick); }, [pick?.key, v.key, listed]);
-  // who made the vault's newest notes, in every folder (a folder's notes are read only when it opens): one read a visit,
-  // so Made by knows the people and AIs in a vault whose notes are all in folders
+  // who made the vault's newest notes, in every folder (a folder's notes are read only when it opens): one read a visit
+  // of a shared vault, so Made by knows the people and AIs in one whose notes are all in folders
   // (read again when the vault's names for its people come: onFresh, below)
   const [, setMakersRead] = useState(0);
   const readMakers = () => {
@@ -478,7 +478,9 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   };
   const vRef = useRef(v.key);
   vRef.current = v.key;
-  useEffect(() => { if (listed) void readMakers(); }, [v.key, listed]);
+  // (only in a vault known to be shared: one of the person's own alone spends none of the frame's reads on it)
+  const sharedNow = isShared(v);
+  useEffect(() => { if (listed && sharedNow) void readMakers(); }, [v.key, listed, sharedNow]);
   // the applets kept in this vault (the person's own, one an AI just wrote): a fourth door, only when there are any.
   // Counted while the list shows (a note opened straight from a link reads only itself)
   const [applets_n, setAppletsN] = useState(0);

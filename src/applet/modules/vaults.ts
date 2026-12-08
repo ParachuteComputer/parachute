@@ -538,13 +538,13 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
   /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
    *  minute) and its people's names (kept for the session): one read each, the first time, and no `vault.fresh` after,
-   *  which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS). The
-   *  imports' receipts aren't read for a list (`get` reads them for the record open). A record the hub stamped nothing
+   *  which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS).  A record the hub stamped nothing
    *  on keeps no maker: the screen says what it knows of it (applets/vault/helpers.tsx `unstamped`). */
   const madeOf = async (vault: string, door: "records" | "notes", rows: Rec[], charge: (n: number) => void): Promise<Rec[]> => {
     if (!rows.some((r) => r.createdVia !== undefined)) return rows;
     const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
-    const named = writersOf(vault, door, charge, false);
+    // (with the imports' receipts, as `get` reads them: one read kept a minute for both, never one each)
+    const named = writersOf(vault, door, charge);
     const bys = [...new Set(rows.flatMap((r) => (r.createdBy ? [r.createdBy] : [])))];
     const known = deps.knownNames?.(vault, bys) ?? {};
     const [writers, imports, names] = await Promise.all([named.writers.catch(() => new Map() as Writers), named.imports.catch(() => new Map() as Imports),

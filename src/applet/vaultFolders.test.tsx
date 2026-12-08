@@ -241,9 +241,9 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(stream).not.toContain("Tomato trellis");
     expect(stream).not.toContain("Paint colours");
     // the list is asked to leave the folders out; Notes (where New note writes) is no folder
-    // (Made by's one read a visit of who made the newest notes, across folders, is no list read: T-641)
+    // (Made by's read of who made the newest notes, across folders, is a shared vault's only: none in one's own alone, T-641)
     const makersRead = (q: { limit?: number; named?: boolean; offset?: number }) => q.named && q.limit === 100 && !q.offset;
-    expect(queryFn.mock.calls.filter(([, q]) => makersRead(q))).toHaveLength(1);
+    expect(queryFn.mock.calls.filter(([, q]) => makersRead(q))).toHaveLength(0);
     const asked = queryFn.mock.calls.map(([, q]) => q).find((q) => !q.path && !q.search && !makersRead(q));
     expect(asked.outside).toEqual(["Archive/", "Garden/", "House/"]);
     expect([...region.children].findIndex((c) => c.classList.contains("folder"))).toBeLessThan([...region.children].findIndex((c) => c.classList.contains("sect")));
