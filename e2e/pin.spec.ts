@@ -37,25 +37,25 @@ test("the list: each applet's Pin pins it to the bar and unpins it, written to t
   await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/`));
 });
 
-test("an applet's own screen: the same Pin in its top bar, before it runs and while it runs", async ({ page }) => {
+test("an applet's own screen: Pin in its ⋯ menu, before it runs and while it runs; none in the top bar (T-616)", async ({ page }) => {
   await start(page);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ }).click();
   // still asking: pinning runs nothing, so it is offered on the card's screen too
   await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
   const top = page.locator("header.bar");
-  await top.getByRole("button", { name: "Pin Recipe box to the bar" }).click();
+  await expect(top.getByRole("button", { name: /Pin/ })).toHaveCount(0);
+  const menu = async (name: string) => { await top.getByRole("button", { name: "Menu" }).click(); return page.getByRole("dialog", { name: `${name} menu` }); };
+  await (await menu("Recipe box")).getByRole("button", { name: "Pin to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await expect.poll(pinsOfRecord).toEqual(["Applets/Recipes"]);
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(appletFrame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
-  const unpin = top.getByRole("button", { name: "Pin Recipe box to the bar" });
-  await expect(unpin).toHaveAttribute("aria-pressed", "true");
-  await unpin.click();
+  await (await menu("Recipe box")).getByRole("button", { name: "Unpin from the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveCount(0);
   await expect.poll(pinsOfRecord).toEqual([]);
   // Parachute's own applets pin the same way
   await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
-  await page.locator("header.bar").getByRole("button", { name: "Pin Capture to the bar" }).click();
+  await (await menu("Capture")).getByRole("button", { name: "Pin to the bar" }).click();
   await expect(bar(page).getByRole("link", { name: /Capture/ })).toBeVisible();
   await expect.poll(pinsOfRecord).toEqual(["parachute:capture"]);
 });
@@ -98,11 +98,14 @@ test("no Pin where a tap couldn't pin: a bar someone else offers, and one of Par
     await expect(list.getByRole("button", { name: /to the bar/ })).toHaveCount(0);
     await list.getByRole("link", { name: /Recipe box/ }).click();
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible();
-    await expect(page.locator("header.bar").getByRole("button", { name: /to the bar/ })).toHaveCount(0);
+    // nothing to pin: ⋯ is the way to Settings, with no menu of Pin
+    await expect(page.locator("header.bar").getByRole("link", { name: "Settings" })).toBeVisible();
     // Parachute Simplified: Capture is the bundle's own place on its bar, not a pin, so it offers none
     await api(hubState(), "PATCH", `notes/${settings.id}`, { metadata: { parachute: { bundle: "simple" } }, if_updated_at: (await api(hubState(), "GET", `notes/${settings.id}`)).updatedAt });
     await page.goto(`/v/${VAULT}/a/parachute%3Acapture`);
     await expect(bar(page).getByRole("link", { name: /Capture/ })).toHaveAttribute("aria-current", "page");
-    await expect(page.locator("header.bar").getByRole("button", { name: /to the bar/ })).toHaveCount(0);
+    await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("dialog", { name: "Capture menu" }).getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Capture menu" }).getByRole("button", { name: /to the bar/ })).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${theirs.id}`).catch(() => {}); }
 });
