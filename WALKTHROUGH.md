@@ -16,7 +16,7 @@ Every shot is the real web build in a phone-sized browser, with Parachute Cloud 
    "An invite that's already used says so, and offers Already joined? Open Parachute."
 3. **The shared vault** (`walkthrough/t629/01-guest-vault.png`). Open `/vault?vault=recipes`.
    "With no vault of their own, Vault now opens the one shared with them, not 'Sign in to a vault of yours first'.
-   It says Shared with you · you can read it, and there's no New note."
+   It says Shared with you · you can read it, links to Leave or take a copy, and has no New note."
 4. **Settings → Vaults** (`walkthrough/t629/04-settings-leave.png`). Open `/settings/vaults?again=recipes`.
    "Their row has Take a copy and Leave, and Sign out is ready when their access has ended."
 
