@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
-import { installApplet, ui } from "./helpers";
+import { installApplet, reviewUpdate, ui } from "./helpers";
 import { startHttp, startRelay } from "./services/servers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -17,9 +17,11 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const card = (page: Page) => page.getByRole("region", { name: /is asking for access/ });
 const face = (page: Page) => card(page).getByRole("list", { name: "What it would do" });
 
-async function open(page: Page, label: RegExp) {
+/** `changed`: allowed before and changed since, it runs as allowed and the new version waits for Review (T-625). */
+async function open(page: Page, label: RegExp, changed = false) {
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: label }).click();
+  if (changed) await reviewUpdate(page);
   await expect(card(page)).toBeVisible();
 }
 /** Allow is on the first screen: no scrolling to reach it (the bar at the bottom covers nothing of it). */
@@ -117,7 +119,7 @@ test("first run: four applets, four short cards; changed code says whether it as
     const st = hubState();
     const journal = await api(st, "GET", `notes?id=${made[2].id}`);
     await api(st, "PATCH", `notes/${made[2].id}`, { content: `${journal.content}\n// a new line of code`, if_updated_at: journal.updatedAt });
-    await open(page, /Journal/);
+    await open(page, /Journal/, true);
     await expect(card(page).getByRole("heading")).toHaveText("Journal changed");
     await expect(card(page).getByRole("status")).toHaveText("This applet's code changed since you allowed it. In a browser an applet could send what it reads to the internet, so only code you've approved runs. It asks for no new permissions.");
     await expect(card(page).locator(".grant-new")).toHaveCount(0);
@@ -130,7 +132,7 @@ test("first run: four applets, four short cards; changed code says whether it as
     const accounts = await api(st, "GET", `notes?id=${made[3].id}`);
     const applet = { ...accounts.metadata.applet, access: [{ vault: "here", allow: [{ path: "System/", verbs: ["read"] }, { path: "Workers/", verbs: ["read", "update"] }] }] };
     await api(st, "PATCH", `notes/${made[3].id}`, { metadata: { ...accounts.metadata, applet }, if_updated_at: accounts.updatedAt });
-    await open(page, /Claude accounts/);
+    await open(page, /Claude accounts/, true);
     await expect(card(page).getByRole("heading")).toHaveText("Claude accounts asks again");
     await expect(card(page).getByRole("status")).toHaveText("It now asks for something other than what you allowed. What is new is marked New.");
     await expect(face(page).locator(".grant-fresh .grant-row-line")).toHaveText("New Read and change notes in Workers/");

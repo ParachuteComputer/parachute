@@ -5,15 +5,15 @@
 // the tests' hub (a box) stamps the app's sign-in as an app and a minted key as whatever it was minted as, so its
 // GET /api/writers answer is passed on with those kinds set, key by key.
 //   (b) Allowed on one device, the same version opens on the other with one quiet line, no card.
-//   (c) The person's AI changes the applet (asking nothing new): in a browser (approved code, T-576) the card shows, as
-//       anywhere applets aren't sealed; the quiet line with "Stop it" is for sealed devices only (carried.test.ts).
+//   (c) The person's AI changes the applet: the version allowed keeps running and the new one waits for Review (T-625:
+//       the quiet change that ran it with only a line is retired); its card says it changed. An Allow of it carries.
 //   And the card, as before, when: the AI forged the carried Allow, the hub doesn't say who wrote (404), or a minted key
 //   (an agent's) made the change.
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type Page } from "./test";
 import { api, cli, hubState, record, VAULT } from "./hub";
-import { approveUntilBack, fromAppletMenu, ui } from "./helpers";
+import { approveUntilBack, fromAppletMenu, reviewUpdate, ui } from "./helpers";
 import { startCloudDoor, type CloudDoor } from "./cloudDoor";
 
 test.use({ storageState: "e2e/.hub-session.json" });
@@ -111,12 +111,13 @@ test("allowed on one device, it opens on the other; in a browser a change by the
     await expect(card(laptop)).toHaveCount(0);
     await shot(laptop, "c-02-second-device.png");
 
-    // the person's AI changes the applet; the phone opens it again. A browser runs applets as approved code (its WebRTC
-    // can't be switched off for a frame), so the new code could send what it reads out: the card, never the quiet line
-    // (T-576: a quiet change only where applets run sealed; carried.test.ts covers the sealed side)
+    // the person's AI changes the applet; the phone opens it again: the version allowed runs, and the new one waits for
+    // Review (T-625). Its card says the new code could send what it reads out (a browser runs applets as approved code)
     await change(claude, id, 'title="Recipe cards"', 'title="Recipe cards, by Claude"');
     await open(phone);
-    await expect(card(phone)).toBeVisible({ timeout: 20_000 });
+    await expect(frame(phone).getByRole("heading", { name: "Recipe cards" })).toBeVisible({ timeout: 20_000 });
+    await reviewUpdate(phone, 20_000);
+    await expect(card(phone)).toBeVisible();
     await expect(card(phone)).toContainText("changed");
     await expect(card(phone)).toContainText("could send what it reads to the internet");
     await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
@@ -176,11 +177,13 @@ test("the card, as before: an Allow the AI forged, a hub that doesn't say who wr
       await tablet.context().close();
     } finally { writers.off = false; }
 
-    // a key minted for an agent (not an AI the person connected by OAuth) changes it: the card, saying who
+    // a key minted for an agent (not an AI the person connected by OAuth) changes it: the version allowed runs, and the
+    // card for the new one says it changed
     const agent = aiKey("agent");
     await change(agent, id, 'title="Recipe cards"', 'title="Recipe cards, by an agent"');
     await open(phone);
-    await expect(card(phone)).toBeVisible({ timeout: 20_000 });
+    await reviewUpdate(phone, 20_000);
+    await expect(card(phone)).toBeVisible();
     await expect(card(phone)).toContainText("changed");
     await expect(phone.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await phone.context().close(); await laptop.context().close();

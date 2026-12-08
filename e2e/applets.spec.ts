@@ -86,8 +86,10 @@ test("Stop and Revoke are in the bar's menu (⋯), not over the applet: two taps
   await fromAppletMenu(page, "Stop");
   await expect(page.getByRole("button", { name: /^Open Recipe box$/ })).toBeVisible();
   await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
-  // stopped, ⋯ is the way to Settings again
-  await expect(page.locator("header.bar").getByRole("link", { name: "Settings" })).toBeVisible();
+  // stopped, ⋯ still opens its menu: Pin, and the way to Settings (T-616)
+  await page.locator("header.bar").getByRole("button", { name: "Menu" }).click();
+  await expect(menu.getByRole("button", { name: /Pin to the bar|Unpin from the bar/ })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
 });
 
 test("Revoke takes it back: the card shows again", async ({ page }) => {
@@ -97,7 +99,7 @@ test("Revoke takes it back: the card shows again", async ({ page }) => {
   await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
 });
 
-test("changed code asks again (approved code only)", async ({ page }) => {
+test("changed code asks again (approved code only): the version allowed runs until the new one is reviewed", async ({ page }) => {
   await allow(page);
   const st = hubState();
   const id = await idOf("Applets/Recipes");
@@ -105,6 +107,9 @@ test("changed code asks again (approved code only)", async ({ page }) => {
   await api(st, "PATCH", `notes/${id}`, { content: `${cur.content}\n<!-- changed -->`, if_updated_at: cur.updatedAt });
   try {
     await openFromStrip(page);
+    // the version allowed runs (T-625); the new one waits for Review
+    await expect(frame(page).getByRole("heading", { name: "Recipe box" })).toBeVisible();
+    await page.getByRole("status").filter({ hasText: "A new version of Recipe box is ready" }).getByRole("button", { name: "Review" }).click();
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow this version" })).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);

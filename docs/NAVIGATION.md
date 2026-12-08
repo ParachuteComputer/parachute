@@ -138,10 +138,11 @@ on their pages. `e2e/settingspages.spec.ts` holds it. (On a Mac the list and the
 
 ## Pinning
 
-Every applet has a **Pin** button, the same wherever it shows (T-476, Aaron 11-24: "I dont see a way to pin applets
-so I can get to them easily"): on its row in the list, and in its own top bar beside ⋯, whether it runs, asks or is
-stopped (pinning runs nothing). A tap puts it on the bar; on the bar it reads **Pinned** (pressed), and a tap takes it
-off (`src/ui/PinButton.tsx`).
+Every applet can be pinned (T-476, Aaron 11-24: "I dont see a way to pin applets so I can get to them easily"): a
+**Pin** button on its row in the list (on the bar it reads **Pinned**, pressed, and a tap takes it off:
+`src/ui/PinButton.tsx`), and **Pin to the bar** / **Unpin from the bar** in its own ⋯ menu, whether it runs, asks or
+is stopped (pinning runs nothing). The top bar holds only its name, Back and ⋯ (T-616: a Pin always there sat over the
+applet's own header).
 Long-press (or right-click) an applet in the list: **Open on start** (and **Bring into my Parachute** for someone else's).
 Long-press a place on the bar: **Move left**, **Move right**, **Unpin from the bar**, **Open on start**.
 Settings → **Your bar** → **On the bar** lists the pins in order, to move up or down or unpin, and **Pin another
@@ -152,7 +153,7 @@ the bundle shows the same bar. The first pin (or unpin, or reorder) in the start
 **A new applet shows up by itself** (T-476 sims: an applet the AI had just made hid in a list inside Vault; one person
 took 11 taps). An applet your own AI made is on the bar by itself, after the pins, its name marked **New**, in every
 bundle (the starting layout too), until you answer it: **Pin to the bar** or **Not now**, on a long-press of the place,
-and **Pin** or **Not now** in the applet's own top bar; in a bundle with the list, they are first there too, under
+and one line under the applet's own top bar, *Your AI made this · Pin · Not now*; in a bundle with the list, they are first there too, under
 **New**, with **Pin** and **Not now**, and only there (not again under the person's own) until answered. It is a rule of the bar, not of any one bundle. Opening it answers nothing, and there is no time limit. Either
 answer (and pinning or unpinning it anywhere else) is written to the settings note (`notNew`, below), so every device agrees; it stays in Applets. "Your own AI" (`src/shell/newApplets.ts`): its record was first written by a named key (`createdVia: key:<name>`)
 that isn't this device's Parachute, for your own account, in a vault of yours; when the vault lists its writers

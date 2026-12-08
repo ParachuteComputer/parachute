@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { api, hubState, ORG_VAULT, techneState, VAULT } from "./hub";
-import { signInWithKey, ui, vaultRow } from "./helpers";
+import { reviewUpdate, signInWithKey, ui, vaultRow } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -75,11 +75,13 @@ test("an applet brought in from Techne: a pointer in the home vault, its card sa
     await expect(applet(page).getByText("Potluck on Friday")).toBeVisible();
     await expect(applet(page).getByText("recent: refused (not_granted)")).toBeVisible();
 
-    // Techne changes it: the card comes back, headed so, and nothing runs until Allow, which re-pins the pointer
+    // Techne changes it: the version brought in runs until Review (T-625); the card is headed so, and Allow re-pins the pointer
     const cur = one(await org("GET", `notes?id=${id}`));
     await org("PATCH", `notes/${id}`, { content: NOTICE.replace("<h1>Notice board</h1>", "<h1>Notice board, new</h1>"), if_updated_at: cur.updatedAt });
     await page.goto("/applets");
     await brought(page).click();
+    await expect(applet(page).getByRole("heading", { name: "Notice board", exact: true })).toBeVisible();
+    await reviewUpdate(page);
     await expect(page.getByText("techne changed «Notice board» since you brought it in")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();

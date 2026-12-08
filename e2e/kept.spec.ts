@@ -51,11 +51,15 @@ test("an applet left for another screen keeps running hidden, and is the same fr
     await expect(frame(page).locator("#seen")).toHaveText("hidden, open while hidden: false, shown");
     await expect(page).toHaveURL(own); // still the applet's own address: what it tried to open while hidden didn't
 
-    // its code changes while it is kept: shown again, the card asks before the new code runs
+    // its code changes while it is kept: shown again, it runs as allowed, and the new version waits for Review (T-625)
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
     const cur = await api(hubState(), "GET", `notes?id=${note.id}`);
     await record(hubState(), "update", { id: note.id, body: CODE.replace("<h1>Kept</h1>", "<h1>Kept, changed</h1>"), if_updated_at: cur.updatedAt });
     await page.goBack();
+    const ready = page.getByRole("status").filter({ hasText: /A new version of Kept.* is ready/ });
+    await expect(ready).toBeVisible();
+    await expect(frame(page).locator("#booted")).toHaveText(booted);
+    await ready.getByRole("button", { name: "Review" }).click();
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();

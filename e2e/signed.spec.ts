@@ -1,13 +1,14 @@
 // Signed approvals (docs/design/APP-RECORD.md): on a device with the person's key, Allow signs "this exact code, asking
 // exactly this" and keeps it in the home vault; another device with that key checks it and runs that version without
-// asking. Changed code stops on every device until one of them approves it again. A vault writer can't make code run:
+// asking. Changed code runs on no device until one of them approves it again: the version approved keeps running
+// meanwhile, and the new one waits for Review (T-625). A vault writer can't make code run:
 // an approval with an edited hash, or one signed by a key that isn't the person's, is refused.
 // Two devices here are two browser contexts holding the same key (as the person's phone and laptop do after pairing).
 import { createHash } from "node:crypto";
 import { devices, expect, test, type Browser, type Page } from "./test";
 import { finalizeEvent } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
-import { fromAppletMenu, ui } from "./helpers";
+import { fromAppletMenu, reviewUpdate, ui } from "./helpers";
 import { newKey } from "./keys";
 import { appletRecord } from "./applets.ts";
 
@@ -54,9 +55,11 @@ test("one approval covers every device; changed code stops until approved again;
     await expect(journal(laptopB)).toBeVisible();
     await expect(card(laptopB)).toHaveCount(0);
 
-    // changed code (an agent, or someone with the vault's token, wrote it): it stops on both
+    // changed code (an agent, or someone with the vault's token, wrote it): the version approved runs, and the new one
+    // runs nowhere until approved: it waits for Review (T-625)
     await setCode(`${base}\n// v2\n`);
     await open(laptopB);
+    await reviewUpdate(laptopB);
     await expect(card(laptopB)).toContainText("changed");
     await expect(journal(laptopB)).toHaveCount(0);
     // and says who changed it, when, which version of the day, and where the other version was approved (the hub's
@@ -64,6 +67,7 @@ test("one approval covers every device; changed code stops until approved again;
     await expect(card(laptopB)).toContainText("You approved another version on Android, just now. Changed just now by your account (through the API). The 2nd version today.");
     // approved once, on the phone: the laptop runs the new version
     await open(phoneA);
+    await reviewUpdate(phoneA);
     await phoneA.getByRole("button", { name: "Allow this version" }).click();
     await expect(journal(phoneA)).toBeVisible();
     await open(laptopB);
@@ -82,11 +86,13 @@ test("one approval covers every device; changed code stops until approved again;
     const put = async (approval: unknown) => { const [r] = await approvals(); await api(hubState(), "PATCH", `notes/${r.id}`, { metadata: { approval }, if_updated_at: r.updatedAt }); };
     await put(edited);
     await open(laptopB);
+    await reviewUpdate(laptopB);
     await expect(card(laptopB)).toBeVisible();
     await expect(journal(laptopB)).toHaveCount(0);
     const theirs = finalizeEvent({ kind: 30479, created_at: Math.floor(Date.now() / 1000), tags: ev.tags, content: JSON.stringify({ ...was, code: code3, n: was.n + 1 }) }, bytes(stranger));
     await put(theirs);
     await open(laptopB);
+    await reviewUpdate(laptopB);
     await expect(card(laptopB)).toBeVisible();
     await expect(journal(laptopB)).toHaveCount(0);
   } finally {
@@ -211,6 +217,7 @@ test("a taking back read from another device removes what the applet saved here;
     // approval is of other code), and the draft is still there after its Allow
     await setCode(`${base}\n// v2\n`);
     await open(phoneA);
+    await reviewUpdate(phoneA);
     await phoneA.getByRole("button", { name: "Allow this version" }).click();
     await expect(journal(phoneA)).toBeVisible();
     await setCode(base);
