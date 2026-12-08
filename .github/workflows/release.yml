@@ -1,16 +1,22 @@
 name: Release
-# A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS, and makes a GitHub release with
-# RELEASE-NOTES.md as its notes: a regular release, the one Obtainium and GitHub's "latest" take (a version with a hyphen,
-# v0.9.1-rc.1, would be a pre-release, once the Mac takes one: see below). Run by hand (workflow_dispatch) it is a dry run: the
-# same build, a *draft* release that nobody sees until it is published or deleted. Any <major>.<minor>.<patch> is a release (v0.9.0,
-# v0.9.1, …), and every file in it carries that version: the Mac's too (scripts/mac-version.sh --release; only builds
-# of next take the commit count, for their update feed). A hyphenated version is refused for now: the Mac's version
-# string takes numbers only. It also builds the bundle for Google Play (play.yml), kept as the
-# run's artifact. docs/STORES.md says how the app reaches the stores; docs/LAUNCH.md what a public launch still needs.
+# A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS and the Mac's update feed (latest.json),
+# and makes a GitHub release with RELEASE-NOTES.md as its notes. Two kinds of tag (scripts/mac-version.sh --release):
+# - v<major>.<minor>.<patch> (v0.9.1), tauri.conf.json's version: a regular release, the one Obtainium and GitHub's
+#   "latest" take. Its Mac app reads releases/latest/download/latest.json, so it updates to each later regular release.
+# - v<major>.<minor>.<patch>-beta.<n> or -rc.<n> (v0.9.1-beta.2), a pre-release of tauri.conf.json's version: the beta
+#   channel. Obtainium takes it only with "Include prereleases" on; its Mac app reads GitHub's list of releases and
+#   updates to the newest pre-release (src-tauri/src/updates.rs). Betas are cut without touching tauri.conf.json.
+# Every file carries the tag's version (Parachute_0.9.1-beta.2_arm64.apk, …_aarch64.dmg); only builds of next take the
+# commit count, for their tailnet feed. Run by hand (workflow_dispatch) it is a dry run: the same build, a *draft* release
+# that nobody sees until it is published or deleted. It also builds the bundle for Google Play (play.yml), kept as the
+# run's artifact. docs/STORES.md says how the app reaches the stores and how to cut a beta; docs/LAUNCH.md what a public
+# launch still needs.
 #
 # The APK is signed with the play-test key, from four repository secrets (names in docs/LAUNCH.md):
 # PLAYTEST_KEYSTORE_BASE64, PLAYTEST_KEYSTORE_PASSWORD, PLAYTEST_KEY_ALIAS, PLAYTEST_KEY_PASSWORD. A tag without them
-# fails. A dry run without them signs with a key made for that run alone, and the file name says so.
+# fails. A dry run without them signs with a key made for that run alone, and the file name says so. The Mac's update is
+# signed with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD, as for next): a tag without it fails, as
+# every Mac on its channel reads the release's latest.json. A dry run without it has no latest.json and its app no feed.
 permissions:
   contents: read
 on:
@@ -27,37 +33,58 @@ defaults:
     shell: bash  # -eo pipefail: a failed build piped into tee still fails the step
 
 jobs:
-  # before any build: a tag must be the app's version and sit on next or main, and the version one the Mac takes
+  # before any build: a tag must be the app's version (or a beta or rc of it) and sit on next or main. Its version and
+  # its channel's update feed, for the builds
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      feed: ${{ steps.version.outputs.feed }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: The tag is the app's version, on next or main
-        if: github.event_name == 'push'
+      - name: The tag is the app's version, or a pre-release of it, on next or main
+        id: version
+        env:
+          HAVE_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '1' || '' }}
         run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "tag $GITHUB_REF_NAME, but tauri.conf.json says $version" >&2; exit 1; }
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/next || git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
-            || { echo "tag $GITHUB_REF_NAME is on a commit that isn't on next or main" >&2; exit 1; }
-      # before any build: the version is one the Mac's build takes (numbers only)
-      - name: The Mac takes the version
-        run: echo "Mac version $(scripts/mac-version.sh --release)." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # every Mac on the tag's channel reads its release's latest.json, which needs the signed update
+            [ -n "$HAVE_UPDATER_KEY" ] || { echo "::error::A release carries the Mac's signed update: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD." >&2; exit 1; }
+            version=$(scripts/mac-version.sh --release "$GITHUB_REF_NAME")
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/next || git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+              || { echo "tag $GITHUB_REF_NAME is on a commit that isn't on next or main" >&2; exit 1; }
+          else
+            version=$(scripts/mac-version.sh --release)
+          fi
+          # the channel's feed, which the Mac app is built to read (src-tauri/src/updates.rs)
+          case "$version" in
+            *-*) feed="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"; channel="a pre-release (the beta channel)" ;;
+            *) feed="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json"; channel="a regular release" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "feed=$feed" >> "$GITHUB_OUTPUT"
+          echo "Parachute $version, $channel. Its Mac app reads its updates at $feed (with the updater key)." >> "$GITHUB_STEP_SUMMARY"
 
-  # signed and notarised when the five Apple secrets are set (mac.yml); the update feed is never passed: a release has none
+  # signed and notarised when the five Apple secrets are set (mac.yml); with the updater key, the update is signed and the
+  # app built to read its channel's feed
   mac:
     needs: check
     uses: ./.github/workflows/mac.yml
     with:
-      release: true  # the Mac's version is the release's (0.9.1), not the commit count
+      release: true  # the Mac's version is the release's (0.9.1, 0.9.1-beta.2), not the commit count
+      version: ${{ needs.check.outputs.version }}
+      update_feed: ${{ needs.check.outputs.feed }}
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   # the bundle for Google Play: the run's artifact `play-bundle`, not a file of the release (docs/STORES.md)
   play:
@@ -122,14 +149,16 @@ jobs:
           fi
           chmod 600 "$dir"/*
           echo "PARACHUTE_KEYSTORE_PROPERTIES=$dir/keystore.properties" >> "$GITHUB_ENV"
+      # its version name is the tag's (0.9.1-beta.2), which Obtainium compares with the release's tag
       - name: Build the APK (scripts/android-build.sh checks its signature)
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          scripts/android-build.sh --target aarch64 | tee "$RUNNER_TEMP/android-build.log"
+          scripts/android-build.sh --target aarch64 --version "$VERSION" | tee "$RUNNER_TEMP/android-build.log"
           apk=$(grep '\.apk$' "$RUNNER_TEMP/android-build.log" | tail -1)
           scripts/no-test-signer.sh dist
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          mkdir -p out && cp "$apk" "out/Parachute_${version}_arm64${APK_SUFFIX}.apk"
+          mkdir -p out && cp "$apk" "out/Parachute_${VERSION}_arm64${APK_SUFFIX}.apk"
           ls -l out
       - name: Remove the key from the runner
         if: always()
@@ -141,11 +170,13 @@ jobs:
           retention-days: 30
 
   release:
-    needs: [mac, android]
+    needs: [check, mac, android]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -153,24 +184,49 @@ jobs:
           pattern: parachute-*
           path: files
           merge-multiple: true
-      - name: SHA256SUMS
-        run: cd files && sha256sum * | tee SHA256SUMS
       # one .apk and one .dmg, so Obtainium (and a person) can't pick the wrong file
       - name: One APK, one dmg
         run: |
           ls -l files
           [ "$(ls files/*.apk | wc -l)" = 1 ] && [ "$(ls files/*.dmg | wc -l)" = 1 ] || { echo "the release must hold one .apk and one .dmg" >&2; exit 1; }
-      - name: Make the release (regular for a plain version, a pre-release for a hyphenated one; a draft on a dry run)
+      - name: The release's tag
+        id: tag
+        run: |
+          # a dry run's is outside v*: publishing it by mistake starts no release
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag=$GITHUB_REF_NAME; else tag="dry-run-$VERSION.$GITHUB_RUN_ID"; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # the Mac's update feed, beside the files it names (scripts/update-feed.sh), when the update is signed: a regular
+      # release's is what releases/latest/download/latest.json serves; a pre-release's, what the beta channel finds
+      - name: The update feed (latest.json)
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          tgz=$(cd files && ls *.app.tar.gz 2>/dev/null | head -1)
+          if [ -z "$tgz" ] || [ ! -f "files/$tgz.sig" ]; then
+            # a tag's release without it would leave latest/download/latest.json missing for every Mac on the channel
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::error::A release ($GITHUB_REF_NAME) carries the Mac's signed update: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD."
+              exit 1
+            fi
+            echo "::warning::No signed Mac update (no updater key): this dry run has no latest.json, and its Mac app no feed."
+            exit 0
+          fi
+          scripts/update-feed.sh files --android "$(cd files && ls *.apk)" --mac "$(cd files && ls *.dmg)" --mac-update "$tgz" \
+            --base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+          # the feed announces the release's own version, as the Mac's signature names it
+          [ "$(node -p "require('./files/latest.json').version")" = "$VERSION" ] || { echo "latest.json doesn't announce $VERSION" >&2; exit 1; }
+      - name: SHA256SUMS
+        run: cd files && sha256sum * | tee SHA256SUMS
+      - name: Make the release (regular for a plain version, a pre-release for a beta or rc; a draft on a dry run)
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             # no --latest: gh then marks it latest only when it is the highest version, so a fix on an older line can't
-            kind=(); case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; esac
-            gh release create "$GITHUB_REF_NAME" files/* "${kind[@]}" --verify-tag --title "Parachute $version" --notes-file RELEASE-NOTES.md
+            kind=(); case "$VERSION" in *-*) kind=(--prerelease) ;; esac
+            gh release create "$TAG" files/* "${kind[@]}" --verify-tag --title "Parachute $VERSION" --notes-file RELEASE-NOTES.md
           else
-            tag="dry-run-$version.$GITHUB_RUN_ID"  # outside v*: publishing it by mistake starts no release
-            gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Parachute $version (dry run, draft)" --notes-file RELEASE-NOTES.md
-            echo "Draft $tag made. Delete it with: gh release delete $tag --yes" >> "$GITHUB_STEP_SUMMARY"
+            gh release create "$TAG" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Parachute $VERSION (dry run, draft)" --notes-file RELEASE-NOTES.md
+            echo "Draft $TAG made. Delete it with: gh release delete $TAG --yes" >> "$GITHUB_STEP_SUMMARY"
           fi

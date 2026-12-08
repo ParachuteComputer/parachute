@@ -286,18 +286,36 @@ fn client() -> Result<reqwest::Client, Refusal> {
     http_client(Duration::from_secs(20)).map_err(|_| refusal("unreachable", "Secure connections aren't available."))
 }
 
-/// The shell's HTTP client: rustls with the web's roots, no redirects followed, no cookie store, a whole-request timeout.
 /** How long making a connection may take, for every request the app's native side makes. */
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The shell's HTTP client: rustls with the web's roots, no redirects followed, no cookie store, a whole-request timeout.
 pub(crate) fn http_client(timeout: Duration) -> Result<reqwest::Client, ()> {
+    client_with(timeout, reqwest::redirect::Policy::none())
+}
+
+/// As `http_client`, but following up to five redirects, each to an https address: only for public files a host serves
+/// from elsewhere (a GitHub release's files, and so a release's update feed, answer with a redirect to GitHub's storage).
+/// Never for a request that carries a key or a token.
+pub(crate) fn http_client_redirecting(timeout: Duration) -> Result<reqwest::Client, ()> {
+    client_with(timeout, https_redirects())
+}
+
+/// Up to five redirects, each to an https address (a redirect elsewhere is answered as it came, and so refused).
+pub(crate) fn https_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|a| {
+        if a.previous().len() >= 5 { a.error("too many redirects") } else if a.url().scheme() != "https" { a.stop() } else { a.follow() }
+    })
+}
+
+fn client_with(timeout: Duration, redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, ()> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let provider = rustls::crypto::CryptoProvider::get_default().cloned().unwrap_or_else(|| std::sync::Arc::new(rustls::crypto::ring::default_provider()));
     let tls = rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().map_err(|_| ())?.with_root_certificates(roots).with_no_client_auth();
     // a server that can't be reached (off the tailnet, a phone just waking) is said in seconds, not after a request's
     // whole time (an upload's is 5 minutes): T-476
-    reqwest::Client::builder().tls_backend_preconfigured(tls).redirect(reqwest::redirect::Policy::none()).timeout(timeout).connect_timeout(CONNECT_TIMEOUT.min(timeout)).build().map_err(|_| ())
+    reqwest::Client::builder().tls_backend_preconfigured(tls).redirect(redirect).timeout(timeout).connect_timeout(CONNECT_TIMEOUT.min(timeout)).build().map_err(|_| ())
 }
 
 // ── Sharing a vault with a friend (docs/design/SHARING.md) ──

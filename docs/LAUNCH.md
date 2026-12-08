@@ -1,7 +1,8 @@
 # What a public launch still needs
 
 0.9.0 is the first public GitHub release (`.github/workflows/release.yml`): a tag with a plain version (`v0.9.0`) makes
-a regular release, which Obtainium follows with no extra settings.
+a regular release, which Obtainium follows with no extra settings. A tag `v0.9.1-beta.1` (or `-rc.1`) makes a
+pre-release, the beta channel: Obtainium with **Include prereleases**, and a beta's Mac app ([STORES.md](STORES.md#the-beta-channel-t-630)).
 These are what stand between that and a launch for people who won't read install notes.
 
 ## 1. Android signing for Google Play
@@ -50,22 +51,25 @@ signature). The trust is the updater key: `mac.yml` signs each build of next wit
 (`plugins.updater.pubkey`, `requireSignedVersion`), bound to the version the feed announces, so an older build's
 signature can't be passed off as a newer one. The updater takes only a higher version, so each Mac build of next's version is
 <major>.<minor>.<commit count> of `tauri.conf.json` (`scripts/mac-version.sh`), its own patch left out: 0.9.<count> keeps
-rising when the app's version moves from 0.9.0 to 0.9.1. A release (0.9.1) is built at its own version, with no feed. A feed without the Mac's entry (an older publish, or a run without the
-key) still opens the dmg in the browser. The feed names files on its own
+rising when the app's version moves from 0.9.0 to 0.9.1. A release is built at its tag's version (0.9.1, or a
+pre-release 0.9.1-beta.2, which tells macOS 0.9.1) and with its channel's feed on GitHub (T-630): a regular release's
+Mac app reads `releases/latest/download/latest.json`, a pre-release's reads GitHub's list of releases and takes the
+newest pre-release's `latest.json`; release.yml writes that file into each release. GitHub's release files answer with a
+redirect to its storage, so the feed is read following https redirects. A feed without the Mac's entry (an older
+publish, or a run without the key) still opens the dmg in the browser. The feed names files on its own
 origin only, and nothing from a vault or an applet can change where a build looks (src-tauri/src/updates.rs,
 src/shell/updates.ts). `scripts/update-feed.sh` writes the feed with each file's sha256, last, after the files are in
 place. A build's identity is its commit and that commit's time; the time is also the APK's Android version code, so each build
 of next installs over the one before (the Play bundle counts commits instead: docs/STORES.md). Mac builds of next get the feed from the repository secret `PARACHUTE_UPDATE_FEED`
 (none: no updates offered). Builds without a feed offer nothing.
 
-**Recommendation for launch:** on the Mac, the updater above (done for builds of next; a release would need its own
-feed: GitHub's release downloads answer with a redirect). It waits for notarisation: `mac.yml` checks the app inside
+**Recommendation for launch:** on the Mac, the updater above (done for builds of next, and for releases from 0.9.1
+on, regular and beta). It waits for notarisation: `mac.yml` checks the app inside
 the signed update is stapled and passes Gatekeeper, so an update doesn't bring back the Gatekeeper step. On
 Android, Google Play once the app is there; its build drops `REQUEST_INSTALL_PACKAGES` and has no feed
-([STORES.md](STORES.md)). The feed above is for builds made by
-hand or from next (the release workflow passes none, and GitHub's release downloads answer with a redirect, which the
-app doesn't follow); outside Play, people install and update the APK with Obtainium pointed at this repository's
-releases (RELEASE-NOTES.md).
+([STORES.md](STORES.md)). On Android the feed above is for builds made by hand or from
+next (a release's APK has none); outside Play, people install and update the APK with Obtainium pointed at this
+repository's releases (RELEASE-NOTES.md), with **Include prereleases** for the betas.
 
 ## 4. Crash reporting
 

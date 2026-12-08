@@ -18,7 +18,8 @@ find in [issues](https://github.com/ParachuteComputer/parachute/issues).
 [Obtainium](https://github.com/ImranR98/Obtainium) installs the app from this repository's releases and offers each new
 one. In Obtainium, **Add App**, paste `https://github.com/ParachuteComputer/parachute`, and **Add**. No other settings.
 It is signed with the same key as the builds testers had before, so it installs over any build older than it. Or download
-`Parachute_0.9.0_arm64.apk` from this page and open it.
+`Parachute_0.9.0_arm64.apk` from this page and open it. For the betas too (pre-releases), turn on **Include prereleases**
+in the app's settings in Obtainium.
 
 ## What works
 
@@ -103,8 +104,8 @@ It is signed with the same key as the builds testers had before, so it installs 
 
 - **Stores and updates.** The Android APK (with Obtainium, above) and the signed, notarised Mac dmg are here. Google
   Play and a public iPhone TestFlight, then the App Store, are next. The APK is signed with Parachute's own key (not
-  Play's). The Mac app from a release doesn't update itself: download the next release. (Builds of next do, in place:
-  docs/LAUNCH.md §3.)
+  Play's). The Mac app from 0.9.0 doesn't update itself: download the next release once. From 0.9.1 a release's Mac
+  app updates itself in place to each later release, and a beta's to each newer beta (docs/INSTALL-MAC.md).
 - **Other platforms.** No iPhone, iPad, Windows or Linux download (iPhone and iPad builds are on TestFlight, for
   internal testers only). Linux builds from source (`npm run tauri build`); Windows is untested.
 - **Key sign-in everywhere.** A hub needs the key door (`parachute-core` 0.8 and later). Parachute Cloud signs you in on
