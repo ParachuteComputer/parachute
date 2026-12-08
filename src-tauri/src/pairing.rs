@@ -373,7 +373,7 @@ pub async fn pair_cancel(pairing: State<'_, PairState>, id: u64, codes_differ: b
 pub const RELAY: &str = "wss://pairing.buzz.xyz";
 
 const TIMED_OUT: &str = "The pairing timed out. Start again.";
-/// How long `Outgoing::declined` listens in all before something goes.
+/// How long each `Outgoing::declined` check listens before something goes.
 const DECLINE_WAIT: Duration = Duration::from_millis(100);
 const NOT_SENT: &str = "Nothing was sent.";
 const STOPPED_WORDS: &str = "The pairing was stopped.";
@@ -453,7 +453,7 @@ impl Outgoing {
 
     /// Has the other device declined, or the relay ended the pairing, since anyone last listened? Nobody reads the
     /// connection between steps (the code on screen, the unlock), so an abort can wait there unread: read what has come
-    /// within `DECLINE_WAIT` in all (best effort: a decline still on its way after that isn't seen), before anything goes.
+    /// within `DECLINE_WAIT` (best effort: a decline still on its way after that isn't seen), before anything goes.
     /// Other messages are skipped, and can't stretch the wait.
     pub async fn declined(&mut self) -> Result<(), String> {
         let until = Instant::now() + DECLINE_WAIT.min(remaining(self.deadline).map_err(|_| format!("{TIMED_OUT} {NOT_SENT}"))?);
@@ -474,6 +474,16 @@ impl Outgoing {
                 Err(e) => return Err(format!("{} {NOT_SENT}", ws(e))),
             }
         }
+    }
+
+    /// Still on: not declined (the other device, the relay), not stopped by the person? If not, why, and what to tell
+    /// the other device.
+    async fn still_on(&mut self, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), (AbortReason, String)> {
+        self.declined().await.map_err(|why| (AbortReason::ProtocolError, why))?;
+        if stopped(stop) {
+            return Err((AbortReason::UserDenied, format!("{STOPPED_WORDS} {NOT_SENT}")));
+        }
+        Ok(())
     }
 
     /// Whether the other device has answered (its code is known): only then can the key go.
@@ -677,19 +687,19 @@ impl SendState {
         // the other device declined, or the person stopped, while the code showed: no unlock asked, no key read
         let mut out = out;
         let mut stop = Some(stopped);
-        if let Err(why) = self.still_on(&mut out, &mut stop).await {
-            out.end(Some(if why.contains(STOPPED_WORDS) { AbortReason::UserDenied } else { AbortReason::ProtocolError })).await;
+        if let Err((reason, why)) = out.still_on(&mut stop).await {
+            out.end(Some(reason)).await;
             self.done(id).await;
             return Err(refused(why));
         }
         if let Err(r) = unlock.await {
-            self.put_back(id, out, stop.take().unwrap_or_else(|| oneshot::channel().1)).await.map_err(|w| refused(sender_words(w)))?;
+            self.put_back(id, out, stop.take().expect("still_on keeps the stop")).await.map_err(|w| refused(sender_words(w)))?;
             return Err(r);
         }
         // the same after the unlock (it can take a while): nothing is read, nothing goes (`send` checks again just
         // before it publishes, for a Cancel while the key is read)
-        if let Err(why) = self.still_on(&mut out, &mut stop).await {
-            out.end(Some(if why.contains(STOPPED_WORDS) { AbortReason::UserDenied } else { AbortReason::ProtocolError })).await;
+        if let Err((reason, why)) = out.still_on(&mut stop).await {
+            out.end(Some(reason)).await;
             self.done(id).await;
             return Err(refused(why));
         }
@@ -714,15 +724,6 @@ impl SendState {
         let result = out.send(nsec, stop).await;
         self.done(id).await;
         result.map(|()| info).map_err(refused)
-    }
-
-    /// Is the pairing still on: not declined by the other device or the relay, not stopped by the person?
-    async fn still_on(&self, out: &mut Outgoing, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), String> {
-        out.declined().await?;
-        if stopped(stop) {
-            return Err(format!("{STOPPED_WORDS} {NOT_SENT}"));
-        }
-        Ok(())
     }
 
     /// Stop pairing `id` wherever it is (the other device hears why, once it has answered).

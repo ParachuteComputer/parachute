@@ -141,7 +141,7 @@ async fn cancelling_while_the_unlock_shows_sends_nothing() {
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
     sending.cancel(id, false).await;
-    pass.send(()).unwrap(); // the person passes the unlock after pressing Cancel
+    let _ = pass.send(()); // the person passes the unlock after pressing Cancel (if it was asked at all)
     let r = confirming.await.unwrap();
     assert!(r.is_err(), "nothing goes once cancelled");
     assert!(!read.load(Ordering::SeqCst), "the key isn't read");
