@@ -42,7 +42,8 @@ On the first screen, **Bring your key** (at its foot):
 - **Pair from another device** (best). On your phone, open the Uni app → Settings → **Pair a device**. It
   shows a QR code and a link that starts with `nostrpair://`. Copy the link and get it to your Mac (send it to yourself),
   paste it into Parachute and press **Start**. Check that both devices show the same 6-digit code, then confirm on both.
-  Buzz desktop can send the key too (Settings → Pair mobile device).
+  Parachute on a device that already has your key sends it the same way (Settings → You → **Pair another device**),
+  and so does Buzz desktop (Settings → Pair mobile device).
 - **Make your key** if you don't have one, then back it up: **Show my recovery key**, keep it somewhere private (a
   password manager), and **I saved it**. Its public half (`npub1…`, Settings → You) is what the hub's owner links to
   your account before it can sign you in.

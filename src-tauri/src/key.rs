@@ -201,15 +201,8 @@ pub async fn key_backup<R: Runtime>(
         return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
     }
     if !skips_unlock(step, state.made(), Instant::now()) {
-        let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
-        let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
-        levels
-            .gate(&app, level, passcode.as_ref().map(|p| p.as_str()), || {
-                ring.confirm(&app, BACKUP_SUBJECT, BACKUP_SUBJECT, false, "Show your recovery key", "Parachute will show your recovery key. Anyone who sees it can act as you.")
-            })
-            .await
-            // the unlock's own words are for approvals ("nothing was sent"): here, nothing was shown
-            .map_err(|r| if r.code == "unlock" && CANCELLED.contains(&r.message.as_str()) { Refusal { code: "unlock", message: "The device unlock was cancelled, so nothing was shown.".into() } } else { r })?;
+        let ask = Unlock { subject: BACKUP_SUBJECT, title: "Show your recovery key", reason: "Parachute will show your recovery key. Anyone who sees it can act as you.".into(), cancelled: "The device unlock was cancelled, so nothing was shown." };
+        secret_gate(&app, &ring, &levels, passcode.as_ref().map(|p| p.as_str()), ask).await?;
     }
     let text = recovery_text(&keys).map_err(|m| Refusal { code: "refused", message: m })?;
     Ok(text.as_str().to_string())
@@ -234,6 +227,38 @@ pub async fn screen_private<R: Runtime>(app: AppHandle<R>, on: bool) -> Result<(
         let _ = (app, on);
         Ok(())
     }
+}
+
+/// What the device unlock says before the secret key leaves the shell's keeping: its subject (never an applet's, so its
+/// grace covers no applet's card), the unlock's title and reason, and the words for a cancelled unlock.
+pub struct Unlock {
+    pub subject: &'static str,
+    pub title: &'static str,
+    pub reason: String,
+    pub cancelled: &'static str,
+}
+
+/// The gate before the secret key leaves the shell's keeping (Back up your key shows it; Pair another device sends it):
+/// refused while Parachute is idle-locked; this device's passcode when it keeps one; then the device unlock, never
+/// covered by an earlier unlock.
+pub async fn secret_gate<R: Runtime>(
+    app: &AppHandle<R>,
+    ring: &crate::keyring::KeyringState,
+    levels: &crate::levels::LevelsState,
+    passcode: Option<&str>,
+    ask: Unlock,
+) -> Result<(), Refusal> {
+    if levels.locked(app).await? {
+        return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
+    }
+    let dir = app.path().app_data_dir().map_err(|_| Refusal { code: "storage", message: "The app's data folder isn't available.".into() })?;
+    let level = if crate::approve::passcode_kept(&dir.join(crate::approve::PASSCODE_FILE))? { crate::levels::Level::Passcode } else { crate::levels::Level::Unlock };
+    levels
+        .gate(app, level, passcode, || ring.confirm(app, ask.subject, ask.subject, false, ask.title, &ask.reason))
+        .await
+        // the unlock's own words are for approvals ("nothing was sent"): say what didn't happen here
+        .map(|_| ())
+        .map_err(|r| if r.code == "unlock" && CANCELLED.contains(&r.message.as_str()) { Refusal { code: "unlock", message: ask.cancelled.into() } } else { r })
 }
 
 /// keyring.rs's words for a cancelled unlock (Android, Apple; the desktop's dialog), said for approvals.

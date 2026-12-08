@@ -171,6 +171,7 @@ pub fn run() {
     builder
         .manage(key::KeyState::default())
         .manage(pairing::PairState::default())
+        .manage(pairing::SendState::default())
         .manage(services::ServicesState::default())
         .manage(keyring::KeyringState::default())
         .manage(approve::PasscodeState::default())
@@ -256,6 +257,10 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         pairing::pair_start,
         pairing::pair_confirm,
         pairing::pair_cancel,
+        pairing::pair_send_start,
+        pairing::pair_send_code,
+        pairing::pair_send_confirm,
+        pairing::pair_send_cancel,
         door::key_sign_in,
         door::hub_vaults,
         door::hub_home_records,

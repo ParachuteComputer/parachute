@@ -98,6 +98,7 @@ a.quiet-button { color: var(--ink); text-decoration: none; display: inline-flex;
 .row-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .steps { margin: 0; padding-left: 1.3em; }
 .steps li { padding: 2px 0; }
+.pair-qr { display: block; width: min(240px, 100%); height: auto; margin: 6px auto; background: #fff; image-rendering: pixelated; }
 .sas { margin: 4px 0; font: 600 var(--fs-title)/1.2 var(--mono); letter-spacing: .08em; text-align: center; }
 .npub { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .npub code { flex: 1; font: var(--fs-small)/1.4 var(--mono); overflow-wrap: anywhere; }

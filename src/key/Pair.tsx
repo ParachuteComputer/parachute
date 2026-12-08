@@ -74,7 +74,7 @@ export default function Pair() {
       <section className="card stack">
         {(step === "link" || step === "connecting" || step === "scanning") && <>
           <ol className="steps">
-            <li>On the device that has your key, open the app that holds it and choose <strong>Pair a device</strong> (in Buzz desktop: Settings → Pair mobile device).</li>
+            <li>On the device that has your key, choose <strong>Pair another device</strong> (in Parachute: Settings → Your key; in the Uni app: Pair a device; in Buzz desktop: Settings → Pair mobile device).</li>
             <li>Scan the QR code it shows, or copy its link and paste it here.</li>
             <li>Check that both devices show the same 6-digit code.</li>
           </ol>
