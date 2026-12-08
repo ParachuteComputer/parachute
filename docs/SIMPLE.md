@@ -28,14 +28,18 @@ their AI writes into their home shows in Applets, where its card asks; one their
 hub's one address with **Copy** and the steps for Claude, ChatGPT and Gemini. The old line at the top of Vault (*Your AI isn't
 connected yet*) is gone. Capture is in Applets, one tap to pin.
 
-**Capture works with no AI and no setup** (T-568). Written or said, a capture lands in `Inbox/`, named by its first words
-(a voice note: *Voice note* and when; its list calls it by its length, then by its first words once they come). Chips
-under the box (*Note*, the vault's own types, *Put it in…*: no made-up types on a vault with none) change that for one
-capture; **Settings** (its top right) keeps for good where captures land, which chips show, and a type or tag for every
-one, in the vault as the note `Settings/Capture` ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)). Just saved,
-*Saved to Inbox* under the box has **Open**. A tap on a capture in its list opens it in Vault, where `Inbox/` is among
-the newest notes (not a folder to open); its **Sort** sorts it by hand: **Move to…** (a folder, a new name) and **Make
-it a…** (a type).
+**Capture works with no AI and no setup** (T-568, T-593). Written or said, a capture is one note of its own, named by
+its first words (a voice note: *Voice note* and when; its list calls it by its length, then by its first words once they
+come). It lands in `Inbox/` unless a mode says otherwise: the pill beside **Say it** (*→ Inbox*) picks *Journal*
+(`Journal/{year}/{month}-{day}/`, tagged `journal`), *Work log* (`Work/`), *Brainstorming* (`Brainstorming/`) or one of
+the person's own (**+ Add mode**). It can be picked before writing, while writing or recording, and after: *Saved to
+Journal* under the box, and each capture in its list, has the mode it is in; a tap moves that one note to another mode's
+folder and swaps the mode's tags and type, keeping the rest. The pick holds for this sitting; Capture opens on the default
+again. No note is appended to and no copy is left behind. **Settings** (its top right) adds, edits, orders and removes
+modes and chooses the default, kept in the vault as the note `Settings/Capture`
+([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)), where an AI reads them too; an older `Settings/Capture` (a
+folder, a type, a tag) becomes the default mode. That sheet keeps **Open**, **Move to…** (a folder, a new name) and
+**Make it a…** (a type).
 Beyond `Inbox/` it works through `vaults`, held to the one vault it works in.
 
 Vault and Capture are Parachute's own applets (`applets/vault`, `applets/capture`), at

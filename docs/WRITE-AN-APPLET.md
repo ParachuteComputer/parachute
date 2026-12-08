@@ -500,8 +500,9 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
   goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.
 
-Capture is the worked case (`applets/capture.tsx`, `Settings/Capture`): where captures land, which chips show under
-the box, and a type or tag for every capture.
+Capture is the worked case (`applets/capture.tsx`, `Settings/Capture`): its modes (each a name, a folder that may hold
+`{year}`, `{month}`, `{day}` or `{date}`, and an optional type and tags; one line each, `journal | Journal |
+Journal/{year}/{month}-{day}/ | #journal`) and which one is the default.
 
 ### Links
 
