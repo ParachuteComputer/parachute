@@ -34,15 +34,18 @@ test("a .csv is a table, a .yaml and .json their keys; a broken one shows its so
   const broken = await make("Structured/Broken", "json", '{"vault": "garden",}');
   // the hub says a record's extension where the app reads a note (NoteEdit's getNote: /api/notes?id=…): its format
   // comes from that alone, never from its path
-  expect((await api(hubState(), "GET", `notes?id=${json}&include_content=true`) as { extension?: string }).extension).toBe("json");
+  expect((await api(hubState(), "GET", `notes?id=${encodeURIComponent(json)}&include_content=true`) as { extension?: string }).extension).toBe("json");
 
   // the list: each says what it is, quietly
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
   const row = vaultUi(page).locator(".pa-row", { hasText: "Expenses" }).first();
   // (a hub that groups by folder lists them in Structured, folded until it opens; an older one in one list)
   const folder = vaultUi(page).locator('details.folder[data-folder="Structured"]');
-  await expect(row.or(folder)).toBeVisible({ timeout: 20_000 });
-  if (await folder.isVisible() && (await folder.getAttribute("open")) === null) await folder.locator("> summary").click();
+  await expect(row.or(folder).first()).toBeVisible({ timeout: 20_000 });
+  if (await folder.count()) {
+    if ((await folder.getAttribute("open")) === null) await folder.locator("> summary").click();
+    await expect(folder).toHaveAttribute("open", "");
+  }
   await expect(row.locator(".fmt-badge")).toHaveText("CSV", { timeout: 20_000 });
   await expect(vaultUi(page).locator(".pa-row", { hasText: "Greenhouse" }).first().locator(".fmt-badge")).toHaveText("YAML");
   await shot(page, "01-list-badges");
@@ -87,10 +90,10 @@ test("a .csv is a table, a .yaml and .json their keys; a broken one shows its so
   await expect(a.locator(".warn")).toContainText("Invalid JSON");
   await expect(box).toHaveValue('{"vault":"garden","count":4,}');
   await shot(page, "06-json-save-refused");
-  expect((await api(hubState(), "GET", `notes?id=${json}`) as { content: string }).content).toBe('{"vault":"garden","count":3}');
+  expect((await api(hubState(), "GET", `notes?id=${encodeURIComponent(json)}`) as { content: string }).content).toBe('{"vault":"garden","count":3}');
   await box.fill('{"vault":"garden","count":4}');
   await a.getByRole("button", { name: "Format" }).click();
   await expect(box).toHaveValue('{\n  "vault": "garden",\n  "count": 4\n}');
   await a.getByRole("button", { name: "Save" }).click();
-  await expect.poll(async () => (await api(hubState(), "GET", `notes?id=${json}`) as { content: string }).content).toBe('{\n  "vault": "garden",\n  "count": 4\n}');
+  await expect.poll(async () => (await api(hubState(), "GET", `notes?id=${encodeURIComponent(json)}`) as { content: string }).content).toBe('{\n  "vault": "garden",\n  "count": 4\n}');
 });
