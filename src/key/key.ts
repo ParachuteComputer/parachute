@@ -140,10 +140,12 @@ export async function keySignIn(hub: string, next: string): Promise<string> {
 
 /** The vaults this device's key may reach on `hub` (the hub's own `list-vaults`, a request the shell signs with the key:
  *  src-tauri/src/door.rs). `no_list`: the hub doesn't answer that (sign in to list them instead). */
-export async function hubVaults(hub: string): Promise<{ vaults: string[]; all: boolean }> {
+export async function hubVaults(hub: string): Promise<{ vaults: string[]; all: boolean; main?: string; own?: string[] }> {
   try {
-    const r = await invoke<{ vaults: string[]; all: boolean }>("hub_vaults", { hub });
-    return { vaults: cleanVaultNames(Array.isArray(r.vaults) ? r.vaults : []), all: r.all === true };
+    const r = await invoke<{ vaults: string[]; all: boolean; main?: string | null; own?: string[] }>("hub_vaults", { hub });
+    const vaults = cleanVaultNames(Array.isArray(r.vaults) ? r.vaults : []);
+    const own = Array.isArray(r.own) ? vaults.filter((v) => r.own!.includes(v)) : [];
+    return { vaults, all: r.all === true, ...(typeof r.main === "string" && vaults.includes(r.main) ? { main: r.main } : {}), ...(own.length ? { own } : {}) };
   } catch (e) {
     throw asRefusal(e);
   }
@@ -151,7 +153,7 @@ export async function hubVaults(hub: string): Promise<{ vaults: string[]; all: b
 
 /** The person's vaults on a Parachute, by the key: null when the hub can't answer that (an older one, or one whose
  *  account MCP is elsewhere, as Cloud's). Throws a Refusal for anything else (no key here, a key the hub doesn't know). */
-export async function listWithKey(p: Parachute): Promise<{ vaults: string[]; all: boolean } | null> {
+export async function listWithKey(p: Parachute): Promise<{ vaults: string[]; all: boolean; main?: string; own?: string[] } | null> {
   if (p.accountMcp !== `${p.hub}/account/mcp`) return null;
   try {
     return await hubVaults(p.hub);

@@ -114,9 +114,11 @@ export function rpcAnswer(text: string): unknown {
 }
 
 /** The vaults the hub lists for the person, and whether they are every vault on it (`covered: "all"`: the person runs
- *  the hub) rather than the ones given to them. `home`: the one that holds their settings or app record, when the sign-in
- *  could ask (homeFrom). */
-export type Listed = { vaults: string[]; all: boolean; home?: string | null;
+ *  the hub) rather than the ones given to them. `main`: the vault the hub says is the person's main one (its
+ *  `main: true`, given only to a vault no one else reads, T-617), when exactly one says so. `home`: the one that holds
+ *  their settings or app record, when the sign-in could ask (homeFrom). `own`: the vaults the hub says no one else is in
+ *  (`shared: false`, which core says only to a hub's sole admin). */
+export type Listed = { vaults: string[]; all: boolean; main?: string; own?: string[]; home?: string | null;
   /** Vaults someone else owns and shared with the person (Parachute Cloud's `shared`, T-476): each at the level given. */
   shared?: SharedRow[];
   /** Vaults shared with the person that live on another Parachute (Cloud's `shared` rows with `door`, T-476 cross-door):
@@ -146,8 +148,13 @@ export function listFrom(body: unknown): Listed {
 /** The same from the list itself (`{vaults, covered?, shared?}`): what `list-vaults` answers in its text, and what
  *  Parachute Cloud's listing for the app's own sign-in answers (T-476, `/account/vaults/<vault>/listing`). */
 export function listedFrom(body: unknown): Listed {
-  const parsed = (body && typeof body === "object" ? body : {}) as { vaults?: { name?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
-  const vaults = cleanVaultNames((Array.isArray(parsed.vaults) ? parsed.vaults : []).map((v) => v?.name));
+  const parsed = (body && typeof body === "object" ? body : {}) as { vaults?: { name?: unknown; main?: unknown; shared?: unknown }[]; covered?: unknown; shared?: { name?: unknown; level?: unknown }[] };
+  const rawVaults = Array.isArray(parsed.vaults) ? parsed.vaults : [];
+  const vaults = cleanVaultNames(rawVaults.map((v) => v?.name));
+  // the hub's main vault: one it marks main and not shared, among the names kept; none when two say so
+  const mains = new Set(rawVaults.flatMap((v) => (v?.main === true && v.shared !== true && typeof v.name === "string" && vaults.includes(v.name) ? [v.name] : [])));
+  const main = mains.size === 1 ? [...mains][0] : undefined;
+  const own = vaults.filter((n) => rawVaults.some((v) => v?.name === n && v.shared === false) && !rawVaults.some((v) => v?.name === n && v.shared !== false));
   const rows = (Array.isArray(parsed.shared) ? parsed.shared as { name?: unknown; vault?: unknown; level?: unknown; door?: unknown; to_write?: unknown }[] : []).slice(0, MAX_VAULTS);
   const may = (x: { level?: unknown; to_write?: unknown }): Level => (x.level === "write" || (typeof x.to_write === "string" && x.to_write.length > 0) ? "write" : "read");
   const shared: SharedRow[] = rows.flatMap((x) =>
@@ -162,7 +169,7 @@ export function listedFrom(body: unknown): Listed {
     const ref = typeof x.vault === "string" && x.vault === `${x.name}@${door.host}` ? x.vault : `${x.name}@${door.host}`;
     return [{ name: x.name, ref, door: door.origin, may: may(x) }];
   });
-  return { vaults, all: parsed.covered === "all", ...(shared.length ? { shared } : {}), ...(elsewhere.length ? { elsewhere } : {}) };
+  return { vaults, all: parsed.covered === "all", ...(main ? { main } : {}), ...(own.length ? { own } : {}), ...(shared.length ? { shared } : {}), ...(elsewhere.length ? { elsewhere } : {}) };
 }
 
 /** The one call that lists the person's vaults: `list-vaults` on the hub's account MCP. */

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { nativeNow, type Native } from "../services/native";
 import { homeVault } from "../shell/frameSource";
 import { changeSecurity, useSettings } from "../shell/homeSettings";
-import { IDLE_CHOICES, idleWords, levelsChanged, levelWords, loosens, onLevels, signLowering, type Level, type Levels, type LevelsStatus } from "../shell/levels";
+import { DEFAULTS, IDLE_CHOICES, idleWords, levelsChanged, levelWords, loosens, onLevels, signLowering, type Level, type Levels, type LevelsStatus } from "../shell/levels";
 import { signsHere } from "../applet/approvalStore";
 
 const said = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -19,7 +19,9 @@ const ROWS: Row[] = [
   { key: "join", label: "Joining a network", note: "Your key signs the request to join a private network.", choices: ["none", "unlock", "passcode"] },
 ];
 
-export default function SecuritySettings() {
+/** `join`: an applet here asks to join a private network (settingsShown.ts usesJoin). Without one, that row shows only
+ *  when it was set away from its default (T-616); what the shell enforces is the same either way (levels.rs). */
+export default function SecuritySettings({ join }: { join: boolean }) {
   const { bundle: app } = useSettings();
   const [native, setNative] = useState<Native | null>(null);
   const [status, setStatus] = useState<LevelsStatus | null>(null);
@@ -60,6 +62,8 @@ export default function SecuritySettings() {
   }, "Changed, and signed for your other devices.");
 
   const shown = pending ?? cur;
+  const showJoin = join || cur.join !== DEFAULTS.join || (!!pending && pending.join !== DEFAULTS.join);
+  const rows = showJoin ? ROWS : ROWS.filter((r) => r.key !== "join");
   return (
     <section className="card" aria-labelledby="s-security">
       <h3 id="s-security">Security</h3>
@@ -71,7 +75,7 @@ export default function SecuritySettings() {
           {!IDLE_CHOICES.includes(shown.idle as (typeof IDLE_CHOICES)[number]) && <button type="button" aria-pressed="true">{idleWords(shown.idle)}</button>}
         </span>
       </div>
-      {ROWS.map((r) => (
+      {rows.map((r) => (
         <div className="levels-row" key={r.key}>
           <span>{r.label}<br /><span className="small quiet">{r.note}{shown[r.key] === "passcode" && !status.passcode ? " Needs a passcode on this device: set one below." : ""}</span></span>
           <span className="levels-choices" role="group" aria-label={r.label}>

@@ -25,6 +25,9 @@ export type Shown = { security: boolean; approving: boolean; frame: boolean };
 /** An applet that answers approval cards (a relay's `approvals`) or sends held requests (an http service's `approve`). */
 export const usesCards = (a: { services: readonly Service[] }) => a.services.some((s) => (s.kind === "nostr-relay" ? !!s.approvals : !!s.approve));
 
+/** An applet that asks to join a private network (an http service's `join`). */
+export const usesJoin = (a: { services: readonly Service[] }) => a.services.some((s) => s.kind === "http" && !!s.join);
+
 export function settingsShown(f: SettingsFacts): Shown {
   const applets = f.applets.length > 0;
   return {

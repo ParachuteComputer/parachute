@@ -209,6 +209,8 @@ choice; for example `{"op":"mesh.join","mesh":"home","device":"phone","wg":"<the
 The same field can't name an op as both approve and join, and the split fails closed as held sends do. The card says
 "High risk, joins a network as you: asks enroll.mesh.example to let this device join (mesh.join), each time after your
 passcode and unlock (Settings → Security)."
+That row in Settings → Security shows only once an applet here declares a `join` line, or once the person set it away
+from its default (T-616); the shell asks the same level whether or not the row is shown.
 
 **What #systems calls and checks.** An applet of theirs declares the service above and calls
 `parachute.services.fetch({service: "mesh", path: "join", method: "POST", body: JSON.stringify({op: "mesh.join", …})})`

@@ -154,6 +154,14 @@ else's. Only the person's own vaults are looked through for the home. (A member 
 same question; nothing follows from it but their answer. Without a key on 0.9, an owner can also untick vaults on the
 hub's own page for the listing; the app then lists only those, asks nothing, and takes them as the person's.)
 
+**A hub that names the main vault** (T-617, core 0.9.1 on: `list-vaults` marks a vault `main: true` when it is the
+person's alone and they told the hub it is their main one, `PUT /account/vaults/<v>/brief`, which the app does when the
+home is chosen). When the person answers Mine and exactly one listed vault is marked main (and not `shared`), the app
+opens it as the home without asking, unless this device was told that vault is someone else's. On a hub the person
+runs, each vault this device hasn't been told about is said as the hub tells it: theirs when no one else is in it
+(`shared: false`, which core says only to a hub's sole admin), else someone else's; Settings changes either. On
+someone else's Parachute the mark changes nothing.
+
 ## Your Parachutes: the list in the home vault
 
 The home vault's settings note (`Parachute/Settings`, tag `parachute-settings`, docs/NAVIGATION.md) gains

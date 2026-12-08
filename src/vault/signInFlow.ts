@@ -71,9 +71,15 @@ function levelAt(parachute: Parachute, vault: string): Level {
   return held && levelIn(held.scope, held.vault) === "write" ? "write" : "read";
 }
 
+/** The main vault the hub named (its `main: true`, T-617), taken on a Parachute the person said is theirs unless this
+ *  device was told that vault is someone else's. */
+const hubMain = (p: Parachute, whose: "mine" | "theirs", listed: Listed) =>
+  whose === "mine" && listed.main && listed.vaults.includes(listed.main) && [null, "mine"].includes(whoseSaid({ issuer: p.issuer, vault: listed.main })) ? listed.main : null;
+
 /** Whether a sign-in asks which listed vault holds the person's settings or app record (parachute.ts homeFrom): on a
- *  Parachute of theirs with more than one vault, when this device has no home yet. A home already chosen never moves. */
-const asksHome = (whose: "mine" | "theirs", listed: Listed) => whose === "mine" && listed.vaults.length > 1 && !homeVault();
+ *  Parachute of theirs with more than one vault, when this device has no home yet and the hub didn't name its main
+ *  vault. A home already chosen never moves. */
+const asksHome = (p: Parachute, whose: "mine" | "theirs", listed: Listed) => whose === "mine" && listed.vaults.length > 1 && !homeVault() && !hubMain(p, whose, listed);
 
 /** What a sign-in's listing said was shared with the person, to keep (vault/newVaults.ts); none from a hub that lists none. */
 const sharedOf = (p: Parachute, l: Listed) => (l.shared || l.elsewhere || p.door === "cloud"
@@ -86,16 +92,24 @@ function readFirst(parachute: Parachute, listed: Listed, whose: "mine" | "theirs
   // a new sign-in offers again the vaults waved away on this device
   undismissOn(parachute.hub);
   const at = (vault: string) => ({ issuer: parachute.issuer, vault });
-  const askMine = whose === "mine" && listed.all && listed.vaults.length > 1;
-  const mine = whose !== "mine" ? [] : listed.vaults.filter((v) => !askMine || [null, "mine"].includes(whoseSaid(at(v))));
   const known = homeHere(parachute, listed.vaults);
   // the vault read first is the home when the Parachute is the person's and this device has no home elsewhere
   const home = whose === "mine" && (!homeVault() || !!known);
+  const marks = (m: string[] | null): Marks => ({ listed: listed.vaults, whose, mine: m });
+  // the hub named the person's main vault (T-617): opened without asking. On a hub they run, each vault not yet said
+  // of here is said as the hub tells it: theirs when no one else is in it (`own`), else someone else's (a vault
+  // left unsaid there would open as theirs later: newVaults.ts opensAs)
+  const main = known ? null : hubMain(parachute, whose, listed);
+  if (main) {
+    const unsaid = listed.vaults.filter((v) => v === main || whoseSaid(at(v)) === null);
+    return { go: open(main, home, listed.all ? { listed: unsaid, whose, mine: unsaid.filter((v) => v === main || !!listed.own?.includes(v)) } : marks(null)) };
+  }
+  const askMine = whose === "mine" && listed.all && listed.vaults.length > 1;
+  const mine = whose !== "mine" ? [] : listed.vaults.filter((v) => !askMine || [null, "mine"].includes(whoseSaid(at(v))));
   const candidates = whose === "mine" ? mine : listed.vaults;
   // offered first: the home this device has there, else the vault that holds the person's settings or app record, else
   // the first by name
   const first = known ?? (listed.home && candidates.includes(listed.home) ? listed.home : null) ?? [...candidates].sort()[0] ?? listed.vaults[0];
-  const marks = (m: string[] | null): Marks => ({ listed: listed.vaults, whose, mine: m });
   if (!askMine && (known || candidates.length <= 1)) return { go: open(first, home, marks(null)) };
   return { pick: { hub: parachute.hub, vaults: listed.vaults, askMine, mine, first, home,
     go: (m, f) => open(f, home && (!askMine || m.includes(f)), marks(askMine ? m : null)) } };
@@ -126,7 +140,7 @@ export async function startSignIn(hub: string, whose: "mine" | "theirs", withKey
     }
   };
   if (!listed) return { go: await door({ parachute, step: "list", whose, how: "key", fresh: true }) };
-  if (records && asksHome(whose, listed)) listed.home = homeFrom(await records, listed.vaults);
+  if (records && asksHome(parachute, whose, listed)) listed.home = homeFrom(await records, listed.vaults);
   const next = readFirst(parachute, listed, whose, (first, home, marks) => door({ parachute, step: "open", vault: first, level: home ? "write" : levelAt(parachute, first), why: "signin", whose, how: "key", fresh: true, home, marks }));
   return "pick" in next ? next : { go: await next.go };
 }
@@ -312,8 +326,8 @@ export async function finishStep(code: string, state: string, iss?: string | nul
       // asked only when there could be a pick (Mine, and more than one vault)
       const ask = pending.whose === "mine" && theirs.vaults.length > 1;
       const [all, home] = await Promise.all([ask && reachesEvery(p.hub, theirs.vaults, f),
-        asksHome(pending.whose ?? "theirs", theirs) ? homeWithToken(p.accountMcp, token.access_token, theirs.vaults, f) : null]);
-      listed = { vaults: theirs.vaults, all, home, ...(theirs.shared?.length ? { shared: theirs.shared } : {}), ...(theirs.elsewhere?.length ? { elsewhere: theirs.elsewhere } : {}) };
+        asksHome(p, pending.whose ?? "theirs", theirs) ? homeWithToken(p.accountMcp, token.access_token, theirs.vaults, f) : null]);
+      listed = { vaults: theirs.vaults, all, home, ...(theirs.main ? { main: theirs.main } : {}), ...(theirs.own?.length ? { own: theirs.own } : {}), ...(theirs.shared?.length ? { shared: theirs.shared } : {}), ...(theirs.elsewhere?.length ? { elsewhere: theirs.elsewhere } : {}) };
       // no vault yet, on a Parachute of the person's own whose page let the sign-in make one: the token is kept for that
       // one call, and ended right after it (or when the person leaves)
       if (!listed.vaults.length && pending.whose === "mine" && canCreate(token.scope)) first = firstVault(p, pending.how, token.access_token, end, f);

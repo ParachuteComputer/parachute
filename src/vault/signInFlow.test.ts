@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finishStep, SignInEnded, type FirstVault } from "./signInFlow";
 import { HubRefused, type Parachute } from "./parachute";
+import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
+import { resetNewVaults } from "./newVaults";
 
 const HUB = "https://cloud.example";
 const P: Parachute = { hub: HUB, issuer: HUB, accountMcp: `${HUB}/account/mcp`, vaultTemplate: `${HUB}/vault/{name}`, door: "cloud" };
@@ -43,7 +45,7 @@ async function first(seen: Seen, scope = VAULTS_AND_CREATE, create: (name: strin
   return next.first;
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); forgetWhoseCache(); resetNewVaults(); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a new person's first vault, made in the app", () => {
@@ -136,5 +138,167 @@ describe("New vault on Parachute Cloud", () => {
     vi.stubGlobal("fetch", hub(VAULTS_AND_CREATE, () => made("family"), seen));
     makeStep("podcast");
     await expect(finishStep("code", "s2")).rejects.toThrow(/named another vault/);
+  });
+});
+
+// T-617: Auto-pick home vault from server metadata on sign-in while preserving EMBED.md security invariants.
+const SELF_HUB = "https://self.example";
+const SELF_P: Parachute = { hub: SELF_HUB, issuer: SELF_HUB, accountMcp: `${SELF_HUB}/account/mcp`, vaultTemplate: `${SELF_HUB}/vault/{name}` };
+
+function multiHub(
+  p: Parachute,
+  listPayload: Record<string, unknown>,
+  publicVaults: string[] | null,
+) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+    if (url === `${p.hub}/oauth/token`) return json({ access_token: "acc", refresh_token: "ref", scope: "account:vaults", token_type: "Bearer" });
+    if (url === `${p.hub}/oauth/revoke`) return new Response("", { status: 200 });
+    if (url === `${p.hub}/.well-known/parachute.json`) {
+      if (!publicVaults) return new Response("not found", { status: 404 });
+      return json({ vaults: publicVaults.map((name) => ({ name })) });
+    }
+    if (url === p.accountMcp) {
+      const call = JSON.parse(String(init?.body)) as { params: { name: string } };
+      if (call.params.name === "list-vaults") return json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(listPayload) }] } });
+      if (call.params.name === "query-notes") return json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ results: [] }) }] } });
+    }
+    if (url === `${p.hub}/.well-known/oauth-authorization-server`) {
+      return json({ issuer: p.issuer, authorization_endpoint: `${p.hub}/oauth/authorize`, token_endpoint: `${p.hub}/oauth/token`, registration_endpoint: `${p.hub}/oauth/register`, revocation_endpoint: `${p.hub}/oauth/revoke`, code_challenge_methods_supported: ["S256"] });
+    }
+    if (url === `${p.hub}/oauth/register`) return json({ client_id: "c2" }, 201);
+    return new Response("not here", { status: 404 });
+  });
+}
+
+function listPending(p: Parachute, whose: "mine" | "theirs", state = "s-auto") {
+  localStorage.setItem(PENDING, JSON.stringify({
+    parachute: p, step: "list", why: "signin", how: "page", whose, issuer: p.issuer,
+    tokenEndpoint: `${p.hub}/oauth/token`, revocationEndpoint: `${p.hub}/oauth/revoke`,
+    clientId: "c1", codeVerifier: "v", state, redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
+  }));
+}
+
+async function completeOpen(p: Parachute) {
+  const pending = JSON.parse(localStorage.getItem(PENDING)!) as { state: string; vault: string; level?: "read" | "write" };
+  const grantedScope = pending.level === "write" ? `vault:${pending.vault}:read vault:${pending.vault}:write` : `vault:${pending.vault}:read`;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === `${p.hub}/oauth/token`) {
+      return new Response(JSON.stringify({ access_token: "v-acc", refresh_token: "v-ref", scope: grantedScope, token_type: "Bearer" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("not here", { status: 404 });
+  }));
+  return finishStep("code2", pending.state);
+}
+
+describe("auto-picking the home vault from server metadata (T-617)", () => {
+  it("auto-selects the main: true vault on the user's own Parachute Cloud without blocking on PickVaults", async () => {
+    vi.stubGlobal("fetch", multiHub(P, {
+      vaults: [
+        { name: "alpha", main: false, shared: false },
+        { name: "personal", main: true, shared: false },
+        { name: "work", main: false, shared: false },
+      ],
+      shared: [{ name: "club", level: "read" }],
+    }, null));
+    listPending(P, "mine");
+
+    const next = await finishStep("code", "s-auto");
+    expect("go" in next).toBe(true);
+    expect("pick" in next).toBe(false);
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    expect([pending.step, pending.vault, pending.home]).toEqual(["open", "personal", true]);
+
+    const done = await completeOpen(P);
+    expect("done" in done && done.done.vault).toBe("personal");
+    expect(whoseOf({ issuer: P.issuer, vault: "personal" })).toBe("mine");
+    expect(whoseOf({ issuer: P.issuer, vault: "club" })).toBe("theirs");
+  });
+
+  it("auto-selects main: true on a self-hosted hub the user runs without blocking on PickVaults, and never silently marks other/shared vaults as mine", async () => {
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [
+        { name: "alpha", shared: false },
+        { name: "aaron", main: true, shared: false },
+        { name: "family", shared: true },
+        { name: "kim" },
+      ],
+    }, ["alpha", "aaron", "family", "kim"]));
+    listPending(SELF_P, "mine");
+
+    const next = await finishStep("code", "s-auto");
+    expect("go" in next).toBe(true);
+    expect("pick" in next).toBe(false);
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { step: string; vault: string; home?: boolean };
+    expect([pending.step, pending.vault, pending.home]).toEqual(["open", "aaron", true]);
+
+    await completeOpen(SELF_P);
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "aaron" })).toBe("mine");
+    // the hub says no one else is in alpha: theirs. A vault someone else is in, or one it says nothing of, is said to be
+    // someone else's, never left to open as theirs later
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "alpha" })).toBe("mine");
+    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "family" })).toBe("theirs");
+    expect(whoseSaid({ issuer: SELF_P.issuer, vault: "kim" })).toBe("theirs");
+  });
+
+  it("signing into someone else's Parachute still prompts for multi-vault hubs and never promotes any vault to mine, even if main: true is present", async () => {
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "listed",
+      vaults: [
+        { name: "org-main", main: true, shared: false },
+        { name: "org-board", shared: true },
+      ],
+    }, ["org-main", "org-board"]));
+    listPending(SELF_P, "theirs");
+
+    const next = await finishStep("code", "s-auto");
+    expect("pick" in next).toBe(true);
+    if (!("pick" in next)) return;
+    expect(next.pick.askMine).toBe(false);
+    expect(next.pick.home).toBe(false);
+    expect(next.pick.mine).toEqual([]);
+
+    await next.pick.go([], "org-main");
+    await completeOpen(SELF_P);
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "org-main" })).toBe("theirs");
+    expect(whoseOf({ issuer: SELF_P.issuer, vault: "org-board" })).toBe("theirs");
+  });
+
+  it("ambiguous shared/admin hub without main: true still prompts on PickVaults and never silently marks foreign vaults as mine", async () => {
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [
+        { name: "kitchen" },
+        { name: "letters" },
+        { name: "pantry" },
+      ],
+    }, ["kitchen", "letters", "pantry"]));
+    listPending(SELF_P, "mine");
+
+    const next = await finishStep("code", "s-auto");
+    expect("pick" in next).toBe(true);
+    if (!("pick" in next)) return;
+    expect(next.pick.askMine).toBe(true);
+    expect(next.pick.vaults).toEqual(["kitchen", "letters", "pantry"]);
+  });
+
+  it("respects an existing explicit 'theirs' mark on this device even if the server later reports main: true on that vault", async () => {
+    setWhose({ issuer: SELF_P.issuer, vault: "aaron" }, "theirs");
+    vi.stubGlobal("fetch", multiHub(SELF_P, {
+      covered: "all",
+      vaults: [
+        { name: "aaron", main: true, shared: false },
+        { name: "work", shared: false },
+      ],
+    }, ["aaron", "work"]));
+    listPending(SELF_P, "mine");
+
+    const next = await finishStep("code", "s-auto");
+    expect("pick" in next).toBe(true);
+    if (!("pick" in next)) return;
+    expect(next.pick.mine).toEqual(["work"]);
   });
 });
