@@ -11,8 +11,7 @@
 // The copy needs no card. While its code and its record are, byte for byte, those this app ships for the applet it
 // names (or the signed update it took), it is code the app already trusts, and it runs as Parachute's own does
 // (`shippedCopy`). The first change to it, whoever makes it, is no longer that code: from then on it is an ordinary
-// applet of the person's, and its card asks. Nothing is allowed or signed at the copy, so no Allow is carried and no
-// later change can run with only a quiet line (applet/carried.ts quietChange needs a version allowed on a card).
+// applet of the person's, and its card asks. Nothing is allowed or signed at the copy, so no Allow is carried.
 // After an app update that changes Parachute's own code, an untouched copy is no longer what this app ships either: it
 // asks once with its card, and the list says Parachute's is newer.
 import { plain } from "./contract";

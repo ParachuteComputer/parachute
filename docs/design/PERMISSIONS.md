@@ -134,9 +134,8 @@ To mark what is new, a grant now keeps what its card said (`face`: the face's li
 ## Fewer Allows on Cloud (11-29, T-476 pick 5)
 
 The week-long sims found nine Allows in a week; by day 3 Dev tapped Allow without reading (sims FINDINGS row 11). On
-Parachute Cloud, in the web app, two taps go: the Allow on a second device, and the card after a change by the person's
-own AI that asks for nothing new. A wider ask still gets the card, and the card's line that here an applet could still send
-what it reads online stays on the first Allow and on every wider ask. Rules: `src/applet/carried.ts` (pure,
+Parachute Cloud, in the web app, the Allow on a second device goes. (A second rule, a change by the person's own AI
+that asked for nothing new running without the card, was retired in T-625: changed code waits for review, below.) Rules: `src/applet/carried.ts` (pure,
 with a table of attacks in `carried.test.ts`); reads and writes: `carriedStore.ts`; the screen: `useCarried.ts`.
 
 **Where it applies.** Only on a Cloud door (vault/hosted.ts says `door: "cloud"`, the page is not in the shell, and the
@@ -148,7 +147,7 @@ tag-scoped. The app in the shell can't tell it is on Cloud (hosted.ts reads noth
 
 ### (b) An Allow carries across the person's devices
 
-Allow on the card (or a quiet change, below) also keeps a plain record in the home vault,
+Allow on the card also keeps a plain record in the home vault,
 `Parachute/Allowed/<host>/<vault>/<record id>`, tagged `parachute-allowed`, whose `allowed` field names exactly what
 was allowed: the applet (hub, vault, record id, manifest id), its code's hash and its raw source's hash, the asks' hash
 (approvals.ts `asksHash`, the same on every device), every line its card said, how applets ran there, when, and when it
@@ -188,59 +187,37 @@ untrusted record stops nothing), as cross-device revoke is for a device without 
   older build, whose vault module let an applet the person had allowed to change `Parachute/` write there, could still
   write words and field together: that is a residual until such tabs are gone.
 
-### (c) A change by the person's own AI that asks for nothing new runs, with a quiet line
+### (c) Retired: changed code waits for review (T-625, 12-07)
 
-When an applet's code changed since this device allowed it (or since the record in (b)), it runs at once with one
-line, *Claude changed this just now* (the writer's name from `/api/writers`, shown as plain words only and cut short;
-*Your AI* when there is none), and **Stop it**, only when all hold: on Cloud, as above; applets run sealed on this
-device (the self-test's gate is `sealed`: in approved code, a browser or the hosted web app, every change shows the
-card); the version allowed was allowed
-by the person on a card (or carried from one, or a quiet change on top of one: never a version the app allowed by
-itself, so a copy the app might one day make without a card can't feed this; the first change to such a copy must
-always show the card); its raw source is known on this device; the change asks for nothing new (face.ts `changeOf`:
-the same grant key, no line of the card new, no import from someone else's vault new, the device's mode where it was;
-not a year run out); what it asks reaches only its own vault (an allowlist: no server, Techne, pick across vaults,
-embed, import of any kind, count sent anywhere, and of the app's words only the bar, taps to notes, files picked,
-Downloads, its own storage and the clipboard; a word added later means the card); and **every** write that changed
-its code since the version allowed, read back through the note's kept versions, was made for the person's own account
-by a writer named `key:<UUID>` (an OAuth client's id) that `/api/writers` names kind `app`; and so were the write
-that made the applet's note and the last write of it (`createdVia`/`lastUpdatedVia`, with `createdBy`/`lastUpdatedBy`
-the person's account: a note deleted and made again under its id by someone else is theirs). A history that doesn't
-reach back to the version allowed, a version with no hash, or one write by anyone else (a minted key, an agent, the
-person's own app, another person) means the card. "Reaches only its own vault" is an allowlist of the grant's own
-fields (`applet`, `vault`, `allow`, `opens`, `app` with the words above, counts of its own notes): any other field it
-asks with (the microphone, a section of Settings, anything added later) means the card. The new version is then allowed here (its year as before) and in the
-record. **Stop it** puts the card back: what was allowed before is allowed again here, and this version is held, here
-at once and in the record for the other devices (a device that took it already stops it). From then on every change
-shows the card, until the person allows one on a card again.
+Until 12-07 a change by the person's own AI that asked for nothing new ran at once on Cloud, with a line and **Stop
+it** (`quietChange`). It is gone: Cloud and every device now share one model, below. A carried record's `held` (a
+version stopped under that rule) is still read, so a version stopped then stays stopped.
 
-An applet already open when its code changes follows it at once (sims FINDINGS row 12): its note is watched with the
-vault's live query, and changed code reads it again from the hub, as being shown again does, so the card shows over the
-old version, or on Cloud the new one runs with the quiet line. Only its code changing does this; its fields changing
-reads nothing again (the screen's other rechecks see those, as before). While the person has words typed in it (the
-kit tells the app, `editing.now`), the new version waits behind a line, "Updates when
-you're done typing · Show it now", and is taken once the fields are empty (the applet cleared them after sending, or
-the person did) or on the tap. Only this watch waits: leaving and coming back, or another recheck, takes the new
-version as before (a draft kept with `useSaved` comes back in it).
+## A changed applet keeps running what was allowed (T-625, 12-07)
 
-- **What the removed tap protected against:** new code running before the person sees that it changed: a change they
-  didn't ask for, or a change that does something they wouldn't want with what the applet reads.
-- **Why it is still covered:** it applies only to code written by an AI the person connected to their own account
-  through Cloud's consent page, where the hub stamps the writer from the signed token; anything else, or anything it
-  can't confirm, is the card. The change can't widen what the applet may do: the same grant to the letter, only its own
-  vault, nothing sent anywhere the card doesn't already say. The line says who changed it and when, and **Stop it** is
-  one tap.
-- **What is not covered, said plainly:** "your own AI" is any app connected by OAuth with write on that vault, for
-  the person's account (Claude, ChatGPT, or anything else they approved on Cloud's consent page). Code it changes
-  quietly gets everything the grant already gives, with no tap: the notes in its folders, writes stamped as the person
-  (through the app's sign-in), the files the person picks in it, the clipboard when they tap in it, saving to
-  Downloads, its storage on the device (never the microphone: an applet that asks for it always shows the card). Where the device's webview can't block the network
-  (approved code: Android, and the web app itself wherever its self-test finds frames can reach the network, as on
-  Cloud's own page today), a change of code inside the same grant could add a send of what the applet reads to the
-  internet, and `nothingNew` wouldn't see it: the grant is the same, only the code differs. A prompt-injected AI (one
-  that read hostile words somewhere) could then make an applet send what it reads without a tap. So there a change
-  never runs quietly: it shows the card, with its line about the internet (T-576, 2026-12-06 audit; this replaces the
-  residual accepted in pick 5). Quiet changes happen only where applets run sealed.
+Before, an applet whose code changed while it ran (its AI writing it, or one file of a folder applet) was taken off
+the screen mid-session and the card put in its place. Now the version this device allowed keeps running, and one line
+drawn by the shell, never by the applet, says *A new version of Rooms is ready · Review*. Its place on the bar gets a
+quiet dot. **Review** shows the card for the new version (what changed, what is **New**, or *It asks for no new
+permissions*); **Allow** runs it; **Keep current** (or Deny, or Back) returns to the version allowed. Where the person
+has words typed in it, the change still waits behind *Updates when you're done typing* first. An applet of several
+files written one by one says it once, when its files have been quiet 2.5 seconds.
+
+**The release kept** (`src/applet/approvedStore.ts`): each Allow (and each run of approved code) keeps the applet's
+approved release on this device, in IndexedDB, one per applet record (64 records and 24 MB at most, the oldest dropped
+first; one over 4 MB isn't kept). It holds everything both hashes cover: the record (code, extension, path and every
+field: the manifest, `opens`, `app`, `services`, `embeds`, `signals`, `techne`, …), each module it imports with its
+code, and what its embeds were judged on. At Allow it is the record and modules the card showed, held in memory, never
+read again from the hub.
+
+**When it runs.** Only when, worked out again from its own bytes (each imported module hashed again from its code), its
+grant key and code hash are the ones this device's Allow is for now (not revoked, not run out), and its asks hash is the
+one it was kept under. It runs under its own fields: a folder, a server or an app word the new version adds isn't given
+to it, before or after a reload. Its signed approval is checked as any applet's: one taken back, or a newer approval of
+other code, stops it. Revoke (here, in Settings, or taken back on another device) or its year running out stops it at
+once and forgets it; it never runs again. Where there is no release that passes (a new device, a release dropped, one
+never kept), the card shows, as before. A newer version already approved elsewhere (a signed approval, or on Cloud a
+carried Allow, of that exact version) runs as approved, with no review.
 
 What the server must guarantee for this to hold (relied on, not checked by the app): the writes a person or an app
 makes to a note (its body, fields, tags, or path, a move or a restore) restamp `lastUpdatedBy`/`lastUpdatedVia` from

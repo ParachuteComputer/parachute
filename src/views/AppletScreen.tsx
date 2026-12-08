@@ -3,7 +3,9 @@
 // - applets off on this device (the self-test hasn't passed): a calm line, nothing runs;
 // - its code is HTML, or one TSX/JSX module (code.ts) the app transpiles here, before the card, once per code hash; code
 //   that doesn't compile is refused with the reason, and nothing runs;
-// - never allowed, changed what it reaches, or changed code: the grant card; nothing runs until Allow;
+// - never allowed, changed what it reaches, or changed code: the grant card; nothing runs until Allow. Allowed here and
+//   changed since: the release this device kept of what it allowed runs, under its own fields, and the new version
+//   waits for Review (T-625, applet/approvedStore.ts);
 // - allowed: it runs only after a tap inside the app (a marked tap that led here, Allow, or Open), or when it is the
 //   person's home, chosen on this device and still named in their settings (shell/start.ts); otherwise it waits,
 //   stopped, with an Open button;
@@ -11,7 +13,7 @@
 //   loaded is the code that was allowed.
 // At its own address it is a kept screen (shell/kept.tsx): while it runs, the person's own code, it stays running hidden
 // when they go elsewhere, and shows again at once; hidden, it gets no tap and is told so (`shown`); shown again, its
-// note is read again, and changed code or a changed grant puts the card in its place.
+// note is read again, and changed code or a changed grant waits for review over the version allowed (below).
 // Open, its note is watched (the vault's live query): code changed elsewhere (by the person's AI, say) is read at once, as
 // when it is shown again; while the person has words typed in it, the change waits behind a line until they take it.
 import { approvalCoversSection } from "../applet/settingsSection";
@@ -498,8 +500,8 @@ export default function AppletScreen() {
   // its code changed while it is open (sims FINDINGS row 12): the rechecks above see only reads this screen makes again,
   // so a write made elsewhere while it runs (its AI changing it) went unseen until the person left and came back. Its
   // note is watched with the vault's live query (its exact path: one socket of its own while it is open); changed code
-  // is read from the hub at once and the screen rechecks, as being shown again does: the card shows over the old
-  // version, or (a quiet change, applet/useCarried.ts) the new one runs. While the person has words typed in it (the
+  // is read from the hub at once and the screen rechecks, as being shown again does: the version allowed keeps running
+  // with "A new version … is ready · Review" (T-625), or, with no release kept of it, the card. While the person has words typed in it (the
   // kit says so: modules/editing.ts), the new version waits behind a line until the words are gone or they tap. Its
   // fields changing reads nothing again here (the rechecks above, as before). The other rechecks (shown again, Try
   // again) don't wait for typed words, as before

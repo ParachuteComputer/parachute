@@ -12,6 +12,9 @@ const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 const card = (page: Page) => page.getByRole("region", { name: /is asking for access/ });
 const ready = (page: Page, name: string) => page.getByRole("status").filter({ hasText: `A new version of ${name} is ready` });
+// WALKTHROUGH_DIR: screenshots of each step, for the walkthrough (WALKTHROUGH.md)
+const SHOTS = process.env.WALKTHROUGH_DIR ?? "";
+const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}` }); };
 
 // reads the folder it was given and one it wasn't: what it may read shows which manifest it runs under
 const code = (version: string) => `import { useEffect, useState } from "react";
@@ -46,11 +49,15 @@ test("a changed applet keeps running what was allowed, under its own manifest, u
     await expect(card(page)).toBeVisible();
     // (T-616) the top bar has no Pin: it is in the ⋯ menu, also while the applet asks
     await expect(page.locator("header.bar").getByRole("button", { name: /Pin/ })).toHaveCount(0);
-    await (await menu(page, name)).getByRole("button", { name: "Pin to the bar" }).click();
+    const m = await menu(page, name);
+    await expect(m.getByRole("button", { name: "Pin to the bar" })).toBeVisible();
+    await shot(page, "01-pin-in-menu.png");
+    await m.getByRole("button", { name: "Pin to the bar" }).click();
     await expect(bar(page).getByRole("link", { name: new RegExp(name) })).toBeVisible();
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(frame(page).getByRole("heading", { name: "One" })).toBeVisible();
     await expect(frame(page).locator("#secret")).toHaveText(/^refused/);
+    await shot(page, "02-running.png");
 
     // its AI changes its code and asks to read the other folder: the version allowed keeps running, the same frame
     const before = await page.locator("iframe.applet-frame:visible").elementHandle();
@@ -61,6 +68,7 @@ test("a changed applet keeps running what was allowed, under its own manifest, u
     expect(await before!.evaluate((f) => f.isConnected)).toBe(true);
     // its place on the bar says a new version waits
     await expect(bar(page).getByRole("link", { name: new RegExp(`${name}.*a new version is ready`) })).toBeVisible();
+    await shot(page, "03-new-version-ready.png");
 
     // opened again cold: the release kept on this device runs, under its own manifest (the new folder refused)
     // (a reload is no tap: it waits for Open, as any applet does)
@@ -74,6 +82,7 @@ test("a changed applet keeps running what was allowed, under its own manifest, u
     await ready(page, name).getByRole("button", { name: "Review" }).click();
     await expect(card(page)).toBeVisible();
     await expect(card(page).getByText("New").first()).toBeVisible();
+    await shot(page, "04-review-card.png");
     await page.getByRole("status").filter({ hasText: `The new version of ${name}` }).getByRole("button", { name: "Keep current" }).click();
     await expect(frame(page).getByRole("heading", { name: "One" })).toBeVisible();
     await expect(ready(page, name)).toBeVisible();
@@ -82,6 +91,7 @@ test("a changed applet keeps running what was allowed, under its own manifest, u
     await card(page).getByRole("button", { name: /^Allow/ }).click();
     await expect(frame(page).getByRole("heading", { name: "Two" })).toBeVisible();
     await expect(frame(page).locator("#secret")).toHaveText("read 1");
+    await shot(page, "05-allowed.png");
     await expect(ready(page, name)).toHaveCount(0);
     await expect(bar(page).getByRole("link", { name: new RegExp(`${name}.*a new version is ready`) })).toHaveCount(0);
 
