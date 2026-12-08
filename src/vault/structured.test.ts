@@ -203,6 +203,8 @@ describe("YAML & JSON parsers, formatter, and unified validator", () => {
   it("validateStructured dispatches cleanly for csv, yaml, and json", () => {
     expect(validateStructured("json", '{"ok":true}').ok).toBe(true);
     expect(validateStructured("json", "{oops").ok).toBe(false);
+    // an empty record saves, whatever its format
+    for (const f of ["json", "yaml", "csv"] as const) expect(validateStructured(f, " \n").ok, f).toBe(true);
     expect(validateStructured("yaml", "k: v\n").ok).toBe(true);
     expect(validateStructured("yaml", "a: [1, 2\n").ok).toBe(false);
     expect(validateStructured("csv", "a,b\n1,2\n").ok).toBe(true);

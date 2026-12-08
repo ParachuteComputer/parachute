@@ -234,6 +234,35 @@ describe("Vault: native structured viewers (.csv, .yaml, .json) and untouched .m
     }));
   });
 
+  it("a structured save over words changed elsewhere asks Keep mine or Use theirs, never writing over them unasked", async () => {
+    current = makeRec({ id: "r-conf", path: "Data/prices", extension: "csv", title: "prices", body: "item,cost\nTwine,3\n" });
+    render(<Vault />);
+    await screen.findByText("1 row · 2 columns");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    updateFn.mockReset().mockRejectedValue(new Error("conflict: the record changed"));
+    fireEvent.change(box, { target: { value: "item,cost\nTwine,4\n" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Keep mine" });
+    expect(screen.getByRole("button", { name: "Use theirs" })).toBeTruthy();
+    expect(box.value).toBe("item,cost\nTwine,4\n");
+    // Save is not offered meanwhile, and ⌘ Enter writes nothing more
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(updateFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a big CSV a page at a time", async () => {
+    const rows = Array.from({ length: 1200 }, (_, i) => `r${i},${i}`).join("\n");
+    current = makeRec({ id: "r-big", path: "Data/big", extension: "csv", title: "big", body: `name,n\n${rows}\n` });
+    render(<Vault />);
+    await screen.findByText("1200 rows · 2 columns");
+    expect(document.querySelectorAll(".struct-table tbody tr")).toHaveLength(500);
+    fireEvent.click(screen.getByRole("button", { name: "Show 500 more of 700" }));
+    expect(document.querySelectorAll(".struct-table tbody tr")).toHaveLength(1000);
+  });
+
   it("leaves .md notes completely unchanged and unmarked", async () => {
     current = makeRec({
       id: "r-md",

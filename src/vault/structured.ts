@@ -265,6 +265,8 @@ export type ValidationResult = { ok: true } | { ok: false; error: string; line?:
 
 /** Parse-gate validator before saving a structured record. */
 export function validateStructured(format: StructuredFormat, text: string): ValidationResult {
+  // an empty record saves, whatever its format (as empty YAML and CSV do): it is a record with nothing in it yet
+  if (!text.trim()) return { ok: true };
   if (format === "json") {
     const r = parseJsonText(text);
     return r.ok ? { ok: true } : { ok: false, error: `Invalid JSON — ${r.error}`, line: r.line };

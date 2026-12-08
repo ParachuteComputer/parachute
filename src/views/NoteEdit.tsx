@@ -80,6 +80,8 @@ export default function NoteEdit() {
   const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, baseRev.current, v); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
+  // a structured record's words that don't parse (.csv, .yaml, .json): said apart from a save's error, and gone as they change
+  const [parseIssue, setParseIssue] = useState("");
   const [endedRec, setEndedRec] = useState<VaultRecord | null>(null);
   // the note changed elsewhere (an AI, another device, a transcript) since it was opened: the person's text stays, and they choose.
   // `conflictAt` / `conflictRev`: as the hub said (Keep mine works with them even if their version can't be read)
@@ -126,15 +128,16 @@ export default function NoteEdit() {
   const formatJson = () => {
     if (fmt !== "json") return;
     const res = formatJsonText(text);
-    if (!res.ok) { setError(`Invalid JSON — ${res.error}`); return; }
-    setError("");
+    if (!res.ok) { setParseIssue(`Invalid JSON — ${res.error}`); return; }
+    setParseIssue("");
     setText(res.formatted);
   };
   async function save(force = false) {
     if (!target || state === "saving") return;
     if (fmt) {
       const check = validateStructured(fmt, text);
-      if (!check.ok) { setError(check.error); return; }
+      if (!check.ok) { setParseIssue(check.error); return; }
+      setParseIssue("");
     }
     setState("saving"); setError(""); setEndedRec(null);
     const c = clientFor(target);
@@ -196,7 +199,8 @@ export default function NoteEdit() {
         </div>}
         {fmt && <p className="note-fmt-row"><span className="note-fmt-badge">{structuredBadge(fmt)}</span></p>}
         <textarea ref={box} className={fmt ? "note-text note-text-mono" : "note-text"} spellCheck={fmt ? false : undefined} aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
-          value={text} onChange={(e) => { if (error && !theirs && !conflictAt && !conflictRev) setError(""); setText(e.target.value); }} />
+          value={text} onChange={(e) => { setParseIssue(""); setText(e.target.value); }} />
+        {parseIssue && <div className="error" role="alert"><p>{parseIssue}</p></div>}
         {error && <div className="error" role="alert"><p>{error}</p>
           {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.key)}>Sign in again</Link></p>}
           {(theirs || conflictAt || conflictRev) && <>

@@ -986,7 +986,9 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   useEffect(() => vaults.watch(v.key, null, (e: { upsert?: Rec }) => { if (idRef.current && e.upsert?.id === idRef.current && editingRef.current === null) void load(); }), [v.key]);
   const fmt = r ? structuredFormatOf(r) : null;
   const isProtected = !!r && (!!r.own || isCodeRec(r));
-  const canWrite = mayChange(v) && !isProtected;
+  const canWrite = mayChange(v);
+  // its words: never code's or the app's own here (the hub refuses those changes too); its fields, place and sharing as before
+  const canEdit = canWrite && !isProtected;
   const change = async (c: Record<string, unknown>, done?: string) => {
     if (!r) return;
     try {
@@ -1146,7 +1148,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     if (!d || editingRef.current !== null) return;
     if (d.text === (got.body ?? "")) { setDraft(null); return; }
     // (a vault this person may no longer change: the words stay kept, not opened in a box that can't save)
-    if (!canWrite) return;
+    if (!canEdit) return;
     kept.current = got.body ?? ""; setState(""); setAsking(false); openDraft(d, got);
     if (typeof onBack === "function" && !backOff.current) backOff.current = onBack(() => leaveRef.current(), got.title);
   }, [got, id]);
@@ -1233,7 +1235,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   const discard = () => { setParseIssue(""); setDraft(null); toReading(); };
   // E reads to writing where the person is reading (a computer's keyboard; not while typing elsewhere)
   useEffect(() => {
-    if (editing !== null || !canWrite || !r) return;
+    if (editing !== null || !canEdit || !r) return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== "e" || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing) return;
       const t = (e.target as HTMLElement | null) ?? null;
@@ -1242,7 +1244,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [editing === null, canWrite, !!r]);
+  }, [editing === null, canEdit, !!r]);
   if (failed) return <><ReadProblem error={failed} v={v} onRetry={() => load()}>This record couldn't be read</ReadProblem></>;
   if (!r) return <Loading />;
   const isNew = !id;
@@ -1259,10 +1261,14 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
   const canCopy = typeof (app as { copy?: unknown }).copy === "function";
   const keepMine = async () => { try { const now: Rec = await vaults.get(v.key, idRef.current!); rRef.current = now; kept.current = now.body ?? ""; stuck.current = false; if (await saveWords()) setRestored(false); } catch (e) { toast(`Not saved: ${said(e)}`, { error: true }); } };
   const saveNow = async () => {
+    // a structured record's words go the way a note's do (saveOnce): only when they parse, and never over words changed
+    // elsewhere meanwhile, unasked (Keep mine, Use theirs)
     if (fmt) {
-      const check = validateStructured(fmt, editing ?? "");
-      if (!check.ok) { setParseIssue(check.issue); return; }
-      setParseIssue("");
+      setParseIssue(""); setBusy(true);
+      const ok = await saveWords();
+      setBusy(false);
+      if (ok && !stuck.current) { setDraft(null); toReading(); }
+      return;
     }
     setBusy(true);
     try { await change({ body: editing }, "Saved."); setDraft(null); toReading(); } catch { /* the words stay */ }
@@ -1285,7 +1291,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     : publishedNow ? (dirty ? "Published · Save to update" : "Published")
     : fmt ? (dirty ? `${structuredBadge(fmt)} · Save to update` : `Editing ${structuredBadge(fmt)}`)
     : dirty ? "Unsaved…" : state === "saved" ? "Saved" : "Editing";
-  const acts = !canWrite ? null
+  const acts = !canEdit ? null
     : editing === null ? <Button small onClick={write}>Edit</Button>
     : asking ? <><Button small onClick={discard}>Discard</Button><Button small kind="quiet" onClick={() => setAsking(false)}>Keep editing</Button></>
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
@@ -1320,7 +1326,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
             {/* reading is reading: a tap in the words selects, follows a link, opens a picture; Edit (or E) writes */}
             <div className={`words${!fmt && saysItsName(r) && opensWithItsName(r.body ?? "") ? " named" : ""}${wrote ? " again" : ""}`} ref={words}>
               {fmt
-                ? <StructuredView format={fmt} body={r.body ?? ""} canWrite={canWrite} onStartWriting={write} />
+                ? <StructuredView format={fmt} body={r.body ?? ""} canWrite={canEdit} onStartWriting={write} />
                 : (r.body ?? "").trim() ? <Note body={r.body ?? ""} path={r.path} tags={[...r.types, ...r.tags]} fields={r.fields} fetchBlob={pictures} linkExists={r.links ? (t) => !!linkTo(t) : undefined} onLink={(target) => {
                   const hit = linkTo(target);
                   // (followed: Back comes back here, where it was read)
@@ -1330,7 +1336,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
                   if (links_.parse(target) || /^(https?:|mailto:)/i.test(target)) { void links_.follow(target); return; }
                   // a [[name]] of no note here yet: said, not a tap that does nothing
                   toast(`No note named “${target}” yet.`);
-                }} /> : canWrite ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
+                }} /> : canEdit ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
             {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
           </>}

@@ -20,7 +20,7 @@ describe("Vault's readers and the app's read the same", () => {
   it("JSON", () => { for (const t of JSONS) expect(same(applet.parseJsonText(t) as never), t).toEqual(same(app.parseJsonText(t) as never)); });
   it("YAML", () => { for (const t of YAMLS) expect(same(applet.parseYamlText(t) as never), t).toEqual(same(app.parseYamlText(t) as never)); });
   it("the parse gate and the format badge", () => {
-    for (const [f, t] of [["csv", 'a\n"open'], ["json", '{"a":1,}'], ["yaml", "a: [1"], ["json", "{}"]] as const) {
+    for (const [f, t] of [["csv", 'a\n"open'], ["json", '{"a":1,}'], ["yaml", "a: [1"], ["json", "{}"], ["json", ""], ["json", "  \n"]] as const) {
       const a = applet.validateStructured(f, t) as { ok: boolean; issue?: string }, b = app.validateStructured(f, t);
       expect(a.ok, t).toBe(b.ok);
       if (!a.ok && !b.ok) expect(a.issue).toBe(b.error);

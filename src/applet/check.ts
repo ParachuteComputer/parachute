@@ -6,7 +6,7 @@ import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, stringsAfter } from "./imports.ts";
 import { PART_LEVEL, PART_NAMES } from "./kits/modules.ts";
-import { APP_LEVEL, FILES_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { APP_LEVEL, FILES_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { MAX_CODE_CHARS } from "../vault/limited.ts";
 
@@ -127,6 +127,8 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
     const clean = withoutComments(record.body);
 
     // 4. Transpile with sucrase (the app's own compiler), then the imports the frame's loader will be asked for
+    // (whether it, or a file of its, imports yaml: an older app has no yaml to give)
+    let yaml = false;
     const compiled = await transpile(record.body, kind);
     if (!compiled.ok) {
       errors.push(`code does not compile: ${compiled.error}`);
@@ -140,6 +142,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       // resolves before it runs anything, read from the source as the frame reads them (importsOf): an unused or
       // `import type` component import is gone from the compiled code but the frame still refuses or resolves it.
       imports = requiresOf(compiled.js);
+      if (imports.includes("yaml")) yaml = true;
       const frameIds = importsOf(record.body);
       for (const spec of imports) {
         if ((PROVIDED_IMPORTS as readonly string[]).includes(spec)) continue;
@@ -200,6 +203,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
         if (!out.ok) { errors.push(`file "${name}" does not compile: ${out.error}`); continue; }
         if (importsOf(f.body).length) errors.push(`file "${name}" imports a component: only the applet's main record may`);
         for (const r of requiresOf(out.js)) {
+          if (r === "yaml") yaml = true;
           if ((PROVIDED_IMPORTS as readonly string[]).includes(r)) continue;
           if (r.startsWith(".")) { if (!filesOf(f.body).includes(r)) errors.push(`file "${name}" requires "${r}" without importing it: the frame loads a file only for \`import … from "${r}"\``); continue; }
           errors.push(`file "${name}" imports "${r}": a file may import only ${PROVIDED_IMPORTS.join(", ")} and the applet's other files`);
@@ -209,6 +213,7 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       for (const f of record.files ?? []) if (![...used].some((s) => fileName(s) === f.name)) warnings.push(`file "${f.name}" is in its folder, and nothing imports it`);
       if (levelNeeded(meta.needs) < FILES_LEVEL) errors.push(`an applet of several files needs app level ${FILES_LEVEL}: add "needs": ${FILES_LEVEL} in fields, so an older app says to update rather than failing`);
     }
+    if (yaml && levelNeeded(meta.needs) < YAML_LEVEL) errors.push(`it imports yaml, which needs app level ${YAML_LEVEL}: add "needs": ${YAML_LEVEL} in fields, so an older app says to update rather than failing`);
   }
 
   return { ok: errors.length === 0, errors, warnings, conformance, imports, entry, bytes };

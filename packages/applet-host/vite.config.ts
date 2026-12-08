@@ -11,7 +11,7 @@ import app from "../../vite.config";
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const pkg = JSON.parse(readFileSync(here("./package.json"), "utf8")) as { version: string };
 const out = here("./dist");
-// the app's kit plugins, by name (virtual:react-kit, virtual:vault-client-kit, virtual:react-note-kit, virtual:frame-kit)
+// the app's kit plugins, by name (virtual:react-kit, virtual:vault-client-kit, virtual:react-note-kit, virtual:yaml-kit, virtual:frame-kit)
 const kits = ((app as { plugins?: PluginOption[] }).plugins ?? []).flat().filter((p): p is Plugin => !!p && typeof p === "object" && "name" in p && String(p.name).startsWith("virtual:"));
 
 // after Vite has written the build (so every chunk is final), fold the scripts and styles into the page, one file

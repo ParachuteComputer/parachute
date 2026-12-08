@@ -261,6 +261,8 @@ export function formatJsonText(text: string): { ok: true; formatted: string } | 
 }
 
 export function validateStructured(format: StructuredFormat, text: string): { ok: true } | { ok: false; issue: string } {
+  // an empty record saves, whatever its format (as empty YAML and CSV do): it is a record with nothing in it yet
+  if (!text.trim()) return { ok: true };
   if (format === "json") {
     const r = parseJsonText(text);
     return r.ok ? { ok: true } : { ok: false, issue: `Invalid JSON — ${r.issue}` };
@@ -325,12 +327,17 @@ function StructToolbar({
 
 // ── CSV Table View ──
 
+const ROWS_AT_ONCE = 500;
+
 function CsvView({ body }: { body: string }) {
   const parsed = useMemo(() => parseCsv(body), [body]);
   const [mode, setMode] = useState<"view" | "source">("view");
   const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null);
 
-  const colCount = parsed.ok ? Math.max(parsed.headers.length, ...parsed.rows.map((r) => r.length)) : 0;
+  // (a loop, not Math.max(...rows): a file of 150,000 rows is more arguments than a call takes)
+  const colCount = useMemo(() => { if (!parsed.ok) return 0; let n = parsed.headers.length; for (const r of parsed.rows) if (r.length > n) n = r.length; return n; }, [parsed]);
+  // the rows drawn: a page at a time, so a big export opens at once
+  const [shown, setShown] = useState(ROWS_AT_ONCE);
   const headers = useMemo(
     () => (parsed.ok ? Array.from({ length: colCount }, (_, i) => parsed.headers[i] ?? "") : []),
     [parsed, colCount],
@@ -412,7 +419,7 @@ function CsvView({ body }: { body: string }) {
                   <td colSpan={Math.max(1, colCount)} className="struct-empty-cell">No data rows.</td>
                 </tr>
               ) : (
-                displayRows.map((row, ri) => (
+                displayRows.slice(0, shown).map((row, ri) => (
                   <tr key={ri}>
                     {headers.map((_, ci) => {
                       const val = row[ci] ?? "";
@@ -427,6 +434,7 @@ function CsvView({ body }: { body: string }) {
               )}
             </tbody>
           </table>
+          {displayRows.length > shown && <Button small kind="quiet" onClick={() => setShown((n) => n + ROWS_AT_ONCE)}>{`Show ${Math.min(ROWS_AT_ONCE, displayRows.length - shown)} more of ${displayRows.length - shown}`}</Button>}
         </div>
       )}
     </div>
@@ -471,6 +479,9 @@ function ScalarView({ value }: { value: unknown }) {
   return <span className="struct-val struct-str">{s}</span>;
 }
 
+/** How many items of a list the tree draws (Source has them all): a long one would draw every item. */
+const ITEMS_AT_ONCE = 200;
+
 function isPlainCollection(v: unknown): v is Record<string, unknown> | unknown[] {
   return v !== null && typeof v === "object" && !(v instanceof Date);
 }
@@ -496,7 +507,7 @@ function StructuredNode({ value, depth = 0, label }: { value: unknown; depth?: n
     }
     const body = (
       <div className="struct-seq">
-        {value.map((item, idx) => (
+        {value.slice(0, ITEMS_AT_ONCE).map((item, idx) => (
           <div key={idx} className="struct-seq-item">
             <span className="struct-idx">{idx}</span>
             <div className="struct-seq-val">
@@ -504,6 +515,7 @@ function StructuredNode({ value, depth = 0, label }: { value: unknown; depth?: n
             </div>
           </div>
         ))}
+        {value.length > ITEMS_AT_ONCE && <p className="struct-count">{`and ${value.length - ITEMS_AT_ONCE} more: Source has them all`}</p>}
       </div>
     );
     if (depth === 0 && label === undefined && value.length <= 20) return body;
