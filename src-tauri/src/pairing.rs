@@ -13,16 +13,17 @@
 use std::time::Duration;
 
 use buzz_core::kind::KIND_PAIRING;
-use buzz_core::pairing::{qr::decode_qr, AbortReason, PairingError, PairingSession, PayloadType, SessionState};
+use buzz_core::pairing::{qr::{decode_qr, encode_qr}, AbortReason, PairingError, PairingSession, PayloadType, SessionState};
 use buzz_ws_client::{NostrWsConnection, RelayMessage, WsClientError};
 use nostr::{Event, EventBuilder, Keys, PublicKey, RelayUrl};
 use serde::Serialize;
 use serde_json::json;
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::sync::{oneshot, Mutex};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+use crate::door::Refusal;
 use crate::key::{KeyInfo, KeyState};
 
 /// The whole pairing's budget, as buzz-core's session timeout.
@@ -149,18 +150,42 @@ pub async fn start(uri: &str) -> Result<Pending, String> {
         .map_err(|_| "The pairing relay couldn't be reached.".to_string())?
         .map_err(ws)?;
     maybe_auth(&mut conn, &session, &relay).await?;
+    // the subscription must be live on the relay before the offer goes out
+    subscribe(&mut conn, &session, deadline).await?;
+    publish(&mut conn, &offer).await?;
+    Ok(Pending { session, conn, sas, deadline })
+}
+
+/// The next pairing event for this session; an abort from the other device ends the wait with its reason.
+async fn next_pairing_event(conn: &mut NostrWsConnection, session: &mut PairingSession, deadline: Instant) -> Result<Event, String> {
+    loop {
+        match conn.next_event(remaining(deadline)?).await {
+            Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
+                if let Ok(reason) = session.handle_abort(&event) {
+                    return Err(format!("The other device stopped the pairing: {}.", abort_text(reason)));
+                }
+                return Ok(*event);
+            }
+            Ok(RelayMessage::Ok(ok)) if !ok.accepted => return Err("The pairing relay refused a message.".into()),
+            Ok(RelayMessage::Closed { subscription_id, .. }) if subscription_id == SUB_ID => return Err("The pairing relay closed the pairing.".into()),
+            Ok(_) => {}
+            Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
+            Err(e) => return Err(ws(e)),
+        }
+    }
+}
+
+/// Subscribe to this session's pairing events and wait until the relay says the subscription is live.
+async fn subscribe(conn: &mut NostrWsConnection, session: &PairingSession, deadline: Instant) -> Result<(), String> {
     let filter = json!({ "kinds": [KIND_PAIRING], "#p": [session.pubkey().to_hex()] });
     conn.send_raw(&json!(["REQ", SUB_ID, filter])).await.map_err(ws)?;
-    // the subscription must be live on the relay before the offer goes out
     loop {
         match conn.next_event(remaining(deadline)?).await.map_err(ws)? {
-            RelayMessage::Eose { subscription_id } if subscription_id == SUB_ID => break,
+            RelayMessage::Eose { subscription_id } if subscription_id == SUB_ID => return Ok(()),
             RelayMessage::Closed { subscription_id, .. } if subscription_id == SUB_ID => return Err("The pairing relay closed the pairing.".into()),
             _ => {}
         }
     }
-    publish(&mut conn, &offer).await?;
-    Ok(Pending { session, conn, sas, deadline })
 }
 
 impl Pending {
@@ -169,21 +194,7 @@ impl Pending {
     }
 
     async fn next_pairing_event(&mut self) -> Result<Event, String> {
-        loop {
-            match self.conn.next_event(remaining(self.deadline)?).await {
-                Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
-                    if let Ok(reason) = self.session.handle_abort(&event) {
-                        return Err(format!("The other device stopped the pairing: {}.", abort_text(reason)));
-                    }
-                    return Ok(*event);
-                }
-                Ok(RelayMessage::Ok(ok)) if !ok.accepted => return Err("The pairing relay refused a message.".into()),
-                Ok(RelayMessage::Closed { subscription_id, .. }) if subscription_id == SUB_ID => return Err("The pairing relay closed the pairing.".into()),
-                Ok(_) => {}
-                Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
-                Err(e) => return Err(ws(e)),
-            }
-        }
+        next_pairing_event(&mut self.conn, &mut self.session, self.deadline).await
     }
 
     /// The next pairing event, unless the person stops first. A dropped stop sender is not a stop: the finished
@@ -364,6 +375,394 @@ pub async fn pair_cancel(pairing: State<'_, PairState>, id: u64, codes_differ: b
     }
     Ok(())
 }
+
+// ── Sending: this device has the key and gives it to another (Settings → Your key → Pair another device) ──
+//
+// The Uni app's "Pair a device", run here: this device shows a pairing link (a QR code), the other device scans or pastes
+// it and answers with an offer, both show a 6-digit code, the person checks they match, the device unlock (and this
+// device's passcode when it keeps one) passes, and only then is the key read from the store and sent, encrypted to the
+// other device, as a bare nsec (NIP-AB's own payload; pairing.rs's receiving side above takes it). The web side gets the
+// link, the code and how it went, never the key.
+
+/// The pairing relay a link from this device names: Buzz's, the one the Uni app and Buzz desktop use.
+pub const RELAY: &str = "wss://pairing.buzz.xyz";
+
+const TIMED_OUT: &str = "The pairing timed out. Start again.";
+const NOT_SENT: &str = "Nothing was sent.";
+
+/// The next pairing event, unless the person stops first. A dropped stop sender is not a stop (see `Pending::next_or_stop`).
+async fn next_or_stop(conn: &mut NostrWsConnection, session: &mut PairingSession, deadline: Instant, stop: &mut Option<oneshot::Receiver<()>>) -> Result<Event, String> {
+    let stopped = match stop.as_mut() {
+        None => return next_pairing_event(conn, session, deadline).await,
+        Some(rx) => tokio::select! {
+            ev = next_pairing_event(conn, session, deadline) => return ev,
+            r = rx => r.is_ok(),
+        },
+    };
+    if stopped {
+        return Err(STOPPED.into());
+    }
+    *stop = None;
+    next_pairing_event(conn, session, deadline).await
+}
+
+/// A pairing this device is sending: the link is out; then the other device's code; then the key.
+pub struct Outgoing {
+    session: PairingSession,
+    conn: NostrWsConnection,
+    deadline: Instant,
+}
+
+/// Step 1: a new session on `relay`, connected and subscribed. Returns the link for the other device.
+pub async fn open(relay: &str) -> Result<(Outgoing, String), String> {
+    check_relay(relay)?;
+    let deadline = Instant::now() + SESSION_TIMEOUT;
+    let (session, qr) = PairingSession::new_source(relay.to_string());
+    let link = encode_qr(&qr);
+    let mut conn = tokio::time::timeout(remaining(deadline)?, NostrWsConnection::connect(relay))
+        .await
+        .map_err(|_| "The pairing relay couldn't be reached.".to_string())?
+        .map_err(ws)?;
+    maybe_auth(&mut conn, &session, relay).await?;
+    subscribe(&mut conn, &session, deadline).await?;
+    Ok((Outgoing { session, conn, deadline }, link))
+}
+
+impl Outgoing {
+    /// Step 2: wait for the other device to answer the link. Returns the code both devices show. Junk is skipped.
+    pub async fn offer(&mut self, stop: &mut Option<oneshot::Receiver<()>>) -> Result<String, String> {
+        loop {
+            let ev = next_or_stop(&mut self.conn, &mut self.session, self.deadline, stop).await?;
+            match self.session.handle_offer(&ev) {
+                Ok(sas) => return Ok(sas),
+                Err(PairingError::SessionExpired) => return Err(TIMED_OUT.into()),
+                Err(_) => continue,
+            }
+        }
+    }
+
+    /// Whether the other device has answered (its code is known): only then can the key go.
+    pub fn answered(&self) -> bool {
+        matches!(self.session.state(), SessionState::Confirming)
+    }
+
+    /// Step 3, once the person said the codes match and the unlock passed: send `nsec`, then wait until the other device
+    /// says it kept it. On any failure the other device hears an abort. `stop` ends the wait (the key may have gone).
+    pub async fn send(mut self, nsec: Zeroizing<String>, mut stop: Option<oneshot::Receiver<()>>) -> Result<(), String> {
+        let mut sent = false;
+        let result = self.transfer(nsec, &mut sent, &mut stop).await;
+        if let Err(why) = &result {
+            let reason = if why == STOPPED { AbortReason::UserDenied } else { AbortReason::ProtocolError };
+            if !matches!(self.session.state(), SessionState::Aborted | SessionState::Completed) {
+                if let Ok(Some(ev)) = self.session.abort(reason) {
+                    let _ = publish(&mut self.conn, &ev).await;
+                }
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
+        // once the key has gone, the words say so: the other device may have kept it
+        result.map_err(|why| if sent { format!("Your key was sent, but the other device didn't say it kept it ({}). Check the other device.", why.trim_end_matches('.')) } else { why })
+    }
+
+    async fn transfer(&mut self, nsec: Zeroizing<String>, sent: &mut bool, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), String> {
+        if !self.answered() {
+            return Err(format!("The other device hasn't answered yet. {NOT_SENT}"));
+        }
+        let confirm = self.session.confirm_sas().map_err(|e| match e {
+            PairingError::SessionExpired => TIMED_OUT.to_string(),
+            _ => format!("The pairing couldn't continue. {NOT_SENT}"),
+        })?;
+        let payload = self.session.send_payload(PayloadType::Nsec, nsec).map_err(|e| match e {
+            PairingError::SessionExpired => TIMED_OUT.to_string(),
+            _ => format!("The pairing couldn't continue. {NOT_SENT}"),
+        })?;
+        publish(&mut self.conn, &confirm).await?;
+        *sent = true;
+        publish(&mut self.conn, &payload).await?;
+        loop {
+            let ev = next_or_stop(&mut self.conn, &mut self.session, self.deadline, stop).await?;
+            match self.session.handle_complete(&ev) {
+                Ok(()) => return Ok(()),
+                Err(_) if matches!(self.session.state(), SessionState::Aborted) => return Err("The other device couldn't keep it.".into()),
+                Err(PairingError::SessionExpired) => return Err(TIMED_OUT.into()),
+                Err(_) => continue,
+            }
+        }
+    }
+
+    /// The person declined (codes differ, or cancel), or the pairing was left: tell the other device, if it answered.
+    pub async fn cancel(mut self, codes_differ: bool) {
+        let reason = if codes_differ { AbortReason::SasMismatch } else { AbortReason::UserDenied };
+        if let Ok(Some(ev)) = self.session.abort(reason) {
+            let _ = publish(&mut self.conn, &ev).await;
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
+    }
+}
+
+/// The pairing this device is sending, if any: between steps in `idle`, or in a step (waiting for the other device, or
+/// for the unlock) with a way to stop it in `busy`. Each start gets an id, so a late call from an earlier screen can't
+/// touch a newer pairing. A pairing left between steps is ended after `SESSION_TIMEOUT` (`expire`).
+#[derive(Default)]
+pub struct SendState {
+    next_id: std::sync::atomic::AtomicU64,
+    idle: Mutex<Option<(u64, Outgoing)>>,
+    busy: Mutex<Option<(u64, oneshot::Sender<()>)>>,
+}
+
+impl SendState {
+    /// End whatever pairing is under way, then open a new one on `relay`: its id and link.
+    pub async fn start(&self, relay: &str) -> Result<(u64, String), String> {
+        self.end_all().await;
+        let (out, link) = open(relay).await?;
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let raced = self.idle.lock().await.replace((id, out));
+        if let Some((_, raced)) = raced {
+            raced.cancel(false).await;
+        }
+        Ok((id, link))
+    }
+
+    async fn end_all(&self) {
+        if let Some((_, stop)) = self.busy.lock().await.take() {
+            let _ = stop.send(());
+        }
+        let old = self.idle.lock().await.take();
+        if let Some((_, old)) = old {
+            old.cancel(false).await;
+        }
+    }
+
+    /// Take pairing `id` out to work on, with a stop in `busy` before it leaves `idle` (so a cancel finds one or the other).
+    async fn take(&self, id: u64) -> Option<(Outgoing, oneshot::Receiver<()>)> {
+        let mut slot = self.idle.lock().await;
+        match slot.take() {
+            Some((held, out)) if held == id => {
+                let (stop, stopped) = oneshot::channel();
+                if let Some((_, older)) = self.busy.lock().await.replace((id, stop)) {
+                    let _ = older.send(());
+                }
+                Some((out, stopped))
+            }
+            other => {
+                *slot = other;
+                None
+            }
+        }
+    }
+
+    /// Put pairing `id` back between steps, unless it was stopped meanwhile (then it is cancelled).
+    async fn put_back(&self, id: u64, out: Outgoing, mut stopped: oneshot::Receiver<()>) -> Result<(), String> {
+        let mut slot = self.idle.lock().await;
+        let mut busy = self.busy.lock().await;
+        let ours = matches!(*busy, Some((held, _)) if held == id);
+        if ours {
+            busy.take();
+        }
+        if !ours || stopped.try_recv().is_ok() {
+            drop((slot, busy));
+            out.cancel(false).await;
+            return Err(STOPPED.into());
+        }
+        *slot = Some((id, out));
+        Ok(())
+    }
+
+    async fn done(&self, id: u64) {
+        let mut busy = self.busy.lock().await;
+        if matches!(*busy, Some((held, _)) if held == id) {
+            busy.take();
+        }
+    }
+
+    /// Step 2: wait for the other device to answer pairing `id`; the code both show.
+    pub async fn code(&self, id: u64) -> Result<String, String> {
+        let (mut out, stopped) = self.take(id).await.ok_or_else(|| "No pairing is waiting. Start again.".to_string())?;
+        let mut stop = Some(stopped);
+        match out.offer(&mut stop).await {
+            Ok(sas) => {
+                // a dropped stop (the stop was fired and taken) still counts as stopped in put_back
+                let stopped = stop.unwrap_or_else(|| oneshot::channel().1);
+                self.put_back(id, out, stopped).await.map(|()| sas)
+            }
+            Err(why) => {
+                out.cancel(false).await;
+                self.done(id).await;
+                Err(why)
+            }
+        }
+    }
+
+    /// Step 3: once `unlock` passes, read the key with `key` and send it; the public key that went. `unlock` refusing
+    /// leaves the pairing as it was (the person can try again or cancel); the key is never read before it passes.
+    pub async fn confirm<U, K, KFut>(&self, id: u64, unlock: U, key: K) -> Result<KeyInfo, Refusal>
+    where
+        U: std::future::Future<Output = Result<(), Refusal>>,
+        K: FnOnce() -> KFut,
+        KFut: std::future::Future<Output = Result<Keys, String>>,
+    {
+        let refused = |m: String| Refusal { code: "pairing", message: m };
+        let (out, mut stopped) = self.take(id).await.ok_or_else(|| refused("No pairing is waiting. Start again.".into()))?;
+        if !out.answered() {
+            self.put_back(id, out, stopped).await.map_err(refused)?;
+            return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
+        }
+        if let Err(r) = unlock.await {
+            self.put_back(id, out, stopped).await.map_err(refused)?;
+            return Err(r);
+        }
+        // the person cancelled while the unlock showed: nothing goes
+        if stopped.try_recv().is_ok() {
+            out.cancel(false).await;
+            self.done(id).await;
+            return Err(refused(format!("The pairing was stopped. {NOT_SENT}")));
+        }
+        let keys = match key().await {
+            Ok(k) => k,
+            Err(m) => {
+                out.cancel(false).await;
+                self.done(id).await;
+                return Err(Refusal { code: "no_key", message: m });
+            }
+        };
+        let nsec = crate::key::recovery_text(&keys).map_err(refused)?;
+        let info = KeyInfo::of(&keys);
+        drop(keys);
+        let result = out.send(nsec, Some(stopped)).await;
+        self.done(id).await;
+        result.map(|()| info).map_err(refused)
+    }
+
+    /// Stop pairing `id` wherever it is (the other device hears why, once it has answered).
+    pub async fn cancel(&self, id: u64, codes_differ: bool) {
+        let out = {
+            let mut slot = self.idle.lock().await;
+            let mut busy = self.busy.lock().await;
+            if matches!(*busy, Some((held, _)) if held == id) {
+                if let Some((_, stop)) = busy.take() {
+                    let _ = stop.send(());
+                }
+            }
+            match slot.take() {
+                Some((held, out)) if held == id => Some(out),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        if let Some(out) = out {
+            out.cancel(codes_differ).await;
+        }
+    }
+
+    /// A pairing left between steps past its time is ended, its connection closed.
+    pub async fn expire(&self, id: u64) {
+        let out = {
+            let mut slot = self.idle.lock().await;
+            match slot.take() {
+                Some((held, out)) if held == id => Some(out),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        };
+        if let Some(out) = out {
+            out.cancel(false).await;
+        }
+    }
+
+    /// Is a pairing held between steps? (Tests.)
+    pub async fn holds(&self) -> bool {
+        self.idle.lock().await.is_some()
+    }
+}
+
+/// What the web side gets when a pairing starts: its id, the link for the other device and the link as a QR code (SVG).
+#[derive(Serialize)]
+pub struct SendStarted {
+    id: u64,
+    link: String,
+    qr: String,
+}
+
+/// The link as a QR code, an SVG the screen shows as an image.
+pub fn qr_svg(link: &str) -> Result<String, String> {
+    let code = qrcode::QrCode::with_error_correction_level(link.as_bytes(), qrcode::EcLevel::M).map_err(|_| "The QR code couldn't be made.".to_string())?;
+    Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).quiet_zone(true).build())
+}
+
+/// Pair another device: start sending this device's key. Needs a key here and Parachute unlocked; the key itself is not
+/// read until `pair_send_confirm`.
+#[tauri::command]
+pub async fn pair_send_start<R: Runtime>(
+    app: AppHandle<R>,
+    keys: State<'_, KeyState>,
+    levels: State<'_, crate::levels::LevelsState>,
+    sending: State<'_, SendState>,
+) -> Result<SendStarted, Refusal> {
+    if !keys.holds(&app).await.map_err(|m| Refusal { code: "no_key", message: m })? {
+        return Err(Refusal { code: "no_key", message: "This device has no key.".into() });
+    }
+    if levels.locked(&app).await? {
+        return Err(Refusal { code: "locked", message: "Parachute is locked. Unlock it first.".into() });
+    }
+    let (id, link) = sending.start(RELAY).await.map_err(|m| Refusal { code: "pairing", message: m })?;
+    let qr = qr_svg(&link).map_err(|m| Refusal { code: "pairing", message: m })?;
+    // a pairing left between steps doesn't hold its connection past its time
+    let later = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SESSION_TIMEOUT + Duration::from_secs(5)).await;
+        if let Some(sending) = later.try_state::<SendState>() {
+            sending.expire(id).await;
+        }
+    });
+    Ok(SendStarted { id, link, qr })
+}
+
+/// Wait for the other device to answer: the 6-digit code both devices show.
+#[tauri::command]
+pub async fn pair_send_code(sending: State<'_, SendState>, id: u64) -> Result<String, String> {
+    sending.code(id).await
+}
+
+/// The codes match: after this device's passcode (when it keeps one) and the device unlock, send the key. Returns the
+/// public key that went; the key itself never comes to the web side.
+#[tauri::command]
+pub async fn pair_send_confirm<R: Runtime>(
+    app: AppHandle<R>,
+    keys: State<'_, KeyState>,
+    ring: State<'_, crate::keyring::KeyringState>,
+    levels: State<'_, crate::levels::LevelsState>,
+    sending: State<'_, SendState>,
+    id: u64,
+    passcode: Option<String>,
+) -> Result<KeyInfo, Refusal> {
+    let passcode = passcode.map(Zeroizing::new);
+    let ask = crate::key::Unlock {
+        subject: SEND_SUBJECT,
+        title: "Send your key",
+        reason: "Parachute will send your key to the other device. It can then act as you.",
+        cancelled: "The device unlock was cancelled, so nothing was sent.",
+    };
+    let unlock = crate::key::secret_gate(&app, &ring, &levels, passcode.as_ref().map(|p| p.as_str()), ask);
+    let keys = keys.inner();
+    let app = &app;
+    sending
+        .confirm(id, unlock, || async move { keys.get(app).await?.ok_or_else(|| "This device has no key.".to_string()) })
+        .await
+}
+
+/// Stop sending pairing `id`.
+#[tauri::command]
+pub async fn pair_send_cancel(sending: State<'_, SendState>, id: u64, codes_differ: bool) -> Result<(), String> {
+    sending.cancel(id, codes_differ).await;
+    Ok(())
+}
+
+/// The unlock's subject for sending the key: never an applet's, so its grace covers no applet's card.
+const SEND_SUBJECT: &str = "key-pair-send";
 
 #[cfg(test)]
 mod tests {
