@@ -2,7 +2,7 @@
 // the first vault, makes it with the account door's `create-vault`, ends the token, and asks for the new vault as home.
 // The hub is answered here (the app doesn't control it); the app's own sign-in code runs as it is.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { finishStep, SignInEnded, type FirstVault } from "./signInFlow";
+import { finishStep, SignInEnded, startShared, type FirstVault } from "./signInFlow";
 import { HubRefused, type Parachute } from "./parachute";
 import { forgetWhoseCache, setWhose, whoseOf, whoseSaid } from "./whose";
 import { resetNewVaults } from "./newVaults";
@@ -315,5 +315,43 @@ describe("auto-picking the home vault from server metadata (T-617)", () => {
     expect("pick" in next).toBe(true);
     if (!("pick" in next)) return;
     expect(next.pick.mine).toEqual(["work"]);
+  });
+});
+
+describe("native shell Cloud shared-only account and startShared (P0-1 & P0-2)", () => {
+  afterEach(() => { delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; });
+
+  it("in native shell on Cloud when an account has only shared vaults, directs the user to their browser instead of starting a doomed sign-in (P0-2)", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${HUB}/oauth/token`) return json({ access_token: "acc", refresh_token: "ref", scope: "account:u1:vaults:*:read", token_type: "Bearer" });
+      if (url === `${HUB}/oauth/revoke`) return new Response("", { status: 200 });
+      if (url === `${HUB}/account/mcp`) {
+        const call = JSON.parse(String(init?.body)) as { params: { name: string } };
+        if (call.params.name === "list-vaults") {
+          return json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ vaults: [], shared: [{ name: "recipes", level: "read", may: "read" }] }) }] } });
+        }
+      }
+      return new Response("not here", { status: 404 });
+    }));
+    listingStep("mine");
+
+    await expect(finishStep("code", "s1")).rejects.toThrow(/browser/i);
+  });
+
+  it("startShared sets back to /vault?vault=<key> so OAuth returns directly to the shared vault (P0-1)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (url === `${HUB}/.well-known/parachute-account`) return json({ issuer: HUB, account_mcp_endpoint: `${HUB}/account/mcp`, vault_url_template: `${HUB}/vault/{name}`, door: "cloud" });
+      if (url === `${HUB}/.well-known/oauth-authorization-server`) return json({ issuer: HUB, authorization_endpoint: `${HUB}/oauth/authorize`, token_endpoint: `${HUB}/oauth/token`, registration_endpoint: `${HUB}/oauth/register`, code_challenge_methods_supported: ["S256"] });
+      if (url === `${HUB}/oauth/register`) return json({ client_id: "c2" }, 201);
+      return new Response("not here", { status: 404 });
+    }));
+    await startShared(HUB, "recipes", "read");
+    const pending = JSON.parse(localStorage.getItem(PENDING)!) as { back?: string };
+    expect(pending.back).toBe("/vault?vault=recipes");
   });
 });

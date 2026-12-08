@@ -1,7 +1,7 @@
 // An invite link, as the hub makes it (core share-invites.ts): `<hub>/invite#<code>`. The app takes the hub and the code
 // from it and nothing else; anything else isn't an invite.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { copyOf, inviteTo, leaveVault, parseInviteLink, signInHubFor } from "./sharing";
+import { copyOf, endAccess, inviteTo, leaveVault, parseInviteLink, signInHubFor, takeBackInvite, vaultPeople } from "./sharing";
 import { setWhose } from "./whose";
 import { findVault, saveVault } from "./store";
 
@@ -117,5 +117,27 @@ describe("an invite by email, as Cloud answers it", () => {
   it("someone already in the vault: by the name you gave them", async () => {
     cloud({ invites: () => new Response(JSON.stringify({ error: "already_member", message: "priya@example.com is on shared already." }), { status: 409 }) });
     await expect(inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" })).rejects.toThrow("Priya is in shared already.");
+  });
+
+  it("preserves can on pending Cloud invites and returns false on 404 for takeBackInvite / endAccess (P1-5)", async () => {
+    cloud({
+      invites: () => new Response(JSON.stringify({
+        people: [],
+        invites: [
+          { id: "inv-r", name: "Bo", email: "bo@example.com", can: "read", expires_at: "2026-12-14T00:00:00Z" },
+          { id: "inv-w", name: "Priya", email: "priya@example.com", can: "write", expires_at: "2026-12-14T00:00:00Z" },
+        ],
+      }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const p = await vaultPeople(findVault("shared")!);
+    expect(p.people).toEqual([]);
+    expect(p.invites).toEqual([
+      { id: "inv-r", name: "Bo", email: "bo@example.com", can: "read", expires_at: "2026-12-14T00:00:00Z" },
+      { id: "inv-w", name: "Priya", email: "priya@example.com", can: "write", expires_at: "2026-12-14T00:00:00Z" },
+    ]);
+
+    cloud({ invites: () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } }) });
+    await expect(takeBackInvite(findVault("shared")!, "inv-r")).resolves.toBe(false);
+    await expect(endAccess(findVault("shared")!, "u-1")).resolves.toBe(false);
   });
 });

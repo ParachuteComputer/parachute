@@ -15,8 +15,19 @@ const handOn = (search: string) => {
 };
 
 export default function OfficialRoute({ which }: { which: OfficialName }) {
-  const home = homeVault(useVaults());
+  const vaults = useVaults();
+  const home = homeVault(vaults);
   const { search } = useLocation();
-  if (!home) return <main className="screen"><Bar title="Parachute" back={true} /><p className="quiet">Sign in to a vault of yours first.</p></main>;
+  if (!home) {
+    // A guest holding only shared vaults has no home vault to host official applets, so send /vault straight
+    // to their shared vault's notes (or the requested record) instead of a dead-end prompt.
+    if (which === "vault" && vaults.length > 0) {
+      const l = vaultLaunchOf(new URLSearchParams(search));
+      const target = (l && vaults.find((v) => v.key === l.vault)) ?? vaults[0];
+      if (l?.record) return <Navigate to={`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(l.record)}`} replace />;
+      return <Navigate to={`/?${new URLSearchParams({ in: target.key })}`} replace />;
+    }
+    return <main className="screen"><Bar title="Parachute" back={true} /><p className="quiet">Sign in to a vault of yours first.</p></main>;
+  }
   return <Navigate to={`${officialPath(home.key, which)}${which === "vault" ? handOn(search) : ""}`} replace />;
 }

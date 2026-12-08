@@ -54,6 +54,12 @@ function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: st
   return rows;
 }
 
+/** Is a vault someone else's (shared with you)? */
+export const isSharedVault = (v: FrameVault) => !!v.whose && v.whose !== "mine";
+/** May the person write notes here (theirs, or a shared vault held/allowed for writing)? */
+export const canWriteVault = (v: FrameVault) =>
+  isSharedVault(v) ? v.level === "write" || (v.level == null && v.may === "write") : v.level !== "read" || v.whose === "mine";
+
 /**
  * Notes: the home of a bundle whose look is "notes" where it leaves Vault out (docs/NAVIGATION.md). Every vault's newest notes in one list, a search across them, the
  * vaults as tabs, and a new note. A tap opens the note (where Edit is); the bar below has Capture and Connect.
@@ -78,6 +84,9 @@ export default function NotesHome() {
   const rows = read?.rows ?? null;
   const home = all.find((v) => v.home) ?? all[0];
   const into = chosen ?? home;
+  // when viewing "All" with multiple vaults, pick a writable target if one exists; never point New note at a read-only vault
+  const writeInto = chosen ? (canWriteVault(chosen) ? chosen : null) : (home && canWriteVault(home) ? home : all.find(canWriteVault) ?? null);
+  const sharedView = shown.length === 1 && isSharedVault(shown[0]) ? shown[0] : null;
   const tab = (key: string) => {
     const next = new URLSearchParams(params);
     if (key) next.set("in", key); else next.delete("in");
@@ -86,9 +95,10 @@ export default function NotesHome() {
   return (
     <main className="screen notes-home">
       <header className="notes-head">
-        <h1>Notes</h1>
-        {into && <Link className="primary notes-new" to={`/v/${encodeURIComponent(into.key)}/new`}>New note</Link>}
+        <h1>{sharedView ? sharedView.vault : "Notes"}</h1>
+        {writeInto && <Link className="primary notes-new" to={`/v/${encodeURIComponent(writeInto.key)}/new`}>New note</Link>}
       </header>
+      {sharedView && <p className="quiet">{canWriteVault(sharedView) ? "Shared with you · you can change it" : "Shared with you · you can read it"} · <Link to="/settings/vaults">Leave or take a copy</Link></p>}
       {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bar didn't load, so this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bar")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />

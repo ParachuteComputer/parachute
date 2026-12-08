@@ -55,4 +55,26 @@ describe("the sign-in's return page", () => {
     expect(failed).toContain("expired or was already used");
     expect(failed).not.toMatch(/\bhub\b|invalid_grant|\b400\b/i);
   });
+
+  it("maps error=invalid_scope on Parachute Cloud to a clear browser handoff message (P0-2)", async () => {
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
+      step: "open", vault: "recipes", level: "read", why: "open", how: "page",
+      issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
+      clientId: "parachute-app", codeVerifier: "v", state: "s-cloud", redirectUri: "http://127.0.0.1:47219/oauth/callback", startedAt: Date.now(),
+    }));
+    app("/oauth/callback?error=invalid_scope&state=s-cloud");
+    const msg = (await screen.findByRole("alert")).textContent ?? "";
+    expect(msg).toBe("Parachute Cloud opens a vault shared with you in the browser for now.");
+    cleanup();
+
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: "https://box.example", issuer: "https://box.example", accountMcp: "https://box.example/account/mcp", vaultTemplate: "https://box.example/vault/{name}" },
+      step: "open", vault: "notes", level: "read", why: "open", how: "page",
+      issuer: "https://box.example", tokenEndpoint: "https://box.example/oauth/token",
+      clientId: "c", codeVerifier: "v", state: "s-box", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
+    }));
+    app("/oauth/callback?error=invalid_scope&state=s-box");
+    expect((await screen.findByRole("alert")).textContent).toBe("Your Parachute stopped the sign-in. Nothing changed.");
+  });
 });

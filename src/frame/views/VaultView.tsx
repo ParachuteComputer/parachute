@@ -13,6 +13,7 @@ import EmptyVault from "./EmptyVault";
 import { Loading, Problem, Search } from "../../kit/screen";
 import { appletPath, viewerHref } from "../../open/paths";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
+import { canWriteVault, isSharedVault } from "./NotesHome";
 
 const LIMIT = 60;
 
@@ -52,6 +53,7 @@ function VaultVisit() {
   return (
     <main className="screen">
       <Bar title={rec.vault} back={true} />
+      {isSharedVault(rec) && <p className="quiet">{canWriteVault(rec) ? "Shared with you · you can change it" : "Shared with you · you can read it"}</p>}
       <ViewerLine vault={rec.key} />
       {applets?.ok && applets.entries.length > 0 && (
         <ul className="applets" aria-label="Applets">
@@ -60,7 +62,7 @@ function VaultVisit() {
           ))}
         </ul>
       )}
-      <p className="row-buttons"><Link className="secondary" to={`/v/${encodeURIComponent(rec.key)}/new`}>New note</Link></p>
+      {canWriteVault(rec) && <p className="row-buttons"><Link className="secondary" to={`/v/${encodeURIComponent(rec.key)}/new`}>New note</Link></p>}
       <Search label="Search this vault" onSearch={setTerm} live={250} />
       {load.state === "loading" && <Loading />}
       {load.state === "error" && (load.error === SIGN_IN_ENDED_ANY

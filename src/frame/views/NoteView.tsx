@@ -11,6 +11,7 @@ import NoVault from "./NoVault";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 import { linkFor } from "../../links/parse";
 import { fieldRows } from "../../vault/fields";
+import { canWriteVault } from "./NotesHome";
 
 // a link out of the app (web, mail, phone): the frame can't open one itself (it has no popups), so it asks the shell,
 // during the tap
@@ -47,7 +48,7 @@ export default function NoteView({ above, note: given }: { above?: ReactNode; /*
           <p className="note-where">{[folderOf(note), ...(note.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · ") || " "}
             {/* the words are the person's to change, in the app's own editor (a shell screen: the frame writes nothing);
                 never an app's own note or code */}
-            {!isCodeNote(note) && !isAppOwn(note) && <Link className="link-button note-edit" to={`${noteHref(rec.key, note.id)}/edit`}>Edit</Link>}
+            {!isCodeNote(note) && !isAppOwn(note) && canWriteVault(rec) && <Link className="link-button note-edit" to={`${noteHref(rec.key, note.id)}/edit`}>Edit</Link>}
             <CopyLink link={linkFor(rec.url ?? `${rec.issuer}/vault/${encodeURIComponent(rec.vault)}`, note.id)} /></p>
           {!isCodeNote(note) && !isAppOwn(note) && !(note.tags ?? []).some((t) => /^parachute/i.test(t)) && <Fields metadata={note.metadata} />}
           {isCodeNote(note)

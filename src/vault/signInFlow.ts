@@ -4,7 +4,7 @@
 // someone else's Parachute, the vault the person opens first).
 // Every other vault is asked for alone, when something the person allows needs it (vault/reach.ts). The screens (Add a
 // Parachute, the sign-in's return, the launcher's Open, an applet's Allow, a change that needs write) call these.
-import { beginSignIn, completeSignIn, dropPending, revoke, type AllowAfter, type Pending, type Why } from "./oauth";
+import { beginSignIn, completeSignIn, dropPending, inShell, revoke, type AllowAfter, type Pending, type Why } from "./oauth";
 import { endUnheld, holdManage } from "./manage";
 import { canCreate, createWithToken, describe, HubRefused, homeFrom, homeWithToken, levelIn, listWithToken, reachesEvery, vaultUrlFrom, type Level, type Listed, type Parachute } from "./parachute";
 import { limitedFetch } from "./limited";
@@ -184,7 +184,7 @@ export async function startShared(hub: string, vault: string, level: Level): Pro
   await readHosted();
   const parachute = await describe(hub, f);
   return { go: await beginSignIn({ parachute, step: "open", vault, level, why: "signin", whose: "theirs", how: "page", fresh: true,
-    marks: { listed: [vault], whose: "theirs", mine: null } }, f) };
+    back: vaultAt(parachute.issuer, vault), marks: { listed: [vault], whose: "theirs", mine: null } }, f) };
 }
 
 /** Ask a Parachute this device is signed in to for one vault, at a level (vault/reach.ts says when): through the key
@@ -207,9 +207,9 @@ const vaultAt = (issuer: string, vault: string) => `/vault?${new URLSearchParams
 /** Open a vault the person just made: for writing, as theirs, landing in Vault on it; its line is told to its door
  *  once the hub gives the vault (finishStep). Through the key door when the shell has a key, else the hub's page
  *  (Parachute Cloud's own web app shows no page here: its grant already reaches every vault of the person's). */
-async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch, move?: Pending["move"]): Promise<string> {
-  // Share this folder: it opens on the new vault's Sharing, to invite the people it is for
-  const back = move ? `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), parachute.issuer, vault), show: "sharing" })}` : vaultAt(parachute.issuer, vault);
+async function openMade(parachute: Parachute, vault: string, line: string | null, f: typeof fetch, move?: Pending["move"], share?: boolean): Promise<string> {
+  // Share this folder or "People I'll share it with": opens on the new vault's Sharing, to invite the people it is for
+  const back = move || share ? `/vault?${new URLSearchParams({ vault: keyFor(listVaults(), parachute.issuer, vault), show: "sharing" })}` : vaultAt(parachute.issuer, vault);
   const b = { parachute, step: "open" as const, vault, level: "write" as const, why: "open" as const, whose: "mine" as const, back, ...(line ? { say: line } : {}), ...(move ? { move } : {}) };
   if (keysHere()) {
     try { return await keySignIn(parachute.hub, await beginSignIn({ ...b, how: "key" }, f)); } catch { dropPending(); }
@@ -222,7 +222,7 @@ async function openMade(parachute: Parachute, vault: string, line: string | null
  *  the hub's `create-vault`, signed by the key, and no page. Anywhere else: one listing sign-in that carries the name,
  *  whose token makes it (finishStep), and is ended at once; Parachute Cloud's own web app shows no page for it.
  *  Throws HubRefused in the hub's words when it refuses the name. */
-export async function startNewVault(hub: string, name: string, line: string | null, move?: { from: string; folder: string }): Promise<string> {
+export async function startNewVault(hub: string, name: string, line: string | null, move?: { from: string; folder: string }, opts?: { share?: boolean; back?: string }): Promise<string> {
   const h = originOf(hub);
   const f = fetchFor("mine");
   await readHosted();
@@ -243,12 +243,12 @@ export async function startNewVault(hub: string, name: string, line: string | nu
     }
     // only the vault asked for opens as theirs (never another name the hub answers with)
     const n = (made as { name?: unknown } | null)?.name;
-    if (n === name) return openMade(parachute, n, line, f, move);
+    if (n === name) return openMade(parachute, n, line, f, move, opts?.share);
     if (made !== null) throw new Error(`Your Parachute's answer named another vault. Nothing was opened: if ${name} was made, it shows in Vault.`);
   }
   // a box's sign-in can list vaults, never make one: its own page does (and the vault shows here when the person is back)
   if (parachute.door !== "cloud") throw new HubRefused("Make it on your Parachute's own page. It shows here when you're back.");
-  return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: "/vaults/new", make: { name, ...(line ? { line } : {}), ...(move ? { move } : {}) } }, f);
+  return beginSignIn({ parachute, step: "list", why: "open", whose: "mine", how: "page", back: opts?.back ?? "/vaults/new", make: { name, ...(line ? { line } : {}), ...(move ? { move } : {}), ...(opts?.share ? { share: true } : {}) } }, f);
 }
 
 /** Ask a Parachute for one vault's admin, to manage who reaches it (vault/manage.ts): through the key door when this
@@ -310,7 +310,7 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     } finally { await end(); }
     // only the vault asked for opens as theirs (never another name the hub answers with)
     if (made !== pending.make.name) throw new Error(`Parachute Cloud's answer named another vault. Nothing was opened: if ${pending.make.name} was made, it shows in Vault.`);
-    return { go: await openMade(p, made, pending.make.line ?? null, f, pending.make.move) };
+    return { go: await openMade(p, made, pending.make.line ?? null, f, pending.make.move, pending.make.share) };
   }
   if (pending.step === "list") {
     let listed: Listed;
@@ -342,9 +342,12 @@ export async function finishStep(code: string, state: string, iss?: string | nul
     // as someone else's, at the level they were given
     if (!listed.vaults.length && listed.shared?.length) {
       noteListed(p.hub, [], sharedOf(p, listed));
+      if (inShell() && p.door === "cloud") {
+        throw new Error("You have vaults shared with you on Parachute Cloud. Open Parachute Cloud in your browser to read them for now.");
+      }
       const s0 = listed.shared[0]!;
       return { go: await beginSignIn({ parachute: p, step: "open", vault: s0.name, level: s0.level, why: "signin", whose: "theirs", how: pending.how,
-        marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };
+        back: vaultAt(p.issuer, s0.name), marks: { listed: [s0.name], whose: "theirs", mine: null } }, f) };
     }
     if (!listed.vaults.length) throw new Error(p.door === "cloud"
       ? "You're signed in, but you have no vault there yet. Make one on Parachute Cloud's website, then sign in again."

@@ -6,10 +6,15 @@
 import type { OtherVault } from "../applet/modules/vaults";
 import { refKey } from "../applet/vaultPick";
 import { elsewhereOn, frontOf, newVaultsOn, opensAs, sharedOn, startAddVault } from "../vault/newVaults";
+import { inShell } from "../vault/oauth";
+import { CLOUD } from "../vault/parachute";
 import { askVault } from "../vault/signInFlow";
 import { hostOf, listVaults, originOf } from "../vault/store";
 
 type Other = OtherVault & { open: ((back: string) => Promise<string>) | null };
+
+/** Parachute Cloud's front door for a hub when no sign-in listing recorded one yet. */
+export const cloudFrontFor = (hub: string): string => frontOf(hub) ?? (originOf(hub) === originOf(CLOUD) ? "https://my.parachute.computer" : originOf(hub));
 
 /** Where the person says what their AI may do in a vault shared with them (Parachute Cloud's account pages, T-476):
  *  one on the same door, by its name; one on another door, as the account door names it (`<name>@<host>`). */
@@ -19,6 +24,7 @@ export const aiPageFor = (front: string, vault: string, elsewhere = false) =>
 function others(hidden: ReadonlySet<string>): Other[] {
   const hubs = [...new Set(listVaults().map((v) => originOf(v.issuer)))];
   const held = new Set(listVaults().map((v) => refKey({ hub: originOf(v.issuer), vault: v.vault })));
+  const shell = inShell();
   const out: Other[] = [];
   const add = (o: Other) => { if (!held.has(o.ref) && !out.some((x) => x.ref === o.ref)) out.push(o); };
   for (const hub of hubs) {
@@ -30,8 +36,12 @@ function others(hidden: ReadonlySet<string>): Other[] {
     }
     for (const s of sharedOn(hub)) {
       const ref = refKey({ hub, vault: s.name });
-      add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: front ? aiPageFor(front, s.name) : null,
-        open: (back) => askVault({ issuer: hub, vault: s.name }, "read", "open", back) });
+      if (shell) {
+        add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: cloudFrontFor(hub), browserOnly: true, open: null });
+      } else {
+        add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: front ? aiPageFor(front, s.name) : null,
+          open: (back) => askVault({ issuer: hub, vault: s.name }, "read", "open", back) });
+      }
     }
     for (const e of elsewhereOn(hub)) {
       const ref = refKey({ hub: e.door, vault: e.name });
@@ -47,6 +57,6 @@ export const otherVaults = (hidden: ReadonlySet<string>): OtherVault[] => others
 /** Open one for reading: resolves to the hub's address to go to. A vault on another Parachute isn't opened in the app. */
 export async function openOtherVault(ref: string, back: string): Promise<string> {
   const o = others(new Set()).find((x) => x.ref === ref);
-  if (!o?.open) throw new Error(o ? "That vault is reached through your AI, not opened here yet." : "That vault isn't on offer here.");
+  if (!o?.open) throw new Error(o?.browserOnly ? "Opens in your browser for now." : o ? "That vault is reached through your AI, not opened here yet." : "That vault isn't on offer here.");
   return o.open(back);
 }

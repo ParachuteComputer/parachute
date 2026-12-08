@@ -4,14 +4,15 @@
 // if they like, one line on what it is for (told to their AI, vault/words.ts). Make it makes the vault on their
 // Parachute and opens it in Vault (vault/signInFlow.ts startNewVault).
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { heldLevel } from "../vault/reach";
 import { doorOf, folderRecords, hasFiles, shellReq } from "../vault/move";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { useVaults } from "../vault/hooks";
 import { isVaultName } from "../vault/address";
 import { cleanFolder } from "../vault/folder";
-import { HubRefused } from "../vault/parachute";
+import { CLOUD, HubRefused } from "../vault/parachute";
+import { onCloud } from "../vault/onCloud";
 import { homeVault } from "../shell/frameSource";
 import { originOf, hostOf } from "../vault/store";
 import { isMine } from "../vault/whose";
@@ -25,10 +26,22 @@ const AUDIENCES: { id: Audience; label: string; hint: string }[] = [
   { id: "topic", label: "Just me, for a topic", hint: "a folder" },
 ];
 
-/** A vault's name from what was typed: lowercase, spaces to hyphens, nothing a vault name can't hold. */
-export const nameFrom = (typed: string) => typed.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "").replace(/^[-_]+/, "").slice(0, 64);
+/** Parachute Cloud's exact vault name rule: 2 to 63 lowercase letters, digits and hyphens, starting with a letter or digit. */
+export const CLOUD_VAULT_NAME = /^[a-z0-9][a-z0-9-]{1,62}$/;
+/** A vault's name from what was typed: lowercase, spaces to hyphens, nothing a vault name can't hold. On Cloud, underscores become hyphens and length caps at 63. */
+export const nameFrom = (typed: string, cloud = false) => {
+  const base = typed.trim().toLowerCase().replace(/\s+/g, "-");
+  if (cloud) return base.replace(/_/g, "-").replace(/[^a-z0-9-]/g, "").replace(/^-+/, "").slice(0, 63);
+  return base.replace(/[^a-z0-9_-]/g, "").replace(/^[-_]+/, "").slice(0, 64);
+};
 /** A folder's name from what was typed (vault/folder.ts), or "" when it is none. */
 export const folderFrom = (typed: string) => cleanFolder(typed) ?? "";
+
+const isAudience = (x: string | null): x is Audience => x === "people" || x === "apart" || x === "topic";
+const stateError = (state: unknown): string | null =>
+  state && typeof state === "object" && typeof (state as { error?: unknown }).error === "string"
+    ? (state as { error: string }).error
+    : null;
 
 export default function NewVault() {
   const [params] = useSearchParams();
@@ -42,14 +55,17 @@ export default function NewVault() {
  *  folder's notes into it (vault/move.ts, once it is open) and lands on its Sharing, to invite the people it is for. */
 function ShareFolder({ from, folder }: { from: string; folder: string }) {
   const vaults = useVaults();
+  const [params] = useSearchParams();
+  const loc = useLocation();
   const rec = vaults.find((v) => v.key === from) ?? null;
+  const cloud = !!rec && (rec.door === "cloud" || onCloud(rec));
   const [notes, setNotes] = useState<{ id: string; path: string }[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [withFiles, setWithFiles] = useState<string[]>([]);
-  const [typed, setTyped] = useState(() => nameFrom(folder));
-  const [line, setLine] = useState("");
+  const [typed, setTyped] = useState(() => params.get("name") ?? nameFrom(folder, cloud));
+  const [line, setLine] = useState(() => params.get("line") ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => stateError(loc.state));
   const ok = !!rec && isMine(rec) && heldLevel(rec) === "write";
   useEffect(() => {
     if (!ok) return;
@@ -65,13 +81,15 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
   }, [from, folder, ok]);
   const bar = <Bar title="Share this folder" back={true} onBack={backOrLauncher} />;
   if (!rec || !ok) return <main className="screen">{bar}<section className="card"><p>Only a folder in a vault of your own that this device may change can be shared from here.</p></section></main>;
-  const name = nameFrom(typed);
+  const name = nameFrom(typed, cloud);
+  const validName = cloud ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
   async function go(e: FormEvent) {
     e.preventDefault();
     if (busy || !rec || !notes?.length) return;
-    if (!isVaultName(name) || name.length < 2) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
+    if (!validName) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
     setBusy(true); setError(null);
-    try { await goTo(await startNewVault(originOf(rec.issuer), name, line.trim() || null, { from: rec.key, folder })); }
+    const backParams = new URLSearchParams({ share: rec.key, folder, name: typed.trim(), ...(line.trim() ? { line: line.trim() } : {}) });
+    try { await goTo(await startNewVault(originOf(rec.issuer), name, line.trim() || null, { from: rec.key, folder }, { share: true, back: `/vaults/new?${backParams}` })); }
     catch (err) { setBusy(false); setError(err instanceof HubRefused ? err.message : signInWords(err)); }
   }
   const shown = (notes ?? []).slice(0, 6).map((n) => n.path.slice(folder.length + 1));
@@ -90,10 +108,12 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
               {withFiles.length > 0 && <p className="error" role="alert">{withFiles.slice(0, 3).join(", ")}{withFiles.length > 3 ? ` and ${withFiles.length - 3} more` : ""} {withFiles.length === 1 ? "has" : "have"} pictures or files attached, which can't move to another vault yet. Move {withFiles.length === 1 ? "it" : "them"} out of {folder} first.</p>}
             </section>}
         <label className="field"><span>The vault's name</span>
-          <input autoCapitalize="off" autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={!!error} /></label>
+          <input autoCapitalize="off" autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => { setTyped(e.target.value); setError(null); }} aria-invalid={!!error} /></label>
+        <p className="small quiet">{name && name !== typed.trim() ? <>It will be called <strong>{name}</strong>. </> : null}{cloud ? "Names are shared across Parachute Cloud, so make it yours (for example, mara-recipes). " : ""}The name is part of its address and can't change.</p>
+        {typed.trim().length > 0 && !name && <p className="small quiet">Vault names use Latin letters (a–z), numbers, and hyphens.</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         <label className="field"><span>What it's for <span className="quiet">(optional)</span></span>
           <input value={line} maxLength={160} placeholder={`${folder}, kept with the people I share it with`} onChange={(e) => setLine(e.target.value)} /></label>
-        {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" type="submit" disabled={busy || !name || !notes?.length || withFiles.length > 0}>{busy ? "Sharing…" : `Make ${name || "it"} and move ${notes?.length ?? 0} ${notes?.length === 1 ? "note" : "notes"}`}</button>
       </form>
     </main>
@@ -103,16 +123,22 @@ function ShareFolder({ from, folder }: { from: string; folder: string }) {
 function MakeVault() {
   const vaults = useVaults();
   const nav = useNavigate();
+  const [params] = useSearchParams();
+  const loc = useLocation();
   const main = homeVault(vaults);
   // the Parachutes where the person has a vault of their own: the vault is made on one of them, the main vault's first
   const hubs = [...new Set([...(main ? [originOf(main.issuer)] : []), ...vaults.filter((v) => isMine(v)).map((v) => originOf(v.issuer))])];
-  const [hub, setHub] = useState(hubs[0] ?? "");
-  const [who, setWho] = useState<Audience | null>(null);
-  const [typed, setTyped] = useState("");
-  const [line, setLine] = useState("");
+  const initialHub = params.get("hub");
+  const initialWho = params.get("who");
+  const [hub, setHub] = useState(() => (initialHub && hubs.includes(initialHub) ? initialHub : hubs[0] ?? ""));
+  const [who, setWho] = useState<Audience | null>(() => (isAudience(initialWho) ? initialWho : null));
+  const [typed, setTyped] = useState(() => params.get("name") ?? "");
+  const [line, setLine] = useState(() => params.get("line") ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const name = nameFrom(typed);
+  const [error, setError] = useState<string | null>(() => stateError(loc.state));
+  const cloud = vaults.some((v) => originOf(v.issuer) === hub && (v.door === "cloud" || onCloud(v))) || hub === originOf(CLOUD);
+  const name = nameFrom(typed, cloud);
+  const validName = cloud ? CLOUD_VAULT_NAME.test(name) : isVaultName(name) && name.length >= 2;
 
   if (!hubs.length) return <main className="screen"><Bar title="New vault" back={true} onBack={backOrLauncher} />
     <section className="card"><p>Sign in to a Parachute of your own first: a new vault is made there.</p></section></main>;
@@ -126,10 +152,11 @@ function MakeVault() {
       nav(`/v/${encodeURIComponent(main.key)}/new?${new URLSearchParams({ folder })}`);
       return;
     }
-    if (!isVaultName(name) || name.length < 2) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
+    if (!validName) { setError("Use letters, numbers and hyphens, starting with a letter or number."); return; }
     setBusy(true); setError(null);
+    const backParams = new URLSearchParams({ who, name: typed.trim(), ...(line.trim() ? { line: line.trim() } : {}), ...(hub ? { hub } : {}) });
     try {
-      await goTo(await startNewVault(hub, name, line.trim() || null));
+      await goTo(await startNewVault(hub, name, line.trim() || null, undefined, { share: who === "people", back: `/vaults/new?${backParams}` }));
     } catch (err) {
       setBusy(false);
       setError(err instanceof HubRefused ? err.message : signInWords(err));
@@ -154,9 +181,11 @@ function MakeVault() {
           {topic && <p className="small">A vault keeps things apart from people and AIs. For a topic of your own, a folder in {main ? <strong>{main.vault}</strong> : "your main vault"} keeps it with your notes, and your AI finds it there.</p>}
           <label className="field">
             <span>{topic ? "The folder's name" : "Its name"}</span>
-            <input autoCapitalize={topic ? "words" : "off"} autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} aria-invalid={!!error} aria-describedby="nv-hint" />
+            <input autoCapitalize={topic ? "words" : "off"} autoCorrect="off" spellCheck={false} value={typed} onChange={(e) => { setTyped(e.target.value); setError(null); }} aria-invalid={!!error} aria-describedby="nv-hint" />
           </label>
-          {!topic && <p className="small quiet" id="nv-hint">{name && name !== typed.trim() ? <>It will be called <strong>{name}</strong>. </> : null}The name is part of its address and can't change.</p>}
+          {!topic && <p className="small quiet" id="nv-hint">{name && name !== typed.trim() ? <>It will be called <strong>{name}</strong>. </> : null}{cloud ? "Names are shared across Parachute Cloud, so make it yours (for example, mara-recipes). " : ""}The name is part of its address and can't change.</p>}
+          {!topic && typed.trim().length > 0 && !name && <p className="small quiet">Vault names use Latin letters (a–z), numbers, and hyphens.</p>}
+          {error && <p className="error" role="alert">{error}</p>}
           {!topic && <label className="field">
             <span>What it's for <span className="quiet">(optional)</span></span>
             <input value={line} maxLength={160} placeholder={who === "people" ? "The podcast I make with Yun" : "Client work my work AI may read"} onChange={(e) => setLine(e.target.value)} aria-describedby="nv-line" />
@@ -164,7 +193,6 @@ function MakeVault() {
           {!topic && <p className="small quiet" id="nv-line">One line in your words. Your AI is told it, so it knows what goes here.</p>}
           {!topic && hubs.length > 1 && <label className="field"><span>On</span>
             <select value={hub} onChange={(e) => setHub(e.target.value)}>{hubs.map((h) => <option key={h} value={h}>{hostOf(h)}</option>)}</select></label>}
-          {error && <p className="error" role="alert">{error}</p>}
           <button className="primary" type="submit" disabled={busy || (topic ? !folderFrom(typed) : !name)}>{topic ? "Start the folder" : busy ? "Making it…" : "Make the vault"}</button>
         </>}
       </form>

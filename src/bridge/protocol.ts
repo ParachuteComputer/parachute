@@ -21,7 +21,7 @@ export const FRAME_LIMITS = { pending: 32, perWindow: 300, windowMs: 10_000 };
  *  someone else's, or someone else's that the person trusts; `home`: the person's home vault. */
 /** `hub`: the origin of the Parachute it is on (FrameParachute.hub). */
 /** `url`: the vault's own root (`<hub>/vault/<name>`, or where a hosted vault lives), what a note's address is made on. */
-export type FrameVault = { key: string; vault: string; host: string; issuer: string; hub?: string; url?: string; whose?: "mine" | "theirs" | "trusted"; home?: boolean };
+export type FrameVault = { key: string; vault: string; host: string; issuer: string; hub?: string; url?: string; whose?: "mine" | "theirs" | "trusted"; home?: boolean; level?: "read" | "write" | null; may?: "read" | "write" };
 /** A pointer in the home vault (docs/design/EMBED.md): what it brings in, from where, and whether this device holds that
  *  vault (`at`: this device's key for it) and the record's status there. `changed`: its code differs from the pin. */
 /** A component as the launcher lists it (component.ts): what it is and what it takes. */

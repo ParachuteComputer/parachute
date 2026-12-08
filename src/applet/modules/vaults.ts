@@ -113,12 +113,14 @@ export type HeldVault = { key: string; name: string; host: string; mine: boolean
   hidden?: boolean;
   /** Parachute's own Vault: its door's page where the person says what their AI may do in this vault someone shared
    *  with them (Parachute Cloud, T-476) */
-  aiPage?: string };
+  aiPage?: string;
+  /** In the installed app on Parachute Cloud: Cloud's front door URL, where inviting people opens in the browser for now. */
+  browserInvite?: string };
 /** A vault the person reaches that this device doesn't hold (T-476, Parachute's own Vault only): one of theirs the hub
  *  listed and they haven't opened here, one someone shared with them, or one on another Parachute their AI reaches
  *  through Cloud's account door (`elsewhere`, never opened in the app yet). `page`: where the person says what their AI
- *  may do there. */
-export type OtherVault = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null };
+ *  may do there (or, for `browserOnly`, Cloud's front door to open in the browser). */
+export type OtherVault = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null; browserOnly?: boolean };
 /** A hub the device holds vaults on, and the one address an AI gets there (T-476: `<hub>/mcp`, every vault the person
  *  lets it reach), or null where each vault keeps its own address. `vaults`: the keys of the vaults held on it. */
 export type HubRow = { host: string; address: string | null; vaults: string[] };
@@ -152,7 +154,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export type PersonRow = { key: string; name: string | null; role: "read" | "member" | "write" | string;
   /** on Parachute Cloud (T-476): their address, and whether they sign in by email or with their own key */
   email?: string; signsIn?: "email" | "key" };
-export type InviteRow = { id: string; name: string; expires_at: string; email?: string };
+export type InviteRow = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
 export type PeopleRow = { people: PersonRow[]; invites: InviteRow[];
   /** the person's own name as the people they invite see it, kept on this device (null: not given yet) */
   from?: string | null;
