@@ -8,6 +8,8 @@ import { npubDecode } from "../services/npub";
 import { homeVault } from "../shell/frameSource";
 import { clientFor, keptClientFor } from "../vault/client";
 import { isMine } from "../vault/whose";
+import { readWords } from "../vault/words";
+import { sharedOn } from "../vault/newVaults";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
 import { stripExt } from "./contract";
 import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approvalPath, checkApproval, checkKeyList, decide, dOf, newestOf, circlesIn, pickIn, pickRead, revokeFloor, trustedKeys, type Content, type Decision, type PickRead, type KeyList, type SignedEvent, type Subject } from "./approvals";
@@ -238,20 +240,30 @@ export async function passcodeHere(): Promise<boolean> { const n = await nativeN
 /** The one subject of the choice: the same on every device and in every vault. */
 export const MAIN_SUBJECT: Subject = { hub: "parachute", vault: "main", record: "parachute-main-vault", applet: "parachute-main" };
 const MAIN_NAME = "Main vault";
-/** The person's own vaults this device may change: where the choice is kept. */
+/** The person's own vaults this device may change: where the choice is kept (but shared ones, signMain). */
 const ownWritable = () => listVaults().filter((v) => isMine(v) && (` ${v.scope} `.includes(` vault:${v.vault}:write `) || ` ${v.scope} `.includes(" vault:write ")));
 
-/** Sign the choice of `main` (after the device's unlock) and keep it in every vault of the person's this device may
- *  change. Resolves to how many it reached. Throws when it can't be signed (no key, the unlock cancelled). */
+/** Sign the choice of `main` (after the device's unlock) and keep it in the main vault and the person's other own
+ *  vaults that no one else shares (T-625: never a signed record in a shared vault). Resolves to how many it reached.
+ *  Throws when it can't be signed (no key, the unlock cancelled). */
 export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, passcode?: string | null): Promise<number> {
   const native = await nativeNow();
   if (!native || !(await ownKey())) throw new Error("Your other devices follow this choice once it is signed with your key, which this device doesn't hold.");
-  // (no device name: the record sits in every vault of theirs, shared ones too, and says only which vault is main)
   const content = approvalContent({ subject: MAIN_SUBJECT, approved: true, code: PICK_CODE, scope: PICK_CODE, now: Date.now(), seen: floorOf(MAIN_SUBJECT), vaults: [{ hub: originOf(main.issuer), vault: main.vault }] });
   const ev = await native.approvalSign(JSON.stringify(content), dOf(MAIN_SUBJECT), MAIN_NAME, passcode ?? null) as SignedEvent;
   raiseFloor(MAIN_SUBJECT, content.n);
   writeMap(MINE_KEY, { ...readMap(MINE_KEY), [dOf(MAIN_SUBJECT)]: ev });
-  const wrote = await Promise.all(ownWritable().map((v) => writeApproval(v, MAIN_SUBJECT, MAIN_NAME, ev).then(() => 1, () => 0)));
+  // never into a vault other people share (its door's words say `shared`); always into the main vault chosen, which
+  // a new device reads first, shared or not
+  const mainKey = `${originOf(main.issuer)} ${main.vault}`;
+  const checked = await Promise.all(ownWritable().map(async (v) => {
+    if (`${originOf(v.issuer)} ${v.vault}` === mainKey) return v;
+    if (sharedOn(v.issuer).some((s) => s.name === v.vault)) return null;
+    // (a door that says no words, as before core 0.9's: kept there, as in 0.9.0; one out of reach fails the write too)
+    return (await readWords(v))?.shared ? null : v;
+  }));
+  const targets = checked.filter((v): v is VaultRecord => v !== null);
+  const wrote = await Promise.all(targets.map((v) => writeApproval(v, MAIN_SUBJECT, MAIN_NAME, ev).then(() => 1, () => 0)));
   return wrote.reduce((a, b) => a + b, 0);
 }
 
@@ -260,6 +272,7 @@ export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, pass
  *  keeps its own choice: its trust is read from its main vault, which following would move), or when none counts. */
 export async function signedMain(now = Date.now()): Promise<{ ref: VaultRef; n: number } | null> {
   if (!(await ownKey())) return null;
+  // (read from every vault of theirs, shared ones too: a record there can't be forged, and 0.9.0 wrote it there)
   const own = listVaults().filter((v) => isMine(v));
   const rows = (await Promise.all(own.map((v) => rowsFor(v, MAIN_SUBJECT).catch((): ApprovalRow[] => [])))).flat();
   const mine = readMap(MINE_KEY)[dOf(MAIN_SUBJECT)];

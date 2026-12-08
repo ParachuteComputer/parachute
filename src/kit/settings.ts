@@ -1,17 +1,18 @@
-// An applet's settings (docs/WRITE-AN-APPLET.md "Its settings", T-568): the choices a person makes for how an applet
-// works live in a record of their own beside it, `Settings/<Name>`. Its fields hold the choices; its body says in plain
-// words what they mean, for the person reading their vault and for their AI. Never in the applet's own record (a change
-// there changes its code's fingerprint, asks to be allowed again, and an update would write over the choices), and
-// never in what the app keeps on one device (`useSaved`): settings follow the person to every device.
+// An applet's settings (docs/WRITE-AN-APPLET.md "Its settings", T-568 / T-625): the choices a person makes for how an
+// applet works live in a record of their own, `Parachute/Settings/<Name>` (with legacy `Settings/<Name>` read and
+// updated as fallback for existing 0.9.0 vaults). Its fields hold the choices; its body says in plain words what they
+// mean, for the person reading their vault and for their AI. Never in the applet's own record (a change there changes
+// its code's fingerprint, asks to be allowed again, and an update would write over the choices), and never in what the
+// app keeps on one device (`useSaved`): settings follow the person to every device.
 //
 //   const s = settings("Capture", { folder: "Inbox/" }, { explain: (v) => `Captures land in ${v.folder}.` });
 //   const { values } = await s.read();   // the defaults until it is saved once; nothing is written by reading
 //   await s.save({ folder: "Ideas/" });  // the record made, or changed (naming the version read: if_updated_at)
 //   const [values, save, state] = useSettings("Capture", DEFAULTS, { explain });
 //
-// The applet asks for that record like any other: `{ path: "Settings/Capture", verbs: [read, create, update] }` in its
-// `access` (one record, not a folder). An applet working through `vaults` passes `store: settings.vaults(key)`; any
-// `{ get, create, update }` does.
+// The applet asks for that record like any other: `{ path: "Parachute/Settings/Capture", verbs: [read, create, update] }`
+// in its `access` (one record, not a folder). An applet working through `vaults` passes `store: settings.vaults(key)`;
+// any `{ get, create, update }` does.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** A settings record as a store gives it back. */
@@ -21,6 +22,8 @@ export type SettingsStore = {
   get(path: string): Promise<SettingsRecord | null>;
   create(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
   update(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+  /** Keeps the record only at legacy `Settings/<name>` (settings.vaults: `vaults` keeps no Parachute/Settings/<Name>). */
+  legacyOnly?: boolean;
 };
 export type SettingsOptions<T> = {
   /** What the choices mean, in plain words: the record's body under its heading. */
@@ -31,6 +34,8 @@ export type SettingsOptions<T> = {
   store?: SettingsStore;
 };
 export type Settings<T> = {
+  /** Where a new record goes, `Parachute/Settings/<name>`; one already kept at legacy `Settings/<name>` stays there,
+   *  and through `settings.vaults` the record is always `Settings/<name>`. */
   path: string;
   /** The choices: the record's where it has one of the right kind, else the default. `saved`: the record is there. */
   read(): Promise<{ values: T; saved: boolean }>;
@@ -63,10 +68,16 @@ const vaultStore: SettingsStore = {
 /** A vault reached through `vaults` (an applet held to the vault the person picked): its key. */
 function vaultsStore(key: string): SettingsStore {
   const vs = () => { const v = kit()?.vaults; if (!v) throw new Error("this app has no vaults here"); return v; };
+  /** `vaults` doesn't know which applet calls, so it keeps no applet's Parachute/Settings/<Name> (tiers.ts canVaultsWrite):
+   *  through it the record is the legacy `Settings/<name>`, and the new place is refused here, before any call. */
+  const canonical = (path: string) => path.startsWith("Parachute/Settings/");
+  const notHere = () => Object.assign(new Error("out_of_scope: vaults keeps settings at Settings/<name>"), { code: "out_of_scope" });
   return {
+    legacyOnly: true,
     // the Settings/ folder read a page at a time (a query names a folder, never one record) until the record of that
     // path is found; a list has no body, so that one is then read whole
     get: async (path) => {
+      if (canonical(path)) return null;
       const folder = path.slice(0, path.lastIndexOf("/") + 1);
       for (let offset = 0, pages = 0; pages < 10; pages++, offset += 200) {
         const { records, more } = await vs().query(key, { path: folder, limit: 200, offset });
@@ -76,12 +87,14 @@ function vaultsStore(key: string): SettingsStore {
       }
       throw new Error(`${folder} holds too many notes to find ${path}`);
     },
-    create: (rec) => vs().create(key, rec),
+    create: async (rec) => { if (canonical(rec.path)) throw notHere(); return vs().create(key, rec); },
     update: (id, change) => vs().update(key, id, change),
   };
 }
 
 const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|elsewhere/i.test(String((e as { message?: unknown })?.message ?? e));
+/** The record's place refused (not granted to the applet): the legacy one is tried. */
+const scopeRefused = (e: unknown) => (e as { status?: number })?.status === 403 || (e as { code?: unknown })?.code === "out_of_scope" || /out.?of.?scope|not in a folder/i.test(String((e as { message?: unknown })?.message ?? e));
 const kind = (x: unknown) => (Array.isArray(x) ? "list" : x === null ? "null" : typeof x);
 /** Each default's value as the record holds it, when the record holds one of the same kind (an AI or a hand may write
  *  anything there); a choice the applet no longer has is left out. */
@@ -93,21 +106,30 @@ function choicesOf<T extends Record<string, unknown>>(defaults: T, fields: Recor
 /** The words a choice is said in, in the body's list. */
 const said = (x: unknown) => (Array.isArray(x) ? (x.length ? x.join(", ") : "none") : x === "" || x === null || x === undefined ? "none" : typeof x === "boolean" ? (x ? "yes" : "no") : String(x));
 
-/** An applet's settings record, `Settings/<name>`. */
+/** An applet's settings record, `Parachute/Settings/<name>` (falls back to legacy `Settings/<name>` when it already exists). */
 export function settings<T extends Record<string, unknown>>(name: string, defaults: T, o: SettingsOptions<T> = {}): Settings<T> {
   if (typeof name !== "string" || !name.trim() || /[/\\\u0000-\u001f%]/.test(name) || name.trim() !== name || name.length > 80 || name === "." || name === "..") {
-    throw new TypeError("settings takes the applet's name: one record, Settings/<name>");
+    throw new TypeError("settings takes the applet's name: one record, Parachute/Settings/<name>");
   }
-  const path = `Settings/${name}`;
   const store = o.store ?? vaultStore;
+  const legacyPath = `Settings/${name}`;
+  // (through `vaults` the record is always the legacy one: settings.vaults)
+  const path = store.legacyOnly ? legacyPath : `Parachute/Settings/${name}`;
   const title = o.title ?? name;
   const body = (values: T) => {
     const lines = Object.keys(values).map((k) => `- ${k}: ${said(values[k])}`);
     const words = o.explain ? o.explain(values).trim() : "";
     return `# ${title} settings\n\n${words ? `${words}\n\n` : ""}${title} reads its choices from this note's fields, and changes them when you do in ${title}. You or your AI may change them here too.\n\n${lines.join("\n")}\n`;
   };
+  /** Read `Parachute/Settings/<name>` first, falling back to legacy `Settings/<name>` if it already exists. */
+  const findExisting = async (): Promise<SettingsRecord | null> => {
+    let canonical: SettingsRecord | null = null;
+    try { canonical = await store.get(path); } catch (e) { if (!scopeRefused(e)) throw e; }
+    if (canonical) return canonical;
+    try { return await store.get(legacyPath); } catch (e) { if (!scopeRefused(e)) throw e; return null; }
+  };
   const read = async () => {
-    const r = await store.get(path);
+    const r = await findExisting();
     return { values: choicesOf(defaults, r?.fields), saved: !!r };
   };
   const save = async (values: T) => {
@@ -115,10 +137,18 @@ export function settings<T extends Record<string, unknown>>(name: string, defaul
     const text = body(fields);
     // the record as it is now, so the change names the version it changes (one changed meanwhile: read once more)
     for (let tries = 0; ; tries++) {
-      const now = await store.get(path);
+      const now = await findExisting();
       try {
-        if (!now) await store.create({ path, body: text, fields });
-        else await store.update(now.id, { ...(now.updatedAt ? { if_updated_at: now.updatedAt } : {}), body: text, fields });
+        if (now) {
+          await store.update(now.id, { ...(now.updatedAt ? { if_updated_at: now.updatedAt } : {}), body: text, fields });
+        } else {
+          try { await store.create({ path, body: text, fields }); }
+          catch (e) {
+            if (!scopeRefused(e)) throw e;
+            // legacy 0.9.0 applet whose manifest only granted Settings/<name>
+            await store.create({ path: legacyPath, body: text, fields });
+          }
+        }
         return fields;
       } catch (e) { if (!conflict(e) || tries >= 2) throw e; }
     }

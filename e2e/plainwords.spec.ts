@@ -167,7 +167,9 @@ const STOPS: Stop[] = [
   // the vault's types and tables are one step from its notes
   { name: "types and tables", go: async (p) => { await vaultApplet(p).getByRole("button", { name: "Types and tables" }).click(); await see(p, "New type"); } },
   // the app's own records: out of the notes, a tap away under Parachute's own, by plain names
-  { name: "parachute's own", go: async (p) => { await vaultApplet(p).getByRole("button", { name: "Parachute's own" }).click(); await see(p, "Approval"); await expect(vaultApplet(p).getByRole("region", { name: "Parachute's own" })).toContainText("Approval"); } },
+  { name: "parachute's own", go: async (p) => { await vaultApplet(p).getByRole("button", { name: "Parachute's own" }).click(); await see(p, "What Parachute keeps for itself"); await expect(vaultApplet(p).getByRole("region", { name: "Parachute's own" })).toContainText(/\S/);
+    // (its approvals are no applet's to read, Vault's included: T-625)
+    await expect(vaultApplet(p).getByRole("region", { name: "Parachute's own" })).not.toContainText("Approval"); } },
   { name: "vault, notes again", go: async (p) => { await vaultApplet(p).getByRole("button", { name: "Parachute's own" }).click(); await p.getByRole("button", { name: `Back to ${VAULT}` }).click(); await see(p, "Types and tables"); await expect(vaultApplet(p).getByRole("region", { name: "Notes" })).not.toContainText("Approval"); } },
   { name: "vault search", go: async (p) => { await vaultApplet(p).getByRole("searchbox").first().fill("roof"); await see(p, "Found"); } },
   { name: "type", go: async (p) => { if (!world.types) return; await vaultApplet(p).getByRole("searchbox").first().fill(""); await vaultApplet(p).getByRole("button", { name: "Types and tables" }).click(); await vaultApplet(p).locator('[data-type="book"]').click(); await see(p, "The Overstory"); } },

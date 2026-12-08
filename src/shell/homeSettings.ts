@@ -37,6 +37,7 @@ import { isMine } from "../vault/whose";
 import { homeVault, setHome } from "./frameSource";
 import { parseHub } from "../vault/parachute";
 import { normalUrl } from "../applet/services";
+import { parsePick, sortPick, type VaultRef } from "../applet/vaultPick";
 import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
@@ -58,7 +59,7 @@ export type ServiceEntry = { name: string; kind: "nostr-relay" | "http"; url: st
 export type BundleChoice = string;
 /** `bar`: the settings note's is applets only (read until 2026-12-20); the bar a bundle gives (`effective`) may hold the
  *  app's own places too. */
-export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[] };
+export type Settings = { bar: BarEntry[]; start: Place | null; hubs: HubEntry[]; services: ServiceEntry[]; bundle: BundleChoice | null; notNew?: Place[]; hiddenVaults?: VaultRef[] };
 export const applets = (bar: readonly BarEntry[]): Place[] => bar.filter((e): e is Place => !isAppPlace(e));
 /** A place this device can open: its vault (this device's key) and the applet's note. */
 export type Found = { vault: string; noteId: string; name: string; glyph: string; href: string };
@@ -99,7 +100,8 @@ export function settingsFrom(metadata: unknown): Settings {
   const hubs = (Array.isArray(p.hubs) ? p.hubs.slice(0, 50).map(hubOf).filter((x): x is HubEntry => !!x) : []).filter((h, i, all) => all.findIndex((y) => y.hub === h.hub) === i);
   const services = Array.isArray(p.services) ? p.services.slice(0, 20).map(serviceOf).filter((x): x is ServiceEntry => !!x) : [];
   const notNew = Array.isArray(p.notNew) ? dedupe(p.notNew.slice(-MAX_NOT_NEW).map(placeOf).filter((x): x is Place => !!x)) : [];
-  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.app) ?? choiceOf(p.bundle), notNew };
+  const hiddenVaults = "hiddenVaults" in p ? parsePick(p.hiddenVaults) : null;
+  return { bar: dedupe(bar), start: placeOf(p.start), hubs, services, bundle: choiceOf(p.app) ?? choiceOf(p.bundle), notNew, ...(hiddenVaults !== null ? { hiddenVaults } : {}) };
 }
 const same = (a: Place, b: Place) => a.vault === b.vault && a.applet === b.applet && (a.hub ?? "") === (b.hub ?? "");
 const dedupe = (xs: Place[]) => xs.filter((x, i) => xs.findIndex((y) => same(x, y)) === i);
@@ -266,8 +268,8 @@ export async function readSettings(): Promise<void> {
 
 /** The bar and home as written (the open bundle's record's), entries this app doesn't read included: a change keeps them. */
 type Raw = { bar: unknown[]; start: unknown };
-/** What the settings note says that the app changes: the person's Parachutes and the bundle a new device opens. */
-type SettingsRaw = { hubs: unknown[]; bundle?: BundleChoice; notNew?: unknown[] };
+/** What the settings note says that the app changes: the person's Parachutes, the bundle a new device opens, and vaults hidden from Vault's list. */
+type SettingsRaw = { hubs: unknown[]; bundle?: BundleChoice; notNew?: unknown[]; hiddenVaults?: VaultRef[] };
 const parsedAs = (x: unknown, f: (p: Place) => boolean) => { const p = placeOf(x); return !!p && f(p); };
 
 /** Change the settings note (a tap's): read it as it is now, change only what was asked, and write it back. Its `bar`
@@ -287,7 +289,7 @@ async function changeSettings(change: (raw: SettingsRaw, creating: boolean) => S
   // (the settings note made for a person this device started on `simple` before 11-30 says so, as it would have then)
   if (!n && !next.bundle && simpleHere()) next.bundle = "simple";
   const parachute = { ...was, ...(next.hubs.length || Array.isArray(was.hubs) ? { hubs: next.hubs } : {}), ...(next.bundle ? { bundle: next.bundle, app: next.bundle } : {}),
-    ...(next.notNew ? { notNew: next.notNew } : {}) };
+    ...(next.notNew ? { notNew: next.notNew } : {}), ...(next.hiddenVaults !== undefined ? { hiddenVaults: next.hiddenVaults } : {}) };
   if (n) {
     const updatedAt = (n as { updatedAt?: string }).updatedAt;
     await c.updateNote(n.id, { metadata: { ...(n.metadata ?? {}), parachute }, ...(updatedAt ? { if_updated_at: updatedAt } : {}) } as Parameters<typeof c.updateNote>[1]);
@@ -361,6 +363,8 @@ export async function answerNew(vault: string, noteId: string): Promise<void> {
 }
 /** Which bundle the person's devices open (Settings, a tap). */
 export const setBundle = async (bundle: BundleChoice) => { await changeSettings((r) => ({ ...r, bundle })); try { localStorage.removeItem(SIMPLE_HERE_KEY); } catch { /* nothing kept */ } };
+/** Vaults hidden from Vault's list (applet/vaultHidden.ts, T-625): kept in plain Parachute/Settings, no signing prompt. */
+export const setHiddenVaults = (refs: readonly VaultRef[]) => changeSettings((r) => ({ ...r, hiddenVaults: sortPick(refs) }));
 export const setStart = (p: Place | null) => changeChoices((r) => ({ ...r, start: p }));
 export const samePlace = same;
 

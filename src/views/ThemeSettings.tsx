@@ -18,7 +18,7 @@ import {
   setMotion,
   setScheme,
   setScreen,
-  themeNow,
+  personalThemeNow,
   useTheme,
 } from "../theme/store";
 import {
@@ -79,6 +79,8 @@ function heldStill(daylightActive: boolean): string | null {
 
 export default function ThemeSettings() {
   const t = useTheme();
+  // the controls change the person's own theme (Parachute/Theme); an active bundle's theme only layers over it
+  const mine = t.personal;
   const home = homeVault();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,10 +104,10 @@ export default function ThemeSettings() {
 
   const daylight = t.tokens.daylight === "true";
   const still = heldStill(daylight);
-  const choices = `${t.theme.look} ${t.theme.scheme} ${t.theme.accent} ${t.theme.corners} ${t.theme.density} ${t.theme.motion} ${t.theme.daylight} ${t.from} ${screenNow()}`;
+  const choices = `${mine.theme.look} ${mine.theme.scheme} ${mine.theme.accent} ${mine.theme.corners} ${mine.theme.density} ${mine.theme.motion} ${mine.theme.daylight} ${mine.from} ${screenNow()}`;
 
   const say = (line: string) => {
-    const now = themeNow();
+    const now = personalThemeNow();
     setSaid({
       line,
       of: `${now.theme.look} ${now.theme.scheme} ${now.theme.accent} ${now.theme.corners} ${now.theme.density} ${now.theme.motion} ${now.theme.daylight} ${now.from} ${screenNow()}`,
@@ -118,7 +120,7 @@ export default function ThemeSettings() {
     setSaid(null);
     try {
       await f();
-      if (holds(themeNow().theme)) say(changed);
+      if (holds(personalThemeNow().theme)) say(changed);
       else setError("Saved, but this device couldn't read it back yet. It shows when it has.");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -148,7 +150,7 @@ export default function ThemeSettings() {
       setScreen("theme");
       // A theme note that asks for Daylight (an older `daylight` look, migrated) holds every device on it: turning it off
       // here clears it there too, or the switch would do nothing.
-      if (t.theme.daylight) {
+      if (mine.theme.daylight) {
         setBusy(true);
         try {
           await setDaylight(false);
@@ -173,9 +175,11 @@ export default function ThemeSettings() {
         <div>
           <h3 id="s-look" className="sr-only">Look</h3>
           <p role="status" className="look-status">
-            {t.from === "vault"
-              ? <>Your own theme, kept in <strong>{home?.vault}</strong>. Change it here or in your vault.</>
-              : "The built-in theme."}
+            {t.from === "bundle"
+              ? <>Styled by your active bundle <strong>{t.bundleName}</strong>. Your own theme in <strong>{home?.vault ?? "your main vault"}</strong> applies to bundles without a theme.</>
+              : t.from === "vault"
+                ? <>Your own theme, kept in <strong>{home?.vault}</strong>. Change it here or in your vault.</>
+                : "The built-in theme."}
           </p>
         </div>
         <span className="look-aa-badge" title="Live WCAG AA verification across all 18 color pairs">
@@ -190,7 +194,7 @@ export default function ThemeSettings() {
           <Choice<LookName>
             label="Look"
             disabled={busy}
-            value={t.theme.look}
+            value={mine.theme.look}
             onChange={(l) => { void act(() => setLook(l), here(`Look is ${LOOK_NAME[l]} now. ${LOOK_SAYS[l]}`), (n) => n.look === l)(); }}
             options={[
               { value: "paper", label: "Paper", says: here(LOOK_SAYS.paper) },
@@ -201,7 +205,7 @@ export default function ThemeSettings() {
           <Choice<Scheme>
             label="Appearance"
             disabled={busy}
-            value={t.theme.scheme}
+            value={mine.theme.scheme}
             onChange={(s) => { void act(() => setScheme(s), here(`Appearance is ${SCHEME_NAME[s]} now. ${SCHEME_SAYS[s]}`), (n) => n.scheme === s)(); }}
             options={[
               { value: "system", label: "System", says: here(SCHEME_SAYS.system) },
@@ -251,7 +255,7 @@ export default function ThemeSettings() {
           <Choice<Corners>
             label="Corners"
             disabled={busy}
-            value={t.theme.corners}
+            value={mine.theme.corners}
             onChange={(c) => { void act(() => setCorners(c), `Corners are ${CORNERS_NAME[c]} now. ${CORNERS_SAYS[c]}`, (n) => n.corners === c)(); }}
             options={[
               { value: "sharp", label: "Sharp", says: CORNERS_SAYS.sharp },
@@ -263,7 +267,7 @@ export default function ThemeSettings() {
           <Choice<Density>
             label="Density"
             disabled={busy}
-            value={t.theme.density}
+            value={mine.theme.density}
             onChange={(d) => { void act(() => setDensity(d), `Density is ${DENSITY_NAME[d]} now. ${DENSITY_SAYS[d]}`, (n) => n.density === d)(); }}
             options={[
               { value: "compact", label: "Compact", says: DENSITY_SAYS.compact },
@@ -275,7 +279,7 @@ export default function ThemeSettings() {
           <Choice<Motion>
             label="Motion"
             disabled={busy}
-            value={t.theme.motion}
+            value={mine.theme.motion}
             onChange={(m) => {
               void act(
                 () => setMotion(m),
@@ -311,7 +315,7 @@ export default function ThemeSettings() {
 
           <Said>{said && said.of === choices ? said.line : ""}</Said>
 
-          {home && t.from === "built-in" && (
+          {home && mine.from === "built-in" && (
             <div className="look-mine-row">
               <Button kind="plain" small disabled={busy} onClick={act(makeThemeMine, `This look is yours now, kept in ${home.vault}.`)}>
                 Make this look mine

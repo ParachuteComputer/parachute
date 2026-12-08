@@ -45,8 +45,8 @@ phone and a computer, with no CSS of its own.
 | The links as calls: open a note, follow a link, find the links in text | [`link`](#link-1) |
 | Dates and times, said one way in every applet, in the person's language | [`when`](#when) |
 | `useState` that the app keeps on this device | [`useSaved`](#usesaved) |
-| An applet's settings as state: its choices, kept in a record of their own, `Settings/<Name>` | [`useSettings`](#usesettings) |
-| An applet's settings record, `Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
+| An applet's settings as state: its choices, kept in a record of their own, `Parachute/Settings/<Name>` | [`useSettings`](#usesettings) |
+| An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
 | The person's look as values: its colours, `scheme`, `density`, `motion` | [`useTheme`](#usetheme) |
 | Whether nothing should move now: reduced motion, an e-paper screen, a still theme | [`still`](#still) |
 | A recording made a note: the record is created, the sound attached, your Parachute asked for its words | [`voiceNote`](#voicenote) |
@@ -781,7 +781,7 @@ useSaved<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void]
 
 ### useSettings
 
-An applet's settings as state: its choices, kept in a record of their own, `Settings/<Name>`.
+An applet's settings as state: its choices, kept in a record of their own, `Parachute/Settings/<Name>`.
 
 **When.** For how the applet works that the person chooses once (where things land, what shows): it follows them to every device, and their AI can read and change it.
 
@@ -803,7 +803,7 @@ Level 14: not in older apps; fall back, or set `"needs": 14` ([Older apps](WRITE
 
 ### settings
 
-An applet's settings record, `Settings/<Name>`, outside React: read it, save it.
+An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it.
 
 **When.** Where `useSettings` doesn't fit (a job, a load before the screen). `store: settings.vaults(key)` for an applet working through `vaults` on a picked vault.
 

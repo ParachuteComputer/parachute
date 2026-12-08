@@ -26,6 +26,7 @@ import { APP_LEVEL, tooNew } from "../applet/level";
 import { askedOf, stricterAsked, type Asked } from "./levelRules";
 import defaults from "./default-bundles.json";
 import { OFFICIAL_NAMES, officialFace, PARACHUTE_PUBLISHER, retiredOf, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
+import { bundleThemeOf, type BundleTheme } from "../theme/theme";
 
 export const BUNDLE_TAG = "parachute-bundle";
 export const BUNDLE_FOLDER = "Parachute/Bundles/";
@@ -72,6 +73,8 @@ export type Bundle = {
    *  them. A bundle of the person's own that has its own Capture takes only Vault this way. Read with
    *  `offersOwn`. */
   own: OfficialName[] | null;
+  /** Optional world/bundle theme (validated via theme/theme.ts): layers over personal Parachute/Theme when active. */
+  theme?: BundleTheme;
   /** An app someone else offers, followed live: where its record is. */
   live?: { hub: string; vault: string; path: string };
   /** Where this bundle's record is: the home vault's note id, or none for a default no record changes. */
@@ -144,6 +147,7 @@ export function bundleOf(raw: unknown, path: string | null, noteId: string | nul
   // whose Notes look offered every applet then) offers what the default offers
   const everywhere = raw.everywhere === true || (raw.everywhere === undefined && (raw.sources === undefined || (Array.isArray(raw.sources) && raw.sources.length === 0)) && !!d?.sources.some((x) => x.hub === ANY_HUB));
   const sources = [...(everywhere ? [{ hub: ANY_HUB, vault: "*", applet: "*" }] : []), ...(Array.isArray(raw.sources) ? list(raw.sources, 100, sourceOf) : d && raw.everywhere === undefined ? d.sources.filter((x) => x.hub !== ANY_HUB) : [])];
+  const theme = raw.theme !== undefined ? bundleThemeOf(raw.theme) ?? undefined : undefined;
   return {
     id: raw.id, name: line(raw.name, 60) ? raw.name : d?.name ?? raw.id,
     glyph: line(raw.glyph, 4) ? raw.glyph : d?.glyph ?? "◇",
@@ -158,6 +162,7 @@ export function bundleOf(raw: unknown, path: string | null, noteId: string | nul
     keep,
     security: askedOf(raw.security),
     ...ownOf(raw.publishers, d),
+    ...(theme ? { theme } : {}),
     ...(live ? { live } : {}),
     noteId,
   };
@@ -269,6 +274,7 @@ export function recordOf(app: Bundle): Record<string, unknown> {
     ...(app.hide.length ? { hide: app.hide } : {}), ...(app.bar ? { bar: app.bar } : {}), ...(app.start !== undefined ? { start: app.start } : {}),
     ...(app.opens.length ? { opens: app.opens } : {}), ...(app.keep !== "auto" ? { keep: app.keep } : {}),
     ...(Object.keys(app.security).length ? { security: app.security } : {}),
+    ...(app.theme ? { theme: app.theme } : {}),
     publishers: app.parachute ? [{ url: PARACHUTE_PUBLISHER, ...(app.own ? { applets: app.own } : {}) }] : [],
   };
 }

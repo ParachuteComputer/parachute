@@ -73,7 +73,7 @@ any frame, as the applet card and `start.ts` already work: a record names what t
 ### A component (in the vault it belongs to, e.g. Techne's)
 
 ```yaml
-path: Components/Events          # anywhere but Applets/ and .parachute/; Components/ by habit
+path: Parachute/Components/Events  # new ones here since T-625; older ones at Components/ keep working
 extension: tsx                   # tsx or jsx: one module whose default export is a React component
 tags: [component]
 fields:

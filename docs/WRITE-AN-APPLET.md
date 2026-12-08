@@ -19,7 +19,7 @@ person connected) and asks for nothing new: then the new version runs with a qui
 
 | Part | What goes in it |
 |---|---|
-| `path` | Where it lives, e.g. `Applets/Recipe cards`. Keep applets in `Applets/`. |
+| `path` | Where it lives, e.g. `Parachute/Applets/Recipe cards`. Keep new applets in `Parachute/Applets/` and new components in `Parachute/Components/` (legacy top-level `Applets/` records keep working via tag discovery — do not auto-move them, since signed approvals hash the note's path). |
 | `extension` | `tsx` (TypeScript with JSX), `jsx`, or `html`. It says what the content is. |
 | `tags` | `["applet"]`. That tag is what makes it an applet. |
 | `fields.applet` | The manifest: what it is and what it may do (below). |
@@ -43,7 +43,7 @@ access:                      # what it may do, by folder, in the vault the note 
     allow:
       - path: Recipes/       # a folder, ending in /
         verbs: [read, create, update]   # any of read, create, update. Never delete.
-      - path: Settings/Recipe cards     # optional: its settings record, one note (below, "Its settings")
+      - path: Parachute/Settings/Recipe cards  # optional: its own settings record, one note (below, "Its settings")
         verbs: [read, create, update]
 search:                      # optional: what it offers to search
   - { what: recipes, vault: here, path: Recipes/ }
@@ -58,11 +58,18 @@ person allows the applet and the app doesn't hold that yet, the hub asks them fo
 for the least that works: an applet that only reads never brings that second page. The hub can't narrow to a folder;
 the folders here are the app's rule, enforced on every call.
 
-Rules the app holds to. An unknown key, a hidden character or an over-long value refuses the whole applet: it is not
-repaired. A rule can't reach `.parachute/`. No applet can change a code note (HTML, TSX, JSX) or a note tagged
-`applet`, `component` or `parachute-pointer`, whatever its rules say. `reach` takes only `voice`: a room in it
-(`{room: …}`) is refused, since rooms are named on a relay service. An applet in someone else's vault gets no
-microphone.
+Rules the app holds to (the 4-tier path policy in `src/applet/tiers.ts`). An unknown key, a hidden character or an
+over-long value refuses the whole applet: it is not repaired. Every path gate (manifest and runtime) classifies vault
+paths into four protected tiers:
+
+- **Tier 0 (Vault Engine):** `.parachute/**` — hard refused everywhere (read and write, manifest and runtime).
+- **Tier 1 (Sealed Trust):** `Parachute/Approvals/**`, `Parachute/Allowed/**`, `Parachute/Keys`, `Parachute/Approved/**` — shell-only; never readable or writable by any applet (including Vault).
+- **Tier 2 (Shell Config & Code):** `Parachute/Settings`, `Parachute/Theme`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`, `Parachute/Applets/**`, `Parachute/Components/**`, `Parachute/From/**`, `Parachute/Receipts/**`, plus legacy `Applets/**` and `Components/**` — shell-managed; ordinary sealed applets cannot request, read, or write these.
+- **Tier 3 (Applet Data & Views):** `Parachute/Settings/<Name>` (and legacy alias `Settings/<Name>`) one named settings record, never folder-wide `Settings/` or `Parachute/Settings/`. A `Parachute/Settings/<Name>` rule must name this applet (its `name` or `id`); a legacy `Settings/<Other>` rule still loads, as in 0.9.0, and its card stresses it as another note it reads and changes. Plus `Parachute/Views/<type>/**` for Vault's saved views. A folder of the person's own inside `Settings/` (`Settings/Home/`) is theirs, like any folder.
+
+No applet can change a code note (HTML, TSX, JSX, or an applet's CSS) or a note tagged `applet`, `component` or
+`parachute-pointer`, whatever its rules say. `reach` takes only `voice`: a room in it (`{room: …}`) is refused, since
+rooms are named on a relay service. An applet in someone else's vault gets no microphone.
 
 ### What it opens (`fields.opens`)
 
@@ -72,8 +79,9 @@ microphone.
   screen: home     # optional: one of its screens
 ```
 
-The folder must be one it may read, and not `Applets/` or `.parachute/`. `applet`, `view`, `capture`, `component` and
-anything starting with `parachute` can't be claimed.
+The folder must be one it may read, and not one of the app's reserved folders (`Parachute/`, `.parachute/`, `Applets/`,
+`Components/`, or `Settings/` itself). `applet`, `view`, `capture`, `component` and anything starting with `parachute` can't be
+claimed.
 
 ### Its servers (`fields.services`)
 
@@ -385,7 +393,7 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `link (.to, .follow, .open, .parse, .find)` | The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text. ([example](COMPONENTS.md#link-1)) |
 | `when (.time, .day, .date, .short, .full, .ago, .stamp, .path, .parse)` | Dates and times, one way in every applet, in the person's language: `when.short(t)` is "9:41 AM" today, "Yesterday", "Mon", "Nov 17"; `when.day(t)` "Today", "Yesterday" or the date; `when.date(t)` "Saturday, November 21"; `when.time(t)` "9:41 AM"; `when.full(t)` the date and time; `when.ago(t)` "now", "5m", "3h", then as `short`; `when.parse(t)` a `Date` (or null). `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`"2026-11-21"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.stamp(Date.now()).slice(0, 10)` (`when.stamp` is `"2026-11-21 09-41"`, this device's day and time). ([example](COMPONENTS.md#when)) |
 | `useSaved(key, initial)` | `useState` that the app keeps on this device: a draft, the box it was on, the item open. See [Saved state](#saved-state). ([example](COMPONENTS.md#usesaved)) |
-| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing. `save(next)` shows the new choices at once and keeps them in `Settings/<name>`: its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Settings/<name>", verbs: [read, create, update] }`. See [Its settings](#its-settings). Level 14. ([example](COMPONENTS.md#usesettings)) |
+| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing. `save(next)` shows the new choices at once and keeps them in `Parachute/Settings/<name>` (reading and updating legacy `Settings/<name>` if it already exists): its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. See [Its settings](#its-settings). Level 14. ([example](COMPONENTS.md#usesettings)) |
 | `settings (.vaults)` | `settings(name, defaults, { explain?, title?, store? })` gives `{ path, read(), save(values), body(values) }`. `read()` is `{ values, saved }`: the defaults until the record is there (nothing is written by reading). `save` makes the record the first time and after that changes it, naming the version it read (`if_updated_at`; one changed meanwhile is read again). The store is the applet's own vault through `vault` (the record named in `access`); `settings.vaults(key)` keeps it in a vault reached through `vaults`; any `{ get(path), create(rec), update(id, change) }` does. See [Its settings](#its-settings). Level 14. ([example](COMPONENTS.md#settings)) |
 | `useTheme()` | The look as values (`accent`, `bg`, …, `scheme`, `density`, `motion`), or null until the app has sent it. Most applets need only the CSS variables. ([example](COMPONENTS.md#usetheme)) |
 | `still()` | Whether nothing should move now: the device asks for less motion, an e-paper screen, Daylight on this screen, or a still theme ([LOOK.md](LOOK.md)). Ask it before any motion your own code makes (a `requestAnimationFrame` loop, `element.animate`, a drag that follows the finger): under still, land at once, and let a drag of 48 px do what letting go would. CSS on the theme's times (`--t-state`, …) needs nothing: they are 0 then. Level 7. ([example](COMPONENTS.md#still)) |
@@ -459,23 +467,24 @@ const [tab, setTab] = useSaved("tab", "inbox");        // where it was
 ### Its settings
 
 **The one way an applet keeps the person's choices** (where things land, what shows, a default type): a record of their
-own beside it, `Settings/<Name>`. Its fields hold the choices; its body says in plain words what they mean, so the person
-reading their vault, and their AI, know what it is and can change it. Not in the applet's own record (a change there
-changes its code's fingerprint, asks to be allowed again, and an update to the applet would write over the choices),
-and not in `useSaved` (one device only: choices follow the person to every device). Level 14: give the record
-`"needs": 14`.
+own at `Parachute/Settings/<Name>` (existing `0.9.0` vaults with legacy `Settings/<Name>` keep working as a read/update
+fallback). Its fields hold the choices; its body says in plain words what they mean, so the person reading their vault,
+and their AI, know what it is and can change it. Not in the applet's own record (a change there changes its code's
+fingerprint, asks to be allowed again, and an update to the applet would write over the choices), and not in `useSaved`
+(one device only: choices follow the person to every device). Level 14: give the record `"needs": 14`.
 
 Ask for the record in `access` like any note; a rule may name this one record (no trailing `/`), and it reaches that
-note alone, never a folder of that name or a note beside it. Name it for the applet (its manifest's `name`): the card
-then says *Keep its settings in the note Settings/Recipe cards*, quietly; any other name under `Settings/` is said as a
-note it reads and changes, stressed.
+note alone, never folder-wide `Parachute/Settings/` or `Settings/`. Name it for the applet (its manifest's `name` or
+`id`): the card then says *Keep its settings in the note Parachute/Settings/Recipe cards*, quietly. A
+`Parachute/Settings/` record named for another applet is refused; a legacy `Settings/<Other>` is said as a note it reads
+and changes, stressed.
 
 ```yaml
 access:
   - vault: here
     allow:
       - { path: Recipes/, verbs: [read, create, update] }
-      - { path: Settings/Recipe cards, verbs: [read, create, update] }
+      - { path: Parachute/Settings/Recipe cards, verbs: [read, create, update] }
 ```
 
 The kit does the rest (`settings` and `useSettings`):
@@ -488,19 +497,21 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
 ```
 
 - **Nothing until saved.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
-  `Settings/<Name>`, later ones change it. A save reads the record just before it writes and names that version
-  (`if_updated_at`, read again if it changes in between): what the person saves last is what holds, over a change
-  their AI made while the screen was open.
+  `Parachute/Settings/<Name>` (or updates legacy `Settings/<Name>` if it already exists), later ones change it. A save
+  reads the record just before it writes and names that version (`if_updated_at`, read again if it changes in between):
+  what the person saves last is what holds, over a change their AI made while the screen was open.
 - **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
   yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
   kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
   (Capture reads a folder without its slash as that folder, and one it can't use as `Inbox/`).
-- **Named for the applet.** `Settings/<name>` is keyed by the applet's name: two applets of the same name share it.
+- **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id). An applet that already keeps `Settings/<name>` keeps that rule in `access` (beside the new one, if it
+  adds it): the kit reads the record where it is, and nothing moves it.
 - **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
-  goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
+  goes in that vault, through `vaults.*`, at `Settings/<name>`: `vaults` can't tell whose a `Parachute/Settings/` record is); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.
 
-Capture is the worked case (`applets/capture.tsx`, `Settings/Capture`): its modes (each a name, a folder that may hold
+Capture is the worked case (`applets/capture.tsx`, `Parachute/Settings/Capture`, or legacy `Settings/Capture` where it
+already is): its modes (each a name, a folder that may hold
 `{year}`, `{month}`, `{day}` or `{date}`, and an optional type and tags; one line each, `journal | Journal |
 Journal/{year}/{month}-{day}/ | #journal`) and which one is the default.
 
@@ -914,7 +925,7 @@ import Room from "component:room";
 <Room service="rooms" room={roomId} name="Garden" />
 ```
 
-`Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
+`Parachute/Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
 applet's own frame, with its services and nothing more, so the scope above holds for it. A rooms applet and area
 applets can import the same component, so a room looks and works the same in both. Reading the room and the folder from
 `ready()` (`services`, `access`) keeps the page from drifting from its card.
@@ -937,7 +948,7 @@ it is what is enforced.
 
 ### Another area
 
-Each area is its own applet record, with its own card: the same code, other values. Put `Components/Room` in first if
+Each area is its own applet record, with its own card: the same code, other values. Put `Parachute/Components/Room` in first if
 the vault doesn't have it, then each area's applet record with its own room id and folder. The room must exist on the
 relay with the person in it; the folder may be empty, and the page says what to write first.
 

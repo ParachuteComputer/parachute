@@ -13,6 +13,7 @@ import { plain, stripExt } from "../applet/contract";
 import { clientFor, keptClientFor } from "../vault/client";
 import { onFresh } from "../vault/readCache";
 import { homeVault } from "../shell/frameSource";
+import { openBundleNow, subscribeSettings } from "../shell/homeSettings";
 import {
   DEFAULT_THEME,
   MOTION_CSS,
@@ -24,6 +25,8 @@ import {
   migrateStoredTheme,
   onScreen,
   recordOf,
+  resolveTheme,
+  safeTokensOf,
   themeFrom,
   tokensOf,
   withAccent,
@@ -64,15 +67,26 @@ function keep(vault: string, raw: unknown, noteId: string | null) {
   try { storage()?.setItem(THEME_KEY, JSON.stringify({ vault, theme: raw, noteId })); } catch { /* kept in memory, for this session */ }
 }
 
-/** The theme now: the home vault's record as last read, else the built-in one. */
-export function themeNow(): { theme: Theme; from: "built-in" | "vault"; noteId: string | null } {
+/** Personal theme fallback: the home vault's `Parachute/Theme` record as last read, else the built-in default. */
+export function personalThemeNow(): { theme: Theme; from: "built-in" | "vault"; noteId: string | null } {
   const k = kept();
   const home = homeVault();
   if (!k || !home || k.vault !== home.key || !k.noteId) return { theme: DEFAULT_THEME, from: "built-in", noteId: null };
   return { theme: k.theme, from: "vault", noteId: k.noteId };
 }
 
+/** The theme now: shipped default → personal `Parachute/Theme` fallback → active bundle's `theme` (if present). */
+export function themeNow(): { theme: Theme; from: "built-in" | "vault" | "bundle"; noteId: string | null; bundleName?: string } {
+  const base = personalThemeNow();
+  const bundle = openBundleNow();
+  if (bundle.theme) {
+    return { theme: resolveTheme(base.theme, bundle.theme), from: "bundle", noteId: base.noteId, bundleName: bundle.name };
+  }
+  return base;
+}
+
 const darkQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
+const reducedMotionQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null);
 
 // This screen's own choice, kept on the device only (the theme note syncs to every device): `theme` draws the note's
 // look; `daylight` draws Daylight, black on white and still. With no choice made, a screen that says it is e-paper
@@ -107,8 +121,16 @@ export function lookAtTheHour() {
 }
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") lookAtTheHour(); });
 
-/** The effective theme on this screen (combining the vault/built-in theme with this device's Daylight choice). */
-export const effectiveThemeNow = (): Theme => onScreen(themeNow().theme, screenNow());
+/** The effective theme on this screen:
+ *  shipped default → personal `Parachute/Theme` → active bundle's `theme` → device-local overrides (Daylight e-paper,
+ *  OS `prefers-reduced-motion`). */
+export const effectiveThemeNow = (): Theme => {
+  const screened = onScreen(themeNow().theme, screenNow());
+  return reducedMotionQuery()?.matches ? { ...screened, motion: "still" } : screened;
+};
+
+/** Guaranteed-contrast tokens for inviolable shell safety surfaces (grant cards, Settings escape hatch). */
+export const safeTokensNow = (): Tokens => safeTokensOf(!!darkQuery()?.matches, screenNow() === "daylight", hourHere);
 
 /** The full derived OKLCH theme model now (for contrast auditing & Settings → Look live readouts). */
 export const derivedNow = (): DerivedTheme => deriveFromTheme(effectiveThemeNow(), !!darkQuery()?.matches);
@@ -129,15 +151,32 @@ function bump() {
   listeners.forEach((f) => f());
 }
 
+const SAFE_TOKEN_KEYS = [
+  "ground", "surface", "fill", "tint", "ink", "ink-muted", "line", "line-strong",
+  "card-border", "field-border", "accent", "accent-solid", "on-accent", "danger",
+  "current-bg", "current-ink", "sans", "serif", "display", "mono",
+] as const;
+
+let followingBundles = false;
+function followBundles() {
+  if (followingBundles) return;
+  followingBundles = true;
+  subscribeSettings(() => bump());
+}
+
 /** Put the tokens on the shell's own document (inline on <html>, over styles.css). Only when they changed. */
 export function applyToDocument() {
+  followBundles();
   if (typeof document === "undefined") return;
+  const now = themeNow();
   const t = tokensNow();
-  const css = JSON.stringify(t);
+  const safe = safeTokensNow();
+  const css = JSON.stringify([now.from, t, safe]);
   if (css === appliedCss) return;
   appliedCss = css;
   const s = document.documentElement.style;
   for (const k of TOKEN_KEYS) s.setProperty(`--${k}`, t[k]);
+  for (const k of SAFE_TOKEN_KEYS) s.setProperty(`--safe-${k}`, safe[k]);
   for (const [k, v] of Object.entries(TYPE_SCALE)) s.setProperty(`--fs-${k}`, `calc(var(--size) * ${v})`);
   for (const [k, v] of Object.entries(SPACE)) s.setProperty(`--${k}`, `${v}px`);
   s.setProperty("--row", "calc(var(--size) * 3.5)");
@@ -161,17 +200,20 @@ export function applyToDocument() {
   document.documentElement.dataset.look = t.look;
   document.documentElement.dataset.corners = t.corners;
   document.documentElement.dataset.daylight = t.daylight;
+  document.documentElement.dataset.themeSource = now.from;
 }
 darkQuery()?.addEventListener?.("change", () => bump());
 einkQuery()?.addEventListener?.("change", () => bump());
+reducedMotionQuery()?.addEventListener?.("change", () => bump());
 
 export function subscribeTheme(f: () => void): () => void {
+  followBundles();
   listeners.add(f);
   return () => { listeners.delete(f); };
 }
 export function useTheme() {
-  useSyncExternalStore(subscribeTheme, () => `${rev}:${homeVault()?.key ?? ""}`);
-  return { ...themeNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
+  useSyncExternalStore(subscribeTheme, () => `${rev}:${homeVault()?.key ?? ""}:${openBundleNow().id}`);
+  return { ...themeNow(), personal: personalThemeNow(), tokens: tokensNow(), derived: derivedNow(), read, live };
 }
 
 /** The theme note among those tagged so: the only one, else the one at the usual path (two elsewhere: none). */

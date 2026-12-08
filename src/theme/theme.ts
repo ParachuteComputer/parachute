@@ -386,6 +386,106 @@ export function migrateStoredTheme(raw: unknown): { vault: string; theme: Theme;
   };
 }
 
+/** An optional theme overlay carried by a bundle record (`Parachute/Bundles/<id>`), validated by the same strict grammar
+ *  as `Parachute/Theme`. Any field left out inherits from the person's `Parachute/Theme` (or the built-in theme). */
+export type BundleTheme = {
+  look?: LookName;
+  scheme?: Scheme;
+  accent?: string;
+  corners?: Corners;
+  density?: Density;
+  motion?: Motion;
+  daylight?: boolean;
+  fonts?: Partial<Record<FontKey, string>>;
+  colors?: Partial<Palette>;
+  dark?: Partial<Palette>;
+};
+
+/** Parse and sanitize an optional `theme` object on a bundle record through the exact same safe parser/sanitizer
+ *  used for `Parachute/Theme`. Returns null when absent, not an object, or containing no valid theme dials. */
+export function bundleThemeOf(raw: unknown): BundleTheme | null {
+  if (!plain(raw)) return null;
+  const out: BundleTheme = {};
+  const rawLook = typeof raw.look === "string" ? raw.look.trim().toLowerCase() : "";
+  if (rawLook === "paper" || rawLook === "ink") out.look = rawLook;
+  else if (rawLook === "almanac" || rawLook === "book") out.look = "paper";
+  else if (rawLook === "daylight") { out.look = "paper"; out.daylight = true; }
+
+  if (typeof raw.daylight === "boolean") out.daylight = raw.daylight;
+  else if (raw.appearance === "daylight") out.daylight = true;
+
+  const rawScheme = typeof raw.scheme === "string" ? raw.scheme : typeof raw.appearance === "string" ? raw.appearance : "";
+  if ((SCHEMES as readonly string[]).includes(rawScheme)) out.scheme = rawScheme as Scheme;
+
+  const rawDensity = typeof raw.density === "string" ? raw.density.trim().toLowerCase() : "";
+  if (Object.hasOwn(DENSITY_ALIASES, rawDensity)) out.density = DENSITY_ALIASES[rawDensity];
+
+  if ((MOTIONS as readonly string[]).includes(raw.motion as string)) out.motion = raw.motion as Motion;
+
+  const legacyTokens = plain(raw.tokens) ? raw.tokens : null;
+  if ((CORNERS as readonly string[]).includes(raw.corners as string)) out.corners = raw.corners as Corners;
+  else if (legacyTokens) { const c = cornersFromLegacyTokens(legacyTokens); if (c) out.corners = c; }
+
+  const v1LookKey = rawLook || "paper";
+  const v2 = "accent" in raw || "corners" in raw || "daylight" in raw;
+  const legacy = !v2 && (rawLook === "almanac" || rawLook === "book" || rawLook === "daylight" || legacyTokens !== null);
+  const colors = parsePaletteOverrides(raw.colors, v1LookKey, "colors", legacy, v2);
+  const dark = parsePaletteOverrides(raw.dark, v1LookKey, "dark", legacy, v2);
+
+  let accent = normalizeAccent(raw.accent);
+  if (!accent && colors.accent && parseHex(colors.accent)) {
+    accent = normalizeAccent(colors.accent);
+    delete colors.accent;
+  }
+  if (!accent && legacyTokens) accent = accentFromLegacyTokens(legacyTokens);
+  if (accent) out.accent = accent;
+
+  if (plain(raw.fonts)) {
+    const fonts: Partial<Record<FontKey, string>> = {};
+    for (const k of FONT_KEYS) {
+      const f = raw.fonts[k];
+      if (isFontStack(f) && !EARLIER_FONTS[k]?.includes(f.trim())) fonts[k] = f.trim();
+    }
+    if (Object.keys(fonts).length) out.fonts = fonts;
+  }
+
+  if (Object.keys(colors).length) out.colors = colors;
+  if (Object.keys(dark).length) out.dark = dark;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Layer a validated bundle theme overlay over the base theme (shipped default → personal `Parachute/Theme` → bundle). */
+export function resolveTheme(base: Theme, overlay?: BundleTheme | null): Theme {
+  if (!overlay) return base;
+  const colors: Partial<Palette> = { ...(base.colors ?? {}), ...(overlay.colors ?? {}) };
+  const dark: Partial<Palette> = { ...(base.dark ?? {}), ...(overlay.dark ?? {}) };
+  // If the bundle sets an accent dial without an explicit colors.accent/dark.accent override, don't let a base override mask it
+  if (overlay.accent !== undefined) {
+    if (!overlay.colors?.accent) delete colors.accent;
+    if (!overlay.dark?.accent) delete dark.accent;
+  }
+  const out: Theme = {
+    look: overlay.look ?? base.look,
+    scheme: overlay.scheme ?? base.scheme,
+    accent: overlay.accent ?? base.accent,
+    corners: overlay.corners ?? base.corners,
+    density: overlay.density ?? base.density,
+    motion: overlay.motion ?? (overlay.daylight ? "still" : base.motion),
+    daylight: overlay.daylight ?? base.daylight,
+    fonts: { ...base.fonts, ...(overlay.fonts ?? {}) },
+  };
+  if (Object.keys(colors).length) out.colors = colors;
+  if (Object.keys(dark).length) out.dark = dark;
+  return out;
+}
+
+/** Guaranteed-contrast shell tokens (derived purely from shipped defaults with no custom color/font overrides) for
+ *  inviolable safety surfaces (permission/grant cards and Settings escape hatch). */
+export function safeTokensOf(systemDark: boolean, daylight: boolean, hour: Hour = "midday"): Tokens {
+  const safeTheme: Theme = daylight ? onScreen(DEFAULT_THEME, "daylight") : DEFAULT_THEME;
+  return tokensOf(safeTheme, systemDark, hour);
+}
+
 /** The theme a record's metadata/fields gives, over the built-in one. Legacy v1 records migrate cleanly via `fromV1()`. */
 export function themeFrom(metadata: unknown): Theme {
   const t = plain(metadata) && plain(metadata.theme) ? metadata.theme : null;

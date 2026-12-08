@@ -42,7 +42,7 @@ const made: string[] = [];
 // the 5,000 stay in pantry (deleting them takes minutes): the run's throwaway hub goes at teardown with them
 async function clean() {
   made.length = 0;
-  for (const n of await api(w(), "GET", "notes?path=Applets%2FVault", undefined, "kitchen").catch(() => [])) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
+  for (const p of ["Applets%2FVault", "Parachute%2FApplets%2FVault"]) for (const n of await api(w(), "GET", `notes?path=${p}`, undefined, "kitchen").catch(() => [])) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
 }
 
 test.beforeAll(async ({}, info) => {

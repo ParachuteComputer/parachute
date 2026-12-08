@@ -18,7 +18,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
   // a person with no bundle chosen and no record of their own (the start of the starting layout)
   const keep: Row[] = [];
   for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
-  const before = new Set((await api(hub, "GET", "notes?path_prefix=Applets%2F&limit=500") as Row[]).map((n) => n.id));
+  const before = new Set((await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]).map((n) => n.id));
   try {
     await signIn(page);
     const bar = page.getByRole("navigation", { name: "Bar" });
@@ -66,8 +66,8 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await expect(page.getByRole("dialog", { name: "Vault menu" })).toContainText("Yours, copied from Parachute's");
     await shot(page, "05-yours-no-card");
     await page.keyboard.press("Escape");
-    const copy = (await api(hub, "GET", "notes?path_prefix=Applets%2F&include_metadata=true&limit=500") as Row[]).find((n) => !before.has(n.id) && (n.metadata?.copied_from as { applet?: string } | undefined)?.applet === "vault")!;
-    expect(copy.path).toMatch(/^Applets\/Vault/);
+    const copy = (await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&include_metadata=true&limit=500") as Row[]).find((n) => !before.has(n.id) && (n.metadata?.copied_from as { applet?: string } | undefined)?.applet === "vault")!;
+    expect(copy.path).toMatch(/^Parachute\/Applets\/Vault/);
     expect(copy.metadata!.copied_from).toMatchObject({ publisher: "https://parachute.computer/applets/", applet: "vault" });
     expect(page.url()).toContain(encodeURIComponent(copy.id));
     const copyAt = new URL(page.url()).pathname;
@@ -95,7 +95,7 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
     await expect(page.getByRole("button", { name: "Allow" })).toBeVisible({ timeout: 15_000 });
     await shot(page, "07-first-change-asks");
   } finally {
-    for (const n of await api(hub, "GET", "notes?path_prefix=Applets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
+    for (const n of await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]) if (!before.has(n.id)) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}`) as Row[]) await api(hub, "DELETE", `notes/${n.id}`).catch(() => undefined);
     for (const n of keep) await api(hub, "POST", "notes", { path: n.path, content: n.content ?? "", tags: n.tags, metadata: n.metadata }).catch(() => undefined);
   }

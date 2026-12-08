@@ -1,15 +1,17 @@
-// The vaults hidden from Vault's list (T-476, several vaults). Vault lists every vault the person holds (no pick: Aaron's
-// call 2, 11-30); a row can be hidden there, and shown again from its "Hidden" line. The list is kept the way a pick is
-// (docs/ACCESS.md proposal 5): signed, in an approval of its own in the main vault, where this device holds the person's
-// key (approvalStore.ts signPick), so their devices agree; on a device without the key (a browser tab), on this device
-// alone (pickStore.ts). A vault is named by its hub's origin and its name, as in a pick. Someone who ticked Vault's pick
-// before this keeps what they left out hidden: read once from that pick (vaultPick.ts hiddenFromPick), and kept here.
+// The vaults hidden from Vault's list (T-476, T-625). Vault lists every vault the person holds; a row can be hidden
+// there, and shown again from its "Hidden" line. Kept in normal `Parachute/Settings` (`fields.parachute.hiddenVaults`)
+// so hiding a vault never prompts biometric unlock or writes a signed kind 30479 approval. Legacy signed hidden-vault
+// records (and older Vault picks) are still read as a fallback when `hiddenVaults` is not yet in `Parachute/Settings`,
+// so existing hidden vaults stay hidden.
 import { homeVault } from "../shell/frameSource";
+import { SETTINGS_PATH, SETTINGS_TAG, setHiddenVaults } from "../shell/homeSettings";
+import { clientFor } from "../vault/client";
 import { listVaults, originOf, type VaultRecord } from "../vault/store";
-import { approvalsHere, signedPick, signPick, signsHere, subjectOf } from "./approvalStore";
+import { signedPick, subjectOf } from "./approvalStore";
 import { dOf, type PickRead, type Subject } from "./approvals";
+import { plain, stripExt } from "./contract";
 import { BUNDLED, officialId } from "./parachuteSource";
-import { devicePick, setDevicePick } from "./pickStore";
+import { devicePick } from "./pickStore";
 import { hiddenFromPick, MAX_PICK, parsePick, refKey, sortPick, type VaultRef } from "./vaultPick";
 
 /** The approval that keeps the list: in the main vault, named for Vault, apart from Vault's own (old) pick. */
@@ -90,9 +92,40 @@ export async function hiddenSettled(): Promise<boolean> {
   await reading?.catch(() => null);
   return shownWith !== null && sig(hiddenNow()) !== shownWith;
 }
+/** Read `fields.parachute.hiddenVaults` from `Parachute/Settings` in the home vault.
+ *  Returns `{ present: true, refs }` if set there, `{ present: false }` if the key isn't there yet (legacy fallback),
+ *  or `{ error: true }` if the vault couldn't be reached. */
+async function readFromSettings(home: VaultRecord): Promise<{ present: true; refs: VaultRef[] } | { present: false } | { error: true }> {
+  try {
+    const rows = await clientFor(home).queryNotes({ tag: SETTINGS_TAG, includeMetadata: true, limit: 20 });
+    const n = rows.length === 1 ? rows[0] : rows.find((r) => stripExt(r.path ?? "") === SETTINGS_PATH) ?? null;
+    const p = plain(n?.metadata) && plain((n!.metadata as Record<string, unknown>).parachute)
+      ? (n!.metadata as Record<string, unknown>).parachute as Record<string, unknown>
+      : null;
+    if (p && "hiddenVaults" in p) {
+      const parsed = parsePick(p.hiddenVaults);
+      if (parsed !== null) return { present: true, refs: parsed };
+    }
+    return { present: false };
+  } catch {
+    return { error: true };
+  }
+}
+
 async function readHiddenNow(): Promise<Set<string>> {
   const home = homeVault();
   if (!home) return new Set();
+  const fromSettings = await readFromSettings(home);
+  if ("error" in fromSettings) {
+    // unreachable (offline, a slow hub): what was read last stays hidden, and nothing is changed until a read confirms it
+    set(home.key, now?.home === home.key ? now.refs : seen(home.key) ?? [], false);
+    return hiddenNow();
+  }
+  if (fromSettings.present) {
+    set(home.key, fromSettings.refs, true);
+    return hiddenNow();
+  }
+  // Legacy fallback: read old signed hidden-vault approval record (or older Vault pick) so existing hidden vaults stay hidden.
   const s = hiddenSubject(home), d = dOf(s);
   const r = await readOf(s, true);
   let refs: VaultRef[], sure = true;
@@ -113,25 +146,28 @@ async function readHiddenNow(): Promise<Set<string>> {
   return hiddenNow();
 }
 
-/** Hide a vault from Vault's list, or show it again: the whole list kept anew, signed where the key is (after the
- *  device's unlock), else on this device; never on a device that reads signed lists but can't sign one. */
+/** Hide a vault from Vault's list, or show it again: kept in normal `Parachute/Settings` (`fields.parachute.hiddenVaults`)
+ *  with no biometric unlock or kind 30479 signing. */
 export async function setHidden(ref: VaultRef, hidden: boolean): Promise<Set<string>> {
   const home = homeVault();
   if (!home) throw new Error("There's no main vault yet.");
   // only a vault named as a pick names one (a hub's origin, a vault's name): anything else would make the list unreadable
   if (parsePick([ref]) === null) throw new Error("That isn't a vault.");
-  // read as it is now: a vault hidden on another device since this one last read stays hidden
+  // read as it is now: a vault hidden on another device (or via legacy signed record) stays hidden
   await readHidden(true);
   // a list that can't be confirmed now is never written over: what was hidden on the other devices would show again
   if (!now?.sure) throw new Error("Parachute can't read which vaults you hid just now. Try again in a moment");
   const was = now.refs;
   const next = sortPick([...was.filter((r) => refKey(r) !== refKey(ref)), ...(hidden ? [ref] : [])]);
   if (next.length > MAX_PICK) throw new Error(`${MAX_PICK} vaults are hidden already: show one first`);
-  const s = hiddenSubject(home);
-  // (an empty list is kept as one: it says the person chose, so an old pick is never read again)
-  if (await signsHere()) await signPick(s, "Vault: hidden vaults", next);
-  else if (await approvalsHere()) throw new Error("Change it on a device that holds your key: this one reads what you hid there");
-  else setDevicePick(dOf(s), next);
+  await setHiddenVaults(next);
   set(home.key, next);
   return hiddenNow();
+}
+
+/** Test-only helper to reset cached in-memory state between test cases. */
+export function _resetHiddenForTest() {
+  now = null;
+  reading = null;
+  shownWith = null;
 }

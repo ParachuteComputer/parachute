@@ -1,3 +1,30 @@
+# Pre-beta foundation: what an applet can reach, hidden vaults without signing, no root key form (T-625)
+
+**What is judged:** most of this change is out of sight (which vault paths an applet may read or write). Two things
+show. Hiding a vault from Vault's list no longer asks for the device unlock, and your other device still follows it.
+Settings → You no longer offers a root key form to someone who has never set one. Every shot is the real web build
+against a real hub (core 0.9.0-pre.2), at a phone's 390 px, in `walkthrough/t625/`.
+
+**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> WALKTHROUGH_DIR=$PWD/walkthrough/t625 npx playwright test --no-deps
+--project=pick-setup --project=pick pick.setup vaultpick.spec`, then the same with `--project=setup
+--project=signs-in auth.setup settings.spec`.
+
+1. **Hide a vault** (`01-hide-a-vault.png`). Vault's list, with a Hide button on each row.
+   Say: "Hiding a vault only tidies Vault's list. It reaches nothing new, so there's nothing to sign."
+2. **Hidden, no unlock** (`02-hidden-no-unlock.png`). letters is gone and *Hidden · 1* shows. No unlock sheet came up.
+   Say: "One tap. It's kept in your main vault's settings note, not as a signed approval."
+3. **The other device follows** (`03-second-device-follows.png`). A second device with the same key opens Vault:
+   letters is hidden there too.
+   Say: "Your other devices read the same note, so they follow."
+4. **No root key form** (`04-approving-code-no-root-key.png`). Settings → You: Approving code, with no Root key form under it.
+   Say: "The root key form is gone until root keys are ready. A device that already has one can still remove it."
+
+Not shown, because nothing on screen changes: applets can no longer ask for or read `Parachute/` (approvals, keys,
+settings, bundles) or the whole `Settings/` folder. New applets and settings go under `Parachute/`, and existing ones
+stay where they are. A bundle may now carry a theme, but no bundle ships one yet.
+
+---
+
 # A changed applet keeps running; Pin is in the ⋯ menu (T-625, T-616)
 
 **What is judged:** when an AI edits an applet you're using, the screen no longer disappears behind the card. The

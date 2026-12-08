@@ -78,6 +78,7 @@
 // budget; a change to a vault held only for reading is refused and the person is asked (vault/writeAsk.ts).
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
+import { canVaultsRead, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type SafeCreateExtension } from "../tiers.ts";
 import { attachedPicture, attachmentLists, storagePath } from "../files.ts";
 export { storagePath };
 import type { UniModule } from "../router.ts";
@@ -123,7 +124,7 @@ export type OtherVault = { ref: string; name: string; host: string; mine: boolea
 export type HubRow = { host: string; address: string | null; vaults: string[] };
 /** A record as the module hands it on: record words, types apart from tags. */
 export type Rec = {
-  id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null;
+  id: string; path: string; extension: string; title: string; createdAt: string | null; updatedAt: string | null;
   types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own record (its settings, approvals, saved views, an applet's code): left out of what the person wrote */
   own: boolean;
@@ -263,7 +264,7 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 /** A type a key may be held to (core account-keys.ts): printable, no space, not `*`. */
 const GRANT_TYPE = { test: (x: string) => /^[!-~]{1,128}$/.test(x) && x !== "*" };
-const VIEWS = "Parachute/Views/";
+const VIEWS = VIEWS_FOLDER;
 const VIEW_TAG = "parachute-view";
 const GUARDED = ["applet", "component", "parachute-pointer"];
 /** What makes a record readable by anyone with its link, on the hub (core routes.ts `isNotePublished`): the vault's
@@ -289,16 +290,16 @@ export const appsOwn = (t: string) => t !== VIEW_TAG && (/^parachute/i.test(t) |
 const str = (x: unknown, max = 300): x is string => typeof x === "string" && x.length > 0 && x.length <= max && !hasHidden(x);
 const vaultOk = (x: unknown): x is string => str(x, 200);
 const strOr = (x: unknown) => (typeof x === "string" ? x : null);
-/** A path a write may name: plain segments, not a code file, not the app's own folders (but saved views). */
+/** A path a write may name: plain segments, not a code file, and permitted by the 4-tier policy (tiers.ts). */
 export function writablePath(p: unknown): p is string {
   if (!str(p, 300) || /%(?:2e|2f|5c|25)/i.test(p) || CODE_PATH.test(p) || p.trim() !== p || p.startsWith("/")) return false;
   const segs = p.split("/");
   if (segs.some((s) => !s || s === "." || s === ".." || s.trim() !== s)) return false;
-  if (p.startsWith(VIEWS)) return segs.length >= 3;
-  return !/^(?:applets|parachute|\.parachute)$/i.test(segs[0]) && !segs[0].startsWith(".");
+  if (segs[0].startsWith(".")) return false;
+  return canVaultsWrite(p);
 }
-/** In the app's own folders (`Applets/`, `Parachute/`, `.parachute/`), but saved views. */
-const appsPath = (p: string) => !p.startsWith(VIEWS) && /^(?:applets|parachute|\.parachute)\//i.test(p);
+/** In the shell's own folders (Tier 0/1/2: `.parachute/`, `Parachute/` outside views/settings, `Applets/`, `Components/`). */
+const appsPath = (p: string) => isShellPath(p) || /^parachute\/settings\//i.test(p);
 /** Whose a record is, for Changes: an applet's or a component's code ("code": shown, never put back here), a record the
  *  app keeps for itself ("app": settings, approvals, saved views; not shown), or the person's (null). */
 export const ownKind = (r: { path: string; extension: string | null; names: string[] }): "code" | "app" | null =>
@@ -313,10 +314,18 @@ type Side = { path: string; body: string; fields: Record<string, unknown>; types
 const BODY_SHOWN = 200_000;
 const clip = (b: string) => (b.length > BODY_SHOWN ? b.slice(0, BODY_SHOWN) : b);
 
+/** Normalize a record's extension: lowercase, no leading dot, default "md". */
+const normalizeExtension = (raw: unknown): string => {
+  if (typeof raw !== "string") return "md";
+  const e = raw.replace(/^\./, "").trim().toLowerCase();
+  return e || "md";
+};
+
 /** A record from either door's answer: record words (body, fields, types) or note words (content, metadata, tags). */
 export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null {
   if (!plain(raw) || typeof raw.id !== "string") return null;
   const path = typeof raw.path === "string" ? raw.path : raw.id;
+  const extension = normalizeExtension(raw.extension);
   const tagsIn = Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === "string") : [];
   const typesIn = Array.isArray(raw.types) ? raw.types.filter((t): t is string => typeof t === "string") : [];
   // a door that lists types under tags (0.8): the vault's typed names are its types
@@ -327,9 +336,9 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
   const createdAt = strOr(raw.createdAt), updatedAt = strOr(raw.updatedAt);
   // a record's title as the vault's lists say it: a journal entry by its words, one named by its id by its first words
   const out: Rec = {
-    id: raw.id, path, title: titleOf({ id: raw.id, path, content: body, displayTitle: strOr(raw.displayTitle), preview: strOr(raw.preview), types, createdAt, updatedAt }),
+    id: raw.id, path, extension, title: titleOf({ id: raw.id, path, content: body, displayTitle: strOr(raw.displayTitle), preview: strOr(raw.preview), types, createdAt, updatedAt }),
     createdAt, updatedAt, types, tags, fields: { ...fields },
-    own: isAppOwn({ path, tags: [...types, ...tagsIn], extension: typeof raw.extension === "string" ? raw.extension : null }),
+    own: isAppOwn({ path, tags: [...types, ...tagsIn], extension }),
   };
   if (body !== undefined) out.body = body;
   const bodyRev = strOr(raw.body_rev);
@@ -444,15 +453,24 @@ function changeIn(v: Record<string, unknown>): Change | null {
   for (const k of ["types", "tags"] as const) if (v[k] !== undefined) { const n = changeOf(v[k]); if (!n) return null; c[k] = n; }
   return c;
 }
-type New = { path: string; body: string; types: string[]; tags: string[]; fields?: Record<string, unknown> };
+type New = { path: string; body: string; types: string[]; tags: string[]; fields?: Record<string, unknown>; extension?: SafeCreateExtension };
 function newIn(v: Record<string, unknown>): New | null {
-  if (!hasOnly(v, ["path", "body", "types", "tags", "fields"]) || !writablePath(v.path) || typeof v.body !== "string" || v.body.length > BODY_MAX) return null;
+  if (!hasOnly(v, ["path", "body", "types", "tags", "fields", "extension"]) || !writablePath(v.path) || typeof v.body !== "string" || v.body.length > BODY_MAX) return null;
+  let extension: SafeCreateExtension | undefined;
+  if (v.extension !== undefined) {
+    if (typeof v.extension !== "string") return null;
+    const norm = v.extension.replace(/^\./, "").trim().toLowerCase();
+    if (!(SAFE_CREATE_EXTENSIONS as readonly string[]).includes(norm)) return null;
+    extension = norm as SafeCreateExtension;
+  }
   const types = v.types === undefined ? [] : namesOf(v.types), tags = v.tags === undefined ? [] : namesOf(v.tags);
-  // a saved view keeps its settings in one field, `view`: a small object of its own
-  const view = typeof v.path === "string" && v.path.startsWith(VIEWS) && plain(v.fields) && plain(v.fields.view) && Object.keys(v.fields).length === 1 && JSON.stringify(v.fields.view).length <= 4000;
+  // a saved view keeps its settings in one field, `view`: a small object of its own (markdown only)
+  const isView = typeof v.path === "string" && v.path.startsWith(VIEWS);
+  if (isView && extension && extension !== "md") return null;
+  const view = isView && plain(v.fields) && plain(v.fields.view) && Object.keys(v.fields).length === 1 && JSON.stringify(v.fields.view).length <= 4000;
   const fields = v.fields === undefined ? undefined : view ? v.fields as Record<string, unknown> : fieldsOf(v.fields);
   if (!types || !tags || fields === null) return null;
-  return { path: v.path, body: v.body, types, tags, ...(fields ? { fields } : {}) };
+  return { path: v.path, body: v.body, types, tags, ...(fields ? { fields } : {}), ...(extension ? { extension } : {}) };
 }
 
 const refuse = (why: string) => new ContractError(ERROR_CODES.outOfScope, why);
@@ -543,18 +561,34 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   /** A record's GET for what shows: from what was read before, where the shell keeps it. */
   const shown = (vault: string, path: string) => (deps.read ? deps.read(vault, path) : deps.request(vault, "GET", path));
   /** A record: as it is now (`shows`: for what shows, which may be what was read before). */
-  async function getRec(vault: string, id: string, body: boolean, shows = false): Promise<Rec & { extension?: unknown }> {
+  async function getRec(vault: string, id: string, body: boolean, shows = false): Promise<Rec> {
     const door = await deps.door(vault);
     const fresh = !shows || changedMeanwhile.delete(`${vault} ${id}`);
     const raw = await (fresh ? (v: string, p: string) => deps.request(v, "GET", p) : shown)(vault, `/${door}/${encodeURIComponent(id)}?include_links=true${body ? "" : door === "records" ? "&include_body=false" : "&include_content=false"}`);
     const r = recOf(raw, await namesFor(vault, shows));
     if (!r) throw new ContractError(ERROR_CODES.failed, "not_found");
-    return { ...r, extension: plain(raw) ? raw.extension : undefined };
+    return r;
   }
+  /** Parachute's trust records are no applet's, nor their history (T-625): a record's versions are judged on each
+   *  version's path (`path: null`: a note with no path, named by its id). Only when a version says nothing of its path
+   *  (a hub that keeps none) is the record read as it is now, and charged: refused when that is gone too. Resolves the
+   *  record's path now when it was read. `now`: the record as read already. */
+  async function historyOpen(vault: string, id: string, versions: readonly unknown[], charge: (n: number) => void, now?: () => Promise<Rec | null>): Promise<string | null> {
+    const said = versions.map((v) => (plain(v) && "path" in v ? (v.path === null ? id : v.path) : undefined));
+    let rec: Rec | null = null;
+    if (said.some((p) => typeof p !== "string")) { if (!now) charge(1); rec = await (now ? now() : recNow(vault, id)); }
+    const paths = [rec?.path, ...said].filter((p): p is string => typeof p === "string");
+    if (!paths.length && versions.length) throw refuse("this record is private to Parachute");
+    if (paths.some((p) => !canVaultsRead(p))) throw refuse("this record is private to Parachute");
+    return rec?.path ?? null;
+  }
+  /** The record as it is now, or null when it is gone (any other failure is said). */
+  const recNow = (vault: string, id: string) => getRec(vault, id, false).catch((e: unknown) => { if (gone(e)) return null; throw e; });
   /** On a door that keeps types among tags (0.8), a type's change is a tag's. */
-  const bodyFor = (door: "records" | "notes", c: Partial<Change> & { path?: string; types?: unknown; tags?: unknown }) => {
+  const bodyFor = (door: "records" | "notes", c: Partial<Change> & { path?: string; extension?: string; types?: unknown; tags?: unknown }) => {
     const out: Record<string, unknown> = {};
     if (c.path !== undefined) out.path = c.path;
+    if (c.extension !== undefined) out.extension = c.extension;
     if (c.body !== undefined) out[door === "records" ? "body" : "content"] = c.body;
     if (c.fields !== undefined) out[door === "records" ? "fields" : "metadata"] = c.fields;
     if (c.if_updated_at !== undefined) out.if_updated_at = c.if_updated_at;
@@ -605,14 +639,14 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           for (const k of [p.vault, p.to]) if (lv(k) !== "write") throw refuse(`you can only read ${deps.list().find((x) => x.key === k)?.name ?? "that vault"} here`);
           const folder = p.folder.trim() ? cleanFolder(p.folder) : "";
           if (folder === null) throw refuse("that isn't a folder a note can move into");
-          let now: Rec & { extension?: unknown };
+          let now: Rec;
           try { now = await getRec(p.vault, p.id, false); } catch (e) { throw failed(e); }
           if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: it stays where it is");
           // the version the person saw, as for any change
           if (p.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${p.vault} ${p.id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           const toPath = pathIn(folder, name ?? now.path);
-          // (never into the saved views' folder: a note of the person's isn't a view)
-          if (!writablePath(toPath) || toPath.startsWith(VIEWS)) throw refuse("that isn't a place a note can move to");
+          // (never into the saved views' or applet settings' folder: a note of the person's isn't a view)
+          if (!writablePath(toPath) || toPath.startsWith(VIEWS) || /^parachute\/settings\//i.test(toPath)) throw refuse("that isn't a place a note can move to");
           const doors = { from: await deps.door(p.vault), to: await deps.door(p.to) };
           // within its vault, a published note keeps its link; it moves after the person's yes, as a change to it does
           if (p.to === p.vault && isPublic(now) && toPath !== now.path) {
@@ -672,15 +706,18 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       query: {
         cap: null, validate: one(queryOf),
         async run(q: Query, _s, ctx) {
-          held(q.vault); ctx.charge(1);
+          held(q.vault);
+          // Tier 0 (.parachute/) and Tier 1 (Parachute/Approvals, Allowed, Keys, Approved) are hard-refused everywhere
+          if (q.path && !canVaultsRead(q.path)) throw refuse("this folder is private to Parachute");
+          ctx.charge(1);
           try {
             const door = await deps.door(q.vault);
             const names = await namesFor(q.vault);
             const raw = await deps.request(q.vault, "GET", queryPath(q, door));
             const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
-            // `more` and `read` count the hub's rows (code is left out of what shows, not out of the paging)
+            // `more` and `read` count the hub's rows (code and Tier 0/1 are left out of what shows, not out of the paging)
             const page = all.slice(0, q.limit);
-            const rows = page.filter((x) => !(plain(x) && isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null })))
+            const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsRead(x.path)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
               .map((x) => recOf(x, names)).filter((x): x is Rec => !!x);
             return { records: rows, more: all.length > q.limit, read: page.length };
           } catch (e) { throw failed(e); }
@@ -691,7 +728,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         async run({ vault, id }: { vault: string; id: string }, _s, ctx) {
           held(vault); ctx.charge(1);
           try {
-            const { extension: _e, ...r } = await getRec(vault, id, true, true);
+            const r = await getRec(vault, id, true, true);
+            if (!canVaultsRead(r.path)) throw refuse("this record is private to Parachute");
             // who made it and who changed it last, by name (an AI by its key's name; this device's Parachute as you)
             const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
             if (r.createdVia === undefined) return r;
@@ -736,6 +774,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             throw failed(e);
           });
           const list = plain(raw) && Array.isArray(raw.versions) ? raw.versions : [];
+          await historyOpen(vault, id, list, (n) => ctx.charge(n));
           const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
           const [names, writers] = await Promise.all([peopleNamesOf(people(vault), list.map((v: unknown) => (plain(v) ? strOr(v.actor) : null))),
             writersOf(vault, door, (n) => ctx.charge(n), false).writers]);
@@ -756,6 +795,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`).catch((e) => { throw failed(e); });
           const v = plain(raw) && plain(raw.version) ? raw.version : raw;
           if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
+          await historyOpen(vault, id, [v], (n) => ctx.charge(n));
           const body = typeof v.body === "string" ? v.body : typeof v.content === "string" ? v.content : "";
           const fields = plain(v.fields) ? v.fields : plain(v.metadata) ? v.metadata : null;
           return { ix, body, fields, at: strOr(v.superseded_at) };
@@ -788,18 +828,23 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           held(vault); ctx.charge(2);
           try {
             const door = await deps.door(vault);
+            // the record's path now, read once for both sides (a trust record's versions are judged on it too)
+            let currentP: Promise<Rec | null> | null = null;
+            const current = () => (currentP ??= recNow(vault, id));
             const side = async (ix: number | null): Promise<Side | null> => {
               if (ix === null) {
                 // as it is now; none when it is gone
                 const now = await getRec(vault, id, true).catch((e: unknown) => { if (gone(e)) return null; throw e; });
                 if (!now) return null;
-                if (isCodeExtension({ path: now.path, extension: typeof now.extension === "string" ? now.extension : null })) throw refuse("an applet's code isn't handed over");
+                if (!canVaultsRead(now.path)) throw refuse("this record is private to Parachute");
+                if (isCodeExtension({ path: now.path, extension: now.extension })) throw refuse("an applet's code isn't handed over");
                 return { path: now.path, body: clip(now.body ?? ""), fields: now.fields, types: now.types, tags: now.tags };
               }
               const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`);
               const v = plain(raw) && plain(raw.version) ? raw.version : raw;
               if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
-              const path = typeof v.path === "string" ? v.path : id;
+              const now = await historyOpen(vault, id, [v], () => {}, current);
+              const path = typeof v.path === "string" ? v.path : now ?? id;
               if (isCodeExtension({ path, extension: typeof v.extension === "string" ? v.extension : null })) throw refuse("an applet's code isn't handed over");
               const names = (k: string) => (Array.isArray(v[k]) ? (v[k] as unknown[]).filter((t): t is string => typeof t === "string") : undefined);
               return { path, body: clip(typeof v.body === "string" ? v.body : typeof v.content === "string" ? v.content : ""), fields: plain(v.fields) ? v.fields : plain(v.metadata) ? v.metadata : {},
@@ -895,10 +940,10 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (named.some(publishName) || (change.fields && PUBLISH_FIELD in change.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
           const adding = [...(change.types?.add ?? []), ...(change.tags?.add ?? [])];
           if (adding.length) { const p = await publishingTypes(vault); if (adding.some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
-          let now: Rec & { extension?: unknown };
+          let now: Rec;
           try { now = await getRec(vault, id, false); } catch (e) { throw failed(e); }
-          // judged on the record as it is now: never code, an applet, a component or the app's own (but a saved view)
-          if (guarded(now) || (!now.path.startsWith(VIEWS) && /^(?:applets|parachute|\.parachute)\//i.test(now.path))) throw refuse("this record is the app's own: no applet changes it");
+          // judged on the record as it is now: never code, an applet, a component or Tier 0/1/2 (saved views and applet settings allowed)
+          if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
           if (now.path.startsWith(VIEWS) && change.types?.remove?.length) throw refuse("a saved view keeps its names");
           // the change is to the version judged above, or none
           if (change.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
@@ -936,7 +981,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (view !== rec.tags.includes(VIEW_TAG)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
           const door = await deps.door(vault);
           try {
-            const raw = await deps.request(vault, "POST", `/${door}`, bodyFor(door, { path: rec.path, body: rec.body, ...(rec.fields ? { fields: rec.fields } : {}), types: rec.types, tags: rec.tags } as never));
+            const raw = await deps.request(vault, "POST", `/${door}`, bodyFor(door, { path: rec.path, body: rec.body, ...(rec.extension ? { extension: rec.extension } : {}), ...(rec.fields ? { fields: rec.fields } : {}), types: rec.types, tags: rec.tags } as never));
             return recOf(raw, await namesFor(vault));
           } catch (e) { throw failed(e); }
         },
@@ -955,8 +1000,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
             if ("upsert" in e && e.upsert) {
               const r = recOf(e.upsert, names);
-              const raw = e.upsert as unknown as Record<string, unknown>;
-              if (r && !isCodeExtension({ path: r.path, extension: typeof raw.extension === "string" ? raw.extension : null })) deps.emit("vaults.events", { id, upsert: r });
+              if (r && canVaultsRead(r.path) && !isCodeExtension({ path: r.path, extension: r.extension })) deps.emit("vaults.events", { id, upsert: r });
             } else if ("remove" in e && e.remove) deps.emit("vaults.events", { id, remove: e.remove });
           });
           watches.set(id, stop);
@@ -981,9 +1025,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         cap: null, validate: one((p) => (vaultOnly(["id", "on"])(p) && typeof p.id === "string" && ID.test(p.id) && typeof p.on === "boolean" ? p as { vault: string; id: string; on: boolean } : null), "sharing"),
         async run({ vault, id, on }: { vault: string; id: string; on: boolean }, _s, ctx) {
           const v = held(vault); ctx.charge(2);
-          let now: Rec & { extension?: unknown };
+          let now: Rec;
           try { now = await getRec(vault, id, false); } catch (e) { throw failed(e); }
-          if (guarded(now) || (!now.path.startsWith(VIEWS) && /^(?:applets|parachute|\.parachute)\//i.test(now.path)) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
+          if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
           // nothing to do: says so; and in any case hands back nothing of the record (sharing alone reads no fields)
           if (isPublic(now) === on) return { published: on, changed: false };
           // a Parachute with no page for published records (view null: Parachute Cloud for now) has no link to give: the

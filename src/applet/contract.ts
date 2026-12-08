@@ -7,6 +7,8 @@
 //   {pfr:1, channel:"vault", id, method, path, headers, body}  (frame-fetch; see modules/frameFetch.ts)
 // and the host pushes events: {uni:1, event, data}.
 
+import { settingsRecordPath, stripKnownExt } from "./tiers.ts";
+
 export const CONTRACT_VERSION = 1;
 export const NAMESPACES = ["vault", "theme", "app", "page", "services"] as const;
 export type Namespace = (typeof NAMESPACES)[number];
@@ -201,8 +203,11 @@ export function cleanText(s: string): string {
 /** Number of lines in cleaned text. */
 export const lineCount = (s: string) => s.split("\n").length;
 
-/** Notes at `Areas/Foo.md` and `Areas/Foo` are the same note. */
-export const stripExt = (path: string) => path.replace(/\.(md|html|tsx|jsx)$/i, "");
+/** Notes at `Areas/Foo.md` and `Areas/Foo` are the same note (also recognizes yaml, yml, json, csv, txt, html, tsx, jsx). */
+export const stripExt = stripKnownExt;
+/** The path an approval's or a grant's hash is taken over (approvals.ts asksHash, grant.ts grantKey): the 0.9.0 strip,
+ *  never widened, or every approval signed for a note ending in another extension would stop matching (T-625). */
+export const stripHashExt = (path: string) => path.replace(/\.(md|html|tsx|jsx)$/i, "");
 
 /**
  * A folder prefix that ends in `/`, with plain segments only: no `..`, `.`,
@@ -215,14 +220,9 @@ export function safePrefix(raw: unknown): string | null {
   return segments.some((s) => s === ".." || s === "." || s === "") ? null : raw;
 }
 
-/** The one settings record an applet keeps its choices in (docs/WRITE-AN-APPLET.md "Its settings", T-568):
- *  `Settings/<Name>`, one plain name and no folder. A rule may name it in place of a folder: that record, nothing else. */
-export function settingsRecord(raw: unknown): string | null {
-  if (typeof raw !== "string" || !raw.startsWith("Settings/")) return null;
-  const name = raw.slice("Settings/".length);
-  if (!name || name.length > 80 || name !== name.trim() || /[/\u0000-\u001f\\%]/.test(name) || name === "." || name === "..") return null;
-  return raw;
-}
+/** The one settings record an applet keeps its choices in (docs/WRITE-AN-APPLET.md "Its settings", T-568 / T-625):
+ *  `Parachute/Settings/<Name>` (or legacy alias `Settings/<Name>`), one plain name and no folder. */
+export const settingsRecord = settingsRecordPath;
 /** A rule's path is a folder (ends in /; "" is the whole vault, for the path checks), or else one record. */
 export const isFolder = (prefix: string) => prefix === "" || prefix.endsWith("/");
 /** Is the folder `prefix` one of the folder rules `granted`, or inside one? (A record rule holds no folder.) */

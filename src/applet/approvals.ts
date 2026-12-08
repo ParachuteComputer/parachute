@@ -15,7 +15,7 @@
 import { verifyEvent } from "nostr-tools/pure";
 import { canonical } from "./grant";
 import { sha256Hex } from "./needs";
-import { stripExt } from "./contract";
+import { stripHashExt } from "./contract";
 import { parsePick, sortPick, type VaultRef } from "./vaultPick";
 
 export const APPROVAL_KIND = 30479;
@@ -80,7 +80,7 @@ export function asksHash(subject: Subject, notePath: string, fields: Record<stri
   // nothing was holds. A device that leaves out less (or more) gets another hash, and asks for itself.
   // `vaults`: the pick (vaultPick.ts), only when there is one, so an approval with none hashes as before; sorted, so the
   // order it was ticked in says nothing
-  return sha256Hex(canonical({ v: 1, subject, path: stripExt(notePath), applet: pick("applet"), opens: pick("opens"), app: pick("app"), services: pick("services"), embeds: pick("embeds"), signals: fields.signals, techne: fields.techne,
+  return sha256Hex(canonical({ v: 1, subject, path: stripHashExt(notePath), applet: pick("applet"), opens: pick("opens"), app: pick("app"), services: pick("services"), embeds: pick("embeds"), signals: fields.signals, techne: fields.techne,
     // `pick` (the record's "one": vaultPick.ts) only when declared, as signals
     pick: fields.pick,
     ...(vaults ? { vaults: sortPick(vaults) } : {}),
@@ -229,9 +229,10 @@ export function checkKeyList(ev: unknown, anchor: string, floor: number | null):
   } catch { return null; }
 }
 
-/** The keys whose approvals count on this device: with an anchor, the newest list it signed (or, before one is read,
- *  the anchor itself); without one, the person's key this device holds. */
+/** The keys whose approvals count on this device: with an anchor, only the keys on the newest key list the root
+ *  signed (never the root key itself, which signs only the key list — empty until a valid list is verified);
+ *  without an anchor, the person's key this device holds. */
 export function trustedKeys(o: { own: string | null; anchor: string | null; list: KeyList | null }): Set<string> {
-  if (o.anchor) return new Set(o.list ? o.list.keys.map((k) => k.key) : [o.anchor]);
+  if (o.anchor) return new Set(o.list ? o.list.keys.map((k) => k.key).filter((k) => k !== o.anchor) : []);
   return new Set(o.own ? [o.own] : []);
 }

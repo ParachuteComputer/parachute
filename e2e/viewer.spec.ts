@@ -38,7 +38,8 @@ async function seed() {
 }
 async function cleanup() {
   for (const id of made.splice(0)) await api(hub(), "DELETE", `records/${id}`).catch(() => {});
-  for (const n of await api(hub(), "GET", "notes?path=Applets%2FVault")) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
+  // a copy Make it mine left (Parachute/Applets/Vault since T-625; Applets/Vault before)
+  for (const p of ["Applets%2FVault", "Parachute%2FApplets%2FVault"]) for (const n of await api(hub(), "GET", `notes?path=${p}`)) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
   for (const n of await api(hub(), "GET", "notes?path_prefix=Parachute%2FViews%2F")) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
   for (const n of await api(hub(), "GET", "notes?path_prefix=Seedlings%2F")) await api(hub(), "DELETE", `notes/${n.id}`).catch(() => {});
   if (await typed()) for (const t of ["shelfbook", "seedling"]) await api({ ...hub(), token: mintToken(`vault:${VAULT}:admin`) }, "DELETE", `types/${t}`).catch(() => {});

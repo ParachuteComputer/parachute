@@ -24,6 +24,7 @@
 // Pure: no React, no Tauri.
 
 import { folderWithin, hasHidden, hasOnly, plain, safePrefix, settingsRecord } from "./contract.ts";
+import { isReservedFolder, manifestRuleError, RESERVED_FOLDERS } from "./tiers.ts";
 
 export const CONTRACT_V2 = 2;
 export const VERBS = ["read", "create", "update"] as const;
@@ -49,9 +50,9 @@ const VAULT = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const TYPE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
 const KEYS = ["contract", "id", "name", "glyph", "note", "access", "reach", "search", "screens"];
 const DEFAULT_GLYPH = "◇";
-/** Folders an applet may never be given: the app's own settings and every applet's code. */
-export const RESERVED_FOLDERS = [".parachute/", "Applets/"];
-export const inReservedFolder = (path: string) => RESERVED_FOLDERS.some((f) => path.toLowerCase().startsWith(f.toLowerCase()));
+/** Folders an applet may never be given: sourced from the canonical 4-tier policy (tiers.ts). */
+export { RESERVED_FOLDERS };
+export const inReservedFolder = isReservedFolder;
 
 const fail = (error: string): Parse => ({ ok: false, error });
 function line(x: unknown, max: number): string | null {
@@ -111,10 +112,11 @@ export function parseManifest(raw: unknown): Parse {
       // as the Uni app reads a sealed manifest: no type, and `own` only as false
       if (r.type !== undefined || (r.own !== undefined && typeof r.own !== "boolean")) return fail("a sealed applet works by folder: each rule is {path, verbs}, with no type and no own");
       if (r.own === true) return fail("a sealed applet works by folder: each rule is {path, verbs}, with no type and no own");
-      // a folder, or the one settings record it keeps its choices in (Settings/<Name>, T-568)
+      // a folder, or the one settings record it keeps its choices in (Parachute/Settings/<Name> or legacy Settings/<Name>)
       const path = pathOf(r.path) ?? (typeof r.path === "string" && !hasHidden(r.path) ? settingsRecord(r.path) : null);
-      if (!path) return fail("a path is a plain folder that ends in /, or its settings record, Settings/<Name>");
-      if (path.toLowerCase().startsWith(".parachute/")) return fail("a rule can't reach .parachute/, where the app keeps its own settings");
+      if (!path) return fail("a path is a plain folder that ends in /, or its settings record, Parachute/Settings/<Name>");
+      const tierError = manifestRuleError(path, { name, id });
+      if (tierError) return fail(tierError);
       if (Array.isArray(r.verbs) && r.verbs.includes("delete")) return fail("a sealed applet can't delete: its verbs are read, create and update");
       const verbs = wordsOf(r.verbs, VERBS);
       if (!verbs) return fail(`verbs are a list of ${VERBS.join(", ")}`);

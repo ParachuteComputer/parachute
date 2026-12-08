@@ -31,6 +31,11 @@ describe("a note's title", () => {
   it("is its name; a journal entry's without its time (Journal's and the Uni app's paths)", async () => {
     const { titleOf } = await import("./notes");
     expect(titleOf({ id: "x", path: "Notes/Groceries.md" })).toBe("Groceries");
+    expect(titleOf({ id: "x", path: "Data/config.yaml" })).toBe("config");
+    expect(titleOf({ id: "x", path: "Data/config.yml" })).toBe("config");
+    expect(titleOf({ id: "x", path: "Data/items.json" })).toBe("items");
+    expect(titleOf({ id: "x", path: "Data/expenses.csv" })).toBe("expenses");
+    expect(titleOf({ id: "x", path: "Data/readme.txt" })).toBe("readme");
     expect(titleOf({ id: "x", path: "Journal/2026/11-21/07-15 Walked to the bakery" })).toBe("Walked to the bakery");
     expect(titleOf({ id: "x", path: "Journal/2026/11-21/07-15-42 Walked to the bakery" })).toBe("Walked to the bakery");
     expect(titleOf({ id: "x", path: "Journal/2026/11-21/07-15-42-2 Walked to the bakery" })).toBe("Walked to the bakery");
