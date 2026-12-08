@@ -262,6 +262,8 @@ test("manual Move to… (rename) and Make it a… remain available in the captur
 
 test("offline: the save says so in plain words, keeps the words, and goes when the device is back", async ({ page }) => {
   const app = await open(page);
+  // the list read through before the device goes offline (one cut off midway says why, as it should: not this test's)
+  await expect(app.getByRole("status").filter({ hasText: "Reading…" })).toHaveCount(0, { timeout: 20_000 });
   await page.context().setOffline(true);
   await app.getByRole("textbox", { name: "Write it down" }).fill(`Written on the train ${stamp}`);
   await app.getByRole("button", { name: "Save" }).click();

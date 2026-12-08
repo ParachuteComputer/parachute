@@ -121,13 +121,13 @@ export function settings<T extends Record<string, unknown>>(name: string, defaul
     const words = o.explain ? o.explain(values).trim() : "";
     return `# ${title} settings\n\n${words ? `${words}\n\n` : ""}${title} reads its choices from this note's fields, and changes them when you do in ${title}. You or your AI may change them here too.\n\n${lines.join("\n")}\n`;
   };
-  /** Read `Parachute/Settings/<name>` first, falling back to legacy `Settings/<name>` if it already exists. */
+  /** `Parachute/Settings/<name>` if it is there, else legacy `Settings/<name>`. Both are asked at once: one wait, not two,
+   *  for an applet that waits on its settings before it reads anything else (Capture's list). */
   const findExisting = async (): Promise<{ rec: SettingsRecord; canonical: boolean } | null> => {
-    let canonical: SettingsRecord | null = null;
-    try { canonical = await store.get(path); } catch (e) { if (!scopeRefused(e)) throw e; }
+    const get = (p: string) => store.get(p).catch((e) => { if (!scopeRefused(e)) throw e; return null; });
+    const [canonical, legacy] = await Promise.all([get(path), path === legacyPath ? null : get(legacyPath)]);
     if (canonical) return { rec: canonical, canonical: !store.legacyOnly };
-    try { const legacy = await store.get(legacyPath); return legacy ? { rec: legacy, canonical: false } : null; }
-    catch (e) { if (!scopeRefused(e)) throw e; return null; }
+    return legacy ? { rec: legacy, canonical: false } : null;
   };
   const read = async () => {
     const found = await findExisting();
