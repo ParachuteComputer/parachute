@@ -67,7 +67,7 @@ paths into four protected tiers:
 - **Tier 2 (Shell Config & Code):** `Parachute/Settings`, `Parachute/Theme`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`, `Parachute/Applets/**`, `Parachute/Components/**`, `Parachute/From/**`, `Parachute/Receipts/**`, plus legacy `Applets/**` and `Components/**` — shell-managed; ordinary sealed applets cannot request, read, or write these.
 - **Tier 3 (Applet Data & Views):** `Parachute/Settings/<Name>` (and legacy alias `Settings/<Name>`) one named settings record, never folder-wide `Settings/` or `Parachute/Settings/`. A `Parachute/Settings/<Name>` rule must name this applet (its `name` or `id`); a legacy `Settings/<Other>` rule still loads, as in 0.9.0, and its card stresses it as another note it reads and changes. Plus `Parachute/Views/<type>/**` for Vault's saved views. A folder of the person's own inside `Settings/` (`Settings/Home/`) is theirs, like any folder.
 
-No applet can change a code note (HTML, TSX, JSX, JS, TS, CSS) or a note tagged `applet`, `component` or
+No applet can change a code note (HTML, TSX, JSX, or an applet's CSS) or a note tagged `applet`, `component` or
 `parachute-pointer`, whatever its rules say. `reach` takes only `voice`: a room in it (`{room: …}`) is refused, since
 rooms are named on a relay service. An applet in someone else's vault gets no microphone.
 
@@ -504,7 +504,8 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
   yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
   kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
   (Capture reads a folder without its slash as that folder, and one it can't use as `Inbox/`).
-- **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id).
+- **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id). An applet that already keeps `Settings/<name>` keeps that rule in `access` (beside the new one, if it
+  adds it): the kit reads the record where it is, and nothing moves it.
 - **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
   goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.
@@ -924,7 +925,7 @@ import Room from "component:room";
 <Room service="rooms" room={roomId} name="Garden" />
 ```
 
-`Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
+`Parachute/Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
 applet's own frame, with its services and nothing more, so the scope above holds for it. A rooms applet and area
 applets can import the same component, so a room looks and works the same in both. Reading the room and the folder from
 `ready()` (`services`, `access`) keeps the page from drifting from its card.
@@ -947,7 +948,7 @@ it is what is enforced.
 
 ### Another area
 
-Each area is its own applet record, with its own card: the same code, other values. Put `Components/Room` in first if
+Each area is its own applet record, with its own card: the same code, other values. Put `Parachute/Components/Room` in first if
 the vault doesn't have it, then each area's applet record with its own room id and folder. The room must exist on the
 relay with the person in it; the folder may be empty, and the page says what to write first.
 

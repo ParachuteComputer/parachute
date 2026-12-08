@@ -259,6 +259,7 @@ export async function signMain(main: Pick<VaultRecord, "issuer" | "vault">, pass
   const checked = await Promise.all(ownWritable().map(async (v) => {
     if (`${originOf(v.issuer)} ${v.vault}` === mainKey) return v;
     if (sharedOn(v.issuer).some((s) => s.name === v.vault)) return null;
+    // (a door that says no words, as before core 0.9's: kept there, as in 0.9.0; one out of reach fails the write too)
     return (await readWords(v))?.shared ? null : v;
   }));
   const targets = checked.filter((v): v is VaultRecord => v !== null);

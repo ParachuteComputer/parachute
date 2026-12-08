@@ -84,7 +84,8 @@ function vaultsStore(key: string): SettingsStore {
 }
 
 const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|elsewhere/i.test(String((e as { message?: unknown })?.message ?? e));
-const scopeRefused = (e: unknown) => (e as { status?: number })?.status === 403 || (e as { code?: unknown })?.code === "out_of_scope" || /out.?of.?scope|not in a folder/i.test(String((e as { message?: unknown })?.message ?? e));
+/** The record's place refused (not granted, or a path `vaults` doesn't take: Parachute/Settings/): the legacy one is tried. */
+const scopeRefused = (e: unknown) => (e as { status?: number })?.status === 403 || ["out_of_scope", "bad_params"].includes((e as { code?: string })?.code ?? "") || /out.?of.?scope|not in a folder|bad.?params/i.test(String((e as { message?: unknown })?.message ?? e));
 const kind = (x: unknown) => (Array.isArray(x) ? "list" : x === null ? "null" : typeof x);
 /** Each default's value as the record holds it, when the record holds one of the same kind (an AI or a hand may write
  *  anything there); a choice the applet no longer has is left out. */

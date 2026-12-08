@@ -757,11 +757,13 @@ describe("the kit's settings through vaults (settings.vaults(key), T-568), again
     const s = settings("Zeta", { folder: "Inbox/" }, { store: settings.vaults("home") });
     expect(await s.read()).toEqual({ values: { folder: "Inbox/" }, saved: false });
     await s.save({ folder: "Ideas/" });
-    expect(recs.get("Parachute/Settings/Zeta")).toMatchObject({ fields: { folder: "Ideas/" } });
+    // through vaults the record is kept at Settings/<Name>: vaults can't tell whose Parachute/Settings/<Name> it is (T-625)
+    expect(recs.get("Parachute/Settings/Zeta")).toBeUndefined();
+    expect(recs.get("Settings/Zeta")).toMatchObject({ fields: { folder: "Ideas/" } });
     expect(await s.read()).toEqual({ values: { folder: "Ideas/" }, saved: true });
     await s.save({ folder: "Later/" });
     expect(await s.read()).toEqual({ values: { folder: "Later/" }, saved: true });
-    expect([...recs.keys()].filter((k) => k === "Parachute/Settings/Zeta")).toHaveLength(1);
+    expect([...recs.keys()].filter((k) => k.endsWith("Settings/Zeta"))).toEqual(["Settings/Zeta"]);
   });
 
   it("backwards compat: reads and updates legacy Settings/Zeta when it already exists", async () => {

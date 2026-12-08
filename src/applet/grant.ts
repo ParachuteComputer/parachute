@@ -2,7 +2,7 @@
 // the person's Allow covers, and what the runtime checks, as one value. `opens` is part of it: adding or changing what
 // an applet opens asks again, and the card says it. Pure.
 
-import { inScope, isFolder, stripExt } from "./contract.ts";
+import { inScope, isFolder, stripHashExt } from "./contract.ts";
 import { isOwnSettingsRecord } from "./tiers.ts";
 import type { Manifest, Reach, Rule, Verb } from "./manifest.ts";
 import type { Opens } from "./opens.ts";
@@ -138,7 +138,7 @@ export function grantKey(g: Grant, notePath: string): Promise<string> {
   const techne = techneKeyPart(g.techne);
   // only when it declares `pick: "one"`: every other key stays as it was
   const pick = g.pickOne ? "one" : undefined;
-  return sha256Hex(canonical({ v: 3, note: stripExt(notePath), applet: g.applet.id, vault: g.vault, allow, opens, app, embeds, services, reach, signals, settings, techne, pick }));
+  return sha256Hex(canonical({ v: 3, note: stripHashExt(notePath), applet: g.applet.id, vault: g.vault, allow, opens, app, embeds, services, reach, signals, settings, techne, pick }));
 }
 
 /** "9b13 b2ae": the first eight digits of the key, to tell two cards apart. */

@@ -25,6 +25,8 @@ const vaultsList: VaultRecord[] = [
   mkVault("shared-with-me", "shared-with-me"),
   mkVault("theirs", "theirs"),
   mkVault("readonly", "readonly", "vault:readonly:read"),
+  // a door that says no words (before core 0.9's): kept there, as in 0.9.0
+  mkVault("quiet", "quiet"),
 ];
 
 const wroteTo: string[] = [];
@@ -48,7 +50,8 @@ vi.mock("../vault/newVaults", () => ({
 }));
 vi.mock("../vault/words", () => ({
   readWords: async (v: VaultRecord) =>
-    v.vault === "shared-by-me"
+    v.vault === "quiet" ? null
+    : v.vault === "shared-by-me"
       ? { for: null, main: false, shared: true }
       : { for: null, main: v.vault === "home", shared: false },
 }));
@@ -74,17 +77,18 @@ describe("signMain does not spam MAIN_SUBJECT into shared vaults (T-625)", () =>
 
   it("writes MAIN_SUBJECT only to own unshared writable vaults", async () => {
     const count = await signMain(vaultsList[0]);
-    expect(count).toBe(2);
-    expect(wroteTo.sort()).toEqual(["home", "notes"]);
+    expect(count).toBe(3);
+    expect(wroteTo.sort()).toEqual(["home", "notes", "quiet"]);
     expect(wroteTo).not.toContain("shared-by-me");
     expect(wroteTo).not.toContain("shared-with-me");
     expect(wroteTo).not.toContain("theirs");
     expect(wroteTo).not.toContain("readonly");
+
   });
 
   it("always keeps it in the main vault chosen, even one other people share, so a new device finds it", async () => {
     const count = await signMain(vaultsList[2]);
-    expect(wroteTo.sort()).toEqual(["home", "notes", "shared-by-me"]);
-    expect(count).toBe(3);
+    expect(wroteTo.sort()).toEqual(["home", "notes", "quiet", "shared-by-me"]);
+    expect(count).toBe(4);
   });
 });

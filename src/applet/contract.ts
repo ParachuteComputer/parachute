@@ -205,6 +205,9 @@ export const lineCount = (s: string) => s.split("\n").length;
 
 /** Notes at `Areas/Foo.md` and `Areas/Foo` are the same note (also recognizes yaml, yml, json, csv, txt, html, tsx, jsx). */
 export const stripExt = stripKnownExt;
+/** The path an approval's or a grant's hash is taken over (approvals.ts asksHash, grant.ts grantKey): the 0.9.0 strip,
+ *  never widened, or every approval signed for a note ending in another extension would stop matching (T-625). */
+export const stripHashExt = (path: string) => path.replace(/\.(md|html|tsx|jsx)$/i, "");
 
 /**
  * A folder prefix that ends in `/`, with plain segments only: no `..`, `.`,

@@ -220,9 +220,32 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
     expect(ids).toContain("np");
   });
 
-  it("allows writing Tier 3 Parachute/Settings/<Name> and Parachute/Views/<type>/** but refuses Tier 0/1/2", async () => {
-    expect(writablePath("Parachute/Settings/Capture")).toBe(true);
+  it("an old version of a trust record is no applet's: by the version's path, or the record's now when the version keeps none", async () => {
+    const versions: Record<string, unknown> = {
+      t1a: { version: { version_ix: 0, path: "Parachute/Approvals/h/v/n1", body: "old sig", superseded_at: "2026-11-30T00:00:00Z" } },
+      t1c: { version: { version_ix: 0, body: "old keys", superseded_at: "2026-11-30T00:00:00Z" } },
+      u1: { version: { version_ix: 0, path: "Books/Dune", body: "old spice", superseded_at: "2026-11-30T00:00:00Z" } },
+      gone: { version: { version_ix: 0, body: "no path kept", superseded_at: "2026-11-30T00:00:00Z" } },
+    };
+    const was = deps.request;
+    deps.request = async (v, method, path, body) => {
+      const m = /^\/records\/([^/]+)\/versions\/0$/.exec(path);
+      if (m) return versions[decodeURIComponent(m[1])];
+      return was(v, method, path, body);
+    };
+    try {
+      for (const id of ["t1a", "t1c", "gone"]) {
+        await expect(call("version", { vault: "home", id, ix: 0 }), `version ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
+        await expect(call("compare", { vault: "home", id, before: 0, after: null }), `compare ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
+      }
+      await expect(call("version", { vault: "home", id: "u1", ix: 0 })).resolves.toMatchObject({ body: "old spice" });
+    } finally { deps.request = was; }
+  });
+
+  it("allows writing a legacy Settings/<Name> and Parachute/Views/<type>/** but refuses Tier 0/1/2 and Parachute/Settings/<Name> (vaults can't tell whose it is)", async () => {
     expect(writablePath("Settings/Capture")).toBe(true);
+    expect(writablePath("Settings")).toBe(true);
+    expect(writablePath("Settings/Home/Wifi")).toBe(true);
     expect(writablePath("Parachute/Views/book/Read")).toBe(true);
     for (const p of [
       ".parachute/x",
@@ -231,6 +254,7 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
       "Parachute/Approved/h/v/n1",
       "Parachute/Keys",
       "Parachute/Settings",
+      "Parachute/Settings/Capture",
       "Parachute/Theme",
       "Parachute/Bundles/start",
       "Parachute/Apps/start",
@@ -244,6 +268,7 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
     ]) {
       expect(writablePath(p), p).toBe(false);
     }
-    await expect(call("create", { vault: "home", bytes: enc({ path: "Parachute/Settings/Capture", body: "# Capture" }) })).resolves.toBeTruthy();
+    await expect(call("create", { vault: "home", bytes: enc({ path: "Settings/Capture", body: "# Capture" }) })).resolves.toBeTruthy();
+    await expect(call("create", { vault: "home", bytes: enc({ path: "Parachute/Settings/Capture", body: "# Capture" }) })).rejects.toMatchObject({ code: "bad_params" });
   });
 });

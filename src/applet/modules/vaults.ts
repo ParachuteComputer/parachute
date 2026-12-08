@@ -569,6 +569,16 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     if (!r) throw new ContractError(ERROR_CODES.failed, "not_found");
     return r;
   }
+  /** The path a version is judged on (T-625: Parachute's trust records are no applet's, their history neither): the
+   *  version's own (null: a note with no path, named by its id); on a hub that keeps none on a version, the record's
+   *  now, and refused when that can't be read. */
+  async function versionPath(vault: string, id: string, v: Record<string, unknown>): Promise<string> {
+    if (typeof v.path === "string") return v.path;
+    if (v.path === null) return id;
+    const now = await getRec(vault, id, false).catch(() => null);
+    if (!now) throw refuse("this record's history isn't handed over here");
+    return now.path;
+  }
   /** On a door that keeps types among tags (0.8), a type's change is a tag's. */
   const bodyFor = (door: "records" | "notes", c: Partial<Change> & { path?: string; extension?: string; types?: unknown; tags?: unknown }) => {
     const out: Record<string, unknown> = {};
@@ -759,6 +769,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             throw failed(e);
           });
           const list = plain(raw) && Array.isArray(raw.versions) ? raw.versions : [];
+          // (Parachute's trust records keep no history an applet sees: judged on each version's path, and the record's now)
+          const now = await getRec(vault, id, false).catch(() => null);
+          if ((now && !canVaultsRead(now.path)) || list.some((v: unknown) => plain(v) && typeof v.path === "string" && !canVaultsRead(v.path))) throw refuse("this record is private to Parachute");
           const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
           const [names, writers] = await Promise.all([peopleNamesOf(people(vault), list.map((v: unknown) => (plain(v) ? strOr(v.actor) : null))),
             writersOf(vault, door, (n) => ctx.charge(n), false).writers]);
@@ -779,9 +792,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`).catch((e) => { throw failed(e); });
           const v = plain(raw) && plain(raw.version) ? raw.version : raw;
           if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
-          // judged on the version's path, else on the record's as it is now (a hub that keeps no path on a version)
-          const path = typeof v.path === "string" ? v.path : (await getRec(vault, id, false).catch(() => null))?.path ?? null;
-          if (path !== null && !canVaultsRead(path)) throw refuse("this record is private to Parachute");
+          if (!canVaultsRead(await versionPath(vault, id, v))) throw refuse("this record is private to Parachute");
           const body = typeof v.body === "string" ? v.body : typeof v.content === "string" ? v.content : "";
           const fields = plain(v.fields) ? v.fields : plain(v.metadata) ? v.metadata : null;
           return { ix, body, fields, at: strOr(v.superseded_at) };
@@ -826,7 +837,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
               const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions/${ix}`);
               const v = plain(raw) && plain(raw.version) ? raw.version : raw;
               if (!plain(v)) throw new ContractError(ERROR_CODES.failed, "not_found");
-              const path = typeof v.path === "string" ? v.path : id;
+              const path = await versionPath(vault, id, v);
               if (!canVaultsRead(path)) throw refuse("this record is private to Parachute");
               if (isCodeExtension({ path, extension: typeof v.extension === "string" ? v.extension : null })) throw refuse("an applet's code isn't handed over");
               const names = (k: string) => (Array.isArray(v[k]) ? (v[k] as unknown[]).filter((t): t is string => typeof t === "string") : undefined);

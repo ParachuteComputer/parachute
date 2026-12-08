@@ -15,7 +15,7 @@
 import { verifyEvent } from "nostr-tools/pure";
 import { canonical } from "./grant";
 import { sha256Hex } from "./needs";
-import { stripExt } from "./contract";
+import { stripHashExt } from "./contract";
 import { parsePick, sortPick, type VaultRef } from "./vaultPick";
 
 export const APPROVAL_KIND = 30479;
@@ -80,7 +80,7 @@ export function asksHash(subject: Subject, notePath: string, fields: Record<stri
   // nothing was holds. A device that leaves out less (or more) gets another hash, and asks for itself.
   // `vaults`: the pick (vaultPick.ts), only when there is one, so an approval with none hashes as before; sorted, so the
   // order it was ticked in says nothing
-  return sha256Hex(canonical({ v: 1, subject, path: stripExt(notePath), applet: pick("applet"), opens: pick("opens"), app: pick("app"), services: pick("services"), embeds: pick("embeds"), signals: fields.signals, techne: fields.techne,
+  return sha256Hex(canonical({ v: 1, subject, path: stripHashExt(notePath), applet: pick("applet"), opens: pick("opens"), app: pick("app"), services: pick("services"), embeds: pick("embeds"), signals: fields.signals, techne: fields.techne,
     // `pick` (the record's "one": vaultPick.ts) only when declared, as signals
     pick: fields.pick,
     ...(vaults ? { vaults: sortPick(vaults) } : {}),

@@ -37,8 +37,6 @@ export const stripKnownExt = (path: string): string => path.replace(KNOWN_EXT_RE
 export const SAFE_CREATE_EXTENSIONS = ["md", "yaml", "yml", "json", "csv", "txt"] as const;
 export type SafeCreateExtension = (typeof SAFE_CREATE_EXTENSIONS)[number];
 
-/** Code extensions hard-refused from generic applet record creation. */
-export const FORBIDDEN_CODE_PATH = /\.(html?|tsx|jsx|js|mjs|cjs|ts|mts|cts|css)$/i;
 
 export type Tier = 0 | 1 | 2 | 3 | "user";
 
@@ -119,7 +117,8 @@ export function classifyPath(raw: string | null | undefined): PathClass {
   }
 
   // Legacy Settings/<Name> (Tier 3) vs folder-wide Settings/
-  if (lo === "settings" || lo === "settings/") return { tier: 2, kind: "settings-folder" };
+  // (a note of the person's named `Settings`, at the vault's top, is theirs)
+  if (lo === "settings/") return { tier: 2, kind: "settings-folder" };
   if (lo.startsWith("settings/")) {
     const rest = raw.slice(LEGACY_SETTINGS_FOLDER.length);
     if (validSettingsName(rest)) return { tier: 3, kind: "applet-settings", name: stripKnownExt(rest), legacy: true };
@@ -191,14 +190,16 @@ export function canVaultsRead(path: string | null | undefined): boolean {
 
 /**
  * Cross-vault / Vault applet write gate (`modules/vaults.ts` create/update):
- * allows User, Tier 3 single applet-settings records (`Parachute/Settings/<Name>`, `Settings/<Name>`),
- * and Tier 3 saved views (`Parachute/Views/<type>/<name>`). Refuses Tier 0, Tier 1, and Tier 2.
+ * allows User, a legacy `Settings/<Name>` record (the person's folder, as before T-625), and Tier 3 saved views
+ * (`Parachute/Views/<type>/<name>`). Refuses Tier 0, Tier 1, Tier 2 and `Parachute/Settings/<Name>`: `vaults` doesn't
+ * know which applet calls, so it can't tell an applet's own settings from another's (`settings.vaults` keeps a
+ * record there at legacy `Settings/<Name>`).
  */
 export function canVaultsWrite(path: string | null | undefined): boolean {
   if (!path) return false;
   const c = classifyPath(path);
   if (c.tier === "user") return true;
-  if (c.tier === 3 && c.kind === "applet-settings") return true;
+  if (c.tier === 3 && c.kind === "applet-settings") return c.legacy;
   if (c.tier === 3 && c.kind === "view") return path.startsWith(VIEWS_FOLDER) && path.split("/").length >= 3;
   return false;
 }
