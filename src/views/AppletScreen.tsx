@@ -76,7 +76,7 @@ import { dOf } from "../applet/approvals";
 import { approvalFor, floorOf, ownKey, passcodeHere, signApproval, signPick, signsHere, subjectOf as approvalSubject, takeBack } from "../applet/approvalStore";
 import { ago, approvedOtherLine, changedLine, lastCodeChange, type NoteNow, type Version } from "../applet/changedBy";
 import { askedOf } from "../applet/face";
-import { useCarried } from "../applet/useCarried";
+import { carriedFor, useCarried } from "../applet/useCarried";
 import { carriedNow, carriedSubject, keepCarried, markWithdrawn, onCloud, releaseHere } from "../applet/carriedStore";
 import { versionsOf } from "../vault/client";
 import { sha256Hex } from "../applet/needs";
@@ -247,6 +247,11 @@ export default function AppletScreen() {
   const mode = useGate();
   const selfTest = useSelfTestRun();
   const keyring = useKeyring();
+  // read by the applet's read (below), which runs past the render it started in
+  const keyringRef = useRef(keyring);
+  keyringRef.current = keyring;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const askedNote = params.get("note");
   const askedScreen = params.get("screen");
   if (!startedByTap.has(location.key)) {
@@ -430,10 +435,21 @@ export default function AppletScreen() {
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
         const live: LoadedOk = { state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, raw: n, targets };
+        const approvedAlready = async (l: LoadedOk, code: string) => {
+          const d = await approvalFor(approvalSubject(rec, n.id, l.entry.manifest.id), code, (p) => l.asksFor(p.vaults, p.circles)).catch(() => undefined);
+          if (d !== null) return !!d?.run;
+          // a device that checks no signed approvals: on Cloud, a carried Allow of this version
+          const g = { ...grantOf(l.entry.manifest, rec.key, l.entry.opens, l.entry.app, l.entry.services, l.entry.signals, l.entry.settings, l.entry.techne, !!l.entry.pickOne), embedsFrom: l.from };
+          const said = askedOf(g, ownFolder(l.entry.path), lineOptions(keyringRef.current), l.imports);
+          return carriedFor(rec, n.id, l.entry.manifest.id, subjectOf(rec.key, n.id), { code, asks: l.asks, face: said.face, others: said.others, runs: modeRef.current === "approved-code" ? "approved-code" : "sealed" }).catch(() => false);
+        };
         // allowed here, and changed since (T-625): the version this device allowed keeps running, from what it kept of it,
         // and the new one waits for the person to review it. Never while they are reviewing it, and never without a kept
         // release that is, byte for byte, what is allowed now: else the card, as before
-        if (!o && !asShipped && !reviewingRef.current && grants.status(subjectOf(rec.key, n.id), scope, hash) !== "ok") {
+        // (approved on another device already, by a signed approval of this exact version or, on Cloud, a carried Allow:
+        // that decides, below)
+        if (!o && !asShipped && !reviewingRef.current && grants.status(subjectOf(rec.key, n.id), scope, hash) !== "ok" && !(await approvedAlready(live, hash))) {
+          if (!on) return;
           const pin = await pinnedRelease(rec, n.id, notMine, roles, note);
           if (!on) return;
           if (pin) {
@@ -621,7 +637,12 @@ export default function AppletScreen() {
     if (!subject || !signedNow || signedNow.run || (signedNow.why !== "withdrawn" && signedNow.why !== "other") || !signedNow.newest) return;
     const r = grants.record(subject);
     // taken back by the person on another device: what it saved here goes too, as with Revoke here
-    if (r && Date.parse(r.grantedAt) < Date.parse(signedNow.newest.at)) { grants.revoke(subject); if (signedNow.why === "withdrawn") forgetSaved(subject); setStarted(false); bump(); }
+    if (!r || Date.parse(r.grantedAt) >= Date.parse(signedNow.newest.at)) return;
+    grants.revoke(subject); if (signedNow.why === "withdrawn") forgetSaved(subject);
+    // a release running while a newer version waited (T-625), and that newer version is the one approved: the screen
+    // reads it again and runs it, as approved (no stop in between)
+    if (loaded.state === "ok" && loaded.pinned && signedNow.why === "other" && update && signedNow.newest.code === update.keys.html) { bump(); return; }
+    setStarted(false); bump();
   }, [signedNow, subject]); // eslint-disable-line react-hooks/exhaustive-deps
   // approved on another device, for this exact code and asks: allowed here too, when this device already holds what
   // its vault needs at the hub (else the card says so, and one tap asks the hub)

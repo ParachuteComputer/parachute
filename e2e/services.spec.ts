@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "./test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { api, hubState, record, VAULT } from "./hub";
-import { ui } from "./helpers";
+import { reviewUpdate, ui } from "./helpers";
 import { startHttp, startRelay } from "./services/servers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -151,12 +151,14 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
     expect(sealed?.content).not.toContain("room-1");
     expect(r.privateOther).toMatchObject({ ok: false, code: "out_of_scope" });
 
-    // the relay changes address: the card again, before anything runs
+    // the relay changes address: the version allowed runs (with the relay it was allowed) until Review (T-625), and its
+    // card asks before the new address is reached
     const cur = await api(hubState(), "GET", `notes?id=${note.id}`);
     const moved = await startRelay();
     try {
       await record(hubState(), "update", { id: note.id, fields: applet(services(moved.url, http.origin), "").fields, if_updated_at: cur.updatedAt });
       await open(page);
+      await reviewUpdate(page);
       await expect(page.getByText("It now asks for something other than what you allowed.")).toBeVisible();
       await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
       expect(moved.signIns.length).toBe(0);
@@ -165,6 +167,7 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
     const cur2 = await api(hubState(), "GET", `notes?id=${note.id}`);
     await record(hubState(), "update", { id: note.id, fields: applet(services(relay.url, http.origin), "").fields, body: `${code(theirs.id, http.origin)}<!-- changed -->`, if_updated_at: cur2.updatedAt });
     await open(page);
+    await reviewUpdate(page);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   } finally { await api(hubState(), "DELETE", `notes/${note.id}`); }

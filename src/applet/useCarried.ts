@@ -9,10 +9,27 @@ import { homeVault } from "../shell/frameSource";
 import { isMine, whoseOf } from "../vault/whose";
 import { forgetSaved } from "../shell/saved";
 import type { GrantStore } from "./grants";
-import { carriesHere } from "./carried";
+import { carriesHere, type AskedNow, type CarriedSubject, type Trusted } from "./carried";
 import { carriedSubject, heldHere, onCloud, readCarried, withdrawnAt } from "./carriedStore";
 
 export type CarriedLine = { kind: "carried" };
+
+/** This exact version, allowed on another device, as the carried record `t` says: not when revoked here since (only an
+ *  Allow made after it, on a card here or on another device, opens it here again), nor a version stopped here. */
+export function carriedHere(t: Trusted, cs: CarriedSubject, subject: string, now: AskedNow, at: number): ReturnType<typeof carriesHere> {
+  const revoked = withdrawnAt(cs);
+  if (revoked && !(t.ok && t.carried.allowed && Date.parse(t.carried.at) > Date.parse(revoked))) return { ok: false, why: "revoked here" };
+  if (heldHere(subject).includes(now.code)) return { ok: false, why: "you stopped this version" };
+  return carriesHere(t, now, at);
+}
+/** Whether a carried Allow opens this version here (the screen asks before it holds a release over a newer version:
+ *  applet/approvedStore.ts). Only on Cloud, for the person's own vault, on a device that checks no signed approvals. */
+export async function carriedFor(rec: VaultRecord, noteId: string, applet: string, subject: string, now: AskedNow): Promise<boolean> {
+  const home = homeVault();
+  if (!onCloud(rec) || !home || !isMine(home) || !onCloud(home) || whoseOf(rec) !== "mine") return false;
+  const cs = carriedSubject(rec, noteId, applet);
+  return carriedHere(await readCarried(cs), cs, subject, now, Date.now()).ok;
+}
 type Runs = "sealed" | "approved-code";
 
 export function useCarried(o: {
@@ -57,11 +74,7 @@ export function useCarried(o: {
         return finish(null);
       }
       if (running) return finish(null);
-      // this exact version, allowed on another device
-      // revoked here: only an Allow made after it (on a card here, or on another device) opens it here again
-      const revoked = withdrawnAt(cs);
-      if (revoked && !(t.ok && t.carried.allowed && Date.parse(t.carried.at) > Date.parse(revoked))) return finish(null);
-      const b = heldHere(subject).includes(keys.html) ? { ok: false as const } : carriesHere(t, { code: keys.html, asks: at.asks, face: asked.face, others: asked.others, runs }, now);
+      const b = carriedHere(t, cs, subject, { code: keys.html, asks: at.asks, face: asked.face, others: asked.others, runs }, now);
       if (!b.ok || !o.hubCovers) return finish(null);
       grants.grant(subject, keys.scope, keys.html, runs, () => new Date(b.carried.expires), { face: asked.face, others: asked.others });
       return finish({ kind: "carried" });
