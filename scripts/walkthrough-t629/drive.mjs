@@ -21,7 +21,7 @@ async function guest() {
   await p.goto(`${B}/vault?vault=recipes`); await p.waitForTimeout(2500);
   log("1 /vault -> ", new URL(p.url()).pathname);
   const body = await p.locator("body").innerText();
-  const fr = p.frames().find((f) => f !== p.mainFrame()); const ft = fr ? await fr.locator("body").innerText() : ""; log("1 shared line (frame):", /Shared with you · you can read it/.test(ft), "| New note in frame:", /New note/.test(ft), "| New note:", await p.getByRole("link", { name: "New note" }).count(), "| 'Sign in to a vault of yours first':", body.includes("Sign in to a vault of yours first"));
+  const fr = p.frames().find((f) => f !== p.mainFrame()); const ft = fr ? await fr.locator("body").innerText() : ""; log("1 shared line (frame):", /Shared with you · you can read it/.test(ft), "| New note in frame:", /New note/.test(ft), "| Leave link in frame:", /Leave or take a copy/.test(ft), "| New note:", await p.getByRole("link", { name: "New note" }).count(), "| 'Sign in to a vault of yours first':", body.includes("Sign in to a vault of yours first"));
   await p.screenshot({ path: `${OUT}/01-guest-vault.png` });
   await p.goto(`${B}/settings/vaults`); await p.waitForTimeout(2000);
   await p.screenshot({ path: `${OUT}/02-guest-settings.png`, fullPage: true });

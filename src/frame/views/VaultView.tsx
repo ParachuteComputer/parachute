@@ -53,7 +53,7 @@ function VaultVisit() {
   return (
     <main className="screen">
       <Bar title={rec.vault} back={true} />
-      {isSharedVault(rec) && <p className="quiet">{sharedLine(rec)}</p>}
+      {isSharedVault(rec) && <p className="quiet">{sharedLine(rec)}{rec.cloud && <> · <Link to="/settings/vaults">Leave or take a copy</Link></>}</p>}
       <ViewerLine vault={rec.key} />
       {applets?.ok && applets.entries.length > 0 && (
         <ul className="applets" aria-label="Applets">
