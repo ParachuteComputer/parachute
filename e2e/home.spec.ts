@@ -108,7 +108,7 @@ test("a home written only into the record opens on start after the person's tap,
   await expect(page).toHaveURL(/\/a\/parachute%3Avault$/);
 });
 
-test("hostile: a home the record retargets to another allowed applet waits for a tap; changed code asks again", async ({ page }) => {
+test("hostile: a home the record retargets to another allowed applet waits for a tap; changed code waits for review", async ({ page }) => {
   // the person allowed Cook mode (an ordinary tap from the vault), and chose Recipe box as home here
   await page.goto(`/v/${VAULT}?with=vault`);
   await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Cook mode/ }).click();

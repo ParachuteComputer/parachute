@@ -103,12 +103,16 @@ export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId:
 
 /** What eviction and pruning read of a release, without its code. `subject`: its grant's (grants.ts `subjectOf`). */
 export type ReleaseMeta = { id: string; subject: string; code: string; scope: string; at: string; size: number };
-export type ReleaseBackend = { get(id: string): Promise<Release | null>; list(): Promise<ReleaseMeta[]>; put(r: Release, meta: ReleaseMeta): Promise<void>; drop(id: string): Promise<void> };
+export type ReleaseBackend = { get(id: string): Promise<Release | null>; list(): Promise<ReleaseMeta[]>; put(r: Release, meta: ReleaseMeta): Promise<void>; drop(id: string): Promise<void>;
+  /** Dropped unless the row there now is one `keep` keeps, read in the same write as the drop (a put between a prune's
+   *  read and its drop isn't lost). */
+  dropUnless(id: string, keep: (m: ReleaseMeta) => boolean): Promise<void> };
 
 export const memoryReleases = (): ReleaseBackend => {
   const m = new Map<string, { r: Release; meta: ReleaseMeta }>();
   return { get: async (id) => (m.has(id) ? structuredClone(m.get(id)!.r) : null), list: async () => [...m.values()].map((x) => ({ ...x.meta })),
-    put: async (r, meta) => { m.set(meta.id, { r: structuredClone(r), meta: { ...meta } }); }, drop: async (id) => { m.delete(id); } };
+    put: async (r, meta) => { m.set(meta.id, { r: structuredClone(r), meta: { ...meta } }); }, drop: async (id) => { m.delete(id); },
+    dropUnless: async (id, keep) => { const x = m.get(id); if (x && !keep({ ...x.meta })) m.delete(id); } };
 };
 
 const DB = "parachute.approved-releases.v2", RELEASES = "releases", META = "meta";
@@ -136,6 +140,10 @@ export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
     list: async () => (await run<ReleaseMeta[]>("readonly", (_, meta) => meta.getAll() as IDBRequest<ReleaseMeta[]>)) ?? [],
     put: async (r, meta) => { await run("readwrite", (rel, m) => { rel.put(r, meta.id); m.put(meta); }); },
     drop: async (id) => { await run("readwrite", (rel, m) => { rel.delete(id); m.delete(id); }); },
+    dropUnless: async (id, keep) => { await run("readwrite", (rel, m) => {
+      const now = m.get(id) as IDBRequest<ReleaseMeta | undefined>;
+      now.onsuccess = () => { if (now.result && !keep(now.result)) { rel.delete(id); m.delete(id); } };
+    }); },
   };
 };
 
@@ -164,7 +172,8 @@ export function createReleaseStore(backend: ReleaseBackend) {
     /** Every release this device no longer allows (`allows`: its grant still names that code and grant key) goes: after a
      *  Revoke anywhere (Settings, a vault signed out of, a carried taking back) nothing approved is left behind. */
     async prune(allows: (subject: string, code: string, scope: string) => boolean): Promise<void> {
-      for (const m of await backend.list().catch(() => [] as ReleaseMeta[])) if (!allows(m.subject, m.code, m.scope)) await backend.drop(m.id).catch(() => {});
+      const kept = (m: ReleaseMeta) => allows(m.subject, m.code, m.scope);
+      for (const m of await backend.list().catch(() => [] as ReleaseMeta[])) if (!kept(m)) await backend.dropUnless(m.id, kept).catch(() => {});
     },
   };
 }

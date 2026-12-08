@@ -101,4 +101,12 @@ describe("where releases are kept", () => {
     await s.prune(() => false);
     expect(await s.get(rec, "n-due")).toBeNull();
   });
+  it("a release allowed again while a prune reads isn't lost: the prune drops only what is still not allowed", async () => {
+    const inner = memoryReleases(), r = await kept(), fresh = { ...r, code: "new code" };
+    await inner.put(r, { id: "x", subject: "a", code: r.code, scope: r.scope, at: r.at, size: r.size });
+    // the prune reads the old row; the Allow of the new code writes before the prune's drop
+    const backend = { ...inner, list: async () => { const l = await inner.list(); await inner.put(fresh, { id: "x", subject: "a", code: fresh.code, scope: r.scope, at: r.at, size: r.size }); return l; } };
+    await createReleaseStore(backend).prune((_, code) => code === "new code");
+    expect((await inner.get("x"))?.code).toBe("new code");
+  });
 });
