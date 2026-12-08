@@ -12,6 +12,14 @@ export const GUIDE = "https://parachute.computer/docs/use/start/";
 export default function EmptyVault({ v }: { v: FrameVault }) {
   // one they may only read (someone else's, as Vault says it: applets/vault.tsx): nothing to start here
   if (isSharedVault(v) && !canWriteVault(v)) return <Empty>Nothing written in {v.vault} yet.</Empty>;
+  // one its door listed as shared with them (`may`, Cloud's shared rows): a way to write, not the owner's welcome (their
+  // AI doesn't reach it through Connect)
+  if (isSharedVault(v) && v.may) return (
+    <>
+      <Empty>Nothing written in {v.vault} yet.</Empty>
+      <NoteRows label="Start here" rows={[{ key: "write", to: `/v/${encodeURIComponent(v.key)}/new`, title: "Write a note", meta: "A thought, a list, a page" }]} />
+    </>
+  );
   return (
     <>
       <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>
