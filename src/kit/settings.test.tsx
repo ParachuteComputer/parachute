@@ -94,6 +94,27 @@ describe("settings", () => {
     expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Ideas/");
   });
 
+  it("backwards compat: migrates legacy Settings/<Name> to Parachute/Settings/<Name> on save when legacy path is read-only", async () => {
+    vault.recs.set("Settings/Capture", { id: "legacy1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Legacy/", tag: "old" }, body: "" });
+    const scoped = {
+      get: vi.fn(async (p: string) => vault.recs.get(p) ?? null),
+      create: vi.fn(async (rec: { path: string; body: string; fields: Record<string, unknown> }) => {
+        if (rec.path !== "Parachute/Settings/Capture") throw Object.assign(new Error("out_of_scope"), { status: 403 });
+        return vault.createRecord(rec);
+      }),
+      update: vi.fn(async (id: string, c: { if_updated_at?: string; body: string; fields: Record<string, unknown> }) => {
+        const hit = [...vault.recs.values()].find((r) => r.id === id);
+        if (!hit || hit.path !== "Parachute/Settings/Capture") throw Object.assign(new Error("out_of_scope"), { status: 403 });
+        return vault.updateRecord(id, c);
+      }),
+    };
+    const s = settings("Capture", DEFAULTS, { explain, store: scoped });
+    expect(await s.read()).toEqual({ values: { ...DEFAULTS, folder: "Legacy/", tag: "old" }, saved: true });
+    await s.save({ ...DEFAULTS, folder: "Migrated/", tag: "old" });
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields).toMatchObject({ folder: "Migrated/", tag: "old" });
+    expect(await s.read()).toEqual({ values: { ...DEFAULTS, folder: "Migrated/", tag: "old" }, saved: true });
+  });
+
   it("saves the choices in fields and what they mean in the body, as a new record under Parachute/Settings/<Name> the first time", async () => {
     const s = settings("Capture", DEFAULTS, { explain });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });

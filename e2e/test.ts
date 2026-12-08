@@ -6,6 +6,13 @@
 // one of these browsers, the new pair is written back to the state that browser started from, before the next spec
 // starts. Without it, every spec after the access token's 15 minutes restored the same spent refresh token, and from the
 // third on the hub refused them all: 401 on every read, 400 on every refresh (e2e/expiry.spec.ts; T-476 CAUSE).
+//
+// And a browser starts on a sign-in with time left: one whose access token runs out within FRESH_FOR is refreshed here
+// first, and the new pair kept as above. Otherwise a spec that opens two browsers from one state (e2e/signed.spec.ts: a
+// phone and a laptop) could meet the token's end in the middle: each browser refreshes the same refresh token, and the
+// one that does so more than 30 s after the other ends the whole sign-in, for every spec after it too (T-625: on CI
+// signed.spec reached the 15th minute of the run's sign-in, then ~77 specs failed until the job's time limit). Two real
+// devices never share a sign-in; the app's own refresh across the token's end is e2e/expiry.spec.ts's.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { test as base, type BrowserContext } from "@playwright/test";
 
@@ -14,7 +21,10 @@ export * from "@playwright/test";
 const VAULTS = "parachute.vaults.v1";
 type Saved = { origins: { localStorage: { name: string; value: string }[] }[] };
 type Rotated = { access_token: string; refresh_token?: string; expires_in?: number };
-type Rec = { refreshToken?: string; accessToken: string; expiresAt?: number };
+type Rec = { refreshToken?: string; accessToken: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string };
+/** Longer than any spec that opens several browsers from one state runs (signed.spec's longest is 2 minutes): a browser
+ *  opened later in the same spec, and refreshed, rotates away a token the first one then never needs. */
+const FRESH_FOR = 5 * 60_000;
 
 /** One sign-in's refresh tokens as the hub rotated them in this run: every one seen, and the pair it gave last. */
 type Family = { tokens: Set<string>; last: number };
@@ -27,7 +37,10 @@ const files = new Set<string>();
  *  the same sign-in now holds the new pair, as vault/client.ts `refreshOnce` stores it on the device. The hub's latest
  *  answer is its live one, even for a spent token it let through again (its grace window rotates the live one). A browser
  *  a spec opened from another's state (an object, not a file) is kept too: its sign-in is one of the files'. */
+/** The refresh tokens the hub has rotated away in this run: never sent again from here. */
+const spentTokens = new Set<string>();
 function keepRotation(spent: string, t: Rotated, n: number) {
+  spentTokens.add(spent);
   const family = families.get(spent) ?? { tokens: new Set([spent]), last: 0 };
   if (t.refresh_token) { family.tokens.add(t.refresh_token); families.set(t.refresh_token, family); }
   families.set(spent, family);
@@ -53,6 +66,32 @@ function keepIn(file: string, family: Family, t: Rotated) {
   }
   // whole or not at all: a browser opened from the file meanwhile reads the one before or this one
   if (changed) { writeFileSync(`${file}.keeping`, JSON.stringify(saved)); renameSync(`${file}.keeping`, file); }
+}
+
+/** When a record's access token runs out: as the app kept it, else as the token says. */
+function expiresAt(r: Rec): number | undefined {
+  if (r.expiresAt) return r.expiresAt;
+  try { const exp = JSON.parse(Buffer.from(r.accessToken.split(".")[1], "base64url").toString()).exp; return typeof exp === "number" ? exp * 1000 : undefined; } catch { return undefined; }
+}
+
+/** Each sign-in in the saved state `file` with less than FRESH_FOR left is refreshed now, as the app would, and the new
+ *  pair kept in every saved state holding it: a browser opened from it starts with the token's whole time ahead. */
+async function freshen(file: string) {
+  files.add(file);
+  let saved: Saved;
+  try { saved = JSON.parse(readFileSync(file, "utf8")) as Saved; } catch { return; /* not written yet */ }
+  const recs = saved.origins.flatMap((o) => o.localStorage).filter((i) => i.name === VAULTS).flatMap((i) => JSON.parse(i.value) as Rec[]);
+  for (const r of recs) {
+    const at = expiresAt(r);
+    if (!r.refreshToken || spentTokens.has(r.refreshToken) || !r.tokenEndpoint || !r.clientId || at === undefined || at - Date.now() > FRESH_FOR) continue;
+    const res = await fetch(r.tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: r.refreshToken, client_id: r.clientId }).toString() }).catch(() => null);
+    // refused, or no answer: left as it is, for the app to meet as a device would
+    if (!res) { console.warn(`e2e/test.ts: a sign-in in ${file} wasn't refreshed: no answer`); continue; }
+    if (!res.ok) { console.warn(`e2e/test.ts: a sign-in in ${file} wasn't refreshed: ${res.status}`); continue; }
+    const t = await res.json() as Rotated;
+    if (t?.access_token) keepRotation(r.refreshToken, t, ++answered);
+  }
 }
 
 const watched = new WeakSet<BrowserContext>();
@@ -90,10 +129,12 @@ export const test = base.extend({
     watch(context, typeof storageState === "string" ? storageState : undefined);
     await use(context);
   },
-  // and those it opens by hand from one
+  // and those it opens by hand from one (Playwright makes the spec's own through browser.newContext too: so each starts
+  // with time left on its sign-ins)
   browser: [async ({ browser }, use) => {
     const open = browser.newContext.bind(browser);
     browser.newContext = async (options) => {
+      if (typeof options?.storageState === "string") await freshen(options.storageState);
       const ctx = await open(options);
       watch(ctx, typeof options?.storageState === "string" ? options.storageState : undefined);
       return ctx;

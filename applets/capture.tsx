@@ -6,7 +6,7 @@
 // and after saving (on the "Saved to <Mode>" confirmation line and on every item in the recent captures list, moving
 // the single note in place and swapping mode tags/types cleanly while keeping unrelated user tags).
 // Picking a mode persists for the current sitting and resets to the default mode on fresh open.
-// Configured modes live in Settings/Capture (backwards-compatible with legacy folder/type/tag/chips, AI-legible).
+// Configured modes live in Parachute/Settings/Capture (reading legacy Settings/Capture and older folder/type/tag/chips, AI-legible).
 //
 // Long recordings (T-582: ./recordings) stay on-device while recording and send to Recordings/ typed `recording`.
 import { useEffect, useRef, useState } from "react";
@@ -89,7 +89,7 @@ export default function Capture() {
   const [types, setTypes] = useState<string[]>([]);
   const [chosen, save, state] = useSettings<Choices>("Capture", DEFAULTS, { explain: explainChoices });
 
-  // Resolved modes from Settings/Capture (or starter modes / legacy migration).
+  // Resolved modes from Parachute/Settings/Capture (or starter modes / legacy Settings/Capture migration).
   const resolved = here ? resolveModes(chosen, state.saved) : resolveModes(DEFAULTS, false);
   const modes = resolved.modes;
   const defaultModeId = resolved.defaultMode;

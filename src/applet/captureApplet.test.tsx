@@ -2,7 +2,7 @@
 // folders: Inbox/ and its settings record) and `vaults` (the vault it works in) stood in by one vault kept in memory.
 // What it promises a person (T-568): with nothing set it saves to Inbox/<first words> as ever; chips under the box type
 // one capture or put it in another folder; a short settings screen keeps where captures land, which chips show and a
-// type or tag for every capture in Settings/Capture; from the list a capture is moved (and renamed) or made a type;
+// type or tag for every capture in Parachute/Settings/Capture (with read-only legacy Settings/Capture fallback); from the list a capture is moved (and renamed) or made a type;
 // a voice note follows the same settings. Nothing in it asks for an AI.
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
@@ -31,7 +31,8 @@ let n = 0;
 const stamp = () => `2026-12-04T10:${String(Math.floor(++n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`;
 const conflict = () => Object.assign(new Error("conflict: edited elsewhere"), { status: 409 });
 const byId = (id: string) => [...recs.values()].find((r) => r.id === id);
-const inFolders = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Settings/Capture";
+const canRead = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Parachute/Settings/Capture" || path === "Settings/Capture";
+const canWrite = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Parachute/Settings/Capture";
 function make(o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }): Rec {
   if (recs.has(o.path)) throw conflict();
   const at = stamp();
@@ -50,21 +51,21 @@ function change(id: string, c: { if_updated_at?: string; body?: string; fields?:
 const out = (r: Rec) => ({ ...r });
 
 const vault = {
-  // the folder-scoped client: only Inbox/ and Settings/Capture, and no types but what it opens (none)
+  // the folder-scoped client: Inbox/, Recordings/, Parachute/Settings/Capture (read/write), and Settings/Capture (read-only fallback)
   queryRecords: vi.fn(async (q: { pathPrefix?: string; limit?: number }) => {
-    if (!q.pathPrefix || !inFolders(q.pathPrefix)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!q.pathPrefix || !canRead(q.pathPrefix)) throw Object.assign(new Error("out of scope"), { status: 403 });
     return [...recs.values()].filter((r) => r.path.startsWith(q.pathPrefix!)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, q.limit ?? 50).map(out);
   }),
-  getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && inFolders(r.path) ? out(r) : null; }),
+  getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && canRead(r.path) ? out(r) : null; }),
   createRecord: vi.fn(async (o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => {
-    if (!inFolders(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!canWrite(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
     // (the one type its card opens: `recording`, in Recordings/)
     if ((o.types?.length && !(o.path.startsWith("Recordings/") && o.types.join() === "recording")) || o.tags?.length) throw Object.assign(new Error("its card names no such type"), { status: 403 });
     return out(make(o));
   }),
   updateRecord: vi.fn(async (id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown> }) => {
     const r = byId(id);
-    if (!r || !inFolders(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!r || !canWrite(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
     return out(change(id, c));
   }),
   attach: vi.fn(async (id: string) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return {}; }),
@@ -329,7 +330,7 @@ describe("Capture in the moment", () => {
 });
 
 describe("Capture's settings", () => {
-  it("are saved in Settings/Capture (modes in fields, plain explanation in the body), read again on the next open, and followed", async () => {
+  it("are saved in Parachute/Settings/Capture (modes in fields, plain explanation in the body), read again on the next open, and followed", async () => {
     const first = render(<Capture />);
     await settle();
     fireEvent.click(await screen.findByRole("button", { name: "Capture settings" }));
@@ -341,15 +342,16 @@ describe("Capture's settings", () => {
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "captured" } });
     fireEvent.click(within(within(addSheet).getByRole("group", { name: "Note type (optional)" })).getByRole("button", { name: "Task" }));
     fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
-    await waitFor(() => expect(recs.get("Settings/Capture")).toBeTruthy());
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    expect(recs.has("Settings/Capture")).toBe(false);
 
     // Make Ideas the default mode
     fireEvent.click(await screen.findByRole("button", { name: /Ideas/ }));
     const editSheet = await screen.findByRole("dialog", { name: "Edit Ideas" });
     fireEvent.click(within(editSheet).getByRole("button", { name: "Make default" }));
-    await waitFor(() => expect(recs.get("Settings/Capture")!.fields.defaultMode).toBe("ideas"));
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")!.fields.defaultMode).toBe("ideas"));
 
-    const s = recs.get("Settings/Capture")!;
+    const s = recs.get("Parachute/Settings/Capture")!;
     expect(s.fields).toMatchObject({ folder: "Ideas/", type: "task", tag: "captured", defaultMode: "ideas" });
     expect(s.body).toMatch(/Ideas\//);
     expect(s.body).toMatch(/task/i);

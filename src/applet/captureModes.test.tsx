@@ -31,7 +31,8 @@ let n = 0;
 const stamp = () => `2026-12-07T10:${String(Math.floor(++n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}.000Z`;
 const conflict = (msg = "conflict: edited elsewhere") => Object.assign(new Error(msg), { status: 409 });
 const byId = (id: string) => [...recs.values()].find((r) => r.id === id);
-const inFolders = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Settings/Capture";
+const canRead = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Parachute/Settings/Capture" || path === "Settings/Capture";
+const canWrite = (path: string) => path.startsWith("Inbox/") || path.startsWith("Recordings/") || path === "Parachute/Settings/Capture";
 
 function make(o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }): Rec {
   if (recs.has(o.path)) throw conflict("path_taken: already exists");
@@ -57,19 +58,19 @@ const validFields = (f?: Record<string, unknown>) => !f || Object.values(f).ever
 
 const vault = {
   queryRecords: vi.fn(async (q: { pathPrefix?: string; limit?: number }) => {
-    if (!q.pathPrefix || !inFolders(q.pathPrefix)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!q.pathPrefix || !canRead(q.pathPrefix)) throw Object.assign(new Error("out of scope"), { status: 403 });
     return [...recs.values()].filter((r) => r.path.startsWith(q.pathPrefix!)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, q.limit ?? 50).map(out);
   }),
-  getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && inFolders(r.path) ? out(r) : null; }),
+  getRecord: vi.fn(async (ref: string) => { const r = recs.get(ref) ?? byId(ref); return r && canRead(r.path) ? out(r) : null; }),
   createRecord: vi.fn(async (o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => {
-    if (!inFolders(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!canWrite(o.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
     if (!validFields(o.fields)) throw Object.assign(new Error("bad_params: fields must be plain values or arrays of plain values"), { status: 400 });
     if ((o.types?.length && !(o.path.startsWith("Recordings/") && o.types.join() === "recording")) || o.tags?.length) throw Object.assign(new Error("its card names no such type"), { status: 403 });
     return out(make(o));
   }),
   updateRecord: vi.fn(async (id: string, c: { if_updated_at?: string; body?: string; fields?: Record<string, unknown> }) => {
     const r = byId(id);
-    if (!r || !inFolders(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    if (!r || !canWrite(r.path)) throw Object.assign(new Error("out of scope"), { status: 403 });
     if (!validFields(c.fields)) throw Object.assign(new Error("bad_params: fields must be plain values or arrays of plain values"), { status: 400 });
     return out(change(id, c));
   }),
@@ -436,22 +437,22 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     const editSheet = await screen.findByRole("dialog", { name: "Edit Journal" });
     fireEvent.click(within(editSheet).getByRole("button", { name: "Move up" }));
     await waitFor(() => {
-      const s = recs.get("Settings/Capture")!;
+      const s = recs.get("Parachute/Settings/Capture")!;
       expect(sanitizeModes(s.fields.modes)[0].id).toBe("journal");
     });
     fireEvent.click(within(editSheet).getByRole("button", { name: "Make default" }));
-    await waitFor(() => expect(recs.get("Settings/Capture")!.fields.defaultMode).toBe("journal"));
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")!.fields.defaultMode).toBe("journal"));
     // (the legacy folder an older Capture reads is the fixed part: it knows no {year})
-    expect(recs.get("Settings/Capture")!.fields).toMatchObject({ folder: "Journal/", tag: "journal" });
+    expect(recs.get("Parachute/Settings/Capture")!.fields).toMatchObject({ folder: "Journal/", tag: "journal" });
 
     // Remove Work log
     fireEvent.click(screen.getByRole("button", { name: /Work log/ }));
     const workSheet = await screen.findByRole("dialog", { name: "Edit Work log" });
     fireEvent.click(within(workSheet).getByRole("button", { name: "Remove mode" }));
-    await waitFor(() => expect(sanitizeModes(recs.get("Settings/Capture")!.fields.modes).map((m) => m.id)).not.toContain("work-log"));
+    await waitFor(() => expect(sanitizeModes(recs.get("Parachute/Settings/Capture")!.fields.modes).map((m) => m.id)).not.toContain("work-log"));
   });
 
-  it("lets a person add a custom mode (+ Add mode) that persists in Settings/Capture and works immediately", async () => {
+  it("lets a person add a custom mode (+ Add mode) that persists in Parachute/Settings/Capture and works immediately", async () => {
     const first = render(<Capture />);
     await settle();
     fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
@@ -464,7 +465,8 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "essay" } });
     fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
 
-    await waitFor(() => expect(recs.get("Settings/Capture")).toBeTruthy());
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    expect(recs.has("Settings/Capture")).toBe(false);
     await waitFor(() => expect(screen.getByRole("button", { name: /Capture mode: Essays/ })).toBeTruthy());
 
     await captureText("On calm tools");
@@ -475,6 +477,49 @@ describe("Mode Pill: before, during (text & voice), and after", () => {
     render(<Capture />);
     await settle();
     fireEvent.click(await screen.findByRole("button", { name: /Capture mode: Inbox/ }));
+    const reopened = await screen.findByRole("dialog", { name: "Capture mode" });
+    expect(within(reopened).getByRole("button", { name: /Essays/ })).toBeTruthy();
+  });
+
+  it("reads an existing legacy Settings/Capture note and migrates it seamlessly to Parachute/Settings/Capture on save without losing modes", async () => {
+    make({
+      path: "Settings/Capture",
+      body: "# Capture settings",
+      fields: {
+        folder: "Ideas/",
+        type: "task",
+        tag: "captured",
+        modes: ["ideas | Ideas | Ideas/ | type:task | #captured", "inbox | Inbox | Inbox/"],
+        defaultMode: "ideas",
+      },
+    });
+    const first = render(<Capture />);
+    await settle();
+    expect(await screen.findByRole("button", { name: /Capture mode: Ideas/ })).toBeTruthy();
+
+    // Add a new mode: writes migrated config (old Ideas + Inbox + new Essays) to Parachute/Settings/Capture
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Ideas/ }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: "+ Add mode" }));
+    const addSheet = await screen.findByRole("dialog", { name: "Add mode" });
+    fireEvent.change(within(addSheet).getByLabelText("Name"), { target: { value: "Essays" } });
+    fireEvent.change(within(addSheet).getByLabelText("Folder"), { target: { value: "Essays/" } });
+    fireEvent.change(within(addSheet).getByLabelText("Tags"), { target: { value: "essay" } });
+    fireEvent.click(within(addSheet).getByRole("button", { name: "Add mode" }));
+
+    const sanitizeModes = modesMod!.sanitizeModes as (raw: unknown) => { id: string; folder: string; type?: string; tags?: string[] }[];
+    await waitFor(() => expect(recs.get("Parachute/Settings/Capture")).toBeTruthy());
+    const migrated = recs.get("Parachute/Settings/Capture")!;
+    expect(migrated.fields.defaultMode).toBe("ideas");
+    const migratedModes = sanitizeModes(migrated.fields.modes);
+    expect(migratedModes.map((m) => m.id)).toEqual(["ideas", "inbox", "essays"]);
+    expect(migratedModes[0]).toMatchObject({ id: "ideas", folder: "Ideas/", type: "task", tags: ["captured"] });
+
+    // Next open reads Parachute/Settings/Capture (including Essays)
+    first.unmount();
+    render(<Capture />);
+    await settle();
+    expect(await screen.findByRole("button", { name: /Capture mode: Ideas/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Capture mode: Ideas/ }));
     const reopened = await screen.findByRole("dialog", { name: "Capture mode" });
     expect(within(reopened).getByRole("button", { name: /Essays/ })).toBeTruthy();
   });

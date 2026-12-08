@@ -455,9 +455,11 @@ declare module "parachute" {
     /** Where the record is kept (default: this vault, through `vault`; `settings.vaults(key)`: a vault through `vaults`). */
     store?: SettingsStore;
   }
-  /** An applet's settings record, `Settings/<name>` (level 14): its fields hold the choices, its body says what they
-   *  mean. Ask for it in `access` like any note: `{ path: "Settings/<name>", verbs: [read, create, update] }`. Never the
-   *  applet's own record, never `useSaved` (one device only). Reading writes nothing; `save` makes or changes it. */
+  /** An applet's settings record, `Parachute/Settings/<name>` (level 14; a rule naming it, level 15): its fields hold the
+   *  choices, its body says what they mean. Ask for it in `access` like any note:
+   *  `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. A legacy `Settings/<name>` is read when the
+   *  new one isn't there. Never the applet's own record, never `useSaved` (one device only). Reading writes nothing;
+   *  `save` makes or changes it. */
   export const settings: {
     <T extends Record<string, unknown>>(name: string, defaults: T, opts?: SettingsOptions<T>): {
       path: string;

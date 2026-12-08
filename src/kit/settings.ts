@@ -121,26 +121,33 @@ export function settings<T extends Record<string, unknown>>(name: string, defaul
     const words = o.explain ? o.explain(values).trim() : "";
     return `# ${title} settings\n\n${words ? `${words}\n\n` : ""}${title} reads its choices from this note's fields, and changes them when you do in ${title}. You or your AI may change them here too.\n\n${lines.join("\n")}\n`;
   };
-  /** Read `Parachute/Settings/<name>` first, falling back to legacy `Settings/<name>` if it already exists. */
-  const findExisting = async (): Promise<SettingsRecord | null> => {
-    let canonical: SettingsRecord | null = null;
-    try { canonical = await store.get(path); } catch (e) { if (!scopeRefused(e)) throw e; }
-    if (canonical) return canonical;
-    try { return await store.get(legacyPath); } catch (e) { if (!scopeRefused(e)) throw e; return null; }
+  /** `Parachute/Settings/<name>` if it is there, else legacy `Settings/<name>`. Both are asked at once: one wait, not two,
+   *  for an applet that waits on its settings before it reads anything else (Capture's list). */
+  const findExisting = async (): Promise<{ rec: SettingsRecord; canonical: boolean } | null> => {
+    const get = (p: string) => store.get(p).catch((e) => { if (!scopeRefused(e)) throw e; return null; });
+    const [canonical, legacy] = await Promise.all([get(path), path === legacyPath ? null : get(legacyPath)]);
+    if (canonical) return { rec: canonical, canonical: !store.legacyOnly };
+    return legacy ? { rec: legacy, canonical: false } : null;
   };
   const read = async () => {
-    const r = await findExisting();
-    return { values: choicesOf(defaults, r?.fields), saved: !!r };
+    const found = await findExisting();
+    return { values: choicesOf(defaults, found?.rec.fields), saved: !!found };
   };
   const save = async (values: T) => {
     const fields = choicesOf(defaults, values);
     const text = body(fields);
     // the record as it is now, so the change names the version it changes (one changed meanwhile: read once more)
     for (let tries = 0; ; tries++) {
-      const now = await findExisting();
+      const found = await findExisting();
       try {
-        if (now) {
-          await store.update(now.id, { ...(now.updatedAt ? { if_updated_at: now.updatedAt } : {}), body: text, fields });
+        if (found) {
+          try {
+            await store.update(found.rec.id, { ...(found.rec.updatedAt ? { if_updated_at: found.rec.updatedAt } : {}), body: text, fields });
+          } catch (e) {
+            // read-only fallback on legacy Settings/<name>: migrate cleanly to canonical Parachute/Settings/<name>
+            if (!scopeRefused(e) || found.canonical || store.legacyOnly) throw e;
+            await store.create({ path, body: text, fields });
+          }
         } else {
           try { await store.create({ path, body: text, fields }); }
           catch (e) {
