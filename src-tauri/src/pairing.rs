@@ -630,11 +630,11 @@ impl SendState {
         let refused = |m: String| Refusal { code: "pairing", message: m };
         let (out, stopped) = self.take(id).await.ok_or_else(|| refused("No pairing is waiting. Start again.".into()))?;
         if !out.answered() {
-            self.put_back(id, out, stopped).await.map_err(refused)?;
+            self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
             return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
         }
         if let Err(r) = unlock.await {
-            self.put_back(id, out, stopped).await.map_err(refused)?;
+            self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
             return Err(r);
         }
         // the person cancelled while the unlock showed: nothing is read, nothing goes (`send` checks again just before
