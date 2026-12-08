@@ -421,9 +421,13 @@ export default function AppletScreen() {
         if (!on) return;
         // a recheck that finds what it allowed as it was keeps the screen as it is, unless its note itself changed (a page
         // drawn from the copy kept of it, whose record now hands its embeds other props, say)
-        const prev = was.current.loaded.state === "ok" ? was.current.loaded : null;
-        const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
-        if (quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote) return;
+        // (asked again after a wait: what shows may have changed meanwhile, Review tapped, say)
+        const unchanged = () => {
+          const prev = was.current.loaded.state === "ok" ? was.current.loaded : null;
+          const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
+          return quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote;
+        };
+        if (unchanged()) return;
         if (code.compiled && !code.compiled.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
         let page: string | null = null;
         if (kind === "html") page = source;
@@ -454,9 +458,12 @@ export default function AppletScreen() {
         // that decides, below)
         if (!o && !asShipped && !reviewingRef.current && grants.status(subjectOf(rec.key, n.id), scope, hash) !== "ok" && !(await approvedAlready(live, hash))) {
           if (!on) return;
-          const pin = await pinnedRelease(rec, n.id, notMine, roles, note, modeRef.current);
+          const pin = reviewingRef.current ? null : await pinnedRelease(rec, n.id, notMine, roles, note, modeRef.current);
           if (!on) return;
-          if (pin) {
+          // Review tapped while this read the approvals or the release (T-625: signed.spec's Allow this version found the
+          // release back over the card): the card stays, as for a recheck begun while reviewing
+          if (reviewingRef.current && unchanged()) return;
+          if (pin && !reviewingRef.current) {
             const running = was.current.loaded;
             if (!quiet) { setSigned(null); setWaitedFor(null); }
             // the same release still running: left as it is (its frame isn't made again)
