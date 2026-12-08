@@ -510,7 +510,10 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
-            : !rows.length && !folders?.length ? (canWrite ? <Welcome v={v} write={() => write(freshKey())} /> : <Empty>Nothing written here yet.</Empty>)
+            : !rows.length && !folders?.length ? (canWrite && (v.mine || !v.may) ? <Welcome v={v} write={() => write(freshKey())} />
+              // one its door lists as shared with them: its New note above, not the owner's welcome (their AI doesn't reach
+              // it through Connect); the plain view says the same (src/frame/views/EmptyVault.tsx)
+              : <Empty>{`Nothing written in ${v.name} yet.`}</Empty>)
             : <section aria-label="Notes">
                 {(folders ?? []).map((g) => folderView(g, ""))}
                 {days.length > 0 && !!folders?.length && <p className="sect">Not in a folder</p>}

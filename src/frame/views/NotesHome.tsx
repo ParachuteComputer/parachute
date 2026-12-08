@@ -78,7 +78,8 @@ export default function NotesHome() {
   const read = useNotes(shown, term);
   const rows = read?.rows ?? null;
   const home = all.find((v) => v.home) ?? all[0];
-  const into = chosen ?? home;
+  // an empty list's welcome: the vault shown, or on All the person's own home (never one vault named for several)
+  const emptyIn = chosen ?? (all.length === 1 ? all[0]! : all.find((v) => v.home && !isSharedVault(v)) ?? null);
   // when viewing "All" with multiple vaults, pick a writable target if one exists; never point New note at a read-only vault
   const writeInto = chosen ? (canWriteVault(chosen) ? chosen : null) : (home && canWriteVault(home) ? home : all.find(canWriteVault) ?? null);
   const sharedView = shown.length === 1 && isSharedVault(shown[0]) ? shown[0] : null;
@@ -104,7 +105,7 @@ export default function NotesHome() {
       {rows && rows.length > 0 && <NoteRows label={term ? "Search results" : "Notes"} rows={rows.map(({ v, n }) => ({
         key: `${v.key}/${n.id}`, to: noteHref(v.key, n.id), title: titleOf(n), meta: shown.length > 1 ? v.vault : "", aside: when.short(updated(n)),
       }))} />}
-      {rows && !rows.length && (term ? <p className="quiet">Nothing matches “{term}”.</p> : into ? <EmptyVault v={into} /> : <Empty>Nothing written here yet.</Empty>)}
+      {rows && !rows.length && (term ? <p className="quiet">Nothing matches “{term}”.</p> : emptyIn ? <EmptyVault v={emptyIn} /> : <Empty>Nothing written here yet.</Empty>)}
       <p className="launcher-foot"><Link to="/add">Add a Parachute</Link></p>
     </main>
   );

@@ -104,7 +104,41 @@ describe("NotesHome for shared vaults (P0-1)", () => {
     expect(screen.getByText(/recipes · Shared with you · you can change it/)).toBeTruthy();
     expect(screen.getByText("Write a note")).toBeTruthy();
     expect(screen.queryByText(/A vault keeps your notes/)).toBeNull();
-    expect(screen.queryByText("Capture")).toBeNull();
+    expect(screen.queryByText("Connect your AI")).toBeNull();
+  });
+
+  it("a Cloud vault only filed here as someone else's (no door's word, as an unanswered one of their own): the welcome", async () => {
+    mockVaults = [{ key: "notes2", vault: "notes2", host: "cloud.parachute.computer", issuer: "https://cloud.parachute.computer", whose: "theirs", level: "write", cloud: true }];
+    mockNotes = [];
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    await screen.findByText(/A vault keeps your notes/);
+    expect(screen.getByText("Connect your AI")).toBeTruthy();
+  });
+
+  it("All with two shared vaults, both empty, and no home of their own: no one vault named for both", async () => {
+    mockVaults = [
+      { key: "recipes", vault: "recipes", host: "cloud.parachute.computer", issuer: "https://cloud.parachute.computer", whose: "theirs", level: "write", may: "write", cloud: true },
+      { key: "garden", vault: "garden", host: "cloud.parachute.computer", issuer: "https://cloud.parachute.computer", whose: "theirs", level: "write", may: "write", cloud: true },
+    ];
+    mockNotes = [];
+
+    render(<MemoryRouter><NotesHome /></MemoryRouter>);
+    await screen.findByText("Nothing written here yet.");
+    expect(screen.queryByText(/Nothing written in recipes/)).toBeNull();
+  });
+
+  it("a shared vault's tab among several: the line without the vault's name (the tab says it)", async () => {
+    mockVaults = [
+      { key: "home", vault: "home", host: "cloud.parachute.computer", issuer: "https://cloud.parachute.computer", whose: "mine", home: true, level: "write" },
+      { key: "recipes", vault: "recipes", host: "cloud.parachute.computer", issuer: "https://cloud.parachute.computer", whose: "theirs", level: "read", may: "read", cloud: true },
+    ];
+    mockNotes = [{ id: "n1", path: "Sourdough", updatedAt: "2026-12-07T10:00:00Z", tags: [] }];
+
+    render(<MemoryRouter initialEntries={["/?in=recipes"]}><NotesHome /></MemoryRouter>);
+    await screen.findByText("Sourdough");
+    const line = screen.getByText(/Shared with you · you can read it/);
+    expect(line.textContent?.startsWith("Shared with you")).toBe(true);
   });
 
   it("shows New note and no shared badge for the person's own vault", async () => {
