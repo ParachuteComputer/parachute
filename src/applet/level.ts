@@ -3,9 +3,10 @@
 // oldest level it works on (`needs`, beside `applet` in an applet's fields, or in a bundle record). A build that is too
 // old for a record says "Update Parachute to open …" and runs nothing of it, instead of breaking. Pure.
 
-/** This build's level. Raise it by one when the kit gains a part (kits/modules.ts PART_LEVEL) or a record gains a field
- *  older builds can't do without, and give that part or field this number. */
-export const APP_LEVEL = 15;
+/** This build's level. Raise it by one when the kit gains a part (kits/modules.ts PART_LEVEL), a provided import
+ *  (code.ts PROVIDED_IMPORTS, level 16: yaml), or a record gains a field older builds can't do without, and give that
+ *  part or field this number. */
+export const APP_LEVEL = 16;
 /** The level that runs an applet made of several files (imports.ts, `./name`): an older app can't load them. */
 export const FILES_LEVEL = 13;
 /** What a record without `needs` is taken to need: the kit and records of 11-20 (level 1). Level 2 reads `needs`. */

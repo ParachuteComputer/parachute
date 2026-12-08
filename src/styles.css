@@ -437,8 +437,11 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .notes-new { padding: 10px 18px; white-space: nowrap; }
 .note-edit { margin-left: auto; font-size: var(--fs-small); text-decoration: none; }
 .note-edit + .note-copy { margin-left: 4px; }
-/* Reading/writing prose in Literata serif */
+/* Reading/writing prose in Literata serif; structured records (.csv, .yaml, .json) in monospace */
 .note-text { min-height: 55vh; margin: 8px 0 0; padding: 14px 16px; font: var(--fs-lead)/1.6 var(--serif); resize: vertical; }
+.note-text-mono { font: var(--fs-small)/1.55 var(--mono); tab-size: 2; }
+.note-fmt-row { margin: 8px 0 0; }
+.note-fmt-badge { display: inline-flex; align-items: center; padding: 0 8px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill); color: var(--ink-muted); font: 600 var(--fs-label)/1.5 var(--mono); letter-spacing: 0.04em; }
 .note-into { margin: 8px 0 0; }
 .note-edit-actions { align-items: center; margin-top: 10px; }
 .note-edit-actions .primary { padding: 10px 24px; }

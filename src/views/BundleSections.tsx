@@ -16,9 +16,8 @@ import { Link } from "react-router";
 import type { Note } from "@openparachute/surface-client";
 import AppletFrame from "../applet/frame";
 import { resolvedOf } from "../applet/discovery";
-import { codeKindOf, modulePage, prepare, usesNote } from "../applet/code";
-import reactKitSource from "virtual:react-kit";
-import reactNoteKitSource from "virtual:react-note-kit";
+import { codeKindOf, modulePage, prepare } from "../applet/code";
+import { kitFor } from "../applet/kits/kitFor";
 import { importsOf } from "../applet/imports";
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { forgetSaved } from "../shell/saved";
@@ -139,7 +138,7 @@ function Section({ rec, a }: { rec: VaultRecord; a: Keyed }) {
       const signed = await Promise.race([answer, new Promise<null>((r) => { wait = setTimeout(() => r(null), APPROVALS_WAIT_MS); })]);
       if (!on) return;
       if (takenBack(signed)) { giveUp(signed); return; }
-      setRead({ state: "run", html: modulePage(code.compiled.js, usesNote(source) ? reactNoteKitSource : reactKitSource, [], name) });
+      setRead({ state: "run", html: modulePage(code.compiled.js, kitFor(source), [], name) });
     })();
     return () => { on = false; offFresh(); if (t) clearTimeout(t); if (wait) clearTimeout(wait); };
   }, [runs, a.keys.html, a.keys.scope, rec.key]); // eslint-disable-line react-hooks/exhaustive-deps

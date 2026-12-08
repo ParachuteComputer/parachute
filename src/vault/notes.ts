@@ -1,9 +1,10 @@
 // A note as the vault view shows it. Pure.
 import { POINTER_TAG } from "../applet/pointer";
 import type { Note } from "@openparachute/surface-client";
-import { isCodeExtension } from "../applet/code";
+import { extensionOf, isCodeExtension } from "../applet/code";
 import { stripExt } from "../applet/contract";
 import { isHousekeepingPath } from "../applet/tiers";
+export { structuredBadge, structuredFormatOf, type StructuredFormat } from "./structured";
 
 /** A journal entry's path, as Journal (and the Uni app) files it: Journal/2026/11-21/07-15 Walked to the bakery (or
  *  under Notes/, as the Uni app once did); the seconds when the minute was taken (07-15-42), and a number when that
@@ -78,9 +79,13 @@ export function folderOf(n: Pick<Note, "path">): string {
   const i = p.lastIndexOf("/");
   return i > 0 ? p.slice(0, i) : "";
 }
-/** An applet's own note, or any code note (HTML, TSX, JSX): shown as text, never run, in the vault view. */
+/** Script extensions, beside applet code (html, tsx, jsx, css): by the record's extension only, since a note's path
+ *  comes from its name and a markdown note may well be named "Learning Next.js". */
+const SCRIPT_EXT = /^(?:js|ts|mjs|cjs)$/i;
+
+/** An applet's own note, or any code note (HTML, TSX, JSX, CSS, JS, TS): shown as text, never run, never edited here. */
 export const isCodeNote = (n: { path?: string | null; tags?: readonly string[] | null; extension?: string | null }) =>
-  isCodeExtension(n) || (n.tags ?? []).includes("applet");
+  isCodeExtension(n) || SCRIPT_EXT.test(extensionOf(n)) || (n.tags ?? []).includes("applet");
 
 /** The tags of the records the app keeps for itself (homeSettings.ts, bundles.ts and its older tag, frameSource.ts,
  *  theme/store.ts, applet/pointer.ts, approvals.ts, the keyring's, receipts, saved views): exactly these, so a person's

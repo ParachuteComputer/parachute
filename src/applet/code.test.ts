@@ -161,6 +161,21 @@ describe("which frame kit an applet gets", () => {
     expect(usesNote('import { NoteLike } from "parachute";')).toBe(false);
     expect(usesNote('import { useState } from "react";\nimport { vault } from "parachute";')).toBe(false);
   });
+  it("the YAML parser only for code that imports yaml", async () => {
+    const { usesYaml } = await import("./code");
+    expect(usesYaml('import { parse } from "yaml";')).toBe(true);
+    expect(usesYaml("import * as Y from 'yaml'")).toBe(true);
+    expect(usesYaml('import "yaml";')).toBe(true);
+    expect(usesYaml('// import { parse } from "yaml"\nimport { List } from "parachute";')).toBe(false);
+    expect(usesYaml('import { parse } from "yaml-lite";\nconst s = "yaml";')).toBe(false);
+  });
+  it("a frame carries the YAML parser only when its code, or a file it imports, asks for it", async () => {
+    const { kitFor } = await import("./kits/kitFor");
+    const plain = kitFor('import { List } from "parachute";');
+    expect(plain).not.toContain("__ParachuteYaml");
+    expect(kitFor('import { List } from "parachute";', 'import { parse } from "yaml";')).toContain("__ParachuteYaml");
+    expect(kitFor('import { Note } from "parachute";', 'import { parse } from "yaml";').length).toBeGreaterThan(kitFor('import { Note } from "parachute";').length);
+  });
 });
 
 describe("what an applet imports", () => {

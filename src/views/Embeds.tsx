@@ -12,9 +12,8 @@ import { holdPage, pageHeld, releaseFromPage } from "../applet/violations";
 import { buildSrcdoc } from "../applet/srcdoc";
 import { buildKitSource } from "../applet/kits";
 import vaultClientSource from "virtual:vault-client-kit";
-import reactKitSource from "virtual:react-kit";
-import reactNoteKitSource from "virtual:react-note-kit";
-import { codeHash, modulePage, prepare, usesNote } from "../applet/code";
+import { kitFor } from "../applet/kits/kitFor";
+import { codeHash, modulePage, prepare } from "../applet/code";
 import { updateLine } from "../applet/level";
 import { componentNewer, parseComponent, propsFor, type Component } from "../applet/component";
 import { embedKey, embedSubject, embedTokens, type Embed } from "../applet/embeds";
@@ -274,7 +273,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
     void prepare(found.source, found.kind).then((c) => {
       if (!on) return;
       if (!c.compiled || !c.compiled.ok) { setPage({ ok: false, error: c.compiled && !c.compiled.ok ? c.compiled.error : "it couldn't be read" }); return; }
-      setPage({ ok: true, html: modulePage(c.compiled.js, usesNote(found.source) ? reactNoteKitSource : reactKitSource, [], name) });
+      setPage({ ok: true, html: modulePage(c.compiled.js, kitFor(found.source), [], name) });
     });
     return () => { on = false; };
   }, [found.source, found.kind, name]);

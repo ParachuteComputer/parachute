@@ -29,7 +29,7 @@ export const CODE_PATH = /\.(html?|tsx|jsx)$/i;
 export const isCodeExtension = (n: { path?: string | null; extension?: string | null }) => codeKindOf(n) !== null || extensionOf(n) === "css" || CODE_PATH.test(n.path ?? "");
 
 /** What the imports of a TSX/JSX applet may name. Anything else stops it with a plain message. */
-export const PROVIDED_IMPORTS = ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "parachute"] as const;
+export const PROVIDED_IMPORTS = ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "parachute", "yaml"] as const;
 
 /** Bumped when the transpiler or its options change (a test holds it to the installed sucrase): a cached result from another version is never used. */
 export const TRANSPILER = "sucrase-3.35.1/2";
@@ -167,7 +167,7 @@ const LOADER_HEAD = String.raw`(function () {
     if (v === undefined && typeof k === "string" && /^[A-Za-z][\w$]*$/.test(k) && k !== "then" && k !== "toJSON" && !(k in t) && missing.indexOf(k) < 0) missing.push(k);
     return v;
   } }) : kit;
-  var mods = { react: M.react, "react-dom": M["react-dom"], "react-dom/client": M["react-dom/client"], "react/jsx-runtime": M["react/jsx-runtime"], parachute: asked };
+  var mods = { react: M.react, "react-dom": M["react-dom"], "react-dom/client": M["react-dom/client"], "react/jsx-runtime": M["react/jsx-runtime"], parachute: asked, yaml: window.__ParachuteYaml };
   // the components it imports (imports.ts), each its own module, run once when first required
   var imports = Object.freeze(window.__ParachuteImports || {}), done = {};
   function require(name) {
@@ -208,16 +208,22 @@ const LOADER_TAIL = String.raw`
   }).catch(function (e) { begun = true; fail(e); });
 })();`;
 
+// comments out (a brace or a word in one doesn't count), in one pass that keeps strings: a "/*" or "//" inside a string
+// or a line comment is not a comment's start
+const withoutComments = (code: string) => code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_m: string, s: string | undefined) => s ?? " ");
 /** Does this module import the `Note` part (by name, or the whole kit as a namespace)? Then its frame gets the note renderer. */
 export const usesNote = (code: string) => {
-  // comments out first (a brace or a word in one doesn't count), in one pass that keeps strings: a "/*" or "//" inside
-  // a string or a line comment is not a comment's start
-  const source = code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_m: string, s: string | undefined) => s ?? " ");
+  const source = withoutComments(code);
   return /import\s*(?:\*\s*as\s+\w+|[^;]*\{[^}]*\bNote\b[^}]*\})\s*from\s*["']parachute["']/.test(source) || /import\s+[\w$]+\s*(?:,[^;]*)?from\s*["']parachute["']/.test(source);
 };
 
+/** Does this module import `yaml`? Then its frame gets the YAML parser (kits/yamlEntry.ts, kits/kitFor.ts); no other
+ *  frame carries it. */
+export const usesYaml = (code: string) => /(?:\bfrom|\bimport)\s*["']yaml["']/.test(withoutComments(code));
+
 /** The page a TSX/JSX applet runs as: a root, React, the components it imports, then its module. `reactSource` sets
- *  `window.__ParachuteModules`. `name`: the applet's, for the update line a failure shows (level.ts updateLine). */
+ *  `window.__ParachuteModules` (and `window.__ParachuteYaml` when it imports yaml: kits/kitFor.ts). `name`: the
+ *  applet's, for the update line a failure shows (level.ts updateLine). */
 export function modulePage(js: string, reactSource: string, imports: readonly { id: string; js: string }[] = [], name?: string): string {
   // each import in its own script, so a mistake in one fails that one, by name
   const table = imports.map((i) => inlineScript(`(window.__ParachuteImports = window.__ParachuteImports || {})[${JSON.stringify(i.id.startsWith("./") ? i.id : `component:${i.id}`)}] = function (require, module, exports) {\n${i.js}\n};`)).join("");

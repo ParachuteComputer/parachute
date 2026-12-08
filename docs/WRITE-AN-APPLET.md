@@ -169,6 +169,7 @@ the app renders it. It may `await` at its top level. It may import only these:
 | `react` | React 19 (`useState`, `useEffect`, …) |
 | `react-dom`, `react-dom/client` | ReactDOM, if you need it (the app already renders your default export) |
 | `parachute` | The app's kit, below |
+| `yaml` | The [yaml](https://eemeli.org/yaml/) package (`parse`, `parseAllDocuments`, `stringify`), level 16. Only a frame whose code imports it carries it |
 
 Nothing else: no npm packages, no files but its own (below), no network, no storage. Put CSS in a `<style>` element inside your
 component, or in `style={…}`. Write plain, working code: types are stripped, not checked.
@@ -419,7 +420,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`). A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`); the `yaml` import is level 16. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
@@ -668,7 +669,7 @@ npx vite-node scripts/bundle-applet.ts ../my-applet/src/main.tsx --record ../my-
 
 `applet.json` is the record's `path`, `tags` and `fields`, as `applets/starter.json`. It writes `<stem>.bundled.json`
 and `<stem>.bundled.jsx` (one ES module, JSX already compiled) and checks them as `check-applet.ts` does. What the frame
-gives stays an import: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `parachute` and `component:<id>`.
+gives stays an import: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `parachute`, `yaml` and `component:<id>`.
 Everything else is folded in, built for production; any other path into those packages (`react-dom/server`) is refused,
 as the frame would refuse it. Each import is said once at the top of the file, where the frame reads them. A stylesheet
 or a picture is refused, with the reason: an applet draws with the kit and its theme's CSS variables. It may `await`

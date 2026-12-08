@@ -3,9 +3,12 @@
 // its own file, `./styles.css` a stylesheet (nothing to run here), and anything else (react, parachute) from `outside`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import * as yaml from "yaml";
 import { transpile } from "./code";
 
-export async function loadFolderApplet(name: string, outside: (id: string) => unknown): Promise<Record<string, unknown>> {
+/** `file`: one of its files (`structured` for applets/vault/structured.tsx) to have the exports of, not the applet's own.
+ *  `yaml` is the package itself, as the frame of an applet that imports it has it (kits/kitFor.ts). */
+export async function loadFolderApplet(name: string, outside: (id: string) => unknown, file = ""): Promise<Record<string, unknown>> {
   const dir = join(process.cwd(), "applets");
   const compiled = new Map<string, string>();
   const compile = async (key: string, file: string) => {
@@ -15,6 +18,7 @@ export async function loadFolderApplet(name: string, outside: (id: string) => un
     for (const m of r.js.matchAll(/require\(["']\.\/([a-z0-9-]+)(\.css)?["']\)/g)) if (!m[2] && !compiled.has(m[1])) await compile(m[1], join(dir, name, `${m[1]}.tsx`));
   };
   await compile("", join(dir, `${name}.tsx`));
+  if (file && !compiled.has(file)) await compile(file, join(dir, name, `${file}.tsx`));
   const made = new Map<string, Record<string, unknown>>();
   const run = (key: string): Record<string, unknown> => {
     const have = made.get(key);
@@ -22,10 +26,11 @@ export async function loadFolderApplet(name: string, outside: (id: string) => un
     const exports: Record<string, unknown> = {};
     made.set(key, exports);
     new Function("require", "exports", compiled.get(key) ?? (() => { throw new Error(`no file ${key}`); })())((id: string) => {
+      if (id === "yaml") return yaml;
       const m = /^\.\/([a-z0-9-]+)(\.css)?$/.exec(id);
       return m ? (m[2] ? {} : run(m[1])) : outside(id);
     }, exports);
     return exports;
   };
-  return run("");
+  return run(file);
 }
