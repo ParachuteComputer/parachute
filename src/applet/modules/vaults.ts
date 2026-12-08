@@ -85,7 +85,7 @@ import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import { packMethods } from "./packs.ts";
 import { cleanFolder, moveRecord, pathIn } from "../../vault/move.ts";
-import { importName, isSelf, namesOf as peopleNamesOf, readChanges, readImports, readWriters, writer, writerKey, type Imports, type PeopleNames, type Writers } from "../changes.ts";
+import { importName, isSelf, makerOf, namesOf as peopleNamesOf, readChanges, readImports, readWriters, writer, writerKey, type Imports, type PeopleNames, type Writers } from "../changes.ts";
 import { keptWriters } from "../../vault/writersKept.ts";
 import { isAppOwn, titleOf } from "../../vault/notes.ts";
 
@@ -134,7 +134,14 @@ export type Rec = {
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
+  /** asked with `named` (a list) or by `get`: who made it, as a person reads it (changes.ts `writer`), whether this
+   *  device's Parachute did, which writer it was (`writerKey`), and the maker as the Made by filter needs it (`Maker`) */
+  madeBy?: string; madeMine?: boolean; madeFrom?: string; maker?: Maker;
 };
+/** Who made a record, for a list's Made by filter (T-641): their `by` stamp and the writer (`via`); the person, as the
+ *  vault names them (null: unnamed); whether it was the person themselves (any of their devices or keys) and whether
+ *  it was an AI or an app of someone's own (a named key that isn't a person's own Parachute). */
+export type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> };
 export type Version = { ix: number; at: string; actor: string | null; via: string | null;
   /** level 5: what the write was (`update`, `restore`, `delete`, …), the key's kind, the writer as a person reads it */
@@ -370,12 +377,18 @@ const outsideOk = (f: unknown): f is string => str(f, 300) && f.endsWith("/") &&
 /** How many folders a read may leave out (the vault binds each one: a cloud vault allows 100 values in a read). */
 export const OUTSIDE_MAX = 80;
 type Where = { field: string; op: (typeof OPS)[number]; value: unknown };
-type Query = { vault: string; type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where: Where[]; sort?: { by: string; dir: "asc" | "desc" }; limit: number; offset: number };
+type Query = { vault: string; type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where: Where[]; sort?: { by: string; dir: "asc" | "desc" }; limit: number; offset: number;
+  /** only what this person (`created_by`), and this writer of theirs (`created_via`), made (T-641: Made by) */
+  createdBy?: string; createdVia?: string;
+  /** each row says who made it (`madeBy`, `maker`): a list that shows who made each note */
+  named?: boolean };
 const scalar = (v: unknown) => typeof v === "string" ? v.length <= 500 : typeof v === "number" ? Number.isFinite(v) : typeof v === "boolean";
 
 function queryOf(p: unknown): Query | null {
-  if (!plain(p) || !hasOnly(p, ["vault", "type", "tag", "search", "path", "outside", "where", "sort", "limit", "offset"]) || !vaultOk(p.vault)) return null;
+  if (!plain(p) || !hasOnly(p, ["vault", "type", "tag", "search", "path", "outside", "where", "sort", "limit", "offset", "createdBy", "createdVia", "named"]) || !vaultOk(p.vault)) return null;
   const q: Query = { vault: p.vault, where: [], limit: 50, offset: 0 };
+  for (const k of ["createdBy", "createdVia"] as const) if (p[k] !== undefined) { if (!str(p[k], 200)) return null; q[k] = p[k] as string; }
+  if (p.named !== undefined) { if (typeof p.named !== "boolean") return null; if (p.named) q.named = true; }
   for (const k of ["type", "tag"] as const) if (p[k] !== undefined) { if (typeof p[k] !== "string" || !NAME.test(p[k] as string)) return null; q[k] = p[k] as string; }
   if (p.search !== undefined) { if (typeof p.search !== "string" || p.search.length > 300 || hasHidden(p.search)) return null; if (p.search.trim()) q.search = p.search.trim(); }
   if (p.path !== undefined) { if (!str(p.path, 300) || !p.path.endsWith("/") || p.path.split("/").some((s) => s === "..")) return null; q.path = p.path; }
@@ -411,6 +424,9 @@ export function queryPath(q: Query, door: "records" | "notes"): string {
   if (q.search) u.set("search", q.search);
   if (q.path) u.set("path_prefix", q.path);
   for (const f of q.outside ?? []) u.append("exclude_path_prefix", f);
+  // who made it (the hub's write stamps, vault#298: both doors read them)
+  if (q.createdBy) u.set("created_by", q.createdBy);
+  if (q.createdVia) u.set("created_via", q.createdVia);
   // field filters as the hub's JSON form, which keeps a value's type (`true`, `5`), unlike meta[field][op]=text
   if (q.where.length) {
     const m: Record<string, Record<string, unknown>> = Object.create(null);
@@ -520,6 +536,28 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     // the receipts only on the records door (a notes door has none), and only for a screen that names makers
     return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
+  /** Who made each record of a list, by name (T-641), as `get` names one: drawn at once with what is known (the writers
+   *  kept a minute, the people's names read this session), the rest asked behind and the frame told to draw again once
+   *  they come (only when they name someone). A record the hub stamped nothing on keeps no maker: the screen says what it
+   *  knows of it (applets/vault/helpers.tsx `unstamped`). */
+  const madeOf = async (vault: string, door: "records" | "notes", rows: Rec[], charge: (n: number) => void): Promise<Rec[]> => {
+    if (!rows.some((r) => r.createdVia !== undefined)) return rows;
+    const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
+    const named = writersOf(vault, door, charge);
+    const { writers, imports } = named.settled ?? { writers: new Map() as Writers, imports: new Map() as Imports };
+    if (!named.settled) void Promise.all([named.writers, named.imports]).then(([w, i]) => { if (w.size || i.size) deps.emit("vault.fresh", {}); }, () => {});
+    const bys = [...new Set(rows.flatMap((r) => (r.createdBy ? [r.createdBy] : [])))];
+    const names = deps.knownNames?.(vault, bys) ?? {};
+    if (deps.names && bys.some((b) => !names[b])) void deps.names(vault, bys).then((n) => { if (Object.keys(n).some((b) => !names[b])) deps.emit("vault.fresh", {}); }, () => {});
+    return rows.map((r) => {
+      if (r.createdVia === undefined || (!r.createdBy && !r.createdVia)) return r;
+      const by = r.createdBy ?? null, via = r.createdVia ?? null, made = imports.get(r.id), mine = isSelf(cid, via);
+      const maker = writer(by, via, mine, names, account, writers);
+      const imported = !!made && made.via !== null && made.via === via;
+      return { ...r, madeMine: mine, madeFrom: imported ? `import:${made!.receipt}|${via}` : writerKey(via, by, mine), madeBy: imported ? importName(made!.label, mine, maker) : maker,
+        maker: makerOf(by, via, mine, names, account, writers) };
+    });
+  };
   /** Each vault's type names, as last read (a 0.8 door lists them among tags). */
   const typeNames = new Map<string, Set<string>>();
   const watches = new Map<string, () => void>();
@@ -721,7 +759,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             const page = all.slice(0, q.limit);
             const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsRead(x.path)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
               .map((x) => recOf(x, names)).filter((x): x is Rec => !!x);
-            return { records: rows, more: all.length > q.limit, read: page.length };
+            return { records: q.named ? await madeOf(q.vault, door, rows, (n) => ctx.charge(n)) : rows, more: all.length > q.limit, read: page.length };
           } catch (e) { throw failed(e); }
         },
       },

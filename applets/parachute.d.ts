@@ -86,6 +86,10 @@ declare module "parachute" {
     updatedBy?: string | null;
     updatedVia?: string | null;
     links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
+    /** asked with `named`, or read with `get`: who made it as a person reads it, and as the Made by filter tells people
+     *  apart (their stamp, their name, whether it was you, whether an AI or app of theirs) (T-641) */
+    madeBy?: string;
+    maker?: { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
   }
   /** A folder's records (docs/WRITE-AN-APPLET.md "vault.queryRecords"): 50 at most a page with bodies or links (and by
    *  default), or up to 500 when asking for fields/paths only (no bodies or links); newest changed first. */
@@ -219,7 +223,11 @@ declare module "parachute" {
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
      *  `under` a folder ("Notion/"): the folders in it, by their full names ("Notion/Wren's notes"); none from a vault that groups only by top folder. */
     folders(vault: string, under?: string): Promise<{ name: string; count: number }[]>;
-    query(vault: string, q?: { type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where?: { field: string; op: string; value: unknown }[]; sort?: { by: string; dir: "asc" | "desc" }; limit?: number; offset?: number }): Promise<{ records: VaultsRecord[]; more: boolean }>;
+    query(vault: string, q?: { type?: string; tag?: string; search?: string; path?: string; outside?: string[]; where?: { field: string; op: string; value: unknown }[]; sort?: { by: string; dir: "asc" | "desc" }; limit?: number; offset?: number;
+      /** only what this person (their `by` stamp) made, and with `createdVia` only through this writer of theirs (T-641) */
+      createdBy?: string; createdVia?: string;
+      /** each record says who made it: `madeBy`, `maker` (T-641) */
+      named?: boolean }): Promise<{ records: VaultsRecord[]; more: boolean }>;
     get(vault: string, id: string): Promise<VaultsRecord>;
     /** A picture attached to that record, as its words link it (`/api/storage/…`): give it to the Note as fetchBlob. */
     file(vault: string, id: string, path: string): Promise<Blob>;

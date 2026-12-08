@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, aOrAn, clean, dayOf, folderOf, isNotesFolder, isRef, kindOf, label, listedIn, mayChange, mergeHead, opensWithItsName, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, kindOf, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -119,8 +119,10 @@ const andYou = (names: string[]) => {
 function WhoSees({ v }: { v: Held }) {
   // their own: "Yours" until Sharing has read who else is in it, then "Yours alone" or the names
   const names = v.mine ? peopleKnown.get(v.key) : undefined;
-  const text = !v.mine ? "Shared" : names == null ? "Yours" : names.length ? `Shared · ${andYou(names)}` : "Yours alone";
-  return <p className={`whosees${v.mine && !names?.length ? "" : " shared"}`}>{text}</p>;
+  // (someone else's notes seen in it before Sharing has read its people: shared, T-641)
+  const seen = othersSeen.has(v.key);
+  const text = !v.mine ? "Shared" : names == null ? (seen ? "Shared" : "Yours") : names.length ? `Shared · ${andYou(names)}` : seen ? "Shared" : "Yours alone";
+  return <p className={`whosees${v.mine && !names?.length && !seen ? "" : " shared"}`}>{text}</p>;
 }
 
 /** Every vault the person reaches (T-476, Aaron's call 2): theirs, then the ones shared with them, each opened with a
@@ -225,13 +227,17 @@ function useOwnShared(list: Held[]): Record<string, boolean> {
 }
 
 /** A page of the vault's notes, newest first: what the person (or their AI) wrote, read past a run of the app's own
- *  (approvals, settings), four of the hub's pages at most. `next`: where the page after starts, or null at the end. */
-async function notesFrom(vault: string, offset: number, where: { path?: string; outside?: string[] } = {}): Promise<{ rows: Rec[]; next: number | null }> {
+ *  (approvals, settings), four of the hub's pages at most. `next`: where the page after starts, or null at the end.
+ *  Each row says who made it (`named`); `made`: only what one person, or one AI of theirs, made (T-641: Made by; a
+ *  person alone leaves out what their AIs made, which the hub can't leave out itself). */
+async function notesFrom(vault: string, offset: number, where: { path?: string; outside?: string[]; made?: MadeBy | null } = {}): Promise<{ rows: Rec[]; next: number | null }> {
   const rows: Rec[] = [];
   let more = true;
+  const made = where.made;
   for (let i = 0; i < 4 && rows.length < 30 && more; i++) {
-    const x: { records: Rec[]; more: boolean; read?: number } = await vaults.query(vault, { limit: 50, offset, ...(where.path ? { path: where.path } : {}), ...(where.outside?.length ? { outside: where.outside } : {}) });
-    rows.push(...x.records.filter((r) => !r.own));
+    const x: { records: Rec[]; more: boolean; read?: number } = await vaults.query(vault, { limit: 50, offset, named: true, ...(where.path ? { path: where.path } : {}), ...(where.outside?.length ? { outside: where.outside } : {}),
+      ...(made ? { createdBy: made.by, ...(made.via ? { createdVia: made.via } : {}) } : {}) });
+    rows.push(...x.records.filter((r) => !r.own && !(made?.notVia && r.createdVia && made.notVia.includes(r.createdVia))));
     more = x.more;
     offset += x.read ?? x.records.length;
   }
@@ -279,6 +285,13 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
+  // Made by (T-641): in a shared vault, only what one person, or one AI of theirs, made (null: everyone's), read as a
+  // list of its own, newest first; and every maker seen in the vault's lists this visit, so the choices stay while one is picked
+  const [pick, setPick] = useState<MadeBy | null>(null);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
+  const [byMade, setByMade] = useState<{ key: string; rows: Rec[]; next: number | null; busy: boolean } | null>(null);
+  const makers = useRef(new Map<string, Pick<Rec, "maker" | "madeBy">>());
   // what is typed in the search stays with what it found, across a note opened from it and back
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
@@ -377,6 +390,21 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       }
     });
   }).catch(setFailed);
+  /** What the person picked under Made by, read again (its first page). */
+  const readMade = (m: MadeBy | null = pickRef.current): Promise<void> => {
+    if (!m) return Promise.resolve();
+    return notesFrom(v.key, 0, { made: m }).then(({ rows: page, next: n }) => { if (pickRef.current?.key === m.key) setByMade({ key: m.key, rows: page, next: n, busy: false }); },
+      (e: unknown) => { if (pickRef.current?.key !== m.key) return; toast(`${m.label}'s notes couldn't be read: ${said(e)}`, { error: true }); setByMade((was) => was ?? { key: m.key, rows: [], next: null, busy: false }); });
+  };
+  const olderMade = () => {
+    const b = byMade, m = pick;
+    if (!b || !m || b.next === null || b.busy) return;
+    setByMade({ ...b, busy: true });
+    notesFrom(v.key, b.next, { made: m }).then(({ rows: page, next: n }) => setByMade((was) => (was && was.key === m.key ? { ...was, rows: [...was.rows, ...page.filter((x) => !was.rows.some((y) => y.id === x.id))], next: n, busy: false } : was)),
+      (e: unknown) => { toast(`Older notes couldn't be read: ${said(e)}`, { error: true }); setByMade((was) => was && { ...was, busy: false }); });
+  };
+  /** The list read again, and what is picked under Made by with it. */
+  const again = () => Promise.all([load(), readMade()]).then(() => undefined);
   const older = () => {
     if (next === null || busy) return;
     setBusy(true);
@@ -409,7 +437,23 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   // the list is read while it shows: on a phone an open note has taken its place, and a note opened straight from a
   // link or from Changes reads only itself (a frame's reads are counted: applet/contract.ts)
   const listed = wide || (record === null && fresh === null);
-  useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; folderNow.current = null; asked.current = new Set(); }, [v.key]);
+  useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; folderNow.current = null; asked.current = new Set(); setPick(null); setByMade(null); makers.current = new Map(); }, [v.key]);
+  useEffect(() => { setByMade(null); if (pick && listed) void readMade(pick); }, [pick?.key, v.key, listed]);
+  // who made the vault's newest notes, in every folder (a folder's notes are read only when it opens): one read a visit,
+  // so Made by knows the people and AIs in a vault whose notes are all in folders
+  // (read again when the vault's names for its people come: onFresh, below)
+  const [, setMakersRead] = useState(0);
+  const readMakers = () => {
+    const key = v.key;
+    return vaults.query(key, { limit: 100, named: true }).then((x: { records: Rec[] }) => {
+      if (key !== vRef.current) return;
+      for (const r of x.records) if (!r.own && r.maker?.by) makers.current.set(`${r.maker.by}|${r.maker.ai ? r.maker.via : ""}`, { maker: r.maker, madeBy: r.madeBy });
+      setMakersRead((n) => n + 1);
+    }, () => {});
+  };
+  const vRef = useRef(v.key);
+  vRef.current = v.key;
+  useEffect(() => { if (listed) void readMakers(); }, [v.key, listed]);
   // the applets kept in this vault (the person's own, one an AI just wrote): a fourth door, only when there are any.
   // Counted while the list shows (a note opened straight from a link reads only itself)
   const [applets_n, setAppletsN] = useState(0);
@@ -427,9 +471,11 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
     let soon: ReturnType<typeof setTimeout> | null = null;
     const stop = vaults.watch(v.key, null, (e: { remove?: string }) => {
       if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, { ...p, rows: p.rows.filter((r) => r.id !== e.remove) }]))); }
-      soon ??= setTimeout(() => { soon = null; void load(); }, 1000);
+      soon ??= setTimeout(() => { soon = null; void again(); }, 1000);
     });
-    return () => { stop(); if (soon) clearTimeout(soon); };
+    // who made each note is drawn with the names known, and again when the vault's names for its people come (T-641)
+    const off = typeof onFresh === "function" ? onFresh((w) => { if (!w?.vaults) { void again(); void readMakers(); } }) : undefined;
+    return () => { stop(); off?.(); if (soon) clearTimeout(soon); };
   }, [v.key, listed]);
   useEffect(() => {
     if (!term) { setFound(null); return; }
@@ -457,8 +503,10 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   // (a note saved into a folder leaves the list under the folders: it stays the one open; with every note in a folder, the
   // first of the first folder that is open is)
   const inFolders = Object.values(parts).flatMap((p) => p.rows);
-  const lead = rows?.[0] ?? inFolders[0];
-  useEffect(() => { if (lead && !(newest && (rows ?? []).concat(inFolders).some((r) => r.id === newest))) setNewest(lead.id); }, [rows, parts, newest]);
+  // (under Made by, the first of what is picked: T-641)
+  const lead = pick ? byMade?.rows[0] : rows?.[0] ?? inFolders[0];
+  const leadIn = pick ? byMade?.rows ?? [] : (rows ?? []).concat(inFolders);
+  useEffect(() => { if (lead && !(newest && leadIn.some((r) => r.id === newest))) setNewest(lead.id); }, [rows, parts, newest, byMade, pick?.key]);
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const note = openNow
@@ -470,10 +518,16 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
     : null;
   // a phone: the open note takes the list's place
   if (note && !wide) return <Page className="vlt"><div className="paper">{note}</div></Page>;
+  // who made what (T-641): every maker seen this visit; a vault others are in says on each row who made it, and offers
+  // Made by when there are two or more to tell apart. One of the person's own alone shows neither
+  for (const r of [...(rows ?? []), ...inFolders, ...(byMade?.rows ?? []), ...(found ?? [])]) if (r.maker?.by) makers.current.set(`${r.maker.by}|${r.maker.ai ? r.maker.via : ""}`, { maker: r.maker, madeBy: r.madeBy });
+  if ([...makers.current.values()].some((x) => x.maker && !x.maker.you)) othersSeen.add(v.key);
+  const shared = isShared(v);
+  const choices = shared ? madeByChoices([...makers.current.values()]) : [];
   // under Today and Yesterday a row says its time (the stretch already says the day); in a folder or further back, Today says its time and older notes say their day
   const row = (r: Rec, day?: string) => {
     const fmt = structuredFormatOf(r);
-    return { key: r.id, title: fmt ? <>{r.title} <span className="fmt-badge">{structuredBadge(fmt)}</span></> : r.title, meta: [listedIn(r.path), wordsOf(r)].filter(Boolean).join(" · "),
+    return { key: r.id, title: fmt ? <>{r.title} <span className="fmt-badge">{structuredBadge(fmt)}</span></> : r.title, meta: [shared ? madeWords(r, true) : "", listedIn(r.path), wordsOf(r)].filter(Boolean).join(" · "),
       aside: (day ? day === "Today" || day === "Yesterday" : dayOf(r.updatedAt) === "Today") ? when.time(r.updatedAt) : when.short(r.updatedAt),
       current: r.id === shown, onPress: () => open(r.id) };
   };
@@ -497,12 +551,17 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       </details>
     );
   };
-  const days: { day: string; rows: Rec[] }[] = [];
-  for (const r of rows ?? []) { const day = dayOf(r.updatedAt); if (days[days.length - 1]?.day === day) days[days.length - 1].rows.push(r); else days.push({ day, rows: [r] }); }
+  const daysOf = (list: Rec[]) => {
+    const out: { day: string; rows: Rec[] }[] = [];
+    for (const r of list) { const day = dayOf(r.updatedAt); if (out[out.length - 1]?.day === day) out[out.length - 1].rows.push(r); else out.push({ day, rows: [r] }); }
+    return out;
+  };
+  const days = daysOf(rows ?? []);
+  const madeDays = daysOf(byMade?.rows ?? []);
   return (
     // one vault of their own: its notes are "Notes", with no vault words (T-476); else the vault's name, and under it who
     // sees it. A vault they may only read says so where New note would be
-    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={load} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
+    <Page title={alone ? "Notes" : v.name} wide className="vlt" onRefresh={again} kicker={toVaults ? <Button small kind="quiet" onClick={toVaults}>Your vaults</Button> : undefined}
       aside={canWrite ? <Button kind="primary" onClick={() => write(freshKey())}>New note</Button> : <span className="readonly">You can read this vault</span>}>
       {!alone && <WhoSees v={v} />}
       <div className={`np${wide ? " pair" : ""}`}>
@@ -511,7 +570,16 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
           <div className="doors"><Button small onClick={tables}>Types and tables</Button><Button small onClick={changes}>Changes</Button><Button small onClick={sharing}>Sharing</Button>{applets_n > 0 && <Button small onClick={applets}>Applets</Button>}
             {/* one vault: the list of vaults isn't shown, so a second one starts here (T-476) */}
             {alone && typeof (vaults as any).newVault === "function" && <Button small kind="quiet" onClick={() => { (vaults as any).newVault().catch(() => {}); }}>New vault</Button>}</div>
+          {!found && choices.length > 1 && <div className="madeby" role="group" aria-label="Made by">
+            <span className="madeby-label" aria-hidden="true">Made by</span>
+            {[null, ...choices].map((c) => <Button key={c?.key ?? "all"} small kind={(pick?.key ?? null) === (c?.key ?? null) ? "primary" : "plain"} aria-pressed={(pick?.key ?? null) === (c?.key ?? null)} onClick={() => setPick(c)}>{c ? c.label : "Everyone"}</Button>)}
+          </div>}
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
+            : pick ? (!byMade ? <Loading>Reading {pick.you && !pick.ai ? "your" : `${pick.label}'s`} notes…</Loading>
+              : !byMade.rows.length ? <Empty>{pick.you && !pick.ai ? "Nothing here was made by you yet." : `Nothing here was made by ${pick.label} yet.`}</Empty>
+              : <section aria-label={`Made by ${pick.label}`}>
+                  {madeDays.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === madeDays.length - 1 && byMade.next !== null ? { label: "Older notes", onPress: olderMade, busy: byMade.busy } : undefined} />)}
+                </section>)
             : failed && !rows ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
             : !rows ? <Loading>Reading your notes…</Loading>
             : !rows.length && !folders?.length ? (canWrite && (v.mine || !v.may) ? <Welcome v={v} write={() => write(freshKey())} />
@@ -1282,7 +1350,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     setEditing(res.formatted);
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
-  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${r.changedBy}` : ""}`)
+  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, true, isShared(v)).who}` : ""}`)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
@@ -1369,10 +1437,10 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
       <p className="sect">History</p>
       {histFailed ? <Problem error={histFailed} onRetry={readHistory}>Its history couldn't be read</Problem>
         : history === null ? <Loading />
-        : <List label="Versions" hideLabel rows={[...historyRows(r, history).map((c) => ({ key: c.key, title: `${opWord(c)} by ${c.who}`, meta: [when.full(c.at), what[c.key]].filter(Boolean).join(" · "), current: opened?.key === c.key,
-            label: `${opWord(c)} by ${c.who}, ${when.full(c.at)}: see what changed`, onPress: () => { setPeeked(true); setOpened(opened?.key === c.key ? null : c); } }))]} />}
+        : <List label="Versions" hideLabel rows={[...historyRows(r, history, isShared(v)).map((c) => ({ key: c.key, title: byLine(c, opWord(c), isShared(v)), meta: [when.full(c.at), what[c.key]].filter(Boolean).join(" · "), current: opened?.key === c.key,
+            label: `${byLine(c, opWord(c), isShared(v))}, ${when.full(c.at)}: see what changed`, onPress: () => { setPeeked(true); setOpened(opened?.key === c.key ? null : c); } }))]} />}
       {history !== null && !history.length && !r.createdAt && <p className="note-meta">No earlier versions kept.</p>}
-      {opened && <div className="old"><ChangeView v={v} c={opened} all={historyRows(r, history ?? [])} canWrite={canWrite} puts={puts} put={(keys) => setPuts((p: string[]) => [...keys, ...p].slice(0, 500))} done={() => { setOpened(null); void load(); }} /></div>}
+      {opened && <div className="old"><ChangeView v={v} c={opened} all={historyRows(r, history ?? [], isShared(v))} canWrite={canWrite} puts={puts} put={(keys) => setPuts((p: string[]) => [...keys, ...p].slice(0, 500))} done={() => { setOpened(null); void load(); }} /></div>}
       {canWrite && r.types.some((t) => t !== "template") && !r.types.includes("template") && <div className="acts"><Button small onClick={() => void makeTemplate(v, r).then((x) => x && open(x.id))}>Make this a template</Button></div>}
       {canWrite && <>
         <p className="sect">Sharing</p>

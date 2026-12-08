@@ -27,7 +27,11 @@ export type Rec = { id: string; path: string; extension?: string; title: string;
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
-  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
+  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string;
+  /** who made it, for the Made by filter (T-641; asked with `named`); absent from an older app */
+  maker?: Maker; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
+/** Who made a record, as the module tells people apart (src/applet/changes.ts `makerOf`). */
+export type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 export type Where = { field: string; op: string; value: unknown };
 export type View = { name: string; layout: "table" | "list"; sort: { by: string; dir: "asc" | "desc" } | null; where: Where[]; group: string | null; id?: string;
   /** the person picked Table or List on this device (a phone otherwise reads a type of many fields as a list) */ picked?: boolean };
@@ -38,6 +42,8 @@ export type At = { vault: string | null; type: string | null; record: string | n
   /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null };
 export type Change = { key: string; id: string; path: string; title: string; op: "created" | "changed" | "deleted" | "restored"; at: string; via: string | null; kind: string | null;
   by: string | null; mine: boolean; who: string;
+  /** the hub stamped no writer on it (T-641): `who` is what is known of it ("Imported", "Before sharing"…), not a name */
+  unstamped?: boolean;
   /** which writer it was (changes.ts `writerKey`): each writer's changes run together by this, never by the name */ from?: string; unnamed?: boolean; before: number | null; after: number | null; gone: boolean; own: boolean; made?: string | null; recreated?: boolean; seen?: string | null };
 export type Side = { path: string; body: string; fields: Record<string, unknown>; types?: string[]; tags?: string[] };
 export type Sides = { before: Side | null; after: Side | null };
@@ -199,6 +205,68 @@ export function numberedWho<T extends { from?: string; at: string; who: string }
   for (const [who, fs] of byWho) if (ONE_WRITER_LABEL.test(who)) fs.forEach((f, i) => label.set(f, i ? `${who} (${i + 1})` : who));
   return items.map((x) => { const l = label.get(x.from ?? x.who); return l && l !== x.who ? { ...x, who: l } : x; });
 }
+/** What the module calls a write the hub stamped no writer on (src/applet/changes.ts `writerName`). */
+export const NOT_RECORDED = "Not recorded";
+/** What is known of a record the hub stamped no maker on (T-641: made before the vault kept who wrote what), in plain
+ *  words, never a name made up for it: "Imported" when its tags or fields say an import or an ingest brought it,
+ *  "Starter note" for a guide a new vault starts with (core's welcome pack tags them `guide`), else "Before sharing" in
+ *  a vault others are in, "Original note" in one of the person's own alone. */
+export function unstamped(r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> }, shared: boolean): string {
+  const names = [...r.tags, ...(r.types ?? [])];
+  const f = r.fields ?? {};
+  const said = [f.source, f.origin, f.via].filter((x): x is string => typeof x === "string");
+  if (names.some((t) => /^(?:import(?:ed)?|ingest(?:ed)?)(?:\/|$)/i.test(t)) || said.some((x) => /\b(?:import(?:ed)?|ingest(?:ed)?)\b/i.test(x))
+    || ["imported_from", "imported_at", "import_source", "ingested_at", "ingested_from"].some((k) => f[k] !== undefined && f[k] !== null && f[k] !== "")) return "Imported";
+  if (names.some((t) => /^(?:guide|starter|welcome)$/i.test(t)) || /^getting started(?:\.md)?$/i.test(r.path)) return "Starter note";
+  return shared ? "Before sharing" : "Original note";
+}
+/** A change's line: "Made by Bo"; one the hub stamped no writer on says what is known instead ("Imported", "Changed ·
+ *  Before sharing"), never "by" a made-up name. */
+export const byLine = (c: Pick<Change, "op" | "who" | "unstamped">, op: string, shared: boolean) => (c.unstamped ? (c.op === "created" ? c.who : shared ? `${op} · ${c.who}` : op) : `${op} by ${c.who}`);
+/** A writer the hub stamped nothing on, said as what is known (T-641): a record's making by `unstamped`, a change to
+ *  it "Before sharing" (or "Original note" in a vault of the person's own alone). Any other writer as it was. */
+export function honestWho(who: string, r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean } {
+  if (who !== NOT_RECORDED) return { who };
+  return { who: made && r ? unstamped(r, shared) : shared ? "Before sharing" : "Original note", unstamped: true };
+}
+
+/** One choice of the notes list's Made by filter (T-641): a person (their `by` stamp; what their AIs made left out by
+ *  `notVia`), or one AI or app of theirs (`via`). */
+export type MadeBy = { key: string; label: string; by: string; via?: string; notVia?: string[]; you: boolean; ai: boolean };
+/** The Made by choices from the makers of the notes seen: You first (then your AIs), then each other person by name,
+ *  each followed by their AIs ("Bo", "Bo's Claude"). A person no one named is "Someone else" (numbered when there are
+ *  two). A row with no `by` stamp is no one's choice. */
+export function madeByChoices(rows: readonly { maker?: Maker; madeBy?: string }[]): MadeBy[] {
+  type P = { by: string; you: boolean; name: string | null; ais: Map<string, string> };
+  const people = new Map<string, P>();
+  for (const r of rows) {
+    const m = r.maker;
+    if (!m?.by) continue;
+    const p = people.get(m.by) ?? { by: m.by, you: m.you, name: null, ais: new Map<string, string>() };
+    if (m.you) p.you = true;
+    if (m.person && !p.name) p.name = m.person;
+    if (m.ai && m.via && !p.ais.has(m.via)) p.ais.set(m.via, r.madeBy || m.via.replace(/^key:/, ""));
+    people.set(m.by, p);
+  }
+  const ps = [...people.values()];
+  const you = ps.filter((p) => p.you), others = ps.filter((p) => !p.you).sort((a, b) => (a.name ?? "\uffff").localeCompare(b.name ?? "\uffff") || a.by.localeCompare(b.by));
+  let unnamed = 0;
+  const out: MadeBy[] = [];
+  for (const p of [...you, ...others]) {
+    const label = p.you ? "You" : p.name ?? (++unnamed > 1 ? `Someone else (${unnamed})` : "Someone else");
+    out.push({ key: `p:${p.by}`, label, by: p.by, you: p.you, ai: false, ...(p.ais.size ? { notVia: [...p.ais.keys()] } : {}) });
+    for (const [via, name] of [...p.ais].sort((a, b) => a[1].localeCompare(b[1]))) out.push({ key: `w:${p.by}|${via}`, label: name, by: p.by, via, you: p.you, ai: true });
+  }
+  return out;
+}
+/** What a row of a shared vault's list says made it: "You" for the person (any device of theirs), an AI or app by its
+ *  name ("Bo's Claude"), someone else by theirs; a note the hub stamped no maker on, what is known of it. Nothing where
+ *  the list didn't say (an older app). */
+export function madeWords(r: Pick<Rec, "maker" | "madeBy" | "createdBy" | "createdVia" | "path" | "tags" | "types" | "fields">, shared: boolean): string {
+  if (r.maker) return r.maker.you && !r.maker.ai ? "You" : r.madeBy && r.madeBy !== NOT_RECORDED ? r.madeBy : r.maker.person ?? "Someone else";
+  if (r.createdVia === undefined) return "";
+  return !r.createdBy && !r.createdVia ? unstamped(r, shared) : r.madeBy && r.madeBy !== NOT_RECORDED ? r.madeBy : "";
+}
 // ── end pure helpers ──
 
 /** Who else is in a vault, for the line under its name (T-476): the names of its people, once its Sharing screen has
@@ -206,3 +274,8 @@ export function numberedWho<T extends { from?: string; at: string; who: string }
  *  a vault's notes use most of them when they open, and one more call there made a busy screen wait for its own reads
  *  (CI: viewer.spec "a new type", packs.spec "Make this a template"). */
 export const peopleKnown = new Map<string, string[] | null>();
+/** The vaults the notes list saw someone else's note in, this session (T-641): shared, whatever Sharing has read. */
+export const othersSeen = new Set<string>();
+/** Is a vault shared: someone else's, one of the person's own that Sharing says others are in, or one whose notes
+ *  were seen to be made by someone else. One of their own alone reads as theirs, uncluttered. */
+export const isShared = (v: Pick<Held, "key" | "mine">) => !v.mine || !!peopleKnown.get(v.key)?.length || othersSeen.has(v.key);

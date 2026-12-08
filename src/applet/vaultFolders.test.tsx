@@ -241,7 +241,10 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(stream).not.toContain("Tomato trellis");
     expect(stream).not.toContain("Paint colours");
     // the list is asked to leave the folders out; Notes (where New note writes) is no folder
-    const asked = queryFn.mock.calls.map(([, q]) => q).find((q) => !q.path && !q.search);
+    // (Made by's one read a visit of who made the newest notes, across folders, is no list read: T-641)
+    const makersRead = (q: { limit?: number; named?: boolean; offset?: number }) => q.named && q.limit === 100 && !q.offset;
+    expect(queryFn.mock.calls.filter(([, q]) => makersRead(q))).toHaveLength(1);
+    const asked = queryFn.mock.calls.map(([, q]) => q).find((q) => !q.path && !q.search && !makersRead(q));
     expect(asked.outside).toEqual(["Archive/", "Garden/", "House/"]);
     expect([...region.children].findIndex((c) => c.classList.contains("folder"))).toBeLessThan([...region.children].findIndex((c) => c.classList.contains("sect")));
   });
@@ -257,7 +260,7 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     await waitFor(() => expect(rows()).toBeGreaterThan(had));
     expect(region.textContent).toContain("Loose 60");
     // the list's own reads never ask for a folder's notes, and no folder gained one
-    expect(queryFn.mock.calls.filter(([, q]) => !q.path && !q.search).every(([, q]) => q.outside.length === 3)).toBe(true);
+    expect(queryFn.mock.calls.filter(([, q]) => !q.path && !q.search && !(q.named && q.limit === 100)).every(([, q]) => q.outside.length === 3)).toBe(true);
     expect([...region.querySelectorAll("details.folder .pa-row")].length).toBe(folderRows);
   });
 

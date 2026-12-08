@@ -237,11 +237,17 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
             : peopleWhy === "unknown_key" ? "This Parachute doesn't know your key yet, so it can't take an invite from it. Link your key to your account there first."
             : peopleWhy === "not_owner" ? `Only the owner of ${v.name} invites people to it.`
             : `Sharing ${v.name} with people isn't on this host yet.`}</p>
-            : from === null
-              ? <Field label="Your name, as the people you invite see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void setFrom(x) : Promise.reject(new Error("name")))} />
-              : v.cloud
-                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
-                : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
+            : <>
+              {/* two plain lines: what sharing gives them, and how each of you appears (T-641); the name first, once */}
+              <p className="note-meta">{v.cloud ? `People you invite can read ${v.name}, or read and change it, as you choose.` : `People you invite read and change everything in ${v.name}.`}</p>
+              <p className="note-meta">{from === null ? "What you write shows under your name, and what they write under theirs."
+                : <>What you write shows as {from}, and what they write under the name you give them. <Button small kind="quiet" onClick={() => setFrom(null)}>Change your name</Button></>}</p>
+              {from === null
+                ? <Field label="Your name, as the people you share with see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void setFrom(x.trim()) : Promise.reject(new Error("name")))} />
+                : v.cloud
+                  ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
+                  : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
+            </>}
           {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
             <p className="note-meta">Send this link to {made.name} however you like. It works once, until {when.date(made.until)}.</p>

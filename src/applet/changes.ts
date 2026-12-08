@@ -354,6 +354,18 @@ export function writer(by: string | null, via: string | null, mine: boolean, nam
   return writerName(via, false, { by, account });
 }
 
+/** Who made a record, as a list's Made by filter tells people apart (T-641): the person behind the `by` stamp (as the
+ *  vault names them; null for the person themselves or someone unnamed), whether it was the person themselves (this
+ *  device's Parachute, their account, or the stamp the vault says is theirs), and whether it was an AI or app of
+ *  someone's (a named key that isn't a person's own Parachute, and isn't a bare sign-in `writer` reads as the person). */
+export function makerOf(by: string | null, via: string | null, mine: boolean, names: PeopleNames | null | undefined, account: string | null = null, writers?: Writers | null): { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean } {
+  const key = via?.startsWith("key:") ? via.slice(4) : null;
+  const w = via ? writers?.get(via) : undefined;
+  const you = mine || (!!by && ((!!account && by === account) || !!names?.[by]?.you));
+  const theirs = w?.kind === "person" || (key !== null && APP_CLIENT.test(key) && !w?.name);
+  return { by, via, person: you ? null : personOf(by, names), you, ai: !mine && key !== null && !theirs };
+}
+
 /** A writer's name from its stamp alone, as a person reads it (`writer` first asks the vault's names). `key:<name>` is
  *  its name; an app approved over OAuth is named for its client id (a long random id) where the vault doesn't list its
  *  writers (a released core). A write by no named key is the person's own

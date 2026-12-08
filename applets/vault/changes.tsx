@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { app, Button, Empty, Field, Fields, List, Loading, Note, onBack, Page, Problem, toast, useSaved, vaults, when } from "parachute";
-import { Change, Held, ReadProblem, Rec, Side, Sides, Where, label, mayChange, numberedWho, quiet, said, shown } from "./helpers";
+import { Change, Held, NOT_RECORDED, ReadProblem, Rec, Side, Sides, Where, byLine, honestWho, isShared, label, mayChange, numberedWho, quiet, said, shown } from "./helpers";
 
 export const opWord = (c: Pick<Change, "op">) => (c.op === "created" ? "Made" : c.op === "deleted" ? "Deleted" : c.op === "restored" ? "Put back" : "Changed");
 /** A record's history as changes, newest first: each kept version is the record before a write, so its after is the
  *  version above it (or the record as it is now); the first is its making. */
-export function historyRows(r: Rec, history: { ix: number; at: string; via: string | null; op?: string; kind?: string | null; who?: string; mine?: boolean; from?: string }[]): Change[] {
+export function historyRows(r: Rec, history: { ix: number; at: string; via: string | null; op?: string; kind?: string | null; who?: string; mine?: boolean; from?: string }[], shared = false): Change[] {
   // the app's own records (an applet's code, its settings) aren't put back here, as in Changes
   const own = /^(?:applets|parachute|\.parachute)\//i.test(r.path) || /\.(?:html?|tsx|jsx)$/i.test(r.path)
     || [...r.types, ...r.tags].some((t) => /^parachute/i.test(t) || /^(?:applet|component)(?:\/|$)/.test(t));
   const base = { id: r.id, path: r.path, title: r.title, by: null, gone: false, own, seen: r.updatedAt };
   const rows: Change[] = history.map((h, i) => ({ ...base, key: `${r.id}:${h.ix}`, op: h.op === "restore" ? "restored" as const : h.op === "delete" ? "deleted" as const : "changed" as const,
-    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, who: h.who ?? h.via ?? "Not recorded", from: h.from, before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
+    at: h.at, via: h.via, kind: h.kind ?? null, mine: !!h.mine, ...honestWho(h.who ?? h.via ?? NOT_RECORDED, r, false, shared), from: h.from, before: h.ix, after: h.op === "delete" || i === 0 ? null : history[i - 1].ix,
     ...(h.op === "restore" && history[i + 1]?.op === "delete" ? { recreated: true } : {}) }));
-  if (r.createdAt) rows.push({ ...base, key: `${r.id}:new`, op: "created", at: r.createdAt, via: r.createdVia ?? null, kind: null, mine: !!r.madeMine, who: r.madeBy ?? r.createdVia ?? "Not recorded", from: r.madeFrom,
+  if (r.createdAt) rows.push({ ...base, key: `${r.id}:new`, op: "created", at: r.createdAt, via: r.createdVia ?? null, kind: null, mine: !!r.madeMine, ...honestWho(r.madeBy ?? r.createdVia ?? NOT_RECORDED, r, true, shared), from: r.madeFrom,
     before: null, after: history.length ? history[history.length - 1].ix : null });
   // its maker and its versions numbered together, when two writers read alike
   return numberedWho(rows);
@@ -107,7 +107,7 @@ export function ChangeView({ v, c, all, canWrite, done, sides, puts, put }: { v:
   const nb = names(b), na = names(a);
   return (
     <article aria-label={`${opWord(c)} ${c.title}`}>
-      <p className="note-meta">{opWord(c)} by {c.who}{c.kind && !c.mine && c.kind !== "person" && !/\(an app\)/.test(c.who) ? ` (${c.kind === "agent" ? "an agent" : c.kind === "app" ? "an app" : "a service"})` : ""} · {when.full(c.at)}{c.via && c.via !== "api" && c.via !== "mcp" && !/^key:[0-9a-f]{8}-[0-9a-f]{4}-/i.test(c.via) && c.who !== c.via.replace(/^key:/, "") && !c.mine ? ` · its key: ${c.via.replace(/^key:/, "")}` : ""}</p>
+      <p className="note-meta">{byLine(c, opWord(c), isShared(v))}{c.kind && !c.mine && c.kind !== "person" && !/\(an app\)/.test(c.who) ? ` (${c.kind === "agent" ? "an agent" : c.kind === "app" ? "an app" : "a service"})` : ""} · {when.full(c.at)}{c.via && c.via !== "api" && c.via !== "mcp" && !/^key:[0-9a-f]{8}-[0-9a-f]{4}-/i.test(c.via) && c.who !== c.via.replace(/^key:/, "") && !c.mine ? ` · its key: ${c.via.replace(/^key:/, "")}` : ""}</p>
       {failed ? <Problem error={failed} onRetry={() => vaults.compare(v.key, c.id, c.before, c.after).then((x: Sides) => { setD(x); setFailed(null); }, setFailed)}>This change couldn't be read</Problem>
         : !d ? <Loading />
         : <>
@@ -267,7 +267,8 @@ export function ChangesScreen({ v, open }: { v: Held; open: (id: string) => void
   };
   const canWrite = mayChange(v);
   // two writers shown alike, numbered over all that shows (pages merged by Older changes too)
-  const all = useMemo(() => numberedWho(page?.changes ?? []), [page]);
+  // a write the hub stamped nothing on says what is known of it, run together apart from any writer's (T-641)
+  const all = useMemo(() => numberedWho((page?.changes ?? []).map((c) => (c.who === NOT_RECORDED ? { ...c, ...honestWho(c.who, null, false, isShared(v)), from: `unstamped|${c.from ?? ""}` } : c))), [page]);
   // each writer's changes in a row, under the day the newest of them was made: by which writer it was, not its name, so
   // putting back one writer's run never takes another's (two apps of one name stay two runs)
   const runs: { key: string; day: string; who: string; from: string; mine: boolean; changes: Change[] }[] = [];

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createVaultsModule, type VaultsDeps } from "./modules/vaults";
 import { createRouter } from "./router";
-import { countChanged, readChanges, readWriters, writer, writerName, type PeopleNames, type Writers } from "./changes";
+import { countChanged, makerOf, readChanges, readWriters, writer, writerName, type PeopleNames, type Writers } from "./changes";
 import { cloudClientName, cloudOwnName } from "../vault/oauth";
 import { NOTION_SOURCE } from "../kit/notion";
 import { forgetWriters } from "../vault/writersKept";
@@ -432,5 +432,25 @@ describe("remove takes away only what putting back takes away (T-476 round 2)", 
     h.deps.request = async (v, m, p, b) => { if (/\/versions/.test(p)) throw Object.assign(new Error("404 not found"), { status: 404 }); return orig(v, m, p, b); };
     await expect(h.call("remove", { vault: "home", id: "S", if_updated_at: soup.updatedAt })).rejects.toMatchObject({ code: "out_of_scope" });
     expect(h.calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+});
+
+// Made by (T-641): the person behind a stamp, and whether it was an AI or app of theirs, as the notes list tells them apart.
+describe("makerOf: who made a record, for Made by", () => {
+  const names: PeopleNames = { "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } };
+  const writers: Writers = new Map([["key:bo-phone", { name: "Parachute in Chrome on Android", kind: "person" }], ["key:9b1d0000-0000-4000-8000-000000000000", { name: "Claude", kind: "app" }]]);
+  it("you: this device, your account, or the stamp the vault says is yours; never an AI by being yours", () => {
+    expect(makerOf("u-me", "key:self", true, names, "u-me", writers)).toEqual({ by: "u-me", via: "key:self", person: null, you: true, ai: false });
+    expect(makerOf("u-me", "api", false, names, null, writers)).toMatchObject({ you: true, ai: false });
+    expect(makerOf("u-me", "key:claude", false, names, "u-me", writers)).toMatchObject({ you: true, ai: true });
+  });
+  it("someone else: by their name; their own Parachute and a bare sign-in are them, a named key or an app is their AI", () => {
+    expect(makerOf("u-bo", "key:bo-phone", false, names, "u-me", writers)).toEqual({ by: "u-bo", via: "key:bo-phone", person: "Bo", you: false, ai: false });
+    expect(makerOf("u-bo", "key:3f2a0000-0000-4000-8000-000000000000", false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: false });
+    expect(makerOf("u-bo", "key:9b1d0000-0000-4000-8000-000000000000", false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: true });
+    expect(makerOf("u-bo", "key:claude", false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: true });
+    expect(makerOf("u-bo", "mcp", false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: false });
+    // someone the vault names no one: no name, never "you"
+    expect(makerOf("u-x", "api", false, names, "u-me", writers)).toMatchObject({ person: null, you: false });
   });
 });

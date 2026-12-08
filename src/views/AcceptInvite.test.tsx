@@ -33,13 +33,16 @@ describe("an invite by email says what it gives", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.pushState({}, "", "/"); });
   it("can only read: no word of changes made under a name", async () => {
     invite("read");
+    await screen.findByText(/You can read everything in it/);
+    expect(screen.queryByText(/You'll appear as/)).toBeNull();
     const said = (await screen.findByText(/You can read everything in it/)).textContent ?? "";
     expect(said).not.toMatch(/change/i);
     expect(said).toContain("Mara can end your access any time");
   });
-  it("can change: their changes show under the name they were given", async () => {
+  it("can change: they appear under the name they were given", async () => {
     invite("write");
-    expect((await screen.findByText(/You can read and change everything in it/)).textContent).toContain("Your changes show under the name Priya");
+    expect((await screen.findByText(/You can read and change everything in it/)).textContent).toContain("Mara can end your access any time");
+    expect(screen.getByText("You'll appear as Priya here.")).toBeTruthy();
   });
 });
 

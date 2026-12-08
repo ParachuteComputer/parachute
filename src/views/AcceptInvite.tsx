@@ -179,7 +179,8 @@ export default function AcceptInvite() {
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, true)}.</p>
         {/* read only: there are no changes of theirs to name */}
         <p>{invite.can === "read" ? `You can read everything in it, and ${invite.from ?? "its owner"} can end your access any time.`
-          : `${can} Your changes show under the name ${invite.name}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
+          : `${can} ${invite.from ?? "Its owner"} can end your access any time.`}</p>
+        {invite.can !== "read" && <p>You'll appear as {invite.name} here.</p>}
         {inShell() ? <>
           <p>Open this invite in your browser for now: on Parachute Cloud, a vault shared with you opens there.</p>
           <button className="primary" type="button" onClick={() => void openLinkOut(`${invite.hub}/invite#${invite.code}`).catch(() => undefined)}>Open in browser</button>
@@ -200,7 +201,8 @@ export default function AcceptInvite() {
           </form>}
       </section> : <section className="card stack" aria-label="The invite">
         <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, false)}.</p>
-        <p>You can read and change everything in it. Your changes show as {invite.name}'s{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
+        <p>You can read and change everything in it{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
+        <p>You'll appear as {invite.name} here.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {accepted
           ? <button className="primary" type="button" disabled={busy} onClick={() => void accept()}>{busy ? "Signing in…" : `Sign in to ${hostOf(invite.hub)}`}</button>

@@ -5,6 +5,9 @@
 // holds is read back after each step.
 // Needs a hub with sharing (core T-476). On core from npm, which has none yet, the test says so and skips, unless
 // E2E_CORE_NEXT=1 says this hub is a core that must have it (CI's 0.9.0-pre.2 leg; the red run on a core without it).
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page, type TestInfo } from "./test";
 import { approveUntilBack, openVault, signInWithKey } from "./helpers";
 import { account, api, cli, hubState, mintToken, techneState, VAULT } from "./hub";
@@ -59,6 +62,34 @@ async function edit(page: Page, vault: string, id: string, words: string, reader
 
 const vaultApplet = (page: Page) => page.frameLocator('iframe.applet-frame[title="Vault"]');
 
+/** A vault's own database in the hub's home (its notes table), found by its name. */
+function vaultDb(home: string, vault: string): string {
+  const all = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? all(p) : [p]; });
+  const db = all(home).find((p) => p.endsWith(".db") && p.split("/").includes(vault));
+  if (!db) throw new Error(`no database for ${vault} under ${home}`);
+  return db;
+}
+/** Records as they were before the vault kept who wrote what (T-641): their write stamps taken off, as a vault from
+ *  before attribution (vault#298) holds them. The only way to make one now: the hub stamps every write. */
+function unstamp(vault: string, ids: string[]) {
+  const db = vaultDb(hubState().home, vault);
+  execFileSync("sqlite3", [db, `UPDATE notes SET created_by = NULL, created_via = NULL, last_updated_by = NULL, last_updated_via = NULL WHERE id IN (${ids.map((i) => `'${i.replace(/'/g, "")}'`).join(",")})`]);
+}
+/** Screenshots for the walkthrough (T641_SHOTS=<dir>): at the phone's size, then at a computer's, and back. */
+async function shot(page: Page, name: string) {
+  const dir = process.env.T641_SHOTS;
+  if (!dir) return;
+  for (const d of ["phone", "desktop"]) mkdirSync(join(dir, d), { recursive: true });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(dir, "phone", `${name}.png`) });
+  const was = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: join(dir, "desktop", `${name}.png`) });
+  if (was) await page.setViewportSize(was);
+  await page.waitForTimeout(300);
+}
+
 // the pick Aaron signed for Vault (recipes added) is his key's, in the shared home: taken away after, so the walks that
 // follow start from none
 test.afterEach(async () => {
@@ -87,14 +118,18 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await aaron.page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${SHARED}`);
   await give(aaron.page, SHARED);
   let v = vaultApplet(aaron.page);
-  await v.getByRole("button", { name: "Sharing" }).click();
+  await v.getByRole("button", { name: "Sharing", exact: true }).click();
   await expect(v.getByRole("heading", { level: 1, name: "Sharing" })).toBeVisible({ timeout: 30_000 });
   const people = v.getByRole("region", { name: "People" });
   await expect(people).toContainText("You");
-  // his own name, once; then who the invite is for
+  // his own name, once, before his first invite (T-641): what sharing gives, and how each appears, in two plain lines
   await v.getByRole("button", { name: "Invite someone" }).click();
-  await v.getByLabel("Your name, as the people you invite see it").fill("Aaron");
+  await expect(v.getByText(`People you invite read and change everything in ${SHARED}.`)).toBeVisible();
+  await expect(v.getByText("What you write shows under your name, and what they write under theirs.")).toBeVisible();
+  await shot(aaron.page, "02-your-name-first");
+  await v.getByLabel("Your name, as the people you share with see it").fill("Aaron");
   await v.getByRole("button", { name: "Keep" }).click();
+  await expect(v.getByText(/What you write shows as Aaron, and what they write under the name you give them\./)).toBeVisible();
   await v.getByLabel("Invite someone").fill("Bo");
   await v.getByRole("button", { name: "Make the link" }).click();
   await aaron.page.getByRole("dialog", { name: `Invite Bo to ${SHARED}?` }).getByRole("button", { name: "Make the link" }).click();
@@ -104,6 +139,8 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   expect(link).toMatch(new RegExp(`^${hub.origin}/invite#[A-Za-z0-9_-]{40,}$`));
   await expect(people.getByText("Bo", { exact: true })).toBeVisible();
   await expect(people).toContainText("invited");
+  // the name is kept for the next invite (a box keeps no account name: this device does, and the invite carried it)
+  expect(await aaron.page.evaluate(() => localStorage.getItem("parachute.sharing.from"))).toBe("Aaron");
 
   // ── Bo: his own Parachute (his own hub, his home vault there) and his own key
   const boKey = newKey();
@@ -125,7 +162,9 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await bo.page.getByRole("button", { name: "Read the invite" }).click();
   const invite = bo.page.getByRole("region", { name: "The invite" });
   await expect(invite).toContainText(`Aaron invites you to ${SHARED}`);
-  await expect(invite).toContainText("You can read and change everything in it.");
+  await expect(invite).toContainText("You can read and change everything in it, and Aaron can end your access any time.");
+  await expect(invite).toContainText("You'll appear as Bo here.");
+  await shot(bo.page, "05-accept");
   await bo.page.getByRole("button", { name: "Accept" }).click();
   // accepted: the usual sign-in to Aaron's Parachute, as someone else's (the web build has no key door of its own: the
   // test signs Bo in at the hub's key door, as the app's native side does)
@@ -139,7 +178,7 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   // Aaron's list: Bo by name, the invite gone
   await aaron.page.reload();
   v = vaultApplet(aaron.page);
-  await v.getByRole("button", { name: "Sharing" }).click();
+  await v.getByRole("button", { name: "Sharing", exact: true }).click();
   await expect(people.getByText("Bo", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(people).toContainText("reads and changes everything");
   await expect(people).not.toContainText("invited");
@@ -167,14 +206,84 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await expect(bv.getByRole("region", { name: /^Aaron, Today$/ }).getByRole("button", { name: /Changed Bread/ })).toBeVisible({ timeout: 20_000 });
   await expect(bv.getByRole("region", { name: /^You, here, Today$/ }).getByRole("button", { name: /Changed Leek soup/ })).toBeVisible();
 
-  // ── Aaron ends it: Bo's next read is refused
+  // ── who made what (T-641): a note Bo writes, one his AI writes, and two from before the vault kept who wrote what
   const boToken = await bo.page.evaluate((vault) => (JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string; accessToken: string }[]).find((r) => r.vault === vault)?.accessToken ?? null, SHARED);
   expect(boToken).not.toBeNull();
+  const asBo = { origin: hub.origin, token: boToken! };
+  type Stamped = Rec & { createdBy: string | null; createdVia: string | null };
+  const pie = await api(asBo, "POST", "records", { path: `Bo pie ${stamp}`, body: "# Bo's pie\n\nApples, butter, a lattice.", tags: ["recipe"] }, SHARED) as Rec;
+  const boBy = ((await api(own, "GET", `records/${pie.id}`, undefined, SHARED)) as Stamped).createdBy;
+  expect(boBy).toBeTruthy();
+  const aiName = `bo-claude-${stamp}`;
+  const aiKey = cli(hub, ["keys", "new", aiName, "--vault", SHARED, "--can", "write", "--user", boBy!, "--json"]).token as string;
+  const jam = await api({ origin: hub.origin, token: aiKey }, "POST", "records", { path: `Plum jam ${stamp}`, body: "# Plum jam\n\nPlums and sugar, from Bo's AI.", tags: ["recipe"] }, SHARED) as Rec;
+  const jamNow = await api(own, "GET", `records/${jam.id}`, undefined, SHARED) as Stamped;
+  expect([jamNow.createdBy, jamNow.createdVia]).toEqual([boBy, `key:${aiName}`]);
+  const stew = await api(own, "POST", "records", { path: `Old stew ${stamp}`, body: "# Old stew\n\nFrom before sharing." }, SHARED) as Rec;
+  const brought = await api(own, "POST", "records", { path: `Brought in ${stamp}`, body: "# Brought in\n\nFrom an old notebook.", tags: ["imported"] }, SHARED) as Rec;
+  // (a guide a new vault starts with: core's welcome pack tags them `guide`)
+  const guide = await api(own, "POST", "records", { path: `Start with soup ${stamp}`, body: "# Start with soup\n\nA guide.", tags: ["guide"] }, SHARED) as Rec;
+  unstamp(SHARED, [stew.id, brought.id, guide.id]);
+  expect(((await api(own, "GET", `records/${stew.id}`, undefined, SHARED)) as Stamped).createdBy).toBeNull();
+
+  // Aaron's notes: each row says who made it; Made by tells Bo and Bo's AI apart
+  await aaron.page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${SHARED}`);
+  v = vaultApplet(aaron.page);
+  const madeBy = v.getByRole("group", { name: "Made by" });
+  await expect(madeBy.getByRole("button", { name: "Everyone" })).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+  await expect(madeBy.getByRole("button", { name: "You", exact: true })).toBeVisible();
+  await expect(madeBy.getByRole("button", { name: "Bo", exact: true })).toBeVisible({ timeout: 20_000 });
+  const boAi = madeBy.getByRole("button", { name: new RegExp(`^Bo's ${aiName}`) });
+  await expect(boAi).toBeVisible();
+  const notes = v.getByRole("region", { name: "Notes" });
+  const rowOf = (title: string) => notes.getByRole("button", { name: new RegExp(title) });
+  await expect(rowOf(`Bo pie ${stamp}|Bo's pie`)).toContainText("Bo ·");
+  await expect(rowOf(`Plum jam ${stamp}`)).toContainText(`Bo's ${aiName}`);
+  await expect(rowOf(`Old stew ${stamp}`)).toContainText("Before sharing");
+  await expect(rowOf(`Brought in ${stamp}`)).toContainText("Imported");
+  await expect(rowOf(`Start with soup ${stamp}`)).toContainText("Starter note");
+  await expect(notes).not.toContainText("Not recorded");
+  await shot(aaron.page, "03-made-by-everyone");
+  // Bo: only what Bo made himself, not his AI's, not Aaron's, not the old notes
+  await madeBy.getByRole("button", { name: "Bo", exact: true }).click();
+  const byBo = v.getByRole("region", { name: "Made by Bo" });
+  await expect(byBo.getByRole("button", { name: /Bo's pie|Bo pie/ })).toBeVisible({ timeout: 20_000 });
+  await expect(byBo).not.toContainText("Plum jam");
+  await expect(byBo).not.toContainText("Leek soup");
+  await expect(byBo).not.toContainText("Old stew");
+  await shot(aaron.page, "04-made-by-bo");
+  // Bo's AI: only what it made
+  await boAi.click();
+  const byAi = v.getByRole("region", { name: new RegExp(`^Made by Bo's ${aiName}`) });
+  await expect(byAi.getByRole("button", { name: /Plum jam/ })).toBeVisible({ timeout: 20_000 });
+  await expect(byAi).not.toContainText("Bo's pie");
+  // You: the recipes Aaron's own Parachute made at the start, none of Bo's
+  await madeBy.getByRole("button", { name: "You", exact: true }).click();
+  const byYou = v.getByRole("region", { name: "Made by You" });
+  await expect(byYou.getByRole("button", { name: /Leek soup/ })).toBeVisible({ timeout: 20_000 });
+  await expect(byYou).not.toContainText("Plum jam");
+  await expect(byYou).not.toContainText("Bo's pie");
+  await madeBy.getByRole("button", { name: "Everyone" }).click();
+  await expect(rowOf(`Old stew ${stamp}`)).toBeVisible();
+  // a note from before sharing says so in its history too, never "Not recorded"
+  await rowOf(`Old stew ${stamp}`).click();
+  await v.getByText("Fields, links, history, sharing").click();
+  await expect(v.getByRole("button", { name: /^Before sharing, / })).toBeVisible({ timeout: 20_000 });
+  await expect(v.getByText("Not recorded")).toHaveCount(0);
+
+  // his own vault alone (kitchen): no Made by, no names on its rows
+  await aaron.page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
+  v = vaultApplet(aaron.page);
+  await expect(v.getByRole("region", { name: "Notes" })).toBeVisible({ timeout: 30_000 });
+  await aaron.page.waitForTimeout(1500);
+  await expect(v.getByRole("group", { name: "Made by" })).toHaveCount(0);
+
+  // ── Aaron ends it: Bo's next read is refused
   const read = () => fetch(`${hub.origin}/vault/${SHARED}/api/records/${soup.id}`, { headers: { authorization: `Bearer ${boToken}` } }).then((r) => r.status);
   expect(await read()).toBe(200);
   await aaron.page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${SHARED}`);
   v = vaultApplet(aaron.page);
-  await v.getByRole("button", { name: "Sharing" }).click();
+  await v.getByRole("button", { name: "Sharing", exact: true }).click();
   await expect(people.getByText("Bo", { exact: true })).toBeVisible({ timeout: 20_000 });
   await people.getByRole("button", { name: "End" }).click();
   await aaron.page.getByRole("dialog", { name: `End Bo's access to ${SHARED}?` }).getByRole("button", { name: "End" }).click();
@@ -185,7 +294,8 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await expect(vaultApplet(bo.page).getByText(`You no longer reach ${SHARED}`)).toBeVisible({ timeout: 30_000 });
   // his past edit still reads as his, on Aaron's screen
   await aaron.page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${SHARED}&show=changes`);
-  await expect(vaultApplet(aaron.page).getByRole("region", { name: /^Bo, Today$/ })).toBeVisible({ timeout: 30_000 });
+  // (his note and his edit, run apart by his AI's note between them: T-641)
+  await expect(vaultApplet(aaron.page).getByRole("region", { name: /^Bo, Today$/ }).first()).toBeVisible({ timeout: 30_000 });
 
   await aaron.ctx.close();
   await bo.ctx.close();
