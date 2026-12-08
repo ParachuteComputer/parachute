@@ -15,8 +15,8 @@ name: Release
 # The APK is signed with the play-test key, from four repository secrets (names in docs/LAUNCH.md):
 # PLAYTEST_KEYSTORE_BASE64, PLAYTEST_KEYSTORE_PASSWORD, PLAYTEST_KEY_ALIAS, PLAYTEST_KEY_PASSWORD. A tag without them
 # fails. A dry run without them signs with a key made for that run alone, and the file name says so. The Mac's update is
-# signed with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD, as for next); without it the release has no
-# latest.json and its Mac app no feed (the dmg is still the release's).
+# signed with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD, as for next): a tag without it fails, as
+# every Mac on its channel reads the release's latest.json. A dry run without it has no latest.json and its app no feed.
 permissions:
   contents: read
 on:
@@ -71,6 +71,7 @@ jobs:
     uses: ./.github/workflows/mac.yml
     with:
       release: true  # the Mac's version is the release's (0.9.1, 0.9.1-beta.2), not the commit count
+      version: ${{ needs.check.outputs.version }}
       update_feed: ${{ needs.check.outputs.feed }}
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -184,8 +185,6 @@ jobs:
         run: |
           ls -l files
           [ "$(ls files/*.apk | wc -l)" = 1 ] && [ "$(ls files/*.dmg | wc -l)" = 1 ] || { echo "the release must hold one .apk and one .dmg" >&2; exit 1; }
-      - name: SHA256SUMS
-        run: cd files && sha256sum * | tee SHA256SUMS
       - name: The release's tag
         id: tag
         run: |
@@ -200,13 +199,20 @@ jobs:
         run: |
           tgz=$(cd files && ls *.app.tar.gz 2>/dev/null | head -1)
           if [ -z "$tgz" ] || [ ! -f "files/$tgz.sig" ]; then
-            echo "::warning::No signed Mac update (no updater key): the release has no latest.json, and its Mac app no feed."
+            # a tag's release without it would leave latest/download/latest.json missing for every Mac on the channel
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::error::A release ($GITHUB_REF_NAME) carries the Mac's signed update: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD."
+              exit 1
+            fi
+            echo "::warning::No signed Mac update (no updater key): this dry run has no latest.json, and its Mac app no feed."
             exit 0
           fi
           scripts/update-feed.sh files --android "$(cd files && ls *.apk)" --mac "$(cd files && ls *.dmg)" --mac-update "$tgz" \
             --base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
           # the feed announces the release's own version, as the Mac's signature names it
           [ "$(node -p "require('./files/latest.json').version")" = "$VERSION" ] || { echo "latest.json doesn't announce $VERSION" >&2; exit 1; }
+      - name: SHA256SUMS
+        run: cd files && sha256sum * | tee SHA256SUMS
       - name: Make the release (regular for a plain version, a pre-release for a beta or rc; a draft on a dry run)
         env:
           GH_TOKEN: ${{ github.token }}

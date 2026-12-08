@@ -84,9 +84,11 @@ pub async fn update_feed() -> Result<Option<Feed>, String> {
 /// GitHub's list of releases is a few KB a release; 30 of them stay well under this.
 const LIST_MAX: usize = 4 << 20;
 
-/// The client the feed is read with: GitHub's release files redirect to its storage, so it follows https redirects.
-fn feed_client() -> Result<reqwest::Client, String> {
-    crate::door::http_client_redirecting(Duration::from_secs(15)).map_err(|_| "Couldn't check for updates.".to_string())
+/// The client `url` is read with: on GitHub (a release's feed, the beta channel's list), one that follows https
+/// redirects, as a release's files redirect to its storage; anywhere else (next's tailnet feed), none, as before.
+fn client_for(url: &url::Url) -> Result<reqwest::Client, String> {
+    let client = if on_github(url) { crate::door::http_client_redirecting } else { crate::door::http_client };
+    client(Duration::from_secs(15)).map_err(|_| "Couldn't check for updates.".to_string())
 }
 
 /// `url`'s body, at most `max` bytes, as text.
@@ -114,24 +116,33 @@ async fn get(http: &reqwest::Client, url: url::Url, max: usize) -> Result<String
 
 /// This build's feed address now: the one it was built with, or on the beta channel (GitHub's list of releases) the
 /// newest pre-release's feed. `None` when this build has none.
-async fn feed_address(http: &reqwest::Client) -> Result<Option<url::Url>, String> {
+async fn feed_address() -> Result<Option<url::Url>, String> {
     let Some(raw) = FEED.filter(|f| !f.trim().is_empty()) else { return Ok(None) };
-    resolve(http, feed_url(raw)?).await.map(Some)
+    resolve(feed_url(raw)?).await.map(Some)
 }
 
 /// `url` itself, or when it is GitHub's list of releases, the newest pre-release's feed.
-async fn resolve(http: &reqwest::Client, url: url::Url) -> Result<url::Url, String> {
+async fn resolve(url: url::Url) -> Result<url::Url, String> {
     let Some((owner, repo)) = releases_list(&url) else { return Ok(url) };
     let mut list = url;
     list.query_pairs_mut().append_pair("per_page", "30");
-    newest_prerelease(&get(http, list, LIST_MAX).await?, &owner, &repo)
+    newest_prerelease(&get(&client_for(&list)?, list, LIST_MAX).await?, &owner, &repo)
+}
+
+/// Whether `url` is on GitHub (https, its own port), the one place a feed is read through redirects.
+fn on_github(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.port().is_none() && matches!(url.host_str(), Some("github.com" | "api.github.com"))
+}
+
+/// What the feed at `url` says now.
+async fn read(url: &url::Url) -> Result<String, String> {
+    get(&client_for(url)?, url.clone(), FEED_MAX).await
 }
 
 /// This build's feed and what it says now; `None` when this build has none.
 async fn read_feed() -> Result<Option<(url::Url, String)>, String> {
-    let http = feed_client()?;
-    let Some(url) = feed_address(&http).await? else { return Ok(None) };
-    let body = get(&http, url.clone(), FEED_MAX).await?;
+    let Some(url) = feed_address().await? else { return Ok(None) };
+    let body = read(&url).await?;
     Ok(Some((url, body)))
 }
 
@@ -437,8 +448,7 @@ async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, 
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
-    let http = feed_client().map_err(transfer)?;
-    let Some(feed) = feed_address(&http).await.map_err(transfer)? else { return Err(file("This build has no updates.")) };
+    let Some(feed) = feed_address().await.map_err(transfer)? else { return Err(file("This build has no updates.")) };
     let update = find(&app, feed, MAC_TARGET).await?.ok_or_else(|| file("This is the newest build already."))?;
     let bytes = fetch(&update, |got, total| {
         let _ = on_step.send(Step::Download { got, total });
@@ -765,16 +775,34 @@ mod tests {
     #[tokio::test]
     #[ignore = "reads github.com"]
     async fn github_as_it_is() {
-        let http = super::feed_client().unwrap();
         let list = url::Url::parse("https://api.github.com/repos/ParachuteComputer/parachute/releases").unwrap();
-        match super::resolve(&http, list).await {
+        match super::resolve(list).await {
             Ok(feed) => println!("beta channel: {feed}"),
             Err(e) => println!("beta channel: {e}"),
         }
         let sums = url::Url::parse("https://github.com/ParachuteComputer/parachute/releases/download/v0.9.0/SHA256SUMS").unwrap();
-        let body = super::get(&http, sums, super::FEED_MAX).await.unwrap();
+        let body = super::read(&sums).await.unwrap();
         assert!(body.contains(".apk") && body.contains(".dmg"), "{body}");
         println!("v0.9.0's SHA256SUMS through the redirect:\n{body}");
+    }
+
+    /// Only a feed on GitHub is read through redirects (its release files redirect to its storage); next's tailnet feed
+    /// and anything else as before, with none.
+    #[test]
+    fn only_github_s_feeds_follow_a_redirect() {
+        let gh = |s: &str| super::on_github(&url::Url::parse(s).unwrap());
+        assert!(gh("https://github.com/ParachuteComputer/parachute/releases/latest/download/latest.json"));
+        assert!(gh("https://api.github.com/repos/ParachuteComputer/parachute/releases"));
+        for not in [
+            "https://parachute.example.ts.net/builds/latest.json",
+            "http://127.0.0.1:8099/latest.json",
+            "http://github.com/ParachuteComputer/parachute/releases/latest/download/latest.json",
+            "https://github.com:8443/x/latest.json",
+            "https://github.com.example.org/latest.json",
+            "https://objects.githubusercontent.com/latest.json",
+        ] {
+            assert!(!gh(not), "{not}");
+        }
     }
 
     /// A real build's dry run, by hand: PARACHUTE_DRYRUN_FEED=<a feed on this machine, written by update-feed.sh

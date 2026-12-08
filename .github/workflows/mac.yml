@@ -45,6 +45,11 @@ on:
         type: string
         required: false
         default: ""
+      # a release's version, as release.yml's check found it from the tag (0.9.1, 0.9.1-beta.2)
+      version:
+        type: string
+        required: false
+        default: ""
     secrets:
       APPLE_CERTIFICATE:
         required: false
@@ -94,17 +99,18 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml
           cargo build --locked --manifest-path src-tauri/Cargo.toml --example pair_send
           echo "PAIR_SEND=$PWD/src-tauri/target/debug/examples/pair_send" >> "$GITHUB_ENV"
-      # a release: its tag's version (0.9.1, 0.9.1-beta.2; a dry run's is tauri.conf.json's). Otherwise
+      # a release: its tag's version, from release.yml (0.9.1, 0.9.1-beta.2; a dry run's is tauri.conf.json's). Otherwise
       # <major>.<minor>.<commit count>; only a push to next is offered to anyone (the feed), so a pull request's count, or
       # a run by hand's, is never checked against next. `short`: the numbers macOS is told (0.9.1 for 0.9.1-beta.2)
       - name: Version (${{ inputs.release && 'the release' || '<major>.<minor>.<commit count>' }})
         id: version
         env:
           RELEASE: ${{ inputs.release && '1' || '' }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$RELEASE" ]; then
-            tag=; [[ $GITHUB_REF == refs/tags/v* ]] && tag=$GITHUB_REF_NAME
-            version=$(scripts/mac-version.sh --release $tag)
+            [ -n "$RELEASE_VERSION" ] || { echo "a release passes its version (release.yml)" >&2; exit 1; }
+            version=$RELEASE_VERSION
           else
             if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
             version=$(scripts/mac-version.sh)
@@ -150,7 +156,8 @@ jobs:
         # (Entitlements.plist), notarises and staples it, and signs the dmg; any "Developer ID Application" identity in
         # the certificate is the one.
         env:
-          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || (github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '') }}
+          # a release: its channel's feed on GitHub, never next's tailnet feed
+          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || (!inputs.release && github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '') }}
           RELEASE: ${{ inputs.release && '1' || '' }}
           APPLE_CERTIFICATE: ${{ steps.sign.outputs.signed && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ steps.sign.outputs.signed && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
