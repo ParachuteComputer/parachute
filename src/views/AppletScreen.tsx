@@ -1284,6 +1284,8 @@ export default function AppletScreen() {
           if (shown) await approvedReleases().put(shown).catch(() => {});
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           carryAllow(asked);
+          // a review answered: read again, so a version written while the card was up waits over the one just allowed
+          if (reviewingRef.current) { reviewingRef.current = false; setReviewing(false); heldRelease.current = null; setRecheck((n) => n + 1); }
           // the approval just signed here is the newest: an older read (a taking back dated by a clock that runs ahead)
           // can't hold the card up
           if (mine && signedFor) setSigned({ for: signedFor, d: { run: true, content: mine } });
