@@ -32,7 +32,8 @@ export type SettingsOptions<T> = {
   store?: SettingsStore;
 };
 export type Settings<T> = {
-  /** Where a new record goes, `Parachute/Settings/<name>`; one already kept at legacy `Settings/<name>` stays there. */
+  /** Where a new record goes, `Parachute/Settings/<name>`; one already kept at legacy `Settings/<name>` stays there,
+   *  and through `settings.vaults` the record is always `Settings/<name>`. */
   path: string;
   /** The choices: the record's where it has one of the right kind, else the default. `saved`: the record is there. */
   read(): Promise<{ values: T; saved: boolean }>;
@@ -65,10 +66,15 @@ const vaultStore: SettingsStore = {
 /** A vault reached through `vaults` (an applet held to the vault the person picked): its key. */
 function vaultsStore(key: string): SettingsStore {
   const vs = () => { const v = kit()?.vaults; if (!v) throw new Error("this app has no vaults here"); return v; };
+  /** `vaults` doesn't know which applet calls, so it keeps no applet's Parachute/Settings/<Name> (tiers.ts canVaultsWrite):
+   *  through it the record is the legacy `Settings/<name>`, and the new place is refused here, before any call. */
+  const canonical = (path: string) => path.startsWith("Parachute/Settings/");
+  const notHere = () => Object.assign(new Error("out_of_scope: vaults keeps settings at Settings/<name>"), { code: "out_of_scope" });
   return {
     // the Settings/ folder read a page at a time (a query names a folder, never one record) until the record of that
     // path is found; a list has no body, so that one is then read whole
     get: async (path) => {
+      if (canonical(path)) return null;
       const folder = path.slice(0, path.lastIndexOf("/") + 1);
       for (let offset = 0, pages = 0; pages < 10; pages++, offset += 200) {
         const { records, more } = await vs().query(key, { path: folder, limit: 200, offset });
@@ -78,14 +84,14 @@ function vaultsStore(key: string): SettingsStore {
       }
       throw new Error(`${folder} holds too many notes to find ${path}`);
     },
-    create: (rec) => vs().create(key, rec),
+    create: async (rec) => { if (canonical(rec.path)) throw notHere(); return vs().create(key, rec); },
     update: (id, change) => vs().update(key, id, change),
   };
 }
 
 const conflict = (e: unknown) => (e as { status?: number })?.status === 409 || /conflict|elsewhere/i.test(String((e as { message?: unknown })?.message ?? e));
-/** The record's place refused (not granted, or a path `vaults` doesn't take: Parachute/Settings/): the legacy one is tried. */
-const scopeRefused = (e: unknown) => (e as { status?: number })?.status === 403 || ["out_of_scope", "bad_params"].includes((e as { code?: string })?.code ?? "") || /out.?of.?scope|not in a folder|bad.?params/i.test(String((e as { message?: unknown })?.message ?? e));
+/** The record's place refused (not granted to the applet): the legacy one is tried. */
+const scopeRefused = (e: unknown) => (e as { status?: number })?.status === 403 || (e as { code?: unknown })?.code === "out_of_scope" || /out.?of.?scope|not in a folder/i.test(String((e as { message?: unknown })?.message ?? e));
 const kind = (x: unknown) => (Array.isArray(x) ? "list" : x === null ? "null" : typeof x);
 /** Each default's value as the record holds it, when the record holds one of the same kind (an AI or a hand may write
  *  anything there); a choice the applet no longer has is left out. */

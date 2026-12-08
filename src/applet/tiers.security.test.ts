@@ -220,7 +220,7 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
     expect(ids).toContain("np");
   });
 
-  it("an old version of a trust record is no applet's: by the version's path, or the record's now when the version keeps none", async () => {
+  it("an old version of a trust record, or its history, is no applet's: by the version's path and the record's now, and refused when neither is known", async () => {
     const versions: Record<string, unknown> = {
       t1a: { version: { version_ix: 0, path: "Parachute/Approvals/h/v/n1", body: "old sig", superseded_at: "2026-11-30T00:00:00Z" } },
       t1c: { version: { version_ix: 0, body: "old keys", superseded_at: "2026-11-30T00:00:00Z" } },
@@ -231,6 +231,8 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
     deps.request = async (v, method, path, body) => {
       const m = /^\/records\/([^/]+)\/versions\/0$/.exec(path);
       if (m) return versions[decodeURIComponent(m[1])];
+      const all = /^\/records\/([^/]+)\/versions\?/.exec(path);
+      if (all) { const one = versions[decodeURIComponent(all[1])] as { version: Record<string, unknown> } | undefined; return { versions: one ? [{ ...one.version, op: "update" }] : [] }; }
       return was(v, method, path, body);
     };
     try {
@@ -238,7 +240,9 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
         await expect(call("version", { vault: "home", id, ix: 0 }), `version ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
         await expect(call("compare", { vault: "home", id, before: 0, after: null }), `compare ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
       }
+      for (const id of ["t1a", "t1c", "gone"]) await expect(call("history", { vault: "home", id }), `history ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
       await expect(call("version", { vault: "home", id: "u1", ix: 0 })).resolves.toMatchObject({ body: "old spice" });
+      await expect(call("history", { vault: "home", id: "u1" })).resolves.toHaveLength(1);
     } finally { deps.request = was; }
   });
 

@@ -536,9 +536,9 @@ main.settings-page.settings-look { max-width: 920px; }
 
 /* Inviolable shell safety surfaces (T-625): permission/grant cards, confirmation sheets, and the Settings escape hatch
    always preserve guaranteed WCAG AA contrast and legibility even when an active bundle specifies a custom theme.
-   (Settings → Look is left in the theme it shows and checks.) */
+   Settings → Look too: it is where a person turns an unreadable theme off. */
 @layer parachute.app {
-:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings:not(.settings-look)) {
+:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings) {
   --ground: var(--safe-ground);
   --bg: var(--safe-ground);
   --surface: var(--safe-surface);
@@ -569,7 +569,7 @@ main.settings-page.settings-look { max-width: 920px; }
 :root[data-theme-source="bundle"] :is(.grant-card, .sheet) {
   background: var(--safe-surface);
 }
-:root[data-theme-source="bundle"] main.settings:not(.settings-look) {
+:root[data-theme-source="bundle"] main.settings {
   background: var(--safe-ground);
 }
 :root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]) {

@@ -145,7 +145,8 @@ describe("settings", () => {
     const s = settings("Capture", DEFAULTS, { explain, store: settings.vaults("kitchen") });
     expect(await s.read()).toEqual({ values: DEFAULTS, saved: false });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });
-    expect(made).toEqual([["kitchen", expect.objectContaining({ path: "Parachute/Settings/Capture", fields: { ...DEFAULTS, folder: "Ideas/" } })]]);
+    // through vaults the record is the legacy Settings/<name>: vaults keeps no applet's Parachute/Settings/<Name> (T-625)
+    expect(made).toEqual([["kitchen", expect.objectContaining({ path: "Settings/Capture", fields: { ...DEFAULTS, folder: "Ideas/" } })]]);
     expect(vault.createRecord).not.toHaveBeenCalled();
   });
 });

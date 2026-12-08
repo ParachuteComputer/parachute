@@ -6,7 +6,6 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure
 import { APPROVAL_KIND, KEYS_KIND, approvalContent, asksHash, asksOf, circlesIn, checkKeyList, decide, dOf, pickIn, pickOfDecision, pickRead, revokeFloor, trustedKeys, type Subject } from "./approvals";
 import { sortPick } from "./vaultPick";
 import { grantKey, type Grant } from "./grant";
-const GRANT = { applet: { id: "feed", name: "Feed" }, vault: "home", allow: [], opens: [] } as unknown as Grant;
 import { readApplet } from "./discovery";
 
 const me = generateSecretKey(), stranger = generateSecretKey(), root = generateSecretKey(), next = generateSecretKey();
@@ -99,6 +98,7 @@ describe("a signed approval", () => {
     expect(await asksHash(subject, "Applets/Rooms", { applet: { id: "rooms", allow: [{ path: "Rooms/", verbs: ["read", "update"] }] }, app: ["open"] })).not.toBe(a);
   });
   it("the path in the hash is stripped as 0.9.0 did (T-625 widened stripExt for titles only): an approval signed then still matches", async () => {
+    const GRANT: Grant = { applet: { id: "feed", name: "Feed" }, vault: "home", allow: [{ path: "Feed/", verbs: ["read"] }], opens: [], app: [] };
     const f = { applet: { id: "feed", allow: [{ path: "Feed/", verbs: ["read"] }] } };
     // .txt, .json, .yaml, .htm were part of the note's name in 0.9.0's hash, and stay so
     for (const ext of ["txt", "json", "yaml", "htm"]) expect(await asksHash(subject, `Applets/Feed.${ext}`, f), ext).not.toBe(await asksHash(subject, "Applets/Feed", f));

@@ -507,7 +507,7 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
 - **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id). An applet that already keeps `Settings/<name>` keeps that rule in `access` (beside the new one, if it
   adds it): the kit reads the record where it is, and nothing moves it.
 - **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
-  goes in that vault, through `vaults.*`); any `{ get(path), create(rec), update(id, change) }` does.
+  goes in that vault, through `vaults.*`, at `Settings/<name>`: `vaults` can't tell whose a `Parachute/Settings/` record is); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.
 
 Capture is the worked case (`applets/capture.tsx`, `Parachute/Settings/Capture`, or legacy `Settings/Capture` where it
