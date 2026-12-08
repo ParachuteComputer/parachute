@@ -536,19 +536,19 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     // the receipts only on the records door (a notes door has none), and only for a screen that names makers
     return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
-  /** Who made each record of a list, by name (T-641), as `get` names one: drawn at once with what is known (the writers
-   *  kept a minute, the people's names read this session), the rest asked behind and the frame told to draw again once
-   *  they come (only when they name someone). A record the hub stamped nothing on keeps no maker: the screen says what it
-   *  knows of it (applets/vault/helpers.tsx `unstamped`). */
+  /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
+   *  minute) and its people's names (kept for the session): one read each, the first time, and no `vault.fresh` after,
+   *  which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS). The
+   *  imports' receipts aren't read for a list (`get` reads them for the record open). A record the hub stamped nothing
+   *  on keeps no maker: the screen says what it knows of it (applets/vault/helpers.tsx `unstamped`). */
   const madeOf = async (vault: string, door: "records" | "notes", rows: Rec[], charge: (n: number) => void): Promise<Rec[]> => {
     if (!rows.some((r) => r.createdVia !== undefined)) return rows;
     const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
-    const named = writersOf(vault, door, charge);
-    const { writers, imports } = named.settled ?? { writers: new Map() as Writers, imports: new Map() as Imports };
-    if (!named.settled) void Promise.all([named.writers, named.imports]).then(([w, i]) => { if (w.size || i.size) deps.emit("vault.fresh", {}); }, () => {});
+    const named = writersOf(vault, door, charge, false);
     const bys = [...new Set(rows.flatMap((r) => (r.createdBy ? [r.createdBy] : [])))];
-    const names = deps.knownNames?.(vault, bys) ?? {};
-    if (deps.names && bys.some((b) => !names[b])) void deps.names(vault, bys).then((n) => { if (Object.keys(n).some((b) => !names[b])) deps.emit("vault.fresh", {}); }, () => {});
+    const known = deps.knownNames?.(vault, bys) ?? {};
+    const [writers, imports, names] = await Promise.all([named.writers.catch(() => new Map() as Writers), named.imports.catch(() => new Map() as Imports),
+      deps.names && bys.some((b) => !known[b]) ? deps.names(vault, bys).then((n) => ({ ...known, ...n }), () => known) : Promise.resolve(known)]);
     return rows.map((r) => {
       if (r.createdVia === undefined || (!r.createdBy && !r.createdVia)) return r;
       const by = r.createdBy ?? null, via = r.createdVia ?? null, made = imports.get(r.id), mine = isSelf(cid, via);
