@@ -350,6 +350,8 @@ async fn a_decline_that_came_during_the_unlock_sends_nothing() {
     let read = Arc::new(AtomicBool::new(false));
     let r = sending.confirm(id, unlock, key_of(&Keys::generate(), &read)).await.unwrap_err();
     assert_eq!(r.message, "The other device stopped the pairing: the codes didn't match. Nothing was sent.");
+    assert!(!read.load(Ordering::SeqCst), "the key isn't read once the other device declined");
+    assert!(!sending.holds().await);
 }
 
 /// The other device took the key but couldn't keep it: its reason shows, not a timeout.

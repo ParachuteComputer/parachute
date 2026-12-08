@@ -376,6 +376,7 @@ const TIMED_OUT: &str = "The pairing timed out. Start again.";
 /// How long `Outgoing::declined` listens in all before something goes.
 const DECLINE_WAIT: Duration = Duration::from_millis(100);
 const NOT_SENT: &str = "Nothing was sent.";
+const STOPPED_WORDS: &str = "The pairing was stopped.";
 
 /// The shared relay steps word things for the receiving side: say them for this one, where the person starts again
 /// here and nothing was kept because nothing was sent.
@@ -475,16 +476,6 @@ impl Outgoing {
         }
     }
 
-    /// The pairing broke (the relay, the connection): tell the other device so, if it can still hear.
-    async fn fail(mut self) {
-        if !matches!(self.session.state(), SessionState::Aborted | SessionState::Completed) {
-            if let Ok(Some(ev)) = self.session.abort(AbortReason::ProtocolError) {
-                let _ = publish(&mut self.conn, &ev).await;
-            }
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
-    }
-
     /// Whether the other device has answered (its code is known): only then can the key go.
     pub fn answered(&self) -> bool {
         matches!(self.session.state(), SessionState::Confirming)
@@ -497,15 +488,12 @@ impl Outgoing {
         let result = self.transfer(nsec, &mut sent, &mut stop).await;
         // the other device said no (its abort), rather than going quiet
         let refused = matches!(self.session.state(), SessionState::Aborted);
-        if let Err(why) = &result {
-            let reason = if why == STOPPED { AbortReason::UserDenied } else { AbortReason::ProtocolError };
-            if !matches!(self.session.state(), SessionState::Aborted | SessionState::Completed) {
-                if let Ok(Some(ev)) = self.session.abort(reason) {
-                    let _ = publish(&mut self.conn, &ev).await;
-                }
-            }
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
+        let reason = match &result {
+            Err(why) if why == STOPPED => Some(AbortReason::UserDenied),
+            Err(_) => Some(AbortReason::ProtocolError),
+            Ok(()) => None,
+        };
+        self.end(reason).await;
         // once the key has gone, the words say so: the other device may have kept it
         result.map_err(|why| {
             if !sent {
@@ -559,9 +547,14 @@ impl Outgoing {
     }
 
     /// The person declined (codes differ, or cancel), or the pairing was left: tell the other device, if it answered.
-    pub async fn cancel(mut self, codes_differ: bool) {
-        let reason = if codes_differ { AbortReason::SasMismatch } else { AbortReason::UserDenied };
-        if let Ok(Some(ev)) = self.session.abort(reason) {
+    pub async fn cancel(self, codes_differ: bool) {
+        self.end(Some(if codes_differ { AbortReason::SasMismatch } else { AbortReason::UserDenied })).await;
+    }
+
+    /// End the pairing: tell the other device why (`reason`; buzz-core sends nothing once it's over, or before it
+    /// answered), then close the connection.
+    async fn end(mut self, reason: Option<AbortReason>) {
+        if let Some(Ok(Some(ev))) = reason.map(|r| self.session.abort(r)) {
             let _ = publish(&mut self.conn, &ev).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
@@ -681,24 +674,24 @@ impl SendState {
             self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
             return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
         }
-        // the other device declined while the code showed: no unlock asked, no key read
+        // the other device declined, or the person stopped, while the code showed: no unlock asked, no key read
         let mut out = out;
-        if let Err(why) = out.declined().await {
-            out.fail().await;
+        let mut stop = Some(stopped);
+        if let Err(why) = self.still_on(&mut out, &mut stop).await {
+            out.end(Some(if why.contains(STOPPED_WORDS) { AbortReason::UserDenied } else { AbortReason::ProtocolError })).await;
             self.done(id).await;
             return Err(refused(why));
         }
         if let Err(r) = unlock.await {
-            self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
+            self.put_back(id, out, stop.take().unwrap_or_else(|| oneshot::channel().1)).await.map_err(|w| refused(sender_words(w)))?;
             return Err(r);
         }
-        // the person cancelled while the unlock showed: nothing is read, nothing goes (`send` checks again just before
-        // it publishes, for a Cancel while the key is read)
-        let mut stop = Some(stopped);
-        if self::stopped(&mut stop) {
-            out.cancel(false).await;
+        // the same after the unlock (it can take a while): nothing is read, nothing goes (`send` checks again just
+        // before it publishes, for a Cancel while the key is read)
+        if let Err(why) = self.still_on(&mut out, &mut stop).await {
+            out.end(Some(if why.contains(STOPPED_WORDS) { AbortReason::UserDenied } else { AbortReason::ProtocolError })).await;
             self.done(id).await;
-            return Err(refused(format!("The pairing was stopped. {NOT_SENT}")));
+            return Err(refused(why));
         }
         let keys = match key().await {
             Ok(k) => k,
@@ -721,6 +714,15 @@ impl SendState {
         let result = out.send(nsec, stop).await;
         self.done(id).await;
         result.map(|()| info).map_err(refused)
+    }
+
+    /// Is the pairing still on: not declined by the other device or the relay, not stopped by the person?
+    async fn still_on(&self, out: &mut Outgoing, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), String> {
+        out.declined().await?;
+        if stopped(stop) {
+            return Err(format!("{STOPPED_WORDS} {NOT_SENT}"));
+        }
+        Ok(())
     }
 
     /// Stop pairing `id` wherever it is (the other device hears why, once it has answered).
