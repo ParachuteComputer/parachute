@@ -6,7 +6,7 @@
 // device unlock passes only when the test says so (window.__parachuteE2EUnlock = "pass").
 import { devices, expect, test, type Browser, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
-import { ui } from "./helpers";
+import { reviewUpdate, ui } from "./helpers";
 import { newKey } from "./keys";
 import { appletRecord } from "./applets.ts";
 
@@ -145,12 +145,13 @@ test("the passcode typed for one card isn't left filled in for the next", async 
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(journal).toBeVisible();
 
-    // its code changes while it is kept running (in-app moves only: the screen stays alive); shown again, the card asks,
-    // and asks the passcode again
+    // its code changes while it is kept running (in-app moves only: the screen stays alive); shown again, the version
+    // allowed runs and the new one waits (T-625); its card asks the passcode again
     await page.getByRole("navigation", { name: "Bar" }).getByRole("link", { name: "Applets" }).click();
     const n = await api(hubState(), "GET", `notes/${made.id}`);
     await api(hubState(), "PATCH", `notes/${made.id}`, { content: `${base}\n// v2\n`, if_updated_at: n.updatedAt });
     await page.goBack();
+    await reviewUpdate(page);
     await expect(card).toContainText("changed");
     await expect(page.getByRole("textbox", { name: "Your passcode" })).toHaveValue("");
     await page.getByRole("button", { name: "Allow this version" }).click();

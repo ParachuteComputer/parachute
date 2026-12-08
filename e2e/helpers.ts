@@ -178,6 +178,11 @@ export async function fromAppletMenu(page: Page, choice: "Stop" | "Revoke") {
   await page.getByRole("dialog", { name: /menu$/ }).getByRole("button", { name: choice, exact: true }).click();
 }
 
+/** A changed applet runs the version allowed while the new one waits (T-625): its line's Review opens the card. */
+export async function reviewUpdate(page: Page, timeout = 15_000) {
+  await page.getByRole("status").filter({ hasText: /A new version of .* is ready/ }).getByRole("button", { name: "Review" }).click({ timeout });
+}
+
 type Row = { id: string; updatedAt: string; metadata?: Record<string, unknown> };
 async function settingsNotes(): Promise<Row[]> {
   const rows = await api(hubState(), "GET", "notes?tag=parachute-settings&include_metadata=true");

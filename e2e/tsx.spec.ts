@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
-import { ui } from "./helpers";
+import { reviewUpdate, ui } from "./helpers";
 
 const guide = readFileSync(new URL("../docs/WRITE-AN-APPLET.md", import.meta.url), "utf8");
 const example = guide.slice(guide.indexOf("## A worked example"));
@@ -40,10 +40,12 @@ test("a TSX applet written with one MCP create-note call shows, asks, and runs a
     await expect(frame(page).locator(".pa-row-title")).toHaveCount(2);
     expect((await frame(page).locator(".pa-row-title").allTextContents()).sort()).toEqual(["Rice and beans", "Tomato toast"]);
 
-    // the code changes (one update-note call): the card shows again before the new version runs
+    // the code changes (one update-note call): the version allowed runs, and the card shows on Review (T-625)
     const cur = await api(hubState(), "GET", `notes?id=${id}`);
     await record(hubState(), "update", { id, body: ARGS.body.replace('title="Recipe cards"', 'title="Recipe cards, changed"'), if_updated_at: cur.updatedAt });
     await openChip(page, /Recipe cards/);
+    await expect(frame(page).getByRole("heading", { name: "Recipe cards" })).toBeVisible();
+    await reviewUpdate(page);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: "Allow this version" }).click();
@@ -125,7 +127,7 @@ test("an import the app doesn't provide stops the applet with one line saying so
   });
 });
 
-test("the same code run another way is new code: an extension changed alone shows the card again", async ({ page }) => {
+test("the same code run another way is new code: an extension changed alone asks on the card again", async ({ page }) => {
   // as TSX the <script> below is text; as HTML it would run
   const content = 'export default function App() { return <p id="kind">tsx {"<script>document.body.append(Object.assign(document.createElement(\'b\'),{id:\'ran\'}))</script>"}</p>; }';
   const args = { ...ARGS, path: "Applets/Poly", fields: { applet: { ...(ARGS.fields.applet as object), id: "poly", name: "Poly" } }, body: content };
@@ -136,6 +138,10 @@ test("the same code run another way is new code: an extension changed alone show
     const cur = await api(hubState(), "GET", `notes?id=${id}`);
     await record(hubState(), "update", { id, extension: "html", if_updated_at: cur.updatedAt });
     await openChip(page, /Poly/);
+    // the TSX allowed runs as TSX until the new version is reviewed (T-625): never the same bytes as HTML
+    await expect(frame(page).locator("#kind")).toContainText("tsx");
+    await expect(frame(page).locator("#ran")).toHaveCount(0);
+    await reviewUpdate(page);
     await expect(page.getByText("code changed since you allowed it")).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
   });
