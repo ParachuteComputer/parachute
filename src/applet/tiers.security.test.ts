@@ -226,6 +226,8 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
       t1c: { version: { version_ix: 0, body: "old keys", superseded_at: "2026-11-30T00:00:00Z" } },
       u1: { version: { version_ix: 0, path: "Books/Dune", body: "old spice", superseded_at: "2026-11-30T00:00:00Z" } },
       gone: { version: { version_ix: 0, body: "no path kept", superseded_at: "2026-11-30T00:00:00Z" } },
+      // a deleted note that had no path of its own: the person's, its history shown as before
+      pathless: { version: { version_ix: 0, path: null, body: "an AI's note", superseded_at: "2026-11-30T00:00:00Z" } },
     };
     const was = deps.request;
     deps.request = async (v, method, path, body) => {
@@ -243,6 +245,8 @@ describe("Tier 0 & Tier 1 — modules/vaults.ts refuses .parachute/ and sealed t
       for (const id of ["t1a", "t1c", "gone"]) await expect(call("history", { vault: "home", id }), `history ${id}`).rejects.toMatchObject({ code: "out_of_scope" });
       await expect(call("version", { vault: "home", id: "u1", ix: 0 })).resolves.toMatchObject({ body: "old spice" });
       await expect(call("history", { vault: "home", id: "u1" })).resolves.toHaveLength(1);
+      await expect(call("version", { vault: "home", id: "pathless", ix: 0 })).resolves.toMatchObject({ body: "an AI's note" });
+      await expect(call("history", { vault: "home", id: "pathless" })).resolves.toHaveLength(1);
     } finally { deps.request = was; }
   });
 

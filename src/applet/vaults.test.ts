@@ -755,6 +755,7 @@ describe("the kit's settings through vaults (settings.vaults(key), T-568), again
     const { recs, vaults } = served();
     (globalThis as unknown as { parachute: unknown }).parachute = { vaults };
     const s = settings("Zeta", { folder: "Inbox/" }, { store: settings.vaults("home") });
+    expect(s.path).toBe("Settings/Zeta");
     expect(await s.read()).toEqual({ values: { folder: "Inbox/" }, saved: false });
     await s.save({ folder: "Ideas/" });
     // through vaults the record is kept at Settings/<Name>: vaults can't tell whose Parachute/Settings/<Name> it is (T-625)

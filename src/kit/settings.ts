@@ -22,6 +22,8 @@ export type SettingsStore = {
   get(path: string): Promise<SettingsRecord | null>;
   create(rec: { path: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
   update(id: string, change: { if_updated_at?: string; body: string; fields: Record<string, unknown> }): Promise<SettingsRecord>;
+  /** Keeps the record only at legacy `Settings/<name>` (settings.vaults: `vaults` keeps no Parachute/Settings/<Name>). */
+  legacyOnly?: boolean;
 };
 export type SettingsOptions<T> = {
   /** What the choices mean, in plain words: the record's body under its heading. */
@@ -71,6 +73,7 @@ function vaultsStore(key: string): SettingsStore {
   const canonical = (path: string) => path.startsWith("Parachute/Settings/");
   const notHere = () => Object.assign(new Error("out_of_scope: vaults keeps settings at Settings/<name>"), { code: "out_of_scope" });
   return {
+    legacyOnly: true,
     // the Settings/ folder read a page at a time (a query names a folder, never one record) until the record of that
     // path is found; a list has no body, so that one is then read whole
     get: async (path) => {
@@ -108,9 +111,10 @@ export function settings<T extends Record<string, unknown>>(name: string, defaul
   if (typeof name !== "string" || !name.trim() || /[/\\\u0000-\u001f%]/.test(name) || name.trim() !== name || name.length > 80 || name === "." || name === "..") {
     throw new TypeError("settings takes the applet's name: one record, Parachute/Settings/<name>");
   }
-  const path = `Parachute/Settings/${name}`;
-  const legacyPath = `Settings/${name}`;
   const store = o.store ?? vaultStore;
+  const legacyPath = `Settings/${name}`;
+  // (through `vaults` the record is always the legacy one: settings.vaults)
+  const path = store.legacyOnly ? legacyPath : `Parachute/Settings/${name}`;
   const title = o.title ?? name;
   const body = (values: T) => {
     const lines = Object.keys(values).map((k) => `- ${k}: ${said(values[k])}`);
