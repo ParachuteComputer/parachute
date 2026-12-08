@@ -4,8 +4,8 @@
 //      (always one note per entry — never appending, never a Filed/ shadow copy).
 //   3. Picking a saved Inbox note afterward (from the confirmation line or the recent list) and routing it to
 //      Brainstorming moves that single note cleanly to Brainstorming/... with tag `brainstorm` (no duplicate in Inbox/).
-//   4. Adding a custom mode (Essays -> Essays/, tag `essay`) persists in Settings/Capture and works immediately.
-//   5. Backwards-compatible legacy Settings/Capture (folder/type/tag), manual Move to… / Make it a…, and offline queuing.
+//   4. Adding a custom mode (Essays -> Essays/, tag `essay`) persists in Parachute/Settings/Capture and works immediately.
+//   5. Backwards-compatible legacy Settings/Capture (folder/type/tag) migrates cleanly to Parachute/Settings/Capture, manual Move to… / Make it a…, and offline queuing.
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
 
@@ -72,7 +72,10 @@ const deleteRec = async (id: string) => {
   const d = await door();
   await api(hub(), "DELETE", `${d}/${id}`).catch(() => {});
 };
-const clearSettings = async () => { for (const r of await under("Settings/")) if (r.path === "Settings/Capture") await deleteRec(r.id); };
+const clearSettings = async () => {
+  for (const r of await under("Parachute/Settings/")) if (r.path === "Parachute/Settings/Capture") await deleteRec(r.id);
+  for (const r of await under("Settings/")) if (r.path === "Settings/Capture") await deleteRec(r.id);
+};
 
 let stamp = "";
 const made = new Set<string>();
@@ -114,6 +117,7 @@ test("1. default capture lands in Inbox/ as one markdown note, and writes no set
   const r = await byPath(`Inbox/Ask about rye flour ${stamp}`);
   expect(textOf(r)).toBe(`Ask about rye flour ${stamp}`);
   expect(names(r).filter((n) => n !== "capture")).toEqual([]);
+  expect((await under("Parachute/Settings/")).filter((x) => x.path === "Parachute/Settings/Capture")).toEqual([]);
   expect((await under("Settings/")).filter((x) => x.path === "Settings/Capture")).toEqual([]);
 });
 
@@ -183,7 +187,7 @@ test("3. routing a saved Inbox note afterward to Brainstorming moves that single
   expect(await byPath(`Inbox/Solar greenhouse idea ${stamp}`)).toBeUndefined();
 });
 
-test("4. adding a custom mode (Essays -> Essays/, tag essay) persists in Settings/Capture and works immediately", async ({ page }) => {
+test("4. adding a custom mode (Essays -> Essays/, tag essay) persists in Parachute/Settings/Capture and works immediately", async ({ page }) => {
   const app = await open(page);
   await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
   await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: "+ Add mode" }).click();
@@ -201,24 +205,37 @@ test("4. adding a custom mode (Essays -> Essays/, tag essay) persists in Setting
   expect(essay).toBeTruthy();
   expect(names(essay)).toContain("essay");
 
-  const s = await byPath("Settings/Capture");
+  const s = await byPath("Parachute/Settings/Capture");
   expect(textOf(s)).toMatch(/^# Capture settings/);
   expect(textOf(s)).toContain("Essays");
+  expect(await byPath("Settings/Capture")).toBeUndefined();
 
-  // Reload: custom mode persists in Settings/Capture
+  // Reload: custom mode persists in Parachute/Settings/Capture
   await page.reload();
   await expect(app.getByRole("button", { name: "Capture mode: Inbox" })).toBeVisible({ timeout: 30_000 });
   await app.getByRole("button", { name: "Capture mode: Inbox" }).click();
   await expect(app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: /Essays/ })).toBeVisible();
 });
 
-test("legacy Settings/Capture (folder/type/tag) is preserved as the default mode with zero regressions", async ({ page }) => {
+test("legacy Settings/Capture (folder/type/tag) is preserved as the default mode and migrates to Parachute/Settings/Capture on save", async ({ page }) => {
   const s = await createRec({ path: "Settings/Capture", body: "# Capture settings", fields: { folder: "Ideas/", chips: ["task"], put: true, type: "task", tag: `v${stamp}` } });
   made.add(s.id);
   const app = await open(page);
   await expect(app.getByRole("button", { name: "Capture mode: Ideas" })).toBeVisible();
   await capture(page, `Sketch the shed ${stamp}`);
   await expect.poll(async () => names(await byPath(`Ideas/Sketch the shed ${stamp}`))).toEqual(expect.arrayContaining(["task", `v${stamp}`]));
+
+  // Adding a mode migrates the settings cleanly to Parachute/Settings/Capture without losing the legacy Ideas mode
+  await app.getByRole("button", { name: "Capture mode: Ideas" }).click();
+  await app.getByRole("dialog", { name: "Capture mode" }).getByRole("button", { name: "+ Add mode" }).click();
+  const addSheet = app.getByRole("dialog", { name: "Add mode" });
+  await addSheet.getByLabel("Name").fill("Essays");
+  await addSheet.getByLabel("Folder").fill("Essays/");
+  await addSheet.getByLabel("Tags").fill("essay");
+  await addSheet.getByRole("button", { name: "Add mode" }).click();
+  await expect(app.getByRole("button", { name: "Capture mode: Essays" })).toBeVisible();
+  await expect.poll(async () => textOf(await byPath("Parachute/Settings/Capture"))).toContain("Ideas");
+  expect(textOf(await byPath("Parachute/Settings/Capture"))).toContain("Essays");
 });
 
 test("manual Move to… (rename) and Make it a… remain available in the capture sheet", async ({ page }) => {

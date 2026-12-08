@@ -1,6 +1,6 @@
 // Capture's configurable modes (T-593): each capture is always one markdown note, landing in a mode's resolved folder
-// with its optional type and tags. Stored in Settings/Capture (backwards-compatible with legacy folder/type/tag/chips)
-// so both the person and their AI can read or edit modes cleanly.
+// with its optional type and tags. Stored in Parachute/Settings/Capture (backwards-compatible with legacy
+// Settings/Capture and folder/type/tag/chips) so both the person and their AI can read or edit modes cleanly.
 import { useEffect, useState } from "react";
 import { Button, Drawer, Field, List, Page, toast, when } from "parachute";
 
@@ -23,7 +23,7 @@ export type Choices = {
 };
 
 export const INBOX = "Inbox/";
-/** Default starter modes when Settings/Capture has no configured modes list yet. */
+/** Default starter modes when Parachute/Settings/Capture has no configured modes list yet. */
 export const STARTER_MODES: readonly CaptureMode[] = [
   { id: "inbox", name: "Inbox", folder: INBOX },
   { id: "journal", name: "Journal", folder: "Journal/{year}/{month}-{day}/", tags: ["journal"] },
@@ -68,7 +68,7 @@ export function sanitizeFolderTemplate(x: string): string | null {
   if (!parts.length) return INBOX;
   for (const seg of parts) {
     if (seg === "." || seg === "..") return null;
-    // (| divides a mode's line in Settings/Capture)
+    // (| divides a mode's line in Parachute/Settings/Capture)
     if (/[\u0000-\u001f%|]/.test(seg)) return null;
     const stripped = seg.replace(VALID_TOKEN, "0");
     if (stripped.includes("{") || stripped.includes("}")) return null;
@@ -150,7 +150,7 @@ export function serializeMode(m: CaptureMode): CaptureMode {
   return out;
 }
 
-/** Encodes a mode as a single plain, human- and AI-legible string for Settings/Capture's fields
+/** Encodes a mode as a single plain, human- and AI-legible string for Parachute/Settings/Capture's fields
  *  (the sealed vault module allows plain values and arrays of plain values in fields, never nested objects):
  *  e.g. "journal | Journal | Journal/{year}/{month}-{day}/ | #journal"
  *       "essays | Essays | Essays/ | type:essay | #essay #draft" */
@@ -163,7 +163,7 @@ export function encodeMode(m: CaptureMode): string {
 }
 
 /** Decodes one mode entry from either Capture's plain-string format, JSON string, or a structured object
- *  (e.g. written directly into Settings/Capture by an AI). */
+ *  (e.g. written directly into Parachute/Settings/Capture by an AI). */
 export function decodeMode(item: unknown): Record<string, unknown> | null {
   if (item && typeof item === "object" && !Array.isArray(item)) return item as Record<string, unknown>;
   if (typeof item !== "string") return null;
@@ -200,7 +200,7 @@ export function decodeMode(item: unknown): Record<string, unknown> | null {
   return { id, name, folder, ...(type ? { type } : {}), ...(tags.length ? { tags } : {}) };
 }
 
-/** Sanitizes a list of mode entries (from Settings/Capture, which may be plain strings or AI-written objects). */
+/** Sanitizes a list of mode entries (from Parachute/Settings/Capture, which may be plain strings or AI-written objects). */
 export function sanitizeModes(raw: unknown): CaptureMode[] {
   if (!Array.isArray(raw)) return [];
   const used = new Set<string>();
@@ -222,7 +222,7 @@ export function sanitizeModes(raw: unknown): CaptureMode[] {
   return out;
 }
 
-/** Resolves effective modes + defaultMode from Settings/Capture fields, preserving legacy folder/type/tag seamlessly. */
+/** Resolves effective modes + defaultMode from Parachute/Settings/Capture fields, preserving legacy folder/type/tag seamlessly. */
 export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: CaptureMode[]; defaultMode: string; legacy: { folder: string; type: string; tag: string } } {
   const legacyFolder = typeof raw.folder === "string" ? (sanitizeFolderTemplate(raw.folder) ?? INBOX) : INBOX;
   const legacyType = typeof raw.type === "string" && NAME.test(raw.type) ? raw.type : "";
@@ -237,7 +237,7 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
     return { modes: configured, defaultMode: def, legacy };
   }
 
-  // No configured modes yet: if an existing Settings/Capture customized folder/type/tag, preserve it as the default mode;
+  // No configured modes yet: if an existing settings note customized folder/type/tag, preserve it as the default mode;
   // its chips (a type for one capture) become modes of that type in the same folder.
   const chips = saved && Array.isArray(raw.chips) ? [...new Set(raw.chips.filter((x): x is string => typeof x === "string" && NAME.test(x)))] : [];
   const withChips = (modes: CaptureMode[]) => {
@@ -269,7 +269,7 @@ export function resolveModes(raw: Partial<Choices>, saved: boolean): { modes: Ca
   return { modes: STARTER_MODES.map(serializeMode), defaultMode: "inbox", legacy };
 }
 
-/** Builds a Settings/Capture Choices payload keeping legacy folder/type/tag in sync with the default mode.
+/** Builds a Parachute/Settings/Capture Choices payload keeping legacy folder/type/tag in sync with the default mode.
  *  Modes are stored as plain strings so they pass the sealed vault module's plain-field contract cleanly. */
 export function buildChoices(modes: readonly CaptureMode[], defaultModeId: string, base: Partial<Choices>): Choices {
   const cleanModes = modes.map(serializeMode);
@@ -362,7 +362,7 @@ export function modeHint(m: CaptureMode): string {
   return parts.join(" · ");
 }
 
-/** Plain, AI-legible explanation written into Settings/Capture's body. */
+/** Plain, AI-legible explanation written into Parachute/Settings/Capture's body. */
 export function explainChoices(c: Choices): string {
   const { modes, defaultMode } = resolveModes(c, true);
   const def = modes.find((m) => m.id === defaultMode) ?? modes[0];
@@ -557,7 +557,7 @@ export function ManageModesScreen({
 
   return (
     <Page title="Capture settings">
-      <p>How Capture works on every device. Kept in your vault as the note Settings/Capture, which your AI can read too.</p>
+      <p>How Capture works on every device. Kept in your vault as the note Parachute/Settings/Capture, which your AI can read too.</p>
       <List
         label="Capture modes"
         rows={modes.map((m) => ({

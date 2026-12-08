@@ -354,5 +354,5 @@ Parachute's own applets and where they work, the main vault and Capture's "to" l
   this once. Capture starts on the main vault every time it opens.
   Since T-568 Capture also asks `vaults` (a pick of one on a copy's card), for what goes past `Inbox/` (another folder,
   a type, Move to…): it works only in the vault it runs in, which `vaults.list()` marks `here`, never in the others
-  ticked. Its settings note `Settings/Capture` is a rule of its `access`, as any applet's settings are.
+  ticked. Its settings note `Parachute/Settings/Capture` (with read-only fallback on legacy `Settings/Capture`) is a rule of its `access`, as any applet's settings are.
 - **New vaults and moves** are in [VAULT.md](VAULT.md): *New vault*, vaults made elsewhere, *Share this folder* and *Move*.

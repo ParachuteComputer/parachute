@@ -393,7 +393,7 @@ example), so the two can't differ; change a part's words in `src/kit/catalogue.t
 | `link (.to, .follow, .open, .parse, .find)` | The links as calls: `await link.to(record)` is the address to write for a note of the applet's vault; `link.follow(target, { from })` opens one on a tap; `link.open(record)` opens a note of its own vault on a tap (a row's `onPress`); `link.parse(text)` says what a link names (or null); `link.find(text)` gives the links in plain text. ([example](COMPONENTS.md#link-1)) |
 | `when (.time, .day, .date, .short, .full, .ago, .stamp, .path, .parse)` | Dates and times, one way in every applet, in the person's language: `when.short(t)` is "9:41 AM" today, "Yesterday", "Mon", "Nov 17"; `when.day(t)` "Today", "Yesterday" or the date; `when.date(t)` "Saturday, November 21"; `when.time(t)` "9:41 AM"; `when.full(t)` the date and time; `when.ago(t)` "now", "5m", "3h", then as `short`; `when.parse(t)` a `Date` (or null). `t` is a Date, an ISO string, milliseconds or seconds; a date alone (`"2026-11-21"`, as a field holds one) is that day on this device, not midnight in London. Today as a field holds a date: `when.stamp(Date.now()).slice(0, 10)` (`when.stamp` is `"2026-11-21 09-41"`, this device's day and time). ([example](COMPONENTS.md#when)) |
 | `useSaved(key, initial)` | `useState` that the app keeps on this device: a draft, the box it was on, the item open. See [Saved state](#saved-state). ([example](COMPONENTS.md#usesaved)) |
-| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing. `save(next)` shows the new choices at once and keeps them in `Parachute/Settings/<name>` (reading and updating legacy `Settings/<name>` if it already exists): its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. See [Its settings](#its-settings). Level 14. ([example](COMPONENTS.md#usesettings)) |
+| `useSettings(name, defaults, opts?)` | `useSettings(name, defaults, { explain?, title?, store? })` is `[choices, save, { ready, saved, error, reload }]`: the defaults at first, then the record's choices once read (each default's own kind of value; what the record lacks stays the default). Reading writes nothing. `save(next)` shows the new choices at once and keeps them in `Parachute/Settings/<name>` (reading legacy `Settings/<name>` if it is there, and moving it to the new place at the first save where `access` lets it only read the old one): its fields the choices, its body what they mean (`explain`). Ask for the record in `access`: `{ path: "Parachute/Settings/<name>", verbs: [read, create, update] }`. See [Its settings](#its-settings). Level 14; asking for `Parachute/Settings/<name>`, level 15. ([example](COMPONENTS.md#usesettings)) |
 | `settings (.vaults)` | `settings(name, defaults, { explain?, title?, store? })` gives `{ path, read(), save(values), body(values) }`. `read()` is `{ values, saved }`: the defaults until the record is there (nothing is written by reading). `save` makes the record the first time and after that changes it, naming the version it read (`if_updated_at`; one changed meanwhile is read again). The store is the applet's own vault through `vault` (the record named in `access`); `settings.vaults(key)` keeps it in a vault reached through `vaults`; any `{ get(path), create(rec), update(id, change) }` does. See [Its settings](#its-settings). Level 14. ([example](COMPONENTS.md#settings)) |
 | `useTheme()` | The look as values (`accent`, `bg`, …, `scheme`, `density`, `motion`), or null until the app has sent it. Most applets need only the CSS variables. ([example](COMPONENTS.md#usetheme)) |
 | `still()` | Whether nothing should move now: the device asks for less motion, an e-paper screen, Daylight on this screen, or a still theme ([LOOK.md](LOOK.md)). Ask it before any motion your own code makes (a `requestAnimationFrame` loop, `element.animate`, a drag that follows the finger): under still, land at once, and let a drag of 48 px do what letting go would. CSS on the theme's times (`--t-state`, …) needs nothing: they are 0 then. Level 7. ([example](COMPONENTS.md#still)) |
@@ -419,7 +419,7 @@ kit's ([THEME.md](THEME.md#the-order-of-styles)).
 older apps ([docs/design/VERSIONS.md](design/VERSIONS.md)). Each part has the level of the app it came in. All the
 parts above are level 1, the floor: the kit of 11-20, with every prop it lists, but `Table` and `Fields`, which are level 3
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
-the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14. A newer prop counts as a newer part,
+the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`). A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
 `"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
@@ -467,11 +467,12 @@ const [tab, setTab] = useSaved("tab", "inbox");        // where it was
 ### Its settings
 
 **The one way an applet keeps the person's choices** (where things land, what shows, a default type): a record of their
-own at `Parachute/Settings/<Name>` (existing `0.9.0` vaults with legacy `Settings/<Name>` keep working as a read/update
-fallback). Its fields hold the choices; its body says in plain words what they mean, so the person reading their vault,
+own at `Parachute/Settings/<Name>` (a legacy `Settings/<Name>` from 0.9.0 is still read: see *Moving from Settings/*
+below). Its fields hold the choices; its body says in plain words what they mean, so the person reading their vault,
 and their AI, know what it is and can change it. Not in the applet's own record (a change there changes its code's
 fingerprint, asks to be allowed again, and an update to the applet would write over the choices), and not in `useSaved`
-(one device only: choices follow the person to every device). Level 14: give the record `"needs": 14`.
+(one device only: choices follow the person to every device). A rule naming `Parachute/Settings/<Name>` is level 15:
+give the record `"needs": 15` (a level-14 app, 0.9.0, reads only `Settings/<Name>` and says to update instead).
 
 Ask for the record in `access` like any note; a rule may name this one record (no trailing `/`), and it reaches that
 note alone, never folder-wide `Parachute/Settings/` or `Settings/`. Name it for the applet (its manifest's `name` or
@@ -497,15 +498,18 @@ const [choices, save, { ready, saved }] = useSettings("Recipe cards", DEFAULTS, 
 ```
 
 - **Nothing until saved.** With no record, `choices` are the defaults and nothing is written; the first `save` makes
-  `Parachute/Settings/<Name>` (or updates legacy `Settings/<Name>` if it already exists), later ones change it. A save
-  reads the record just before it writes and names that version (`if_updated_at`, read again if it changes in between):
+  `Parachute/Settings/<Name>` (or changes a legacy `Settings/<Name>` already there, when `access` lets it), later ones
+  change it. A save reads the record just before it writes and names that version (`if_updated_at`, read again if it changes in between):
   what the person saves last is what holds, over a change their AI made while the screen was open.
 - **Read as written.** Each default takes the record's value when it holds one of the same kind (text, a number,
   yes/no, a list); a value of another kind, or a choice the applet dropped, leaves the default. A value of the right
   kind is handed over as it is: the person or their AI may have written it, so check it as you would their words
   (Capture reads a folder without its slash as that folder, and one it can't use as `Inbox/`).
-- **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id). An applet that already keeps `Settings/<name>` keeps that rule in `access` (beside the new one, if it
-  adds it): the kit reads the record where it is, and nothing moves it.
+- **Named for the applet.** `Parachute/Settings/<name>` is keyed by the applet's own name (or id).
+- **Moving from Settings/.** An applet that kept `Settings/<name>` in 0.9.0 asks for the new record and keeps the old
+  one to read only: `{ path: "Settings/<name>", verbs: [read] }` (Capture does). The kit reads the new record first,
+  else the old one; the first save writes the new record, and the old one is left as it was (the applet can't change
+  it). An applet that keeps `Settings/<name>` with `update` stays there: nothing moves it.
 - **Through `vaults`.** An applet held to the vault the person picked passes `store: settings.vaults(key)` (the record
   goes in that vault, through `vaults.*`, at `Settings/<name>`: `vaults` can't tell whose a `Parachute/Settings/` record is); any `{ get(path), create(rec), update(id, change) }` does.
 - Outside a screen: `settings(name, DEFAULTS, { explain }).read()` and `.save(values)`.

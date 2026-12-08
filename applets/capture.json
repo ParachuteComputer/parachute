@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "path": "Applets/Capture",
   "extension": "tsx",
   "tags": ["applet"],
@@ -12,12 +12,13 @@
       "note": "write it down, say it, or record as long as you like: into Inbox/, Journal or a mode of your own",
       "access": [{ "vault": "here", "allow": [
         { "path": "Inbox/", "verbs": ["read", "create", "update"] },
-        { "path": "Settings/Capture", "verbs": ["read", "create", "update"] },
+        { "path": "Parachute/Settings/Capture", "verbs": ["read", "create", "update"] },
+        { "path": "Settings/Capture", "verbs": ["read"] },
         { "path": "Recordings/", "verbs": ["read", "create", "update"] }
       ] }],
       "reach": ["voice"]
     },
-    "needs": 14,
+    "needs": 15,
     "pick": "one",
     "app": ["open", "vaults"],
     "opens": [{ "type": "recording", "path": "Recordings/" }]

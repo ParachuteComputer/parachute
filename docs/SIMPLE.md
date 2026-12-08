@@ -36,7 +36,7 @@ the person's own (**+ Add mode**). It can be picked before writing, while writin
 Journal* under the box, and each capture in its list, has the mode it is in; a tap moves that one note to another mode's
 folder and swaps the mode's tags and type, keeping the rest. The pick holds for this sitting; Capture opens on the default
 again. No note is appended to and no copy is left behind. **Settings** (its top right) adds, edits, orders and removes
-modes and chooses the default, kept in the vault as the note `Settings/Capture`
+modes and chooses the default, kept in the vault as the note `Parachute/Settings/Capture`
 ([WRITE-AN-APPLET.md](WRITE-AN-APPLET.md#its-settings)), where an AI reads them too; an older `Settings/Capture` (a
 folder, a type, a tag) becomes the default mode. That sheet keeps **Open**, **Move to…** (a folder, a new name) and
 **Make it a…** (a type).
