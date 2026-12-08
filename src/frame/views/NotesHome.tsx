@@ -93,7 +93,7 @@ export default function NotesHome() {
         <h1>Notes</h1>
         {writeInto && <Link className="primary notes-new" to={`/v/${encodeURIComponent(writeInto.key)}/new`}>New note</Link>}
       </header>
-      {sharedView && <p className="quiet">{sharedView.vault} · {sharedLine(sharedView)}{sharedView.cloud && <> · <Link to="/settings/vaults">Leave or take a copy</Link></>}</p>}
+      {sharedView && <p className="quiet">{all.length === 1 ? `${sharedView.vault} · ` : ""}{sharedLine(sharedView)}{sharedView.cloud && <> · <Link to="/settings/vaults">Leave or take a copy</Link></>}</p>}
       {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bar didn't load, so this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bar")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />
