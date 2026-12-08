@@ -136,7 +136,8 @@ export default function NoteEdit() {
     if (!target || state === "saving") return;
     if (fmt) {
       const check = validateStructured(fmt, text);
-      if (!check.ok) { setParseIssue(check.error); return; }
+      // (a save's earlier failure goes: this one is the words; a conflict's choice stays)
+      if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev) { setError(""); setEndedRec(null); } return; }
       setParseIssue("");
     }
     setState("saving"); setError(""); setEndedRec(null);

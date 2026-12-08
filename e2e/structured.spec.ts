@@ -32,6 +32,9 @@ test("a .csv is a table, a .yaml and .json their keys; a broken one shows its so
   const yaml = await make("Structured/Greenhouse", "yaml", "name: Greenhouse\nzones:\n  - Seed bench\n  - Cold frame\n");
   const json = await make("Structured/Inventory", "json", '{"vault":"garden","count":3}');
   const broken = await make("Structured/Broken", "json", '{"vault": "garden",}');
+  // the hub says a record's extension where the app reads a note (NoteEdit's getNote: /api/notes?id=…): its format
+  // comes from that alone, never from its path
+  expect((await api(hubState(), "GET", `notes?id=${json}&include_content=true`) as { extension?: string }).extension).toBe("json");
 
   // the list: each says what it is, quietly
   await page.goto(`/v/${VAULT}/a/parachute%3Avault?vault=${VAULT}`);
