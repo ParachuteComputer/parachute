@@ -11,19 +11,13 @@ const EXT_MAP: Record<string, StructuredFormat> = {
   json: "json",
 };
 
-const PATH_EXT_RE = /\.(csv|ya?ml|json)$/i;
-
-/** Identify structured data format from `record.extension` (case-insensitive).
- *  Falls back to path suffix only when `extension` is absent/empty; `.md`/`.mdx` always return null. */
+/** Its format from `record.extension` (any case), never from its path: a path comes from a name ("tsconfig.json" may be
+ *  a markdown note), and no extension means markdown. `.md`/`.mdx` are null. */
 export function structuredFormatOf(n: { extension?: string | null; path?: string | null } | null | undefined): StructuredFormat | null {
   if (!n) return null;
   if (typeof n.extension === "string" && n.extension.trim()) {
     const ext = n.extension.replace(/^\./, "").trim().toLowerCase();
     return EXT_MAP[ext] ?? null;
-  }
-  if (typeof n.path === "string" && n.path) {
-    const m = PATH_EXT_RE.exec(n.path.trim());
-    if (m) return EXT_MAP[m[1].toLowerCase()] ?? null;
   }
   return null;
 }

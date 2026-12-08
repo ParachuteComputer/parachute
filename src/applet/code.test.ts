@@ -166,6 +166,7 @@ describe("which frame kit an applet gets", () => {
     expect(usesYaml('import { parse } from "yaml";')).toBe(true);
     expect(usesYaml("import * as Y from 'yaml'")).toBe(true);
     expect(usesYaml('import "yaml";')).toBe(true);
+    expect(usesYaml('const Y = await import("yaml");')).toBe(true);
     expect(usesYaml('// import { parse } from "yaml"\nimport { List } from "parachute";')).toBe(false);
     expect(usesYaml('import { parse } from "yaml-lite";\nconst s = "yaml";')).toBe(false);
   });

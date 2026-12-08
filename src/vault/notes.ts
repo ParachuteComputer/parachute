@@ -4,7 +4,6 @@ import type { Note } from "@openparachute/surface-client";
 import { extensionOf, isCodeExtension } from "../applet/code";
 import { stripExt } from "../applet/contract";
 import { isHousekeepingPath } from "../applet/tiers";
-export { structuredBadge, structuredFormatOf, type StructuredFormat } from "./structured";
 
 /** A journal entry's path, as Journal (and the Uni app) files it: Journal/2026/11-21/07-15 Walked to the bakery (or
  *  under Notes/, as the Uni app once did); the seconds when the minute was taken (07-15-42), and a number when that

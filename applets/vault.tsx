@@ -1023,7 +1023,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     // a structured record (.csv, .yaml, .json) is written only when it parses (Keep mine too): the words stay, to put right
     const form = idRef.current && rRef.current ? structuredFormatOf(rRef.current) : null;
     const check = form ? validateStructured(form, text) : null;
-    if (check && !check.ok) { if (!gone.current) setParseIssue(check.issue); return false; }
+    if (check && !check.ok) { if (!gone.current) { setParseIssue(check.issue); setState((s) => (s === "failed" ? "" : s)); } return false; }
     if (!gone.current) setState("saving");
     try {
       if (!idRef.current) {

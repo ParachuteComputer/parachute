@@ -253,6 +253,13 @@ describe("Vault: native structured viewers (.csv, .yaml, .json) and untouched .m
     expect(updateFn).toHaveBeenCalledTimes(1);
   });
 
+  it("YAML that names a value inside itself draws it once, then says so", async () => {
+    current = makeRec({ id: "r-loop", path: "Config/loop", extension: "yaml", title: "loop", body: "a: &x\n  b: *x\n" });
+    render(<Vault />);
+    await screen.findByText("(itself, above)");
+    expect(screen.getByText("a")).toBeTruthy();
+  });
+
   it("draws a big CSV a page at a time", async () => {
     const rows = Array.from({ length: 1200 }, (_, i) => `r${i},${i}`).join("\n");
     current = makeRec({ id: "r-big", path: "Data/big", extension: "csv", title: "big", body: `name,n\n${rows}\n` });

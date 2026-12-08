@@ -219,7 +219,7 @@ export const usesNote = (code: string) => {
 
 /** Does this module import `yaml`? Then its frame gets the YAML parser (kits/yamlEntry.ts, kits/kitFor.ts); no other
  *  frame carries it. */
-export const usesYaml = (code: string) => /(?:\bfrom|\bimport)\s*["']yaml["']/.test(withoutComments(code));
+export const usesYaml = (code: string) => /(?:\bfrom|\bimport)\s*(?:\(\s*)?["']yaml["']/.test(withoutComments(code));
 
 /** The page a TSX/JSX applet runs as: a root, React, the components it imports, then its module. `reactSource` sets
  *  `window.__ParachuteModules` (and `window.__ParachuteYaml` when it imports yaml: kits/kitFor.ts). `name`: the

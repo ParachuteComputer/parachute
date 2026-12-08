@@ -36,12 +36,11 @@ describe("structuredFormatOf: clean extension detection", () => {
     expect(structuredFormatOf({ path: "Notes/Plain" })).toBeNull();
   });
 
-  it("falls back to path suffix only when extension is absent", () => {
-    expect(structuredFormatOf({ path: "Data/expenses.csv" })).toBe("csv");
-    expect(structuredFormatOf({ path: "Config/app.yaml" })).toBe("yaml");
-    expect(structuredFormatOf({ path: "Config/app.yml" })).toBe("yaml");
-    expect(structuredFormatOf({ path: "Data/items.json" })).toBe("json");
+  it("reads the extension, never the path: a path comes from a name, and no extension is markdown", () => {
+    expect(structuredFormatOf({ path: "Notes/tsconfig.json" })).toBeNull();
+    expect(structuredFormatOf({ path: "Data/expenses.csv", extension: "" })).toBeNull();
     expect(structuredFormatOf({ extension: "md", path: "Notes/example.csv" })).toBeNull();
+    expect(structuredFormatOf({ extension: "csv", path: "Data/expenses" })).toBe("csv");
   });
 
   it("formats uppercase badges cleanly", () => {

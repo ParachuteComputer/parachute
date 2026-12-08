@@ -14,21 +14,17 @@ const EXT_MAP: Record<string, StructuredFormat> = {
   json: "json",
 };
 
-const PATH_EXT_RE = /\.(csv|ya?ml|json)$/i;
 const CODE_EXT_RE = /^(?:html?|tsx|jsx|css|js|ts|mjs|cjs)$/i;
 // (a path says code only for html, tsx and jsx, as the app reads it, src/applet/code.ts: a path comes from a name)
 const CODE_PATH_RE = /\.(?:html?|tsx|jsx)$/i;
 
-/** Identify structured format from `record.extension` (case-insensitive); `.md`/`.mdx` always return null. */
+/** Its format from `record.extension` (any case), never from its path: a path comes from a name ("tsconfig.json" may be
+ *  a markdown note), and no extension means markdown. `.md`/`.mdx` are null. */
 export function structuredFormatOf(r: { extension?: string | null; path?: string | null } | null | undefined): StructuredFormat | null {
   if (!r) return null;
   if (typeof r.extension === "string" && r.extension.trim()) {
     const ext = r.extension.replace(/^\./, "").trim().toLowerCase();
     return EXT_MAP[ext] ?? null;
-  }
-  if (typeof r.path === "string" && r.path) {
-    const m = PATH_EXT_RE.exec(r.path.trim());
-    if (m) return EXT_MAP[m[1].toLowerCase()] ?? null;
   }
   return null;
 }
@@ -486,7 +482,18 @@ function isPlainCollection(v: unknown): v is Record<string, unknown> | unknown[]
   return v !== null && typeof v === "object" && !(v instanceof Date);
 }
 
-function StructuredNode({ value, depth = 0, label }: { value: unknown; depth?: number; label?: string }): ReactNode {
+/** `within`: the lists and maps this one is inside. YAML may name a value inside itself (`a: &x {b: *x}`): drawn once,
+ *  then said, not drawn again without end. */
+function StructuredNode({ value, depth = 0, label, within = [] }: { value: unknown; depth?: number; label?: string; within?: readonly unknown[] }): ReactNode {
+  if (isPlainCollection(value) && within.includes(value)) {
+    return (
+      <div className="struct-leaf">
+        {label !== undefined && <span className="struct-key">{label}</span>}
+        <span className="struct-val struct-null">(itself, above)</span>
+      </div>
+    );
+  }
+  const inside = [...within, value];
   if (!isPlainCollection(value)) {
     return (
       <div className="struct-leaf">
@@ -511,7 +518,7 @@ function StructuredNode({ value, depth = 0, label }: { value: unknown; depth?: n
           <div key={idx} className="struct-seq-item">
             <span className="struct-idx">{idx}</span>
             <div className="struct-seq-val">
-              <StructuredNode value={item} depth={depth + 1} />
+              <StructuredNode value={item} depth={depth + 1} within={inside} />
             </div>
           </div>
         ))}
@@ -545,7 +552,7 @@ function StructuredNode({ value, depth = 0, label }: { value: unknown; depth?: n
       {entries.map(([k, v]) => (
         <div key={k} className="struct-entry">
           {isPlainCollection(v) ? (
-            <StructuredNode value={v} depth={depth + 1} label={k} />
+            <StructuredNode value={v} depth={depth + 1} label={k} within={inside} />
           ) : (
             <div className="struct-kv">
               <span className="struct-key">{k}</span>
