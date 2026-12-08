@@ -178,7 +178,8 @@ jobs:
             # a release without a signed update carries no feed, so its app reads none
             [ -z "$RELEASE" ] || unset PARACHUTE_UPDATE_FEED
           fi
-          [ -z "${PARACHUTE_UPDATE_FEED:-}" ] || echo "Reads its updates at $PARACHUTE_UPDATE_FEED." >> "$GITHUB_STEP_SUMMARY"
+          # only a release's feed is said (a public GitHub address); next's is a repository secret
+          [ -z "$RELEASE" ] || [ -z "${PARACHUTE_UPDATE_FEED:-}" ] || echo "Reads its updates at $PARACHUTE_UPDATE_FEED." >> "$GITHUB_STEP_SUMMARY"
           # a pre-release (0.9.1-beta.2): macOS is told 0.9.1, merged over Tauri's Info.plist (src-tauri/Info.plist too)
           if [ "$SHORT" != "$VERSION" ]; then
             plist="$RUNNER_TEMP/version.plist"
