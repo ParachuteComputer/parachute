@@ -476,7 +476,8 @@ impl Outgoing {
             } else if why == STOPPED {
                 "Your key was sent before the pairing stopped. Check the other device.".into()
             } else if refused {
-                "Your key was sent, but the other device said it couldn't keep it. Check the other device.".into()
+                // the other device's own reason (it declined, its codes differed, it couldn't keep it)
+                format!("Your key was sent. {why} Check the other device.")
             } else {
                 "Your key was sent, but the other device didn't say it kept it. Check the other device.".to_string()
             }
@@ -495,6 +496,20 @@ impl Outgoing {
             PairingError::SessionExpired => TIMED_OUT.to_string(),
             _ => format!("The pairing couldn't continue. {NOT_SENT}"),
         })?;
+        // the other device may have declined while this side's unlock showed (its abort waits unread): read what has
+        // already come, without waiting, before anything goes
+        loop {
+            match self.conn.next_event(Duration::ZERO).await {
+                Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
+                    if let Ok(reason) = self.session.handle_abort(&event) {
+                        return Err(format!("The other device stopped the pairing: {}. {NOT_SENT}", abort_text(reason)));
+                    }
+                }
+                Ok(_) | Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
+                Err(WsClientError::Timeout) => break,
+                Err(e) => return Err(ws(e)),
+            }
+        }
         // a Cancel since the unlock (while the key was read) sends nothing
         if stopped(stop) {
             return Err(STOPPED.into());

@@ -20,6 +20,8 @@ export function PairOut({ onClose }: { onClose: () => void }) {
   const [sas, setSas] = useState("");
   const [copied, setCopied] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // Stop was pressed for the send under way: whatever the shell answers, that pairing is over
+  const stopped = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // this device's passcode, when it keeps one (asked before the device unlock, as Back up does)
   const [passcodeKept, setPasscodeKept] = useState(false);
@@ -63,7 +65,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
     const id = pairing.current;
     if (id === null) return;
     const mine = run.current;
-    setError(null); setStopping(false); setStep("sending");
+    setError(null); setStopping(false); stopped.current = false; setStep("sending");
     try {
       await pairSendConfirm(id, passcodeKept && passcode ? passcode : null);
       if (!live.current || run.current !== mine) return;
@@ -75,7 +77,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
       setError(said(e, "The key wasn't sent."));
       // the gate said no (the unlock, the passcode, the idle lock, an unlock already showing, storage): the shell keeps
       // the pairing waiting, so the person can try again. Anything else ended it; the shell is told, in case it didn't.
-      if (RETRY.has(code)) {
+      if (RETRY.has(code) && !stopped.current) {
         if (code === "passcode") { setPasscodeKept(true); setPasscode(""); }
         setStep("code");
       } else { pairing.current = null; void pairSendCancel(id, false); setStep("failed"); }
@@ -118,7 +120,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
         {step === "sending" && <p className="quiet small" role="status">Confirm the code on the other device too.</p>}
         {/* once the codes are confirmed the key may be on its way: Stop asks the shell to stop, and its answer (sent or
             not) is what the screen says, never a silent close */}
-        {step === "sending" && <div className="row-buttons"><button type="button" className="quiet-button" disabled={stopping} onClick={() => { setStopping(true); if (pairing.current !== null) void pairSendCancel(pairing.current, false); }}>{stopping ? "Stopping…" : "Stop"}</button></div>}
+        {step === "sending" && <div className="row-buttons"><button type="button" className="quiet-button" disabled={stopping} onClick={() => { stopped.current = true; setStopping(true); if (pairing.current !== null) void pairSendCancel(pairing.current, false); }}>{stopping ? "Stopping…" : "Stop"}</button></div>}
         {step === "code" && <div className="row-buttons">
           <button type="button" className="secondary" onClick={() => void stop(true)}>They're different</button>
           <button type="button" className="quiet-button" onClick={() => void stop(false)}>Cancel</button>
