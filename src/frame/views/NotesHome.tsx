@@ -11,6 +11,7 @@ import { Loading, Problem, Search, Tabs } from "../../kit/screen";
 import { when } from "../../kit/when";
 import { VaultsToOpen } from "./Launcher";
 import NoteRows from "./NoteRows";
+import { canWriteVault, isSharedVault, sharedLine } from "../vaultAccess";
 
 /** The newest notes (or what a search finds) of the chosen vaults, newest first: one list across them. */
 type Row = { v: FrameVault; n: Note };
@@ -54,12 +55,6 @@ function useNotes(vaults: FrameVault[], term: string): { rows: Row[]; unread: st
   return rows;
 }
 
-/** Is a vault someone else's (shared with you)? */
-export const isSharedVault = (v: FrameVault) => !!v.whose && v.whose !== "mine";
-/** May the person write notes here (theirs, or a shared vault held/allowed for writing)? */
-export const canWriteVault = (v: FrameVault) =>
-  isSharedVault(v) ? v.level === "write" || (v.level == null && v.may === "write") : v.level !== "read" || v.whose === "mine";
-
 /**
  * Notes: the home of a bundle whose look is "notes" where it leaves Vault out (docs/NAVIGATION.md). Every vault's newest notes in one list, a search across them, the
  * vaults as tabs, and a new note. A tap opens the note (where Edit is); the bar below has Capture and Connect.
@@ -98,7 +93,7 @@ export default function NotesHome() {
         <h1>{sharedView ? sharedView.vault : "Notes"}</h1>
         {writeInto && <Link className="primary notes-new" to={`/v/${encodeURIComponent(writeInto.key)}/new`}>New note</Link>}
       </header>
-      {sharedView && <p className="quiet">{canWriteVault(sharedView) ? "Shared with you · you can change it" : "Shared with you · you can read it"} · <Link to="/settings/vaults">Leave or take a copy</Link></p>}
+      {sharedView && <p className="quiet">{sharedLine(sharedView)} · <Link to="/settings/vaults">Leave or take a copy</Link></p>}
       {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bar didn't load, so this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bar")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />

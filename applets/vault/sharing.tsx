@@ -169,9 +169,9 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
     ...(np?.invites ?? []).map((i) => {
       const canPart = i.can === "read" ? " · can only read" : i.can === "write" ? " · can change" : "";
       const resend = () => {
-        if (!i.email) return;
+        if (!i.email || !i.can) return;
         setResending(i.id);
-        (vaults as any).invite(v.key, i.name, from ?? np?.from ?? null, { email: i.email, can: i.can ?? "write" }).then((r: { email?: string; expires_at: string }) => {
+        (vaults as any).invite(v.key, i.name, from ?? np?.from ?? null, { email: i.email, can: i.can }).then((r: { email?: string; expires_at: string }) => {
           setSent({ name: i.name, email: r.email ?? i.email!, until: r.expires_at });
           toast(`Sent the invite to ${i.name} again.`);
           return people.load();
@@ -182,7 +182,8 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         title: i.name,
         meta: i.email ? `invited${canPart} · ${i.email} · until ${when.date(i.expires_at)}` : `invited · the link works once, until ${when.date(i.expires_at)}`,
         aside: <div className="acts">
-          {v.cloud && i.email && <Button small kind="quiet" busy={resending === i.id} disabled={resending !== null} aria-label={`Send again to ${i.name}`} onClick={resend}>Send again</Button>}
+          {/* again at the level it was sent at (never guessed) */}
+          {v.cloud && i.email && i.can && <Button small kind="quiet" busy={resending === i.id} disabled={resending !== null} aria-label={`Send again to ${i.name}`} onClick={resend}>Send again</Button>}
           <Button small kind="quiet" aria-label={`Take back the invite for ${i.name}`} onClick={() => (vaults as any).takeBack(v.key, i.id).then((r: { takenBack?: boolean }) => {
             toast(r?.takenBack === false ? "Already used or taken back." : `The invite for ${i.name} is taken back.`);
             if (made?.id === i.id) setMade(null);
@@ -240,7 +241,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
               : v.cloud
                 ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
                 : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
-          {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}. If it doesn't arrive, ask them to check spam.</p>}
+          {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
             <p className="note-meta">Send this link to {made.name} however you like. It works once, until {when.date(made.until)}.</p>
             <p className="addr">{made.url}</p>

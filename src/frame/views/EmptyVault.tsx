@@ -5,14 +5,14 @@ import type { FrameVault } from "../../bridge/protocol";
 import { Empty } from "../../kit/parts";
 import { call } from "../bridge";
 import NoteRows from "./NoteRows";
+import { canWriteVault, isSharedVault } from "../vaultAccess";
 
 export const GUIDE = "https://parachute.computer/docs/use/start/";
 
 export default function EmptyVault({ v }: { v: FrameVault }) {
-  const shared = !!v.whose && v.whose !== "mine";
-  const canWrite = shared ? v.level === "write" || (v.level == null && v.may === "write") : v.level !== "read" || v.whose === "mine";
-  if (shared && !canWrite) return <Empty>Nothing written in {v.vault} yet.</Empty>;
-  if (shared) {
+  // someone else's: no welcome of one's own; a way to write only where they may
+  if (isSharedVault(v) && !canWriteVault(v)) return <Empty>Nothing written in {v.vault} yet.</Empty>;
+  if (isSharedVault(v)) {
     return (
       <>
         <Empty>Nothing written in {v.vault} yet.</Empty>

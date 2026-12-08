@@ -13,7 +13,7 @@ import EmptyVault from "./EmptyVault";
 import { Loading, Problem, Search } from "../../kit/screen";
 import { appletPath, viewerHref } from "../../open/paths";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
-import { canWriteVault, isSharedVault } from "./NotesHome";
+import { canWriteVault, isSharedVault, sharedLine } from "../vaultAccess";
 
 const LIMIT = 60;
 
@@ -53,7 +53,7 @@ function VaultVisit() {
   return (
     <main className="screen">
       <Bar title={rec.vault} back={true} />
-      {isSharedVault(rec) && <p className="quiet">{canWriteVault(rec) ? "Shared with you · you can change it" : "Shared with you · you can read it"}</p>}
+      {isSharedVault(rec) && <p className="quiet">{sharedLine(rec)}</p>}
       <ViewerLine vault={rec.key} />
       {applets?.ok && applets.entries.length > 0 && (
         <ul className="applets" aria-label="Applets">

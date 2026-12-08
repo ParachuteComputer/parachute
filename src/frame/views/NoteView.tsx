@@ -11,7 +11,7 @@ import NoVault from "./NoVault";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 import { linkFor } from "../../links/parse";
 import { fieldRows } from "../../vault/fields";
-import { canWriteVault } from "./NotesHome";
+import { canWriteVault } from "../vaultAccess";
 
 // a link out of the app (web, mail, phone): the frame can't open one itself (it has no popups), so it asks the shell,
 // during the tap
