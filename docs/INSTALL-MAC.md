@@ -78,7 +78,8 @@ you installed:
 
 - a regular release (`Parachute_0.9.1_aarch64.dmg`): each later regular release;
 - a beta (`Parachute_0.9.1-beta.2_aarch64.dmg`, a pre-release on the releases page): each newer beta or release
-  candidate. To leave the betas, install a regular release's dmg;
+  candidate, but not the regular releases (0.9.1 itself): it waits for the next beta. To leave the betas, install a
+  regular release's dmg;
 - a build of next: each newer build of next (on the tailnet).
 
 Builds of next made before 2 December 2026, and the 0.9.0 release, can't do this: install the next one by hand, then

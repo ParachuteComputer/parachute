@@ -47,8 +47,12 @@ jobs:
           fetch-depth: 0
       - name: The tag is the app's version, or a pre-release of it, on next or main
         id: version
+        env:
+          HAVE_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '1' || '' }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then
+            # every Mac on the tag's channel reads its release's latest.json, which needs the signed update
+            [ -n "$HAVE_UPDATER_KEY" ] || { echo "::error::A release carries the Mac's signed update: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD." >&2; exit 1; }
             version=$(scripts/mac-version.sh --release "$GITHUB_REF_NAME")
             git merge-base --is-ancestor "$GITHUB_SHA" origin/next || git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
               || { echo "tag $GITHUB_REF_NAME is on a commit that isn't on next or main" >&2; exit 1; }

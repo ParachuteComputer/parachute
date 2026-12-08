@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      # a release (release.yml): its version is tauri.conf.json's as it is, not the commit count (scripts/mac-version.sh)
+      # a release (release.yml): its version is the tag's (`version`, from release.yml's check), not the commit count
       release:
         type: boolean
         required: false

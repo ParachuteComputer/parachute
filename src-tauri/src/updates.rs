@@ -81,7 +81,7 @@ pub async fn update_feed() -> Result<Option<Feed>, String> {
     Ok(Some(Feed { feed: url.to_string(), body, platform: PLATFORM, in_place }))
 }
 
-/// GitHub's list of releases is a few KB a release; 30 of them stay well under this.
+/// GitHub's list of releases is a few KB a release; 100 of them (GitHub's most a page) stay under this.
 const LIST_MAX: usize = 4 << 20;
 
 /// The client `url` is read with: on GitHub (a release's feed, the beta channel's list), one that follows https
@@ -125,7 +125,7 @@ async fn feed_address() -> Result<Option<url::Url>, String> {
 async fn resolve(url: url::Url) -> Result<url::Url, String> {
     let Some((owner, repo)) = releases_list(&url) else { return Ok(url) };
     let mut list = url;
-    list.query_pairs_mut().append_pair("per_page", "30");
+    list.query_pairs_mut().append_pair("per_page", "100");
     newest_prerelease(&get(&client_for(&list)?, list, LIST_MAX).await?, &owner, &repo)
 }
 
@@ -397,6 +397,8 @@ async fn find<R: tauri::Runtime>(app: &tauri::AppHandle<R>, feed: url::Url, targ
         .updater_builder()
         .target(target)
         .timeout(Duration::from_secs(30 * 60))
+        // the updater's own client follows a release's redirects as the feed's reader does: https only, five at most
+        .configure_client(|b| b.redirect(crate::door::https_redirects()))
         .endpoints(vec![feed.clone()])
         .and_then(|b| b.build())
         .map_err(|e| file(format!("Couldn't check for updates: {e}")))?;

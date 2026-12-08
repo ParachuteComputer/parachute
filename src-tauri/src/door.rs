@@ -298,9 +298,14 @@ pub(crate) fn http_client(timeout: Duration) -> Result<reqwest::Client, ()> {
 /// from elsewhere (a GitHub release's files, and so a release's update feed, answer with a redirect to GitHub's storage).
 /// Never for a request that carries a key or a token.
 pub(crate) fn http_client_redirecting(timeout: Duration) -> Result<reqwest::Client, ()> {
-    client_with(timeout, reqwest::redirect::Policy::custom(|a| {
+    client_with(timeout, https_redirects())
+}
+
+/// Up to five redirects, each to an https address (a redirect elsewhere is answered as it came, and so refused).
+pub(crate) fn https_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|a| {
         if a.previous().len() >= 5 { a.error("too many redirects") } else if a.url().scheme() != "https" { a.stop() } else { a.follow() }
-    }))
+    })
 }
 
 fn client_with(timeout: Duration, redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, ()> {
