@@ -108,7 +108,7 @@ function VaultRow({ v }: { v: VaultRecord }) {
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
             <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
           </div>
-          {(sharesByEmail(v) || onCloud(v)) && whose !== "mine" && <SharedWithYou v={v} />}
+          {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
         </div>
       </details>
       <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>
@@ -119,13 +119,10 @@ function VaultRow({ v }: { v: VaultRecord }) {
 /** A vault someone shared with you on Parachute Cloud (T-476): take a copy of it, and leave it. Here because Settings is
  *  the one screen every guest reaches (a guest with no vault of their own has no Vault applet to hold Sharing). */
 function SharedWithYou({ v }: { v: VaultRecord }) {
-  // shown right away for someone else's Cloud vault, hidden only if Cloud proves this account owns it
-  const [owner, setOwner] = useState(false);
-  useEffect(() => {
-    let on = true;
-    if (sharesByEmail(v)) vaultPeople(v).then((r) => { if (on && r.people !== null) setOwner(true); }, () => {});
-    return () => { on = false; };
-  }, [v.key]);
+  // shown when Cloud says this account doesn't own it (this device's "not mine" is only what the person said; Cloud
+  // answers a guest not_owner, a 403 too: vault/sharing.ts)
+  const [guest, setGuest] = useState(false);
+  useEffect(() => { let on = true; vaultPeople(v).then((r) => { if (on) setGuest(r.people === null && r.why === "not_owner"); }, () => {}); return () => { on = false; }; }, [v.key]);
   const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState("");
@@ -140,7 +137,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
     leaveVault(v).then((left) => { if (left) { signOutVault(v); return; } setSaid("You weren't on it any more."); setBusy(null); setAsking(false); },
       (e: unknown) => { setSaid((e as { status?: number })?.status === 404 ? `You aren't on ${v.vault} any more.` : e instanceof Error ? e.message : "Not left."); setBusy(null); setAsking(false); });
   };
-  if (owner) return null;
+  if (!guest) return null;
   return (
     <div className="vault-shared">
       <p className="small">Shared with you. You can take a copy of everything in it before you leave.</p>

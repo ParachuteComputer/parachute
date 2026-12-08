@@ -29,7 +29,7 @@ beforeEach(() => { localStorage.clear(); forgetWhoseCache(); });
 afterEach(() => { cleanup(); localStorage.clear(); forgetWhoseCache(); });
 
 describe("OfficialRoute for guest with only a shared vault (P0-1)", () => {
-  it("redirects /vault?vault=<key> to /?in=<key> when holding only a shared vault", () => {
+  it("redirects /vault?vault=<key> to /v/<key> when holding only a shared vault", () => {
     const rec = saveVault({
       issuer: "https://cloud.parachute.computer",
       vault: "recipes",
@@ -44,7 +44,7 @@ describe("OfficialRoute for guest with only a shared vault (P0-1)", () => {
 
     mount(`/vault?vault=${encodeURIComponent(rec.key)}`);
     expect(screen.queryByText(/Sign in to a vault of yours first/)).toBeNull();
-    expect(screen.getByTestId("where").textContent).toBe(`/?in=${encodeURIComponent(rec.key)}`);
+    expect(screen.getByTestId("where").textContent).toBe(`/v/${encodeURIComponent(rec.key)}`);
   });
 
   it("redirects /vault (no query) to the shared vault when holding only a shared vault", () => {
@@ -62,7 +62,7 @@ describe("OfficialRoute for guest with only a shared vault (P0-1)", () => {
 
     mount("/vault");
     expect(screen.queryByText(/Sign in to a vault of yours first/)).toBeNull();
-    expect(screen.getByTestId("where").textContent).toBe(`/?in=${encodeURIComponent(rec.key)}`);
+    expect(screen.getByTestId("where").textContent).toBe(`/v/${encodeURIComponent(rec.key)}`);
   });
 
   it("redirects /vault?vault=<key>&record=<id> to the note view when holding only a shared vault", () => {
@@ -80,6 +80,23 @@ describe("OfficialRoute for guest with only a shared vault (P0-1)", () => {
 
     mount(`/vault?vault=${encodeURIComponent(rec.key)}&record=note123`);
     expect(screen.getByTestId("where").textContent).toBe(`/v/${encodeURIComponent(rec.key)}/n/note123`);
+  });
+
+  it("a record in a vault not held here: the held vault, without the record", () => {
+    const rec = saveVault({
+      issuer: "https://cloud.parachute.computer",
+      vault: "recipes",
+      tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
+      clientId: "c1",
+      accessToken: "t1",
+      scope: "vault:recipes:read",
+      addedAt: "2026-12-07T00:00:00Z",
+      door: "cloud",
+    });
+    setWhose(rec, "theirs");
+
+    mount("/vault?vault=elsewhere&record=note123");
+    expect(screen.getByTestId("where").textContent).toBe(`/v/${encodeURIComponent(rec.key)}`);
   });
 
   it("still prompts when no vaults are held at all", () => {

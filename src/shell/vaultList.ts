@@ -8,6 +8,7 @@ import { refKey } from "../applet/vaultPick";
 import { elsewhereOn, frontOf, newVaultsOn, opensAs, sharedOn, startAddVault } from "../vault/newVaults";
 import { inShell } from "../vault/oauth";
 import { CLOUD } from "../vault/parachute";
+import { onCloud } from "../vault/onCloud";
 import { askVault } from "../vault/signInFlow";
 import { hostOf, listVaults, originOf } from "../vault/store";
 
@@ -25,6 +26,8 @@ function others(hidden: ReadonlySet<string>): Other[] {
   const hubs = [...new Set(listVaults().map((v) => originOf(v.issuer)))];
   const held = new Set(listVaults().map((v) => refKey({ hub: originOf(v.issuer), vault: v.vault })));
   const shell = inShell();
+  // Parachute Cloud authorizes only its web app for a vault shared with the person: in the installed app, the browser
+  const cloudHub = (hub: string) => originOf(hub) === originOf(CLOUD) || listVaults().some((v) => originOf(v.issuer) === hub && (v.door === "cloud" || onCloud(v)));
   const out: Other[] = [];
   const add = (o: Other) => { if (!held.has(o.ref) && !out.some((x) => x.ref === o.ref)) out.push(o); };
   for (const hub of hubs) {
@@ -36,7 +39,7 @@ function others(hidden: ReadonlySet<string>): Other[] {
     }
     for (const s of sharedOn(hub)) {
       const ref = refKey({ hub, vault: s.name });
-      if (shell) {
+      if (shell && cloudHub(hub)) {
         add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: cloudFrontFor(hub), browserOnly: true, open: null });
       } else {
         add({ ref, name: s.name, host: hostOf(hub), mine: false, may: s.may, hidden: hidden.has(ref), elsewhere: false, page: front ? aiPageFor(front, s.name) : null,

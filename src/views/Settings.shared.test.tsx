@@ -1,5 +1,5 @@
 // P0-1: In Settings › Vaults, a Cloud vault that is someone else's shows Take a copy and Leave actions,
-// even if Cloud answers 403 or fails on /people.
+// when Cloud answers not_owner or 403 on /people.
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";

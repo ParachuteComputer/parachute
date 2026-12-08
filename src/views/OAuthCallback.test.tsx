@@ -56,7 +56,8 @@ describe("the sign-in's return page", () => {
     expect(failed).not.toMatch(/\bhub\b|invalid_grant|\b400\b/i);
   });
 
-  it("maps error=invalid_scope on Parachute Cloud to a clear browser handoff message (P0-2)", async () => {
+  it("maps error=invalid_scope on Parachute Cloud in the installed app to a clear browser handoff message (P0-2)", async () => {
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
     localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
       parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
       step: "open", vault: "recipes", level: "read", why: "open", how: "page",
@@ -75,6 +76,18 @@ describe("the sign-in's return page", () => {
       clientId: "c", codeVerifier: "v", state: "s-box", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
     }));
     app("/oauth/callback?error=invalid_scope&state=s-box");
+    expect((await screen.findByRole("alert")).textContent).toBe("Your Parachute stopped the sign-in. Nothing changed.");
+    cleanup();
+
+    // in a browser, the browser is already where it opens: no handoff words
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    localStorage.setItem("parachute.oauth.pending.v1", JSON.stringify({
+      parachute: { hub: "https://cloud.parachute.computer", issuer: "https://cloud.parachute.computer", accountMcp: "https://my.parachute.computer/account/mcp", vaultTemplate: "https://my.parachute.computer/vault/{name}", door: "cloud" },
+      step: "open", vault: "recipes", level: "read", why: "open", how: "page",
+      issuer: "https://cloud.parachute.computer", tokenEndpoint: "https://cloud.parachute.computer/oauth/token",
+      clientId: "parachute-web", codeVerifier: "v", state: "s-web", redirectUri: "http://localhost/oauth/callback", startedAt: Date.now(),
+    }));
+    app("/oauth/callback?error=invalid_scope&state=s-web");
     expect((await screen.findByRole("alert")).textContent).toBe("Your Parachute stopped the sign-in. Nothing changed.");
   });
 });

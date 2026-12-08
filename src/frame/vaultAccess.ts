@@ -4,9 +4,10 @@ import type { FrameVault } from "../bridge/protocol";
 
 /** Someone else's vault (shared with the person). */
 export const isSharedVault = (v: FrameVault) => !!v.whose && v.whose !== "mine";
-/** May the person write here: their own; someone else's held for writing, or whose door said they may change it (the
- *  first change asks for write), or one held without a word against it. */
+/** May the person write here, as Vault's own rule says (applets/vault/helpers.tsx mayChange): their own, or held for
+ *  writing; on Cloud, someone else's its door says they may change; elsewhere, one whose door didn't say "read only"
+ *  (the first change asks for write). */
 export const canWriteVault = (v: FrameVault) =>
-  !isSharedVault(v) || v.level === "write" || v.may === "write" || (v.may == null && v.level !== "read");
+  !isSharedVault(v) || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 /** The line a shared vault's screens show. */
 export const sharedLine = (v: FrameVault) => (canWriteVault(v) ? "Shared with you · you can change it" : "Shared with you · you can read it");

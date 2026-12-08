@@ -23,6 +23,7 @@ import type { FrameComponents, FramePointer } from "../bridge/protocol";
 import { originOf, listVaults, hostOf, type VaultRecord } from "../vault/store";
 import { dismissVault, mayIn, newVaultsOn, opensAs, startAddVault } from "../vault/newVaults";
 import { heldLevel } from "../vault/reach";
+import { onCloud } from "../vault/onCloud";
 import type { HostDeps } from "./frameBridge";
 import { atFirstEntry } from "../ui/history";
 import { newPlaces, notNow, pinNew } from "./newApplets";
@@ -292,6 +293,7 @@ export function shellDeps(go: (to: string, replace: boolean) => void, frame: () 
     homeKey: () => homeVault()?.key ?? null,
     level: heldLevel,
     may: (r) => (isMine(r) ? null : mayIn(originOf(r.issuer), r.vault)),
+    cloud: (r) => onCloud(r) || r.door === "cloud",
     go,
     here: () => location.pathname,
     // one step back, or the launcher on the first entry (a start, a link from outside): never out of the app from a screen's Back

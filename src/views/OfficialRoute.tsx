@@ -23,9 +23,11 @@ export default function OfficialRoute({ which }: { which: OfficialName }) {
     // to their shared vault's notes (or the requested record) instead of a dead-end prompt.
     if (which === "vault" && vaults.length > 0) {
       const l = vaultLaunchOf(new URLSearchParams(search));
-      const target = (l && vaults.find((v) => v.key === l.vault)) ?? vaults[0];
-      if (l?.record) return <Navigate to={`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(l.record)}`} replace />;
-      return <Navigate to={`/?${new URLSearchParams({ in: target.key })}`} replace />;
+      const asked = l ? vaults.find((v) => v.key === l.vault) : undefined;
+      const target = asked ?? vaults[0]!;
+      // the record only in the vault it was asked in
+      if (asked && l?.record) return <Navigate to={`/v/${encodeURIComponent(target.key)}/n/${encodeURIComponent(l.record)}`} replace />;
+      return <Navigate to={`/v/${encodeURIComponent(target.key)}`} replace />;
     }
     return <main className="screen"><Bar title="Parachute" back={true} /><p className="quiet">Sign in to a vault of yours first.</p></main>;
   }

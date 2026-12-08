@@ -2,7 +2,7 @@ import { takeWanted } from "../links/wanted";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Bar } from "../ui/Bar";
-import { dropPending, peekPending, PendingApprovalError } from "../vault/oauth";
+import { dropPending, inShell, peekPending, PendingApprovalError } from "../vault/oauth";
 import { finishStep, signInWords, type FirstVault as First, type VaultPick } from "../vault/signInFlow";
 import FirstVault from "./FirstVault";
 import PickVaults from "./PickVaults";
@@ -49,7 +49,7 @@ export default function OAuthCallback() {
       const cloud = pending?.parachute.door === "cloud" || pending?.issuer === CLOUD || params.get("iss") === CLOUD || !!hostedNow()?.cloud;
       dropPending();
       setError(denied === "access_denied" ? "You said no on your Parachute. Nothing changed."
-        : denied === "invalid_scope" && cloud ? "Parachute Cloud opens a vault shared with you in the browser for now."
+        : denied === "invalid_scope" && cloud && inShell() ? "Parachute Cloud opens a vault shared with you in the browser for now."
         : "Your Parachute stopped the sign-in. Nothing changed.");
       return;
     }

@@ -169,9 +169,10 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
     ...(np?.invites ?? []).map((i) => {
       const canPart = i.can === "read" ? " · can only read" : i.can === "write" ? " · can change" : "";
       const resend = () => {
-        if (!i.email || !i.can) return;
+        const by = from ?? np?.from;
+        if (!i.email || !i.can || !by) return;
         setResending(i.id);
-        (vaults as any).invite(v.key, i.name, from ?? np?.from ?? null, { email: i.email, can: i.can }).then((r: { email?: string; expires_at: string }) => {
+        (vaults as any).invite(v.key, i.name, by, { email: i.email, can: i.can }).then((r: { email?: string; expires_at: string }) => {
           setSent({ name: i.name, email: r.email ?? i.email!, until: r.expires_at });
           toast(`Sent the invite to ${i.name} again.`);
           return people.load();
@@ -183,7 +184,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         meta: i.email ? `invited${canPart} · ${i.email} · until ${when.date(i.expires_at)}` : `invited · the link works once, until ${when.date(i.expires_at)}`,
         aside: <div className="acts">
           {/* again at the level it was sent at (never guessed) */}
-          {v.cloud && i.email && i.can && <Button small kind="quiet" busy={resending === i.id} disabled={resending !== null} aria-label={`Send again to ${i.name}`} onClick={resend}>Send again</Button>}
+          {v.cloud && i.email && i.can && (from ?? np?.from) && <Button small kind="quiet" busy={resending === i.id} disabled={resending !== null} aria-label={`Send again to ${i.name}`} onClick={resend}>Send again</Button>}
           <Button small kind="quiet" aria-label={`Take back the invite for ${i.name}`} onClick={() => (vaults as any).takeBack(v.key, i.id).then((r: { takenBack?: boolean }) => {
             toast(r?.takenBack === false ? "Already used or taken back." : `The invite for ${i.name} is taken back.`);
             if (made?.id === i.id) setMade(null);
