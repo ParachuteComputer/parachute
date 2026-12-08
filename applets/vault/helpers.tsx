@@ -21,7 +21,7 @@ export const mayChange = (v: Pick<Held, "mine" | "level" | "may" | "cloud">) =>
   v.mine || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
-export type Rec = { id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
+export type Rec = { id: string; path: string; extension?: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own (its settings, approvals, saved views): out of Lately and search unless asked for; absent from an older app */
   own?: boolean;
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
@@ -147,7 +147,9 @@ export function opensWithItsName(body: string): boolean {
 const ID_NAME = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 /** Do a note's own words say its name: it is named by its first words (its path ends in an id), or it opens with its
  *  name as its first line? Then the name isn't drawn over them a second time. */
-export function saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean {
+export function saysItsName(r: { id: string; path: string; extension?: string; title: string; body?: string }): boolean {
+  const ext = typeof r.extension === "string" ? r.extension.replace(/^\./, "").trim().toLowerCase() : "";
+  if (ext === "csv" || ext === "yaml" || ext === "yml" || ext === "json") return false;
   const last = (r.path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, "");
   if (!r.id || !last || ID_NAME.test(last)) return true;
   const first = ((r.body ?? "").split("\n").find((l) => l.trim()) ?? "").replace(/^\s*#{1,6}\s+/, "").trim();

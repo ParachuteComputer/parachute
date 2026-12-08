@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "path": "Applets/Vault",
   "extension": "tsx",
   "tags": ["applet"],
@@ -11,7 +11,7 @@
       "glyph": "▦",
       "note": "your notes, and the types, tables and history behind them"
     },
-    "needs": 13,
+    "needs": 16,
     "app": ["vaults", "sharing", "copy", "open", "links"]
   }
 }

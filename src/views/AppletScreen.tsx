@@ -37,11 +37,10 @@ import { parseManifest } from "../applet/manifest";
 import { readRoleTags } from "../open/roles";
 import { fingerprint, grantExpiry, grantOf } from "../applet/grant";
 import { deviceGrants, subjectOf } from "../applet/grants";
-import { codeHash, codeKindOf, extensionOf, modulePage, prepare, usesNote, type CodeKind } from "../applet/code";
+import { codeHash, codeKindOf, extensionOf, modulePage, prepare, type CodeKind } from "../applet/code";
 import { newestFile, readImports, type Imported } from "../applet/resolveImports";
 import { filesFolder, importsOf } from "../applet/imports";
-import reactKitSource from "virtual:react-kit";
-import reactNoteKitSource from "virtual:react-note-kit";
+import { kitFor } from "../applet/kits/kitFor";
 import { embedsFrom, embedTargets, pointerFor, repin, type PointerNote } from "../applet/pointers";
 import { createPageModule } from "../applet/modules/page";
 import { createBackModule, MAX_BACKS } from "../applet/modules/back";
@@ -142,8 +141,7 @@ async function buildPage(kind: CodeKind, source: string, imports: readonly Impor
   const bad = parts.findIndex((p) => p.compiled && !p.compiled.ok);
   if (bad >= 0) return { ok: false, error: `«${imports[bad].id}»: ${(parts[bad].compiled as { error: string }).error}` };
   const js = (c: Awaited<ReturnType<typeof prepare>>) => (c.compiled && c.compiled.ok ? c.compiled.js : "");
-  const note = usesNote(source) || imports.some((i) => usesNote(i.source));
-  return { ok: true, page: modulePage(js(host), note ? reactNoteKitSource : reactKitSource, imports.map((i, k) => ({ id: i.id, js: js(parts[k]) })), name) };
+  return { ok: true, page: modulePage(js(host), kitFor(source, ...imports.map((i) => i.source)), imports.map((i, k) => ({ id: i.id, js: js(parts[k]) })), name) };
 }
 
 /** The release this device allowed of an applet, kept on it (applet/approvedStore.ts), as the screen runs it: only when

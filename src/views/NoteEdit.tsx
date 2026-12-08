@@ -14,6 +14,7 @@ import { clientFor } from "../vault/client";
 import { endedWords, signInAgainHref } from "../vault/failure";
 import type { VaultRecord } from "../vault/store";
 import { isAppOwn, isCodeNote, noteHref } from "../vault/notes";
+import { formatJsonText, structuredBadge, structuredFormatOf, validateStructured } from "../vault/structured";
 import { atFirstEntry } from "../ui/history";
 import { fieldChanges, fieldInputs, type FieldInput, type FieldSpec } from "../vault/fields";
 
@@ -79,6 +80,8 @@ export default function NoteEdit() {
   const setInto = (v: string) => { intoRef.current = v; setIntoNow(v); keepDraft(draftKey, text, base.current, baseRev.current, v); };
   const [state, setState] = useState<"loading" | "ready" | "saving" | "error">(isNew ? "ready" : "loading");
   const [error, setError] = useState("");
+  // a structured record's words that don't parse (.csv, .yaml, .json): said apart from a save's error, and gone as they change
+  const [parseIssue, setParseIssue] = useState("");
   const [endedRec, setEndedRec] = useState<VaultRecord | null>(null);
   // the note changed elsewhere (an AI, another device, a transcript) since it was opened: the person's text stays, and they choose.
   // `conflictAt` / `conflictRev`: as the hub said (Keep mine works with them even if their version can't be read)
@@ -121,8 +124,22 @@ export default function NoteEdit() {
   const writable = vaults;
   const target = writable.find((v) => v.key === into) ?? rec ?? null;
   const asksFirst = !!target && heldLevel(target) !== "write";
+  const fmt = !isNew && note ? structuredFormatOf(note) : null;
+  const formatJson = () => {
+    if (fmt !== "json") return;
+    const res = formatJsonText(text);
+    if (!res.ok) { setParseIssue(`Invalid JSON — ${res.error}`); return; }
+    setParseIssue("");
+    setText(res.formatted);
+  };
   async function save(force = false) {
     if (!target || state === "saving") return;
+    if (fmt) {
+      const check = validateStructured(fmt, text);
+      // (a save's earlier failure goes: this one is the words; a conflict's choice stays)
+      if (!check.ok) { setParseIssue(check.error); if (!theirs && !conflictAt && !conflictRev) { setError(""); setEndedRec(null); } return; }
+      setParseIssue("");
+    }
     setState("saving"); setError(""); setEndedRec(null);
     const c = clientFor(target);
     try {
@@ -181,8 +198,10 @@ export default function NoteEdit() {
         {fields.length > 0 && <div className="note-edit-fields" role="group" aria-label="Fields">
           {fields.map((f) => <FieldBox key={f.name} f={f} value={values[f.name] ?? f.value} onChange={(v) => setValues((was) => ({ ...was, [f.name]: v }))} />)}
         </div>}
-        <textarea ref={box} className="note-text" aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
-          value={text} onChange={(e) => setText(e.target.value)} />
+        {fmt && <p className="note-fmt-row"><span className="note-fmt-badge">{structuredBadge(fmt)}</span></p>}
+        <textarea ref={box} className={fmt ? "note-text note-text-mono" : "note-text"} spellCheck={fmt ? false : undefined} aria-label={isNew ? "The new note" : "The note's words"} placeholder={isNew ? "Write. The first line is its name." : ""}
+          value={text} onChange={(e) => { setParseIssue(""); setText(e.target.value); }} />
+        {parseIssue && <div className="error" role="alert"><p>{parseIssue}</p></div>}
         {error && <div className="error" role="alert"><p>{error}</p>
           {endedRec && <p className="small"><Link to={signInAgainHref(endedRec.key)}>Sign in again</Link></p>}
           {(theirs || conflictAt || conflictRev) && <>
@@ -195,6 +214,7 @@ export default function NoteEdit() {
         </div>}
         <div className="row-buttons note-edit-actions">
           <button type="button" className="primary" disabled={state === "saving" || !target || (isNew && !text.trim())} onClick={() => void save()}>{state === "saving" ? "Saving…" : "Save"}</button>
+          {fmt === "json" && <button type="button" className="secondary" disabled={state === "saving"} onClick={formatJson}>Format</button>}
           <span className="quiet small">{isNew ? (target ? `Into ${folder ? `${folder} in ` : ""}${target.vault}` : "No vault here takes new notes from this device.") : `In ${rec.vault}`}{asksFirst ? ". Your Parachute asks you first." : ""}</span>
         </div>
       </>}

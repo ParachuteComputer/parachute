@@ -86,3 +86,54 @@
 .vlt .paper .pa-write-box:focus, .vlt .paper .pa-write-box:focus-visible { outline: none; border: 0; box-shadow: none; background: transparent; }
 .vlt .paper details.more { margin-top: calc(var(--gap) * 2); }
 .vlt .chg .pa-row-meta { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Structured records (.csv, .yaml, .json): quiet OKLCH Paper/Ink/Daylight tokens on 4px rhythm */
+.vlt .fmt-badge { display: inline-flex; align-items: center; padding: 0 8px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill); color: var(--ink-muted); font: 600 var(--fs-label)/1.5 var(--mono); letter-spacing: 0.04em; vertical-align: middle; }
+.vlt .pa-row-title .fmt-badge { margin-left: 8px; }
+.vlt .paper .words-mono .pa-write-box { max-width: none; padding: 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); font: var(--fs-small)/1.55 var(--mono); white-space: pre; overflow-x: auto; tab-size: 2; }
+.vlt .paper .words-mono .pa-write-box:focus, .vlt .paper .words-mono .pa-write-box:focus-visible { border: var(--border-w) solid var(--line-strong); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-solid); }
+
+.vlt .struct { margin-top: 8px; }
+.vlt .struct-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.vlt .struct-summary { font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.vlt .struct-acts { display: flex; align-items: center; gap: 8px; }
+.vlt .struct-seg { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-control); background: var(--fill); }
+.vlt .struct-src { margin: 0; padding: 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); color: var(--ink); font: var(--fs-small)/1.55 var(--mono); white-space: pre; overflow-x: auto; }
+
+/* CSV table: scrollable surface with sticky header and tabular numerals */
+.vlt .struct-table-wrap { max-height: 68vh; overflow: auto; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--surface); }
+.vlt .struct-table { width: 100%; border-collapse: collapse; margin: 0; font: 400 var(--fs-small)/1.45 var(--sans); font-variant-numeric: tabular-nums; }
+.vlt .struct-table thead th { position: sticky; top: 0; z-index: 1; padding: 4px 8px; border-bottom: var(--divider-w) solid var(--line-strong); background: var(--fill); text-align: left; white-space: nowrap; }
+.vlt .struct-table thead th.struct-num { text-align: right; }
+.vlt .struct-sort { padding-inline: 4px; font-weight: 600; color: var(--ink); }
+.vlt .struct-sort-mark { margin-left: 4px; color: var(--accent); }
+.vlt .struct-table tbody td { padding: 8px 12px; border-bottom: var(--divider-w) solid var(--line); color: var(--ink); vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vlt .struct-table tbody tr:last-child td { border-bottom: 0; }
+.vlt .struct-table tbody td.struct-num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.vlt .struct-empty-cell { color: var(--ink-muted); font-style: italic; }
+
+/* YAML / JSON structured tree: calm hierarchy on Paper/Ink/Daylight tokens */
+.vlt .struct-tree { padding: 12px; border: var(--border-w) solid var(--line); border-radius: var(--radius-input); background: var(--surface); font: 400 var(--fs-small)/1.5 var(--sans); }
+.vlt .struct-doc { margin: 0 0 12px; padding-bottom: 12px; border-bottom: var(--divider-w) solid var(--line); }
+.vlt .struct-doc:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.vlt .struct-doc-label { margin: 0 0 8px; font: 600 var(--fs-label) var(--sans); color: var(--ink-muted); }
+.vlt .struct-map { display: grid; gap: 4px; }
+.vlt .struct-entry { padding: 4px 0; border-bottom: var(--divider-w) solid var(--line); }
+.vlt .struct-entry:last-child { border-bottom: 0; padding-bottom: 0; }
+.vlt .struct-kv, .vlt .struct-leaf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.vlt .struct-key { font: 600 var(--fs-small) var(--mono); color: var(--ink-muted); }
+.vlt .struct-val { color: var(--ink); overflow-wrap: anywhere; }
+.vlt .struct-number { font-family: var(--mono); color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.vlt .struct-bool { display: inline-flex; padding: 0 8px; border-radius: var(--radius-control); background: var(--fill); color: var(--ink-muted); font: 600 var(--fs-label)/1.5 var(--mono); }
+.vlt .struct-bool-on { background: var(--accent-fill); color: var(--accent-text); }
+.vlt .struct-null { font-family: var(--mono); font-style: italic; color: var(--ink-muted); }
+.vlt .struct-multiline { flex-basis: 100%; margin: 4px 0 0; padding: 8px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); font: var(--fs-small)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.vlt .struct-group { margin: 0; }
+.vlt .struct-group > summary.struct-group-head { display: inline-flex; align-items: baseline; gap: 8px; padding: 2px 0; cursor: pointer; color: var(--ink); }
+.vlt .struct-count { font: 500 var(--fs-label) var(--mono); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.vlt .struct-group > .struct-map, .vlt .struct-group > .struct-seq { margin: 4px 0 0 12px; padding-left: 12px; border-left: var(--divider-w) solid var(--line); }
+.vlt .struct-seq { display: grid; gap: 4px; }
+.vlt .struct-seq-item { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: var(--divider-w) solid var(--line); }
+.vlt .struct-seq-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.vlt .struct-idx { flex: none; font: 500 var(--fs-label) var(--mono); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.vlt .struct-seq-val { flex: 1; min-width: 0; }

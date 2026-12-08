@@ -8,11 +8,10 @@
 // app's own vault module (modules/vault.ts), whose legs are the host's tools/call (mcpVault.ts). So the applet reaches
 // only the record tools, only in its manifest's folders, exactly as in the app; it never sees the host's bridge.
 import vaultClientSource from "virtual:vault-client-kit";
-import reactKitSource from "virtual:react-kit";
-import reactNoteKitSource from "virtual:react-note-kit";
 import { buildKitSource } from "../../../src/applet/kits";
 import { buildSrcdoc, NO_DEVICES } from "../../../src/applet/srcdoc";
-import { codeHash, codeKindOf, modulePage, transpile, usesNote, type CodeKind } from "../../../src/applet/code";
+import { codeHash, codeKindOf, modulePage, transpile, type CodeKind } from "../../../src/applet/code";
+import { kitFor } from "../../../src/applet/kits/kitFor";
 import { readApplet, resolvedOf, type AppletEntry } from "../../../src/applet/discovery";
 import { createRouter } from "../../../src/applet/router";
 import { createSession, type Session } from "../../../src/applet/session";
@@ -48,8 +47,7 @@ async function pageOf(kind: CodeKind, code: string, files: readonly FileModule[]
   if (!out.ok) return { ok: false, why: `${name} couldn't be read: ${out.error}` };
   const bad = parts.findIndex((c) => !c.ok);
   if (bad >= 0) return { ok: false, why: `${name} couldn't be read: «${files[bad].id}»: ${(parts[bad] as { error: string }).error}` };
-  const note = usesNote(code) || files.some((f) => usesNote(f.source));
-  return { ok: true, html: modulePage(out.js, note ? reactNoteKitSource : reactKitSource, files.map((f, k) => ({ id: f.id, js: (parts[k] as { js: string }).js })), name) };
+  return { ok: true, html: modulePage(out.js, kitFor(code, ...files.map((f) => f.source)), files.map((f, k) => ({ id: f.id, js: (parts[k] as { js: string }).js })), name) };
 }
 
 function run(host: Host, p: Payload, entry: AppletEntry, html: string) {

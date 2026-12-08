@@ -2,9 +2,8 @@
 // URLs (theme/fonts.ts: the frame's content policy allows fonts only so), and the theme event names the same stacks.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import vaultClientSource from "virtual:vault-client-kit";
-import reactKitSource from "virtual:react-kit";
-import reactNoteKitSource from "virtual:react-note-kit";
-import { modulePage, usesNote, type CodeKind } from "./code";
+import { modulePage, type CodeKind } from "./code";
+import { kitFor } from "./kits/kitFor";
 import { buildSrcdoc, NO_DEVICES } from "./srcdoc";
 import { buildKitSource } from "./kits";
 import { createSession, type Session } from "./session";
@@ -25,7 +24,7 @@ export const PAGE_STOPPED_MESSAGE = "Something on this page tried to leave its s
 const KIT_SOURCE = buildKitSource({ vaultClientSource });
 
 /** What runs in the frame for an applet's code: an HTML note as written; a TSX/JSX note as its transpiled module, with React. */
-export const appletPage = (kind: CodeKind, content: string, js: string | null, name?: string): string => (kind === "html" ? content : modulePage(js ?? "", usesNote(content) ? reactNoteKitSource : reactKitSource, [], name));
+export const appletPage = (kind: CodeKind, content: string, js: string | null, name?: string): string => (kind === "html" ? content : modulePage(js ?? "", kitFor(content), [], name));
 
 /** The sealed srcdoc for an applet: CSP first, WebRTC removed, the kits, the look as it is now and the kit's sheets (so
  *  plain HTML and the parts are drawn in it from the first paint; later changes come as theme events), then the applet. */

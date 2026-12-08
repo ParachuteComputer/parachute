@@ -13,6 +13,11 @@ declare module "virtual:react-note-kit" {
   const source: string;
   export default source;
 }
+declare module "virtual:yaml-kit" {
+  /** The `yaml` package bundled to an IIFE that sets `window.__ParachuteYaml`: for an applet that imports it. */
+  const source: string;
+  export default source;
+}
 declare module "virtual:frame-kit" {
   /** The frame's bundle (src/frame/entry.tsx) as one script, and its styles. */
   const kit: { js: string; css: string };
