@@ -150,10 +150,12 @@ async function buildPage(kind: CodeKind, source: string, imports: readonly Impor
  *  this device's Allow is for exactly that release now (not revoked, not expired), worked out again from its own bytes,
  *  and it runs under its own fields, never the vault's now. `note`: the note it was asked to open, judged by its own
  *  `opens`. Null: the card, as before. */
-async function pinnedRelease(rec: VaultRecord, noteId: string, theirs: boolean, roles: readonly string[], note: Note | null): Promise<{ loaded: LoadedOk; keys: Keys } | null> {
+async function pinnedRelease(rec: VaultRecord, noteId: string, theirs: boolean, roles: readonly string[], note: Note | null, mode: ReturnType<typeof useGate>): Promise<{ loaded: LoadedOk; keys: Keys } | null> {
   const subject = subjectOf(rec.key, noteId);
   const r = grants.record(subject);
-  if (!r) return null;
+  // (allowed under the warning this device gives now: one allowed where applets were sealed asks again in approved code)
+  // (while the self-test hasn't said, nothing runs anyway: the screen decides once it has)
+  if (!r || (mode !== "closed" && runDecision(mode, "ok", grants.grantedUnder(subject)) !== "run")) return null;
   const kept = await approvedReleases().get(rec, noteId).catch(() => null);
   if (!kept || kept.code !== r.code || kept.scope !== r.scope) return null;
   const v = await verifyRelease(kept, { rec, recordId: noteId, theirs, isHub: hubCheck(), roles });
@@ -452,7 +454,7 @@ export default function AppletScreen() {
         // that decides, below)
         if (!o && !asShipped && !reviewingRef.current && grants.status(subjectOf(rec.key, n.id), scope, hash) !== "ok" && !(await approvedAlready(live, hash))) {
           if (!on) return;
-          const pin = await pinnedRelease(rec, n.id, notMine, roles, note);
+          const pin = await pinnedRelease(rec, n.id, notMine, roles, note, modeRef.current);
           if (!on) return;
           if (pin) {
             const running = was.current.loaded;
@@ -688,14 +690,17 @@ export default function AppletScreen() {
   const updateReady = pinned && !!updateKey && updateShown === updateKey;
   // the bar's dot on its place (shell/BottomBar.tsx): while a newer version waits for review
   useEffect(() => { if (rec && appletId && (updateReady || !update)) markUpdate(rec.key, appletId, updateReady); }, [updateReady, !update, rec?.key, appletId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (gone with the screen: nothing here would clear it once it is left)
+  useEffect(() => { const k = rec?.key, id = appletId; return () => { if (k && id) markUpdate(k, id, false); }; }, [rec?.key, appletId]);
   // revoked (here, or taken back on another device: the effect above forgets the grant) or run out: the release it
   // kept stops at once and is forgotten, and the screen reads the vault's version (the card)
+  // (also a release this device's mode no longer runs, allowed where applets were sealed: never left on "Opening…")
   useEffect(() => {
-    if (!pinned || !rec || !entry || status === "ok") return;
+    if (!pinned || granted || mode === "closed" || !rec || !entry) return;
     void approvedReleases().drop(rec, entry.noteId);
     setUpdate(null);
     setRecheck((n) => n + 1);
-  }, [pinned, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pinned, granted, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const runsOutAt = pinned && subject ? grants.record(subject)?.expires ?? null : null;
   useEffect(() => {
     if (!runsOutAt) return;
@@ -707,7 +712,7 @@ export default function AppletScreen() {
   const keepKey = granted && !official && !pinned && status === "ok" && loaded.state === "ok" && keys ? `${keys.scope}|${keys.html}|${loaded.asks}` : null;
   useEffect(() => {
     if (!keepKey || !rec || loaded.state !== "ok" || !keys) return;
-    void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks })).catch(() => {});
+    void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks }), subjectOf(rec.key, loaded.entry.noteId)).catch(() => {});
   }, [keepKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Review: the card for the vault's version, in place of the release (Allow runs it; Keep current goes back)
   const heldRelease = useRef<{ loaded: LoadedOk; keys: Keys; update: NonNullable<typeof update> } | null>(null);
@@ -724,9 +729,10 @@ export default function AppletScreen() {
     const h = heldRelease.current;
     heldRelease.current = null;
     setReviewing(false); reviewingRef.current = false;
-    if (!h) { keptCurrent.current = true; setRecheck((n) => n + 1); return; }
-    setSigned(null); setWaitedFor(null);
-    setLoaded(h.loaded); setKeys(h.keys); setUpdate({ ...h.update, settle: false });
+    keptCurrent.current = true;
+    if (h) { setSigned(null); setWaitedFor(null); setLoaded(h.loaded); setKeys(h.keys); setUpdate({ ...h.update, settle: false }); }
+    // read again: a version written while the card was up is the one that waits
+    setRecheck((n) => n + 1);
   };
   // allowed: the new version runs, and nothing is under review any more
   useEffect(() => { if (reviewing && granted) { setReviewing(false); reviewingRef.current = false; heldRelease.current = null; } }, [reviewing, granted]);
@@ -734,7 +740,8 @@ export default function AppletScreen() {
   // on a screen kept running would otherwise find it still filled in, and Allow would ask the unlock alone)
   useEffect(() => { setPasscode(""); }, [signedFor, granted]);
   // brought in at other code than this: the card is headed so, even where this device never allowed it
-  const pinMoved = !!brought && !!keys && brought.pointer.code !== keys.html;
+  // (not while the release this device allowed runs over a newer version: the pointer follows an Allow, never the release)
+  const pinMoved = !!brought && !!keys && !pinned && brought.pointer.code !== keys.html;
   // on the card: who changed the code, when, which version of the day it is (the note's kept versions, read once per
   // code shown, only for a card that says so), and an approval of other code this device read (approval fatigue: six
   // changes used to give six cards alike)
@@ -1304,7 +1311,7 @@ export default function AppletScreen() {
               .then((url) => goTo(url), (e: unknown) => setHubError(e instanceof Error ? e.message : "Your Parachute didn't answer."));
             return;
           }
-          if (shown) await approvedReleases().put(shown).catch(() => {});
+          if (shown) await approvedReleases().put(shown, subject).catch(() => {});
           grants.grant(subject, keys.scope, keys.html, mode === "approved-code" ? "approved-code" : "sealed", grantExpiry, asked);
           carryAllow(asked);
           // a review answered: read again, so a version written while the card was up waits over the one just allowed

@@ -76,7 +76,7 @@ describe("where releases are kept", () => {
   it("one per applet record: a new Allow's release takes the place of the one before", async () => {
     const s = createReleaseStore(memoryReleases());
     const r1 = await kept(), r2 = await kept({ ...v1, content: v1.content.replace("One", "Two") });
-    await s.put(r1); await s.put(r2);
+    await s.put(r1, "k-kitchen\u0000n-due"); await s.put(r2, "k-kitchen\u0000n-due");
     expect((await s.get(rec, "n-due"))?.code).toBe(r2.code);
     await s.drop(rec, "n-due");
     expect(await s.get(rec, "n-due")).toBeNull();
@@ -84,10 +84,21 @@ describe("where releases are kept", () => {
   it("too many: the oldest go; too big: not kept, so a change asks on the card", async () => {
     const s = createReleaseStore(memoryReleases());
     const r = await kept();
-    for (let i = 0; i <= RELEASES_ROWS; i++) await s.put(at({ ...r, record: `n${i}`, rec: { ...r.rec, id: `n${i}` } }, i));
+    for (let i = 0; i <= RELEASES_ROWS; i++) await s.put(at({ ...r, record: `n${i}`, rec: { ...r.rec, id: `n${i}` } }, i), `s${i}`);
     expect(await s.get(rec, "n0")).toBeNull();
     expect(await s.get(rec, `n${RELEASES_ROWS}`)).not.toBeNull();
-    await s.put({ ...r, size: RELEASE_MAX + 1 });
+    await s.put({ ...r, size: RELEASE_MAX + 1 }, "s");
+    expect(await s.get(rec, "n-due")).toBeNull();
+  });
+  it("pruned against the grants: a release whose Allow is gone, or is for other code now, isn't kept", async () => {
+    const s = createReleaseStore(memoryReleases());
+    const r = await kept(), other = { ...r, record: "n-other", rec: { ...r.rec, id: "n-other" } };
+    await s.put(r, "a"); await s.put(other, "b");
+    // "a" still allowed for exactly this code and grant key; "b" revoked
+    await s.prune((subject, code, scope) => subject === "a" && code === r.code && scope === r.scope);
+    expect(await s.get(rec, "n-due")).not.toBeNull();
+    expect(await s.get(rec, "n-other")).toBeNull();
+    await s.prune(() => false);
     expect(await s.get(rec, "n-due")).toBeNull();
   });
 });

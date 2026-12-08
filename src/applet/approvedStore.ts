@@ -24,6 +24,7 @@ import { asksOf } from "./approvals";
 import { subjectOf as approvalSubject } from "./approvalStore";
 import type { Imported } from "./resolveImports";
 import type { VaultRef } from "./vaultPick";
+import { deviceGrants } from "./grants";
 
 /** The applet's record as the hub gave it: what readApplet reads, and who made and wrote it (the card's history). */
 export type ReleaseRecord = {
@@ -100,26 +101,30 @@ export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId:
 
 // ── where they are kept ──
 
-export type ReleaseBackend = { all(): Promise<Release[]>; put(r: Release): Promise<void>; drop(id: string): Promise<void> };
-type Row = { id: string; release: Release };
+/** What eviction and pruning read of a release, without its code. `subject`: its grant's (grants.ts `subjectOf`). */
+export type ReleaseMeta = { id: string; subject: string; code: string; scope: string; at: string; size: number };
+export type ReleaseBackend = { get(id: string): Promise<Release | null>; list(): Promise<ReleaseMeta[]>; put(r: Release, meta: ReleaseMeta): Promise<void>; drop(id: string): Promise<void> };
 
 export const memoryReleases = (): ReleaseBackend => {
-  const m = new Map<string, Release>();
-  return { all: async () => [...m.values()], put: async (r) => { m.set(idOf(r), structuredClone(r)); }, drop: async (id) => { m.delete(id); } };
+  const m = new Map<string, { r: Release; meta: ReleaseMeta }>();
+  return { get: async (id) => (m.has(id) ? structuredClone(m.get(id)!.r) : null), list: async () => [...m.values()].map((x) => ({ ...x.meta })),
+    put: async (r, meta) => { m.set(meta.id, { r: structuredClone(r), meta: { ...meta } }); }, drop: async (id) => { m.delete(id); } };
 };
 
-const DB = "parachute.approved-releases.v1", STORE = "releases";
+const DB = "parachute.approved-releases.v1", RELEASES = "releases", META = "meta";
+/** IndexedDB: the releases in one store, and what eviction reads of them (no code) in another, written together. */
 export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
   let db: Promise<IDBDatabase> | null = null;
   const open = () => (db ??= new Promise<IDBDatabase>((res, rej) => {
     const r = idb.open(DB, 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore(STORE, { keyPath: "id" }); };
-    r.onsuccess = () => res(r.result);
+    r.onupgradeneeded = () => { r.result.createObjectStore(RELEASES); r.result.createObjectStore(META, { keyPath: "id" }); };
+    r.onsuccess = () => { const d = r.result; d.onversionchange = () => { d.close(); db = null; }; res(d); };
     r.onerror = () => { db = null; rej(r.error ?? new Error("approved releases can't be opened")); };
+    r.onblocked = () => { db = null; rej(new Error("approved releases are held by another tab")); };
   }));
-  const run = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> => {
-    const tx = (await open()).transaction(STORE, mode);
-    const req = f(tx.objectStore(STORE));
+  const run = async <T>(mode: IDBTransactionMode, f: (rel: IDBObjectStore, meta: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> => {
+    const tx = (await open()).transaction([RELEASES, META], mode);
+    const req = f(tx.objectStore(RELEASES), tx.objectStore(META));
     return new Promise<T | undefined>((res, rej) => {
       tx.oncomplete = () => res(req ? req.result : undefined);
       tx.onerror = () => rej(tx.error ?? new Error("approved releases can't be written"));
@@ -127,9 +132,10 @@ export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
     });
   };
   return {
-    all: async () => ((await run<Row[]>("readonly", (s) => s.getAll() as IDBRequest<Row[]>)) ?? []).map((x) => x.release),
-    put: async (r) => { await run("readwrite", (s) => { s.put({ id: idOf(r), release: r } satisfies Row); }); },
-    drop: async (id) => { await run("readwrite", (s) => { s.delete(id); }); },
+    get: async (id) => ((await run<Release | undefined>("readonly", (rel) => rel.get(id) as IDBRequest<Release | undefined>)) ?? null),
+    list: async () => (await run<ReleaseMeta[]>("readonly", (_, meta) => meta.getAll() as IDBRequest<ReleaseMeta[]>)) ?? [],
+    put: async (r, meta) => { await run("readwrite", (rel, m) => { rel.put(r, meta.id); m.put(meta); }); },
+    drop: async (id) => { await run("readwrite", (rel, m) => { rel.delete(id); m.delete(id); }); },
   };
 };
 
@@ -137,28 +143,45 @@ export function createReleaseStore(backend: ReleaseBackend) {
   return {
     /** The release kept for this record (one at most), or null. */
     async get(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<Release | null> {
-      const id = idOf({ origin: originOf(rec.issuer), vault: rec.vault, record: recordId });
-      return (await backend.all().catch(() => [] as Release[])).find((r) => idOf(r) === id) ?? null;
+      return backend.get(idOf({ origin: originOf(rec.issuer), vault: rec.vault, record: recordId })).catch(() => null);
     },
-    /** Kept in place of the one before it; the oldest others go while there are too many, or too much. */
-    async put(r: Release): Promise<void> {
-      if (r.size > RELEASE_MAX) { await backend.drop(idOf(r)); return; }
-      await backend.put(r);
-      const all = (await backend.all()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    /** Kept in place of the one before it (`subject`: its grant's); the oldest others go while there are too many, or
+     *  too much. The same release kept already: nothing written. */
+    async put(r: Release, subject: string): Promise<void> {
+      const id = idOf(r);
+      if (r.size > RELEASE_MAX) { await backend.drop(id); return; }
+      const was = (await backend.list()).find((m) => m.id === id);
+      if (was && was.code === r.code && was.scope === r.scope && was.subject === subject && (await backend.get(id))?.asks === r.asks) return;
+      await backend.put(r, { id, subject, code: r.code, scope: r.scope, at: r.at, size: r.size });
+      const all = (await backend.list()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       let total = 0;
-      for (const [i, x] of all.entries()) { total += x.size; if (idOf(x) !== idOf(r) && (i >= RELEASES_ROWS || total > RELEASES_MAX)) await backend.drop(idOf(x)); }
+      for (const [i, x] of all.entries()) { total += x.size; if (x.id !== id && (i >= RELEASES_ROWS || total > RELEASES_MAX)) await backend.drop(x.id); }
     },
     /** Revoked, taken back, signed out: what was approved here isn't kept. */
     async drop(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<void> {
       await backend.drop(idOf({ origin: originOf(rec.issuer), vault: rec.vault, record: recordId })).catch(() => {});
+    },
+    /** Every release this device no longer allows (`allows`: its grant still names that code and grant key) goes: after a
+     *  Revoke anywhere (Settings, a vault signed out of, a carried taking back) nothing approved is left behind. */
+    async prune(allows: (subject: string, code: string, scope: string) => boolean): Promise<void> {
+      for (const m of await backend.list().catch(() => [] as ReleaseMeta[])) if (!allows(m.subject, m.code, m.scope)) await backend.drop(m.id).catch(() => {});
     },
   };
 }
 export type ReleaseStore = ReturnType<typeof createReleaseStore>;
 
 let device: ReleaseStore | null = null;
-/** This device's releases: IndexedDB in a browser and the app's webview, memory without it. */
-export const approvedReleases = (): ReleaseStore => (device ??= createReleaseStore(typeof indexedDB === "undefined" ? memoryReleases() : browserReleases(indexedDB)));
+/** This device's releases: IndexedDB in a browser and the app's webview, memory without it. Pruned against the grants
+ *  as it opens and whenever a grant changes. */
+export const approvedReleases = (): ReleaseStore => {
+  if (device) return device;
+  const s = device = createReleaseStore(typeof indexedDB === "undefined" ? memoryReleases() : browserReleases(indexedDB));
+  const grants = deviceGrants();
+  const prune = () => void s.prune((subject, code, scope) => { const r = grants.record(subject); return !!r && r.code === code && r.scope === scope; });
+  grants.onChange(prune);
+  prune();
+  return s;
+};
 /** Tests: another backend. */
 export const setApprovedReleases = (s: ReleaseStore | null) => { device = s; };
 
