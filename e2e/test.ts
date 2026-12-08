@@ -22,7 +22,8 @@ const VAULTS = "parachute.vaults.v1";
 type Saved = { origins: { localStorage: { name: string; value: string }[] }[] };
 type Rotated = { access_token: string; refresh_token?: string; expires_in?: number };
 type Rec = { refreshToken?: string; accessToken: string; expiresAt?: number; tokenEndpoint?: string; clientId?: string };
-/** Longer than any spec's own time limit (e2e/still.spec.ts's run to 2 minutes, with its retry). */
+/** Longer than any spec that opens several browsers from one state runs (signed.spec's longest is 2 minutes): a browser
+ *  opened later in the same spec, and refreshed, rotates away a token the first one then never needs. */
 const FRESH_FOR = 5 * 60_000;
 
 /** One sign-in's refresh tokens as the hub rotated them in this run: every one seen, and the pair it gave last. */
@@ -84,8 +85,9 @@ async function freshen(file: string) {
     const at = expiresAt(r);
     if (!r.refreshToken || spentTokens.has(r.refreshToken) || !r.tokenEndpoint || !r.clientId || at === undefined || at - Date.now() > FRESH_FOR) continue;
     const res = await fetch(r.tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: r.refreshToken, client_id: r.clientId }).toString() });
-    // refused: left as it is, for the app to meet as a device would
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: r.refreshToken, client_id: r.clientId }).toString() }).catch(() => null);
+    // refused, or no answer: left as it is, for the app to meet as a device would
+    if (!res) { console.warn(`e2e/test.ts: a sign-in in ${file} wasn't refreshed: no answer`); continue; }
     if (!res.ok) { console.warn(`e2e/test.ts: a sign-in in ${file} wasn't refreshed: ${res.status}`); continue; }
     const t = await res.json() as Rotated;
     if (t?.access_token) keepRotation(r.refreshToken, t, ++answered);
