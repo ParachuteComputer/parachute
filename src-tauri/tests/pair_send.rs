@@ -141,7 +141,7 @@ async fn cancelling_while_the_unlock_shows_sends_nothing() {
     };
     tokio::time::sleep(Duration::from_millis(200)).await;
     sending.cancel(id, false).await;
-    pass.send(()).unwrap(); // the person passes the unlock after pressing Cancel
+    let _ = pass.send(()); // the person passes the unlock after pressing Cancel (if it was asked at all)
     let r = confirming.await.unwrap();
     assert!(r.is_err(), "nothing goes once cancelled");
     assert!(!read.load(Ordering::SeqCst), "the key isn't read");
@@ -271,4 +271,101 @@ async fn cancelling_while_the_key_is_read_sends_nothing() {
     assert!(r.is_err(), "nothing goes once cancelled");
     let e = got.await.unwrap().unwrap_err();
     assert!(e.contains("stopped the pairing"), "the other device got no key: {e}");
+}
+
+/// Stop after the key went (the other device has it, and hasn't said it kept it): the wait ends at once, and the words
+/// say the key went.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_after_the_key_went_says_so() {
+    setup();
+    let relay = relay().await;
+    let sending = Arc::new(SendState::default());
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    // the other device takes the key and then never says it kept it
+    let (arrived, has_it) = oneshot::channel::<()>();
+    let _other = tokio::spawn(pending.confirm(
+        move |_k| async move {
+            let _ = arrived.send(());
+            std::future::pending::<Result<(), String>>().await
+        },
+        oneshot::channel().1,
+    ));
+    let account = Keys::generate();
+    let confirming = {
+        let sending = sending.clone();
+        tokio::spawn(async move { sending.confirm(id, unlocked(), move || async move { Ok::<_, String>(account) }).await })
+    };
+    tokio::time::timeout(Duration::from_secs(10), has_it).await.expect("the key arrives").unwrap();
+    sending.cancel(id, false).await;
+    let r = tokio::time::timeout(Duration::from_secs(5), confirming).await.expect("the wait ends at once").unwrap();
+    assert_eq!(r.unwrap_err().message, "Your key was sent before the pairing stopped. Check the other device.");
+}
+
+/// The other device declined (its codes differed) while this side still showed the code: no unlock is asked, the key
+/// isn't read, nothing goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decline_that_came_while_the_code_showed_sends_nothing() {
+    setup();
+    let relay = relay().await;
+    let sending = SendState::default();
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    pending.cancel(true).await;
+    // the person reads the code a moment longer, then presses send
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let asked = Arc::new(AtomicBool::new(false));
+    let unlock = {
+        let asked = asked.clone();
+        async move {
+            asked.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    };
+    let read = Arc::new(AtomicBool::new(false));
+    let r = sending.confirm(id, unlock, key_of(&Keys::generate(), &read)).await.unwrap_err();
+    assert_eq!(r.message, "The other device stopped the pairing: the codes didn't match. Nothing was sent.");
+    assert!(!asked.load(Ordering::SeqCst), "no unlock asked");
+    assert!(!read.load(Ordering::SeqCst), "the key isn't read");
+    assert!(!sending.holds().await);
+}
+
+/// The other device declined (its codes differed) while this side's unlock showed: the key doesn't go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decline_that_came_during_the_unlock_sends_nothing() {
+    setup();
+    let relay = relay().await;
+    let sending = SendState::default();
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    // the other device's person says the codes differ while this side's unlock shows, then the unlock passes
+    let unlock = async move {
+        pending.cancel(true).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        Ok(())
+    };
+    let read = Arc::new(AtomicBool::new(false));
+    let r = sending.confirm(id, unlock, key_of(&Keys::generate(), &read)).await.unwrap_err();
+    assert_eq!(r.message, "The other device stopped the pairing: the codes didn't match. Nothing was sent.");
+    assert!(!read.load(Ordering::SeqCst), "the key isn't read once the other device declined");
+    assert!(!sending.holds().await);
+}
+
+/// The other device took the key but couldn't keep it: its reason shows, not a timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_devices_refusal_after_the_key_went_is_said() {
+    setup();
+    let relay = relay().await;
+    let sending = SendState::default();
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let pending = other_device(&link).await;
+    sending.code(id).await.unwrap();
+    let _other = tokio::spawn(pending.confirm(|_k| async move { Err::<(), _>("the key store refused".to_string()) }, oneshot::channel().1));
+    let read = Arc::new(AtomicBool::new(false));
+    let r = sending.confirm(id, unlocked(), key_of(&Keys::generate(), &read)).await.unwrap_err();
+    assert!(read.load(Ordering::SeqCst), "the key was read and sent");
+    assert_eq!(r.message, "Your key was sent. The other device stopped the pairing: something went wrong there. Check the other device.");
 }

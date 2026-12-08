@@ -373,7 +373,10 @@ pub async fn pair_cancel(pairing: State<'_, PairState>, id: u64, codes_differ: b
 pub const RELAY: &str = "wss://pairing.buzz.xyz";
 
 const TIMED_OUT: &str = "The pairing timed out. Start again.";
+/// How long each `Outgoing::declined` check listens before something goes.
+const DECLINE_WAIT: Duration = Duration::from_millis(100);
 const NOT_SENT: &str = "Nothing was sent.";
+const STOPPED_WORDS: &str = "The pairing was stopped.";
 
 /// The shared relay steps word things for the receiving side: say them for this one, where the person starts again
 /// here and nothing was kept because nothing was sent.
@@ -384,17 +387,17 @@ fn sender_words(why: String) -> String {
     why.replace(" Start again on the other device.", " Start again.")
 }
 
-/// Has this stop fired, or its sender gone (only a cancel or a newer step drops it)? Only an empty channel says go.
-fn stopped_now(mut rx: oneshot::Receiver<()>) -> bool {
+/// Has this stop fired, or its sender gone? Only an empty channel says go. The sending side's rule before anything secret
+/// goes (and between steps): only a cancel or a newer step drops the sender, so a gone sender is a stop. Once the key has
+/// gone, the wait for `complete` follows `next_or_stop`'s rule instead (a dropped sender is not a stop): there is nothing
+/// left to hold back, only an answer to wait for.
+fn stopped_now(rx: &mut oneshot::Receiver<()>) -> bool {
     !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-/// Has the person stopped (or has the stop gone, which only a cancel or a newer step does)? Only an empty channel says go.
+/// `stopped_now` for a step's stop, if it has one.
 fn stopped(stop: &mut Option<oneshot::Receiver<()>>) -> bool {
-    match stop.as_mut() {
-        None => false,
-        Some(rx) => !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
-    }
+    stop.as_mut().is_some_and(stopped_now)
 }
 
 /// The next pairing event, unless the person stops first. A dropped stop sender is not a stop (see `Pending::next_or_stop`).
@@ -448,6 +451,41 @@ impl Outgoing {
         }
     }
 
+    /// Has the other device declined, or the relay ended the pairing, since anyone last listened? Nobody reads the
+    /// connection between steps (the code on screen, the unlock), so an abort can wait there unread: read what has come
+    /// within `DECLINE_WAIT` (best effort: a decline still on its way after that isn't seen), before anything goes.
+    /// Other messages are skipped, and can't stretch the wait.
+    pub async fn declined(&mut self) -> Result<(), String> {
+        let until = Instant::now() + DECLINE_WAIT.min(remaining(self.deadline).map_err(|_| format!("{TIMED_OUT} {NOT_SENT}"))?);
+        loop {
+            let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { return Ok(()) };
+            match self.conn.next_event(left).await {
+                Ok(RelayMessage::Event { subscription_id, event }) if subscription_id == SUB_ID => {
+                    if let Ok(reason) = self.session.handle_abort(&event) {
+                        return Err(format!("The other device stopped the pairing: {}. {NOT_SENT}", abort_text(reason)));
+                    }
+                }
+                Ok(RelayMessage::Ok(ok)) if !ok.accepted => return Err(format!("The pairing relay refused a message. {NOT_SENT}")),
+                Ok(RelayMessage::Closed { subscription_id, .. }) if subscription_id == SUB_ID => {
+                    return Err(format!("The pairing relay closed the pairing. {NOT_SENT}"))
+                }
+                Ok(_) | Err(WsClientError::Json(_) | WsClientError::UnexpectedMessage(_)) => {}
+                Err(WsClientError::Timeout) => return Ok(()),
+                Err(e) => return Err(format!("{} {NOT_SENT}", ws(e))),
+            }
+        }
+    }
+
+    /// Still on: not declined (the other device, the relay), not stopped by the person? If not, why, and what to tell
+    /// the other device.
+    async fn still_on(&mut self, stop: &mut Option<oneshot::Receiver<()>>) -> Result<(), (AbortReason, String)> {
+        self.declined().await.map_err(|why| (AbortReason::ProtocolError, why))?;
+        if stopped(stop) {
+            return Err((AbortReason::UserDenied, format!("{STOPPED_WORDS} {NOT_SENT}")));
+        }
+        Ok(())
+    }
+
     /// Whether the other device has answered (its code is known): only then can the key go.
     pub fn answered(&self) -> bool {
         matches!(self.session.state(), SessionState::Confirming)
@@ -458,23 +496,25 @@ impl Outgoing {
     pub async fn send(mut self, nsec: Zeroizing<String>, mut stop: Option<oneshot::Receiver<()>>) -> Result<(), String> {
         let mut sent = false;
         let result = self.transfer(nsec, &mut sent, &mut stop).await;
-        if let Err(why) = &result {
-            let reason = if why == STOPPED { AbortReason::UserDenied } else { AbortReason::ProtocolError };
-            if !matches!(self.session.state(), SessionState::Aborted | SessionState::Completed) {
-                if let Ok(Some(ev)) = self.session.abort(reason) {
-                    let _ = publish(&mut self.conn, &ev).await;
-                }
-            }
-        }
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
+        // the other device said no (its abort), rather than going quiet
+        let refused = matches!(self.session.state(), SessionState::Aborted);
+        let reason = match &result {
+            Err(why) if why == STOPPED => Some(AbortReason::UserDenied),
+            Err(_) => Some(AbortReason::ProtocolError),
+            Ok(()) => None,
+        };
+        self.end(reason).await;
         // once the key has gone, the words say so: the other device may have kept it
         result.map_err(|why| {
             if !sent {
                 sender_words(why)
             } else if why == STOPPED {
                 "Your key was sent before the pairing stopped. Check the other device.".into()
+            } else if refused {
+                // the other device's own reason (it declined, its codes differed, it couldn't keep it)
+                format!("Your key was sent. {why} Check the other device.")
             } else {
-                format!("Your key was sent, but the other device didn't say it kept it ({}). Check the other device.", sender_words(why).trim_end_matches('.'))
+                "Your key was sent, but the other device didn't say it kept it. Check the other device.".to_string()
             }
         })
     }
@@ -491,11 +531,17 @@ impl Outgoing {
             PairingError::SessionExpired => TIMED_OUT.to_string(),
             _ => format!("The pairing couldn't continue. {NOT_SENT}"),
         })?;
-        // the last moment to stop: a Cancel since the unlock (while the key was read) sends nothing
+        // a decline, or a Cancel since the unlock (while the key was read), sends nothing
+        self.declined().await?;
         if stopped(stop) {
             return Err(STOPPED.into());
         }
         publish(&mut self.conn, &confirm).await?;
+        // the last moment to stop: the code's confirmation alone reveals nothing
+        self.declined().await?;
+        if stopped(stop) {
+            return Err(STOPPED.into());
+        }
         // from here the key may be on its way: a failed publish can still have reached the relay
         *sent = true;
         publish(&mut self.conn, &payload).await?;
@@ -511,9 +557,14 @@ impl Outgoing {
     }
 
     /// The person declined (codes differ, or cancel), or the pairing was left: tell the other device, if it answered.
-    pub async fn cancel(mut self, codes_differ: bool) {
-        let reason = if codes_differ { AbortReason::SasMismatch } else { AbortReason::UserDenied };
-        if let Ok(Some(ev)) = self.session.abort(reason) {
+    pub async fn cancel(self, codes_differ: bool) {
+        self.end(Some(if codes_differ { AbortReason::SasMismatch } else { AbortReason::UserDenied })).await;
+    }
+
+    /// End the pairing: tell the other device why (`reason`; buzz-core sends nothing once it's over, or before it
+    /// answered), then close the connection.
+    async fn end(mut self, reason: Option<AbortReason>) {
+        if let Some(Ok(Some(ev))) = reason.map(|r| self.session.abort(r)) {
             let _ = publish(&mut self.conn, &ev).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.disconnect()).await;
@@ -572,12 +623,12 @@ impl SendState {
     }
 
     /// Put pairing `id` back between steps, unless it was stopped meanwhile (then it is cancelled).
-    async fn put_back(&self, id: u64, out: Outgoing, stopped: oneshot::Receiver<()>) -> Result<(), String> {
+    async fn put_back(&self, id: u64, out: Outgoing, mut stopped: oneshot::Receiver<()>) -> Result<(), String> {
         let mut slot = self.idle.lock().await;
         let mut busy = self.busy.lock().await;
         let ours = matches!(*busy, Some((held, _)) if held == id);
         // read the stop while its sender is still in `busy` (taking it out closes the channel)
-        let fired = stopped_now(stopped);
+        let fired = stopped_now(&mut stopped);
         if ours {
             busy.take();
         }
@@ -633,17 +684,24 @@ impl SendState {
             self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
             return Err(refused(format!("The other device hasn't answered yet. {NOT_SENT}")));
         }
+        // the other device declined, or the person stopped, while the code showed: no unlock asked, no key read
+        let mut out = out;
+        let mut stop = Some(stopped);
+        if let Err((reason, why)) = out.still_on(&mut stop).await {
+            out.end(Some(reason)).await;
+            self.done(id).await;
+            return Err(refused(why));
+        }
         if let Err(r) = unlock.await {
-            self.put_back(id, out, stopped).await.map_err(|w| refused(sender_words(w)))?;
+            self.put_back(id, out, stop.take().expect("still_on keeps the stop")).await.map_err(|w| refused(sender_words(w)))?;
             return Err(r);
         }
-        // the person cancelled while the unlock showed: nothing is read, nothing goes (`send` checks again just before
-        // it publishes, for a Cancel while the key is read)
-        let mut stop = Some(stopped);
-        if self::stopped(&mut stop) {
-            out.cancel(false).await;
+        // the same after the unlock (it can take a while): nothing is read, nothing goes (`send` checks again just
+        // before it publishes, for a Cancel while the key is read)
+        if let Err((reason, why)) = out.still_on(&mut stop).await {
+            out.end(Some(reason)).await;
             self.done(id).await;
-            return Err(refused(format!("The pairing was stopped. {NOT_SENT}")));
+            return Err(refused(why));
         }
         let keys = match key().await {
             Ok(k) => k,
