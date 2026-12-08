@@ -86,7 +86,7 @@ declare module "parachute" {
     updatedBy?: string | null;
     updatedVia?: string | null;
     links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
-    /** asked with `named`, or read with `get`: who made it as a person reads it, and as the Made by filter tells people
+    /** asked with `named` (`get` gives `madeBy` alone): who made it as a person reads it, and as the Made by filter tells people
      *  apart (their stamp, their name, whether it was you, whether an AI or app of theirs) (T-641) */
     madeBy?: string;
     maker?: { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };

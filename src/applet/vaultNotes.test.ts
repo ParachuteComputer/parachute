@@ -181,6 +181,9 @@ describe("madeByChoices: Made by's people and their AIs (T-641)", () => {
   it("people with no name are told apart by number; one person seen twice is one choice", () => {
     const cs = api.madeByChoices([{ maker: m("u-x", "api") }, { maker: m("u-y", "api") }, { maker: m("u-x", "mcp") }]);
     expect(cs.map((c) => c.label)).toEqual(["Someone else", "Someone else (2)"]);
+    // two AIs of Bo's both named alike are two choices, told apart
+    const two = api.madeByChoices([{ maker: m("u-bo", "key:a", { person: "Bo", ai: true }), madeBy: "Bo's Claude (an app)" }, { maker: m("u-bo", "key:b", { person: "Bo", ai: true }), madeBy: "Bo's Claude (an app)" }]);
+    expect(two.map((c) => c.label)).toEqual(["Bo", "Bo's Claude (an app)", "Bo's Claude (an app) (2)"]);
   });
   it("a shared vault's row says who made it; one with no stamp, what is known of it", () => {
     expect(api.madeWords({ maker: m("u-me", "key:self", { you: true }), madeBy: "You, here" }, true)).toBe("You");

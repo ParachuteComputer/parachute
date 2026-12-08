@@ -325,4 +325,17 @@ describe("Vault notes view: folders come from the vault, each read when it opens
     expect(region.textContent).toContain("Tomato trellis");
     expect(region.querySelector(".sect")).toBeNull();
   });
+
+  // last: it leaves the applet asking without `named` for the rest of this file, as on the older app it stands for
+  it("an app from before Made by (T-641) refuses `named` as bad params: the notes still show, asked as before", async () => {
+    queryFn.mockReset().mockImplementation(async (v: string, q: { named?: boolean }) => {
+      if (q.named) throw Object.assign(new Error("bad_params"), { code: "bad_params" });
+      return hubQuery(v, q as never);
+    });
+    render(<Vault />);
+    const region = await section();
+    await waitFor(() => expect(region.textContent).toContain("Wifi password"));
+    expect(screen.queryByRole("group", { name: "Made by" })).toBeNull();
+  });
 });
+

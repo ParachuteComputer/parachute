@@ -127,7 +127,7 @@ const noName = (e: unknown) => [404, 405, 501].includes((e as { status?: number 
  * keeps none; any other failure is the caller's to say.
  */
 export async function accountName(rec: VaultRecord): Promise<{ supported: boolean; name: string | null }> {
-  if (!sharesByEmail(rec)) return { supported: false, name: savedFrom() };
+  if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return { supported: false, name: savedFrom() };
   try {
     const r = await cloudCall<Record<string, unknown> | null>(rec, "GET", "", undefined, "/account");
     if (r && typeof r === "object" && "display_name" in r) {

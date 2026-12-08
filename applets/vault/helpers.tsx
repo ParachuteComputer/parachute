@@ -255,9 +255,11 @@ export function madeByChoices(rows: readonly { maker?: Maker; madeBy?: string }[
   for (const p of [...you, ...others]) {
     const label = p.you ? "You" : p.name ?? (++unnamed > 1 ? `Someone else (${unnamed})` : "Someone else");
     out.push({ key: `p:${p.by}`, label, by: p.by, you: p.you, ai: false, ...(p.ais.size ? { notVia: [...p.ais.keys()] } : {}) });
-    for (const [via, name] of [...p.ais].sort((a, b) => a[1].localeCompare(b[1]))) out.push({ key: `w:${p.by}|${via}`, label: name, by: p.by, via, you: p.you, ai: true });
+    for (const [via, name] of [...p.ais].sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))) out.push({ key: `w:${p.by}|${via}`, label: name, by: p.by, via, you: p.you, ai: true });
   }
-  return out;
+  // two choices that read alike (two AIs of one name, two people of one name) are numbered, the first kept bare
+  const n = new Map<string, number>();
+  return out.map((c) => { const k = (n.get(c.label) ?? 0) + 1; n.set(c.label, k); return k > 1 ? { ...c, label: `${c.label} (${k})` } : c; });
 }
 /** What a row of a shared vault's list says made it: "You" for the person (any device of theirs), an AI or app by its
  *  name ("Bo's Claude"), someone else by theirs; a note the hub stamped no maker on, what is known of it. Nothing where

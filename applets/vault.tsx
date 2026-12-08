@@ -235,13 +235,26 @@ async function notesFrom(vault: string, offset: number, where: { path?: string; 
   let more = true;
   const made = where.made;
   for (let i = 0; i < 4 && rows.length < 30 && more; i++) {
-    const x: { records: Rec[]; more: boolean; read?: number } = await vaults.query(vault, { limit: 50, offset, named: true, ...(where.path ? { path: where.path } : {}), ...(where.outside?.length ? { outside: where.outside } : {}),
+    const x: { records: Rec[]; more: boolean; read?: number } = await query(vault, { limit: 50, offset, ...(where.path ? { path: where.path } : {}), ...(where.outside?.length ? { outside: where.outside } : {}),
       ...(made ? { createdBy: made.by, ...(made.via ? { createdVia: made.via } : {}) } : {}) });
-    rows.push(...x.records.filter((r) => !r.own && !(made?.notVia && r.createdVia && made.notVia.includes(r.createdVia))));
+    // (checked here too: a hub that stamps writes but predates the filter would answer everyone's)
+    rows.push(...x.records.filter((r) => !r.own && !(made && (r.createdBy !== made.by || (made.via && r.createdVia !== made.via) || (made.notVia && r.createdVia && made.notVia.includes(r.createdVia))))));
     more = x.more;
     offset += x.read ?? x.records.length;
   }
   return { rows, next: more ? offset : null };
+}
+
+/** The app answers who made each note (`named`) and filters by maker since T-641; an older app refuses either as bad
+ *  params, and then Vault asks as before (its rows say no maker, and Made by doesn't show). */
+let namedOk = true;
+async function query(vault: string, q: Record<string, unknown>): Promise<{ records: Rec[]; more: boolean; read?: number }> {
+  if (namedOk) {
+    try { return await vaults.query(vault, { ...q, named: true }); }
+    catch (e) { if ((e as { code?: string })?.code !== "bad_params") throw e; namedOk = false; }
+  }
+  if (q.createdBy !== undefined) return { records: [], more: false, read: 0 };
+  return vaults.query(vault, q);
 }
 
 /** A note a [[wikilink]] was followed from: its name (Back says it) and how far down it was read. */
@@ -290,7 +303,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   const [pick, setPick] = useState<MadeBy | null>(null);
   const pickRef = useRef(pick);
   pickRef.current = pick;
-  const [byMade, setByMade] = useState<{ key: string; rows: Rec[]; next: number | null; busy: boolean } | null>(null);
+  const [byMade, setByMade] = useState<{ key: string; rows: Rec[]; next: number | null; busy: boolean; failed?: unknown } | null>(null);
   const makers = useRef(new Map<string, Pick<Rec, "maker" | "madeBy">>());
   // what is typed in the search stays with what it found, across a note opened from it and back
   const [q, setQ] = useState("");
@@ -393,8 +406,12 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   /** What the person picked under Made by, read again (its first page). */
   const readMade = (m: MadeBy | null = pickRef.current): Promise<void> => {
     if (!m) return Promise.resolve();
-    return notesFrom(v.key, 0, { made: m }).then(({ rows: page, next: n }) => { if (pickRef.current?.key === m.key) setByMade({ key: m.key, rows: page, next: n, busy: false }); },
-      (e: unknown) => { if (pickRef.current?.key !== m.key) return; toast(`${m.label}'s notes couldn't be read: ${said(e)}`, { error: true }); setByMade((was) => was ?? { key: m.key, rows: [], next: null, busy: false }); });
+    // (a read again lays the first page over what was read further down, as the list's own does)
+    return notesFrom(v.key, 0, { made: m }).then(({ rows: page, next: n }) => { if (pickRef.current?.key === m.key) setByMade((was) => {
+      const same = was && was.key === m.key && !was.failed ? was : null;
+      return { key: m.key, rows: mergeHead(page, same?.rows ?? null, !!same && n !== null), next: same && same.next !== null && n !== null ? Math.max(same.next, n) : n, busy: false };
+    }); },
+      (e: unknown) => { if (pickRef.current?.key !== m.key) return; setByMade((was) => (was && was.key === m.key && !was.failed ? (toast(`Couldn't read ${m.label}'s notes again: ${said(e)}`, { error: true }), was) : { key: m.key, rows: [], next: null, busy: false, failed: e })); });
   };
   const olderMade = () => {
     const b = byMade, m = pick;
@@ -438,14 +455,16 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   // link or from Changes reads only itself (a frame's reads are counted: applet/contract.ts)
   const listed = wide || (record === null && fresh === null);
   useEffect(() => { setRows(null); setNext(null); setFolders(null); setParts({}); foldersRef.current = ""; folderNow.current = null; asked.current = new Set(); setPick(null); setByMade(null); makers.current = new Map(); }, [v.key]);
-  useEffect(() => { setByMade(null); if (pick && listed) void readMade(pick); }, [pick?.key, v.key, listed]);
+  // (a note opened from it and closed again finds it as it was: only another pick, or vault, reads it anew)
+  useEffect(() => { setByMade(null); }, [pick?.key, v.key]);
+  useEffect(() => { if (pick && listed && (!byMade || byMade.key !== pick.key)) void readMade(pick); }, [pick?.key, v.key, listed]);
   // who made the vault's newest notes, in every folder (a folder's notes are read only when it opens): one read a visit,
   // so Made by knows the people and AIs in a vault whose notes are all in folders
   // (read again when the vault's names for its people come: onFresh, below)
   const [, setMakersRead] = useState(0);
   const readMakers = () => {
     const key = v.key;
-    return vaults.query(key, { limit: 100, named: true }).then((x: { records: Rec[] }) => {
+    return query(key, { limit: 100 }).then((x: { records: Rec[] }) => {
       if (key !== vRef.current) return;
       for (const r of x.records) if (!r.own && r.maker?.by) makers.current.set(`${r.maker.by}|${r.maker.ai ? r.maker.via : ""}`, { maker: r.maker, madeBy: r.madeBy });
       setMakersRead((n) => n + 1);
@@ -473,8 +492,9 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, { ...p, rows: p.rows.filter((r) => r.id !== e.remove) }]))); }
       soon ??= setTimeout(() => { soon = null; void again(); }, 1000);
     });
-    // who made each note is drawn with the names known, and again when the vault's names for its people come (T-641)
-    const off = typeof onFresh === "function" ? onFresh((w) => { if (!w?.vaults) { void again(); void readMakers(); } }) : undefined;
+    // who made each note is drawn with the names known, and again when the vault's names for its people come (T-641;
+    // the list itself is read again by Page's onRefresh, which runs on fresh)
+    const off = typeof onFresh === "function" ? onFresh((w) => { if (!w?.vaults) void readMakers(); }) : undefined;
     return () => { stop(); off?.(); if (soon) clearTimeout(soon); };
   }, [v.key, listed]);
   useEffect(() => {
@@ -576,6 +596,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
           </div>}
           {found ? (found.length ? <List label="Found" rows={found.map((r) => row(r))} /> : <Empty>Nothing matches.</Empty>)
             : pick ? (!byMade ? <Loading>Reading {pick.you && !pick.ai ? "your" : `${pick.label}'s`} notes…</Loading>
+              : byMade.failed ? <ReadProblem error={byMade.failed} v={v} onRetry={() => { setByMade(null); void readMade(pick); }}>{`${pick.label}'s notes couldn't be read`}</ReadProblem>
               : !byMade.rows.length ? <Empty>{pick.you && !pick.ai ? "Nothing here was made by you yet." : `Nothing here was made by ${pick.label} yet.`}</Empty>
               : <section aria-label={`Made by ${pick.label}`}>
                   {madeDays.map((d, i) => <List key={d.day} label={d.day} rows={d.rows.map((r) => row(r, d.day))} more={i === madeDays.length - 1 && byMade.next !== null ? { label: "Older notes", onPress: olderMade, busy: byMade.busy } : undefined} />)}
@@ -1350,7 +1371,7 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     setEditing(res.formatted);
   };
   // the line at the note's head: what it is while it is read; while it is written, where the words are
-  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, true, isShared(v)).who}` : ""}`)
+  const say = editing === null ? (isNew ? `A new note in ${v.name}` : `${whereOf(r) ? `${whereOf(r)} · ` : ""}changed ${when.ago(r.updatedAt)}${r.changedBy ? ` · ${honestWho(r.changedBy, r, r.updatedAt === r.createdAt, isShared(v)).who}` : ""}`)
     : asking ? "Discard changes?"
     : state === "changed" ? "It changed somewhere else while you wrote. Your words are still here."
     : state === "failed" ? `Not saved yet: ${why}`
