@@ -384,17 +384,17 @@ fn sender_words(why: String) -> String {
     why.replace(" Start again on the other device.", " Start again.")
 }
 
-/// Has this stop fired, or its sender gone (only a cancel or a newer step drops it)? Only an empty channel says go.
-fn stopped_now(mut rx: oneshot::Receiver<()>) -> bool {
+/// Has this stop fired, or its sender gone? Only an empty channel says go. The sending side's rule before anything secret
+/// goes (and between steps): only a cancel or a newer step drops the sender, so a gone sender is a stop. Once the key has
+/// gone, the wait for `complete` follows `next_or_stop`'s rule instead (a dropped sender is not a stop): there is nothing
+/// left to hold back, only an answer to wait for.
+fn stopped_now(rx: &mut oneshot::Receiver<()>) -> bool {
     !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
 }
 
-/// Has the person stopped (or has the stop gone, which only a cancel or a newer step does)? Only an empty channel says go.
+/// `stopped_now` for a step's stop, if it has one.
 fn stopped(stop: &mut Option<oneshot::Receiver<()>>) -> bool {
-    match stop.as_mut() {
-        None => false,
-        Some(rx) => !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)),
-    }
+    stop.as_mut().is_some_and(stopped_now)
 }
 
 /// The next pairing event, unless the person stops first. A dropped stop sender is not a stop (see `Pending::next_or_stop`).
@@ -474,7 +474,7 @@ impl Outgoing {
             } else if why == STOPPED {
                 "Your key was sent before the pairing stopped. Check the other device.".into()
             } else {
-                format!("Your key was sent, but the other device didn't say it kept it ({}). Check the other device.", sender_words(why).trim_end_matches('.'))
+                "Your key was sent, but the other device didn't say it kept it. Check the other device.".to_string()
             }
         })
     }
@@ -572,12 +572,12 @@ impl SendState {
     }
 
     /// Put pairing `id` back between steps, unless it was stopped meanwhile (then it is cancelled).
-    async fn put_back(&self, id: u64, out: Outgoing, stopped: oneshot::Receiver<()>) -> Result<(), String> {
+    async fn put_back(&self, id: u64, out: Outgoing, mut stopped: oneshot::Receiver<()>) -> Result<(), String> {
         let mut slot = self.idle.lock().await;
         let mut busy = self.busy.lock().await;
         let ours = matches!(*busy, Some((held, _)) if held == id);
         // read the stop while its sender is still in `busy` (taking it out closes the channel)
-        let fired = stopped_now(stopped);
+        let fired = stopped_now(&mut stopped);
         if ours {
             busy.take();
         }

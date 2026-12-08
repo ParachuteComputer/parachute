@@ -14,7 +14,8 @@ const NPUB = npubEncode(getPublicKey(generateSecretKey()));
 const LINK = "nostrpair://aa?secret=00&relay=wss%3A%2F%2Fpairing.buzz.xyz&v=1";
 let held: string | null = NPUB;
 let passcodeKept = false;
-let unlock: "pass" | "cancel" | "busy" | "lost" | "hang" = "pass";
+let unlock: "pass" | "cancel" | "busy" | "lost" | "hang" | "bare" = "pass";
+let hung: ((e: unknown) => void) | null = null;
 let startFails = false;
 let answer: (sas: string) => void = () => {};
 const asked: { cmd: string; args?: Record<string, unknown> }[] = [];
@@ -31,7 +32,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>): Promis
       if (unlock === "cancel") throw { code: "unlock", message: "The device unlock was cancelled, so nothing was sent." };
       if (unlock === "busy") throw { code: "refused", message: "That was just cancelled. Try again in a moment." };
       if (unlock === "lost") throw { code: "pairing", message: "The pairing relay couldn't be reached." };
-      if (unlock === "hang") return new Promise(() => {});
+      if (unlock === "hang") return new Promise((_, reject) => { hung = reject; });
+      if (unlock === "bare") throw "invalid args `id` for command `pair_send_confirm`";
       return { npub: NPUB };
     case "pair_send_cancel": return undefined;
   }
@@ -117,16 +119,36 @@ describe("Pair another device", () => {
     expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
   });
 
-  it("offers no Cancel once the key may be on its way", async () => {
+  it("once the codes are confirmed, Stop asks the shell and shows what it says, never closing silently", async () => {
     unlock = "hang";
+    const closed = vi.fn();
+    render(<PairOut onClose={closed} />);
+    await flush();
+    await answered();
+    fireEvent.click(screen.getByRole("button", { name: "The codes match: send my key" }));
+    await flush();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "They're different" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await flush();
+    expect(calls("pair_send_cancel")[0].args).toEqual({ id: 1, codesDiffer: false });
+    expect(closed).not.toHaveBeenCalled();
+    // the shell answers the waiting confirm: its words show
+    await act(async () => { hung?.({ code: "pairing", message: "Your key was sent before the pairing stopped. Check the other device." }); });
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("Your key was sent before the pairing stopped. Check the other device.");
+    expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
+  });
+
+  it("an error without a gate's code ends the pairing", async () => {
+    unlock = "bare";
     render(<PairOut onClose={() => {}} />);
     await flush();
     await answered();
     fireEvent.click(screen.getByRole("button", { name: "The codes match: send my key" }));
     await flush();
-    expect(screen.getByRole("button", { name: "Waiting for the other device…" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "They're different" })).toBeNull();
+    expect(calls("pair_send_cancel")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
   });
 
   it("asks this device's passcode when it keeps one", async () => {
