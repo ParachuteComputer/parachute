@@ -5,10 +5,13 @@ import type { FrameVault } from "../../bridge/protocol";
 import { Empty } from "../../kit/parts";
 import { call } from "../bridge";
 import NoteRows from "./NoteRows";
+import { canWriteVault, isSharedVault } from "../vaultAccess";
 
 export const GUIDE = "https://parachute.computer/docs/use/start/";
 
 export default function EmptyVault({ v }: { v: FrameVault }) {
+  // one they may only read (someone else's, as Vault says it: applets/vault.tsx): nothing to start here
+  if (isSharedVault(v) && !canWriteVault(v)) return <Empty>Nothing written in {v.vault} yet.</Empty>;
   return (
     <>
       <Empty>A vault keeps your notes. You write here, and so can the AI you connect.</Empty>

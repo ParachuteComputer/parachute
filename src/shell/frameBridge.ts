@@ -45,9 +45,12 @@ export type HostDeps = {
   copy(text: string): Promise<boolean>;
   /** Open it (or, for a frame of the person's, ask first): whether it was opened. */
   openOut(url: string): Promise<boolean>;
-  /** Whose each vault is (vault/whose.ts), and the home vault's key. */
+  /** Whose each vault is (vault/whose.ts), the home vault's key, and what this device may do there. */
   whose?(r: VaultRecord): FrameVault["whose"];
   homeKey?(): string | null;
+  level?(r: VaultRecord): "read" | "write" | null;
+  may?(r: VaultRecord): "read" | "write" | null;
+  cloud?(r: VaultRecord): boolean;
   /** For errors from the vault: a message for the person (`vault`: the vault the call named, by this device's key). */
   message(e: unknown, vault?: string): string;
   now?: () => number;
@@ -56,10 +59,10 @@ export type HostDeps = {
 /** The addresses a link out may open: the web, mail and phone. */
 export const LINK_OUT = /^(https?:\/\/|mailto:|tel:)/i;
 
-export const frameVault = (r: VaultRecord, whose?: FrameVault["whose"], home?: boolean): FrameVault => {
+export const frameVault = (r: VaultRecord, whose?: FrameVault["whose"], home?: boolean, level?: "read" | "write" | null, may?: "read" | "write" | null, cloud?: boolean): FrameVault => {
   let host = r.issuer;
   try { host = new URL(r.issuer).host; } catch { /* as given */ }
-  return { key: r.key, vault: r.vault, host, issuer: r.issuer, hub: originOf(r.issuer), url: vaultUrlOf(r), ...(whose ? { whose } : {}), ...(home ? { home: true } : {}) };
+  return { key: r.key, vault: r.vault, host, issuer: r.issuer, hub: originOf(r.issuer), url: vaultUrlOf(r), ...(whose ? { whose } : {}), ...(home ? { home: true } : {}), ...(level !== undefined ? { level } : {}), ...(may ? { may } : {}), ...(cloud ? { cloud: true } : {}) };
 };
 
 const pathOf = (to: string) => new URL(to, "http://app.invalid").pathname;
@@ -91,7 +94,7 @@ export function createFrameHost(post: (m: unknown) => void, deps: HostDeps) {
       throw new Error("not_allowed");
     }
     switch (method) {
-      case "vaults.list": return deps.vaults().map((r) => frameVault(r, deps.whose?.(r), deps.homeKey?.() === r.key));
+      case "vaults.list": return deps.vaults().map((r) => frameVault(r, deps.whose?.(r), deps.homeKey?.() === r.key, deps.level?.(r), deps.may?.(r), deps.cloud?.(r)));
       case "vault.query": return deps.client(vault(p.vault as string)).queryNotes(p.query as Query);
       case "vault.note": {
         const rec = vault(p.vault as string);

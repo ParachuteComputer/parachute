@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import { Bar } from "../ui/Bar";
 import { useKey } from "../key/key";
 import { acceptWithCode, acceptWithKey, joinInvite, lookInvite, parseInviteLink, signInHubFor } from "../vault/sharing";
@@ -7,8 +8,38 @@ import { inShell } from "../vault/oauth";
 import { readHosted } from "../vault/hosted";
 import type { InviteView } from "../services/native";
 import { goTo } from "../vault/hubPage";
+import { openLinkOut } from "../shell/device";
+import { listVaults, originOf } from "../vault/store";
+import { isMine } from "../vault/whose";
+import { CLOUD } from "../vault/parachute";
 
 const hostOf = (hub: string) => hub.replace(/^https?:\/\//, "");
+const placeName = (hub: string, byEmail: boolean) =>
+  byEmail || hostOf(hub) === "my.parachute.computer" || hostOf(hub) === "cloud.parachute.computer" ? "Parachute Cloud" : hostOf(hub);
+
+const MAILED_KEY = "parachute.invite.mailed.v1";
+function readMailed(code: string): string | null {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(MAILED_KEY) ?? "null") as { code?: unknown; email?: unknown } | null;
+    return raw && raw.code === code && typeof raw.email === "string" ? raw.email : null;
+  } catch { return null; }
+}
+function writeMailed(code: string, email: string | null) {
+  try {
+    if (email) sessionStorage.setItem(MAILED_KEY, JSON.stringify({ code, email }));
+    else sessionStorage.removeItem(MAILED_KEY);
+  } catch { /* this page only */ }
+}
+/** Does this browser already hold the invited vault as the person's own? */
+function ownsInviteVault(inviteHub: string, vault: string, hostedHub: string | null, pageOrigin: string): boolean {
+  const hub = signInHubFor(inviteHub, hostedHub, pageOrigin);
+  const inviteOrigin = originOf(inviteHub);
+  return listVaults().some((v) => {
+    if (v.vault !== vault || !isMine(v)) return false;
+    const vOrigin = originOf(v.issuer);
+    return vOrigin === hub || vOrigin === inviteOrigin || (inviteOrigin === "https://my.parachute.computer" && vOrigin === CLOUD);
+  });
+}
 type Held = InviteView & { hub: string; code: string };
 
 /** The invite in this page's own address (`/invite#<code>`, the link Parachute Cloud mails), else null. */
@@ -26,6 +57,7 @@ export default function AcceptInvite() {
   const [link, setLink] = useState("");
   const [invite, setInvite] = useState<Held | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState(false);
   // accepted already (the sign-in after it is what's left): Accept again would find the invite used
   const [accepted, setAccepted] = useState(false);
@@ -36,11 +68,14 @@ export default function AcceptInvite() {
   const [signin, setSignin] = useState("");
 
   async function lookAt(at: { hub: string; code: string }) {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setExpired(false);
     try {
       const v = await lookInvite(at.hub, at.code);
-      if (!v) setError("That invite isn't open: it may be used, taken back or past its date. Ask for a new one.");
-      else setInvite({ ...v, ...at });
+      if (!v) { setExpired(true); setError("That invite isn't open: it may be used, taken back or past its date. Ask for a new one."); }
+      else {
+        setInvite({ ...v, ...at });
+        if (v.join === "email") setMailed(readMailed(at.code));
+      }
     } catch (x) { setError(x instanceof Error ? x.message : "That Parachute didn't answer."); } finally { setBusy(false); }
   }
 
@@ -57,7 +92,16 @@ export default function AcceptInvite() {
   async function join() {
     if (!invite) return;
     setBusy(true); setError(null);
-    try { setMailed((await joinInvite(invite.hub, invite.code)).email); } catch (x) { setError(signInWords(x)); } finally { setBusy(false); }
+    try {
+      const hostedHub = (await readHosted().catch(() => null))?.hub ?? null;
+      if (ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
+        setError(`This browser is signed in as ${invite.vault}'s owner. Open the invite in a private window or another browser to try it as ${invite.email ?? invite.name}.`);
+        return;
+      }
+      const { email } = await joinInvite(invite.hub, invite.code);
+      setMailed(email);
+      writeMailed(invite.code, email);
+    } catch (x) { setError(signInWords(x)); } finally { setBusy(false); }
   }
 
   async function openWithCode(e: FormEvent) {
@@ -65,11 +109,17 @@ export default function AcceptInvite() {
     if (!invite) return;
     setBusy(true); setError(null);
     try {
+      const hostedHub = (await readHosted().catch(() => null))?.hub ?? null;
+      if (ownsInviteVault(invite.hub, invite.vault, hostedHub, window.location.origin)) {
+        setBusy(false);
+        setError(`This browser is signed in as ${invite.vault}'s owner. Open the invite in a private window or another browser to try it as ${invite.email ?? invite.name}.`);
+        return;
+      }
       // accepted on the invite's own origin, where Cloud keeps a person's sign-in (my., or staging's one origin); the
       // notebook is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
       const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
-      const hub = signInHubFor(invite.hub, (await readHosted())?.hub ?? null, window.location.origin);
-      if (r) setAccepted(true);
+      const hub = signInHubFor(invite.hub, hostedHub, window.location.origin);
+      if (r) { setAccepted(true); writeMailed(invite.code, null); }
       // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
       const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
@@ -112,9 +162,10 @@ export default function AcceptInvite() {
   const can = invite?.can === "read" ? "You can read everything in it." : "You can read and change everything in it.";
   return (
     <main className="screen">
-      <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/settings/vaults" />
+      <Bar title={byEmail ? "An invite" : "Accept an invite"} back="/" />
       {!invite ? (fromAddress() ? <section className="card stack" aria-label="The invite">
         {error ? <p className="error" role="alert">{error}</p> : <p>Reading the invite…</p>}
+        {expired && <p><Link className="secondary" to="/">Already joined? Open Parachute</Link></p>}
       </section> : <form className="card stack" onSubmit={read}>
         <label className="field">
           <span>The invite link</span>
@@ -122,13 +173,17 @@ export default function AcceptInvite() {
             value={link} onChange={(e) => setLink(e.target.value)} aria-invalid={!!error} aria-describedby={error ? "accept-error" : undefined} />
         </label>
         {error && <p className="error" id="accept-error" role="alert">{error}</p>}
+        {expired && <p><Link className="secondary" to="/">Already joined? Open Parachute</Link></p>}
         <button className="primary" type="submit" disabled={busy || !link.trim()}>{busy ? "Reading it…" : "Read the invite"}</button>
       </form>) : byEmail ? <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {hostOf(invite.hub)}.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, true)}.</p>
         {/* read only: there are no changes of theirs to name */}
         <p>{invite.can === "read" ? `You can read everything in it, and ${invite.from ?? "its owner"} can end your access any time.`
           : `${can} Your changes show under the name ${invite.name}, and ${invite.from ?? "its owner"} can end your access any time.`}</p>
-        {inShell() ? <p>Open this invite in your browser for now: on Parachute Cloud, a vault shared with you opens there.</p>
+        {inShell() ? <>
+          <p>Open this invite in your browser for now: on Parachute Cloud, a vault shared with you opens there.</p>
+          <button className="primary" type="button" onClick={() => void openLinkOut(`${invite.hub}/invite#${invite.code}`).catch(() => undefined)}>Open in browser</button>
+        </>
           : !mailed ? <>
             {error && <p className="error" role="alert">{error}</p>}
             <button className="primary" type="button" disabled={busy} onClick={() => void join()}>{busy ? "Sending…" : `Join as ${invite.email}`}</button>
@@ -144,7 +199,7 @@ export default function AcceptInvite() {
             <button className="secondary" type="button" disabled={busy} onClick={() => void join()}>Send a new code</button>
           </form>}
       </section> : <section className="card stack" aria-label="The invite">
-        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {hostOf(invite.hub)}.</p>
+        <p className="lead">{invite.from ?? "Someone"} invites you to <strong>{invite.vault}</strong>, a vault on {placeName(invite.hub, false)}.</p>
         <p>You can read and change everything in it. Your changes show as {invite.name}'s{invite.from ? `, and ${invite.from} can end your access any time` : ""}.</p>
         {error && <p className="error" role="alert">{error}</p>}
         {accepted

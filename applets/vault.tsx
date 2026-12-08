@@ -157,20 +157,21 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const hide = (ref: string, hidden: boolean) => { setBusy(ref); (vaults as any).hide(ref, hidden).then(again, (e: unknown) => quiet(e, hidden ? "Not hidden" : "Not shown")).finally(() => setBusy(null)); };
   const newVault = () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New vault didn't open")); };
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
-  type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null };
+  type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null; browserOnly?: boolean };
   const ownShared = useOwnShared(list);
   const held = (v: Held): Line => ({ ref: v.ref ?? v.key, name: v.name, hidden: !!v.hidden, shared: !v.mine || !!ownShared[v.key],
     meta: [placeOf(v, list), v.mine ? (v.home ? "main" : ownShared[v.key] ? "shared" : "") : v.may === "write" ? "you can change it" : v.may === "read" ? "you can read it" : ""].filter(Boolean).join(" · "),
     // (a shared vault held here says what its AI may do on its Sharing screen)
     onPress: () => onOpen(v.key), page: null });
   const other = (o: Other): Line => ({ ref: o.ref, name: o.name, hidden: o.hidden, shared: !o.mine,
-    meta: o.elsewhere ? `on ${o.host} · through your AI` : o.mine ? "" : o.may === "write" ? "you can change it" : o.may === "read" ? "you can read it" : "",
-    aside: o.elsewhere ? undefined : "not opened here", onPress: o.elsewhere ? undefined : () => openOther(o), page: o.elsewhere ? o.page : null });
+    meta: o.browserOnly ? [o.may === "write" ? "you can change it" : o.may === "read" ? "you can read it" : "", "Opens in your browser for now"].filter(Boolean).join(" · ")
+      : o.elsewhere ? `on ${o.host} · through your AI` : o.mine ? "" : o.may === "write" ? "you can change it" : o.may === "read" ? "you can read it" : "",
+    aside: o.elsewhere || o.browserOnly ? undefined : "not opened here", onPress: o.elsewhere || o.browserOnly ? undefined : () => openOther(o), page: o.elsewhere || o.browserOnly ? o.page : null, browserOnly: o.browserOnly });
   const yours = [...list.filter((v) => v.mine).map(held), ...others.filter((o) => o.mine).map(other)];
   const theirs = [...list.filter((v) => !v.mine).map(held), ...others.filter((o) => !o.mine).map(other)];
   const hidden = [...yours, ...theirs].filter((l) => l.hidden);
   // a tap opens a vault; while hiding, each row has Hide instead
-  const page = (l: Line) => (l.page ? <Button small kind="quiet" onClick={() => void links_.follow(l.page!)}>What your AI may do there</Button> : undefined);
+  const page = (l: Line) => (l.page ? <Button small kind="quiet" onClick={() => void links_.follow(l.page!)}>{l.browserOnly ? "Open in browser" : "What your AI may do there"}</Button> : undefined);
   const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, glyph: l.shared ? "◎" : "○", title: l.name, meta: l.meta, data: { vault: l.name },
     ...(hiding ? { aside: <Button small kind="quiet" aria-label={`Hide ${l.name}`} busy={busy === l.ref} disabled={busy !== null} onClick={() => hide(l.ref, true)}>Hide</Button> }
       : { aside: l.onPress ? l.aside : page(l), ...(l.onPress ? { onPress: l.onPress } : {}) }) }));

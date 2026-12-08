@@ -10,13 +10,15 @@ export type Held = { key: string; name: string; host: string; mine: boolean; hom
   /** T-476, absent from an older app: its hub and name (how a hidden vault is named); someone else's: what the person may
    *  do there, as its door said (absent: not said); hidden from this list by the person; where they say what their AI
    *  may do in it */
-  ref?: string; may?: "read" | "write"; hidden?: boolean; aiPage?: string };
+  ref?: string; may?: "read" | "write"; hidden?: boolean; aiPage?: string; browserInvite?: string };
 /** A vault the person reaches that this device doesn't hold (T-476): one of theirs not opened here, one shared with them,
  *  or one on another Parachute their AI reaches (`elsewhere`, not opened in the app yet). */
-export type Other = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null };
-/** May the person change notes here: their own, or held for writing, or someone else's whose door didn't say "read only"
- *  (the first change asks for write, and the door refuses it where they may only read: MAP gap 5). */
-export const mayChange = (v: Pick<Held, "mine" | "level" | "may">) => v.mine || v.level === "write" || v.may !== "read";
+export type Other = { ref: string; name: string; host: string; mine: boolean; may: "read" | "write" | null; hidden: boolean; elsewhere: boolean; page: string | null; browserOnly?: boolean };
+/** May the person change notes here: their own, or held for writing, or someone else's whose door allows writing
+ *  (on Cloud, someone else's vault held for reading defaults to read-only until Cloud says otherwise; on a box,
+ *  the first change asks for write and the door refuses it where they may only read: MAP gap 5). */
+export const mayChange = (v: Pick<Held, "mine" | "level" | "may" | "cloud">) =>
+  v.mine || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
 export type Rec = { id: string; path: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
@@ -83,7 +85,7 @@ export function ReadProblem({ error, v, onRetry, children }: { error: unknown; v
     const signIn = (app as { signInAgain?: (o?: { vault?: string; settings?: boolean }) => Promise<boolean> }).signInAgain;
     const go = () => { if (typeof signIn === "function") void signIn(v.key ? { vault: v.key } : {}).catch(() => false); };
     // the app's Sign in again opens this vault's row in Settings › Vaults, which has Sign out too: one action, as the app's screens
-    const action = typeof signIn === "function" ? <Button kind="primary" small onClick={() => go()}>Sign in again</Button> : undefined;
+    const action = typeof signIn === "function" ? <Button kind="primary" small onClick={() => go()}>{v.mine ? "Sign in again" : "Remove from this device"}</Button> : undefined;
     return <Problem onRetry={onRetry} action={action}>{v.mine
       ? `Parachute's sign-in to ${v.name} has ended.`
       : `You no longer reach ${v.name}. Its owner may have ended your access.`}</Problem>;

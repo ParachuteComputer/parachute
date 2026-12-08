@@ -2,7 +2,7 @@ import { takeWanted } from "../links/wanted";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Bar } from "../ui/Bar";
-import { dropPending, peekPending, PendingApprovalError } from "../vault/oauth";
+import { dropPending, inShell, peekPending, PendingApprovalError } from "../vault/oauth";
 import { finishStep, signInWords, type FirstVault as First, type VaultPick } from "../vault/signInFlow";
 import FirstVault from "./FirstVault";
 import PickVaults from "./PickVaults";
@@ -10,6 +10,7 @@ import { afterSignIn, listWaiting } from "../shell/parachutes";
 import { homeVault } from "../shell/frameSource";
 import { listVaults } from "../vault/store";
 import { hostedNow } from "../vault/hosted";
+import { CLOUD } from "../vault/parachute";
 import { markTap } from "../open/mark";
 import { goTo } from "../vault/hubPage";
 
@@ -39,13 +40,17 @@ export default function OAuthCallback() {
     if (once.current) return;
     once.current = true;
     const code = params.get("code"), state = params.get("state"), denied = params.get("error");
+    const pending = peekPending(state);
     // where the ask came from: the way back after a no, too
     // (with no vault held there is nowhere inside to go back to: the first screen)
-    const from = listVaults().length ? peekPending(state)?.back ?? null : null;
+    const from = listVaults().length ? pending?.back ?? null : null;
     setBack(from);
     if (denied) {
+      const cloud = pending?.parachute.door === "cloud" || pending?.issuer === CLOUD || params.get("iss") === CLOUD || !!hostedNow()?.cloud;
       dropPending();
-      setError(denied === "access_denied" ? "You said no on your Parachute. Nothing changed." : "Your Parachute stopped the sign-in. Nothing changed.");
+      setError(denied === "access_denied" ? "You said no on your Parachute. Nothing changed."
+        : denied === "invalid_scope" && cloud && inShell() ? "Parachute Cloud opens a vault shared with you in the browser for now."
+        : "Your Parachute stopped the sign-in. Nothing changed.");
       return;
     }
     if (!code || !state) { setError("This page needs a sign-in from your Parachute."); return; }
@@ -90,7 +95,7 @@ export default function OAuthCallback() {
         </> : error ? <>
           <p className="error" role="alert">{error}</p>
           {/* in this page's place: the screen they go to has no spent sign-in page behind its Back */}
-          {back ? <Link to={back} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
+          {back ? <Link to={back} state={error ? { error } : undefined} replace>Go back</Link> : listVaults().length ? <Link to="/applets" replace>Open your applets</Link> : <Link to={hostedNow()?.cloud ? "/" : "/add"} replace>Try again</Link>}
         </> : <p>{saying}</p>}
       </div>}
     </main>

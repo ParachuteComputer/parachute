@@ -95,7 +95,7 @@ export type Pending = {
   /** whose the person said it is, on Add a Parachute (vault/whose.ts): kept when the sign-in comes back */
   whose?: "mine" | "theirs";
   /** step "list" for New vault (T-476): the vault to make with the listing's token, and the person's line for it */
-  make?: { name: string; line?: string; move?: { from: string; folder: string } };
+  make?: { name: string; line?: string; move?: { from: string; folder: string }; share?: boolean };
   /** step "open" of a vault just made: the person's line for it, told to its door once it is open (vault/words.ts) */
   say?: string;
   /** step "open" of a vault just made by Share this folder: move this folder of that vault (its key) into it */

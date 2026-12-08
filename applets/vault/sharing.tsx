@@ -3,7 +3,8 @@ import { app, Button, Field, link as links_, List, Loading, onShown, Page, Probl
 import { Held, peopleKnown, Other, Rec, TypeRow, label, quiet, refused, said, shown } from "./helpers";
 
 /** A person in a vault, as its owner sees them (the hub's `list-access`, signed by the person's key). */
-type PeopleNow = { people: { key: string; name: string | null; role: string }[]; invites: { id: string; name: string; expires_at: string }[]; from?: string | null }
+type PendingInvite = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
+type PeopleNow = { people: { key: string; name: string | null; role: string; email?: string; signsIn?: "email" | "key" }[]; invites: PendingInvite[]; from?: string | null; byEmail?: boolean }
   | { people: null; why: "no_key" | "not_owner" | "no_hub" | "unknown_key" };
 const roleWords = (role: string) => (role === "member" ? "reads and changes everything" : role === "read" ? "reads everything" : "runs this vault with you");
 const shortKey = (k: string) => `${k.slice(0, 8)}…`;
@@ -23,7 +24,7 @@ function usePeople(v: Held) {
   const [now, setNow] = useState<PeopleNow | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const ask = (vaults as { people?: (k: string) => Promise<PeopleNow> }).people;
-  const on = typeof ask === "function" && v.mine;
+  const on = typeof ask === "function" && v.mine && !v.browserInvite;
   // an answer for a vault no longer shown is dropped
   const current = useRef(v.key);
   const load = () => {
@@ -96,9 +97,10 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   const [from, setFrom] = useState<string | null>(null);
   const [made, setMade] = useState<{ id: string; name: string; url: string; until: string } | null>(null);
   const [sent, setSent] = useState<{ name: string; email: string; until: string } | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
   useEffect(() => {
     let on = true;
-    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null); setSent(null);
+    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null); setSent(null); setResending(null);
     const ask = (vaults as { hubs?: () => Promise<{ address: string | null; vaults: string[] }[]> }).hubs;
     if (typeof ask === "function") ask().then((hs) => { if (on) setOne(hs.find((h) => h.vaults.includes(v.key))?.address ?? null); }, () => {});
     return () => { on = false; };
@@ -162,10 +164,40 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         didEnd({ key: p.key, group: "people", title: name }, vault);
         toast(r?.ended === false ? "Already ended." : `${p.name ? `${p.name}'s` : "Their"} access is ended.`);
         return Promise.all([reach.load(), people.load()]);
-      }, (e: unknown) => quiet(e, "Not ended")), p.name || np?.byEmail ? null : p.key) };
+      }, (e: unknown) => { quiet(e, "Not ended"); return Promise.all([reach.load(), people.load()]); }), p.name || np?.byEmail ? null : p.key) };
     }),
-    ...(np?.invites ?? []).map((i) => ({ key: i.id, title: i.name, meta: i.email ? `invited · ${i.email} · until ${when.date(i.expires_at)}` : `invited · the link works once, until ${when.date(i.expires_at)}`,
-      aside: <Button small kind="quiet" aria-label={`Take back the invite for ${i.name}`} onClick={() => (vaults as any).takeBack(v.key, i.id).then((r: { takenBack?: boolean }) => { toast(r?.takenBack === false ? `The invite for ${i.name} was already used or taken back.` : `The invite for ${i.name} is taken back.`); if (made?.id === i.id) setMade(null); return people.load(); }, (e: unknown) => quiet(e, "Not taken back"))}>Take back</Button> })),
+    ...(np?.invites ?? []).map((i) => {
+      const canPart = i.can === "read" ? " · can only read" : i.can === "write" ? " · can change" : "";
+      const resend = () => {
+        const by = from ?? np?.from;
+        if (!i.email || !i.can || !by) return;
+        setResending(i.id);
+        (vaults as any).invite(v.key, i.name, by, { email: i.email, can: i.can }).then((r: { email?: string; expires_at: string }) => {
+          setSent({ name: i.name, email: r.email ?? i.email!, until: r.expires_at });
+          toast(`Sent the invite to ${i.name} again.`);
+          return people.load();
+        }, (e: unknown) => { quiet(e, "Not sent"); return people.load(); }).finally(() => setResending(null));
+      };
+      return {
+        key: i.id,
+        title: i.name,
+        meta: i.email ? `invited${canPart} · ${i.email} · until ${when.date(i.expires_at)}` : `invited · the link works once, until ${when.date(i.expires_at)}`,
+        aside: <div className="acts">
+          {/* again at the level it was sent at (never guessed) */}
+          {v.cloud && i.email && i.can && (from ?? np?.from) && <Button small kind="quiet" busy={resending === i.id} disabled={resending !== null} aria-label={`Send again to ${i.name}`} onClick={resend}>Send again</Button>}
+          <Button small kind="quiet" aria-label={`Take back the invite for ${i.name}`} onClick={() => (vaults as any).takeBack(v.key, i.id).then((r: { takenBack?: boolean }) => {
+            toast(r?.takenBack === false ? "Already used or taken back." : `The invite for ${i.name} is taken back.`);
+            if (made?.id === i.id) setMade(null);
+            return people.load();
+          }, (e: unknown) => {
+            if (/not_found|404/i.test(said(e))) toast("Already used or taken back.");
+            else quiet(e, "Not taken back");
+            if (made?.id === i.id) setMade(null);
+            return people.load();
+          })}>Take back</Button>
+        </div>,
+      };
+    }),
   ];
   // apps and devices: this Parachute, the applets let in on this device, Parachute on your other devices, app keys
   const apps = others.filter((r) => groupOf(r) === "apps" && !gone(r.id)).map(keyRow);
@@ -190,6 +222,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
           <Button small kind={open === "ai" ? "primary" : "plain"} aria-expanded={open === "ai"} onClick={() => { setOpen(open === "ai" ? null : "ai"); setGiving(false); }}>Connect an AI</Button>
           {people.on && !(people.now && !people.now.people && people.now.why === "not_owner") && <Button small kind={open === "invite" ? "primary" : "plain"} aria-expanded={open === "invite"} onClick={() => setOpen(open === "invite" ? null : "invite")}>Invite someone</Button>}
         </div>
+        {v.mine && v.browserInvite && <div className="acts"><p className="note-meta">Invite people from your browser for now.</p><Button small kind="quiet" onClick={() => void links_.follow(v.browserInvite!)}>Open in browser</Button></div>}
         {open === "ai" && <div className="give">
           {giving && managing ? <GiveKey v={v} taken={(rows ?? []).map((r) => r.name)} cancel={() => { setGiving(false); void reach.load(); }} made={(g) => { setGiving(false); setOpen(null); toast(`${g.name} can reach ${typesWord(g.types)} in ${v.name}.`); void reach.load(); }} /> : <>
             {one && <><p className="note-meta">An AI you connect (Claude, ChatGPT…) reaches your vaults at one address, with what you allow when you connect it:</p><p className="addr">{one}</p></>}
@@ -206,8 +239,8 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
             : `Sharing ${v.name} with people isn't on this host yet.`}</p>
             : from === null
               ? <Field label="Your name, as the people you invite see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void setFrom(x) : Promise.reject(new Error("name")))} />
-              : np?.byEmail
-                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} />
+              : v.cloud
+                ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
                 : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
           {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
@@ -225,6 +258,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
+        {v.cloud && (np?.invites?.length ?? 0) > 0 && <p className="note-meta">If it doesn't arrive, ask them to check spam.</p>}
         {!v.mine && v.cloud && <Shared v={v} left={left} />}
         {/* a vault of the person's own: their line for their AI, as on one shared with them (T-476; nothing where the door keeps none) */}
         {v.mine && <ForAi v={v} />}
@@ -245,7 +279,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
 
 /** Invite someone by email (Parachute Cloud, T-476): their address, what you call them, can change or can only read.
  *  Cloud mails them the invite; they type a code it mails them, and are in. */
-function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string } | null) => void }) {
+function InviteByEmail({ v, from, sent, onRefresh }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string } | null) => void; onRefresh: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [can, setCan] = useState<"write" | "read">("write");
@@ -260,7 +294,7 @@ function InviteByEmail({ v, from, sent }: { v: Held; from: string; sent: (r: { n
       sent({ name: name.trim(), email: r.email ?? email.trim(), until: r.expires_at });
       toast(`The invite to ${name.trim()} is sent.`);
       setEmail(""); setName("");
-    }, (e: unknown) => quiet(e, "Not sent")).finally(() => setBusy(false));
+    }, (e: unknown) => { quiet(e, "Not sent"); if (/didn't go/i.test(said(e))) onRefresh(); }).finally(() => setBusy(false));
   };
   return (
     <div className="give">

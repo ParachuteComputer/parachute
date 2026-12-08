@@ -36,7 +36,7 @@ const kit = {
   onFresh: () => () => {},
   onBack: () => () => {},
   vaults: {
-    list: vi.fn(async () => [{ key: "home", name: "home", host: "127.0.0.1", mine: true, home: true, level: "write" as const }]),
+    list: vi.fn(async (): Promise<Array<{ key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write"; cloud?: boolean }>> => [{ key: "home", name: "home", host: "127.0.0.1", mine: true, home: true, level: "write" }]),
     query: vi.fn(async () => ({ records: [INVOICE], more: false, read: 1 })),
     get: (...a: unknown[]) => getFn(...a),
     update: (...a: unknown[]) => updateFn(...a),
@@ -195,5 +195,26 @@ describe("Vault's words on a record", () => {
     await waitFor(() => expect(updateFn).toHaveBeenCalledTimes(1));
     expect(updateFn.mock.calls[0][2]).toMatchObject({ if_updated_at: at, body: "Updated without rev." });
     expect("if_body_rev" in updateFn.mock.calls[0][2]).toBe(false);
+  });
+
+  it("after an owner ends access to someone else's vault, offers 'Remove from this device' as the primary action instead of 'Sign in again' (P1-6)", async () => {
+    kit.vaults.list.mockResolvedValueOnce([{ key: "shared", name: "shared", host: "cloud.example", mine: false, home: false, level: "read" as const, cloud: true }]);
+    kit.ready.mockResolvedValueOnce({ launch: { vault: "shared", record: "r-inv" } });
+    getFn.mockReset().mockRejectedValue(NO_REACH);
+    render(<Vault />);
+    await waitFor(() => expect(document.querySelector(".pa-problem")).not.toBeNull());
+    expect(document.body.textContent).toContain("You no longer reach shared. Its owner may have ended your access.");
+    expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
+    const btn = screen.getByRole("button", { name: "Remove from this device" });
+    fireEvent.click(btn);
+    expect(kit.app.signInAgain).toHaveBeenCalledWith({ vault: "shared" });
+  });
+
+  it("on Cloud, treats someone else's vault held for reading with unknown may as read-only (hides Edit) (P1-6)", async () => {
+    kit.vaults.list.mockResolvedValueOnce([{ key: "shared", name: "shared", host: "cloud.example", mine: false, home: false, level: "read" as const, cloud: true }]);
+    kit.ready.mockResolvedValueOnce({ launch: { vault: "shared", record: "r-inv" } });
+    render(<Vault />);
+    await screen.findAllByText("Harbor menu");
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });

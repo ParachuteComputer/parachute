@@ -52,12 +52,13 @@ async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
     const r = await cloudCall<{ people: CloudPerson[]; invites: CloudInvite[] }>(rec, "GET", "/people");
     return {
       people: r.people.map((p) => ({ key: p.id, name: p.name, role: p.can === "write" ? "member" : "read", email: p.email, signsIn: p.signs_in })),
-      invites: r.invites.map((i) => ({ id: i.id, name: i.name, expires_at: i.expires_at, email: i.email })),
+      invites: r.invites.map((i) => ({ id: i.id, name: i.name, expires_at: i.expires_at, email: i.email, can: i.can })),
       from: savedFrom(), byEmail: true,
     };
   } catch (e) {
     const code = (e as { code?: string }).code;
-    if (code === "vault_not_found" || code === "404") return { people: null, invites: null, why: "not_owner" };
+    const status = (e as { status?: number }).status;
+    if (code === "vault_not_found" || code === "404" || code === "not_owner" || code === "forbidden" || code === "403" || status === 403) return { people: null, invites: null, why: "not_owner" };
     // a personal Cloudflare door: it invites nobody until its gate (the next slice), and says so
     if (code === "sharing_unavailable") return { people: null, invites: null, why: "no_hub" };
     throw e;
@@ -124,13 +125,29 @@ export async function inviteTo(rec: VaultRecord, name: string, from: string | nu
   if (typeof r.id !== "string" || typeof r.url !== "string" || typeof r.expires_at !== "string") throw new Error("Your Parachute's answer couldn't be read.");
   return { id: r.id, url: r.url, expires_at: r.expires_at };
 }
-export const takeBackInvite = async (rec: VaultRecord, id: string) =>
-  sharesByEmail(rec) ? (await cloudCall<{ taken_back?: boolean }>(rec, "DELETE", `/invites/${encodeURIComponent(id)}`)).taken_back === true
-    : (await tool(rec, "take-back-invite", { id })).taken_back === true;
+export const takeBackInvite = async (rec: VaultRecord, id: string) => {
+  if (sharesByEmail(rec)) {
+    try {
+      return (await cloudCall<{ taken_back?: boolean }>(rec, "DELETE", `/invites/${encodeURIComponent(id)}`)).taken_back === true;
+    } catch (e) {
+      if ((e as { status?: number })?.status === 404) return false;
+      throw e;
+    }
+  }
+  return (await tool(rec, "take-back-invite", { id })).taken_back === true;
+};
 /** End a person's access: their key on a box, their account (its id) on Cloud. */
-export const endAccess = async (rec: VaultRecord, key: string) =>
-  sharesByEmail(rec) ? (await cloudCall<{ ended?: boolean }>(rec, "DELETE", `/people/${encodeURIComponent(key)}`)).ended === true
-    : (await tool(rec, "revoke-access", { pubkey: key })).revoked === true;
+export const endAccess = async (rec: VaultRecord, key: string) => {
+  if (sharesByEmail(rec)) {
+    try {
+      return (await cloudCall<{ ended?: boolean }>(rec, "DELETE", `/people/${encodeURIComponent(key)}`)).ended === true;
+    } catch (e) {
+      if ((e as { status?: number })?.status === 404) return false;
+      throw e;
+    }
+  }
+  return (await tool(rec, "revoke-access", { pubkey: key })).revoked === true;
+};
 
 /** Leave a vault someone shared with you (Cloud): your own membership ends; their vault is untouched. */
 export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: boolean }>(rec, "DELETE", "/membership")).left === true;

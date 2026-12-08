@@ -11,6 +11,7 @@ import { Loading, Problem, Search, Tabs } from "../../kit/screen";
 import { when } from "../../kit/when";
 import { VaultsToOpen } from "./Launcher";
 import NoteRows from "./NoteRows";
+import { canWriteVault, isSharedVault, sharedLine } from "../vaultAccess";
 
 /** The newest notes (or what a search finds) of the chosen vaults, newest first: one list across them. */
 type Row = { v: FrameVault; n: Note };
@@ -78,6 +79,9 @@ export default function NotesHome() {
   const rows = read?.rows ?? null;
   const home = all.find((v) => v.home) ?? all[0];
   const into = chosen ?? home;
+  // when viewing "All" with multiple vaults, pick a writable target if one exists; never point New note at a read-only vault
+  const writeInto = chosen ? (canWriteVault(chosen) ? chosen : null) : (home && canWriteVault(home) ? home : all.find(canWriteVault) ?? null);
+  const sharedView = shown.length === 1 && isSharedVault(shown[0]) ? shown[0] : null;
   const tab = (key: string) => {
     const next = new URLSearchParams(params);
     if (key) next.set("in", key); else next.delete("in");
@@ -87,8 +91,9 @@ export default function NotesHome() {
     <main className="screen notes-home">
       <header className="notes-head">
         <h1>Notes</h1>
-        {into && <Link className="primary notes-new" to={`/v/${encodeURIComponent(into.key)}/new`}>New note</Link>}
+        {writeInto && <Link className="primary notes-new" to={`/v/${encodeURIComponent(writeInto.key)}/new`}>New note</Link>}
       </header>
+      {sharedView && <p className="quiet">{sharedView.vault} · {sharedLine(sharedView)}{sharedView.cloud && <> · <Link to="/settings/vaults">Leave or take a copy</Link></>}</p>}
       {homeNow.notice === "bundle-record" && <p className="launcher-notice" role="status">Your bar didn't load, so this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       {homeNow.notice === "bundle-newer" && <p className="launcher-notice" role="status">{updateLine(homeNow.noticeName ?? "your bar")} For now this is Parachute's own. <Link to="/settings/you">Settings</Link></p>}
       <Search label={chosen ? `Search ${chosen.vault}` : "Search every vault"} value={q} onChange={setQ} onSearch={setTerm} live={250} />
