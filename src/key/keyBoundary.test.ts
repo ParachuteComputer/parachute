@@ -1,5 +1,5 @@
 // @vitest-environment node
-// The key's commands (make, paste, remove, back up, pair) are the app's own screens', never an applet's
+// The key's commands (make, paste, remove, back up, pair in, pair out) are the app's own screens', never an applet's
 // (DESIGN-t570.md D). An applet reaches the shell only through the router's modules; none of them, nor the frame, the
 // kit or any applet, reaches the module that calls those commands, and the one capability that grants them is for the
 // main window's own pages alone. (Applet frames also have no Tauri bridge: Android's MainFrameOnly.kt, and on every
@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { reachable } from "../frame/boundary.test";
 
 const ROOT = process.cwd();
-const KEY_COMMANDS = ["key_create", "key_import", "key_forget", "key_backup", "screen_private", "pair_start", "pair_confirm", "pair_cancel", "key_sign_in"];
+const KEY_COMMANDS = ["key_create", "key_import", "key_forget", "key_backup", "screen_private", "pair_start", "pair_confirm", "pair_cancel", "pair_send_start", "pair_send_code", "pair_send_confirm", "pair_send_cancel", "key_sign_in"];
 const files = (dir: string, out: string[] = []): string[] => {
   for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
     const p = join(dir, e.name);

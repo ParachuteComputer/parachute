@@ -1,22 +1,26 @@
-# Capture modes: pick where a capture goes, before, while or after (T-593)
+# Pair another device, from Parachute itself (T-615)
 
-**What is judged:** one pill beside **Say it** picks a mode (Inbox, Journal, Work log, Brainstorming, your own), and
-each capture stays one note that lands in, or moves to, that mode's folder with its tag. Look at the pill, the mode
-sheet, *Saved to Journal* with **Move**, and the note moving out of Inbox. Every shot is the real web build against a
-real hub (core 0.9.0), phone (390 px) and desktop (1280 px), in `walkthrough/t593-capture-modes/`.
+**What is judged:** Settings → You → Your key now has **Pair another device** beside Back up. Look at the plain words, the
+QR code, the code check, and that nothing goes until the codes match and the device unlock passes.
 
-**Run it:** `PARACHUTE_CORE=<parachute-core 0.9> WALKTHROUGH_DIR=$PWD/walkthrough/t593-capture-modes npx playwright test
-e2e/capture.spec.ts --project=phone` (add `WALKTHROUGH_DESKTOP=1` for 1280 px).
+## Run it
 
-1. **Inbox by default** (`01-inbox-default-*.png`). Show the box with *→ Inbox* at the right.
-   Say: "Nothing to set up. A line you write lands in Inbox, as one note."
-2. **Pick a mode** (`02-mode-picker-*.png`). The sheet: Inbox (default), Journal, Work log, Brainstorming, each with
-   its folder and tag; **+ Add mode** and **Manage modes** below.
-   Say: "Tap the pill, even halfway through a sentence or while recording, and pick Journal."
-3. **Saved to Journal** (`03-journal-active-*.png`). Two entries saved, both in `Journal/2026/12-07/`, each its own
-   note tagged `journal`; the pill stays on Journal.
-   Say: "It stays on Journal for this sitting. Next time Capture opens, it's back on Inbox."
-4. **Move it after** (`04-route-after-save-*.png`). A saved Inbox note's sheet, *Move to mode*; tap Brainstorming.
-   Say: "Changed your mind? Move moves that one note to Brainstorming and swaps the tag. Nothing is left in Inbox."
-5. **Your own mode** (`05-add-mode-*.png`). Add *Essays*, folder `Essays/`, tag `essay`.
-   Say: "Add your own. It's kept in Settings/Capture, where your AI reads it too."
+```sh
+npx vite --port 1477 &
+node walkthrough/t615/shoot.mjs http://localhost:1477 <qr.svg> <link>
+```
+
+The screens are the web build on a phone-sized page with the shell faked in the page. The QR code in them is one the
+real shell drew for a live pairing over wss://pairing.buzz.xyz (`PAIR_QR_OUT=… cargo test --test pair_send -- --ignored`),
+which also carried a key end to end to Parachute's own receiving side.
+
+## Steps
+
+1. **Your key.** `walkthrough/t615/01-your-key.png`.
+   "Your key in Settings has a new button: Pair another device, next to Back up your key."
+2. **Scan this.** `02-scan-this.png`.
+   "On the other device you choose Pair from another device, then scan this code or paste the link."
+3. **The codes.** `03-codes.png`.
+   "Both devices show the same six digits. Only if they match do you send. Then the phone or Mac asks its own unlock."
+4. **Sent.** `04-sent.png`.
+   "The key is on the other device. This screen never held it: the app's native side sent it, encrypted."

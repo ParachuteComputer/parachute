@@ -227,3 +227,26 @@ fn the_link_draws_as_a_qr_code() {
     let svg = pairing::qr_svg("nostrpair://abc?secret=00&relay=wss%3A%2F%2Fpairing.buzz.xyz&v=1").unwrap();
     assert!(svg.starts_with("<?xml") && svg.contains("<svg"), "{}", &svg[..60]);
 }
+
+/// The same round trip over the live pairing relay a real link names (wss://pairing.buzz.xyz), with a key made for the
+/// run. Off by default (it needs the network): `cargo test --test pair_send -- --ignored`. With PAIR_QR_OUT set it also
+/// writes that run's QR code there (the walkthrough's picture).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn over_the_live_pairing_relay() {
+    setup();
+    let sending = SendState::default();
+    let account = Keys::generate();
+    let (id, link) = sending.start(pairing::RELAY).await.expect("the live relay opens a pairing");
+    if let Ok(out) = std::env::var("PAIR_QR_OUT") {
+        std::fs::write(out, pairing::qr_svg(&link).unwrap()).unwrap();
+    }
+    let pending = other_device(&link).await;
+    let sas = sending.code(id).await.expect("the other device answers over the live relay");
+    assert_eq!(sas, pending.sas());
+    let (_stop, got) = receive(pending);
+    let read = Arc::new(AtomicBool::new(false));
+    let sent = sending.confirm(id, unlocked(), key_of(&account, &read)).await.expect("the key goes");
+    assert_eq!(sent, KeyInfo::of(&account));
+    assert_eq!(got.await.unwrap().unwrap().public_key(), account.public_key());
+}

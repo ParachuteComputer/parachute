@@ -45,7 +45,8 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
   over the Buzz pairing relay, encrypted end to end), make a new one, or paste your recovery key. It stays in the app's
   native side, in the platform's secure storage. Someone who signs in by email meets keys only when an applet that talks
   on Buzz or Techne first needs one: it offers to make the key right there. **Back up your key** (Settings → You) shows
-  the recovery key after the device unlock.
+  the recovery key after the device unlock; **Pair another device** there sends the key to a new phone or computer the
+  same way (a QR code, a 6-digit code on both, then the device unlock), without the key ever reaching the screen.
 - **The starting layout.** For a person whose notes are on Parachute Cloud: their notes across the vaults they've opened
   (find, read, edit, write), Capture (a line or a voice note into Inbox/, and long recordings into Recordings/) and Vault
   (each vault's types, a type's records as a table, a record's fields, links and history, and what changed, by whom, with

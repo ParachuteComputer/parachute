@@ -1,6 +1,7 @@
 // The person's Nostr key, as the web side sees it: its public half and what can be asked of it. The key itself lives in
 // the shell's native side (src-tauri/src/key.rs, pairing.rs, door.rs); it comes here only as the recovery key, when the
-// person asks to back it up (`backupKey`, behind the device unlock), and goes no further than that screen. Only the
+// person asks to back it up (`backupKey`, behind the device unlock), and goes no further than that screen. Pair another
+// device sends it from the shell itself (`pairSendConfirm`): it never comes here. Only the
 // shell's own screens use this module; the frame and applets can't reach it (src/frame/boundary.test.ts,
 // src/key/keyBoundary.test.ts, and they have no bridge).
 import { useSyncExternalStore } from "react";
@@ -118,6 +119,15 @@ if (inShell()) void screenPrivate(false);
 export const pairStart = (link: string) => invoke<{ id: number; sas: string }>("pair_start", { link });
 export const pairConfirm = (id: number) => changing<KeyInfo>("pair_confirm", { id });
 export const pairCancel = (id: number, codesDiffer: boolean) => invoke<void>("pair_cancel", { id, codesDiffer }).catch(() => undefined);
+
+// Pair another device (pairing.rs, the sending side): the shell opens a pairing and gives this screen its link (and the
+// link as a QR code), then the code both devices show; once the codes match and the device unlock passes (this device's
+// passcode first, when it keeps one), the shell sends the key itself. This side only ever sees the npub that went.
+export type SendStarted = { id: number; link: string; qr: string };
+export const pairSendStart = () => invoke<SendStarted>("pair_send_start");
+export const pairSendCode = (id: number) => invoke<string>("pair_send_code", { id });
+export const pairSendConfirm = (id: number, passcode: string | null) => invoke<KeyInfo>("pair_send_confirm", { id, passcode });
+export const pairSendCancel = (id: number, codesDiffer: boolean) => invoke<void>("pair_send_cancel", { id, codesDiffer }).catch(() => undefined);
 
 /** Sign in to `hub` with the key; resolves to the hub address to open next (`next`, or the hub's second step). */
 export async function keySignIn(hub: string, next: string): Promise<string> {
