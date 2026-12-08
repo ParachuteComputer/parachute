@@ -458,6 +458,8 @@ impl Outgoing {
     pub async fn send(mut self, nsec: Zeroizing<String>, mut stop: Option<oneshot::Receiver<()>>) -> Result<(), String> {
         let mut sent = false;
         let result = self.transfer(nsec, &mut sent, &mut stop).await;
+        // the other device said no (its abort), rather than going quiet
+        let refused = matches!(self.session.state(), SessionState::Aborted);
         if let Err(why) = &result {
             let reason = if why == STOPPED { AbortReason::UserDenied } else { AbortReason::ProtocolError };
             if !matches!(self.session.state(), SessionState::Aborted | SessionState::Completed) {
@@ -473,6 +475,8 @@ impl Outgoing {
                 sender_words(why)
             } else if why == STOPPED {
                 "Your key was sent before the pairing stopped. Check the other device.".into()
+            } else if refused {
+                "Your key was sent, but the other device said it couldn't keep it. Check the other device.".into()
             } else {
                 "Your key was sent, but the other device didn't say it kept it. Check the other device.".to_string()
             }
@@ -491,11 +495,15 @@ impl Outgoing {
             PairingError::SessionExpired => TIMED_OUT.to_string(),
             _ => format!("The pairing couldn't continue. {NOT_SENT}"),
         })?;
-        // the last moment to stop: a Cancel since the unlock (while the key was read) sends nothing
+        // a Cancel since the unlock (while the key was read) sends nothing
         if stopped(stop) {
             return Err(STOPPED.into());
         }
         publish(&mut self.conn, &confirm).await?;
+        // the last moment to stop: the code's confirmation alone reveals nothing
+        if stopped(stop) {
+            return Err(STOPPED.into());
+        }
         // from here the key may be on its way: a failed publish can still have reached the relay
         *sent = true;
         publish(&mut self.conn, &payload).await?;

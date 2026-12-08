@@ -272,3 +272,23 @@ async fn cancelling_while_the_key_is_read_sends_nothing() {
     let e = got.await.unwrap().unwrap_err();
     assert!(e.contains("stopped the pairing"), "the other device got no key: {e}");
 }
+
+/// Stop after the key went (the other device hasn't confirmed yet): the wait ends at once, and the words say the key went.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_after_the_key_went_says_so() {
+    setup();
+    let relay = relay().await;
+    let sending = Arc::new(SendState::default());
+    let (id, link) = sending.start(&relay).await.unwrap();
+    let _pending = other_device(&link).await; // answers, but its person never confirms
+    sending.code(id).await.unwrap();
+    let account = Keys::generate();
+    let confirming = {
+        let sending = sending.clone();
+        tokio::spawn(async move { sending.confirm(id, unlocked(), move || async move { Ok::<_, String>(account) }).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sending.cancel(id, false).await;
+    let r = tokio::time::timeout(Duration::from_secs(5), confirming).await.expect("the wait ends at once").unwrap();
+    assert_eq!(r.unwrap_err().message, "Your key was sent before the pairing stopped. Check the other device.");
+}

@@ -43,7 +43,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string, args?: Record<str
 
 beforeEach(() => {
   (window as unknown as { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ = {};
-  held = NPUB; passcodeKept = false; startFails = false; unlock = "pass"; asked.length = 0; answer = () => {};
+  held = NPUB; passcodeKept = false; startFails = false; hung = null; unlock = "pass"; asked.length = 0; answer = () => {};
 });
 afterEach(() => { cleanup(); delete (window as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__; });
 
@@ -131,6 +131,7 @@ describe("Pair another device", () => {
     expect(screen.queryByRole("button", { name: "They're different" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await flush();
+    expect((screen.getByRole("button", { name: "Stopping…" }) as HTMLButtonElement).disabled).toBe(true);
     expect(calls("pair_send_cancel")[0].args).toEqual({ id: 1, codesDiffer: false });
     expect(closed).not.toHaveBeenCalled();
     // the shell answers the waiting confirm: its words show

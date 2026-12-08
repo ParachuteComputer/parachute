@@ -19,6 +19,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
   const [qr, setQr] = useState("");
   const [sas, setSas] = useState("");
   const [copied, setCopied] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // this device's passcode, when it keeps one (asked before the device unlock, as Back up does)
   const [passcodeKept, setPasscodeKept] = useState(false);
@@ -62,7 +63,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
     const id = pairing.current;
     if (id === null) return;
     const mine = run.current;
-    setError(null); setStep("sending");
+    setError(null); setStopping(false); setStep("sending");
     try {
       await pairSendConfirm(id, passcodeKept && passcode ? passcode : null);
       if (!live.current || run.current !== mine) return;
@@ -117,7 +118,7 @@ export function PairOut({ onClose }: { onClose: () => void }) {
         {step === "sending" && <p className="quiet small" role="status">Confirm the code on the other device too.</p>}
         {/* once the codes are confirmed the key may be on its way: Stop asks the shell to stop, and its answer (sent or
             not) is what the screen says, never a silent close */}
-        {step === "sending" && <div className="row-buttons"><button type="button" className="quiet-button" onClick={() => { if (pairing.current !== null) void pairSendCancel(pairing.current, false); }}>Stop</button></div>}
+        {step === "sending" && <div className="row-buttons"><button type="button" className="quiet-button" disabled={stopping} onClick={() => { setStopping(true); if (pairing.current !== null) void pairSendCancel(pairing.current, false); }}>{stopping ? "Stopping…" : "Stop"}</button></div>}
         {step === "code" && <div className="row-buttons">
           <button type="button" className="secondary" onClick={() => void stop(true)}>They're different</button>
           <button type="button" className="quiet-button" onClick={() => void stop(false)}>Cancel</button>
