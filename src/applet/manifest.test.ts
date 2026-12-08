@@ -53,8 +53,8 @@ describe("parseOpens", () => {
   it("refuses an unknown key in an entry, which refuses the whole list", () => no([{ type: "recipe", path: "Recipes/" }, { type: "dish", path: "Recipes/", icon: "x" }], /\{type, path, screen\?\}/));
   it.each(["applet", "Applet", "APPLET", "applet/x", "view", "View", "capture", "cApTuRe", "parachute", "Parachute-settings", "parachuteX"])("refuses the reserved type %s", (type) =>
     no([{ type, path: "Recipes/" }], /app's own type/));
-  it.each(["Applets/", "applets/x/", ".parachute/"])("refuses the reserved folder %s, for being the app's own", (path) => {
-    const wide = ok({ ...RECIPES, search: [], access: [{ vault: "here", allow: [{ path: "Applets/", verbs: ["read"] }, { path: "applets/", verbs: ["read"] }, { path: "Recipes/", verbs: ["read"] }] }] });
+  it.each(["Applets/", "applets/x/", ".parachute/", "Parachute/", "Components/", "Settings/"])("refuses the reserved folder %s, for being the app's own", (path) => {
+    const wide = { ...m, allow: [{ path: "Applets/", verbs: ["read"] }, { path: "applets/", verbs: ["read"] }, { path: "Parachute/", verbs: ["read"] }, { path: "Components/", verbs: ["read"] }, { path: "Settings/", verbs: ["read"] }, { path: "Recipes/", verbs: ["read"] }] as typeof m.allow };
     const r = parseOpens([{ type: "recipe", path }], wide);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toMatch(/app's own folder/);
@@ -73,14 +73,21 @@ describe("parseOpens", () => {
   it("refuses a list that isn't a list", () => no({ type: "recipe" }, /must be a list/));
 });
 
-describe("a rule naming the applet's settings record (T-568)", () => {
-  const withRule = (path: unknown) => ({ ...RECIPES, access: [{ vault: "here", allow: [{ path: "Recipes/", verbs: ["read"] }, { path, verbs: ["read", "create", "update"] }] }] });
-  it("takes Settings/<Name>: one record", () => {
+describe("a rule naming the applet's settings record (T-568 / T-625)", () => {
+  const withRule = (path: unknown, name?: string) => ({ ...RECIPES, ...(name ? { name } : {}), access: [{ vault: "here", allow: [{ path: "Recipes/", verbs: ["read"] }, { path, verbs: ["read", "create", "update"] }] }] });
+  it("takes Parachute/Settings/<Name> and legacy Settings/<Name>: one record matching this applet", () => {
+    expect(ok(withRule("Parachute/Settings/Recipes")).allow.map((r) => r.path)).toEqual(["Recipes/", "Parachute/Settings/Recipes"]);
     expect(ok(withRule("Settings/Recipes")).allow.map((r) => r.path)).toEqual(["Recipes/", "Settings/Recipes"]);
-    expect(ok(withRule("Settings/Recipe cards")).allow[1].path).toBe("Settings/Recipe cards");
+    expect(ok(withRule("Parachute/Settings/Recipe cards", "Recipe cards")).allow[1].path).toBe("Parachute/Settings/Recipe cards");
+    expect(ok(withRule("Settings/Recipe cards", "Recipe cards")).allow[1].path).toBe("Settings/Recipe cards");
   });
-  it("refuses any other record, a name with a folder in it, and an empty or hidden name", () => {
-    for (const p of ["Recipes/Toast", "Settings/a/b", "Settings/..", "Settings/ x", "Settings/x​", "Settings/50%"]) refused(withRule(p), /folder that ends in \/|settings record/);
+  it("refuses any other record, another applet's settings, a folder-wide Settings/, a name with a folder in it, and an empty or hidden name", () => {
+    for (const p of ["Recipes/Toast", "Settings/a/b", "Settings/..", "Settings/ x", "Settings/x​", "Settings/50%", "Parachute/Settings/a/b", "Parachute/Settings/.."]) refused(withRule(p), /folder that ends in \/|settings record/);
+    refused(withRule("Settings/"), /folder-wide/);
+    refused(withRule("Parachute/Settings/"), /folder-wide/);
+    refused(withRule("Parachute/Settings/Other"), /own settings record/);
+    // a legacy Settings/<Other> was allowed in 0.9.0 (the card stresses it as another note): applets already allowed keep loading
+    expect(ok(withRule("Settings/Other")).allow[1].path).toBe("Settings/Other");
   });
   it("a search or a type opened can't hang off the record as if it were a folder", () => {
     refused({ ...withRule("Settings/Recipes"), search: [{ what: "settings", vault: "here", path: "Settings/Recipes/" }] }, /can't read them/);

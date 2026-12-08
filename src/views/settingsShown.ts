@@ -35,8 +35,8 @@ export function settingsShown(f: SettingsFacts): Shown {
     // approval cards and joins are applets' too. Shown, key or not, while something of it is set here: an idle lock
     // locks, a passcode is asked, and this is where they are seen and changed.
     security: (f.key && applets) || f.securitySet,
-    // Approving code and its Root key: the key signs each Allow and keeps it in the home vault. Kept while a root key is
-    // held here, so it can be removed.
+    // Approving code: the key signs each Allow and keeps it in the home vault. Kept while a root key is held here, so
+    // it can be removed (its Root key part shows only then, T-625).
     approving: f.key && f.home && (applets || f.anchor),
     // Make this mine (the way to a frame of one's own) is reached here by someone with more than one vault of theirs
     frame: f.frame || f.ownVaults > 1,

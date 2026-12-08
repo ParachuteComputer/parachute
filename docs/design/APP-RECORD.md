@@ -47,9 +47,10 @@ there gets no server; a server at one of its own hubs is refused), so a device t
 one that approved asks for itself.
 
 **Which keys count.** Without a root key (most people, and Aaron today): the person's key this device holds. With the
-root key's public half put on the device (Settings → Approving code → Root key): the keys on the newest list in
-`Parachute/Keys` that the root signed (kind 30480), and before one is read, the root itself. Rotating keys is #systems'
-(T-487); the app only reads and checks the list.
+root key's public half already on the device (Settings → Approving code → Root key; since T-625 the form to add one is
+hidden, and a device that keeps one can still remove it): the keys on the newest list in `Parachute/Keys` that the root
+signed (kind 30480), never the root itself (it signs only the list), and none until a list is read and checks. Rotating
+keys is #systems' (T-487); the app only reads and checks the list.
 
 **On each device.** A device that finds an approval for the exact code it is about to run allows it there too (its own
 grant, which ends when the approval does), when it already holds what the applet needs at the hub; otherwise its card

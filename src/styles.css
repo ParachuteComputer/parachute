@@ -533,3 +533,50 @@ main.settings-page.settings-look { max-width: 920px; }
 .connect-ai .cnx-how h2 { margin: 0 0 4px; font: 600 var(--fs-body) var(--sans); }
 .connect-ai .cnx-how p { margin: 0 0 var(--gap, 12px); }
 }
+
+/* Inviolable shell safety surfaces (T-625): permission/grant cards, confirmation sheets, and the Settings escape hatch
+   always preserve guaranteed WCAG AA contrast and legibility even when an active bundle specifies a custom theme. */
+@layer parachute.app {
+:root[data-theme-source="bundle"] :is(.grant-card, .sheet, .home-bar-settings, main.settings) {
+  --ground: var(--safe-ground);
+  --bg: var(--safe-ground);
+  --surface: var(--safe-surface);
+  --fill: var(--safe-fill);
+  --tint: var(--safe-tint);
+  --ink: var(--safe-ink);
+  --text: var(--safe-ink);
+  --ink-muted: var(--safe-ink-muted);
+  --muted: var(--safe-ink-muted);
+  --line: var(--safe-line);
+  --line-strong: var(--safe-line-strong);
+  --card-border: var(--safe-card-border);
+  --field-border: var(--safe-field-border);
+  --accent: var(--safe-accent);
+  --accent-solid: var(--safe-accent-solid);
+  --primary: var(--safe-accent-solid);
+  --on-accent: var(--safe-on-accent);
+  --on-primary: var(--safe-on-accent);
+  --danger: var(--safe-danger);
+  --current-bg: var(--safe-current-bg);
+  --current-ink: var(--safe-current-ink);
+  --sans: var(--safe-sans);
+  --serif: var(--safe-serif);
+  --display: var(--safe-display);
+  --mono: var(--safe-mono);
+  color: var(--safe-ink);
+}
+:root[data-theme-source="bundle"] :is(.grant-card, .sheet) {
+  background: var(--safe-surface);
+}
+:root[data-theme-source="bundle"] main.settings {
+  background: var(--safe-ground);
+}
+:root[data-theme-source="bundle"] .home-bar-settings:not([aria-current="page"]) {
+  background: var(--safe-ground);
+  color: var(--safe-ink);
+}
+:root[data-theme-source="bundle"] .home-bar-settings[aria-current="page"] {
+  background: var(--safe-current-bg);
+  color: var(--safe-current-ink);
+}
+}

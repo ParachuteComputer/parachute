@@ -229,9 +229,10 @@ export function checkKeyList(ev: unknown, anchor: string, floor: number | null):
   } catch { return null; }
 }
 
-/** The keys whose approvals count on this device: with an anchor, the newest list it signed (or, before one is read,
- *  the anchor itself); without one, the person's key this device holds. */
+/** The keys whose approvals count on this device: with an anchor, only the keys on the newest key list the root
+ *  signed (never the root key itself, which signs only the key list — empty until a valid list is verified);
+ *  without an anchor, the person's key this device holds. */
 export function trustedKeys(o: { own: string | null; anchor: string | null; list: KeyList | null }): Set<string> {
-  if (o.anchor) return new Set(o.list ? o.list.keys.map((k) => k.key) : [o.anchor]);
+  if (o.anchor) return new Set(o.list ? o.list.keys.map((k) => k.key).filter((k) => k !== o.anchor) : []);
   return new Set(o.own ? [o.own] : []);
 }

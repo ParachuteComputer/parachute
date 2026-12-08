@@ -2,6 +2,8 @@
 import { POINTER_TAG } from "../applet/pointer";
 import type { Note } from "@openparachute/surface-client";
 import { isCodeExtension } from "../applet/code";
+import { stripExt } from "../applet/contract";
+import { isHousekeepingPath } from "../applet/tiers";
 
 /** A journal entry's path, as Journal (and the Uni app) files it: Journal/2026/11-21/07-15 Walked to the bakery (or
  *  under Notes/, as the Uni app once did); the seconds when the minute was taken (07-15-42), and a number when that
@@ -18,7 +20,7 @@ export type Titled = Pick<Note, "id" | "path"> & { content?: string | null; body
  *  list say when). A record with no name of its own (no path, or a path that ends in an id, as an AI or the app may
  *  write one) is called by its type and first words, else by its kind and date: never by its id. */
 export function titleOf(n: Titled): string {
-  const p = n.path?.replace(/\.(md|html?|tsx|jsx)$/i, "") ?? "";
+  const p = stripExt(n.path ?? "");
   const entry = JOURNAL_ENTRY.exec(p)?.[3]?.trim();
   if (entry) return entry;
   const last = p.split("/").filter(Boolean).pop();
@@ -89,8 +91,7 @@ const APP_TAGS = new Set(["parachute-settings", "parachute-bundle", "parachute-a
  *  (`Parachute/…`, the vault's system space `.parachute/`). A person's own note under `Parachute/From/` (where the
  *  pointers to another Parachute's things live) is theirs, and shows. */
 export const isHousekeeping = (n: { path?: string | null; tags?: readonly string[] | null }) =>
-  (n.tags ?? []).some((t) => APP_TAGS.has(t))
-  || /^\.parachute\//i.test(n.path ?? "") || (/^parachute\//i.test(n.path ?? "") && !/^parachute\/from\//i.test(n.path ?? ""));
+  (n.tags ?? []).some((t) => APP_TAGS.has(t)) || isHousekeepingPath(n.path);
 
 /** Notes that are the app's own: its housekeeping, and an applet's or a component's code. Never among what the person
  *  wrote lately (the launcher, `app.recent`, Vault's Lately and search). */

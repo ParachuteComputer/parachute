@@ -1,7 +1,7 @@
-// Settings shows only what a person uses, in the shared app's words. Security, Approving code (with Root key) and Frame
+// Settings shows only what a person uses, in the shared app's words. Security, Approving code and Frame
 // appear only when they can matter on this device: the person's key here and an applet whose Allow that key would sign;
 // for Frame, a frame of their own in the home vault (src/views/settingsShown.ts). The app names no one's agent and no
-// one's network. At a phone's 390 px, a vault's line in Your Parachutes stays inside its card.
+// one's network. Root key shows only where a root key is already kept on the device (T-625). At a phone's 390 px, a vault's line in Your Parachutes stays inside its card.
 // Each test signs in fresh on a new device, as a newcomer does, so it runs with the specs that sign in again.
 import { devices, expect, test, type Page } from "./test";
 import { api, hubState, mcp } from "./hub";
@@ -13,6 +13,8 @@ const PHONE = { viewport: { width: 390, height: 844 }, storageState: { cookies: 
 test.use(PHONE);
 
 const SECTIONS = ["Security", "Approving code", "Root key", "Frame"];
+/** Root key: only on a device that already keeps one (T-625), never offered to a newcomer. */
+const SHOWN_WITH_KEY = SECTIONS.filter((x) => x !== "Security" && x !== "Root key");
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true });
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(name), fullPage: true });
 const NAMES = /\bUni\b|Hermes|WireGuard/;
@@ -70,7 +72,8 @@ test("with the person's key here, an applet to approve and a frame of theirs, th
     await signIn(page);
     // the key's sections are on You, Security on This device
     await page.goto("/settings/you");
-    for (const s of SECTIONS.filter((x) => x !== "Security")) await expect(heading(page, s)).toBeVisible({ timeout: 45_000 });
+    for (const s of SHOWN_WITH_KEY) await expect(heading(page, s)).toBeVisible({ timeout: 45_000 });
+    await expect(heading(page, "Root key")).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText(NAMES);
     await page.goto("/settings/device");
     await expect(heading(page, "Security")).toBeVisible({ timeout: 45_000 });

@@ -41,6 +41,15 @@ describe("a signed approval", () => {
     // a list the root didn't sign, or an older one put back, doesn't count
     expect(checkKeyList(sign(stranger, { v: 1, seq: 3, at: "x", keys: [{ key: STRANGER }] }, KEYS_KIND, "keys"), ROOT, null)).toBeNull();
     expect(checkKeyList(sign(root, { v: 1, seq: 1, at: "x", keys: [{ key: ME }] }, KEYS_KIND, "keys"), ROOT, 2)).toBeNull();
+    // dormant bug fix (T-625): root key signs only the key list and is NEVER trusted to approve code directly,
+    // neither before a key list is checked nor if a key list included the root key itself
+    const beforeList = trustedKeys({ own: ME, anchor: ROOT, list: null });
+    expect([...beforeList]).toEqual([]);
+    expect(decide([approve(root)], subject, "tsx:v1", "asks1", beforeList, LATER, null).run).toBe(false);
+    const listWithRoot = checkKeyList(sign(root, { v: 1, seq: 3, at: "2026-11-18T00:00:00Z", keys: [{ key: ROOT }, { key: NEXT }] }, KEYS_KIND, "keys"), ROOT, null);
+    const tWithRoot = trustedKeys({ own: ME, anchor: ROOT, list: listWithRoot });
+    expect([...tWithRoot]).toEqual([NEXT]);
+    expect(decide([approve(root)], subject, "tsx:v1", "asks1", tWithRoot, LATER, null).run).toBe(false);
     // without an anchor, the key this device holds
     expect([...trustedKeys({ own: ME, anchor: null, list: null })]).toEqual([ME]);
   });

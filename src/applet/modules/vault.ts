@@ -45,6 +45,7 @@
 import { CODE_PATH, codeKindOf, isCodeExtension } from "../code.ts";
 import { attachedMedia, attachmentLists, FILE_MAX, listedPicture, mediaType, storagePath } from "../files.ts";
 import { ContractError, ERROR_CODES, folderWithin, hasHidden, hasOnly, inScope, LIMITS, plain, safePrefix, type ErrorCode } from "../contract.ts";
+import { canSealedAppletRead, canSealedAppletWrite } from "../tiers.ts";
 import type { CallCtx, UniModule } from "../router.ts";
 import type { Resolved } from "../needs.ts";
 import { typesFor, type Opens } from "../opens.ts";
@@ -213,12 +214,11 @@ const writablePath = (p: unknown): p is string => typeof p === "string" && p.len
  *  `component` or `parachute-pointer` (docs/design/EMBED.md), or a bundle record (and one under its older tag), an
  *  approval or the key list (docs/design/APP-RECORD.md). */
 const GUARDED_TAGS = ["applet", "component", "parachute-pointer", "parachute-bundle", "parachute-app", "parachute-approval", "parachute-keys", "parachute-allowed"];
-/** The app's own folders (`Parachute/`: its approvals, the Allows it carries between devices, its keys; `.parachute/`;
- *  `Applets/`): never written through this module, whatever its card says (docs/design/PERMISSIONS.md "Fewer Allows on
- *  Cloud": the app trusts what its own sign-in wrote there). */
-const appsFolder = (p: string | null | undefined) => /^(?:parachute|\.parachute|applets)\//i.test(p ?? "");
-/** A note no applet writes: its code, one of the app's own names, or in the app's own folders. */
-const unwritable = (n: VaultNote) => isAppletCode(n) || appsFolder(n.path);
+/** Runtime read/write gates backed by the canonical 4-tier policy (tiers.ts). */
+const readable = (prefixes: readonly string[], p: string | null | undefined) => canSealedAppletRead(p) && inScope(prefixes, p);
+const writable = (folders: readonly string[], p: string | null | undefined) => canSealedAppletWrite(p) && inScope(folders, p);
+/** A note no applet writes: its code, one of the app's own names, or a Tier 0/1/2 path. */
+const unwritable = (n: VaultNote) => isAppletCode(n) || !canSealedAppletWrite(n.path);
 export const isAppletCode = (n: VaultNote) => isCodeExtension(n)
   || (n.tags ?? []).some((t) => GUARDED_TAGS.some((g) => t === g || t.startsWith(`${g}/`)));
 const bodyOf = (raw: string | null, keys: readonly string[], required: readonly string[]): Record<string, unknown> | null => {
@@ -257,7 +257,7 @@ const linksIn = (n: VaultNote, prefixes: readonly string[]) => (n.links ?? []).f
   if (!l || typeof l !== "object") return [];
   const out = l.sourceId === n.id ? l.targetNote : l.targetId === n.id ? l.sourceNote : null;
   const here = l.sourceId === n.id ? l.sourceNote : l.targetNote;
-  if (!out || !inScope(prefixes, out.path)) return [];
+  if (!out || !readable(prefixes, out.path)) return [];
   return [{ sourceId: l.sourceId, targetId: l.targetId, relationship: l.relationship ?? null, metadata: l.metadata ?? {}, createdAt: l.createdAt ?? null,
     ...(l.sourceId === n.id ? { targetNote: linkEnd(out), ...(here ? { sourceNote: linkEnd({ ...here, path: n.path }) } : {}) } : { sourceNote: linkEnd(out), ...(here ? { targetNote: linkEnd({ ...here, path: n.path }) } : {}) }) }];
 });
@@ -309,10 +309,13 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   /** `links`: the folders its links are judged on, when asked with include_links. */
   async function lookup(ref: string, prefixes: string[], content: boolean, ctx: CallCtx, d: Reads = deps, links: readonly string[] | null = null) {
     if (!safeRef(ref)) return null;
+    // a path it may not read is none, without asking the hub (an id has no slash): the settings kit asks for
+    // Parachute/Settings/<Name> before a legacy Settings/<Name>, and an applet granted only the legacy one gets null at once
+    if (ref.includes("/") && !readable(prefixes, ref)) return null;
     let note: VaultNote;
     try { note = await getNote(ref, ctx, d, !!links); } catch (e) { if (e instanceof ContractError) throw e; return null; }
-    // Scope is judged on the note we got back, not on the key it was asked for by.
-    return inScope(prefixes, note.path) ? publicNote(note, content, links) : null;
+    // Scope and tier are judged on the note we got back, not on the key it was asked for by.
+    return readable(prefixes, note.path) ? publicNote(note, content, links) : null;
   }
 
   /** A list in the hub's own words (order_by, sort, offset, meta[...], include_links): asked of the hub one folder at a
@@ -399,7 +402,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           const rows = await d.query(p, { limit: lim, offset: asked, tag: hubTag, ...(types.length && tag ? { alsoTag: tag } : {}), search: search || null, content: content && !later, links: links && !later, orderBy, sort, meta });
           at = Math.max(at, asked + rows.length);
           for (const n of rows) {
-            if (!n || !n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;
+            if (!n || !n.path || seen.has(n.id) || !readable(prefixes, n.path) || codeKindOf(n) !== null || (tag && !(n.tags ?? []).includes(tag))) continue;
             seen.add(n.id); mine.push(n as VaultNote & { path: string });
           }
           if (search || rows.length < lim) break;
@@ -435,7 +438,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (later) {
       const full: (VaultNote & { path: string })[] = [];
       for (const n of page) {
-        try { const x = await getNote(n.id, ctx, d, links); if (inScope(prefixes, x.path)) full.push({ ...x, path: x.path as string }); } catch (e) { if (e instanceof ContractError) throw e; }
+        try { const x = await getNote(n.id, ctx, d, links); if (readable(prefixes, x.path)) full.push({ ...x, path: x.path as string }); } catch (e) { if (e instanceof ContractError) throw e; }
       }
       page = full;
     }
@@ -456,7 +459,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         for (let offset = 0; offset < TAG_MAX; offset += TAG_PAGE) {
           const page = await d.query(p, { limit: TAG_PAGE, offset, tag: null, search: null, content: false, links: false, orderBy: "updated_at", sort: "asc", meta: [] });
           for (const n of page) {
-            if (!n || !n.path || seen.has(n.id) || !inScope(granted, n.path) || codeKindOf(n) !== null) continue;
+            if (!n || !n.path || seen.has(n.id) || !readable(granted, n.path) || codeKindOf(n) !== null) continue;
             seen.add(n.id);
             for (const t of new Set([...(n.tags ?? []), ...(n.types ?? [])])) if (typeof t === "string" && t) counts.set(t, (counts.get(t) ?? 0) + 1);
           }
@@ -476,7 +479,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const asked = q.get("path_prefix");
     if (asked) {
       const sp = safePrefix(asked);
-      if (!sp || !folderWithin(granted, sp)) return fail(403, "out_of_scope");
+      if (!sp || !folderWithin(granted, sp) || !canSealedAppletRead(sp)) return fail(403, "out_of_scope");
       prefixes = [sp];
     }
     const content = q.get("include_content") === "true";
@@ -510,7 +513,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         for (const p of prefixes) {
           ctx.charge(1);
           for (const n of await d.list!(p, { limit, tag: tagAsked, content })) {
-            if (!n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null || (tagAsked && !(n.tags ?? []).includes(tagAsked))) continue;
+            if (!n.path || seen.has(n.id) || !readable(prefixes, n.path) || codeKindOf(n) !== null || (tagAsked && !(n.tags ?? []).includes(tagAsked))) continue;
             seen.add(n.id); out.push(n as VaultNote & { path: string });
           }
         }
@@ -532,7 +535,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       for (const p of prefixes) {
         ctx.charge(1);
         for (const h of await d.search(search, limit, p)) {
-          if (h.path && inScope(prefixes, h.path) && !seen.has(h.id)) { seen.add(h.id); rows.push({ id: h.id, path: h.path }); }
+          if (h.path && readable(prefixes, h.path) && !seen.has(h.id)) { seen.add(h.id); rows.push({ id: h.id, path: h.path }); }
         }
       }
     } else if (fields && !tag && !content && d.listFields) {
@@ -542,7 +545,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       for (const p of prefixes) {
         ctx.charge(1);
         for (const n of await d.listFields(p, limit)) {
-          if (!n.path || seen.has(n.id) || !inScope(prefixes, n.path) || codeKindOf(n) !== null) continue;
+          if (!n.path || seen.has(n.id) || !readable(prefixes, n.path) || codeKindOf(n) !== null) continue;
           seen.add(n.id); out.push(n as VaultNote & { path: string });
         }
       }
@@ -550,7 +553,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
     } else {
       rows = (await d.listPaths())
-        .filter((r): r is PathRow & { path: string } => !!r.path && inScope(prefixes, r.path) && codeKindOf(r) === null)
+        .filter((r): r is PathRow & { path: string } => !!r.path && readable(prefixes, r.path) && codeKindOf(r) === null)
         .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
     }
     if (tag || content || fields) {
@@ -561,7 +564,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         if (out.length >= limit) break;
         let note: VaultNote;
         try { note = await getNote(r.id, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; continue; }
-        if (!inScope(prefixes, note.path) || (tag && !(note.tags ?? []).includes(tag))) continue;
+        if (!readable(prefixes, note.path) || (tag && !(note.tags ?? []).includes(tag))) continue;
         out.push(publicNote(note, content));
       }
       return json(200, "OK", out);
@@ -579,7 +582,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const types = raw.types === undefined ? [] : namesOf(raw.types), tags = raw.tags === undefined ? [] : namesOf(raw.tags);
     const metadata = raw.metadata === undefined ? undefined : fieldsOf(raw.metadata);
     if (!types || !tags || metadata === null) return { ok: false, err: fail(400, "bad_params") };
-    if (!inScope(folders, raw.path) || appsFolder(raw.path)) return { ok: false, err: fail(403, "out_of_scope", NOT_ADDABLE) };
+    if (!writable(folders, raw.path)) return { ok: false, err: fail(403, "out_of_scope", NOT_ADDABLE) };
     const named = namesFor(opens, raw.path);
     const refused = unnamed([...types, ...tags], named);
     if (refused) return { ok: false, err: refused };
@@ -612,7 +615,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
   /** Judge one target record against `vault.update` / `opens` / guarded notes. */
   function checkUpdateNote(note: VaultNote, more: RecordChange, typed: boolean, folders: readonly string[], readFolders: readonly string[]): FetchResult | null {
     // a note it can't even read is absent (no existence oracle); one it reads but may not change is refused
-    if (!inScope(folders, note.path) || unwritable(note)) return inScope(readFolders, note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
+    if (!writable(folders, note.path) || unwritable(note)) return readable(readFolders, note.path) ? fail(403, "out_of_scope", isAppletCode(note) ? CODE : NOT_CHANGEABLE) : notFound();
     // the app's own notes (its settings) keep their fields and names
     if (typed && [...(note.tags ?? []), ...(note.types ?? [])].some(appsOwnName)) return fail(403, "out_of_scope", APPS_OWN);
     const named = namesFor(opens, note.path);
@@ -791,8 +794,8 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         async run({ pathPrefix }: { pathPrefix: string }, scopes, ctx) {
           if (!deps.watch || !opts.emit) throw new ContractError(ERROR_CODES.notGranted, "this screen can't watch the vault");
           const folders = scopes["vault.read"] ?? [];
-          // a folder it reads, or one inside it: never the vault, nor a prefix that reaches past its folders
-          if (!folderWithin(folders, pathPrefix)) throw new ContractError(ERROR_CODES.outOfScope, "it may watch only a folder it reads");
+          // a folder it reads, or one inside it: never the vault, nor a prefix that reaches past its folders or tiers
+          if (!folderWithin(folders, pathPrefix) || !canSealedAppletRead(pathPrefix)) throw new ContractError(ERROR_CODES.outOfScope, "it may watch only a folder it reads");
           if (watches.size >= 8) throw new ContractError(ERROR_CODES.tooManyPending, "eight watches at most");
           ctx.charge(1);
           const id = `v${++watchN}`;
@@ -800,7 +803,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           /** The notes it was shown: only those can be said to be gone. */
           const shown = new Set<string>();
           let first = true;
-          const fits = (n: VaultNote) => inScope(folders, n.path) && n.path!.startsWith(pathPrefix) && !isAppletCode(n);
+          const fits = (n: VaultNote) => readable(folders, n.path) && n.path!.startsWith(pathPrefix) && !isAppletCode(n);
           let stop: () => void;
           try {
             stop = deps.watch(pathPrefix, (e) => {
@@ -849,7 +852,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
           // judged as a PATCH is: on the note as read now, never a code note or one the app guards
-          if (!inScope(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!writable(folders, note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
           const a = await deps.attach(note.id, v.bytes, v.type, v.transcribe).catch((e: unknown) => { throw new ContractError(ERROR_CODES.failed, `the vault didn't take it: ${e instanceof Error ? e.message.slice(0, 200) : "it failed"}`); });
           forget(v.noteId, note.id, note.path);
@@ -871,7 +874,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ctx.charge(1);
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
           const say = (p: Progress) => { if (v.id && !ctx.closed()) opts.emit?.("vault.upload", { id: v.id, sent: p.sent, size: p.size }); };
           try {
@@ -916,7 +919,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               if (!(x?.message === "not found" || x?.status === 404 || x?.name === "VaultNotFoundError")) throw new ContractError(ERROR_CODES.failed, "the vault couldn't be read just now");
               throw await refused();
             }
-            if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
+            if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw await refused();
             const from = await opts.recordings(v.recording).catch(() => null);
             if (!from) throw new ContractError(ERROR_CODES.outOfScope, "only a recording it made on this device");
             if (ctx.closed()) throw new ContractError(ERROR_CODES.failed);
@@ -944,7 +947,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ctx.charge(1);
           let from: VaultNote;
           try { from = await deps.getNote(v.from); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
-          if (!inScope(scopes["vault.read"] ?? [], from.path)) throw notAttached();
+          if (!readable(scopes["vault.read"] ?? [], from.path)) throw notAttached();
           let had: unknown[];
           try { had = await lists(from.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
           // a picture only: one it could read itself (vault.file), never a document carried to a record others may see
@@ -955,7 +958,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           ctx.charge(1);
           let note: VaultNote;
           try { note = await deps.getNote(v.noteId); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change"); }
-          if (!inScope(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
+          if (!writable(scopes["vault.update"] ?? [], note.path) || unwritable(note)) throw new ContractError(ERROR_CODES.outOfScope, "it may attach files only to notes it may change");
           // there already: nothing to do (a save that attaches each time it is made stays one attachment)
           let has: unknown[];
           try { has = await lists(note.id, () => ctx.charge(1), true); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
@@ -982,7 +985,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
           if (!deps.attachments || !deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen hands over no files");
           let note: VaultNote;
           try { note = await getNote(id, ctx); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
-          if (!inScope(scopes["vault.read"] ?? [], note.path)) throw notAttached();
+          if (!readable(scopes["vault.read"] ?? [], note.path)) throw notAttached();
           let list: unknown[];
           try { list = await lists(note.id, () => ctx.charge(1)); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
           return attachedMedia(want, list, (p) => deps.file!(p), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)));

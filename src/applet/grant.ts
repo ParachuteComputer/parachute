@@ -3,6 +3,7 @@
 // an applet opens asks again, and the card says it. Pure.
 
 import { inScope, isFolder, stripExt } from "./contract.ts";
+import { isOwnSettingsRecord } from "./tiers.ts";
 import type { Manifest, Reach, Rule, Verb } from "./manifest.ts";
 import type { Opens } from "./opens.ts";
 import { sha256Hex } from "./needs.ts";
@@ -78,7 +79,7 @@ export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOpti
     // other is said as the note it reads or changes, stressed (another applet's choices, a note the person wrote)
     if (!isFolder(r.path)) {
       const writes = r.verbs.some((v) => v !== "read");
-      out.push(r.path === `Settings/${g.applet.name}`
+      out.push(isOwnSettingsRecord(r.path, g.applet.name, g.applet.id)
         ? { text: writes ? `Keep its settings in the note ${r.path}` : `Read its settings in the note ${r.path}`, stress: false }
         : { text: `${joinWords(r.verbs.map((v, i) => (i ? VERB_WORDS[v].toLowerCase() : VERB_WORDS[v])))} the note ${r.path}`, stress: true });
       continue;

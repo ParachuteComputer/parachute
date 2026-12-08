@@ -1,13 +1,14 @@
 // Make it mine, and Go back (applet/mine.ts; docs/design/PARACHUTE-SOURCE.md "Make it mine"). Each is one tap on the
 // shell's own sheet (views/MineSheet.tsx), never a frame's or an applet's: the copy is written into the person's home
 // vault by the app, and nothing is signed or allowed (the copy runs with no card while it is Parachute's own code).
-//   Make it mine   writes the copy (`Applets/Vault`, or the next path free) with `copied_from`, then puts it where
+//   Make it mine   writes the copy (`Parachute/Applets/Vault`, or the next path free) with `copied_from`, then puts it where
 //                  Parachute's was on the open bundle's bar, and makes it the home applet when Parachute's was the home.
 //   Go back        puts Parachute's on the bar again where the copy was. The copy stays, unpinned, in Applets.
 import { BUNDLED, officialId, officialNow, SIMPLE_HOME, type OfficialName } from "../applet/parachuteSource";
 import { copyFilesOf, copyNoteOf, freePath, MINE_NAMES } from "../applet/mine";
 import { appletsNow, refreshApplets } from "../applet/useApplets";
 import { stripExt } from "../applet/contract";
+import { APPLETS_FOLDER } from "../applet/tiers";
 import { clientFor } from "../vault/client";
 import { isMine } from "../vault/whose";
 import { homeFace, isAppPlace, type BarEntry } from "./bundles";
@@ -42,9 +43,10 @@ export async function makeMine(name: OfficialName): Promise<{ vault: string; not
   if (had) made = { id: had.noteId, path: had.path };
   else {
     const o = await officialNow(name);
-    // the record's own path, or the next one free (an older copy, or a note of the person's, may be there)
-    const taken = new Set((await c.queryNotes({ pathPrefix: "Applets/", limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
-    const note = copyNoteOf(o, freePath(stripExt(BUNDLED[name].record.path), taken), new Date());
+    // the record's own path under Parachute/Applets/, or the next one free (an older copy, or a note of the person's, may be there)
+    const baseName = stripExt(BUNDLED[name].record.path).replace(/^(?:Parachute\/)?Applets\//i, "");
+    const taken = new Set((await c.queryNotes({ pathPrefix: APPLETS_FOLDER, limit: 500 })).map((n) => (n as { path?: string }).path ?? ""));
+    const note = copyNoteOf(o, freePath(`${APPLETS_FOLDER}${baseName}`, taken), new Date());
     // its own files first (a folder applet), so the copy never runs without them; a write that fails takes back the
     // files already written, so the next tap finds the path free again
     const wrote: string[] = [];

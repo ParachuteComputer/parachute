@@ -108,9 +108,10 @@ for reading, and the first change asks for write (`vaultPick.ts` `LISTS_ALL`; `s
 vault this device holds, and the ones a sign-in listed that it doesn't (*not opened here*; a tap asks that vault's hub
 for read, as Settings' Open line does). **Choose which vaults Vault reaches**, the line over Vault and *Vaults it
 reaches* in Vault's menu are gone; every other applet keeps its pick exactly as above. A row can be **hidden** from
-Vault's list (and its search) and shown again from its *Hidden* line: kept as a pick is, signed in an approval of its
-own (`parachute:vault-hidden`, the pick's shape: `applet/vaultHidden.ts`) where the device holds the key, on the device
-where it doesn't. Someone who had ticked Vault's pick keeps what they left out hidden, read once from that pick
+Vault's list (and its search) and shown again from its *Hidden* line: kept in the main vault's settings note,
+`Parachute/Settings` `fields.parachute.hiddenVaults` (T-625: hiding is for looks, so no device unlock and no signed
+approval; `applet/vaultHidden.ts`). A list signed before that (`parachute:vault-hidden`) is still read until the settings
+note holds one, so what was hidden stays hidden. Someone who had ticked Vault's pick keeps what they left out hidden, read once from that pick
 (`hiddenFromPick`); no pick hides nothing. With one vault of their own and nothing shared, a person meets none of this:
 no *Vaults it reaches*, no reach lines, no main vault (`vault/several.ts`).
 - **Tests.** `src/applet/approvals.test.ts` (hash with no pick is today's; with one it differs and ignores order and the

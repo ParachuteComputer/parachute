@@ -47,9 +47,9 @@ const DEFAULTS = { folder: "Inbox/", chips: ["task", "book"], type: "", tag: "" 
 const explain = (v: typeof DEFAULTS) => `Captures land in ${v.folder}.`;
 
 describe("settings", () => {
-  it("reads the defaults when Settings/<Name> isn't there, and writes nothing until saved", async () => {
+  it("reads the defaults when Parachute/Settings/<Name> isn't there, and writes nothing until saved", async () => {
     const s = settings("Capture", DEFAULTS, { explain });
-    expect(s.path).toBe("Settings/Capture");
+    expect(s.path).toBe("Parachute/Settings/Capture");
     const r = await s.read();
     expect(r).toEqual({ values: DEFAULTS, saved: false });
     expect(vault.createRecord).not.toHaveBeenCalled();
@@ -58,15 +58,46 @@ describe("settings", () => {
   });
 
   it("reads the choices from the record's fields, keeping a default for what it lacks or holds wrongly", async () => {
-    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/", chips: "not a list", other: 1 }, body: "" });
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/", chips: "not a list", other: 1 }, body: "" });
     const r = await settings("Capture", DEFAULTS).read();
     expect(r).toEqual({ values: { ...DEFAULTS, folder: "Ideas/" }, saved: true });
   });
 
-  it("saves the choices in fields and what they mean in the body, as a new record the first time", async () => {
+  it("backwards compat: reads legacy Settings/<Name> when Parachute/Settings/<Name> is absent, updates it in place, and prefers Parachute/Settings/<Name> when both exist", async () => {
+    vault.recs.set("Settings/Capture", { id: "legacy1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Legacy/" }, body: "" });
+    const s = settings("Capture", DEFAULTS, { explain });
+    expect(await s.read()).toEqual({ values: { ...DEFAULTS, folder: "Legacy/" }, saved: true });
+    // saving updates the existing legacy record rather than duplicating
+    await s.save({ ...DEFAULTS, folder: "Legacy Updated/" });
+    expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Legacy Updated/");
+    expect(vault.recs.has("Parachute/Settings/Capture")).toBe(false);
+    // once Parachute/Settings/Capture exists too, it takes precedence
+    vault.recs.set("Parachute/Settings/Capture", { id: "canon1", path: "Parachute/Settings/Capture", updatedAt: "t1", fields: { folder: "Canonical/" }, body: "" });
+    expect(await s.read()).toEqual({ values: { ...DEFAULTS, folder: "Canonical/" }, saved: true });
+  });
+
+  it("backwards compat: falls back to creating Settings/<Name> if a legacy manifest only granted Settings/<Name>", async () => {
+    const legacyOnly = {
+      get: vi.fn(async (p: string) => {
+        if (p.startsWith("Parachute/")) throw Object.assign(new Error("out_of_scope"), { status: 403 });
+        return vault.recs.get(p) ?? null;
+      }),
+      create: vi.fn(async (rec: { path: string; body: string; fields: Record<string, unknown> }) => {
+        if (rec.path.startsWith("Parachute/")) throw Object.assign(new Error("out_of_scope"), { status: 403 });
+        return vault.createRecord(rec);
+      }),
+      update: vi.fn((id: string, c: { if_updated_at?: string; body: string; fields: Record<string, unknown> }) => vault.updateRecord(id, c)),
+    };
+    const s = settings("Capture", DEFAULTS, { explain, store: legacyOnly });
+    expect(await s.read()).toEqual({ values: DEFAULTS, saved: false });
+    await s.save({ ...DEFAULTS, folder: "Ideas/" });
+    expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Ideas/");
+  });
+
+  it("saves the choices in fields and what they mean in the body, as a new record under Parachute/Settings/<Name> the first time", async () => {
     const s = settings("Capture", DEFAULTS, { explain });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });
-    const r = vault.recs.get("Settings/Capture")!;
+    const r = vault.recs.get("Parachute/Settings/Capture")!;
     expect(r.fields).toEqual({ ...DEFAULTS, folder: "Ideas/" });
     expect(r.body).toContain("Captures land in Ideas/.");
     // a plain body for people and their AI: says what the record is and where it is changed
@@ -76,16 +107,16 @@ describe("settings", () => {
   it("an update names the version it read just before writing (if_updated_at): one changed since the screen read it is read again, and the save is the last word", async () => {
     const s = settings("Capture", DEFAULTS, { explain });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });
-    const was = vault.recs.get("Settings/Capture")!;
+    const was = vault.recs.get("Parachute/Settings/Capture")!;
     await s.save({ ...DEFAULTS, folder: "Later/" });
     expect(vault.updateRecord).toHaveBeenCalledWith(was.id, expect.objectContaining({ if_updated_at: was.updatedAt, fields: expect.objectContaining({ folder: "Later/" }) }));
     // someone (an AI, another device) changes it; the next save reads it again and names the newer version
-    const now = vault.recs.get("Settings/Capture")!;
+    const now = vault.recs.get("Parachute/Settings/Capture")!;
     vault.recs.set(now.path, { ...now, updatedAt: "2026-12-04T11:00:00.000Z", fields: { ...now.fields, tag: "from-ai" } });
     await s.save({ ...DEFAULTS, folder: "Elsewhere/" });
     const last = vault.updateRecord.mock.calls.at(-1)!;
     expect(last[1].if_updated_at).toBe("2026-12-04T11:00:00.000Z");
-    expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Elsewhere/");
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields.folder).toBe("Elsewhere/");
   });
 
   it("never keeps choices on the device (useSaved, storage) nor writes the applet's own record", async () => {
@@ -94,7 +125,7 @@ describe("settings", () => {
     await s.save({ ...DEFAULTS, tag: "x" });
     expect(saved.set).not.toHaveBeenCalled();
     const paths = [...vault.createRecord.mock.calls.map((c) => c[0].path), ...vault.updateRecord.mock.calls.map((c) => [...vault.recs.values()].find((r) => r.id === c[0])?.path)];
-    expect(paths.every((p) => p === "Settings/Capture")).toBe(true);
+    expect(paths.every((p) => p === "Parachute/Settings/Capture")).toBe(true);
   });
 
   it("a name that isn't one record's (a slash, nothing) is refused", () => {
@@ -114,7 +145,7 @@ describe("settings", () => {
     const s = settings("Capture", DEFAULTS, { explain, store: settings.vaults("kitchen") });
     expect(await s.read()).toEqual({ values: DEFAULTS, saved: false });
     await s.save({ ...DEFAULTS, folder: "Ideas/" });
-    expect(made).toEqual([["kitchen", expect.objectContaining({ path: "Settings/Capture", fields: { ...DEFAULTS, folder: "Ideas/" } })]]);
+    expect(made).toEqual([["kitchen", expect.objectContaining({ path: "Parachute/Settings/Capture", fields: { ...DEFAULTS, folder: "Ideas/" } })]]);
     expect(vault.createRecord).not.toHaveBeenCalled();
   });
 });
@@ -130,7 +161,7 @@ describe("useSettings", () => {
     </div>;
   }
   it("a read still under way when the person saves doesn't put the old choices back", async () => {
-    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
     let fresh: (() => void) | null = null;
     (globalThis as unknown as { parachute: Record<string, unknown> }).parachute.onFresh = (cb: () => void) => { fresh = cb; return () => { fresh = null; }; };
     render(<Form />);
@@ -148,13 +179,13 @@ describe("useSettings", () => {
     expect(screen.getByText("folder Ideas/")).toBeTruthy();
   });
   it("after a first read that failed, a save changes nothing (it would put the defaults over the person's choices)", async () => {
-    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/", tag: "mine" }, body: "" });
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { folder: "Later/", tag: "mine" }, body: "" });
     vault.getRecord.mockRejectedValueOnce(new Error("offline"));
     render(<Form />);
     await screen.findByText("folder Inbox/");
     await act(async () => { screen.getByText("save").click(); });
     await screen.findByText(/^refused: /);
-    expect(vault.recs.get("Settings/Capture")!.fields).toEqual({ folder: "Later/", tag: "mine" });
+    expect(vault.recs.get("Parachute/Settings/Capture")!.fields).toEqual({ folder: "Later/", tag: "mine" });
     expect(vault.updateRecord).not.toHaveBeenCalled();
     // and it reads again, so the person's choices show
     await screen.findByText("folder Later/");
@@ -167,7 +198,7 @@ describe("useSettings", () => {
     render(<Line />);
     await screen.findByText("folder Inbox/");
     // the app answered from what it kept; the hub has it now
-    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/" }, body: "" });
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { folder: "Ideas/" }, body: "" });
     expect(fresh).toBeTruthy();
     await act(async () => { fresh!(); });
     await screen.findByText("folder Ideas/");
@@ -181,12 +212,12 @@ describe("useSettings", () => {
     </div>;
   }
   it("starts on the defaults, shows the record's choices once read, and a save shows at once and lands in the record", async () => {
-    vault.recs.set("Settings/Capture", { id: "s1", path: "Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
+    vault.recs.set("Parachute/Settings/Capture", { id: "s1", path: "Parachute/Settings/Capture", updatedAt: "t0", fields: { folder: "Later/" }, body: "" });
     render(<Shows />);
     await screen.findByText("folder Later/ saved");
     await act(async () => { screen.getByText("save").click(); });
     await screen.findByText("folder Ideas/ saved");
-    await waitFor(() => expect(vault.recs.get("Settings/Capture")!.fields.folder).toBe("Ideas/"));
+    await waitFor(() => expect(vault.recs.get("Parachute/Settings/Capture")!.fields.folder).toBe("Ideas/"));
     expect(saved.set).not.toHaveBeenCalled();
   });
 });

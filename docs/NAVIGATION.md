@@ -14,7 +14,7 @@ opens it; Back goes back; a chat keeps its box to write in pinned at the foot. N
 | `/v/<vault>/a/<applet>` | An applet. |
 | `/settings` | Settings: always the bar's last place. |
 | `/parts` | **Parts for building applets**: every part of the kit drawn live, and the person's own components. Its way in is a line on Applets; Back goes there. |
-| `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine)). `?mine=back` is **Go back** to Parachute's. |
+| `/v/<home>/a/parachute:<name>?mine=1` | **Make it mine** on one of Parachute's own: one sheet, then a copy in your home vault under `Parachute/Applets/` ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md#make-it-mine); legacy copies under `Applets/` stay discovered by tag). `?mine=back` is **Go back** to Parachute's. |
 | `/v/<home>/a/parachute:<name>` | Parachute's own applets ([design/PARACHUTE-SOURCE.md](design/PARACHUTE-SOURCE.md)): Vault and Capture (Notes, Journal, Home and Recorder were retired 12-05: their addresses open Vault, or Capture for Recorder). `/capture`, `/journal` and `/vault` lead there; `/connect` is the app's Connect screen, not an applet. |
 | `/v/<vault>/new`, `/v/<vault>/n/<note>/edit` | The shell's editor: a new note, a note's words, from the plain views (`?with=vault`). |
 
@@ -225,12 +225,13 @@ hasn't touched anything yet; otherwise the next start opens the new home.
   "tags": ["parachute-settings"],
   "fields": {
     "parachute": {
-      "bar": [{ "vault": "kitchen", "applet": "Applets/Recipes" }],
-      "start": { "vault": "kitchen", "applet": "Applets/Home" },
+      "bar": [{ "vault": "kitchen", "applet": "Parachute/Applets/Recipes" }],
+      "start": { "vault": "kitchen", "applet": "Parachute/Applets/Home" },
       "hubs": [{ "hub": "https://uni.example" }, { "hub": "https://techne.example", "name": "Techne" }],
       "bundle": "everything",
       "app": "everything",
-      "notNew": [{ "vault": "kitchen", "applet": "01JQ…" }]
+      "notNew": [{ "vault": "kitchen", "applet": "01JQ…" }],
+      "hiddenVaults": [{ "hub": "https://uni.example", "vault": "archive" }]
     }
   }
 }
@@ -240,7 +241,8 @@ That is the record as `create-record` takes it (on a hub before 0.9, `create-not
 `vault` is the vault's name (add `"hub": "https://…"` when two hubs hold vaults of the same name). `applet` is the
 applet note's path or id. A place that names an applet this device can't find is left off the bar, not an error.
 `notNew` lists, by note id, the applets your AI made that you answered (Pin or Not now): none of them is on the bar as
-New again.
+New again. `hiddenVaults` lists the vaults hidden from Vault's list (kept here in plain `Parachute/Settings` with no
+signing prompt; legacy signed hidden-vault records are still read as fallback).
 
 `bundle` says which bundle a new device opens: the id of one of your bundle records (below), or `"start"`, the starting
 layout ([SIMPLE.md](SIMPLE.md)). Left out, the starting layout: nobody is given a bundle at sign-in (until 11-30 a new
@@ -275,8 +277,9 @@ scripts/migrate-bundles.ts` moves them all once no device of yours runs such a b
     "hide": [{ "vault": "home", "applet": "Applets/Scratch" }],
     "bar": [{ "vault": "home", "applet": "Applets/Journal" }],
     "start": { "vault": "home", "applet": "Applets/Rooms" },
-    "opens": [{ "type": "journal", "vault": "home", "applet": "Applets/Journal" }, { "type": "task", "vault": "home", "applet": null }],
-    "keep": 6
+    "opens": [{ "type": "journal", "vault": "home", "applet": "Parachute/Applets/Journal" }, { "type": "task", "vault": "home", "applet": null }],
+    "keep": 6,
+    "theme": { "look": "ink", "accent": "sage" }
   } }
 }
 ```
@@ -285,6 +288,10 @@ scripts/migrate-bundles.ts` moves them all once no device of yours runs such a b
   your home's hub. There is no "every hub" and no star inside a name; a source that says one is left out.
 - **Listed is not allowed.** Being offered runs nothing: an applet still shows its card the first time, and again when
   its code changes.
+- **`theme` (optional)** gives a bundle its own visual world ([THEME.md](THEME.md#bundle-themes)), validated through the
+  same strict parser as `Parachute/Theme`. Resolution order: shipped default → personal `Parachute/Theme` fallback →
+  active bundle's `theme` → device-local overrides (Daylight e-paper, OS `prefers-reduced-motion`). Shell safety surfaces
+  (permission/grant cards, confirmation sheets, and Settings) always preserve guaranteed contrast.
 - **`bar` and `start`** are this bundle's, and live nowhere else. A pin or an Open on start made while this bundle is
   open goes to its record (made the first time). A place on the bar is an applet or one of the app's own: `{"screen":
   "home"}` (Vault at your notes, or the list, by `look`), `{"screen": "connect"}`, `{"shipped": "capture"}`. An older record's `{"shipped": "connect"}` reads as the Connect screen and `{"shipped": "recorder"}` as Capture; `journal`, `notes` and `home` entries are left out.

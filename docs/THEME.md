@@ -69,6 +69,25 @@ Every key is optional. Anything omitted or malformed falls back to the built-in 
 
 The app follows the note live over WebSocket and keeps the last copy locally so it opens in your look even offline.
 
+## Bundle themes
+
+A bundle record (`Parachute/Bundles/<id>`, [NAVIGATION.md](NAVIGATION.md#bundles)) may optionally include a `theme`
+object under `fields.bundle.theme` to style that bundle as its own world. It is validated through the exact same strict
+parser and sanitizer (`src/theme/theme.ts`) as `Parachute/Theme` — malformed values or CSS injection attempts are dropped.
+
+Resolution order (lowest to highest priority):
+
+1. **Shipped default** (`DEFAULT_THEME`: Paper, soft `10px` corners, Terracotta accent).
+2. **Personal `Parachute/Theme`** fallback in your home vault (any dial the bundle leaves out inherits from here, and
+   bundles without a `theme` block use `Parachute/Theme` directly).
+3. **Active bundle's `theme`** (if present on the open bundle).
+4. **Device-local screen and accessibility overrides** (Daylight e-paper mode via `SCREEN_KEY`, OS
+   `prefers-reduced-motion`).
+
+**Inviolable safety surfaces:** permission/grant cards (`.grant-card`), confirmation sheets (`.sheet`), and the Settings
+escape hatch (`.home-bar-settings`, `main.settings`) always bind to guaranteed-contrast shell tokens (`--safe-*`), so a
+custom bundle theme can never make security prompts or Settings illegible.
+
 ## In an applet
 
 The kit's parts (`Page`, `List`, `Button`, `Write`, `Note` and the rest, [WRITE-AN-APPLET.md](WRITE-AN-APPLET.md)) are

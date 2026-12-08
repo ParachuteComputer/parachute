@@ -757,10 +757,83 @@ describe("the kit's settings through vaults (settings.vaults(key), T-568), again
     const s = settings("Zeta", { folder: "Inbox/" }, { store: settings.vaults("home") });
     expect(await s.read()).toEqual({ values: { folder: "Inbox/" }, saved: false });
     await s.save({ folder: "Ideas/" });
-    expect(recs.get("Settings/Zeta")).toMatchObject({ fields: { folder: "Ideas/" } });
+    expect(recs.get("Parachute/Settings/Zeta")).toMatchObject({ fields: { folder: "Ideas/" } });
     expect(await s.read()).toEqual({ values: { folder: "Ideas/" }, saved: true });
     await s.save({ folder: "Later/" });
     expect(await s.read()).toEqual({ values: { folder: "Later/" }, saved: true });
-    expect([...recs.keys()].filter((k) => k === "Settings/Zeta")).toHaveLength(1);
+    expect([...recs.keys()].filter((k) => k === "Parachute/Settings/Zeta")).toHaveLength(1);
+  });
+
+  it("backwards compat: reads and updates legacy Settings/Zeta when it already exists", async () => {
+    const { settings } = await import("../kit/settings");
+    const { recs, vaults } = served();
+    recs.set("Settings/Zeta", { id: "legacy-z", path: "Settings/Zeta", body: "", types: [], tags: [], fields: { folder: "Old/" }, updatedAt: "2026-11-20T00:00:00.000Z" });
+    (globalThis as unknown as { parachute: unknown }).parachute = { vaults };
+    const s = settings("Zeta", { folder: "Inbox/" }, { store: settings.vaults("home") });
+    expect(await s.read()).toEqual({ values: { folder: "Old/" }, saved: true });
+    await s.save({ folder: "Updated/" });
+    expect(recs.get("Settings/Zeta")).toMatchObject({ fields: { folder: "Updated/" } });
+    expect(recs.has("Parachute/Settings/Zeta")).toBe(false);
+  });
+});
+
+describe("non-Markdown extension metadata (T-625)", () => {
+  it("preserves normalized extension on Rec returned by query, get, and create (default md)", async () => {
+    const calls: Call[] = [];
+    const recs: Record<string, Record<string, unknown>> = {
+      a: { ...book, id: "a", path: "Data/config", extension: ".YAML" },
+      b: { ...book, id: "b", path: "Books/Plain" },
+    };
+    const deps: VaultsDeps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
+      door: async () => "records",
+      applets: async () => [],
+      request: async (_v, method, path, body) => {
+        calls.push({ method, path, body });
+        if (path.startsWith("/types")) return [];
+        const one = /^\/records\/([^?/]+)/.exec(path);
+        if (method === "GET" && one) return recs[decodeURIComponent(one[1])];
+        if (method === "GET") return Object.values(recs);
+        if (method === "POST") { const b = body as Record<string, unknown>; return { id: "new", path: b.path, extension: b.extension, types: [], tags: [], fields: {}, updatedAt: "2026-12-01T00:00:00Z" }; }
+        throw new Error("unexpected");
+      },
+      watch: () => () => {},
+      access: async () => { throw new Error("unused"); },
+      revoke: async () => {},
+      readOnly: async () => {},
+      confirm: async () => "yes",
+      emit: () => {},
+    };
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const call = (method: string, params: unknown) => router.call("vaults", method, params, {}, { charge() {}, closed: () => false });
+
+    const q = (await call("query", { vault: "home" })) as { records: { id: string; extension: string }[] };
+    expect(q.records.find((r) => r.id === "a")?.extension).toBe("yaml");
+    expect(q.records.find((r) => r.id === "b")?.extension).toBe("md");
+
+    const got = (await call("get", { vault: "home", id: "a" })) as { extension: string };
+    expect(got.extension).toBe("yaml");
+    const gotDefault = (await call("get", { vault: "home", id: "b" })) as { extension: string };
+    expect(gotDefault.extension).toBe("md");
+
+    for (const ext of ["md", "yaml", "yml", "json", "csv", "txt"]) {
+      const created = (await call("create", { vault: "home", bytes: enc({ path: `Data/item-${ext}`, body: "x", extension: `.${ext.toUpperCase()}` }) })) as { extension: string };
+      expect(calls.at(-1)?.body).toMatchObject({ extension: ext });
+      expect(created.extension).toBe(ext);
+    }
+  });
+
+  it("hard-refuses code extensions (tsx, jsx, js, ts, html, css) on vaults.create, and paths that end like code the app runs", async () => {
+    const { call, calls } = setup(["vaults"]);
+    for (const ext of ["tsx", "jsx", "js", "ts", "html", "css", ".tsx", ".JS"]) {
+      await expect(call("create", { vault: "home", bytes: enc({ path: "Data/evil", body: "alert(1)", extension: ext }) }), `extension=${ext}`).rejects.toMatchObject({ code: "bad_params" });
+    }
+    // a path that ends like code the app runs (html, tsx, jsx) is refused; a title like "Learning Next.js" is a note
+    for (const p of ["Learning Next.js", "Notes/Node.ts", "Tech/app.css"]) expect(writablePath(p), p).toBe(true);
+    for (const p of ["Data/a.tsx", "Data/a.jsx", "Data/a.html", "Data/a.htm"]) {
+      expect(writablePath(p), p).toBe(false);
+      await expect(call("create", { vault: "home", bytes: enc({ path: p, body: "alert(1)" }) }), `path=${p}`).rejects.toMatchObject({ code: "bad_params" });
+    }
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
 });
