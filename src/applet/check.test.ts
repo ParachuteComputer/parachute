@@ -108,16 +108,16 @@ describe("checkAppletRecord", () => {
     expect(res.warnings.some((w) => w.includes('"Drawer"') && w.includes("level 4"))).toBe(true);
   });
 
-  it("an applet that imports yaml, itself or in a file of its own, needs level 15: an older app has no yaml", async () => {
+  it("an applet that imports yaml, itself or in a file of its own, needs level 16: an older app has no yaml", async () => {
     const body = `import { parse } from "yaml";\nexport default function Demo() { return <pre>{JSON.stringify(parse("a: 1"))}</pre>; }\n`;
     const bare = await checkAppletRecord({ ...VALID, body });
-    expect(bare.errors.some((e) => e.includes("imports yaml") && e.includes('"needs": 15'))).toBe(true);
-    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 15 }, body })).errors).toEqual([]);
+    expect(bare.errors.some((e) => e.includes("imports yaml") && e.includes('"needs": 16'))).toBe(true);
+    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 16 }, body })).errors).toEqual([]);
     const main = `import { read } from "./read";\nexport default function Demo() { return <pre>{read()}</pre>; }\n`;
     const files = [{ name: "read", extension: "tsx", body: `import { parse } from "yaml";\nexport const read = () => JSON.stringify(parse("a: 1"));\n` }];
     const inFile = await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 13 }, body: main, files } as AppletRecordInput);
     expect(inFile.errors.some((e) => e.includes("imports yaml"))).toBe(true);
-    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 15 }, body: main, files } as AppletRecordInput)).errors).toEqual([]);
+    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 16 }, body: main, files } as AppletRecordInput)).errors).toEqual([]);
   });
 });
 
