@@ -111,7 +111,7 @@ export const memoryReleases = (): ReleaseBackend => {
     put: async (r, meta) => { m.set(meta.id, { r: structuredClone(r), meta: { ...meta } }); }, drop: async (id) => { m.delete(id); } };
 };
 
-const DB = "parachute.approved-releases.v1", RELEASES = "releases", META = "meta";
+const DB = "parachute.approved-releases.v2", RELEASES = "releases", META = "meta";
 /** IndexedDB: the releases in one store, and what eviction reads of them (no code) in another, written together. */
 export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
   let db: Promise<IDBDatabase> | null = null;

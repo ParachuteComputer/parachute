@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "./test";
 import { api, hubState, ORG_VAULT, record, techneState, VAULT } from "./hub";
-import { signInWithKey, ui, vaultRow } from "./helpers";
+import { reviewUpdate, signInWithKey, ui, vaultRow } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -136,10 +136,13 @@ test("importing instead: refused from Techne until it is trusted on its card, th
     // Events runs inside Agenda, on Agenda's own grant: it reads Agenda's vault (no Events/ there), not Techne's
     await expect(host(page).getByRole("heading", { name: "Agenda" })).toBeVisible();
     await expect(host(page).getByText("Nothing on at Techne yet.")).toBeVisible();
-    // Techne changes Events: the applet's own card comes back
+    // Techne changes Events: the version allowed runs (opened by a tap), and the applet's own card is one Review away (T-625)
     const cur = one(await org("GET", `notes/${ids.events}`));
     await org("PATCH", `notes/${ids.events}`, { content: String(cur.content).replace("On at Techne", "Soon at Techne"), if_updated_at: cur.updatedAt });
     await page.goto(`/v/${VAULT}/a/${agenda.id}`);
+    await page.getByRole("button", { name: /^Open / }).click();
+    await expect(host(page).getByText("Nothing on at Techne yet.")).toBeVisible();
+    await reviewUpdate(page);
     await expect(page.getByText("This applet's code, or what it imports, changed since you allowed it.")).toBeVisible();
   } finally { await tearDown(made); }
 });

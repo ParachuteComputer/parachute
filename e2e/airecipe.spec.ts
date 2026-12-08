@@ -12,7 +12,7 @@
 // core's next, where a skip is a failure. A page that has a recipe this can't read is a failure, never a skip.
 import { expect, test, type Page } from "./test";
 import { api, hubState, mcp, VAULT } from "./hub";
-import { ui } from "./helpers";
+import { reviewUpdate, ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 const frame = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
@@ -76,9 +76,12 @@ test("the hub's applet recipe, followed as written by an AI with write: listed, 
     const changed = await mcp(hubState(), "update-record", { id: made.id, if_updated_at: now.updatedAt, body_edit: { old_text: `title="${name}"`, new_text: `title="${name}, changed"` } }) as { warnings?: unknown };
     expect(changed.warnings).toBeUndefined();
 
-    // the app asks again before the new code runs, and says the code changed
+    // the app asks again before the new code runs, and says the code changed: the version allowed runs meanwhile, and
+    // the card is one Review away (T-625)
     await page.goto(`/v/${VAULT}?with=vault`);
     await ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: inList }).click();
+    await expect(frame(page).getByRole("heading", { name })).toBeVisible();
+    await reviewUpdate(page);
     await expect(page.getByRole("heading", { name: new RegExp(`${escaped}.* changed`) })).toBeVisible();
     await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(0);
     await page.getByRole("button", { name: /^Allow/ }).click();
