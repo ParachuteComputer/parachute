@@ -1,4 +1,4 @@
-//! A picture without its hidden metadata, for an applet about to share it (`services.cleanImage`). A photo can carry
+//! A picture or a recording without its hidden metadata, for an applet about to share it (`services.cleanImage`). A photo can carry
 //! where it was taken, the camera or phone, the time, the editing software and its settings; a screenshot carries the
 //! display's colour profile and the system's own chunks. None of it stays. The shell doesn't clean on its own: an upload
 //! sends the bytes it is given, since only the applet knows whether the file goes to other people (Rooms cleans) or
@@ -9,14 +9,26 @@
 //! an ICC profile without converting the pixels leaves a wide-colour (Display P3) picture a little flatter: that is the
 //! price of sending no profile.
 //!
-//! Nothing here knows any server's limits. An upload asked to fit the server (services.rs, `fitToServer`) asks it first
+//! Sound and video are rebuilt, never re-encoded: the audio and video samples are copied byte for byte into a new
+//! container written from an allowlist, so tags, the recorder's name, chapters, a phone's GPS or timecode track can't
+//! come along. Opus in WebM or Ogg (a browser's or Android's voice note) stays WebM or Ogg ([`opus`]); MP4, MOV and M4A
+//! (a Mac's or iPhone's) become `ftyp moov mdat` with one H.264 track and at most one AAC track, and sound alone gains a
+//! one-frame picture beside it, since Buzz takes no audio-only MP4 ([`iso`]). These follow Buzz's rules (its relay's
+//! `buzz-media` validation, with the Opus patch it runs), since Buzz is where Rooms shares: what Buzz can't take (other
+//! codecs, video in WebM, more than one track, longer than it allows) is refused here in words, before the upload.
+//!
+//! Nothing here knows any server's size limits for pictures. An upload asked to fit the server (services.rs, `fitToServer`) asks it first
 //! and, only if it says the file is too large, has [`scaled`] make it smaller, a step at a time, until it says it will
 //! take it.
 //!
-//! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0).
+//! Ported from the Uni app (unforcedagi/uni-app 9cf8e52f, crates/uni-core/src/media/normalize/image.rs, Apache-2.0);
+//! sound and video from the same crate's `normalize.rs`, `opus.rs` and `iso.rs`.
 //! A refusal is one plain line, ready to show as it is.
 
-/// One plain line that says why an image can't be sent and, where there is one, what to do.
+mod iso;
+mod opus;
+
+/// One plain line that says why a file can't be sent and, where there is one, what to do.
 type Error = String;
 type Result<T> = std::result::Result<T, Error>;
 
@@ -26,6 +38,83 @@ fn refuse(line: impl Into<String>) -> Error {
 
 fn damaged() -> Error {
     refuse("This file is damaged or incomplete, so it can't be sent.")
+}
+
+// Buzz's limits for sound and video (`buzz-media` validation.rs, the relay's defaults, and the patch our relay runs:
+// unforcedagi/buzz `uni/upload-cap`). The same as the Uni app's.
+/// Video, as MP4 (the relay's `max_video_bytes`).
+const MAX_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
+/// Opus in WebM or Ogg goes the relay's file path (its `max_file_bytes`).
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Moving pictures (our relay's patch; stock Buzz takes 600 s).
+const MAX_VIDEO_SECONDS: f64 = 3_600.0;
+/// Sound beside a still frame, as stock Buzz measures it: the frame's length, against its video limit (600 s). Our
+/// relay takes longer; this holds to the stricter one.
+const MAX_AUDIO_SECONDS: f64 = 600.0;
+/// Opus in WebM or Ogg (the Opus patch's limit).
+const MAX_OPUS_SECONDS: f64 = 10_800.0;
+const MAX_VIDEO_WIDTH: u32 = 3840;
+const MAX_VIDEO_HEIGHT: u32 = 2160;
+
+/// "3 hours", "10 minutes": a length limit in words, for messages.
+fn limit_words(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    let unit = |n: u64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    if s >= 7200 && s % 3600 == 0 {
+        unit(s / 3600, "hour")
+    } else if s >= 60 && s % 60 == 0 {
+        unit(s / 60, "minute")
+    } else {
+        unit(s, "second")
+    }
+}
+
+/// "1:02:05" or "35:05", for messages. Rounded up, so a length just over a limit never reads as the limit.
+fn clock(seconds: f64) -> String {
+    let s = seconds.ceil() as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// Sound past Buzz's limit for it, in one line.
+fn audio_too_long(seconds: f64, limit: f64) -> Error {
+    refuse(format!(
+        "This audio is {} long; Buzz takes audio up to {}. Trim it, then attach it again.",
+        clock(seconds),
+        limit_words(limit)
+    ))
+}
+
+/// Moving pictures past Buzz's limit for video, in one line.
+fn video_too_long(seconds: f64) -> Error {
+    refuse(format!(
+        "This video is {} long; Buzz takes video up to {}. Trim it, then attach it again.",
+        clock(seconds),
+        limit_words(MAX_VIDEO_SECONDS)
+    ))
+}
+
+/// "612 MB", for messages.
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", bytes.div_ceil(1024 * 1024))
+}
+
+/// Opus in WebM or Ogg, past what Buzz takes once rebuilt (a rebuilt WebM states its sizes, so it can grow a little).
+fn opus_within_limits(clean: &[u8], seconds: f64) -> Result<()> {
+    if clean.len() as u64 > MAX_FILE_BYTES {
+        return Err(refuse(format!(
+            "This recording is {}; Buzz takes WebM or Ogg audio up to {}.",
+            megabytes(clean.len() as u64),
+            megabytes(MAX_FILE_BYTES)
+        )));
+    }
+    if seconds > MAX_OPUS_SECONDS {
+        return Err(audio_too_long(seconds, MAX_OPUS_SECONDS));
+    }
+    Ok(())
 }
 
 /// PNG ancillary chunks that affect only rendering or animation. Everything else ancillary (eXIf, iCCP, iTXt/tEXt/zTXt,
@@ -290,9 +379,49 @@ fn is_webp(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
 }
 
-/// The image without its hidden metadata, upright, at its own size; or why it can't be sent. Anything that isn't a PNG,
-/// JPEG, GIF or WebP passes through as it is.
+fn is_webm(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+}
+
+fn is_ogg(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"OggS")
+}
+
+/// The picture or recording without its hidden metadata (a picture upright, at its own size); or why it can't be sent.
+/// The bytes decide what it is, never a name or a type. Anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or an
+/// ISO media file (MP4, MOV, M4A) passes through as it is.
 pub fn clean(bytes: Vec<u8>) -> Result<Vec<u8>> {
+    if is_webm(&bytes) || is_ogg(&bytes) {
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(refuse(format!(
+                "This recording is {}; Buzz takes WebM or Ogg audio up to {}.",
+                megabytes(bytes.len() as u64),
+                megabytes(MAX_FILE_BYTES)
+            )));
+        }
+        let (clean, seconds) = if is_webm(&bytes) {
+            let clean = opus::normalize_webm(&bytes)?;
+            let seconds = opus::webm_seconds(&clean);
+            (clean, seconds)
+        } else {
+            let clean = opus::normalize_ogg(&bytes)?;
+            let seconds = opus::ogg_seconds(&clean);
+            (clean, seconds)
+        };
+        opus_within_limits(&clean, seconds)?;
+        return Ok(clean);
+    }
+    if iso::looks_like(&bytes) {
+        if bytes.len() as u64 > MAX_VIDEO_BYTES {
+            return Err(refuse(format!(
+                "This video is {}; Buzz takes up to {}. Trim it, then attach it again.",
+                megabytes(bytes.len() as u64),
+                megabytes(MAX_VIDEO_BYTES)
+            )));
+        }
+        // None: only bytes 4..8 looked like a box name, and nothing says it's media: an ordinary file.
+        return Ok(iso::rewrite(&bytes)?.map_or(bytes, |r| r.bytes));
+    }
     if is_png(&bytes) {
         let clean = strip_png_metadata(&bytes).ok_or_else(damaged)?;
         // A PNG opens with its IHDR; one that doesn't is malformed, whatever follows.

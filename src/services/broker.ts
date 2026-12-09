@@ -312,7 +312,7 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       try { await opened; return await native.upload(session, s.id, toB64(new Uint8Array(p.bytes)), p.type, p.fit === true); } finally { release(); }
     },
 
-    /** A picture without its hidden metadata, for an applet about to share it: its own choice (media.rs). */
+    /** A picture or recording without its hidden metadata, for an applet about to share it: its own choice (media.rs). */
     async cleanImage(p: { bytes: ArrayBuffer }) {
       const release = bytesIn(p.bytes.byteLength);
       try {
