@@ -863,8 +863,8 @@ describe("vaults.query: who made each note (T-641)", () => {
       ...over,
     } as unknown as VaultsDeps;
     const router = createRouter([createVaultsModule(["vaults"], deps)]);
-    let charged = 0;
-    return { paths, charged: () => charged, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge(n: number) { charged += n; }, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: { person: string | null } }[] }> };
+    let charged = 0, room = Infinity;
+    return { paths, charged: () => charged, room: (n: number) => { room = n; }, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge(n: number) { if (charged + n > room) throw Object.assign(new Error("rate_limited"), { code: "rate_limited" }); charged += n; }, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: { person: string | null } }[] }> };
   };
   it("asks the hub for one person's, or one writer's, notes", () => {
     const u = new URLSearchParams(queryPath({ vault: "v", where: [], limit: 10, offset: 0, createdBy: "u-bo", createdVia: "key:claude" }, "records").split("?")[1]);
@@ -940,6 +940,19 @@ describe("vaults.query: who made each note (T-641)", () => {
       await vi.advanceTimersByTimeAsync(61_000);
       await no.call({ vault: "home", named: true });
       expect(refused).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a frame out of calls still has its list, drawn with the names known: the names read is the one left out", async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const { call, room, charged } = make({ knownNames: () => ({}), names: async () => { asked++; return {}; } });
+      await call({ vault: "home", named: true });
+      // past the minute: the list (1) and the writers with their receipts (2) fit, the names read doesn't
+      await vi.advanceTimersByTimeAsync(61_000);
+      room(charged() + 3);
+      const { records } = await call({ vault: "home", named: true });
+      expect([records.length, asked]).toEqual([4, 1]);
     } finally { vi.useRealTimers(); }
   });
 });
