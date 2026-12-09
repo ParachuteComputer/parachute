@@ -943,3 +943,15 @@ fn an_ogg_end_trim_on_an_empty_last_page_moves_to_the_page_before() {
     assert!((before - after - 0.005).abs() < 1e-9, "trimmed by 5 ms: {before} → {after}");
     assert_eq!(ogg_audio(&clean), ogg_audio(&out));
 }
+
+#[test]
+fn a_last_fragment_pointing_far_past_an_open_ended_mdat_is_damage() {
+    let mut raw = fixture("voice_webkit_fragmented.m4a");
+    let mdat = raw.windows(4).rposition(|w| w == b"mdat").unwrap() - 4;
+    raw[mdat..mdat + 4].copy_from_slice(&0u32.to_be_bytes()); // "runs to the end of the file", as a recorder may leave it
+    assert!(relay_takes_mp4(&clean(raw.clone()).unwrap()).is_ok(), "as it is, it cleans");
+    let truns: Vec<usize> = raw.windows(4).enumerate().filter(|(_, w)| *w == b"trun").map(|(i, _)| i).collect();
+    let last = *truns.last().unwrap();
+    raw[last + 12..last + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
+    assert_eq!(clean(raw).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
+}

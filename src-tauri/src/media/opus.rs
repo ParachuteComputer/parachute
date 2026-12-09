@@ -546,10 +546,13 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
     }
     // Each audio page's lacing without empty packets (a 0 that doesn't close a run of 255s): the relay refuses them, and
     // they carry no sound. A page left with no packet end has no position, unless it is left with nothing at all: then it
-    // keeps its own (an end trim, on the last page), or goes if it sits inside a packet, where the relay can't take it.
+    // goes if it sits inside a packet, where the relay can't take it; as the last page, its position (an end trim) moves
+    // to the page before when that keeps the positions in order; otherwise it stays as it is.
+    let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
     let mut audio: Vec<(&Page<'_>, Vec<u8>, [u8; 8])> = Vec::new();
     let mut open = false;
-    for p in &pages[audio_from..] {
+    let last_page = pages.len() - 1;
+    for (index, p) in pages.iter().enumerate().skip(audio_from) {
         let mut lacing = Vec::with_capacity(p.lacing.len());
         for v in p.lacing {
             if *v == 0 && !open {
@@ -562,12 +565,11 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
             if open {
                 continue;
             }
-            // An end trim on an emptied page belongs to the page before, where the last packet ends, if it keeps the
-            // positions in order there; otherwise the page stays with its own.
             let at = |g: &[u8; 8]| u64::from_le_bytes(*g);
             let n = audio.len();
-            if n > 0 && p.granule != [0xff; 8] && audio[n - 1].2 != [0xff; 8] {
-                let floor = audio[..n - 1].iter().map(|a| a.2).filter(|g| *g != [0xff; 8]).map(|g| at(&g)).max().unwrap_or(0);
+            if index == last_page && n > 0 && p.granule != [0xff; 8] && audio[n - 1].2 != [0xff; 8] {
+                let earlier = audio[..n - 1].iter().map(|a| a.2).filter(|g| *g != [0xff; 8]).map(|g| at(&g)).max();
+                let floor = earlier.unwrap_or(0).max(pre_skip);
                 if (floor..=at(&audio[n - 1].2)).contains(&at(&p.granule)) {
                     audio[n - 1].2 = p.granule;
                     continue;

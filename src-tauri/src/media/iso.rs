@@ -575,7 +575,9 @@ fn read_fragments<R: Read + Seek>(
     // One budget for every track: the samples moov lists itself count too.
     let mut seen: u64 = tracks.iter().map(|(_, f)| f.sizes.len() as u64).sum();
     // A fragment that runs past the end is a cut only if the file ends within it: nothing whole comes after it.
-    let ends_within = |moof_start: u64| boxes.iter().filter(|b| b.start > moof_start).all(|b| b.cut || b.to_end);
+    let ends_within = |moof_start: u64| {
+        boxes.iter().filter(|b| b.start > moof_start).all(|b| b.cut || (b.to_end && &b.kind == b"mdat"))
+    };
     for b in boxes.iter().filter(|b| &b.kind == b"moof") {
         // A recorder killed partway: the fragments before this one stand, as a player would show them.
         if b.cut {
@@ -709,7 +711,7 @@ fn read_fragments<R: Read + Seek>(
                 // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it. Only in
                 // a file that ends within this fragment: otherwise it's a bad offset, and what it points past would be lost.
                 if count > 0 && start.checked_add(bytes).map_or(true, |end| end > size) {
-                    return if ends_within(moof_start) { Ok(()) } else { Err(bad()) };
+                    return if start <= size.saturating_add(CUT_SLACK) && ends_within(moof_start) { Ok(()) } else { Err(bad()) };
                 }
                 if let (Some(frag), true) = (kept.as_deref_mut(), count > 0) {
                     if let Some(time) = time_now.take() {
