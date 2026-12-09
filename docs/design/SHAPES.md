@@ -53,12 +53,23 @@ beside the old path checks (`src/applet/tiers.ts`, `src/applet/typeTiers.securit
 
 ## What the app assumes of Core
 
-- `GET /api/vault` carries `schema_version: 34` (also in vault-info over MCP).
+Checked against a real hub on core `a5058d8c` (#247), fresh and on vaults made by 0.9.0-pre.2 and opened by it
+(T-643 integration; CI runs both, `.github/workflows/ci.yml`):
+
+- `GET /api/vault` carries `schema_version: 34` (also in vault-info over MCP); a 0.9 vault answers 34 once the newer
+  engine has opened it.
 - `/api/records?type=a,b` matches any; `exclude_type=` excludes.
 - `PATCH` `fields` is a JSON Merge Patch (RFC 7386): `null` removes; `replace_fields: [...]` replaces those keys whole.
-- `/api/types` rows on 34 have no `kind`.
-- Old `parachute-…` names in a query (the home-vault query signed at sign-in, `src/vault/parachute.ts` and
-  `src-tauri/src/door.rs`) are still understood through 0.9.x.
+- `/api/types` rows on 34 have no `kind`, and list only the vault's own types (no built-ins). A type's fields are
+  defined with `PUT /api/types/<name>`; `PUT /api/tags/<name>` takes only a description and refuses `fields` (422,
+  `use_types_endpoint`). The app defines types only through `/types` (`src/applet/modules/packs.ts`).
+- A plain `applet`, `skill`, `parachute-…` name in a write is refused (422, `old_platform_name`) unless the vault made
+  its own type by that name. Working rules are `parachute/skill` there (`rulesTypeOf`, `src/vault/shape.ts`):
+  "Use as working rules" adds that type, and the Vault applet tells working rules by each record's `shape`.
+- Old `parachute-…` names in a query are not understood: `tag=parachute-settings` finds nothing on 34. The
+  home-vault query signed at sign-in (`HOME_RECORDS_BODY`, `src/vault/parachute.ts` and `src-tauri/src/door.rs`)
+  names both the old tags and the `parachute/*` types; each shape answers its own.
+- Removing or untyping a `parachute/*` record takes admin or the key that made it (403, `BUILTIN_CLASS_FORBIDDEN`).
 - `parachute/allowed.subject` is the string `<hub>|<vault>|<record>|<applet>` (§4.3 says only "string"; the applet's
   name is part of what the Allow is for).
 

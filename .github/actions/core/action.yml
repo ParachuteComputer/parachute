@@ -7,19 +7,24 @@ inputs:
   core:
     description: an npm version, or a branch or commit of parachute-core
     required: true
+  env:
+    description: the variable the binary's path is set in (PARACHUTE_CORE_FROM for the older core a migrated leg seeds with, e2e/hub.ts)
+    required: false
+    default: PARACHUTE_CORE
 runs:
   using: composite
   steps:
     - uses: oven-sh/setup-bun@v2
       with:
         bun-version: 1.4.4
-    - name: Install parachute-core ${{ inputs.core }}
+    - name: Install parachute-core ${{ inputs.core }} (${{ inputs.env }})
       shell: bash
       env:
         CORE: ${{ inputs.core }}
+        AS: ${{ inputs.env }}
       run: |
         set -euo pipefail
-        dir="$RUNNER_TEMP/hub"
+        dir="$RUNNER_TEMP/hub"; [ "$AS" = PARACHUTE_CORE ] || dir="$RUNNER_TEMP/hub-$AS"
         rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
         if [[ "$CORE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
           echo '{"name":"e2e-hub","private":true}' > package.json
@@ -33,4 +38,4 @@ runs:
           echo "core: parachute-core $CORE at $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-80))" >> "$GITHUB_STEP_SUMMARY"
         fi
         "$bin" --version
-        echo "PARACHUTE_CORE=$bin" >> "$GITHUB_ENV"
+        echo "$AS=$bin" >> "$GITHUB_ENV"

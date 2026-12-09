@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
 import { ui } from "./helpers";
-import { api, hubState, VAULT } from "./hub";
+import { api, hubState, onV34, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -15,6 +15,11 @@ const bar = (page: Page) => page.getByRole("navigation", { name: "Bar" });
 type Row = { id: string; path: string; metadata: Record<string, any> };
 const tagged = async (tag: string) => { const r = await api(hubState(), "GET", `notes?tag=${tag}&include_metadata=true`); return (Array.isArray(r) ? r : r.notes ?? []) as Row[]; };
 test.afterEach(async () => { for (const t of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await tagged(t)) await api(hubState(), "DELETE", `notes/${n.id}`); });
+// On a schema-34 vault (core #247) the settings note's `bar`, `start` and `app` aren't carried (docs/design/SHAPES.md) and
+// both older bundle names are one type, `parachute/bundle`, read back as `parachute-bundle` under `fields.bundle`
+const v34 = () => onV34(hubState());
+/** Where a new bundle record goes: under the older names before 34 while the vault has none under the newer; on 34 the one name. */
+const fresh = async () => ((await v34()) ? { tag: "parachute-bundle", key: "bundle", folder: "Bundles" } : { tag: "parachute-app", key: "app", folder: "Apps" });
 async function start(page: Page) { await page.goto("about:blank"); await page.goto("/"); }
 
 test("a bundle record offers only its sources; its bar is its own; a pin in it goes to the record", async ({ page }) => {
@@ -36,7 +41,7 @@ test("a bundle record offers only its sources; its bar is its own; a pin in it g
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toHaveCount(0);
   const [app] = await tagged("parachute-bundle");
   expect(app.metadata.bundle.bar).toEqual([]);
-  expect((await tagged("parachute-settings"))[0].metadata.parachute.bar).toEqual([]);
+  expect((await tagged("parachute-settings"))[0].metadata.parachute.bar).toEqual((await v34()) ? undefined : []);
 
   // the settings note naming no bundle: Parachute's own starting layout, whose Applets lists every applet
   const [s] = await tagged("parachute-settings");
@@ -103,7 +108,8 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   await expect(opens.getByRole("radio", { name: /Recipe box/ })).toBeChecked();
   // the list
   await opens.getByRole("radio", { name: /Applets/ }).check();
-  await expect.poll(async () => (await record()).start).toBeNull();
+  // (on 34 a merge patch's null removes the key: no start either way, which the app reads as the list)
+  await expect.poll(async () => (await record()).start ?? null).toBeNull();
   await start(page);
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   await expect(page).toHaveURL(/\/$/);
@@ -123,13 +129,15 @@ test("the first screen: the bundle record names it, and Settings → Opens on ch
   // and back to the list: the record says none, and this device's choice is let go
   await page.goto("/settings/you");
   await opens.getByRole("radio", { name: /Applets/ }).check();
-  await expect.poll(async () => (await record()).start).toBeNull();
+  // (on 34 a merge patch's null removes the key: no start either way, which the app reads as the list)
+  await expect.poll(async () => (await record()).start ?? null).toBeNull();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("parachute.start.v1"))).toBeNull();
   // the settings note is left as it was
   expect((await tagged("parachute-settings"))[0].metadata.parachute.start).toBeUndefined();
 });
 
 test("bar and home live in the bundle only: with no record, a pin makes the open bundle's, starting from the settings note's pins; that note is left as it was", async ({ page }) => {
+  test.skip(await v34(), "a schema-34 settings note carries no pins (bar), so there are none to start from");
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [{ vault: VAULT, applet: "Applets/Cook mode" }] } } });
   await start(page);
   // the settings note's pins are read until 2026-12-20, after the bundle's own places
@@ -147,6 +155,7 @@ test("bar and home live in the bundle only: with no record, a pin makes the open
 });
 
 test("an older record (Parachute/Apps, parachute-app, fields.app) still opens, a change keeps it readable by older builds, and a bundle of its id wins", async ({ page }) => {
+  test.skip(await v34(), "schema 34 has no older names: a parachute-app record is a parachute/bundle");
   // the older names, read for one release (until 2026-12-20)
   await api(hubState(), "POST", "notes", { path: "Parachute/Apps/kitchen-table", content: "an app", tags: ["parachute-app"], metadata: { app: {
     contract: 1, id: "kitchen-table", name: "Kitchen table", sources: [{ vault: VAULT, applet: "Applets/Recipes" }], bar: [{ vault: VAULT, applet: "Applets/Recipes" }] } } });
@@ -189,6 +198,8 @@ test("scripts/migrate-bundles.ts: shows first, then moves each older record and 
   const dir = mkdtempSync(join(tmpdir(), "migrate-bundles-"));
   writeFileSync(join(dir, "token"), hubState().token);
   const run = (...more: string[]) => execFileSync("node", ["scripts/migrate-bundles.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), "--backup", join(dir, "backup"), ...more]).toString();
+  // on 34 the engine keeps both names as one type: nothing to move, and nothing written
+  if (await v34()) { expect(run("--apply")).toContain("Nothing to move."); return; }
   expect(run()).toContain("(would) move Parachute/Apps/kitchen-table → Parachute/Bundles/kitchen-table");
   expect((await tagged("parachute-app")).map((n) => n.id)).toEqual([old.id]);
   run("--apply");
@@ -212,9 +223,11 @@ test("scripts/install-applets.ts: --bar and --start go in the bundle record (onl
   const install = () => execFileSync("node", ["scripts/install-applets.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), "--applet", "capture", "--bar", "capture", "--start", "capture", "--apply"]).toString();
   const out = install();
   // the vault holds no record under the newer names: the new one goes under the older, which builds from before 11-20 read
-  expect(out).toContain("add the bundle simple at Parachute/Apps/simple");
-  const [rec] = await tagged("parachute-app");
-  expect(rec.metadata.app).toEqual({ contract: 1, id: "simple", name: "Vault and Capture", bar: [{ screen: "home" }, { shipped: "capture" }, { screen: "connect" }, { vault: VAULT, applet: "Applets/Capture" }], start: { vault: VAULT, applet: "Applets/Capture" } });
+  // (on 34, the one name)
+  const f = await fresh();
+  expect(out).toContain(`add the bundle simple at Parachute/${f.folder}/simple`);
+  const [rec] = await tagged(f.tag);
+  expect(rec.metadata[f.key]).toEqual({ contract: 1, id: "simple", name: "Vault and Capture", bar: [{ screen: "home" }, { shipped: "capture" }, { screen: "connect" }, { vault: VAULT, applet: "Applets/Capture" }], start: { vault: VAULT, applet: "Applets/Capture" } });
   const settings = (await tagged("parachute-settings"))[0].metadata.parachute;
   expect([settings.bar, settings.start]).toEqual([undefined, undefined]);
   // again: nothing changes (Simplified's own places stay first)
@@ -229,11 +242,12 @@ test("scripts/install-applets.ts --parachute: filters Parachute's own applets in
   const run = (...more: string[]) => execFileSync("node", ["scripts/install-applets.ts", "--hub", hubState().origin, "--vault", VAULT, "--token-file", join(dir, "token"), ...more]).toString();
   const base = ["--bundle", "custom", "--bundle-name", "Custom", "--source", "*", "--parachute", "vault"];
   expect(run(...base)).toContain("Nothing written");
-  expect(await tagged("parachute-app")).toEqual([]);
+  const f = await fresh();
+  expect(await tagged(f.tag)).toEqual([]);
   const pub = "https://parachute.computer/applets/";
   expect(run(...base, "--apply")).toContain(`"publishers":[{"url":"${pub}","applets":["vault"]}]`);
-  const [rec] = await tagged("parachute-app");
-  expect(rec.metadata.app.publishers).toEqual([{ url: pub, applets: ["vault"] }]);
+  const [rec] = await tagged(f.tag);
+  expect(rec.metadata[f.key].publishers).toEqual([{ url: pub, applets: ["vault"] }]);
   expect(run(...base, "--apply")).toContain("bundle custom: unchanged");
   expect(run("--bundle", "custom", "--parachute", "capture", "--parachute", "vault", "--apply")).toContain(`"applets":["vault","capture"]`);
   expect(run("--bundle", "custom", "--parachute", "capture", "--parachute", "none", "--apply")).toContain(`"publishers":[]`);

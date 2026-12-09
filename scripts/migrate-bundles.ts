@@ -10,6 +10,10 @@
 //
 //   node scripts/migrate-bundles.ts --hub https://hub.example --vault home --token-file ~/token [--backup ./backups] [--apply]
 //
+// A schema-34 vault (core 0.9.2: `GET /api/vault` says `schema_version` 34 or more) has nothing to move: its engine keeps
+// both older names as one type, `parachute/bundle`, and the settings note's `app`, `bar` and `start` aren't carried there
+// (docs/design/SHAPES.md). The script says so and writes nothing.
+//
 // The token is a vault write token (`parachute auth mint-token --scope vault:<vault>:write`). A bundle already at the
 // new path wins: the older record beside it is reported and left for the person to remove.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +55,11 @@ async function main() {
     const r = await fetch(`${api}/notes/${encodeURIComponent(n.id)}`, { method: "PATCH", headers, body: JSON.stringify({ ...body, ...(n.updatedAt ? { if_updated_at: n.updatedAt } : { force: true }) }) });
     if (!r.ok) throw new Error(`writing ${n.path}: ${r.status} ${(await r.text()).slice(0, 200)}`);
   };
+  const described = await fetch(`${api}/vault`, { headers }).then((r) => (r.ok ? r.json() : null), () => null) as { schema_version?: unknown } | null;
+  if (typeof described?.schema_version === "number" && described.schema_version >= 34) {
+    console.log(`${a.vault} is on schema ${described.schema_version}: its bundles are parachute/bundle records already. Nothing to move.`);
+    return;
+  }
   const say = (s: string) => console.log(a.apply ? s : `(would) ${s}`);
   const backup = (n: Row) => { mkdirSync(a.backup, { recursive: true }); writeFileSync(join(a.backup, `${bare(n.path).replace(/\//g, "_")}.json`), JSON.stringify(n, null, 2)); };
 

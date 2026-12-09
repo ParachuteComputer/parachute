@@ -77,7 +77,7 @@ pub const LIST_VAULTS_BODY: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/ca
 /// The second asks which of them hold the person's settings or app record (the hub's lean rows: path, tags and a short
 /// preview, no content and no fields), so a first sign-in offers that vault as the home (vault/parachute.ts
 /// `HOME_RECORDS_BODY`, the same words).
-pub const HOME_RECORDS_BODY: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query-notes","arguments":{"tag":["parachute-settings","parachute-app","parachute-bundle"],"include_content":false,"include_metadata":false,"limit":50}}}"#;
+pub const HOME_RECORDS_BODY: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query-notes","arguments":{"tag":["parachute-settings","parachute-app","parachute-bundle","parachute/settings","parachute/bundle"],"include_content":false,"include_metadata":false,"limit":50}}}"#;
 
 /// The NIP-98 event for the one `list-vaults` request to this hub.
 pub fn list_vaults_event(origin: &url::Url, nonce: &str) -> Result<EventBuilder, Refusal> {

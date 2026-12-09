@@ -5,7 +5,7 @@
 // the person's records; Simplified and Everything are offered to nobody new); choosing one kept in another vault makes
 // that vault the home.
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken } from "./hub";
+import { api, hubState, mintToken, onV34 } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -49,6 +49,7 @@ test("Your bar lists the bundles in the person's other vaults and says what each
 });
 
 test("one bundle: no chooser; the settings note's pins follow the starting layout's Vault on the bar", async ({ page }) => {
+  test.skip(await onV34(hubState()), "a schema-34 settings note carries no pins (bar): the older install's pins are a 0.9 vault's");
   // the settings note's pins, as an older install kept them; no record of the person's (the starting layout has no bar of its own)
   const note = await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [{ vault: "letters", applet: "Applets/Post" }] } } });
   try {

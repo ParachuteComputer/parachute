@@ -50,14 +50,15 @@ test("the hub's applet recipe, followed as written by an AI with write: listed, 
   test.skip(text === null, "this hub has no applet recipe (core before parachute-core #180)");
   const call = /```json\ncreate-record (\{[\s\S]*?\n\})\n```/.exec(text!);
   expect(call, "the recipe has its create-record example").not.toBeNull();
-  const args = JSON.parse(call![1]) as { path: string; body: string; fields: { applet: { id: string; name: string } } };
+  // (the manifest in `fields.applet` before schema 34; on 34 its keys are the record's own fields, `slug` for `id`)
+  const args = JSON.parse(call![1]) as { path: string; body: string; fields: { applet?: { id: string; name: string }; name?: string } };
   // the code is shown once, under the call (a page that has it inline in the call is read too)
   const code = args.body.startsWith("<") ? /```tsx\n([\s\S]*?)```/.exec(text!)?.[1] : args.body;
   expect(code, "the recipe has its code").toBeTruthy();
   const made = await mcp(hubState(), "create-record", { ...args, body: code! }) as { id: string; updatedAt: string; warnings?: unknown };
   try {
     expect(made.warnings, "the door takes the recipe's own example without a warning").toBeUndefined();
-    const name = args.fields.applet.name;
+    const name = (args.fields.applet ?? args.fields).name!;
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // its row in the list: the glyph, then its name as a whole word
     const inList = new RegExp(`(^|\\s)${escaped}(\\s|$)`);

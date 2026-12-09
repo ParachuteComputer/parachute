@@ -132,7 +132,8 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
   await expect(v.getByText("What you write shows under your name, and what they write under theirs.")).toBeVisible();
   await shot(aaron.page, "02-your-name-first");
   await v.getByLabel("Your name, as the people you share with see it").fill("Aaron");
-  await v.getByRole("button", { name: "Keep" }).click();
+  // (its own Keep: a hub that keeps what the AI is told has a Keep of its own on this screen, "What your AI is told")
+  await v.locator(".pa-field", { has: v.getByLabel("Your name, as the people you share with see it") }).getByRole("button", { name: "Keep" }).click();
   await expect(v.getByText(/What you write shows as Aaron, and what they write under the name you give them\./)).toBeVisible();
   await v.getByLabel("Invite someone").fill("Bo");
   await v.getByRole("button", { name: "Make the link" }).click();
