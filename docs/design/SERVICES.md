@@ -149,7 +149,7 @@ this holds: each service's id, kind, normalised url, auth, publish (sorted), med
 | `services.fetch(id, path, { method, headers, body, as })` | One request to the declared url + `path`. `method`: GET, HEAD, POST, PUT, PATCH, DELETE. `body`: a string or bytes. `as`: `text` (default), `json` or `bytes`. Resolves `{ status, headers, body }`. |
 | `services.relay(id)` | The relay, through the shell's connection for this applet. `.subscribe(filters, onEvents, onEose?)` → a function that stops it; `.query(filters)` → the events until EOSE; `.publish({ kind, content, tags })` → `{ ok, id, message, event }` (or `.publish(signedEvent)`: sent as it is); `.sign({ kind, content, tags })` → the signed event, not sent; `.loadPrivate(entry)` → `[{ d, text, created_at }]`; `.savePrivate(d, text)`; `.onStatus(cb)` (`connecting`, `ready`, `closed`, with why). |
 | `services.upload(id, bytes, type, { fitToServer? })` | A file to the relay's media server, byte for byte as given: the server's descriptor `{ url, sha256, size, type, dim?, … }`. `fitToServer`: ask the server first, and shrink a still picture only as far as it says (Media, below). |
-| `services.cleanImage(bytes)` | A picture without its hidden metadata, upright, at its own size; anything else as it is. The applet's call, before it shares a picture (Media, below). |
+| `services.cleanImage(bytes)` | A picture or recording without its hidden metadata (a picture upright, at its own size); anything else as it is. The applet's call, before it shares a file (Media, below). |
 | `services.media(id, sha256, ext)` | A file from the relay's media server: `{ bytes, type }`, for a `blob:` URL. |
 
 An undeclared id is `not_granted`; a path, kind, tag or file outside the declaration is `out_of_scope`. Nothing is
@@ -190,8 +190,11 @@ it (`svc_private_save`). An applet can't hand the shell ciphertext to open.
 applet's call, since only it knows where the file goes: most of what Parachute keeps is personal, and a photo in your
 own vault keeps where and when it was taken. An applet that shares with other people calls
 `services.cleanImage` first (`svc_clean_image`, `media.rs`, from the Uni app): PNG, WebP and GIF stripped of their
-metadata chunks (place, device, time, software, colour profile), a JPEG turned upright and re-encoded; what can't be
-cleaned is refused in words (`unsendable`). Rooms cleans every file it sends; a vault attach keeps every byte. The
+metadata chunks (place, device, time, software, colour profile), a JPEG turned upright and re-encoded; a voice note or
+video rebuilt from an allowlist with its samples copied byte for byte (Opus in WebM or Ogg stays as it is, tags and
+the recorder's name gone; MP4, MOV and M4A become `ftyp moov mdat` with one H.264 and at most one AAC track, and sound
+alone gains a one-frame H.264 picture, since Buzz takes no audio-only MP4); what can't be cleaned, or what Buzz can't
+take, is refused in words (`unsendable`). Rooms cleans every file it sends; a vault attach keeps every byte. The
 upload hashes the bytes, signs kind 24242 (`t=upload`, `x` = that hash, `server` = the relay's host, `expiration` in
 five minutes) and PUTs them to `<relay origin>/upload` (falling back to `/media/upload`). The app knows no server's
 limits. With `fitToServer` it asks the server first (Blossom BUD-06: `HEAD <relay origin>/upload` with `X-SHA-256`,

@@ -361,8 +361,10 @@ declare module "parachute" {
      *  (a remade picture keeps no metadata). Without it a refusal comes back in the server's own words. */
     upload(id: string, bytes: ArrayBuffer | ArrayBufferView, type: string, opts?: { fitToServer?: boolean }): Promise<unknown>;
     /** A picture without its hidden metadata (place, time, camera or phone, colour profile), upright, at its own size;
-     *  anything that isn't a PNG, JPEG, GIF or WebP comes back as it is. For a file about to go to other people: the
-     *  shell never cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01. */
+     *  a voice note or video (Opus in WebM or Ogg; MP4, MOV or M4A) rebuilt without its tags, the sound and picture
+     *  copied as they are. Anything else comes back as it is. For a file about to go to other people: the shell never
+     *  cleans on its own, since a file that stays the person's own keeps every byte. Absent before 12-01; sound and
+     *  video pass through untouched before 12-09. */
     cleanImage?(bytes: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>;
     media(id: string, sha256: string, ext: string): Promise<{ bytes: ArrayBuffer; type: string }>;
     card(id: string, event: unknown): Promise<unknown>;

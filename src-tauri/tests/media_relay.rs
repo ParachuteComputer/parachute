@@ -1,4 +1,4 @@
-//! Images you share lose their hidden metadata (media.rs). Each picture here is built the way a device makes it, with
+//! Images and voice notes you share lose their hidden metadata (media.rs). Each picture here is built the way a device makes it, with
 //! its metadata, and held to the strictest media server we know, one that refuses any metadata at all (buzz-media
 //! `validation::validate_content`, at the rev the app's other relay crates pin; upstream's rules are the same):
 //! refused as made, taken once cleaned. The broker tests send pictures through `Broker::upload` to a fake Blossom server
@@ -8,6 +8,8 @@
 mod http_server;
 #[path = "support/images.rs"]
 mod images;
+#[path = "support/relay_audio.rs"]
+mod relay_audio;
 
 use std::io::Cursor;
 
@@ -516,4 +518,244 @@ fn an_animated_webp_that_names_no_canvas_is_refused_here() {
     raw.extend_from_slice(&(body.len() as u32).to_le_bytes());
     raw.extend(body);
     assert_eq!(clean(raw), Err("This file is damaged or incomplete, so it can't be sent.".into()));
+}
+
+// ── Voice notes ─────────────────────────────────────────────────────────
+// A voice note is Opus in WebM (Chrome, WebKit on Linux, Android's WebView) or Ogg (Android's own recorder), or AAC in an
+// M4A (a Mac or an iPhone). Each is held to the relay's own checks: Opus to its audio path (support/relay_audio.rs, the
+// Opus patch our relay runs, as its generic file path calls it), M4A to `buzz_media::validate_video_file`, where the
+// relay sends anything starting with `ftyp`.
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/tests/fixtures/audio/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// The relay's file path for Opus (validation.rs `validate_file_content` on `uni/upload-cap`): the container check,
+/// then its 3-hour audio limit. Ok: the type it stores it as, and the length it measured.
+fn relay_takes_voice(bytes: &[u8]) -> Result<(&'static str, f64), String> {
+    let (kind, secs) = if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        ("audio/webm", relay_audio::validate_webm(bytes))
+    } else if bytes.starts_with(b"OggS") {
+        ("audio/ogg", relay_audio::validate_ogg(bytes))
+    } else {
+        return Err("not WebM or Ogg".into());
+    };
+    let secs = secs.map_err(|e| e.to_string())?;
+    if secs > 10_800.0 {
+        return Err("audio too long".into());
+    }
+    Ok((kind, secs))
+}
+
+/// The relay's video path, on a file as it would stream one to disk.
+fn relay_takes_mp4(bytes: &[u8]) -> Result<buzz_media::VideoMeta, String> {
+    let config: buzz_media::MediaConfig = serde_json::from_value(json!({
+        "s3_endpoint": "", "s3_access_key": "", "s3_secret_key": "", "s3_bucket": "",
+        "max_image_bytes": 50u64 * 1024 * 1024, "max_gif_bytes": 10u64 * 1024 * 1024, "public_base_url": "",
+    }))
+    .unwrap();
+    let path = std::env::temp_dir().join(format!("parachute-media-relay-{}-{}.mp4", std::process::id(), sha256_hex(bytes)));
+    std::fs::write(&path, bytes).unwrap();
+    let r = buzz_media::validate_video_file(&path, &config).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&path);
+    r
+}
+
+const METADATA: &str = "media contains metadata or a non-canonical metadata channel";
+
+/// Every Opus packet the cleaned WebM carries (its blocks, past the 4-byte block header), in order, found in order in the
+/// recording: the sound is copied, not re-encoded. The cleaned file is ours, so its sizes are all known.
+fn webm_packets(clean: &[u8]) -> Vec<Vec<u8>> {
+    fn el(b: &[u8], at: usize) -> Option<(u32, usize, usize)> {
+        let n = b.get(at)?.leading_zeros() as usize + 1;
+        let id = b.get(at..at + n)?.iter().fold(0u32, |v, x| (v << 8) | u32::from(*x));
+        let s = b.get(at + n)?.leading_zeros() as usize + 1;
+        let mut size = u64::from(b[at + n]) & (0xff >> s);
+        for x in b.get(at + n + 1..at + n + s)? {
+            size = (size << 8) | u64::from(*x);
+        }
+        let start = at + n + s;
+        Some((id, start, start + size as usize))
+    }
+    fn walk(b: &[u8], out: &mut Vec<Vec<u8>>) {
+        let mut at = 0;
+        while let Some((id, start, end)) = el(b, at) {
+            match id {
+                0x1853_8067 | 0x1f43_b675 | 0xa0 => walk(&b[start..end], out),
+                0xa3 | 0xa1 => out.push(b[start + 4..end].to_vec()),
+                _ => {}
+            }
+            at = end;
+        }
+    }
+    let mut out = Vec::new();
+    walk(clean, &mut out);
+    out
+}
+
+fn found_in_order(packets: &[Vec<u8>], raw: &[u8]) -> bool {
+    let mut from = 0;
+    packets.iter().all(|p| match raw[from..].windows(p.len()).position(|w| w == p.as_slice()) {
+        Some(i) => {
+            from += i + p.len();
+            true
+        }
+        None => false,
+    })
+}
+
+#[test]
+fn webm_voice_notes_are_taken_once_cleaned_and_keep_every_packet() {
+    // tagged by a muxer with a place name, and by WebKit with coordinates: the relay refuses both as made
+    for name in ["voice_tagged.webm", "voice_webkit_tagged.webm"] {
+        let raw = fixture(name);
+        assert_eq!(relay_takes_voice(&raw).map(|t| t.0), Err(METADATA.into()), "{name}: refused as made");
+        let clean = clean(raw.clone()).unwrap();
+        let (kind, secs) = relay_takes_voice(&clean).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(kind, "audio/webm");
+        assert!(secs > 0.9, "{name}: {secs}");
+        for gone in [&b"40.0"[..], b"LOCATION", b"Home", b"Lavf", b"WebKit"] {
+            assert!(!clean.windows(gone.len()).any(|w| w == gone), "{name}: {:?} survived", String::from_utf8_lossy(gone));
+        }
+        let packets = webm_packets(&clean);
+        assert!(packets.len() > 10, "{name}: {} packets", packets.len());
+        assert!(found_in_order(&packets, &raw), "{name}: the Opus packets are the recording's own");
+    }
+    // Chrome's and WebKit's own recordings, which the relay takes as made, are taken after too, every packet the same
+    for name in ["voice_chrome_mediarecorder.webm", "voice_webkit_mediarecorder.webm"] {
+        let raw = fixture(name);
+        let (_, raw_secs) = relay_takes_voice(&raw).unwrap();
+        let clean = clean(raw.clone()).unwrap();
+        let (kind, secs) = relay_takes_voice(&clean).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(kind, "audio/webm");
+        assert!((secs - raw_secs).abs() < 0.001, "{name}: as long as it was ({raw_secs} → {secs})");
+        let packets = webm_packets(&clean);
+        assert!(packets.len() > 10 && found_in_order(&packets, &raw), "{name}");
+        assert_eq!(parachute_lib::media::clean(clean.clone()).unwrap(), clean, "{name}: cleaning twice changes nothing");
+    }
+}
+
+/// The audio pages' bodies, after the head and the tags: Ogg Opus packets, which cleaning must not touch.
+fn ogg_audio(b: &[u8]) -> Vec<u8> {
+    let (mut at, mut i, mut out) = (0, 0, Vec::new());
+    while at + 27 <= b.len() {
+        let n = b[at + 26] as usize;
+        let len: usize = b[at + 27..at + 27 + n].iter().map(|v| *v as usize).sum();
+        if i >= 2 {
+            out.extend_from_slice(&b[at + 27 + n..at + 27 + n + len]);
+        }
+        at += 27 + n + len;
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn ogg_voice_notes_are_taken_once_cleaned_and_keep_every_packet() {
+    let raw = fixture("voice_tagged.ogg");
+    assert_eq!(relay_takes_voice(&raw).map(|t| t.0), Err(METADATA.into()), "refused as made");
+    let clean = clean(raw.clone()).unwrap();
+    let (kind, secs) = relay_takes_voice(&clean).unwrap();
+    assert_eq!(kind, "audio/ogg");
+    assert_eq!(secs, relay_audio::validate_ogg(&fixture("voice_encoder.ogg")).unwrap(), "as long as it was");
+    assert_eq!(ogg_audio(&clean), ogg_audio(&raw), "every Opus packet as it was");
+    // the same sound with only its encoder named is taken as made, and after
+    let plain = fixture("voice_encoder.ogg");
+    assert!(relay_takes_voice(&plain).is_ok());
+    let again = parachute_lib::media::clean(plain.clone()).unwrap();
+    assert!(relay_takes_voice(&again).is_ok());
+    assert_eq!(ogg_audio(&again), ogg_audio(&plain));
+}
+
+/// The bytes of every top-level `mdat`, in order.
+fn mdat_bytes(b: &[u8]) -> Vec<u8> {
+    let (mut at, mut out) = (0, Vec::new());
+    while at + 8 <= b.len() {
+        let size = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let size = if size == 0 { b.len() - at } else { size };
+        if &b[at + 4..at + 8] == b"mdat" {
+            out.extend_from_slice(&b[at + 8..at + size]);
+        }
+        at += size;
+    }
+    out
+}
+
+#[test]
+fn m4a_voice_notes_are_taken_once_cleaned_and_keep_their_sound() {
+    // a Mac's or iPhone's MediaRecorder (fragmented MP4) and a voice-memo M4A, each with a title, a date or a place
+    assert_eq!(relay_takes_mp4(&fixture("voice_webkit_fragmented.m4a")).map(|_| ()), Err(METADATA.into()));
+    for name in ["voice_webkit_fragmented.m4a", "voice_memo.m4a"] {
+        let raw = fixture(name);
+        // the metadata, or (the memo, saved with its index at the end) the order of its boxes, first
+        let refused = relay_takes_mp4(&raw).map(|_| ()).unwrap_err();
+        assert!(refused == METADATA || refused.starts_with("moov atom not at front"), "{name}: {refused}");
+        let clean = clean(raw.clone()).unwrap();
+        let meta = relay_takes_mp4(&clean).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(meta.has_audio, "{name}: the sound is there");
+        assert!((meta.duration_secs - 1.5).abs() < 0.1, "{name}: lasts as long as the sound ({})", meta.duration_secs);
+        for gone in [&b"+40.0150"[..], b"Voice note", b"New Recording", b"2026-12-08", b"Lavf", b"udta", b"meta"] {
+            assert!(!clean.windows(gone.len()).any(|w| w == gone), "{name}: {:?} survived", String::from_utf8_lossy(gone));
+        }
+        // the sound's bytes, all of them and in order, after the one still frame the relay needs beside them
+        let (before, after) = (mdat_bytes(&raw), mdat_bytes(&clean));
+        assert!(after.len() > before.len() && after.ends_with(&before), "{name}: the AAC frames are the recording's own");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_note_goes_through_clean_image_as_the_room_sends_it() {
+    // Rooms calls services.cleanImage on every file it sends, a voice note included
+    let raw = fixture("voice_webkit_tagged.webm");
+    let clean = cleaned(&raw).await.unwrap();
+    assert_eq!(clean, parachute_lib::media::clean(raw).unwrap());
+    assert!(relay_takes_voice(&clean).is_ok());
+    let raw = fixture("voice_webkit_fragmented.m4a");
+    assert!(relay_takes_mp4(&cleaned(&raw).await.unwrap()).is_ok());
+}
+
+#[test]
+fn a_recording_buzz_cant_take_is_refused_in_words() {
+    let damaged = "This file is damaged or incomplete, so it can't be sent.";
+    // video in WebM, which Buzz takes only as MP4
+    assert_eq!(clean(fixture("av.webm")).unwrap_err(), "This video is WebM or MKV; Buzz only takes MP4 with H.264. Convert it, then attach it again.");
+    // a header and nothing after it
+    for name in ["voice_chrome_mediarecorder.webm", "voice_tagged.ogg", "voice_webkit_fragmented.m4a", "voice_memo.m4a"] {
+        assert_eq!(clean(fixture(name)[..40].to_vec()).unwrap_err(), damaged, "{name}");
+    }
+    // Vorbis in Ogg isn't Opus
+    let mut vorbis = fixture("voice_encoder.ogg");
+    let at = vorbis.windows(8).position(|w| w == b"OpusHead").unwrap();
+    vorbis[at..at + 8].copy_from_slice(b"\x01vorbis\0");
+    assert!(clean(vorbis).unwrap_err().contains("isn't Opus"));
+    // past the relay's 100 MB for a file, said before anything is read
+    let mut huge = vec![0u8; 100 * 1024 * 1024 + 1];
+    huge[..4].copy_from_slice(&[0x1a, 0x45, 0xdf, 0xa3]);
+    assert_eq!(clean(huge).unwrap_err(), "This recording is 101 MB; Buzz takes WebM or Ogg audio up to 100 MB.");
+}
+
+#[test]
+fn damaged_recordings_never_panic() {
+    for name in [
+        "voice_chrome_mediarecorder.webm", "voice_webkit_mediarecorder.webm", "voice_tagged.webm", "voice_tagged.ogg",
+        "voice_webkit_fragmented.m4a", "voice_memo.m4a",
+    ] {
+        let raw = fixture(name);
+        for len in (0..raw.len()).step_by(29) {
+            if let Ok(c) = clean(raw[..len].to_vec()) {
+                // a recording cut short keeps what came before the cut, and the relay still takes it
+                if len > 8 && c != raw[..len] {
+                    let taken = if name.ends_with(".m4a") { relay_takes_mp4(&c).map(|_| ()) } else { relay_takes_voice(&c).map(|_| ()) };
+                    assert!(taken.is_ok(), "{name} cut at {len}: {taken:?}");
+                }
+            }
+        }
+        for at in (0..raw.len()).step_by(13) {
+            for flip in [0x01u8, 0xff] {
+                let mut bad = raw.clone();
+                bad[at] ^= flip;
+                let _ = clean(bad);
+            }
+        }
+    }
 }

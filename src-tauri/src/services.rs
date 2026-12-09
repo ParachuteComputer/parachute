@@ -11,7 +11,7 @@
 //! `out_of_scope` (a kind, tag, path, header, method, size or file outside the declaration), `bad_service` (a
 //! declaration Rust refuses), `bad_event` (a private note that isn't the person's own, or doesn't open), `no_token`,
 //! `too_large`, `unreachable`, `failed` (the server answered an upload or media read with an error status), `unsendable`
-//! (an image `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
+//! (a picture or recording `cleanImage` can't clean, or one an upload asked to fit can't make smaller: media.rs), `storage`,
 //! `refused` (the key couldn't sign or seal),
 //! and the hub guards: `hub_known` (a hub this device signed in to), `hub_listed` (on the web side's list), `hub_probe`
 //! (it answers as a hub), `hub_unsure` (the probe couldn't finish: nothing signed this time), `hub_path` (a path under
@@ -835,22 +835,23 @@ enum Preflight {
     Unsure,
 }
 
-/// Picture work (media.rs) off the async workers, as a large picture's decode and encode can take seconds.
+/// Picture and recording work (media.rs) off the async workers, as a large picture's decode and encode can take seconds.
 async fn prepare<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, Refusal> {
     match tauri::async_runtime::spawn_blocking(job).await {
         Ok(r) => r.map_err(|line| no("unsendable", line)),
-        Err(_) => Err(no("unsendable", "Couldn't prepare this image on this device. Attach it again.")),
+        Err(_) => Err(no("unsendable", "Couldn't prepare this file on this device. Attach it again.")),
     }
 }
 
-/// A picture (base64) without its hidden metadata, upright, at its own size (media.rs [`crate::media::clean`]); anything
-/// that isn't a PNG, JPEG, GIF or WebP comes back as it is. The applet's choice, before it shares a picture.
+/// A picture or recording (base64) without its hidden metadata, a picture upright and at its own size (media.rs
+/// [`crate::media::clean`]); anything that isn't a PNG, JPEG, GIF, WebP, WebM, Ogg or MP4/MOV/M4A comes back as it is.
+/// The applet's choice, before it shares a file.
 pub async fn clean_image(body_b64: &str) -> Result<String, Refusal> {
-    // one picture at a time: a JPEG of a few hundred KB can decode to hundreds of MB, so an applet that loops can't make
-    // many at once
+    // one file at a time: a JPEG of a few hundred KB can decode to hundreds of MB, and a recording is held whole twice, so
+    // an applet that loops can't make many at once
     static CLEANING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let bytes = decode_body(body_b64)?;
-    let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this image on this device. Attach it again."))?;
+    let _turn = CLEANING.acquire().await.map_err(|_| no("unsendable", "Couldn't prepare this file on this device. Attach it again."))?;
     Ok(B64.encode(prepare(move || crate::media::clean(bytes)).await?))
 }
 
@@ -1759,7 +1760,7 @@ pub async fn svc_upload<R: Runtime>(app: AppHandle<R>, keys: State<'_, KeyState>
     state.broker(&app)?.upload(&k, &session, &service, &body, &r#type, fit.unwrap_or(false)).await
 }
 
-/// `services.cleanImage`: a picture without its hidden metadata, for an applet about to share it (media.rs). No key and
+/// `services.cleanImage`: a picture or recording without its hidden metadata, for an applet about to share it (media.rs). No key and
 /// no server: the bytes come back cleaned, or the reason they can't be.
 #[tauri::command]
 pub async fn svc_clean_image(body: String) -> Result<String, Refusal> {
