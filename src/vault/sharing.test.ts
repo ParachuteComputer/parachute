@@ -235,8 +235,9 @@ describe("your display name (T-641)", () => {
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
     await inviteTo(findVault("shared")!, "Priya", "Dee   Dee", { email: "priya@example.com", can: "write" });
     expect(seen.filter((s) => s.call === "PUT /account/display-name")).toHaveLength(0);
+    expect(localStorage.getItem("parachute.sharing.from")).toBe("Dee Dee");
     refuse = true;
-    await expect(saveAccountName(findVault("shared")!, "Mara")).rejects.toThrow(/404/);
+    await expect(saveAccountName(findVault("shared")!, "Mara")).rejects.toThrow(/didn't take your name/);
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
   });
   it("direct PUT /account/display-name returning 404 marks the door unsupported cleanly and keeps the name on this device", async () => {

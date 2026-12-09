@@ -162,8 +162,10 @@ export async function saveAccountName(rec: VaultRecord, name: string): Promise<s
     return kept;
   } catch (e) {
     // a door whose summary already said it keeps a name isn't written off over one refused save: that's a failure to say
-    if (noName(e) && !accountNames.has(originOf(rec.issuer))) { nameless.add(originOf(rec.issuer)); return null; }
-    throw e;
+    if (!noName(e)) throw e;
+    if (accountNames.has(originOf(rec.issuer))) throw new Error("Parachute Cloud didn't take your name just now. Try again later.");
+    nameless.add(originOf(rec.issuer));
+    return null;
   }
 }
 
@@ -182,7 +184,7 @@ export async function inviteTo(rec: VaultRecord, name: string, from: string | nu
       throw (e as { code?: string })?.code === "already_member" ? Object.assign(new Error(`${name} is in ${rec.vault} already.`), { code: "already_member" }) : e;
     });
     // the name it went out under is the account's from now on, where the account keeps one (T-641; never fails the invite)
-    if (from) { keepFrom(from); if (!nameless.has(originOf(rec.issuer)) && accountNames.get(originOf(rec.issuer)) !== folded(from)) void saveAccountName(rec, from).catch(() => null); }
+    if (from) { keepFrom(folded(from)); if (!nameless.has(originOf(rec.issuer)) && accountNames.get(originOf(rec.issuer)) !== folded(from)) void saveAccountName(rec, from).catch(() => null); }
     if (!r.sent) throw new Error(`The invite is made, but its mail to ${r.email} didn't go. Take it back and try again.`);
     return { id: r.id, url: "", expires_at: r.expires_at, email: r.email };
   }

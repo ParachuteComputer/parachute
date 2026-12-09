@@ -101,7 +101,7 @@ function YourName({ home }: { home: VaultRecord }) {
     if (why) { setSaid({ ok: false, line: why }); return; }
     setBusy(true); setSaid(null);
     saveAccountName(home, name)
-      .then((kept) => { if (kept) { setNow({ supported: true, name: kept }); setDraft(kept); setSaid({ ok: true, line: "Saved." }); } else setSaid({ ok: false, line: "Parachute Cloud doesn't keep a name here yet. Your next invite still goes out under it." }); })
+      .then((kept) => { if (kept) { setNow({ supported: true, name: kept }); setDraft((d) => (d.trim() === name ? kept : d)); setSaid({ ok: true, line: "Saved." }); } else setSaid({ ok: false, line: "Parachute Cloud doesn't keep a name here yet. Your next invite still goes out under it." }); })
       .catch((err: unknown) => setSaid({ ok: false, line: err instanceof Error ? err.message : "Your name couldn't be saved." }))
       .finally(() => setBusy(false));
   };
