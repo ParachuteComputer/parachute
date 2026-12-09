@@ -479,6 +479,8 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   vRef.current = v.key;
   // (only in a vault known to be shared: one of the person's own alone spends none of the frame's reads on it)
   const sharedNow = isShared(v);
+  const sharedRef = useRef(sharedNow);
+  sharedRef.current = sharedNow;
   useEffect(() => { if (listed && sharedNow) void readMakers(); }, [v.key, listed, sharedNow]);
   // the applets kept in this vault (the person's own, one an AI just wrote): a fourth door, only when there are any.
   // Counted while the list shows (a note opened straight from a link reads only itself)
@@ -499,7 +501,10 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, { ...p, rows: p.rows.filter((r) => r.id !== e.remove) }]))); }
       soon ??= setTimeout(() => { soon = null; void again(); }, 1000);
     });
-    return () => { stop(); if (soon) clearTimeout(soon); };
+    // who made each note is drawn with the names known, and again when the vault's writers or names come late (T-641;
+    // the list itself is read again by Page's onRefresh, which runs on fresh): only in a shared vault
+    const off = typeof onFresh === "function" ? onFresh((w) => { if (!w?.vaults && sharedRef.current) void readMakers(); }) : undefined;
+    return () => { stop(); off?.(); if (soon) clearTimeout(soon); };
   }, [v.key, listed]);
   useEffect(() => {
     if (!term) { setFound(null); return; }

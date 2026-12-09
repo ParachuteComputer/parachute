@@ -536,21 +536,35 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     // the receipts only on the records door (a notes door has none), and only for a screen that names makers
     return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
-  /** When a vault's names read last failed: not asked again for a minute (a hub that refuses would be asked, and waited
-   *  on, by every list read). */
-  const namesMissed = new Map<string, number>();
-  /** The people's names a list waits for: charged as a read, and never more than 2 s (the names live on the sharing hub,
-   *  another door that may be slow): past that the list draws with the names known. */
+  /** When each stamp's name was last asked, per vault and sign-in, and the read under way: a stamp is asked once a minute
+   *  at most, whatever came of it (the shell's read answers a refusal with no names, and never fails), and never twice at
+   *  once. */
+  const namesAsked = new Map<string, number>();
+  const namesPending = new Map<string, { read: Promise<PeopleNames>; late: boolean }>();
+  /** The people's names a list waits for: a read that goes out is charged, and waited on 2 s at most (the names live on
+   *  the sharing hub, another door that may be slow). Past that the list draws with the names known, and the frame is
+   *  told to draw again once, when names come. */
   const namesOf = (vault: string, bys: string[], known: PeopleNames, charge: (n: number) => void): Promise<PeopleNames> => {
-    if (!deps.names || !bys.some((b) => !known[b]) || Date.now() - (namesMissed.get(vault) ?? -Infinity) < 60_000) return Promise.resolve(known);
-    charge(1);
-    const read = deps.names(vault, bys).then((n) => ({ ...known, ...n }), () => { namesMissed.set(vault, Date.now()); return known; });
+    if (!deps.names) return Promise.resolve(known);
+    const at = `${vault} ${deps.account?.(vault) ?? ""}`, now = Date.now();
+    let pending = namesPending.get(at);
+    const ask = bys.filter((b) => !known[b] && now - (namesAsked.get(`${at} ${b}`) ?? -Infinity) >= 60_000);
+    if (ask.length && !pending) {
+      charge(1);
+      for (const b of ask) namesAsked.set(`${at} ${b}`, now);
+      const entry: { read: Promise<PeopleNames>; late: boolean } = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), late: false };
+      void entry.read.then((n) => { namesPending.delete(at); if (entry.late && Object.keys(n).length) deps.emit("vault.fresh", {}); });
+      namesPending.set(at, pending = entry);
+    }
+    if (!pending) return Promise.resolve(known);
+    const p = pending;
     let late: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([read, new Promise<PeopleNames>((ok) => { late = setTimeout(() => ok(known), 2000); })]).finally(() => clearTimeout(late));
+    const waited = new Promise<PeopleNames>((ok) => { late = setTimeout(() => { p.late = true; ok({}); }, 2000); });
+    return Promise.race([p.read, waited]).then((n) => { clearTimeout(late); return { ...known, ...n }; });
   };
   /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
-   *  minute) and its people's names (kept for the session): one read each, the first time, and no `vault.fresh` after,
-   *  which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS).  A record the hub stamped nothing
+   *  minute) and its people's names (`namesOf`: 2 s at most, each stamp asked once a minute at most), and emits no
+   *  `vault.fresh` after (but for names past the 2 s), which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS).  A record the hub stamped nothing
    *  on keeps no maker: the screen says what it knows of it (applets/vault/helpers.tsx `unstamped`). */
   const madeOf = async (vault: string, door: "records" | "notes", rows: Rec[], charge: (n: number) => void): Promise<Rec[]> => {
     if (!rows.some((r) => r.createdVia !== undefined)) return rows;
