@@ -18,7 +18,7 @@ const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWi
   byLine(c: { op: string; who: string; unstamped?: boolean }, op: string, shared: boolean): string;
   honestWho(who: string, r: { path: string; tags: string[] } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean };
   opensWithItsName(body: string): boolean;
-  wordsOf(r: { title: string; preview?: string; types: string[] }): string;
+  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
@@ -64,6 +64,11 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Order seedlings", "# Order seedlings Part of the Garden plan.", ["task"])).toBe("task · Part of the Garden plan.");
     expect(w("Untitled", "")).toBe("");
     expect(api.wordsOf({ title: "No preview", types: ["reading_list"] })).toBe("reading list");
+  });
+  it("says working rules by the record's vault: parachute/skill on schema 34, where a plain skill is the person's own type", () => {
+    expect(api.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("working rules");
+    expect(api.wordsOf({ title: "Tea", types: ["skill"], shape: "v34" })).toBe("skill");
+    expect(api.wordsOf({ title: "Tea", types: ["skill"] })).toBe("working rules");
   });
 });
 
