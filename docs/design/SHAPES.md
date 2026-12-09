@@ -65,14 +65,16 @@ Checked against a real hub on core `a5058d8c` (#247), fresh and on vaults made b
   `use_types_endpoint`). The app defines types only through `/types` (`src/applet/modules/packs.ts`).
 - A plain `applet`, `skill`, `parachute-…` name in a write is refused (422, `old_platform_name`) unless the vault made
   its own type by that name. Working rules are `parachute/skill` there (`rulesTypeOf`, `src/vault/shape.ts`):
-  "Use as working rules" adds that type, and the Vault applet tells working rules by each record's `shape`.
+  "Use as working rules" adds that type (and writes nothing when the vault doesn't say its schema), and the Vault
+  applet tells working rules by each record's `shape`, and a type row by the vault's (`rules`, modules/vaults.ts).
 - Old `parachute-…` names in a query are not understood: `tag=parachute-settings` finds nothing on 34. The
   home-vault query signed at sign-in (`HOME_RECORDS_BODY`, `src/vault/parachute.ts` and `src-tauri/src/door.rs`)
   names both the old tags and the `parachute/*` types; each shape answers its own.
 - Every built-in type is `hidden`, and a list that names nothing (no tag, type, path or neighbour) leaves out the
   records of hidden types unless it says `include_hidden=true`. The app asks such lists that way on 34 and excludes
   its own plumbing (and core's `guide` and `template`) with `exclude_type` (`queryTo34`, `src/vault/shape.ts`), so
-  applets, components and working rules show among a person's notes as their plain tags did.
+  applets, components and working rules show among a person's notes as their plain tags did. Types the person hid
+  (`GET /api/types?hidden=true`, only theirs) are excluded too, so they stay hidden.
 - `GET /api/tags/<name>` for a type is refused (`use_types_endpoint`); `recordsFetch` then reads `/api/types/<name>`
   and answers in the tag's shape, so a type's field definitions (the note editor's inputs) still come back.
 - A `parachute/bundle` record is schema-checked: `contract` must be an integer and a bar entry's `screen` one of
