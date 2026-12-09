@@ -98,6 +98,7 @@ import { keptWriters } from "../../vault/writersKept.ts";
 import type { Words } from "../../vault/words";
 import type { WorkingRuleItem } from "../../vault/manage";
 import { isAppOwn, titleOf } from "../../vault/notes";
+import { linksOf, type LinkGroup } from "../../vault/links";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
@@ -146,7 +147,13 @@ export type Rec = {
   /** its first words on one line, as the hub's lists carry them (a list has no body): for a line under its title */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
-  links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[];
+  /** its links both ways (`include_links`), each far end one the caller may read (A5): its relationship; and on schema
+   *  35 (src/vault/links.ts) the title of the far end, how the link was written (`via`) and the words that name it */
+  links?: { dir: "out" | "in"; id: string; path: string; relationship: string; title?: string; via?: "body" | "field" | "link"; written?: string }[];
+  /** schema 35: links by their words alone, whose record isn't there (or isn't one the reader sees) */
+  unresolved?: { relationship: string; written: string; via?: "body" | "field" | "link" }[];
+  /** schema 35: how many links of each relationship there are, of which `links` holds up to five (D11) */
+  linkGroups?: { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean; shown: number }[];
   /** asked with `named` (a list) or by `get`: who made it, as a person reads it (changes.ts `writer`), whether this
    *  device's Parachute did, which writer it was (`writerKey`), and the maker as the Made by filter needs it (`Maker`) */
   madeBy?: string; madeMine?: boolean; madeFrom?: string; maker?: Maker;
@@ -388,15 +395,18 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
   const preview = strOr(raw.preview);
   if (preview) out.preview = preview.slice(0, 300);
   if ("createdBy" in raw) { out.createdBy = strOr(raw.createdBy); out.createdVia = strOr(raw.createdVia); out.updatedBy = strOr(raw.lastUpdatedBy); out.updatedVia = strOr(raw.lastUpdatedVia); }
-  if (Array.isArray(raw.links)) {
-    out.links = raw.links.flatMap((l) => {
-      if (!plain(l)) return [];
-      const outbound = l.sourceId === raw.id;
-      const other = outbound ? l.targetNote : l.sourceNote;
-      const id = outbound ? l.targetId : l.sourceId;
-      if (typeof id !== "string" || id === raw.id) return [];
-      return [{ dir: outbound ? "out" as const : "in" as const, id, path: plain(other) && typeof other.path === "string" ? other.path : id, relationship: typeof l.relationship === "string" ? l.relationship : "link" }];
-    });
+  // its links, in the shape its vault answers in (records.ts marks a schema-35 row; never read off the links)
+  const links = linksOf(raw, raw.links_shape === "v35" ? "v35" : "hydrated");
+  if (links) {
+    // A5: a far end the caller may not read itself (Tier 0/1, a trust type), or one the engine didn't describe, is left
+    // out whole: its id, path and title never reach the applet, and a group's count no longer counts it
+    const kept = links.rows.filter((l) => l.described && canVaultsReadRecord({ path: l.path ?? l.id, types: l.types, tags: l.tags }));
+    out.links = kept.map((l) => ({ dir: l.dir, id: l.id, path: l.path ?? l.id, relationship: l.relationship, ...(l.title ? { title: l.title } : {}), ...(l.via ? { via: l.via } : {}), ...(l.written ? { written: l.written } : {}) }));
+    if (raw.links_shape === "v35") {
+      const dropped = (g: LinkGroup) => links.rows.filter((l) => l.dir === g.dir && l.relationship === g.relationship && l.via === g.via && !kept.includes(l)).length;
+      out.unresolved = links.unresolved.map((u) => ({ relationship: u.relationship, written: u.written, ...(u.via ? { via: u.via } : {}) }));
+      out.linkGroups = links.groups.map((g) => ({ ...g, count: Math.max(0, g.count - dropped(g)), shown: Math.max(0, g.shown - dropped(g)) })).filter((g) => g.count > 0 || g.more);
+    }
   }
   return out;
 }

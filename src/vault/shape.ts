@@ -22,6 +22,8 @@
 //               stale key behind (§2.6).
 import { BUILTINS, blobFieldsOf, builtinOf, LISTED_TYPES, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
+import { linksShapeOfVersion, type LinksShape } from "./links";
+
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
 export const SCHEMA_V34 = 34;
@@ -40,11 +42,15 @@ const SHAPES_KEY = "parachute.shapes.v1";
 /** When the engine last answered, per vault (ms since epoch). */
 const askedAt = new Map<string, number>();
 const rememberedV34 = (): Record<string, unknown> => { try { const v = JSON.parse(localStorage.getItem(SHAPES_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? v as Record<string, unknown> : {}; } catch { return {}; } };
-const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34(); if (s === "v34") m[vaultApi] = SCHEMA_V34; else delete m[vaultApi]; localStorage.setItem(SHAPES_KEY, JSON.stringify(m)); } catch { /* this session only */ } };
+/** The schema a vault on 34 or later was last found on, as this device remembers it (a number; before T-655 always 34). */
+const rememberedAt = (vaultApi: string): number | null => { const n = rememberedV34()[vaultApi]; return typeof n === "number" && Number.isFinite(n) && n >= SCHEMA_V34 ? n : null; };
+const remember = (vaultApi: string, s: Shape, version: number | null) => { try { const m = rememberedV34(); if (s === "v34") m[vaultApi] = version !== null && version >= SCHEMA_V34 ? version : SCHEMA_V34; else delete m[vaultApi]; localStorage.setItem(SHAPES_KEY, JSON.stringify(m)); } catch { /* this session only */ } };
+/** The engine's own schema_version, per vault, as it last answered (T-655: links are grouped from 35). */
+const versions = new Map<string, number>();
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { versions.clear(); hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -55,16 +61,18 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
       // no such route: an engine from before it, so before 34. Never for a vault found on 34 (a proxy's or a door's
       // passing 404 is no answer there): only a lower schema_version takes a vault back
       if (r.status === 404) {
-        if (shapes.get(vaultApi) === "v34" || rememberedV34()[vaultApi] === SCHEMA_V34) return null;
-        shapes.set(vaultApi, "legacy"); askedAt.set(vaultApi, Date.now()); return "legacy" as const;
+        if (shapes.get(vaultApi) === "v34" || rememberedAt(vaultApi) !== null) return null;
+        shapes.set(vaultApi, "legacy"); versions.delete(vaultApi); askedAt.set(vaultApi, Date.now()); return "legacy" as const;
       }
       if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
       const body = (await r.json()) as { schema_version?: unknown } | null;
       if (!body || typeof body !== "object") return null;
       const s = shapeOfVersion(body.schema_version);
+      const n = typeof body.schema_version === "number" && Number.isFinite(body.schema_version) ? body.schema_version : null;
       shapes.set(vaultApi, s);
+      if (n === null) versions.delete(vaultApi); else versions.set(vaultApi, n);
       askedAt.set(vaultApi, Date.now());
-      remember(vaultApi, s);
+      remember(vaultApi, s, n);
       return s;
     } catch { return null; }
   })().finally(() => asking.delete(vaultApi));
@@ -76,7 +84,7 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
 export async function shapeOf(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape> {
   const known = shapes.get(vaultApi);
   if (known) return known;
-  if (rememberedV34()[vaultApi] === SCHEMA_V34) {
+  if (rememberedAt(vaultApi) !== null) {
     shapes.set(vaultApi, "v34");
     // asked again behind it once this session: a restore from a backup answers a lower number
     void ask(vaultApi, auth, f);
@@ -92,7 +100,7 @@ export async function shapeOf(vaultApi: string, auth: string | null, f: typeof f
 /** Which shape this vault keeps Parachute's own records in, or null when the engine gives no answer: for a write whose
  *  words depend on it, which can't fall back to the older shape (`parachute/skill` or `skill`). */
 export async function shapeSure(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
-  return shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : await ask(vaultApi, auth, f));
+  return shapes.get(vaultApi) ?? (rememberedAt(vaultApi) !== null ? "v34" : await ask(vaultApi, auth, f));
 }
 
 /** Ask the engine again, past what this session believed (a write of Parachute's own records on a vault not known to
@@ -290,5 +298,8 @@ export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
 
 /** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
 /** What this device knows of the vault's shape without asking: null when it hasn't been told. */
-export const shapeKnown = (vaultApi: string): Shape | null => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : null);
-export const shapeNow = (vaultApi: string): Shape => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : "legacy");
+export const shapeKnown = (vaultApi: string): Shape | null => shapes.get(vaultApi) ?? (rememberedAt(vaultApi) !== null ? "v34" : null);
+/** The shape `include_links` answers in on this vault (T-655 Phase 1, links.ts): grouped from schema 35, as the engine
+ *  last said (asked with the vault's shape, `shapeOf`), else as this device remembers it; never read off the links. */
+export const linksShapeNow = (vaultApi: string): LinksShape => linksShapeOfVersion(versions.get(vaultApi) ?? rememberedAt(vaultApi));
+export const shapeNow = (vaultApi: string): Shape => shapes.get(vaultApi) ?? (rememberedAt(vaultApi) !== null ? "v34" : "legacy");

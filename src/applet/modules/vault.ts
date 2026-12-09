@@ -53,13 +53,17 @@ import type { FetchResult } from "./frameFetch.ts";
 import type { ChosenFile } from "./app.ts";
 import type { Manifest, Progress } from "../upload.ts";
 import type { Rec, Sent } from "../../shell/recorder/types.ts";
+import { linksOf } from "../../vault/links";
 
 export type PathRow = { id: string; path: string | null; extension?: string | null; updatedAt?: string | null };
 /** One end of a link as the hub summarises it (`include_links`). */
 export type LinkEnd = { id: string; path?: string | null; tags?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null };
 /** A link on a note, both ways (`include_links`): the note it leaves and the one it reaches, each summarised. */
 export type NoteLink = { sourceId: string; targetId: string; relationship?: string | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; sourceNote?: LinkEnd | null; targetNote?: LinkEnd | null };
-export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; body_rev?: string | null; links?: NoteLink[] | null };
+export type VaultNote = { id: string; path?: string | null; extension?: string | null; content?: string | null; tags?: string[] | null; types?: string[] | null; metadata?: Record<string, unknown> | null; createdAt?: string | null; updatedAt?: string | null; body_rev?: string | null;
+  /** schema 34 and before: every link hydrated; from 35 (`links_shape: "v35"`, records.ts) the engine's groups, which
+   *  `linksIn` hands on in the hydrated shape this module has always answered in (src/vault/links.ts) */
+  links?: NoteLink[] | Record<string, unknown> | null; links_shape?: "v35" };
 /** A folder's notes as the hub orders, pages and filters them (`query`): what the module passes on, checked. */
 /** `alsoTag`: the notes must carry it too (all of them, the hub's tag_match=all): `type` asked with a `tag`. */
 export type FolderQuery = { limit: number; offset: number; tag: string | null; alsoTag?: string | null; search: string | null; content: boolean; links: boolean; orderBy: string | null; sort: "asc" | "desc" | null; meta: [string, string][] };
@@ -259,13 +263,22 @@ const namesIn = (c: NameChange | undefined) => [...(c?.add ?? []), ...(c?.remove
 const linkEnd = (e: LinkEnd) => ({ id: e.id, path: e.path ?? null, tags: e.tags ?? [], metadata: e.metadata ?? {}, createdAt: e.createdAt ?? null, updatedAt: e.updatedAt ?? null });
 /** A note's links that stay inside the folders: the note at the other end is judged on its own path (one the hub
  *  doesn't name is left out), and only what it is told of that note (no link count). */
-const linksIn = (n: VaultNote, prefixes: readonly string[]) => (n.links ?? []).flatMap((l) => {
+const linksIn = (n: VaultNote, prefixes: readonly string[]) => n.links_shape === "v35" ? groupedIn(n, prefixes) : (Array.isArray(n.links) ? n.links : []).flatMap((l) => {
   if (!l || typeof l !== "object") return [];
   const out = l.sourceId === n.id ? l.targetNote : l.targetId === n.id ? l.sourceNote : null;
   const here = l.sourceId === n.id ? l.sourceNote : l.targetNote;
   if (!out || !readable(prefixes, out as RecordRef)) return [];
   return [{ sourceId: l.sourceId, targetId: l.targetId, relationship: l.relationship ?? null, metadata: l.metadata ?? {}, createdAt: l.createdAt ?? null,
     ...(l.sourceId === n.id ? { targetNote: linkEnd(out), ...(here ? { sourceNote: linkEnd({ ...here, path: n.path }) } : {}) } : { sourceNote: linkEnd(out), ...(here ? { targetNote: linkEnd({ ...here, path: n.path }) } : {}) }) }];
+});
+/** Schema 35's groups (D11) as the hydrated links this module hands on: each far end in brief (no fields, no dates), judged
+ *  on its own path and types as a hydrated one is; a link by its words alone, with no record, is left out. */
+const groupedIn = (n: VaultNote, prefixes: readonly string[]) => (linksOf(n as unknown as Record<string, unknown>, "v35")?.rows ?? []).flatMap((l) => {
+  const end = { id: l.id, path: l.path, tags: l.tags };
+  if (!l.described || !readable(prefixes, { path: l.path, types: l.types, tags: l.tags })) return [];
+  const here = { id: n.id, path: n.path ?? null, tags: n.tags ?? [] };
+  return [{ sourceId: l.dir === "out" ? n.id : l.id, targetId: l.dir === "out" ? l.id : n.id, relationship: l.relationship, metadata: l.metadata ?? {}, createdAt: null,
+    ...(l.dir === "out" ? { sourceNote: linkEnd(here), targetNote: linkEnd(end) } : { sourceNote: linkEnd(end), targetNote: linkEnd(here) }) }];
 });
 /** `links`: the folders its links are judged on (asked with include_links); null leaves links out. */
 /** `rev`: with the body's revision, for a save to send as if_body_rev: where the body comes too, or a body was just saved. */

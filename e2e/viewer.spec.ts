@@ -110,6 +110,9 @@ test.describe("Vault", () => {
     // links both ways: Book 00 links to Book 01, so Book 01 says it is linked from Book 00
     await table.getByRole("button", { name: "Open Book 01" }).click();
     await expect(v.getByRole("region", { name: "Linked from" }).getByRole("button", { name: /Book 00/ })).toBeVisible();
+    // with how it links (T-655 A1): a [[link]] in Book 00's words is a mention
+    await expect(v.getByRole("region", { name: "Linked from" }).getByRole("listitem").filter({ hasText: "Book 00" })).toContainText("mention · Shelf/");
+    if (process.env.WALKTHROUGH_DIR) await v.getByRole("region", { name: "Linked from" }).screenshot({ path: `${process.env.WALKTHROUGH_DIR}/01-linked-from.png` });
 
     // publishing asks on the app's own sheet (the applet can't answer it): Cancel leaves it private, Publish makes it
     // readable by anyone with its link (an unsigned read of the hub's page for it), Unpublish takes that back

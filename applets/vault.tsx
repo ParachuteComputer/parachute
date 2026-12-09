@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, allLinks, linkKey, refsForEdit, refsFromEdit, relWord, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -1396,7 +1396,13 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const isNew = !id;
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
   const links = r.links ?? [];
-  const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in");
+  const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in"), unresolved = r.unresolved ?? [];
+  /** Schema 35 sends up to five links of each relationship and their count: what wasn't sent, said in a line. */
+  const moreOf = (dir: "out" | "in") => {
+    const left = (r.linkGroups ?? []).filter((g) => g.dir === dir).map((g) => ({ g, n: Math.max(0, g.count - (g.shown ?? links.filter((l) => l.dir === dir && l.relationship === g.relationship && (l.via ?? "") === (g.via ?? "")).length)) }))
+      .filter((x) => x.n > 0 || x.g.more);
+    return left.length ? `And ${left.map(({ g, n }) => `${n}${g.more ? "+" : ""} more by ${relWord(g.label ?? g.relationship)}`).join(", ")}.` : "";
+  };
   /** The note a [[wikilink]]'s target names, among its links: by its path or its name, any case, with or without .md. */
   const bare = (x: string) => x.trim().toLowerCase().replace(/\.md$/, "");
   const linkTo = (target: string) => { const t = bare(target); return links.find((l) => bare(l.path) === t || bare(l.path.split("/").pop() ?? "") === t) ?? null; };
@@ -1501,15 +1507,23 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary onClick={() => setPeeked(true)}>Fields, links, history, sharing</summary>
       <p className="sect">Fields</p>
-      {/* a reference is edited by its paths here (the table shows names): a reference to many as a list of them */}
-      {/* (a list whose path holds a comma, "…/@November 21, 2026", would be split by the list's commas: shown, not edited) */}
+      {/* a reference is edited by its paths here (the table shows names): a reference to many as a list of them, an
+          entry whose path holds a comma ("…/@November 21, 2026") in [[ ]] so the list's commas don't split it (D14);
+          read, a reference is its record's name, never [[ ]] or folders (T-655) */}
       {names.length ? <Fields label="Fields" fields={names.map((n) => {
-        const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(r.fields[n]));
-        const commas = many && Array.isArray(r.fields[n]) && (r.fields[n] as unknown[]).some((x) => typeof x === "string" && x.includes(","));
-        if (commas) return { name: n, kind: "text", choices: [], value: (r.fields[n] as string[]).join("; "), readOnly: true };
-        return { name: n, kind: many ? "list" : kindOf(spec[n], r.fields[n]), choices: (spec[n]?.enum ?? []).map(String), value: r.fields[n] ?? null, readOnly: !canWrite || (typeof r.fields[n] === "object" && r.fields[n] !== null && !Array.isArray(r.fields[n])) };
+        const v0 = r.fields[n];
+        const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(v0));
+        // (a list entry holding a comma and a | or [ ] can't be kept whole in the box: shown, not edited)
+        const unwrappable = many && Array.isArray(v0) && v0.some((x) => typeof x === "string" && x.includes(",") && /[[\]|]/.test(x) && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x));
+        const readOnly = !canWrite || unwrappable || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
+        if (readOnly && (isRef(spec[n]) || allLinks(v0))) return { name: n, kind: "text", choices: [], value: shownAs(spec[n], v0) || null, readOnly: true };
+        return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: many && Array.isArray(v0) ? refsForEdit(v0) : v0 ?? null, readOnly };
       })}
-        onSave={canWrite ? (n, val) => change({ fields: { [n]: val } }) : undefined} /> : <p className="note-meta">No fields.</p>}
+        onSave={canWrite ? (n, val) => {
+          // what the box wrapped goes back as it was; before schema 35 (no linkGroups) a reference holds bare paths
+          const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(r.fields[n]));
+          return change({ fields: { [n]: many && Array.isArray(val) ? refsFromEdit(val, Array.isArray(r.fields[n]) ? r.fields[n] as unknown[] : [], Array.isArray(r.linkGroups)) : val } });
+        } : undefined} /> : <p className="note-meta">No fields.</p>}
       {canWrite && <Field label="Add a field" placeholder="its name, then its value below" action="Add" onAction={async (x) => {
         const f = x.trim().replace(/[^A-Za-z0-9_ -]/g, "").replace(/[\s-]+/g, "_").toLowerCase();
         if (!f || f in r.fields) return;
@@ -1521,9 +1535,14 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         const isType = !x.trim().startsWith("#") && types.some((y) => y.kind === "type" && y.name === t);
         await change(isType ? { types: { add: [t] } } : { tags: { add: [t] } });
       }} />}
-      {(out.length > 0 || into.length > 0) && <p className="sect">Links</p>}
-      {out.length > 0 && <List label="Links to" rows={out.map((l) => ({ key: `o${l.id}`, title: pathTitle(l.path), meta: whereAt(l.path), onPress: () => open(l.id) }))} />}
-      {into.length > 0 && <List label="Linked from" rows={into.map((l) => ({ key: `i${l.id}`, title: pathTitle(l.path), meta: whereAt(l.path), onPress: () => open(l.id) }))} />}
+      {(out.length > 0 || into.length > 0 || unresolved.length > 0) && <p className="sect">Links</p>}
+      {/* each link with how it links (A1: author, mention), keyed by the link, not its record (two ways to one record are
+          two rows); a link by its words alone (schema 35) has no record to open */}
+      {(out.length > 0 || unresolved.length > 0) && <List label="Links to" rows={[...out.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), onPress: () => open(l.id) })),
+        ...unresolved.map((u) => ({ key: linkKey({ dir: "out", ...u }), title: u.written, meta: `${relWord(u.relationship)} · no record by this name` }))]} />}
+      {moreOf("out") && <p className="note-meta">{moreOf("out")}</p>}
+      {into.length > 0 && <List label="Linked from" rows={into.map((l) => ({ key: linkKey(l), title: l.title ?? pathTitle(l.path), meta: [relWord(l.relationship), whereAt(l.path)].filter(Boolean).join(" · "), onPress: () => open(l.id) }))} />}
+      {moreOf("in") && <p className="note-meta">{moreOf("in")}</p>}
       <p className="sect">History</p>
       {histFailed ? <Problem error={histFailed} onRetry={readHistory}>Its history couldn't be read</Problem>
         : history === null ? <Loading />
