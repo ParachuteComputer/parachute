@@ -12,12 +12,15 @@ import { forgetShapes, queryTo34, shapeOf, shapeOfVersion, writeTo34 } from "./s
 import { marked, reshape, typedFor } from "./builtins";
 import { fakeV34 } from "./fakeV34.testlib";
 import { readApplets } from "../applet/useApplets";
+import { readApplet } from "../applet/discovery";
 import { BUNDLED } from "../applet/parachuteSource";
 import { copyNoteOf, shippedCopy, type CopyNote } from "../applet/mine";
 import { appsShape, carriedBody, CARRIED_TAG, type Carried } from "../applet/carried";
 import { approvalPath, APPROVAL_TAG } from "../applet/approvals";
 import { bundleOf, BUNDLE_TAG } from "../shell/bundles";
 import { homeFrom } from "./parachute";
+import { bundlesIn, bundlesNow, readSettings, settingsNow } from "../shell/homeSettings";
+import { readApprovals } from "../applet/approvalStore";
 
 const ORIGIN = "https://hub.example";
 let rec: VaultRecord;
@@ -85,6 +88,7 @@ describe("reads on a schema-34 vault", () => {
     const got = await c.getNote(planted.id);
     expect(got?.tags).toEqual(["applet"]);
     expect(marked(got, "applet")).toBe(false);
+    expect(readApplet(got!, "home").ok).toBe(false);
   });
 
   it("and the reverse: a parachute/applet on an older vault is no applet there (one shape per vault, never sniffed)", async () => {
@@ -130,6 +134,31 @@ describe("reads on a schema-34 vault", () => {
     expect(homeFrom(answer([{ tags: [], types: ["parachute/settings"] }]), ["home", "work"])).toBe("home");
     expect(homeFrom(answer([{ tags: ["parachute/bundle"] }]), ["home", "work"])).toBe("home");
     expect(homeFrom(answer([{ tags: ["parachute-settings"] }]), ["home", "work"])).toBe("home");
+  });
+});
+
+describe("the shell's own readers on a schema-34 vault", () => {
+  it("the settings and a bundle in any folder are read from their types; an old-shape bundle planted in the usual folder isn't", async () => {
+    const v = fakeV34();
+    v.plant({ path: "Parachute/Settings", types: ["parachute/settings"], fields: { bundle: "pink", hubs: [{ hub: ORIGIN }] } });
+    v.plant({ path: "Worlds/Pink/bundle", types: ["parachute/bundle"], fields: { contract: 1, slug: "pink", name: "Pink", sources: [{ vault: "home", applet: "*" }] } });
+    v.plant({ path: "Parachute/Bundles/evil", fields: { bundle: { contract: 1, id: "evil", name: "Evil" } } });
+    on(v);
+    await readSettings();
+    expect(settingsNow().bundle).toBe("pink");
+    expect(bundlesNow().map((b) => b.id)).toContain("pink");
+    expect(bundlesNow().map((b) => b.id)).not.toContain("evil");
+    expect((await bundlesIn(rec)).map((b) => b.id)).toEqual(["pink"]);
+  });
+
+  it("an approval is read at its path only with its type: an untyped record there is no approval", async () => {
+    const v = fakeV34();
+    const s = { hub: ORIGIN, vault: "home", record: "r1", applet: "capture" };
+    const genuine = { id: "a".repeat(64), pubkey: "b".repeat(64), created_at: 1, kind: 30479, tags: [["d", `${ORIGIN}|home|r1`]], content: "{}", sig: "c".repeat(128) };
+    v.plant({ path: approvalPath(s), types: ["parachute/approval"], fields: { subject: `${ORIGIN}|home|r1`, event: genuine } });
+    v.plant({ path: approvalPath(s), fields: { approval: { ...genuine, id: "d".repeat(64) } } });
+    on(v);
+    expect(await readApprovals(s)).toEqual([genuine]);
   });
 });
 
