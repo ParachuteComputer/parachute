@@ -88,6 +88,25 @@ describe("Vault: a record's links and references", () => {
     expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
   });
 
+  it("an entry holding [[ or ]] that isn't one whole link makes the list shown, not edited (a save would split or join it)", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: ["Odd/x[[y", "Journal/@November 21, 2026"] } };
+    render(<Vault />);
+    const fields = await screen.findByLabelText("Fields");
+    await waitFor(() => expect(fields.textContent).toContain("x[[y, @November 21, 2026"));
+    expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
+  it("a reference to many held as one string with a comma is edited as a list of one, and saved whole", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "Journal/@November 21, 2026" } };
+    render(<Vault />);
+    const box = await screen.findByLabelText("translators") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("[[Journal/@November 21, 2026]]"));
+    fireEvent.change(box, { target: { value: `${box.value}, People/Luigi` } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(updateFn).toHaveBeenCalled());
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["Journal/@November 21, 2026", "People/Luigi"] } });
+  });
+
   it("schema 35: titles, not paths; a link by its words alone; the count past what was sent; references by name", async () => {
     rec = BOOK_35;
     render(<Vault />);

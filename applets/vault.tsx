@@ -1396,6 +1396,8 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const isNew = !id;
   const names = [...new Set([...Object.keys(spec), ...Object.keys(r.fields)])];
   const links = r.links ?? [];
+  /** A reference to many as the list it is (one held as a single string is a list of one), or null for any other field. */
+  const refList = (v: unknown, many: boolean): unknown[] | null => (!many ? null : Array.isArray(v) ? v : typeof v === "string" && v ? [v] : null);
   const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in"), unresolved = r.unresolved ?? [];
   /** Schema 35 sends up to five links of each relationship and their count: what wasn't sent, said in a line. */
   const moreOf = (dir: "out" | "in") => {
@@ -1513,16 +1515,17 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       {names.length ? <Fields label="Fields" fields={names.map((n) => {
         const v0 = r.fields[n];
         const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(v0));
-        // (a list entry holding a comma and a | or [ ] can't be kept whole in the box: shown, not edited)
-        const unwrappable = many && Array.isArray(v0) && v0.some((x) => typeof x === "string" && x.includes(",") && /[[\]|]/.test(x) && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x));
+        const list = refList(r.fields[n], many);
+        // (an entry the box can't keep whole: a [[ or ]] not one whole link, or a comma beside a | or [ ]: shown, not edited)
+        const unwrappable = !!list?.some((x) => typeof x === "string" && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x) && (/\[\[|\]\]/.test(x) || (x.includes(",") && /[[\]|]/.test(x))));
         const readOnly = !canWrite || unwrappable || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
         if (readOnly && (isRef(spec[n]) || allLinks(v0))) return { name: n, kind: "text", choices: [], value: shownAs(spec[n], v0) || null, readOnly: true };
-        return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: many && Array.isArray(v0) ? refsForEdit(v0) : v0 ?? null, readOnly };
+        return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: list ? refsForEdit(list) : v0 ?? null, readOnly };
       })}
         onSave={canWrite ? (n, val) => {
           // what the box wrapped goes back as it was; before schema 35 (no linkGroups) a reference holds bare paths
-          const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(r.fields[n]));
-          return change({ fields: { [n]: many && Array.isArray(val) ? refsFromEdit(val, Array.isArray(r.fields[n]) ? r.fields[n] as unknown[] : [], Array.isArray(r.linkGroups)) : val } });
+          const list = refList(r.fields[n], isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(r.fields[n])));
+          return change({ fields: { [n]: list && Array.isArray(val) ? refsFromEdit(val, list, Array.isArray(r.linkGroups)) : val } });
         } : undefined} /> : <p className="note-meta">No fields.</p>}
       {canWrite && <Field label="Add a field" placeholder="its name, then its value below" action="Add" onAction={async (x) => {
         const f = x.trim().replace(/[^A-Za-z0-9_ -]/g, "").replace(/[\s-]+/g, "_").toLowerCase();

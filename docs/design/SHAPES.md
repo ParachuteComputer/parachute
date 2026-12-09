@@ -101,7 +101,8 @@ whole value is a link (`see [[Foo]] later` is text). The Vault applet keeps a co
   is all `[[…]]` links reads the same way in any field.
 - Edited, a list is split at commas outside `[[ ]]` (the kit's `listItems`), and in a reference list an entry whose
   path holds a comma is put in the box as `[[…]]` and written back exactly as it was (D14); one that also holds `|`,
-  `[` or `]` can't sit in brackets, so that list is shown, not edited. On a vault before 35 every `[[path]]` typed into a
+  `[` or `]`, or holds `[[` or `]]` without being one whole link, can't be kept whole, so that list is shown, not
+  edited. A reference to many held as a single string is edited as a list of one. On a vault before 35 every `[[path]]` typed into a
   reference list is written as its bare path, which is what a reference holds there. On 35 a value sent back as read
   is unchanged (§3.2).
 
@@ -133,9 +134,11 @@ of every link, each with `sourceNote` and `targetNote` summaries.
   what the groups counted past the five sent ("And 8 more by mention.").
 - **A far end the caller may not read is left out (A5).** `recOf` judges each link's far end as `get` judges a
   record (`canVaultsReadRecord`: no Tier 0/1 path, no trust type), and drops a link whose far end the engine didn't
-  describe: below 35 one with no summary, on 35 an item without its `path` or its `types` (a trust type can sit at
-  any path, so an item that doesn't say its types can't be judged). Core's 35 must send `types` on each item (§4.1
-  has them); `tags` are read when sent. Its id, path and title never reach the applet, and a group's count no longer counts it
+  describe: below 35 one with no summary, on 35 an item without its path or its `types` (a trust type can sit at
+  any path, so an item that doesn't say its types can't be judged). So Core's 35 must send `id`, `types` and the far
+  end's path on each item: as `path` (D11's wording), or as §4.1's `to` (outbound) / `from` (inbound), which the
+  app reads the same. `tags` are read when sent. Below 35 a summary is judged by its path and whatever types and
+  tags it carries (a 0.8 hub's notes carry no types; its trust records sit at Tier 1 paths). Its id, path and title never reach the applet, and a group's count no longer counts it
   (`src/applet/linkEnds.security.test.ts`). The links past the five sent are counted by the engine, unjudged.
 - **Sealed applets** (`modules/vault.ts`) keep the hydrated shape they always had: on 35 each item becomes a link
   with brief ends (`id`, `path`, `tags`), judged on its folders and types as before; links by their words alone are
