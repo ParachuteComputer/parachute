@@ -169,11 +169,14 @@ describe("a vault that moves to 34 while the app runs, or can't say", () => {
     expect((await readApplets(c, rec.key)).entries).toEqual([]);
     v.engine(34);
     const moved = v.plant(captureNew());
-    // any read that meets a typed record: here the record itself, opened
-    const got = await c.getNote(moved.id);
-    expect(marked(got, "applet")).toBe(true);
-    expect(readApplet(got!, "home").ok).toBe(true);
-    expect((await readApplets(c, rec.key)).entries.map((e) => e.path)).toEqual(["Applets/Capture"]);
+    // past the window in which the engine's last answer stands, any read that meets a typed record: here the record itself
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      const got = await c.getNote(moved.id);
+      expect(marked(got, "applet")).toBe(true);
+      expect(readApplet(got!, "home").ok).toBe(true);
+      expect((await readApplets(c, rec.key)).entries.map((e) => e.path)).toEqual(["Applets/Capture"]);
+    } finally { later.mockRestore(); }
   });
 
   it("a write of Parachute's own records isn't sent while the engine can't say which shape it keeps; any other is", async () => {
@@ -182,8 +185,22 @@ describe("a vault that moves to 34 while the app runs, or can't say", () => {
     await expect(c.createNote({ path: "Parachute/Settings", content: "s", tags: ["parachute-settings"], metadata: { parachute: { bundle: "uni" } } } as never)).rejects.toThrow();
     expect(v.records.size).toBe(0);
     expect(v.seen.filter((x) => x.startsWith("POST"))).toEqual([]);
-    await c.createNote({ path: "Notes/a", content: "a", tags: ["idea"] } as never);
+    // a person's note whose field is called `view` is theirs, not Parachute's: written
+    await c.createNote({ path: "Notes/a", content: "a", tags: ["idea"], metadata: { view: { from: "the hill" } } } as never);
     expect([...v.records.values()].map((r) => r.path)).toEqual(["Notes/a"]);
+  });
+
+  it("a change to a record read as Parachute's own isn't sent either, though it names nothing", async () => {
+    const v = fakeV34(ORIGIN, "home", null);
+    v.plant({ path: "Parachute/Settings", tags: ["parachute-settings"], fields: { parachute: { bundle: "uni" } } });
+    const c = on(v);
+    const [n] = await c.queryNotes({ tag: "parachute-settings", includeMetadata: true });
+    v.engine("down");
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      await expect(c.updateNote(n.id, { metadata: { parachute: { bundle: "pink" } } } as never)).rejects.toThrow();
+      expect(v.seen.filter((x) => x.startsWith("PATCH"))).toEqual([]);
+    } finally { later.mockRestore(); }
   });
 
   it("believed older, a write of Parachute's own records asks first, so it lands in the shape the engine keeps now", async () => {
@@ -191,8 +208,12 @@ describe("a vault that moves to 34 while the app runs, or can't say", () => {
     const c = on(v);
     await c.createNote({ path: "Notes/a", content: "a", tags: ["idea"] } as never);
     v.engine(34);
+    // past the window in which the engine's last answer stands
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
     await c.createNote({ path: "Parachute/Settings", content: "s", tags: ["parachute-settings"], metadata: { parachute: { bundle: "uni" } } } as never);
     expect(v.records.get([...v.records.keys()][1])).toMatchObject({ types: ["parachute/settings"], tags: [], fields: { bundle: "uni" } });
+    } finally { later.mockRestore(); }
   });
 });
 

@@ -32,12 +32,14 @@ const asking = new Map<string, Promise<Shape>>();
 const quietUntil = new Map<string, number>();
 const RETRY_MS = 30_000;
 const SHAPES_KEY = "parachute.shapes.v1";
+/** When the engine last answered, per vault (ms since epoch). */
+const askedAt = new Map<string, number>();
 const rememberedV34 = (): Record<string, unknown> => { try { const v = JSON.parse(localStorage.getItem(SHAPES_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? v as Record<string, unknown> : {}; } catch { return {}; } };
 const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34(); if (s === "v34") m[vaultApi] = SCHEMA_V34; else delete m[vaultApi]; localStorage.setItem(SHAPES_KEY, JSON.stringify(m)); } catch { /* this session only */ } };
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); reasked.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -50,6 +52,7 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
       if (!body || typeof body !== "object") return null;
       const s = shapeOfVersion(body.schema_version);
       shapes.set(vaultApi, s);
+      askedAt.set(vaultApi, Date.now());
       remember(vaultApi, s);
       return s;
     } catch { return null; }
@@ -75,17 +78,32 @@ export async function shapeOf(vaultApi: string, auth: string | null, f: typeof f
   return "legacy";
 }
 
-/** Ask the engine now, past what this session believed (a write of Parachute's own records on a vault not known to be
- *  on 34, or a vault believed older that answers with a built-in type): its answer, or null when it gives none. At most
- *  once per vault in RETRY_MS when it gives none, or when `once` and it was asked again lately. */
-const reasked = new Map<string, number>();
-export async function shapeAgain(vaultApi: string, auth: string | null, f: typeof fetch, once = false): Promise<Shape | null> {
-  if (once && (reasked.get(vaultApi) ?? 0) > Date.now()) return shapes.get(vaultApi) ?? null;
-  if (!once && (quietUntil.get(vaultApi) ?? 0) > Date.now()) return null;
-  reasked.set(vaultApi, Date.now() + RETRY_MS);
+/** Ask the engine again, past what this session believed (a write of Parachute's own records on a vault not known to
+ *  be on 34, or a vault believed older that answers with a built-in type): its answer, or null when it gives none. Once
+ *  per vault in RETRY_MS: an answer that recent stands, and one not given waits that long. */
+export async function shapeAgain(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
+  if ((askedAt.get(vaultApi) ?? 0) > Date.now() - RETRY_MS) return shapes.get(vaultApi) ?? null;
+  if ((quietUntil.get(vaultApi) ?? 0) > Date.now()) return null;
   const s = await ask(vaultApi, auth, f);
   if (!s) quietUntil.set(vaultApi, Date.now() + RETRY_MS); else quietUntil.delete(vaultApi);
   return s;
+}
+
+/** The records this session read that are Parachute's own (an old name or a built-in type), per vault: a change to one
+ *  is a write of Parachute's own, whatever it names. */
+const ownSeen = new Map<string, Set<string>>();
+/** Names Parachute's own record: a `parachute-…` name or a built-in type, or a plain `applet`/`component` with its blob
+ *  (`fields`: the record's or the write's), as `marked` counts them. */
+const ownNamed = (names: string[], fields: unknown) =>
+  names.some((t) => isLegacyParachuteName(t) || isBuiltinType(t) || (isLegacyName(t) && plain(fields) && plain(fields[t])));
+const fieldsIn = (x: Record<string, unknown>) => (plain(x.fields) ? x.fields : plain(x.metadata) ? x.metadata : null);
+export function noteOwn(vaultApi: string, a: unknown): void {
+  if (Array.isArray(a)) { for (const x of a) noteOwn(vaultApi, x); return; }
+  if (!plain(a)) return;
+  for (const k of ["records", "notes"]) if (Array.isArray(a[k])) { noteOwn(vaultApi, a[k]); return; }
+  if (typeof a.id === "string" && ownNamed([...strs(a.types), ...strs(a.tags)], fieldsIn(a))) {
+    let m = ownSeen.get(vaultApi); if (!m) { m = new Set(); ownSeen.set(vaultApi, m); } m.add(a.id);
+  }
 }
 
 /** Does an answer hold a record of a built-in type (by its types, or among a note-words row's tags)? */
@@ -96,12 +114,14 @@ export function holdsBuiltin(a: unknown): boolean {
   return typeof a.id === "string" && [...strs(a.types), ...strs(a.tags)].some(isBuiltinType);
 }
 
-/** Does a write name Parachute's own records (an old blob, an old name or a built-in type), so its shape matters? */
-export function namesOwn(b: unknown): boolean {
+/** Is a write one of Parachute's own records, so its shape matters: it names an old name or a built-in type, or it
+ *  changes (`id`: the record a change is to) a record this session read as one. A person's own note whose field
+ *  happens to be called `view` or `theme` is not. */
+export function namesOwn(b: unknown, vaultApi: string, id: string | null = null): boolean {
   if (!plain(b)) return false;
-  if (Array.isArray(b.records)) return b.records.some(namesOwn);
+  if (Array.isArray(b.records)) return b.records.some((x) => namesOwn(x, vaultApi, plain(x) && typeof x.id === "string" ? x.id : null));
   const names = (x: unknown): string[] => (Array.isArray(x) ? strs(x) : plain(x) ? [...strs(x.add), ...strs(x.remove)] : []);
-  return mayCarryBlob(b) || [...names(b.tags), ...names(b.types)].some((t) => isLegacyParachuteName(t) || isBuiltinType(t));
+  return ownNamed([...names(b.tags), ...names(b.types)], fieldsIn(b)) || (id !== null && !!ownSeen.get(vaultApi)?.has(id));
 }
 
 // ── what this session read of each vault's built-in records, for the writes that change them ──
