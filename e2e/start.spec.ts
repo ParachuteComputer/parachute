@@ -5,7 +5,7 @@
 // It signs in itself, on a vault made empty for it, so it runs with the sign-in specs. Adding a pack needs core #139
 // (write may define a type over REST); on an older hub that part skips, unless E2E_CORE_NEXT=1.
 import { expect, test, type Page } from "./test";
-import { api, cli, hubState, mintToken } from "./hub";
+import { api, cli, hubMain, hubState, mintToken, onV34 } from "./hub";
 import { ui } from "./helpers";
 
 const FRESH = "practice";
@@ -55,9 +55,7 @@ test.beforeAll(async () => {
   cli(hubState(), ["vault", "create", FRESH, "--json", "--no-mirror"]);
   // a newcomer's one vault is their main: a hub that keeps one (core 0.9.1) signs in straight to it, so the vault an
   // earlier sign-in made main (kitchen) is not; a hub before it has no such door (405)
-  const hub = hubState();
-  const r = await fetch(`${hub.origin}/account/vaults/${FRESH}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${FRESH}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: true }) });
-  expect(r.ok || r.status === 405 || r.status === 404, `main vault: ${r.status}`).toBe(true);
+  expect((await hubMain(FRESH, true)) || !(await onV34(hubState())), "the new vault is the main one").toBe(true);
 });
 test.afterAll(dropVault);
 

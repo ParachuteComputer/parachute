@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, MORE_VAULTS, onV34, VAULT } from "./hub";
+import { api, hubState, mintToken, MORE_VAULTS, noMainVault, onV34, VAULT } from "./hub";
 import { approveUntilBack } from "./helpers";
 
 type Row = { id: string };
@@ -132,7 +132,7 @@ test("several vaults: the one holding the settings is offered as home, and Allow
   }
   // a hub that keeps the person's main vault (core 0.9.1 and later) names the one an earlier sign-in made home: none here,
   // so the sign-in decides by the settings (an older core has no such door)
-  const noMain = async () => { for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await fetch(`${hub.origin}/account/vaults/${v}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${v}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: false }) }).then(async (r) => expect(r.ok || !(await onV34(hub, v)), `no main vault: ${r.status}`).toBe(true)); }; // (a hub before 34 keeps none: 405)
+  const noMain = async () => expect((await noMainVault()) || !(await onV34(hub)), "no main vault on a hub that keeps one").toBe(true);
   await noMain();
   const fixture = join(import.meta.dirname, "fixtures/vault/Applets/Recipes");
   const made: Row[] = [];

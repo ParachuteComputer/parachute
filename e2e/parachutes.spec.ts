@@ -3,7 +3,7 @@
 // is signed in to once; it reads the home (docs/design/SCOPES.md), and every other vault the person may reach there is
 // a tap away. A second device that signs in to the home Parachute finds Techne on the person's list.
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, MORE_VAULTS, NOT_GIVEN, ORG_VAULT, techneState, VAULT } from "./hub";
+import { api, hubMain, hubState, mintToken, MORE_VAULTS, noMainVault, NOT_GIVEN, ORG_VAULT, techneState, VAULT } from "./hub";
 import { approveUntilBack, held, moreVaults, openVault, signInWithKey, ui, vaultRow } from "./helpers";
 
 /** A Parachute in Settings: its vaults, and a line for each vault there this device doesn't read yet. */
@@ -12,19 +12,10 @@ const said = (origin: string) => (origin === hubState().origin ? "your Parachute
 const parachute = (page: Page, origin: string) => page.getByRole("region", { name: `Parachute: ${said(origin)}` });
 const home = (method: string, path: string, body?: unknown) => api(hubState(), method, path, body, VAULT);
 
-/** What the home hub is told of a vault's place (core's `PUT /account/vaults/<v>/brief`, from 0.9.1): `main`, so its
- *  `list-vaults` names that vault the person's main one. False when this core has no such door. */
-async function hubMain(vault: string, main: boolean): Promise<boolean> {
-  const res = await fetch(`${hubState().origin}/account/vaults/${vault}/brief`, {
-    method: "PUT", headers: { Authorization: `Bearer ${mintToken(`vault:${vault}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main }),
-  });
-  return res.ok;
-}
-
 /** Sign out of everything this test signed in to on the hubs' side: the settings note's list goes too. The hub names no
  *  main vault (a sign-in tells it one, src/vault/words.ts), so each test starts where the hub hasn't said. */
 async function tidy() {
-  for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await hubMain(v, false);
+  await noMainVault();
   for (const n of await home("GET", "notes?tag=parachute-settings&include_metadata=true")) {
     const meta = { ...(n.metadata ?? {}) };
     if (meta.parachute) { delete meta.parachute.hubs; await home("PATCH", `notes/${n.id}`, { metadata: meta, if_updated_at: n.updatedAt }); }

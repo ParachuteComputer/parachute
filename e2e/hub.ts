@@ -225,6 +225,22 @@ export function mintToken(scope: string, h: Pick<HubState, "home" | "origin"> = 
 }
 
 /** Put a hub's clock `aheadMs` ahead of the real time (e2e/clock.ts): the hub's and its vault's, and wait until both are. */
+/** What the hub is told of a vault's place (core's `PUT /account/vaults/<v>/brief`, from 0.9.1): `main`, so a sign-in
+ *  goes straight to it and `list-vaults` names it the person's main one. A sign-in tells the hub its vault is the main,
+ *  so a spec that signs in to a vault of its own says so first. False when the hub has no such door (before 0.9.1). */
+export async function hubMain(vault: string, main: boolean, h: Pick<HubState, "home" | "origin"> = hubState()): Promise<boolean> {
+  const res = await fetch(`${h.origin}/account/vaults/${vault}/brief`, {
+    method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${vault}:write`, h)}`, "content-type": "application/json" }, body: JSON.stringify({ main }),
+  });
+  return res.ok;
+}
+/** No main vault the hub names, among the e2e vaults: a sign-in offers them all. */
+export async function noMainVault(h: Pick<HubState, "home" | "origin"> = hubState()): Promise<boolean> {
+  let ok = true;
+  for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) ok = (await hubMain(v, false, h)) && ok;
+  return ok;
+}
+
 export async function moveClock(h: Pick<HubState, "home">, aheadMs: number) {
   const file = join(h.home, "clock");
   const keepers = (() => { try { return readdirSync(`${file}.d`); } catch { return []; } })();

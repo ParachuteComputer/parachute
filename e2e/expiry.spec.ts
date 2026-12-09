@@ -4,7 +4,7 @@
 // Last in the run, on a sign-in of its own through the key door (a fourth password sign-in meets the hub's limit), so the
 // moved clock reaches nothing after it.
 import { expect, test, type Page } from "./test";
-import { api, hubState, moveClock, VAULT } from "./hub";
+import { api, hubMain, hubState, moveClock, VAULT } from "./hub";
 import { expectInVault, signInWithKey } from "./helpers";
 
 const SAVED = "e2e/.expiry-signed-in.json";
@@ -16,6 +16,8 @@ test.afterAll(async () => { await moveClock(hubState(), 0); });
 
 test("a sign-in of its own, saved as the shared start is", async ({ page }) => {
   test.setTimeout(120_000);
+  // the hub signs in straight to its main vault (core 0.9.1), which an earlier spec's sign-in made another
+  await hubMain(VAULT, true);
   await signInWithKey(page, hubState(), VAULT, "Mine");
   // Parachute's own Vault applet reaches the vaults picked for it (docs/ACCESS.md proposal 5), as the shared start has it
   await page.evaluate(({ hub, vault }) => {
