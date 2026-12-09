@@ -26,7 +26,7 @@
 //   untouched everything else under /api (tags, storage, the live query, the vault's info).
 
 import { isBuiltinType } from "./builtins";
-import { answerFrom34, forgetShapes, knownRecord, mayCarryBlob, queryTo34, shapeOf, writeTo34 } from "./shape";
+import { answerFrom34, forgetShapes, holdsBuiltin, knownRecord, mayCarryBlob, namesOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -222,12 +222,26 @@ async function writeFor34(json: unknown, method: string, rest: string | undefine
   return writeTo34(json, target, patch, (id) => knownRecord(vaultApi, id));
 }
 
-/** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. */
-async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown): Promise<Response> {
+/** The shape a call is made in. A write of Parachute's own records on a vault not known to be on 34 asks the engine
+ *  first (it may have moved to 34 since); with no answer the write isn't sent (null): never guessed. */
+async function shapeForCall(vaultApi: string, auth: string | null, f: typeof fetch, json: unknown): Promise<Shape | null> {
+  const s = await shapeOf(vaultApi, auth, f);
+  return s === "v34" || !namesOwn(json) ? s : shapeAgain(vaultApi, auth, f);
+}
+const shapeUnknown = () => new Response(JSON.stringify({ error: "the vault didn't say how it keeps Parachute's own records: nothing was written; try again", error_type: "vault_shape_unknown" }),
+  { status: 503, headers: { "content-type": "application/json" } });
+
+/** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. A vault
+ *  believed older that answers with a built-in type is asked again (it may have moved to 34 while the app ran). */
+async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown, again: () => Promise<Shape | null>): Promise<Response> {
   if ([204, 205, 304].includes(res.status) || !isJson(res)) return res;
   const text = await res.text();
   let body = text;
-  try { const a = JSON.parse(text) as unknown; body = JSON.stringify(out(v34 && res.ok ? answerFrom34(a, vaultApi) : a)); } catch { /* not JSON after all */ }
+  try {
+    const a = JSON.parse(text) as unknown;
+    const now34 = v34 || (res.ok && holdsBuiltin(a) && (await again()) === "v34");
+    body = JSON.stringify(out(now34 && res.ok ? answerFrom34(a, vaultApi) : a));
+  } catch { /* not JSON after all */ }
   const headers = new Headers(res.headers);
   headers.delete("content-length"); headers.delete("content-encoding");
   return new Response(body, { status: res.status, statusText: res.statusText, headers });
@@ -247,14 +261,19 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       const rm = RECORDS.exec(u.pathname);
       if (!rm) return base(input, init);
       const vaultApi = `${u.origin}${rm[1]}`;
-      if ((await shapeOf(vaultApi, auth, base)) !== "v34") return base(input, init);
+      const again = () => shapeAgain(vaultApi, auth, base, true);
+      let sent: unknown;
+      if (typeof init?.body === "string" && init.body) { try { sent = JSON.parse(init.body); } catch { /* not JSON: as it is */ } }
+      const shape = await shapeForCall(vaultApi, auth, base, sent);
+      if (!shape) return shapeUnknown();
+      if (shape !== "v34") return answered(await base(input, init), false, vaultApi, (a) => a, again);
       const q = new URL(url);
       q.search = queryTo34(q.searchParams).toString();
       let body = init?.body;
       if (typeof body === "string" && body) {
         try { body = JSON.stringify(await writeFor34(JSON.parse(body), methodOf(input, init), rm[2], vaultApi, auth, base)); } catch { /* not JSON: as it is */ }
       }
-      return answered(await base(q.toString(), { ...init, ...(body !== undefined ? { body } : {}) }), true, vaultApi, (a) => a);
+      return answered(await base(q.toString(), { ...init, ...(body !== undefined ? { body } : {}) }), true, vaultApi, (a) => a, again);
     }
     const vaultApi = `${u.origin}${m[1]}`;
     const door = await doorOf(vaultApi, init?.headers, base);
@@ -265,9 +284,11 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     }
     if (door !== "records") return base(input, init);
     // a hub with no record door (0.8) keeps the old shape: only a vault with the door is asked
-    const v34 = (await shapeOf(vaultApi, auth, base)) === "v34";
     let json: unknown = undefined;
     if (typeof init?.body === "string" && init.body) { try { json = bodyIn(JSON.parse(init.body)); } catch { /* not JSON: as it is */ } }
+    const shape = await shapeForCall(vaultApi, auth, base, json);
+    if (!shape) return shapeUnknown();
+    const v34 = shape === "v34";
     if (v34 && json !== undefined) json = await writeFor34(json, methodOf(input, init), m[2], vaultApi, auth, base);
     let target = urlIn(url);
     if (v34) { const t = new URL(target); t.search = queryTo34(t.searchParams).toString(); target = t.toString(); }
@@ -289,6 +310,6 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       const why = (await res.clone().json().catch(() => null)) as { error_type?: string } | null;
       if (why?.error_type === "tag_kind") res = await send(true);
     }
-    return answered(res, v34, vaultApi, answerOut);
+    return answered(res, v34, vaultApi, answerOut, () => shapeAgain(vaultApi, auth, base, true));
   };
 }

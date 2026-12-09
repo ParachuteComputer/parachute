@@ -11,7 +11,10 @@ the data flat in `fields`, with `slug` for the old `id`. The 15 built-in types a
 The app reads one shape per vault, chosen by what the vault's engine says: `GET <vault>/api/vault` answers
 `{ …, schema_version: 34 }` on 0.9.2 and later (`src/vault/shape.ts`). A number 34 or above means the new shape;
 absent or lower means the old. A vault on 34 is remembered on this device (`parachute.shapes.v1`) and asked again in
-the background; a vault that can't be asked is read the old way this time and asked again after 30 s.
+the background. A vault that can't be asked is read the old way this time and asked again after 30 s, but a write of
+Parachute's own records is not sent until the engine says (`vault_shape_unknown`). A vault believed older is asked
+again before each write of Parachute's own records, and when a read meets a record of a built-in type, so a hub that
+moves to 34 while the app runs is read and written in the new shape from then on.
 
 On a schema-34 vault the old shape is never honoured: a record tagged `parachute-applet` with a nested blob, planted
 by anyone with a write key, is not an applet, not an approval, not a bundle. On an older vault a `parachute/applet`
@@ -28,7 +31,10 @@ The app's own code keeps reading the old shape. One boundary translates on a sch
 - writes: the old shape is reshaped (`reshape`); a whole-blob change clears keys the blob no longer holds (merge
   patch nulls) and names object keys in `replace_fields`, so nothing is deep-merged or left behind.
 
-`reshape` and `unshape` are exact inverses for every built-in type (`src/vault/builtins.test.ts`). Make it mine
+`reshape` and `unshape` are inverses for the fields each built-in type declares (`src/vault/builtins.test.ts`).
+Three §4.3 names differ from the old blob's: settings' `notNew` and `hiddenVaults` are `not_new` and `hidden_vaults`
+(its deprecated `bar`, `start` and `app` are not carried), and a carried Allow's `subject` object is one string,
+`<hub>|<vault>|<record>|<applet>`. A top-level field a type doesn't declare is ignored, as the spec says (§2.5). Make it mine
 compares through `reshape` on both sides, types included (`src/applet/mine.ts`). A copied release stored on 34 is
 read back through `unshape` (`src/applet/approvedStore.ts`).
 
@@ -41,7 +47,7 @@ hashes, device grants, carried Allows, approved releases and Make it mine (`src/
 
 A sealed applet reads and writes no `parachute/*` record except its own `parachute/applet-settings`; the vaults
 module (Vault) reads none of the trust types (approval, keys, allowed) and, of the built-in types, writes only
-`parachute/view`. The checks are type checks on the row,
+`parachute/view`, in `Parachute/Views/`; it puts back no deleted built-in. The checks are type checks on the row,
 beside the old path checks (`src/applet/tiers.ts`, `src/applet/typeTiers.security.test.ts`).
 
 ## What the app assumes of Core
@@ -52,7 +58,8 @@ beside the old path checks (`src/applet/tiers.ts`, `src/applet/typeTiers.securit
 - `/api/types` rows on 34 have no `kind`.
 - Old `parachute-…` names in a query (the home-vault query signed at sign-in, `src/vault/parachute.ts` and
   `src-tauri/src/door.rs`) are still understood through 0.9.x.
-- `parachute/allowed.subject` holds the carried subject object `{ hub, vault, record, applet }`, not a string.
+- `parachute/allowed.subject` is the string `<hub>|<vault>|<record>|<applet>` (§4.3 says only "string"; the applet's
+  name is part of what the Allow is for).
 
 ## Subtract
 

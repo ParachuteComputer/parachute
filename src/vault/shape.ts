@@ -19,7 +19,7 @@
 //               blob whole (as every one of the app's writers does) clears with `null` what the blob held before and
 //               no longer does, and names its object fields in `replace_fields`, so schema 34's merge patch leaves no
 //               stale key behind (§2.6).
-import { blobFieldsOf, builtinOf, carriesBlob, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
+import { blobFieldsOf, builtinOf, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
@@ -37,7 +37,7 @@ const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); reasked.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -73,6 +73,35 @@ export async function shapeOf(vaultApi: string, auth: string | null, f: typeof f
   if (s) return s;
   quietUntil.set(vaultApi, Date.now() + RETRY_MS);
   return "legacy";
+}
+
+/** Ask the engine now, past what this session believed (a write of Parachute's own records on a vault not known to be
+ *  on 34, or a vault believed older that answers with a built-in type): its answer, or null when it gives none. At most
+ *  once per vault in RETRY_MS when it gives none, or when `once` and it was asked again lately. */
+const reasked = new Map<string, number>();
+export async function shapeAgain(vaultApi: string, auth: string | null, f: typeof fetch, once = false): Promise<Shape | null> {
+  if (once && (reasked.get(vaultApi) ?? 0) > Date.now()) return shapes.get(vaultApi) ?? null;
+  if (!once && (quietUntil.get(vaultApi) ?? 0) > Date.now()) return null;
+  reasked.set(vaultApi, Date.now() + RETRY_MS);
+  const s = await ask(vaultApi, auth, f);
+  if (!s) quietUntil.set(vaultApi, Date.now() + RETRY_MS); else quietUntil.delete(vaultApi);
+  return s;
+}
+
+/** Does an answer hold a record of a built-in type (by its types, or among a note-words row's tags)? */
+export function holdsBuiltin(a: unknown): boolean {
+  if (Array.isArray(a)) return a.some(holdsBuiltin);
+  if (!plain(a)) return false;
+  for (const k of ["records", "notes"]) if (Array.isArray(a[k])) return holdsBuiltin(a[k]);
+  return typeof a.id === "string" && [...strs(a.types), ...strs(a.tags)].some(isBuiltinType);
+}
+
+/** Does a write name Parachute's own records (an old blob, an old name or a built-in type), so its shape matters? */
+export function namesOwn(b: unknown): boolean {
+  if (!plain(b)) return false;
+  if (Array.isArray(b.records)) return b.records.some(namesOwn);
+  const names = (x: unknown): string[] => (Array.isArray(x) ? strs(x) : plain(x) ? [...strs(x.add), ...strs(x.remove)] : []);
+  return mayCarryBlob(b) || [...names(b.tags), ...names(b.types)].some((t) => isLegacyParachuteName(t) || isBuiltinType(t));
 }
 
 // ── what this session read of each vault's built-in records, for the writes that change them ──

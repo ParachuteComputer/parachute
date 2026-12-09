@@ -19,7 +19,7 @@ function mergePatch(target: unknown, patch: unknown): unknown {
 const BLOBS = new Map(BUILTINS.filter((b) => b.blob).map((b) => [b.type, b.blob!.name]));
 
 /** `schema`: what `GET /api/vault` says, or null for an engine that says nothing (before 0.9.2). */
-export function fakeV34(origin = "https://hub.example", vault = "home", schema: number | null = 34) {
+export function fakeV34(origin = "https://hub.example", vault = "home", schema: number | null | "down" = 34) {
   const api = `${origin}/vault/${vault}/api`;
   const records = new Map<string, FakeRecord>();
   const seen: string[] = [];
@@ -34,6 +34,10 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     // a blob left nested (its object under its old field name) doesn't fit the type's declared fields
     if (blob && plain(r.fields[blob]) && typed[0] !== "parachute/allowed") return `record_fails_type: ${typed[0]} has no field ${blob}`;
     if (typed[0] === "parachute/allowed" && plain(r.fields.allowed)) return "record_fails_type: parachute/allowed.allowed is a boolean";
+    // §4.3: the carried Allow's subject and an approval's are one string
+    if ((typed[0] === "parachute/allowed" || typed[0] === "parachute/approval") && "subject" in r.fields && typeof r.fields.subject !== "string") return `record_fails_type: ${typed[0]}.subject is a string`;
+    // §4.3: settings name these not_new and hidden_vaults
+    if (typed[0] === "parachute/settings" && ("notNew" in r.fields || "hiddenVaults" in r.fields)) return "record_fails_type: parachute/settings has not_new and hidden_vaults";
     return null;
   };
   const plant = (r: Partial<FakeRecord> & { path: string }): FakeRecord => {
@@ -56,6 +60,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     const at = url.pathname.slice(`/vault/${vault}/api`.length);
     seen.push(`${method} ${at}${url.search}`);
     const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : null;
+    if (at === "/vault" && schema === "down") return json(503, { error: "down" });
     if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
     if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
     if (at === "/records" && method === "GET") return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
@@ -95,5 +100,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     }
     return json(404, { error: "Not found", error_type: "not_found" });
   }) as typeof globalThis.fetch;
-  return { api, fetch, records, plant, seen };
+  /** The engine moves (an upgrade while the app runs), or stops answering `GET /api/vault`. */
+  const engine = (n: number | null | "down") => { schema = n; };
+  return { api, fetch, records, plant, seen, engine };
 }

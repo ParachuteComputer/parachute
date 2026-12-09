@@ -162,6 +162,40 @@ describe("the shell's own readers on a schema-34 vault", () => {
   });
 });
 
+describe("a vault that moves to 34 while the app runs, or can't say", () => {
+  it("believed older, it answers with a built-in type: asked again, and read in the new shape at once", async () => {
+    const v = fakeV34(ORIGIN, "home", null);
+    const c = on(v);
+    expect((await readApplets(c, rec.key)).entries).toEqual([]);
+    v.engine(34);
+    const moved = v.plant(captureNew());
+    // any read that meets a typed record: here the record itself, opened
+    const got = await c.getNote(moved.id);
+    expect(marked(got, "applet")).toBe(true);
+    expect(readApplet(got!, "home").ok).toBe(true);
+    expect((await readApplets(c, rec.key)).entries.map((e) => e.path)).toEqual(["Applets/Capture"]);
+  });
+
+  it("a write of Parachute's own records isn't sent while the engine can't say which shape it keeps; any other is", async () => {
+    const v = fakeV34(ORIGIN, "home", "down");
+    const c = on(v);
+    await expect(c.createNote({ path: "Parachute/Settings", content: "s", tags: ["parachute-settings"], metadata: { parachute: { bundle: "uni" } } } as never)).rejects.toThrow();
+    expect(v.records.size).toBe(0);
+    expect(v.seen.filter((x) => x.startsWith("POST"))).toEqual([]);
+    await c.createNote({ path: "Notes/a", content: "a", tags: ["idea"] } as never);
+    expect([...v.records.values()].map((r) => r.path)).toEqual(["Notes/a"]);
+  });
+
+  it("believed older, a write of Parachute's own records asks first, so it lands in the shape the engine keeps now", async () => {
+    const v = fakeV34(ORIGIN, "home", null);
+    const c = on(v);
+    await c.createNote({ path: "Notes/a", content: "a", tags: ["idea"] } as never);
+    v.engine(34);
+    await c.createNote({ path: "Parachute/Settings", content: "s", tags: ["parachute-settings"], metadata: { parachute: { bundle: "uni" } } } as never);
+    expect(v.records.get([...v.records.keys()][1])).toMatchObject({ types: ["parachute/settings"], tags: [], fields: { bundle: "uni" } });
+  });
+});
+
 describe("writes on a schema-34 vault", () => {
   it("settings are written in the new shape, and a key the blob no longer holds is cleared, never left by the merge patch", async () => {
     const v = fakeV34();

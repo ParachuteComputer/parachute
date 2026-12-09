@@ -90,6 +90,8 @@ describe("a carried Allow is still trusted after the move", () => {
   it("written by the app in the old shape, and moved to schema 34 by the migration (below the door: the same stamp)", () => {
     const old = { ...(answerOut({ id: "a1", path, body: carriedBody(c), tags: [CARRIED_TAG], types: [], fields: { allowed: c } }) as object), ...stamp };
     const moved = reshape({ tags: [CARRIED_TAG], fields: { allowed: c } });
+    // §4.3: its subject is one string, so the engine's schema check takes it
+    expect(moved.fields.subject).toBe("https://hub.example|home|rec-1|capture");
     const now = { ...(answerOut(answerFrom34({ id: "a1", path, body: carriedBody(c), tags: moved.tags, types: moved.types, fields: moved.fields })) as object), ...stamp };
     expect(trustedRow([old as never], o)).toEqual({ ok: true, carried: c });
     expect(trustedRow([now as never], o)).toEqual({ ok: true, carried: c });

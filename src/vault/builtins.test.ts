@@ -22,8 +22,8 @@ const CASES: { name: string; old: { tags: string[]; fields: Record<string, unkno
   { name: "frame", old: { tags: ["parachute-frame"], fields: { frame: { based_on: "launcher" } } }, v34: { types: ["parachute/frame"], tags: [], fields: { based_on: "launcher" } } },
   { name: "view", old: { tags: ["parachute-view"], fields: { view: { contract: 1, where: [{ field: "status", op: "eq", value: "open" }], sort: { by: "due", dir: "asc" }, layout: "board", group: "status" } } },
     v34: { types: ["parachute/view"], tags: [], fields: { contract: 1, where: [{ field: "status", op: "eq", value: "open" }], sort: { by: "due", dir: "asc" }, layout: "board", group: "status" } } },
-  { name: "settings", old: { tags: ["parachute-settings"], fields: { parachute: { hubs: [{ hub: "https://a.example" }], bundle: "uni", hidden_vaults: ["old"] } } },
-    v34: { types: ["parachute/settings"], tags: [], fields: { hubs: [{ hub: "https://a.example" }], bundle: "uni", hidden_vaults: ["old"] } } },
+  { name: "settings", old: { tags: ["parachute-settings"], fields: { parachute: { hubs: [{ hub: "https://a.example" }], bundle: "uni", hiddenVaults: ["old"], notNew: [{ vault: "v", applet: "a" }] } } },
+    v34: { types: ["parachute/settings"], tags: [], fields: { hubs: [{ hub: "https://a.example" }], bundle: "uni", hidden_vaults: ["old"], not_new: [{ vault: "v", applet: "a" }] } } },
   { name: "pointer", old: { tags: ["parachute-pointer"], fields: { pointer: { hub: "https://b.example", vault: "kim", record: "r1", kind: "applet", id: "feed", name: "Feed", code: "c".repeat(64) } } },
     v34: { types: ["parachute/pointer"], tags: [], fields: { hub: "https://b.example", vault: "kim", record: "r1", kind: "applet", slug: "feed", name: "Feed", code: "c".repeat(64) } } },
   { name: "receipt", old: { tags: ["parachute-receipt"], fields: { receipt: { contract: 1, id: "books", name: "Books", version: 2, source: "x", made: { types: {}, records: [] }, skipped: [] } } },
@@ -31,8 +31,21 @@ const CASES: { name: string; old: { tags: string[]; fields: Record<string, unkno
   { name: "approval", old: { tags: ["parachute-approval"], fields: { approval: ev("https://h|v|r") } }, v34: { types: ["parachute/approval"], tags: [], fields: { subject: "https://h|v|r", event: ev("https://h|v|r") } } },
   { name: "keys", old: { tags: ["parachute-keys"], fields: { keys: { ...ev("keys"), kind: 30480 } } }, v34: { types: ["parachute/keys"], tags: [], fields: { event: { ...ev("keys"), kind: 30480 } } } },
   { name: "allowed", old: { tags: ["parachute-allowed"], fields: { allowed: { v: 1, subject: { hub: "https://h", vault: "v", record: "r", applet: "due" }, allowed: true, code: "c", src: "s", asks: "a", face: ["x"], others: [], runs: "sealed", from: "card", at: "2026-12-01T00:00:00.000Z", expires: "2027-12-01T00:00:00.000Z" } } },
-    v34: { types: ["parachute/allowed"], tags: [], fields: { v: 1, subject: { hub: "https://h", vault: "v", record: "r", applet: "due" }, allowed: true, code: "c", src: "s", asks: "a", face: ["x"], others: [], runs: "sealed", from: "card", at: "2026-12-01T00:00:00.000Z", expires: "2027-12-01T00:00:00.000Z" } } },
+    v34: { types: ["parachute/allowed"], tags: [], fields: { v: 1, subject: "https://h|v|r|due", allowed: true, code: "c", src: "s", asks: "a", face: ["x"], others: [], runs: "sealed", from: "card", at: "2026-12-01T00:00:00.000Z", expires: "2027-12-01T00:00:00.000Z" } } },
 ];
+
+describe("§4.3's own names", () => {
+  it("settings: the deprecated bar, start and app aren't carried; a v34 field under its old name isn't read", () => {
+    const r = reshape({ tags: ["parachute-settings"], fields: { parachute: { bundle: "uni", app: "uni", bar: [{ vault: "v", applet: "a" }], start: null } } });
+    expect(r.fields).toEqual({ bundle: "uni" });
+    expect(unshape({ types: ["parachute/settings"], fields: { bundle: "uni", notNew: [{ vault: "x", applet: "y" }], bar: [] } }).fields).toEqual({ parachute: { bundle: "uni" } });
+  });
+  it("allowed: a subject that can't be one string and back exactly stays an object, for the engine to refuse", () => {
+    const odd = { hub: "https://h", vault: "v|w", record: "r", applet: "due" };
+    expect(reshape({ tags: ["parachute-allowed"], fields: { allowed: { v: 1, subject: odd, allowed: false } } }).fields.subject).toEqual(odd);
+    expect(unshape({ types: ["parachute/allowed"], fields: { subject: "https://h|v|r", allowed: false } }).fields).toEqual({ allowed: { subject: "https://h|v|r", allowed: false } });
+  });
+});
 
 describe("reshape: the old shape to schema 34's", () => {
   for (const c of CASES) {

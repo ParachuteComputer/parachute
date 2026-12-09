@@ -24,7 +24,15 @@ export type BuiltinType =
 
 /** How a built-in's old blob maps to its top-level fields. `all`: every key of the blob (bundle, settings, theme…:
  *  readers that leave out what they don't know). A list: exactly those keys (a strict reader, or what is hashed). */
-type Blob = { name: string; older?: string; keys: readonly string[] | "all"; slug: boolean } | { name: string; event: true };
+type Blob = {
+  name: string; older?: string; keys: readonly string[] | "all"; slug: boolean;
+  /** A blob key whose field is named otherwise in §4.3 (settings' `notNew` is `not_new`). */
+  rename?: Readonly<Record<string, string>>;
+  /** Blob keys §4.3 doesn't carry over (settings' `bar`, `start`, `app`): left out of the new shape. */
+  drop?: readonly string[];
+  /** The blob's `subject` object is one string field in §4.3 (`<hub>|<vault>|<record>|<applet>`). */
+  joinedSubject?: true;
+} | { name: string; event: true };
 export type Builtin = {
   type: BuiltinType;
   /** Its names in the old shape, the one written first. A plain word (`applet`) counts only with its blob (§8.1). */
@@ -55,14 +63,14 @@ export const BUILTINS: readonly Builtin[] = [
   { type: "parachute/view", legacy: ["parachute-view"], blob: { name: "view", keys: "all", slug: false }, audience: "builder", cls: "open" },
   // the app reads no skill; it is here so the namespace is whole (a plain `skill` is the person's own word, §5.1)
   { type: "parachute/skill", legacy: [], blob: null, audience: "builder", cls: "admin" },
-  { type: "parachute/settings", legacy: ["parachute-settings"], blob: { name: "parachute", keys: "all", slug: false }, audience: "plumbing", cls: "shell" },
+  { type: "parachute/settings", legacy: ["parachute-settings"], blob: { name: "parachute", keys: "all", slug: false, rename: { notNew: "not_new", hiddenVaults: "hidden_vaults" }, drop: ["bar", "start", "app"] }, audience: "plumbing", cls: "shell" },
   // found by path in the old shape (no tag); its fields are the applet's own, already flat
   { type: "parachute/applet-settings", legacy: [], blob: null, audience: "plumbing", cls: "shell" },
   { type: "parachute/pointer", legacy: ["parachute-pointer"], blob: { name: "pointer", keys: POINTER_BLOB_KEYS, slug: true }, audience: "plumbing", cls: "shell" },
   { type: "parachute/receipt", legacy: ["parachute-receipt"], blob: { name: "receipt", keys: "all", slug: true }, audience: "plumbing", cls: "shell" },
   { type: "parachute/approval", legacy: ["parachute-approval"], blob: { name: "approval", event: true }, audience: "plumbing", cls: "trust", pinned: { prefix: "Parachute/Approvals/" } },
   { type: "parachute/keys", legacy: ["parachute-keys"], blob: { name: "keys", event: true }, audience: "plumbing", cls: "trust", pinned: { exact: "Parachute/Keys" } },
-  { type: "parachute/allowed", legacy: ["parachute-allowed"], blob: { name: "allowed", keys: ALLOWED_BLOB_KEYS, slug: false }, audience: "plumbing", cls: "trust", pinned: { prefix: "Parachute/Allowed/" } },
+  { type: "parachute/allowed", legacy: ["parachute-allowed"], blob: { name: "allowed", keys: ALLOWED_BLOB_KEYS, slug: false, joinedSubject: true }, audience: "plumbing", cls: "trust", pinned: { prefix: "Parachute/Allowed/" } },
   // a record that claimed a built-in type and didn't fit: never honoured as anything (§4.2)
   { type: "parachute/held", legacy: [], blob: null, audience: "plumbing", cls: "shell" },
 ];
@@ -133,12 +141,34 @@ function blobOf(b: Builtin, fields: Record<string, unknown>): { blob: Record<str
   return { blob: blob as Record<string, unknown>, rest };
 }
 
-/** The blob's keys as top-level fields: `id` named `slug`; an event under `event` (+ an approval's `subject`). */
+const SUBJECT_PARTS = ["hub", "vault", "record", "applet"] as const;
+/** A carried Allow's subject as §4.3's one string; one that can't be joined and split back exactly stays as it was
+ *  (for the engine to refuse: never a subject that reads back as another). */
+const joinSubject = (v: unknown): unknown => {
+  if (!plain(v) || Object.keys(v).length !== SUBJECT_PARTS.length) return v;
+  const parts = SUBJECT_PARTS.map((k) => v[k]);
+  return parts.every((x) => typeof x === "string" && x !== "" && !x.includes("|")) ? parts.join("|") : v;
+};
+const splitSubject = (v: unknown): unknown => {
+  if (typeof v !== "string") return v;
+  const parts = v.split("|");
+  return parts.length === SUBJECT_PARTS.length && parts.every(Boolean) ? Object.fromEntries(SUBJECT_PARTS.map((k, i) => [k, parts[i]])) : v;
+};
+type KeyedBlob = Exclude<Blob, { event: true }>;
+/** A blob key's top-level field name, and back. */
+const fieldOf = (spec: KeyedBlob, k: string) => (spec.slug && k === "id" ? "slug" : spec.rename?.[k] ?? k);
+const keyOf = (spec: KeyedBlob, f: string) => (spec.slug && f === "slug" ? "id" : Object.entries(spec.rename ?? {}).find(([, to]) => to === f)?.[0] ?? f);
+
+/** The blob's keys as top-level fields: `id` named `slug`, renamed or left out as §4.3 says; an event under `event`
+ *  (+ an approval's `subject`). */
 function flatOf(b: Builtin, blob: Record<string, unknown>): Record<string, unknown> {
   const spec = b.blob!;
   if ("event" in spec) return b.type === "parachute/approval" ? { ...(subjectOfEvent(blob) !== undefined ? { subject: subjectOfEvent(blob) } : {}), event: blob } : { event: blob };
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(blob)) out[spec.slug && k === "id" ? "slug" : k] = v;
+  for (const [k, v] of Object.entries(blob)) {
+    if (spec.drop?.includes(k)) continue;
+    out[fieldOf(spec, k)] = spec.joinedSubject && k === "subject" ? joinSubject(v) : v;
+  }
   return out;
 }
 
@@ -187,12 +217,15 @@ export function unshape(r: Loose): Shaped {
     return { types: [...types], tags: outTags, fields: event === undefined ? { ...rest } : { ...rest, [spec.name]: event } };
   }
   const blob: Record<string, unknown> = {}, rest: Record<string, unknown> = {};
-  const inBlob = (k: string) => spec.keys === "all" || (spec.keys as readonly string[]).includes(spec.slug && k === "slug" ? "id" : k);
+  const inBlob = (k: string) => spec.keys === "all" || (spec.keys as readonly string[]).includes(keyOf(spec, k));
   for (const [k, v] of Object.entries(fields)) {
     // a top-level `id` on a record whose identity is `slug` is no identity: never read as one
     if (spec.slug && k === "id") { if (spec.keys !== "all") rest[k] = v; continue; }
+    // a key §4.3 doesn't carry, or a renamed key under its old name: not read into the blob
+    const key = keyOf(spec, k);
+    if (spec.drop?.includes(k) || (key === k && Object.keys(spec.rename ?? {}).includes(k))) { if (spec.keys !== "all") rest[k] = v; continue; }
     // (a nested old-shape blob planted beside the new fields is not read either: the one built here takes its place)
-    if (inBlob(k)) blob[spec.slug && k === "slug" ? "id" : k] = v; else rest[k] = v;
+    if (inBlob(k)) blob[key] = spec.joinedSubject && key === "subject" ? splitSubject(v) : v; else rest[k] = v;
   }
   return { types: [...types], tags: outTags, fields: { ...rest, [spec.name]: blob } };
 }
@@ -205,7 +238,7 @@ export function blobFieldsOf(b: Builtin, flat: Record<string, unknown>): string[
   if (!b.blob) return [];
   const spec = b.blob;
   if ("event" in spec) return ["event", ...(b.type === "parachute/approval" ? ["subject"] : [])];
-  return Object.keys(flat).filter((k) => spec.keys === "all" ? true : spec.slug && k === "slug" ? true : (spec.keys as readonly string[]).includes(k) && !(spec.slug && k === "id"));
+  return Object.keys(flat).filter((k) => spec.keys === "all" ? true : spec.slug && k === "slug" ? true : (spec.keys as readonly string[]).includes(keyOf(spec, k)) && !(spec.slug && k === "id"));
 }
 
 // ── one row as the app holds it ──

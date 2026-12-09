@@ -112,13 +112,18 @@ describe("modules/vaults.ts: Vault never reads a trust record, and changes no bu
     bundle: rec("bundle", ["parachute/bundle"], ["parachute-bundle"], { bundle: { id: "b" } }),
     view: rec("view", ["parachute/view"], ["parachute-view"], { view: { layout: "list" } }),
   };
-  const patched: string[] = [];
+  const patched: string[] = [], posted: string[] = [];
+  // a deleted bundle, at a folder of the person's (bundles are found by their type anywhere on schema 34)
+  const goneBundle = { path: "Worlds/Pink/bundle", types: ["parachute/bundle"], tags: [], fields: { contract: 1, slug: "pink" } };
   const deps: VaultsDeps = {
     list: () => [{ key: "home", name: "home", host: "h", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
     door: async () => "records",
     applets: async () => [],
     request: async (_v, method, path) => {
       if (path.startsWith("/types")) return [];
+      if (path === "/records/gone/versions/0") return { version: goneBundle };
+      if (path.startsWith("/records/gone/versions?")) return { versions: [goneBundle] };
+      if (method === "POST") { posted.push(path); return { id: "new", path: "x", types: [], tags: [], fields: {}, body: "", updatedAt: "2026-12-01T00:00:00Z" }; }
       const one = /^\/records\/([^?/]+)/.exec(path);
       if (method === "PATCH" && one) { patched.push(decodeURIComponent(one[1])); return recs[decodeURIComponent(one[1])]; }
       if (method === "GET" && one) { const r = recs[decodeURIComponent(one[1])]; if (!r) throw Object.assign(new Error("404"), { status: 404 }); return r; }
@@ -147,6 +152,14 @@ describe("modules/vaults.ts: Vault never reads a trust record, and changes no bu
     await expect(call("update", { vault: "home", id: "bundle", bytes: enc(change) })).rejects.toMatchObject({ code: "out_of_scope" });
     await expect(call("update", { vault: "home", id: "view", bytes: enc(change) })).resolves.toBeTruthy();
     await expect(call("update", { vault: "home", id: "dune", bytes: enc(change) })).resolves.toBeTruthy();
+    expect(patched).toEqual(["view", "dune"]);
+  });
+
+  it("a deleted built-in isn't put back, and a saved view's name goes only on a saved view in its folder", async () => {
+    await expect(call("restore", { vault: "home", id: "gone", ix: 0 })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(call("create", { vault: "home", bytes: enc({ path: "Notes/x", body: "", types: ["parachute/view"] }) })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(call("update", { vault: "home", id: "dune", bytes: enc({ if_updated_at: "2026-12-01T00:00:00Z", types: { add: ["parachute/view"] } }) })).rejects.toMatchObject({ code: "out_of_scope" });
+    expect(posted).toEqual([]);
     expect(patched).toEqual(["view", "dune"]);
   });
 });
