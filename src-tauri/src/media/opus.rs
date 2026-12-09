@@ -127,8 +127,9 @@ pub(super) fn normalize_webm(b: &[u8]) -> Result<Vec<u8>> {
         match e.id {
             // Half a header can't tell what the file is. A cluster can be cut: its whole blocks still play.
             INFO | TRACKS if e.cut => return Err(damaged()),
-            // Not a cluster, running off the end with more than a cut would leave: a bad size, with audio lost behind it.
-            id if e.cut && id != CLUSTER && e.body.len() > CUT_SLACK => return Err(damaged()),
+            // Not a cluster, running off the end with more than a cut would leave, or claiming everything after it: a bad
+            // size, with audio lost behind it.
+            id if (e.cut || e.unknown) && id != CLUSTER && e.body.len() > CUT_SLACK => return Err(damaged()),
             INFO if info.is_none() => info = Some(clean_info(e.body)),
             TRACKS if tracks.is_none() => tracks = Some(clean_tracks(e.body)?),
             CLUSTER => {
@@ -279,7 +280,7 @@ fn clean_cluster(b: &[u8], unknown: bool) -> Result<(Vec<u8>, usize)> {
             break;
         }
         // A recorder killed partway: the blocks before the cut stand, and half a block would only fail in the decoder.
-        if e.cut && matches!(e.id, SIMPLE_BLOCK | BLOCK_GROUP) {
+        if (e.cut || e.unknown) && matches!(e.id, SIMPLE_BLOCK | BLOCK_GROUP) {
             if e.body.len() > CUT_SLACK {
                 return Err(damaged());
             }
@@ -451,7 +452,6 @@ fn ogg_page(
 }
 
 struct Page<'a> {
-    flags: u8,
     granule: [u8; 8],
     serial: [u8; 4],
     lacing: &'a [u8],
@@ -475,7 +475,6 @@ fn pages(b: &[u8]) -> (Vec<Page<'_>>, usize) {
             break;
         };
         out.push(Page {
-            flags: head[5] & 0x07,
             granule: head[6..14].try_into().unwrap_or_default(),
             serial: head[14..18].try_into().unwrap_or_default(),
             lacing,
@@ -489,8 +488,18 @@ fn pages(b: &[u8]) -> (Vec<Page<'_>>, usize) {
 /// Ogg Opus with the comment packet replaced by an empty one, pages renumbered and their checksums redone.
 pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
     let (pages, read_to) = pages(b);
-    // Unreadable bytes past the last page: a page cut short, if that's all; otherwise damage.
-    if b.len() - read_to > CUT_SLACK && !b.get(read_to..read_to + 4).is_some_and(|m| m == b"OggS") {
+    // Unreadable bytes past the last page: a page cut short, if that's all; otherwise damage. A whole page that didn't
+    // read (another version, say) is damage too: the audio after it would be lost without a word.
+    let tail = &b[read_to..];
+    let cut_page = tail.starts_with(b"OggS")
+        && match tail.get(26) {
+            None => true,
+            Some(n) => tail.get(27..27 + *n as usize).map_or(true, |lacing| {
+                tail.len() < 27 + *n as usize + lacing.iter().map(|v| *v as usize).sum::<usize>()
+            }),
+        };
+    let whole_bad_page = tail.starts_with(b"OggS") && !cut_page;
+    if whole_bad_page || (tail.len() > CUT_SLACK && !cut_page) {
         return Err(damaged());
     }
     let first = pages.first().ok_or_else(damaged)?;
@@ -558,22 +567,29 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
         &[tags.len() as u8],
         &tags,
     );
+    // The continuation bit is worked out from the pages as written, not trusted, and an empty packet (a 0 that doesn't
+    // close a run of 255s) is left out: the relay refuses both, and neither carries sound.
+    let mut open = false;
+    let mut packets = 0usize;
     for (i, p) in audio.iter().enumerate() {
+        let continued = open;
+        let mut lacing = Vec::with_capacity(p.lacing.len());
+        for v in p.lacing {
+            if *v == 0 && !open {
+                continue;
+            }
+            lacing.push(*v);
+            open = *v == 255;
+            if !open {
+                packets += 1;
+            }
+        }
         let is_last = i + 1 == audio.len();
-        let flags = if is_last {
-            (p.flags & !2) | 4
-        } else {
-            p.flags & !(2 | 4)
-        };
-        ogg_page(
-            &mut out,
-            flags,
-            p.granule,
-            p.serial,
-            i as u32 + 2,
-            p.lacing,
-            p.body,
-        );
+        let flags = u8::from(continued) | if is_last { 4 } else { 0 };
+        ogg_page(&mut out, flags, p.granule, p.serial, i as u32 + 2, &lacing, p.body);
+    }
+    if packets == 0 {
+        return Err(damaged());
     }
     Ok(out)
 }

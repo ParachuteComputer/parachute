@@ -554,7 +554,10 @@ fn relay_takes_mp4(bytes: &[u8]) -> Result<buzz_media::VideoMeta, String> {
         "max_image_bytes": 50u64 * 1024 * 1024, "max_gif_bytes": 10u64 * 1024 * 1024, "public_base_url": "",
     }))
     .unwrap();
-    let path = std::env::temp_dir().join(format!("parachute-media-relay-{}-{}.mp4", std::process::id(), sha256_hex(bytes)));
+    // one file per call: tests run side by side and may check the same bytes
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("parachute-media-relay-{}-{n}.mp4", std::process::id()));
     std::fs::write(&path, bytes).unwrap();
     let r = buzz_media::validate_video_file(&path, &config).map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&path);
@@ -758,4 +761,97 @@ fn damaged_recordings_never_panic() {
             }
         }
     }
+}
+
+// ── Bad bytes the cleaner must not wave through (review of T-652) ──────
+
+/// Ogg pages at their offsets, as (start, end).
+fn ogg_pages(b: &[u8]) -> Vec<(usize, usize)> {
+    let (mut at, mut out) = (0, Vec::new());
+    while at + 27 <= b.len() {
+        let n = b[at + 26] as usize;
+        let len: usize = b[at + 27..at + 27 + n].iter().map(|v| *v as usize).sum();
+        out.push((at, at + 27 + n + len));
+        at += 27 + n + len;
+    }
+    out
+}
+
+/// A page with its sequence number set and its checksum redone.
+fn resealed(mut page: Vec<u8>, seq: u32) -> Vec<u8> {
+    page[18..22].copy_from_slice(&seq.to_le_bytes());
+    let crc = relay_audio::ogg_crc(&page);
+    page[22..26].copy_from_slice(&crc.to_le_bytes());
+    page
+}
+
+#[test]
+fn an_ogg_with_an_empty_packet_or_a_wrong_continuation_bit_is_rebuilt_so_the_relay_takes_it() {
+    let raw = fixture("voice_encoder.ogg");
+    let pages = ogg_pages(&raw);
+    let mut out = Vec::new();
+    for (i, (a, z)) in pages.iter().enumerate() {
+        let mut page = raw[*a..*z].to_vec();
+        if i == 2 {
+            // one more lacing value, 0: an empty packet, which the relay refuses
+            let n = page[26] as usize;
+            page.insert(27 + n, 0);
+            page[26] += 1;
+        }
+        if i == 3 {
+            page[5] |= 1; // says it continues a packet, which it doesn't
+        }
+        out.extend(resealed(page, i as u32));
+    }
+    assert!(relay_takes_voice(&out).is_err(), "the relay refuses it as made");
+    let clean = clean(out.clone()).unwrap();
+    assert!(relay_takes_voice(&clean).is_ok(), "{:?}", relay_takes_voice(&clean));
+    assert_eq!(ogg_audio(&clean), ogg_audio(&raw));
+}
+
+#[test]
+fn an_ogg_page_that_wont_read_in_the_middle_is_damage_not_the_end() {
+    let raw = fixture("voice_encoder.ogg");
+    let pages = ogg_pages(&raw);
+    let audio = raw[pages[2].0..pages[2].1].to_vec();
+    let mut parts = vec![raw[pages[0].0..pages[0].1].to_vec(), raw[pages[1].0..pages[1].1].to_vec()];
+    for _ in 0..3 {
+        parts.push(audio.clone());
+    }
+    parts.push(raw[pages[3].0..pages[3].1].to_vec());
+    let mut out = Vec::new();
+    for (i, mut p) in parts.into_iter().enumerate() {
+        if i == 3 {
+            p[4] = 1; // a page of another Ogg version, which no reader takes
+        }
+        out.extend(resealed(p, i as u32));
+    }
+    assert_eq!(clean(out).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
+}
+
+#[test]
+fn a_fragment_that_points_past_the_end_in_the_middle_is_damage_not_the_end() {
+    let mut raw = fixture("voice_webkit_fragmented.m4a");
+    let truns: Vec<usize> = raw.windows(4).enumerate().filter(|(_, w)| *w == b"trun").map(|(i, _)| i).collect();
+    assert_eq!(truns.len(), 4);
+    // the third of four fragments says its sound starts far past the end of the file
+    raw[truns[2] + 12..truns[2] + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
+    assert_eq!(clean(raw).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
+}
+
+#[test]
+fn a_track_numbered_at_the_top_of_its_range_is_renumbered() {
+    let mut raw = fixture("voice_memo.m4a");
+    let tkhd = raw.windows(4).position(|w| w == b"tkhd").unwrap();
+    raw[tkhd + 16..tkhd + 20].copy_from_slice(&u32::MAX.to_be_bytes());
+    let clean = clean(raw).unwrap();
+    assert!(relay_takes_mp4(&clean).is_ok(), "{:?}", relay_takes_mp4(&clean).map(|_| ()));
+}
+
+#[test]
+fn a_portrait_4k_video_is_taken_as_the_relay_takes_it() {
+    let raw = fixture("portrait_4k.mp4");
+    let clean = clean(raw).unwrap();
+    let meta = relay_takes_mp4(&clean).unwrap();
+    assert_eq!((meta.width, meta.height), (2160, 3840));
 }

@@ -85,7 +85,7 @@ fn opus_tags(b: &[u8]) -> Result<(), MediaError> {
     Ok(())
 }
 
-fn ogg_crc(b: &[u8]) -> u32 {
+pub fn ogg_crc(b: &[u8]) -> u32 {
     let mut crc = 0u32;
     for (i, byte) in b.iter().enumerate() {
         let value = if (22..26).contains(&i) { 0 } else { *byte };

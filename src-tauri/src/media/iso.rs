@@ -267,6 +267,9 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
         }
         for chunk in first..stop {
             let take = per.min(sizes.len() - next);
+            if take == 0 {
+                return Err(bad());
+            }
             let len: u64 = sizes[next..next + take].iter().map(|s| u64::from(*s)).sum();
             let from = offsets[chunk - 1];
             if from.checked_add(len).map_or(true, |end| end > size) {
@@ -280,6 +283,20 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
     if next != sizes.len() || chunks.len() != offsets.len() {
         return Err(bad());
     }
+    // Written from the chunks as read, so a last chunk the source's stsc over-counts is listed as it really is.
+    let mut runs: Vec<[u32; 3]> = Vec::new();
+    for (i, n) in chunk_samples.iter().enumerate() {
+        if runs.last().map_or(true, |r| r[1] != *n) {
+            runs.push([i as u32 + 1, *n, 1]);
+        }
+    }
+    let mut stsc = vec![0u8; 4];
+    stsc.extend_from_slice(&(runs.len() as u32).to_be_bytes());
+    for r in &runs {
+        for v in r {
+            stsc.extend_from_slice(&v.to_be_bytes());
+        }
+    }
     let mut groups = Vec::new();
     for (kind, body) in children(stbl) {
         // Only the kinds that change how the media decodes (AAC and H.264 pre-roll), each with its partner.
@@ -292,7 +309,7 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
         stts: child(stbl, b"stts").ok_or_else(bad)?.to_vec(),
         ctts: child(stbl, b"ctts").map(<[u8]>::to_vec),
         stss: child(stbl, b"stss").map(<[u8]>::to_vec),
-        stsc: stsc.to_vec(),
+        stsc,
         stsz,
         groups,
         chunks,
@@ -439,12 +456,11 @@ fn parse_track<'a>(trak: &'a [u8], size: u64) -> Result<Option<Track<'a>>> {
 }
 
 fn stts_total(stts: &[u8]) -> u64 {
-    let rows = be32(stts, 4).unwrap_or(0) as usize;
+    // The rows the box holds, whatever its count claims.
+    let rows = (be32(stts, 4).unwrap_or(0) as usize).min(stts.len().saturating_sub(8) / 8);
     (0..rows)
-        .filter_map(|i| {
-            Some(u64::from(be32(stts, 8 + i * 8)?) * u64::from(be32(stts, 12 + i * 8)?))
-        })
-        .sum()
+        .map_while(|i| Some(u64::from(be32(stts, 8 + i * 8)?) * u64::from(be32(stts, 12 + i * 8)?)))
+        .fold(0u64, u64::saturating_add)
 }
 
 fn empty_tables() -> Tables {
@@ -548,7 +564,9 @@ fn read_fragments<R: Read + Seek>(
 ) -> Result<()> {
     let bad = damaged;
     let mut total = 0u64;
-    let mut seen = 0u64;
+    // One budget for every track: the samples moov lists itself count too.
+    let mut seen: u64 = tracks.iter().map(|(_, f)| f.sizes.len() as u64).sum();
+    let last_moof = boxes.iter().filter(|b| &b.kind == b"moof").map(|b| b.start).max();
     for b in boxes.iter().filter(|b| &b.kind == b"moof") {
         // A recorder killed partway: the fragments before this one stand, as a player would show them.
         if b.cut {
@@ -679,9 +697,10 @@ fn read_fragments<R: Read + Seek>(
                         sample_flags & 0x0001_0000 == 0,
                     ));
                 }
-                // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it.
+                // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it. Only
+                // in the last fragment: one that overruns with more after it is a bad offset, and the rest would be lost.
                 if start.checked_add(bytes).map_or(true, |end| end > size) {
-                    return Ok(());
+                    return if Some(moof_start) == last_moof { Ok(()) } else { Err(bad()) };
                 }
                 if let (Some(frag), true) = (kept.as_deref_mut(), count > 0) {
                     if let Some(time) = time_now.take() {
@@ -1380,6 +1399,10 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
             ));
         }
         let trex_of = |id: u32| trex.iter().find(|(t, _)| *t == id).map(|(_, v)| *v);
+        // Each track's own list is capped; together they are too, before any is expanded.
+        if tracks.iter().map(|t| t.tables.samples as usize).sum::<usize>() > MAX_SAMPLES {
+            return Err(damaged());
+        }
         let mut frags: Vec<(u32, Fragments)> = tracks
             .iter()
             .map(|t| Ok((t.id, fragments_from_flat(&t.tables)?)))
@@ -1388,6 +1411,11 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
         for (t, (_, frag)) in tracks.iter_mut().zip(&frags) {
             // A track the relay can't take has no tables to fill in; its sample count is all a refusal needs.
             if !frag.sizes.is_empty() {
+                // moov's own tables that couldn't be read matter only if they listed samples: otherwise the fragments
+                // are the whole track.
+                if t.tables.samples == 0 {
+                    t.tables_error = None;
+                }
                 t.tables = tables_from_fragments(frag, &t.handler);
                 t.duration = frag.durations.iter().map(|d| u64::from(*d)).sum();
             }
@@ -1429,8 +1457,9 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
             be16(p.entry, 24).ok_or_else(damaged)?,
             be16(p.entry, 26).ok_or_else(damaged)?,
         );
-        if u32::from(w) > MAX_VIDEO_WIDTH || u32::from(h) > MAX_VIDEO_HEIGHT {
-            return Err(refuse(format!("This video is {w}x{h}; Buzz takes up to {MAX_VIDEO_WIDTH}x{MAX_VIDEO_HEIGHT} (wide, not tall). Scale it down, then attach it again.")));
+        // The relay's envelope, either way up (validation.rs `validate_video_file`).
+        if u32::from(w.max(h)) > MAX_VIDEO_WIDTH || u32::from(w.min(h)) > MAX_VIDEO_HEIGHT {
+            return Err(refuse(format!("This video is {w}x{h}; Buzz takes up to {MAX_VIDEO_WIDTH}x{MAX_VIDEO_HEIGHT} (or {MAX_VIDEO_HEIGHT}x{MAX_VIDEO_WIDTH}). Scale it down, then attach it again.")));
         }
     }
 
@@ -1453,9 +1482,10 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
         if t.timescale == 0 {
             return Err(damaged());
         }
-        // Track id 0 is illegal, and two tracks with one id collapse into one in the relay's parser.
-        let id = if t.id == 0 || used_ids.contains(&t.id) {
-            kept.iter().map(|k| k.id).max().unwrap_or(0) + 1 + used_ids.len() as u32
+        // Track id 0 is illegal, and two tracks with one id collapse into one in the relay's parser. Ids near the top
+        // would leave no room for the still frame's or the next one's, so those are renumbered too.
+        let id = if t.id == 0 || t.id > 0xffff || used_ids.contains(&t.id) {
+            0x1_0000 + used_ids.len() as u32
         } else {
             t.id
         };
@@ -1541,6 +1571,10 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
         0
     };
     let media_len: u64 = still_len + order.iter().map(|(_, _, c)| c.len).sum::<u64>();
+    // Chunks that overlap or repeat would copy the same bytes again: never larger than what came in.
+    if media_len > size.saturating_add(still_len) {
+        return Err(damaged());
+    }
 
     let build_moov = |base: u64| -> Vec<u8> {
         let mut offsets: Vec<Vec<u32>> = planned
