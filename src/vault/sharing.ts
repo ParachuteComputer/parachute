@@ -18,7 +18,7 @@ export const sharesByEmail = (rec: VaultRecord): boolean => rec.door === "cloud"
 
 const CLOUD_MS = 20_000;
 /** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). `under`:
- *  where on Cloud's account door (the vault's own place, or `/account` itself for the person's display name, T-641). */
+ *  where on Cloud's account door (the vault's own place, or `/account` for account endpoints like `/summary` and `/display-name`, T-641). */
 async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown, under = `/account/vaults/${encodeURIComponent(rec.vault)}`): Promise<T> {
   const f = withCurrentToken(rec.key, fetch);
   const late = () => new Error("Parachute Cloud didn't answer in time. Try again.");
@@ -117,19 +117,19 @@ const accountNames = new Map<string, string | null>();
 /** The Cloud account doors that said they keep no display name, this session: asked no more. */
 const nameless = new Set<string>();
 /** A door that keeps no display name: one before Cloud's account name (C2), which answers 404 (or 405, 501) at
- *  `/account`, or an answer with no `display_name`. */
+ *  `/account/summary` or `/account/display-name`, or an answer with no `display_name`. */
 const noName = (e: unknown) => [404, 405, 501].includes((e as { status?: number })?.status ?? 0);
 
 /**
  * The person's display name (T-641), as the people they share with see it: on Parachute Cloud, the account's own
- * (`GET /account` → `display_name`); `supported` only where the door keeps one. Everywhere else (a box, a hub of one's
- * own, Cloud before its account name), the name this device kept from the last invite. Never throws for a door that
- * keeps none; any other failure is the caller's to say.
+ * (`GET /account/summary` → `display_name`); `supported` only where the door keeps one. Everywhere else (a box, a hub
+ * of one's own, Cloud before its account name), the name this device kept from the last invite. Never throws for a door
+ * that keeps none; any other failure is the caller's to say.
  */
 export async function accountName(rec: VaultRecord): Promise<{ supported: boolean; name: string | null }> {
   if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return { supported: false, name: savedFrom() };
   try {
-    const r = await cloudCall<Record<string, unknown> | null>(rec, "GET", "", undefined, "/account");
+    const r = await cloudCall<Record<string, unknown> | null>(rec, "GET", "/summary", undefined, "/account");
     if (r && typeof r === "object" && "display_name" in r) {
       const n = typeof r.display_name === "string" && r.display_name.trim() ? r.display_name.trim() : null;
       accountNames.set(originOf(rec.issuer), n);
@@ -142,17 +142,20 @@ export async function accountName(rec: VaultRecord): Promise<{ supported: boolea
 }
 
 /** Keep the person's display name: on this device always, and on their Cloud account where it keeps one (`PUT
- *  /account {display_name}`). True when the account kept it; false where the door keeps none (the invite's `from`
- *  still carries it). */
+ *  /account/display-name {display_name}`). True when the account kept it; false where the door keeps none (the invite's
+ *  `from` still carries it). */
 export async function saveAccountName(rec: VaultRecord, name: string): Promise<boolean> {
   const n = name.trim();
   const why = nameProblem(n);
   if (why) throw new Error(why);
   keepFrom(n);
-  if (!sharesByEmail(rec)) return false;
+  if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return false;
   try {
-    await cloudCall(rec, "PUT", "", { display_name: n }, "/account");
-    accountNames.set(originOf(rec.issuer), n);
+    const r = await cloudCall<Record<string, unknown> | null>(rec, "PUT", "/display-name", { display_name: n }, "/account");
+    // kept as Cloud cleaned it (it folds runs of spaces); an answer without it still means kept
+    const kept = r && typeof r === "object" && typeof r.display_name === "string" && r.display_name.trim() ? r.display_name.trim() : n;
+    accountNames.set(originOf(rec.issuer), kept);
+    if (kept !== n) keepFrom(kept);
     return true;
   } catch (e) { if (noName(e)) { nameless.add(originOf(rec.issuer)); return false; } throw e; }
 }

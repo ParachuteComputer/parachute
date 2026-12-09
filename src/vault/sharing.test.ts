@@ -143,18 +143,19 @@ describe("an invite by email, as Cloud answers it", () => {
 });
 
 // Your name, as the people you share with see it (T-641): Parachute Cloud's account keeps it once Cloud has it (C2:
-// GET/PUT /account `display_name`); before that, and on a box, the device keeps it and every invite carries it (`from`).
+// GET /account/summary `display_name`, PUT /account/display-name); before that, and on a box, the device keeps it and
+// every invite carries it (`from`).
 describe("your display name (T-641)", () => {
   const rec = { key: "shared", issuer: "https://cloud.example", vault: "shared", tokenEndpoint: "https://cloud.example/oauth/token", clientId: "c",
     accessToken: "tok", refreshToken: "r1", scope: "vault:shared:read vault:shared:write", addedAt: "", door: "cloud" as const };
   const invited = { id: "abcdefghijklmnop", name: "Priya", email: "priya@example.com", can: "write", expires_at: "2026-12-07T00:00:00.000Z", sent: true };
-  /** Cloud: `/account` as `account` answers it (null: a door before C2, 404); every call seen, with its body. */
-  function cloud(account: ((method: string, body: unknown) => Response) | null, issuer = rec.issuer) {
+  /** Cloud: `/account/summary` and `/account/display-name` as `account` answers them (null: a door before C2, 404); every call seen, with its body. */
+  function cloud(account: ((method: string, path: string, body: unknown) => Response) | null, issuer = rec.issuer) {
     const seen: { call: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", (async (u: unknown, init?: RequestInit) => {
       const url = new URL(String(u)), method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
       seen.push({ call: `${method} ${url.origin === issuer ? "" : url.origin}${url.pathname}`, body });
-      if (url.pathname === "/account") return account ? account(method, body) : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      if (url.pathname === "/account/summary" || url.pathname === "/account/display-name") return account ? account(method, url.pathname, body) : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
       if (url.pathname.endsWith("/invites")) return new Response(JSON.stringify(invited), { status: 201 });
       if (url.pathname.endsWith("/people")) return new Response(JSON.stringify({ people: [], invites: [] }));
       return new Response(null, { status: 404 });
@@ -164,7 +165,7 @@ describe("your display name (T-641)", () => {
   beforeEach(() => { localStorage.clear(); });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("Cloud before its account name (404): the device's name stands, is kept on Save, and the invite still carries it; /account is asked once", async () => {
+  it("Cloud before its account name (404): the device's name stands, is kept on Save, and the invite still carries it; /account/summary is asked once", async () => {
     saveVault({ ...rec, issuer: "https://pre.example", tokenEndpoint: "https://pre.example/oauth/token" });
     const seen = cloud(null, "https://pre.example");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: null });
@@ -172,30 +173,65 @@ describe("your display name (T-641)", () => {
     expect(seen.find((s) => s.call === "POST /account/vaults/shared/invites")?.body).toMatchObject({ from: "Mara" });
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara");
     await inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
-    // the door said it keeps no name: never asked to keep one
-    expect(seen.filter((s) => s.call.endsWith(" /account"))).toEqual([{ call: "GET /account", body: undefined }]);
     expect(await saveAccountName(findVault("shared")!, "Mara B")).toBe(false);
+    // the door said it keeps no name: never asked again
+    expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "GET /account/summary", body: undefined }]);
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara B");
   });
-  it("Cloud with its account name: read from GET /account, kept with PUT /account, and Sharing's people say it", async () => {
+  it("older Cloud whose GET /account/summary omits display_name: reports unsupported cleanly and does not call PUT /account/display-name", async () => {
+    saveVault({ ...rec, issuer: "https://older.example", tokenEndpoint: "https://older.example/oauth/token" });
+    const seen = cloud((method, path) => {
+      if (method === "GET" && path === "/account/summary") return new Response(JSON.stringify({ email: "mara@example.com", handle: "mara", plan: "free" }));
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    }, "https://older.example");
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: null });
+    await inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
+    expect(await saveAccountName(findVault("shared")!, "Mara B")).toBe(false);
+    expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "GET /account/summary", body: undefined }]);
+    expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara B");
+  });
+  it("Cloud with its account name: read from GET /account/summary, kept with PUT /account/display-name, and Sharing's people say it", async () => {
     saveVault({ ...rec, issuer: "https://c2.example", tokenEndpoint: "https://c2.example/oauth/token" });
     let kept: string | null = null;
-    const seen = cloud((method, body) => {
-      if (method === "PUT") { kept = (body as { display_name: string }).display_name; return new Response(JSON.stringify({ display_name: kept })); }
-      return new Response(JSON.stringify({ email: "mara@example.com", display_name: kept }));
+    const seen = cloud((method, path, body) => {
+      if (method === "PUT" && path === "/account/display-name") { kept = (body as { display_name: string }).display_name; return new Response(JSON.stringify({ display_name: kept })); }
+      if (method === "GET" && path === "/account/summary") return new Response(JSON.stringify({ email: "mara@example.com", handle: "mara", display_name: kept, plan: "free" }));
+      return new Response(null, { status: 404 });
     }, "https://c2.example");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: null });
     expect(await saveAccountName(findVault("shared")!, "  Mara  ")).toBe(true);
-    expect(seen.find((s) => s.call === "PUT /account")?.body).toEqual({ display_name: "Mara" });
+    expect(seen.find((s) => s.call === "PUT /account/display-name")?.body).toEqual({ display_name: "Mara" });
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Mara" });
     expect(await vaultPeople(findVault("shared")!)).toMatchObject({ from: "Mara", byEmail: true });
-    // an invite under the name the account has asks nothing more of /account
-    const before = seen.filter((s) => s.call === "PUT /account").length;
+    // an invite under the name the account has asks nothing more of /account/display-name
+    const before = seen.filter((s) => s.call === "PUT /account/display-name").length;
     await inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
-    expect(seen.filter((s) => s.call === "PUT /account").length).toBe(before);
+    expect(seen.filter((s) => s.call === "PUT /account/display-name").length).toBe(before);
     // a name the hubs refuse isn't sent
     await expect(saveAccountName(findVault("shared")!, "you")).rejects.toThrow(/1 to 40 characters/);
     expect(nameProblem("Mara")).toBeNull();
+  });
+  it("PUT /account/display-name: the name as Cloud cleaned it is kept; a 2xx that doesn't echo it still counts as kept", async () => {
+    saveVault({ ...rec, issuer: "https://clean.example", tokenEndpoint: "https://clean.example/oauth/token" });
+    let echo = true;
+    cloud((method, path) => {
+      if (method === "PUT" && path === "/account/display-name") return echo ? new Response(JSON.stringify({ display_name: "Dee Dee" })) : new Response(null, { status: 204 });
+      return new Response(JSON.stringify({ display_name: null }));
+    }, "https://clean.example");
+    expect(await saveAccountName(findVault("shared")!, "Dee   Dee")).toBe(true);
+    expect(localStorage.getItem("parachute.sharing.from")).toBe("Dee Dee");
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
+    echo = false;
+    expect(await saveAccountName(findVault("shared")!, "Mara")).toBe(true);
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Mara" });
+  });
+  it("direct PUT /account/display-name returning 404 marks the door unsupported cleanly and keeps the name on this device", async () => {
+    saveVault({ ...rec, issuer: "https://put404.example", tokenEndpoint: "https://put404.example/oauth/token" });
+    const seen = cloud(null, "https://put404.example");
+    expect(await saveAccountName(findVault("shared")!, "Mara")).toBe(false);
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: "Mara" });
+    expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "PUT /account/display-name", body: { display_name: "Mara" } }]);
+    expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara");
   });
   it("a box keeps no account name: the device's, and nothing is asked", async () => {
     saveVault({ ...rec, issuer: "https://box.example", tokenEndpoint: "https://box.example/oauth/token", door: undefined } as never);
