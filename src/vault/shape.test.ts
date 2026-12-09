@@ -67,8 +67,6 @@ describe("the shape is the engine's schema_version", () => {
     const gone = (async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
     expect(await shapeSure(v.api, null, gone)).toBe("legacy");
     forgetShapes();
-    await shapeOf(v.api, null, v.fetch);
-    forgetShapes();
     localStorage.setItem("parachute.shapes.v1", JSON.stringify({ [v.api]: 34 }));
     expect(await shapeOf(v.api, null, gone)).toBe("v34");
     await new Promise((r) => setTimeout(r, 0));

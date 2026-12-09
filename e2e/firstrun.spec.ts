@@ -13,7 +13,7 @@ type Row = { id: string };
 
 /** The layouts `homeIn` took away, to put back after (later specs start from the vault's own). */
 const putBack: (() => Promise<void>)[] = [];
-const restoreHomes = async () => { while (putBack.length) await putBack.shift()!().catch(() => {}); };
+const restoreHomes = async () => { while (putBack.length) await putBack.shift()!(); };
 
 /** The person's home as their records name it, in `vault`: the settings note's `start` (and `bar`); on schema 34, which
  *  carries neither there, the open bundle's record (Parachute's own starting layout's, its id unique) says them. */
@@ -75,8 +75,9 @@ test("first sign-in with a home in the settings: its card first, and after Allow
   test.setTimeout(120_000);
   const hub = hubState();
   for (const n of await api(hub, "GET", "notes?tag=parachute-settings") as Row[]) await api(hub, "DELETE", `notes/${n.id}`);
-  const made = await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" }, [{ vault: VAULT, applet: "Applets/Recipes" }]);
+  const made: Row[] = [];
   try {
+    made.push(...await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" }, [{ vault: VAULT, applet: "Applets/Recipes" }]));
     await signInToHome(page);
     // the home's screen, not the list: its card once this new device's self-test has passed, nothing running
     await expect(page).toHaveURL(new RegExp(`/v/${VAULT}/a/`));
@@ -101,8 +102,9 @@ test("Allow on the first start's home asks nothing more of the hub (the sign-in 
   test.setTimeout(120_000);
   const hub = hubState();
   for (const n of await api(hub, "GET", "notes?tag=parachute-settings") as Row[]) await api(hub, "DELETE", `notes/${n.id}`);
-  const made = await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" });
+  const made: Row[] = [];
   try {
+    made.push(...await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" }));
     await signInToHome(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible({ timeout: 45_000 });
     await page.getByRole("button", { name: "Allow" }).click();

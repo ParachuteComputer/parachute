@@ -100,7 +100,8 @@ it. The slice changes no stamp; the app names `by` through `names`.
     sign-in, a client id the hub made whose name is the app's own pattern ("Parachute", "Parachute on Mac") still reads
     as that person, never as you. A known gap: any app may name itself so. It is narrower than before vaults listed their
     writers, when every client id read as its person; it closes when core vouches for Parachute's own sign-in (kind
-    `person`). Your own Parachute on another device, named so, reads "Parachute on Mac (an app)" until then;
+    `person`). Your own Parachute on another device, named so, reads "Parachute on Mac (an app)" until then, and Made by
+    lists it apart from You, as one of your apps: a name never makes a writer you;
   - you elsewhere, only on the vault's word and made only by the app: a writer of kind `person` (on Parachute Cloud
     only Parachute's own web app; on a box a key a person holds), named by an app or by no more than its client id,
     for no one stamped, your account, or the person the vault says is you: "You, on your phone", "You, in Parachute on
