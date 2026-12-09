@@ -274,8 +274,9 @@ async function tools(state: Pick<HubState, "origin" | "token">, vault = VAULT): 
 export async function record(state: Pick<HubState, "origin" | "token">, verb: "create" | "update", args: Record<string, unknown>, vault = VAULT) {
   if ((await tools(state, vault)).has(`${verb}-record`)) {
     // a name the vault holds as a type goes in `types` (the record door refuses it in `tags`)
-    const kinds = await fetch(`${state.origin}/vault/${vault}/api/types`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { name: string; kind: string }[];
-    const types = new Set(kinds.filter((k) => k.kind === "type").map((k) => k.name));
+    const kinds = await fetch(`${state.origin}/vault/${vault}/api/types`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { name: string; kind?: string }[];
+    // (schema 34's /types lists only types, its rows with no kind)
+    const types = new Set(kinds.filter((k) => k.kind === "type" || k.kind === undefined).map((k) => k.name));
     const tags = Array.isArray(args.tags) ? (args.tags as string[]) : null;
     if (tags?.some((t) => types.has(t))) args = { ...args, tags: tags.filter((t) => !types.has(t)), types: tags.filter((t) => types.has(t)) };
     // on schema 34 an AI writes Parachute's own records as the hub's docs say: the built-in type, its fields at the top

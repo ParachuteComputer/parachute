@@ -106,6 +106,10 @@ export const isAppOwn = (n: { path?: string | null; tags?: readonly string[] | n
   isCodeExtension(n) || (n.tags ?? []).some((t) => t === "applet" || t.startsWith("applet/") || t === "component" || t.startsWith("component/")
     || t === "parachute/applet" || t === "parachute/component") || isHousekeeping(n);
 
+/** A note's tags as a person reads them: a schema-34 record's `parachute/…` type rides among its tags (beside the
+ *  plain word an older vault had, `applet`), and is never shown. */
+export const tagsShown = (n: { tags?: readonly string[] | null }): string[] => (n.tags ?? []).filter((t) => !inParachuteNamespace(t));
+
 /** The app's own address for a note in a vault. */
 export const noteHref = (vaultKey: string, idOrPath: string) => `/v/${encodeURIComponent(vaultKey)}/n/${encodeURIComponent(idOrPath)}`;
 

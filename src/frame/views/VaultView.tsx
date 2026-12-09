@@ -6,7 +6,7 @@ import ViewerLine from "./ViewerLine";
 import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../../ui/Bar";
 import { useApplets, useHome, useHomeLoaded, useVault, useVaultQuery } from "../data";
-import { entryTime, folderOf, isHousekeeping, noteHref, titleOf } from "../../vault/notes";
+import { entryTime, folderOf, isHousekeeping, noteHref, tagsShown, titleOf } from "../../vault/notes";
 import NoVault from "./NoVault";
 import NoteRows from "./NoteRows";
 import EmptyVault from "./EmptyVault";
@@ -70,7 +70,7 @@ function VaultVisit() {
         : <Problem error={load.error}>Couldn't read {rec.vault}</Problem>)}
       {load.state === "ok" && (mine.length
         ? <NoteRows label={term ? "Search results" : "Notes"} rows={mine.map((n) => ({
-          key: n.id, to: noteHref(rec.key, n.id), title: titleOf(n), meta: [folderOf(n), entryTime(n), ...(n.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · "),
+          key: n.id, to: noteHref(rec.key, n.id), title: titleOf(n), meta: [folderOf(n), entryTime(n), ...tagsShown(n).map((t) => `#${t}`)].filter(Boolean).join(" · "),
         }))} />
         // nothing of the person's in the whole vault (it read short of a page): the welcome (T-476); a full page of only
         // the app's own records: say so, not that the vault is empty

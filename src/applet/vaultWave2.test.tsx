@@ -266,6 +266,18 @@ describe("The vault's working-rules type among its types (T-643)", () => {
   });
 });
 
+describe("Parachute's own records on a schema-34 vault (T-643)", () => {
+  it("are listed by name, never with their machine type", async () => {
+    recs = [rec("r-t", "Parachute/Theme", "", 1, { types: ["parachute/theme"], ...({ own: true } as object) }), rec("r-p", "Plants/Tomato", "", 2, { types: ["plant"] })];
+    launch = { vault: "home" };
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Types and tables" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Parachute's own" }));
+    await screen.findByText("Theme");
+    expect(document.body.textContent).not.toMatch(/parachute\//);
+  });
+});
+
 describe("Changes", () => {
   const change = { key: "r-c:0", id: "r-c", path: "Garden/Seed list", title: "Seed list", op: "changed", at: at(2), via: "key:claude", kind: "app", by: null, mine: false, who: "Claude (an app)", from: "key:claude", before: 0, after: null, gone: false, own: false, seen: at(2) };
   it("a change that altered nothing it can show says no more than what and when (no \"no difference\" row); the change opened closes with the app's Back", async () => {

@@ -6,7 +6,7 @@ import { unresolvedLink, type WikilinkResolver } from "@openparachute/surface-re
 import { Bar } from "../../ui/Bar";
 import { useVault, useVaultQuery } from "../data";
 import { call } from "../bridge";
-import { folderOf, isAppOwn, isAppPath, isCodeNote, noteHref, titleOf } from "../../vault/notes";
+import { folderOf, isAppOwn, isAppPath, isCodeNote, noteHref, tagsShown, titleOf } from "../../vault/notes";
 import NoVault from "./NoVault";
 import { SIGN_IN_ENDED_ANY, signInAgainHref, signInEndedText } from "../../copy/signInEnded";
 import { linkFor } from "../../links/parse";
@@ -45,7 +45,7 @@ export default function NoteView({ above, note: given }: { above?: ReactNode; /*
       {load.state === "ok" && !note && <p className="error" role="alert">There's no such note.</p>}
       {note && (
         <article className="note">
-          <p className="note-where">{[folderOf(note), ...(note.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · ") || " "}
+          <p className="note-where">{[folderOf(note), ...tagsShown(note).map((t) => `#${t}`)].filter(Boolean).join(" · ") || " "}
             {/* the words are the person's to change, in the app's own editor (a shell screen: the frame writes nothing);
                 never an app's own note or code */}
             {!isCodeNote(note) && !isAppOwn(note) && canWriteVault(rec) && <Link className="link-button note-edit" to={`${noteHref(rec.key, note.id)}/edit`}>Edit</Link>}

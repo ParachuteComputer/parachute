@@ -128,9 +128,10 @@ test.beforeAll(async () => {
   ids.roof = await made("Notes/Shed roof", { content: "# Shed roof\n\nCorrugated or cedar shakes? Ask at the yard.\n\n- measure the span\n- order flashing" });
   await made("Notes/Garden plan", { content: "Beans by the fence, squash where the compost was." });
   ids.untitled = await made("Inbox/01KQ7Z3V9M4T2B8XJ6R5N1C0HD", { content: "Call the roofer about the flashing before the rain comes." });
-  // the app's own: approvals, the settings note, an app record, a saved view (as the app writes them)
+  // the app's own: approvals, the settings note, an app record, a saved view (as the app writes them; an approval names
+  // its subject in its `d` tag, which schema 34 requires)
   const host = new URL(hubState().origin).host;
-  for (const ulid of ["01KQ7Z4A1B2C3D4E5F6G7H8J9K", "01KQ7Z4A1B2C3D4E5F6G7H8J9M"]) await made(`Parachute/Approvals/${host}/${VAULT}/${ulid}`, { content: "{}", tags: ["parachute-approval"], metadata: { approval: { v: 1 } } });
+  for (const ulid of ["01KQ7Z4A1B2C3D4E5F6G7H8J9K", "01KQ7Z4A1B2C3D4E5F6G7H8J9M"]) await made(`Parachute/Approvals/${host}/${VAULT}/${ulid}`, { content: "{}", tags: ["parachute-approval"], metadata: { approval: { v: 1, tags: [["d", `stand-in ${ulid}`]] } } });
   await made("Parachute/Views/book/Reading now", { content: "", tags: ["parachute-view"], metadata: { view: { contract: 1, layout: "list", sort: null, where: [{ field: "status", op: "eq", value: "reading" }], group: null } } });
   await made("Parachute/Receipts/kitchen", { content: "", tags: ["parachute-receipt"] });
   // the person's own theme (the look they have now, kept in the home): Settings says where it is kept
