@@ -77,12 +77,14 @@ function unstamp(vault: string, ids: string[]) {
   execFileSync("sqlite3", [db, `UPDATE notes SET created_by = NULL, created_via = NULL, last_updated_by = NULL, last_updated_via = NULL WHERE id IN (${ids.map((i) => `'${i.replace(/'/g, "")}'`).join(",")})`]);
 }
 /** Screenshots for the walkthrough (T641_SHOTS=<dir>): at the phone's size, then at a computer's, and back. */
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, phoneOnly = false) {
   const dir = process.env.T641_SHOTS;
   if (!dir) return;
   for (const d of ["phone", "desktop"]) mkdirSync(join(dir, d), { recursive: true });
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(dir, "phone", `${name}.png`) });
+  // (a note open in the phone's place moves beside the list at a computer's size: a panel open in it closes)
+  if (phoneOnly) return;
   const was = page.viewportSize();
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.waitForTimeout(800);
@@ -502,6 +504,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       const v = vaultApplet(page);
       await expect(v.getByRole("button", { name: "Your AI here" })).toBeVisible({ timeout: 20_000 });
       await expect(v.getByText("Working rules changed — read them before your AI uses them again.")).toBeVisible();
+      await shot(page, "a2-01-member-your-ai-here");
       await expect(v.getByText(/\b(skills?|revisions?|pins?|pinned|follow(?:ed|ing|s)?)\b/i)).toHaveCount(0);
 
       // 2. Vaults list: "Rules changed · Read" on shared notebook row
@@ -512,6 +515,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       if (await yourVaults.isVisible()) await yourVaults.click();
       await expect(vaultsHeading).toBeVisible({ timeout: 20_000 });
       await expect(v.getByRole("button", { name: "Rules changed · Read" })).toBeVisible({ timeout: 20_000 });
+      await shot(page, "a2-02-member-rules-changed-read");
     } finally {
       await ctx.close();
       await door.close();
@@ -540,10 +544,12 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       await expect(v.getByText("No working rules yet. Turn any note into rules for both AIs.")).toBeVisible({ timeout: 20_000 });
       await expect(v.getByText(/Cousin's AI: uses them since /)).toBeVisible();
       await expect(v.getByText("waiting for Priya to read your change")).toBeVisible();
+      await shot(page, "a2-03-owner-member-status");
       await v.getByRole("button", { name: "Invite someone" }).click();
       await v.getByLabel("Invite someone").fill("Alex");
       await expect(v.getByText("Everything in novel becomes visible to Alex.")).toBeVisible();
       await expect(v.getByText(/This is your main notebook/)).toBeVisible();
+      await shot(page, "a2-04-owner-invite-visibility");
 
       // 2. Owner RecordView -> "Use as working rules" -> acquires managing sign-in via real OAuth flow
       await page.goto("/v/novel/a/parachute%3Avault?vault=novel&record=r-guide");
@@ -551,6 +557,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await expect(v.getByLabel("Working rules text")).toContainText("Always ask before rewriting someone else's chapter.");
       await expect(v.getByText(/last changed by Cousin, /)).toBeVisible();
+      await shot(page, "a2-05-owner-review-panel", true);
       await v.getByRole("button", { name: "Confirm permission" }).click();
       await page.getByRole("dialog", { name: "Manage working rules in novel?" }).getByRole("button", { name: "Continue" }).click();
 
@@ -563,6 +570,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await page.getByRole("dialog", { name: /Use “Guides\/How we work” as working rules\?/ }).getByRole("button", { name: "Use as working rules" }).click();
       await expect(v.getByText(/Other working rules in this notebook changed while you were reading\./)).toBeVisible({ timeout: 20_000 });
+      await shot(page, "a2-06-owner-409-refusal", true);
       expect(door.patches).toHaveLength(1);
       expect(door.patches[0].auth).toBe(`Bearer ${door.adminToken}`);
 
@@ -572,6 +580,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await page.getByRole("dialog", { name: /Use “Guides\/How we work” as working rules\?/ }).getByRole("button", { name: "Use as working rules" }).click();
       await expect(v.getByText("Used as working rules for this notebook.")).toBeVisible({ timeout: 20_000 });
+      await shot(page, "a2-07-owner-promoted", true);
       expect(door.patches).toHaveLength(2);
       expect(door.patches[1].body).toMatchObject({
         body: "# How we work\nAlways ask before rewriting someone else's chapter.",
