@@ -50,7 +50,15 @@ async function signInFresh(page: Page) {
 
 // a new device: nothing signed in, no saved session
 test.use({ storageState: { cookies: [], origins: [] } });
-test.beforeAll(() => { dropVault(); cli(hubState(), ["vault", "create", FRESH, "--json", "--no-mirror"]); });
+test.beforeAll(async () => {
+  dropVault();
+  cli(hubState(), ["vault", "create", FRESH, "--json", "--no-mirror"]);
+  // a newcomer's one vault is their main: a hub that keeps one (core 0.9.1) signs in straight to it, so the vault an
+  // earlier sign-in made main (kitchen) is not; a hub before it has no such door (405)
+  const hub = hubState();
+  const r = await fetch(`${hub.origin}/account/vaults/${FRESH}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${FRESH}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: true }) });
+  expect(r.ok || r.status === 405 || r.status === 404, `main vault: ${r.status}`).toBe(true);
+});
 test.afterAll(dropVault);
 
 test("an applet's address on a device that never signed in: the first screen, not a blank page", async ({ page }) => {
