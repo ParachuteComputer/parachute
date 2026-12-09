@@ -921,6 +921,15 @@ describe("vaults.query: who made each note (T-641)", () => {
       void stuck.call({ vault: "home", named: true }).then(() => { after = true; });
       await vi.advanceTimersByTimeAsync(2000);
       expect([asks, after]).toEqual([2, true]);
+      // two reads a list waits on: past 2 s, the names of the one that came are kept, though the other hangs
+      let some: Record<string, { name: string; you: boolean }> = { "u-me": { name: "Aaron", you: true } };
+      const two = make({ knownNames: () => some, names: (_v: string, bys: string[]) => bys.includes("u-bo") ? new Promise((ok) => setTimeout(() => ok({ "u-bo": { name: "Bo", you: false } }), 300)) : new Promise(() => {}) });
+      void two.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(0);
+      some = {};
+      const both = two.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await both).records.find((r) => r.id === "a")?.maker?.person).toBe("Bo");
       // a hub that says wait: the shell's read answers with no names (never fails); not asked, or charged, again for a minute
       let refused = 0;
       const no = make({ knownNames: () => ({}), names: async () => { refused++; return {}; } });

@@ -538,32 +538,44 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
   /** When each stamp's name was last asked, per vault and sign-in, and the read under way for it: a stamp is asked once a
    *  minute at most, whatever came of it (the shell's read answers a refusal with no names, and never fails), and never
-   *  twice at once. A read with no answer in 10 s is let go (lists stop waiting on it; its stamps are asked again after
+   *  twice at once. A read with no answer in 10 s is let go (no screen waits on it; its stamps are asked again after
    *  the minute). */
   const namesAsked = new Map<string, number>();
   let stopped = false;
-  const namesPending = new Map<string, { read: Promise<PeopleNames>; late: boolean }>();
-  /** The people's names a list waits for: only the stamps it needs, 2 s at most (the names live on the sharing hub,
-   *  another door that may be slow), and a read that goes out is charged. Past 2 s the list draws with the names known,
-   *  and the frame is told to draw again once, when the names come. */
-  const namesOf = (vault: string, bys: string[], known: PeopleNames, charge: (n: number) => void): Promise<PeopleNames> => {
+  type NamesRead = { read: Promise<PeopleNames>; got: PeopleNames | null; late: boolean };
+  const namesPending = new Map<string, NamesRead>();
+  // names that came after a screen stopped waiting: the frame told to draw again once for all of them, not once each
+  let freshSoon = false;
+  const drawAgain = () => {
+    if (freshSoon || stopped) return;
+    freshSoon = true;
+    setTimeout(() => { freshSoon = false; if (!stopped) deps.emit("vault.fresh", {}); }, 0);
+  };
+  /** The people's names a screen draws with: only the stamps it needs, waited on `wait` ms at most (2 s for a list; `get`
+   *  waits not at all), as the names live on the sharing hub, another door that may be slow. A read that goes out is
+   *  charged. Past the wait the screen draws with the names known, and the frame is told to draw again when they come. */
+  const namesOf = (vault: string, bys: string[], known: PeopleNames, charge: (n: number) => void, wait = 2000): Promise<PeopleNames> => {
     if (!deps.names) return Promise.resolve(known);
     const at = `${vault} ${deps.account?.(vault) ?? ""}`, now = Date.now();
+    if (namesAsked.size > 5000) for (const [k, t] of namesAsked) if (now - t >= 60_000) namesAsked.delete(k);
     const need = bys.filter((b) => !known[b]);
-    // (the shell asks 100 stamps a read at most)
-    const ask = need.filter((b) => !namesPending.has(`${at} ${b}`) && now - (namesAsked.get(`${at} ${b}`) ?? -Infinity) >= 60_000).slice(0, 100);
+    const fresh = need.filter((b) => !namesPending.has(`${at} ${b}`) && now - (namesAsked.get(`${at} ${b}`) ?? -Infinity) >= 60_000);
+    // (the shell asks 100 stamps a read at most: the rest are asked on the next draw, which this read's answer asks for)
+    const ask = fresh.slice(0, 100);
     if (ask.length) {
       charge(1);
-      const entry = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), late: false };
+      const entry: NamesRead = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), got: null, late: fresh.length > ask.length };
       const done = () => { for (const b of ask) if (namesPending.get(`${at} ${b}`) === entry) namesPending.delete(`${at} ${b}`); };
       for (const b of ask) { namesAsked.set(`${at} ${b}`, now); namesPending.set(`${at} ${b}`, entry); }
-      const letGo = setTimeout(done, 10_000);
-      void entry.read.then((n) => { clearTimeout(letGo); done(); if (entry.late && !stopped && Object.keys(n).length) deps.emit("vault.fresh", {}); });
+      // let go after 10 s: no screen waits on it, and an answer after that draws nothing
+      const letGo = setTimeout(() => { entry.late = false; done(); }, 10_000);
+      void entry.read.then((n) => { clearTimeout(letGo); entry.got = n; done(); if (entry.late && Object.keys(n).length) drawAgain(); });
     }
     const reads = [...new Set(need.flatMap((b) => namesPending.get(`${at} ${b}`) ?? []))];
     if (!reads.length) return Promise.resolve(known);
     let late: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<PeopleNames[]>((ok) => { late = setTimeout(() => { for (const r of reads) r.late = true; ok([]); }, 2000); });
+    // past the wait: the names of the reads that came, and the rest marked to draw again when they come
+    const waited = new Promise<PeopleNames[]>((ok) => { late = setTimeout(() => { for (const r of reads) if (!r.got) r.late = true; ok(reads.flatMap((r) => (r.got ? [r.got] : []))); }, wait); });
     return Promise.race([Promise.all(reads.map((r) => r.read)), waited]).then((ns) => { clearTimeout(late); return Object.assign({ ...known }, ...ns); });
   };
   /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
@@ -672,7 +684,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   };
 
   return {
-    stop() { stopped = true; for (const s of watches.values()) s(); watches.clear(); kept.release(); },
+    stop() { stopped = true; namesAsked.clear(); namesPending.clear(); for (const s of watches.values()) s(); watches.clear(); kept.release(); },
     namespace: "vaults",
     methods: {
       list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.listed ? deps.listed() : deps.list()) },
@@ -811,7 +823,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             // drawn at once (a record opened again comes from the copy kept): names known already, the rest asked behind
             const bys = [r.createdBy, r.updatedBy].filter((b): b is string => typeof b === "string");
             const names = deps.knownNames?.(vault, bys) ?? {};
-            if (deps.names && bys.some((b) => !names[b])) void deps.names(vault, bys).catch(() => {});
+            void namesOf(vault, bys, names, (n) => ctx.charge(n), 0);
             const made = imports.get(r.id), madeMine = isSelf(cid, r.createdVia ?? null);
             const maker = writer(r.createdBy ?? null, r.createdVia ?? null, madeMine, names, account, writers);
             return { ...r, madeMine, madeFrom: made && made.via !== null && made.via === r.createdVia ? `import:${made.receipt}|${r.createdVia}` : writerKey(r.createdVia ?? null, r.createdBy ?? null, madeMine),
