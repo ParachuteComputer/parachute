@@ -883,6 +883,29 @@ fn an_ogg_page_with_no_segments_inside_a_packet_is_left_out() {
         out.extend(resealed(p, i as u32));
     }
     assert!(relay_takes_voice(&out).is_err(), "the relay refuses it as made");
-    let clean = clean(out).unwrap();
+    let clean = clean(out.clone()).unwrap();
     assert!(relay_takes_voice(&clean).is_ok(), "{:?}", relay_takes_voice(&clean));
+    assert_eq!(ogg_audio(&clean), ogg_audio(&out), "the packet that ran on is whole");
+}
+
+#[test]
+fn a_fragmented_recording_cut_right_after_a_fragment_header_keeps_the_fragments_before() {
+    let raw = fixture("voice_webkit_fragmented.m4a");
+    let moofs: Vec<usize> = raw.windows(4).enumerate().filter(|(_, w)| *w == b"moof").map(|(i, _)| i - 4).collect();
+    for m in &moofs[1..] {
+        let end = m + u32::from_be_bytes(raw[*m..m + 4].try_into().unwrap()) as usize;
+        for cut in [end, end + 4] {
+            let clean = clean(raw[..cut].to_vec()).unwrap_or_else(|e| panic!("cut at {cut}: {e}"));
+            assert!(relay_takes_mp4(&clean).is_ok(), "cut at {cut}");
+        }
+    }
+}
+
+#[test]
+fn a_bad_fragment_in_a_recording_also_cut_short_is_still_damage() {
+    let mut raw = fixture("voice_webkit_fragmented.m4a");
+    let truns: Vec<usize> = raw.windows(4).enumerate().filter(|(_, w)| *w == b"trun").map(|(i, _)| i).collect();
+    raw[truns[1] + 12..truns[1] + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
+    let cut = raw.len() - 100;
+    assert_eq!(clean(raw[..cut].to_vec()).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
 }

@@ -546,7 +546,7 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
     }
     // Each audio page's lacing without empty packets (a 0 that doesn't close a run of 255s): the relay refuses them, and
     // they carry no sound. A page left with no lacing at all goes.
-    let mut audio: Vec<(&Page<'_>, Vec<u8>)> = Vec::new();
+    let mut audio: Vec<(&Page<'_>, Vec<u8>, [u8; 8])> = Vec::new();
     let mut open = false;
     for p in &pages[audio_from..] {
         let mut lacing = Vec::with_capacity(p.lacing.len());
@@ -557,12 +557,23 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
             lacing.push(*v);
             open = *v == 255;
         }
+        let granule = if lacing.iter().any(|v| *v < 255) || p.granule == [0xff; 8] {
+            p.granule
+        } else {
+            [0xff; 8] // its only packet end was an empty packet: now no packet ends here
+        };
         if !lacing.is_empty() {
-            audio.push((p, lacing));
+            audio.push((p, lacing, granule));
+        } else if p.granule != [0xff; 8] {
+            // An empty page that held a position (an end trim on the last one): the page before ends there too, if a packet
+            // ends on it.
+            if let Some(last) = audio.last_mut().filter(|(_, l, _)| l.last() != Some(&255)) {
+                last.2 = p.granule;
+            }
         }
     }
     // Cut off with a packet left open: back to the last page that closes one, since end-of-stream can't close it.
-    while audio.last().is_some_and(|(_, l)| l.last() == Some(&255)) {
+    while audio.last().is_some_and(|(_, l, _)| l.last() == Some(&255)) {
         audio.pop();
     }
     if audio.is_empty() {
@@ -585,10 +596,10 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
     );
     // The continuation bit is worked out from the pages as written, not trusted.
     let mut open = false;
-    for (i, (p, lacing)) in audio.iter().enumerate() {
+    for (i, (p, lacing, granule)) in audio.iter().enumerate() {
         let is_last = i + 1 == audio.len();
         let flags = u8::from(open) | if is_last { 4 } else { 0 };
-        ogg_page(&mut out, flags, p.granule, p.serial, i as u32 + 2, lacing, p.body);
+        ogg_page(&mut out, flags, *granule, p.serial, i as u32 + 2, lacing, p.body);
         open = lacing.last() == Some(&255);
     }
     Ok(out)
