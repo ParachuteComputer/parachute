@@ -19,7 +19,7 @@
 //               blob whole (as every one of the app's writers does) clears with `null` what the blob held before and
 //               no longer does, and names its object fields in `replace_fields`, so schema 34's merge patch leaves no
 //               stale key behind (§2.6).
-import { blobFieldsOf, builtinOf, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
+import { BUILTINS, blobFieldsOf, builtinOf, LISTED_TYPES, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
@@ -163,8 +163,9 @@ export function answerFrom34(a: unknown, vaultApi: string | null = null): unknow
   return isRow(a) ? rowFrom34(a, vaultApi) : a;
 }
 
-/** The names a query asks for as tags, the platform's own asked for as types instead. */
-export function queryTo34(search: URLSearchParams): URLSearchParams {
+/** The names a query asks for as tags, the platform's own asked for as types instead; on a `list` (a GET of the bare
+ *  list), an unnamed one also asks back the hidden types the app lists (below). */
+export function queryTo34(search: URLSearchParams, list = true): URLSearchParams {
   const q = new URLSearchParams(search);
   for (const [tagKey, typeKey] of [["tag", "type"], ["exclude_tag", "exclude_type"]] as const) {
     const asked = q.getAll(tagKey).flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
@@ -177,8 +178,20 @@ export function queryTo34(search: URLSearchParams): URLSearchParams {
     q.delete(typeKey);
     q.set(typeKey, [...new Set([...had, ...types])].join(","));
   }
+  // a list that names nothing (no tag, type, path or neighbour) leaves out every hidden type's records on 34, and all of
+  // Parachute's own types are hidden: asked back, less the app's plumbing (and core's own hidden guide and template), it
+  // lists applets, components and working rules among the person's notes as before 34
+  if (list && !UNNAMING.some((k) => q.has(k))) {
+    q.set("include_hidden", "true");
+    const had = q.getAll("exclude_type").flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
+    q.set("exclude_type", [...new Set([...had, ...UNLISTED])].join(","));
+  }
   return q;
 }
+/** What makes a list one the hub answers as asked, hidden types and all (core's routes.ts `isUnnamed`), and the one-record reads. */
+const UNNAMING = ["tag", "type", "path", "path_prefix", "near[note_id]", "include_hidden", "id"];
+/** The hidden types an unnamed list still leaves out. */
+const UNLISTED = [...BUILTINS.map((b) => b.type).filter((t) => !LISTED_TYPES.has(t)), "guide", "template"];
 
 /** A `{add, remove}` change of names: the old `parachute-…` names moved to the same change of types. */
 function namesChangeTo34(tags: Record<string, unknown>, types: unknown): { tags: Record<string, unknown>; types?: Record<string, unknown> } {

@@ -73,6 +73,24 @@ describe("detection, once per vault", () => {
   });
 });
 
+describe("a type's definition read as a tag's", () => {
+  it("a vault that keeps it at /types (schema 34) answers there, in the tag's shape; a plain tag and a refusal stay as they are", async () => {
+    const seen: string[] = [];
+    const book = { name: "book", origin: "user", fields: { book_status: { type: "string", enum: ["to-read", "read"] } } };
+    const f = recordsFetch((async (input: RequestInfo | URL) => {
+      const url = String(input).replace(V, ""); seen.push(url);
+      if (url === "/tags/book") return json(400, { error: "\"book\" is a type, not a plain tag.", error_type: "use_types_endpoint" });
+      if (url === "/types/book") return json(200, book);
+      if (url === "/tags/pinned") return json(200, { tag: "pinned", fields: null });
+      return json(404, { error: "Not found" });
+    }) as typeof fetch);
+    expect(await (await f(`${V}/tags/book`)).json()).toEqual({ ...book, tag: "book" });
+    expect(await (await f(`${V}/tags/pinned`)).json()).toEqual({ tag: "pinned", fields: null });
+    expect((await f(`${V}/tags/nothing`)).status).toBe(404);
+    expect(seen).toEqual(["/tags/book", "/types/book", "/tags/pinned", "/tags/nothing"]);
+  });
+});
+
 describe("types on a write", () => {
   beforeEach(forgetDoors);
   it("a name the vault holds as a type goes in types; the rest stay tags", () => {

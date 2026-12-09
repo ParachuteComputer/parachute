@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./test";
 import { api, hubState, VAULT } from "./hub";
-import { clearBarAndHome, expectInVault, ui, writeBundle } from "./helpers";
+import { clearBarAndHome, expectInVault, readsApplets, ui, writeBundle } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -147,7 +147,7 @@ test("if reading the applets fails at the tap, the note opens in Vault: never in
   await expect(ui(page).getByRole("list", { name: "Applets" })).toBeVisible();
   // the app has read the applets; now the applet's code changes, and the vault won't list its applets again
   await api(st, "PATCH", `notes/${cur.id}`, { content: `${cur.content}\n<!-- changed -->`, if_updated_at: cur.updatedAt });
-  await page.route((u) => u.searchParams.get("tag") === "applet", (r) => r.abort());
+  await page.route(readsApplets, (r) => r.abort());
   try {
     await notes(page).getByRole("link", { name: /^Tomato toast/ }).click();
     await expectInVault(page, VAULT, await noteId("Recipes/Tomato toast"), "Tomato toast");
@@ -255,7 +255,7 @@ export default function Taps() { return <main><h1 id="taps">Taps</h1><p id="said
     // so the note's route decides, on the applets as read now, and that read fails: Vault, never the Recipe box
     await open();
     await api(st, "PATCH", `notes/${recipes.id}`, { content: `${recipes.content}\n<!-- changed -->`, if_updated_at: recipes.updatedAt });
-    await page.route((u) => u.searchParams.get("tag") === "applet", (r) => r.abort());
+    await page.route(readsApplets, (r) => r.abort());
     await taps.getByRole("link", { name: `${VAULT}:${toast}` }).click();
     await expectInVault(page, VAULT, toast, "Tomato toast");
     expect((await went()).some((u) => u.includes("/n/")), "the note's route").toBe(true);
@@ -278,7 +278,7 @@ test("the note's route: an unclaimed note opens without waiting for the hub's ap
   // the hub's list of applets answers only when let through (below)
   let through = () => {};
   const held = new Promise<void>((r) => { through = r; });
-  await page.route((u) => u.searchParams.get("tag") === "applet", async (r) => { await held; await r.continue().catch(() => {}); });
+  await page.route(readsApplets, async (r) => { await held; await r.continue().catch(() => {}); });
   try {
     await tapNote(page, "Welcome");
     await expectInVault(page, VAULT, await noteId("Welcome"), "Welcome");
@@ -347,7 +347,7 @@ export default function Asks() { return <main><h1 id="asks">Asks</h1><p id="said
     await page.waitForTimeout(500);
     // the hub's list of applets answers only when let through
     const held = new Promise<void>((r) => { through = r; });
-    await page.route((u) => u.searchParams.get("tag") === "applet", async (r) => { await held; await r.continue().catch(() => {}); });
+    await page.route(readsApplets, async (r) => { await held; await r.continue().catch(() => {}); });
     await asks.getByRole("link", { name: `${VAULT}:${toast}` }).click({ button: "right" });
     await expect(page).toHaveURL(/\/n\/.*with=choose/);
     await page.waitForTimeout(2000);

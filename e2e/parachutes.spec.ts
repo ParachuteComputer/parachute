@@ -158,8 +158,9 @@ test("on a hub the person runs, they say which of its vaults are theirs; the oth
 test("on a hub that names the person's main vault, a new device opens it as home without asking which vaults are theirs (T-617)", async ({ page }) => {
   test.skip(!(await hubMain("letters", true)), "this core names no main vault (core 0.9.1 and later do)");
   // what the sign-in writes in letters as the home (its settings), taken out after: the other tests read the homes
+  // (a schema-34 list leaves Parachute's plumbing out, the settings among it, unless asked for; older cores ignore it)
   const letters = { ...hubState(), token: mintToken("vault:letters:write") };
-  const ids = async () => ((await api(letters, "GET", "notes?limit=500", undefined, "letters")) as { id: string }[]).map((n) => n.id);
+  const ids = async () => ((await api(letters, "GET", "notes?limit=500&include_hidden=true", undefined, "letters")) as { id: string }[]).map((n) => n.id);
   const before = new Set(await ids());
   try {
     await signInWithKey(page, hubState(), "letters", "Mine", async () => { throw new Error("asked which vaults are theirs, though the hub named the main one"); });

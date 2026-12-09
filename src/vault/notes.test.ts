@@ -27,6 +27,18 @@ describe("the app's own notes", () => {
   });
 });
 
+describe("the same on a schema-34 vault", () => {
+  it("an applet's or component's note shows among the notes, as its plain tag did, and is the app's own; plumbing hides", async () => {
+    const { isHousekeeping } = await import("./notes");
+    for (const [t34, old] of [["parachute/applet", "applet"], ["parachute/component", "component"], ["parachute/skill", "skill"]]) {
+      expect(isHousekeeping({ path: "Applets/Recipes", tags: [t34] }), t34).toBe(isHousekeeping({ path: "Applets/Recipes", tags: [old] }));
+    }
+    expect(isAppOwn({ path: "Applets/Recipes", tags: ["parachute/applet"] })).toBe(true);
+    expect(isAppOwn({ path: "Components/Card", tags: ["parachute/component"] })).toBe(true);
+    for (const t of ["parachute/settings", "parachute/bundle", "parachute/pointer", "parachute/held"]) expect(isHousekeeping({ path: "Somewhere/x", tags: [t] }), t).toBe(true);
+  });
+});
+
 describe("a note's title", () => {
   it("is its name; a journal entry's without its time (Journal's and the Uni app's paths)", async () => {
     const { titleOf } = await import("./notes");

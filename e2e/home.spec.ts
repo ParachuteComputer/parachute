@@ -3,7 +3,7 @@
 // (the settings note's are still read, as an alias, while there is no record). A home applet set only by a write opens
 // on start after the person's own tap, never by itself.
 import { expect, test, type Page } from "./test";
-import { bundleOf, clearBarAndHome, reviewUpdate, ui, writeBundle } from "./helpers";
+import { bundleOf, clearBarAndHome, readsApplets, reviewUpdate, ui, writeBundle } from "./helpers";
 import { api, hubState, onV34, record, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -251,7 +251,7 @@ test("a pin whose vault's applets can't be read stays on the bar, and Unpin stil
   await start(page);
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
   // the vault's applets out of reach (the bundle record still answers): the bar shows the copy it kept
-  await page.route((u) => u.searchParams.get("tag") === "applet", (r) => r.fulfill({ status: 503, body: "{}" }));
+  await page.route(readsApplets, (r) => r.fulfill({ status: 503, body: "{}" }));
   await start(page);
   await expect(bar(page).getByRole("link", { name: /Recipe box/ })).toBeVisible();
   await bar(page).getByRole("link", { name: /Recipe box/ }).click({ button: "right" });

@@ -272,8 +272,22 @@ describe("the wire words", () => {
   it("a platform name asked for as a tag is asked for as its type; any other stays a tag", () => {
     expect(queryTo34(new URLSearchParams("tag=parachute-bundle,parachute-app&limit=5")).toString()).toBe("limit=5&type=parachute%2Fbundle");
     expect(queryTo34(new URLSearchParams("tag=applet,pinned")).toString()).toBe("tag=pinned&type=parachute%2Fapplet");
-    expect(queryTo34(new URLSearchParams("exclude_tag=parachute-view")).toString()).toBe("exclude_type=parachute%2Fview");
+    expect(queryTo34(new URLSearchParams("tag=x&exclude_tag=parachute-view")).toString()).toBe("tag=x&exclude_type=parachute%2Fview");
     expect(queryTo34(new URLSearchParams("tag=book")).toString()).toBe("tag=book");
+  });
+
+  it("a list that names nothing lists applets, components and working rules as before 34, and none of the app's plumbing", () => {
+    // schema 34 leaves every hidden type's records out of such a list, and all of Parachute's own types are hidden
+    const q = queryTo34(new URLSearchParams("order_by=updated_at&limit=61&exclude_type=recipe"));
+    expect(q.get("include_hidden")).toBe("true");
+    const out = q.get("exclude_type")!.split(",");
+    expect(out).toContain("recipe");
+    for (const t of ["parachute/settings", "parachute/bundle", "parachute/pointer", "parachute/held", "guide", "template"]) expect(out, t).toContain(t);
+    for (const t of ["parachute/applet", "parachute/component", "parachute/skill"]) expect(out, t).not.toContain(t);
+    // a list that names what it wants is the hub's to answer as asked
+    for (const named of ["tag=book", "type=recipe", "path_prefix=Notes", "path=Notes/a", "include_hidden=false", "near%5Bnote_id%5D=x"]) {
+      expect(queryTo34(new URLSearchParams(named)).has("include_hidden") && !named.startsWith("include_hidden"), named).toBe(false);
+    }
   });
 
   it("a batch is reshaped item by item; a change of names moves an old parachute- name to the types", () => {

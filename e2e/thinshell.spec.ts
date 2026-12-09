@@ -4,7 +4,7 @@
 // never locks the person out: the plain list, a calm line, and Settings.
 import { expect, test, type Page } from "./test";
 import { ui } from "./helpers";
-import { api, hubState, record, VAULT } from "./hub";
+import { api, hubState, onV34, record, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -67,6 +67,7 @@ test("the list is the app's applets, not the vaults: no chapters, no vault links
 
 test("a way back: a record that doesn't load gives Parachute's own, a calm line on Vault and in Applets, and Settings", async ({ page }) => {
   // the settings note names an app whose record is malformed (a contract that isn't a number)
+  test.skip(await onV34(hubState()), "schema 34 refuses a bundle record whose contract isn't a number (core validates parachute/bundle)");
   await api(hubState(), "POST", "notes", { path: "Parachute/Bundles/broken", content: "an app", tags: ["parachute-bundle"], metadata: { bundle: { contract: "one", id: "broken", name: "Broken", start: COOK } } });
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bundle: "broken" } } });
   await start(page);

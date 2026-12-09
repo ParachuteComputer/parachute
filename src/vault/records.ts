@@ -198,6 +198,21 @@ function doorOf(vaultApi: string, headers: HeadersInit | undefined, f: typeof fe
 }
 
 const RECORDS = /^(.*\/api)\/records(\/.*)?$/;
+/** One tag's definition: `GET <api>/tags/<name>`. */
+const TAG = /^(.*\/api)\/tags\/([^/]+)$/;
+/** A tag's definition read: where the vault keeps a type's at `/types/<name>` and refuses it here (schema 34,
+ *  `use_types_endpoint`), it is read there and answered in the tag's shape (`tag` beside the type's `name`). */
+async function tagRead(u: URL, api: string, name: string, input: RequestInfo | URL, init: RequestInit | undefined, base: typeof fetch): Promise<Response> {
+  const res = await base(input, init);
+  if (res.ok || !isJson(res)) return res;
+  const why = await res.clone().json().catch(() => null) as { error_type?: unknown } | null;
+  if (why?.error_type !== "use_types_endpoint") return res;
+  const at = `${u.origin}${api}/types/${name}`;
+  const typed = await base(input instanceof Request ? new Request(at, input) : at, init);
+  if (!typed.ok || !isJson(typed)) return typed;
+  const def = await typed.json() as Record<string, unknown>;
+  return new Response(JSON.stringify({ ...def, tag: typeof def.name === "string" ? def.name : decodeURIComponent(name) }), { status: 200, headers: { "content-type": "application/json" } });
+}
 const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 const isJson = (r: Response) => (r.headers.get("content-type") ?? "").includes("json");
 
@@ -262,7 +277,10 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     if (!m) {
       // a records call made as it is (the Vault applet's module, imports, moves): turned only on a schema-34 vault
       const rm = RECORDS.exec(u.pathname);
-      if (!rm) return base(input, init);
+      if (!rm) {
+        const tm = TAG.exec(u.pathname);
+        return tm && methodOf(input, init) === "GET" ? tagRead(u, tm[1], tm[2], input, init, base) : base(input, init);
+      }
       const vaultApi = `${u.origin}${rm[1]}`;
       const again = () => shapeAgain(vaultApi, auth, base);
       let sent: unknown;
@@ -271,7 +289,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       if (!shape) return shapeUnknown();
       if (shape !== "v34") return answered(await base(input, init), false, vaultApi, (a) => a, again);
       const q = new URL(url);
-      q.search = queryTo34(q.searchParams).toString();
+      q.search = queryTo34(q.searchParams, !rm[2] && methodOf(input, init) === "GET").toString();
       let body = init?.body;
       if (typeof body === "string" && body) {
         try { body = JSON.stringify(await writeFor34(JSON.parse(body), methodOf(input, init), rm[2], vaultApi, auth, base)); } catch { /* not JSON: as it is */ }
@@ -294,7 +312,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     const v34 = shape === "v34";
     if (v34 && json !== undefined) json = await writeFor34(json, methodOf(input, init), m[2], vaultApi, auth, base);
     let target = urlIn(url);
-    if (v34) { const t = new URL(target); t.search = queryTo34(t.searchParams).toString(); target = t.toString(); }
+    if (v34) { const t = new URL(target); t.search = queryTo34(t.searchParams, !m[2] && methodOf(input, init) === "GET").toString(); target = t.toString(); }
     const send = async (fresh: boolean) => {
       let body = init?.body;
       if (json !== undefined && namesTags(json)) {

@@ -252,3 +252,6 @@ export async function expectInVault(page: Page, vault: string, id: string, title
   await expect(page).toHaveURL(new RegExp(`/a/parachute%3Avault\\?vault=${vault}&record=${id}`));
   await expect(page.frameLocator('iframe.applet-frame[title="Vault"]').getByRole("article", { name: title })).toBeVisible();
 }
+
+/** The app's read of a vault's applets, in either shape: `tag=applet`, or on schema 34 `type=parachute/applet`. */
+export const readsApplets = (u: URL) => u.searchParams.get("tag") === "applet" || u.searchParams.get("type") === "parachute/applet";
