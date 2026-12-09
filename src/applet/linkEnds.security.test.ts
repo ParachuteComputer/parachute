@@ -35,6 +35,6 @@ describe("recOf drops a link whose far end the caller may not read (A5)", () => 
     } })!;
     expect(r.links!.map((l) => l.id)).toEqual(["b"]);
     expect(JSON.stringify(r)).not.toMatch(/Approval|Keys/);
-    expect(r.linkGroups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false }]);
+    expect(r.linkGroups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false, shown: 1 }]);
   });
 });

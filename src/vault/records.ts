@@ -263,6 +263,17 @@ export function linksMarked(a: unknown, shape: LinksShape): unknown {
   return shape === "v35" ? { ...rest, links_shape: "v35" } : rest;
 }
 
+/** Does an answer carry a record whose links come in the other shape (an array is hydrated, an object grouped)? Only a
+ *  reason to ask the engine again: what it says, not this, decides how they are read. */
+function linksOtherThan(a: unknown, shape: LinksShape): boolean {
+  if (Array.isArray(a)) return a.some((x) => linksOtherThan(x, shape));
+  if (!a || typeof a !== "object") return false;
+  const r = a as Record<string, unknown>;
+  for (const k of ["records", "notes"]) if (Array.isArray(r[k])) return linksOtherThan(r[k], shape);
+  if (!("links" in r) || r.links === null || typeof r.links !== "object") return false;
+  return Array.isArray(r.links) ? shape === "v35" : shape === "hydrated";
+}
+
 /** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. A vault
  *  believed older that answers with a built-in type is asked again (it may have moved to 34 while the app ran). */
 async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown, again: () => Promise<Shape | null>): Promise<Response> {
@@ -273,6 +284,9 @@ async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: 
     const a = JSON.parse(text) as unknown;
     if (res.ok) noteOwn(vaultApi, a);
     const now34 = v34 || (res.ok && holdsBuiltin(a) && (await again()) === "v34");
+    // links in the other shape than the one the vault was last known in (it moved to 35, or was restored below it, since
+    // this device asked): the engine is asked again, and its answer decides, as for a built-in type above
+    if (res.ok && linksOtherThan(a, linksShapeNow(vaultApi))) await again();
     body = JSON.stringify(out(linksMarked(now34 && res.ok ? answerFrom34(a, vaultApi) : a, linksShapeNow(vaultApi))));
   } catch { /* not JSON after all */ }
   const headers = new Headers(res.headers);

@@ -74,10 +74,16 @@ describe("linksOf: include_links in each shape", () => {
       { dir: "in", id: "c", path: "Meetings/1", relationship: "wikilink", title: "Reading group", via: "body", types: [], tags: [], described: true },
     ]);
     expect(l.unresolved).toEqual([{ relationship: "translators", written: "Luigi Menabrea", via: "field", state: "missing" }]);
-    expect(l.groups).toEqual([{ dir: "out", relationship: "author", via: "field", count: 1, more: false }, { dir: "out", relationship: "translators", via: "field", count: 1, more: false }, { dir: "in", relationship: "wikilink", via: "body", count: 9, more: true }]);
+    expect(l.groups).toEqual([{ dir: "out", relationship: "author", via: "field", count: 1, more: false, shown: 1 }, { dir: "out", relationship: "translators", via: "field", count: 1, more: false, shown: 1 }, { dir: "in", relationship: "wikilink", via: "body", count: 9, more: true, shown: 1 }]);
     expect(l.also).toEqual({ out: 0, in: 3 });
     // §4.1's own wording: `unresolved` listed apart, `also` said once
     expect(linksOf({ id: "a", links: { out: [], in: [], unresolved: [{ relationship: "wikilink", written: "Luigi", via: "body" }], also: { relationships: 2 } } }, "v35")).toMatchObject({ unresolved: [{ relationship: "wikilink", written: "Luigi", via: "body" }], also: { out: 2, in: 0 } });
+  });
+  it("an item never shown is off the count; one link by its words said twice is one", () => {
+    const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 4, items: [{ id: "a", path: "Self" }, { id: "b", path: "B" }, { id: null }, { id: null, written: "Nowhere" }] }], in: [],
+      unresolved: [{ relationship: "wikilink", via: "body", written: "Nowhere" }] } }, "v35")!;
+    expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 2, more: false, shown: 2 }]);
+    expect(l.unresolved).toEqual([{ relationship: "wikilink", via: "body", written: "Nowhere" }]);
   });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();
@@ -135,6 +141,23 @@ describe("the record door marks the links' shape from the engine's schema_versio
     expect(linksShapeNow(v.api)).toBe("v35");
     expect(recOf(await read(v, ada.id))!.linkGroups).toBeDefined();
   });
+  it("a device that remembers the vault on 34 reads its first record on 35 in groups: the engine is asked, not guessed", async () => {
+    const { v, ada } = seed(35);
+    v.slowVault(50);
+    localStorage.setItem("parachute.shapes.v1", JSON.stringify({ [v.api]: 34 }));
+    const r = recOf(await read(v, ada.id))!;
+    expect(r.linkGroups).toBeDefined();
+    expect(r.links!.length).toBe(3);
+    expect(JSON.parse(localStorage.getItem("parachute.shapes.v1")!)[v.api]).toBe(35);
+  });
+  it("and one remembered on 35, restored to 34, reads its hydrated links as such", async () => {
+    const { v, ada } = seed(34);
+    v.slowVault(50);
+    localStorage.setItem("parachute.shapes.v1", JSON.stringify({ [v.api]: 35 }));
+    const r = recOf(await read(v, ada.id))!;
+    expect(r.linkGroups).toBeUndefined();
+    expect(r.links!.length).toBe(3);
+  });
   it("a row never marks itself: the engine's own words decide, whatever a row says", () => {
     expect(linksMarked({ id: "a", links: [], links_shape: "v35" }, "hydrated")).toEqual({ id: "a", links: [] });
     expect(linksMarked({ records: [{ id: "a", links: {} }] }, "v35")).toEqual({ records: [{ id: "a", links: {}, links_shape: "v35" }] });
@@ -166,11 +189,14 @@ describe("the Vault applet's links and references (applets/vault/helpers.tsx)", 
     // on 35 a link value is bracketed: a value read back as it was is kept; only what the box wrapped goes back bare
     const v35 = ["[[People/ada|Ada Lovelace]]", "[[Journal/@November 21, 2026]]"];
     expect(applet.refsFromEdit(valueFrom("list", applet.refsForEdit(v35).join(", ")) as unknown[], v35, true)).toEqual(v35);
+    // an entry the box can't bracket (it holds | or [ ]) is left as it is, and nothing is restored but what was wrapped
+    expect(applet.refsForEdit(["a|b, c", "x [y], z", "Plain"])).toEqual(["a|b, c", "x [y], z", "Plain"]);
+    expect(applet.refsFromEdit(["[[a, b]]", "[[New, one|N]]"], ["a, b"], true)).toEqual(["a, b", "[[New, one|N]]"]);
   });
   it("the kit's list splits at commas outside [[ ]] only", () => {
     expect(listItems("a, b ,, c")).toEqual(["a", "b", "c"]);
     expect(listItems("[[x, y]], [[z|Z, z]], w")).toEqual(["[[x, y]]", "[[z|Z, z]]", "w"]);
     expect(listItems("]] a, b")).toEqual(["]] a", "b"]);
-    expect(listItems("[[open, never closed")).toEqual(["[[open, never closed"]);
+    expect(listItems("[[open, never closed")).toEqual(["[[open", "never closed"]);
   });
 });

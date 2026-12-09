@@ -94,6 +94,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     seen.push(`${method} ${at}${url.search}`);
     const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : null;
     if (at === "/vault" && schema === "down") return json(503, { error: "down" });
+    if (at === "/vault" && vaultDelay) await new Promise((r) => setTimeout(r, vaultDelay));
     if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
     if (at === "/types" && url.searchParams.get("hidden") === "true") return json(200, [...hidden].map((name) => ({ name, hidden: true })));
     if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
@@ -136,5 +137,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   }) as typeof globalThis.fetch;
   /** The engine moves (an upgrade while the app runs), or stops answering `GET /api/vault`. */
   const engine = (n: number | null | "down") => { schema = n; };
-  return { api, fetch, records, plant, link, seen, engine, hide: (name: string) => hidden.add(name) };
+  /** `GET /api/vault` answers this many ms late (a record read races the background ask). */
+  let vaultDelay = 0;
+  const slowVault = (ms: number) => { vaultDelay = ms; };
+  return { api, fetch, records, plant, link, seen, engine, slowVault, hide: (name: string) => hidden.add(name) };
 }

@@ -39,7 +39,7 @@ export type Rec = { id: string; path: string; extension?: string; title: string;
   /** schema 35 (T-655): links by their words alone, with no record the reader sees; and each relationship's count, of
    *  which `links` holds up to five. Absent before 35 and from an older app */
   unresolved?: { relationship: string; written: string; via?: string }[];
-  linkGroups?: { dir: "out" | "in"; relationship: string; via?: string; label?: string; count: number; more: boolean }[] };
+  linkGroups?: { dir: "out" | "in"; relationship: string; via?: string; label?: string; count: number; more: boolean; shown?: number }[] };
 /** A link of a record, its far end one the reader sees: `title` and `via`, `written` from schema 35 (absent before). */
 export type Link = { dir: "out" | "in"; id: string; path: string; relationship: string; title?: string; via?: string; written?: string };
 /** Who made a record, as the module tells people apart (src/applet/changes.ts `makerOf`). */
@@ -150,16 +150,17 @@ export const relWord = (rel: string) => (rel === "wikilink" ? "mention" : rel.re
  *  two relationships to one record (an author also mentioned) are two rows. */
 export const linkKey = (l: { dir: string; relationship: string; via?: string; id?: string; written?: string }) => `${l.dir}|${l.relationship}|${l.via ?? ""}|${l.id ?? ""}|${l.written ?? ""}`;
 /** A reference list as its edit box holds it (D14): an entry whose path holds a comma is written `[[…]]` so the list's
- *  commas don't split it. */
-export const refsForEdit = (v: readonly unknown[]) => v.map((x) => (typeof x === "string" && x.includes(",") && !parseRef(x)?.bracketed ? `[[${x.trim()}]]` : x));
+ *  commas don't split it (one that holds `[`, `]` or `|` can't sit in brackets, and is left as it is). */
+export const refsForEdit = (v: readonly unknown[]) => v.map((x) => (typeof x === "string" && x.includes(",") && !/[[\]|]/.test(x) ? `[[${x.trim()}]]` : x));
 /** The list typed back (`typed`, split by the kit at commas outside brackets) as the field is written: an entry the box
- *  wrapped goes back bare, as it was; on a vault before schema 35 (`linked: false`) every `[[path]]` is written as its
- *  bare path, which is what a reference field holds there. */
+ *  wrapped goes back exactly as it was; on a vault before schema 35 (`linked: false`) any other `[[path]]` is written as
+ *  its bare path, which is what a reference field holds there. */
 export const refsFromEdit = (typed: readonly unknown[], was: readonly unknown[], linked: boolean) => typed.map((x) => {
+  const t = typeof x === "string" ? x.trim() : null;
+  const kept = t === null ? undefined : was.find((w) => typeof w === "string" && refsForEdit([w])[0] === t && w.trim() !== t);
+  if (typeof kept === "string") return kept;
   const r = parseRef(x);
-  if (!r?.bracketed) return x;
-  if (!linked) return r.target;
-  return !r.label && was.some((w) => typeof w === "string" && w.trim() === r.target && !parseRef(w)?.bracketed) ? r.target : x;
+  return r?.bracketed && !linked ? r.target : x;
 });
 // ── end link helpers ──
 

@@ -95,7 +95,8 @@ export function listItems(typed: string): string[] {
     cur += typed[i];
   }
   out.push(cur);
-  return out.map((x) => x.trim()).filter(Boolean);
+  // a `[[` never closed: every comma splits, as before
+  return (depth > 0 ? typed.split(",") : out).map((x) => x.trim()).filter(Boolean);
 }
 /** A typed value from what was typed, by the field's kind: a number, yes/no, a list; "" is none (null). */
 export function valueFrom(kind: FieldKind, text: string): unknown {

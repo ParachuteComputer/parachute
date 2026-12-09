@@ -51,7 +51,9 @@ export type LinkRow = {
 /** A link whose words name no record the reader sees (schema 35; outbound only): shown by its words. */
 export type Unresolved = { relationship: string; written: string; via?: "body" | "field" | "link"; state?: string };
 /** A group as schema 35 counts it: how many links of one relationship there are, of which `items` were sent. */
-export type LinkGroup = { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean };
+export type LinkGroup = { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean;
+  /** how many of `count` were sent and kept (rows and links by their words): the rest is what wasn't sent */
+  shown: number };
 export type Links = { rows: LinkRow[]; unresolved: Unresolved[]; groups: LinkGroup[]; also: { out: number; in: number } };
 
 export type LinksShape = "v35" | "hydrated";
@@ -90,6 +92,9 @@ function hydrated(list: unknown[], self: string | null): Links {
   return { rows, unresolved: [], groups: [], also: { out: 0, in: 0 } };
 }
 
+/** A link by its words, once: the same words under one relationship and way said twice (in a group and in §4.1's list) are one. */
+const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) => x.relationship === u.relationship && x.via === u.via && x.written === u.written)) l.unresolved.push(u); };
+
 /** Schema 35 (D11): `{out, in}`, each up to 12 groups `{relationship, via, label?, count, more?, items[≤5]}`, then
  *  `also: {relationships: n}`; an item is the far end in brief (`id`, `path`, `title`, `written`, `state`, `metadata?`).
  *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone. */
@@ -101,14 +106,17 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
       if (!plain(g) || typeof g.relationship !== "string" || !g.relationship) continue;
       const relationship = g.relationship, via = viaOf(g.via);
       const items = Array.isArray(g.items) ? g.items.filter(plain) : [];
-      out.groups.push({ dir, relationship, ...(via ? { via } : {}), ...(strOf(g.label) ? { label: g.label as string } : {}), count: Math.max(countOf(g.count), items.length), more: g.more === true });
+      const group: LinkGroup = { dir, relationship, ...(via ? { via } : {}), ...(strOf(g.label) ? { label: g.label as string } : {}), count: Math.max(countOf(g.count), items.length), more: g.more === true, shown: 0 };
+      out.groups.push(group);
       for (const it of items) {
         const written = strOf(it.written);
+        // an item never shown (itself, or no record and no words) is taken off the count, so nothing says "more" for it
         if (typeof it.id !== "string" || !it.id) {
-          if (dir === "out" && written) out.unresolved.push({ relationship, written, ...(via ? { via } : {}), ...(strOf(it.state) ? { state: it.state as string } : {}) });
+          if (dir === "out" && written) { unresolvedAdd(out, { relationship, written, ...(via ? { via } : {}), ...(strOf(it.state) ? { state: it.state as string } : {}) }); group.shown++; } else group.count--;
           continue;
         }
-        if (it.id === self) continue;
+        if (it.id === self) { group.count--; continue; }
+        group.shown++;
         out.rows.push({ dir, id: it.id, path: typeof it.path === "string" ? it.path : null, relationship,
           ...(strOf(it.title) ? { title: it.title as string } : {}), ...(via ? { via } : {}), ...(written ? { written } : {}),
           ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}),
@@ -121,7 +129,7 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
   }
   for (const u of Array.isArray(links.unresolved) ? links.unresolved.filter(plain) : []) {
     const written = strOf(u.written), via = viaOf(u.via);
-    if (written && typeof u.relationship === "string" && u.relationship) out.unresolved.push({ relationship: u.relationship, written, ...(via ? { via } : {}), ...(strOf(u.state) ? { state: u.state as string } : {}) });
+    if (written && typeof u.relationship === "string" && u.relationship) unresolvedAdd(out, { relationship: u.relationship, written, ...(via ? { via } : {}), ...(strOf(u.state) ? { state: u.state as string } : {}) });
   }
   return out;
 }

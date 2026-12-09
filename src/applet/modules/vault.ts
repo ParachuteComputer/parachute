@@ -274,7 +274,7 @@ const linksIn = (n: VaultNote, prefixes: readonly string[]) => n.links_shape ===
 /** Schema 35's groups (D11) as the hydrated links this module hands on: each far end in brief (no fields, no dates), judged
  *  on its own path and types as a hydrated one is; a link by its words alone, with no record, is left out. */
 const groupedIn = (n: VaultNote, prefixes: readonly string[]) => (linksOf(n as unknown as Record<string, unknown>, "v35")?.rows ?? []).flatMap((l) => {
-  const end = { id: l.id, path: l.path, tags: [...l.types, ...l.tags] };
+  const end = { id: l.id, path: l.path, tags: l.tags };
   if (!readable(prefixes, { path: l.path, types: l.types, tags: l.tags })) return [];
   const here = { id: n.id, path: n.path ?? null, tags: [] };
   return [{ sourceId: l.dir === "out" ? n.id : l.id, targetId: l.dir === "out" ? l.id : n.id, relationship: l.relationship, metadata: l.metadata ?? {}, createdAt: null,

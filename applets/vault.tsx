@@ -1399,7 +1399,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
   const out = links.filter((l) => l.dir === "out"), into = links.filter((l) => l.dir === "in"), unresolved = r.unresolved ?? [];
   /** Schema 35 sends up to five links of each relationship and their count: what wasn't sent, said in a line. */
   const moreOf = (dir: "out" | "in") => {
-    const left = (r.linkGroups ?? []).filter((g) => g.dir === dir).map((g) => ({ g, n: g.count - links.filter((l) => l.dir === dir && l.relationship === g.relationship && (l.via ?? "") === (g.via ?? "")).length - (dir === "out" ? unresolved.filter((u) => u.relationship === g.relationship && (u.via ?? "") === (g.via ?? "")).length : 0) }))
+    const left = (r.linkGroups ?? []).filter((g) => g.dir === dir).map((g) => ({ g, n: Math.max(0, g.count - (g.shown ?? links.filter((l) => l.dir === dir && l.relationship === g.relationship && (l.via ?? "") === (g.via ?? "")).length)) }))
       .filter((x) => x.n > 0 || x.g.more);
     return left.length ? `And ${left.map(({ g, n }) => `${n}${g.more ? "+" : ""} more by ${relWord(g.label ?? g.relationship)}`).join(", ")}.` : "";
   };
@@ -1515,12 +1515,12 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(v0));
         const readOnly = !canWrite || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
         if (readOnly && (isRef(spec[n]) || allLinks(v0))) return { name: n, kind: "text", choices: [], value: shownAs(spec[n], v0) || null, readOnly: true };
-        return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: Array.isArray(v0) ? refsForEdit(v0) : v0 ?? null, readOnly };
+        return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: many && Array.isArray(v0) ? refsForEdit(v0) : v0 ?? null, readOnly };
       })}
         onSave={canWrite ? (n, val) => {
           // what the box wrapped goes back as it was; before schema 35 (no linkGroups) a reference holds bare paths
-          const was = Array.isArray(r.fields[n]) ? r.fields[n] as unknown[] : [];
-          return change({ fields: { [n]: Array.isArray(val) ? refsFromEdit(val, was, !isRef(spec[n]) || Array.isArray(r.linkGroups)) : val } });
+          const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(r.fields[n]));
+          return change({ fields: { [n]: many && Array.isArray(val) ? refsFromEdit(val, Array.isArray(r.fields[n]) ? r.fields[n] as unknown[] : [], Array.isArray(r.linkGroups)) : val } });
         } : undefined} /> : <p className="note-meta">No fields.</p>}
       {canWrite && <Field label="Add a field" placeholder="its name, then its value below" action="Add" onAction={async (x) => {
         const f = x.trim().replace(/[^A-Za-z0-9_ -]/g, "").replace(/[\s-]+/g, "_").toLowerCase();

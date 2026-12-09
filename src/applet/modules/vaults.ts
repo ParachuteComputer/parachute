@@ -153,7 +153,7 @@ export type Rec = {
   /** schema 35: links by their words alone, whose record isn't there (or isn't one the reader sees) */
   unresolved?: { relationship: string; written: string; via?: "body" | "field" | "link" }[];
   /** schema 35: how many links of each relationship there are, of which `links` holds up to five (D11) */
-  linkGroups?: { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean }[];
+  linkGroups?: { dir: "out" | "in"; relationship: string; via?: "body" | "field" | "link"; label?: string; count: number; more: boolean; shown: number }[];
   /** asked with `named` (a list) or by `get`: who made it, as a person reads it (changes.ts `writer`), whether this
    *  device's Parachute did, which writer it was (`writerKey`), and the maker as the Made by filter needs it (`Maker`) */
   madeBy?: string; madeMine?: boolean; madeFrom?: string; maker?: Maker;
@@ -405,7 +405,7 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
     if (raw.links_shape === "v35") {
       const dropped = (g: LinkGroup) => links.rows.filter((l) => l.dir === g.dir && l.relationship === g.relationship && l.via === g.via && !kept.includes(l)).length;
       out.unresolved = links.unresolved.map((u) => ({ relationship: u.relationship, written: u.written, ...(u.via ? { via: u.via } : {}) }));
-      out.linkGroups = links.groups.map((g) => ({ ...g, count: Math.max(0, g.count - dropped(g)) })).filter((g) => g.count > 0 || g.more);
+      out.linkGroups = links.groups.map((g) => ({ ...g, count: Math.max(0, g.count - dropped(g)), shown: Math.max(0, g.shown - dropped(g)) })).filter((g) => g.count > 0 || g.more);
     }
   }
   return out;
