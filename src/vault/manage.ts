@@ -14,7 +14,9 @@
 import type { TokenResponse } from "@openparachute/surface-client";
 import type { Pending } from "./oauth";
 import { onOrigin } from "./oauth";
-import { originOf, type VaultRecord } from "./store";
+import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
+import { refreshOnce, withCurrentToken } from "./client";
+import { titleOf } from "./notes";
 
 const KEY = "parachute.manage";
 
@@ -167,3 +169,141 @@ export const makeKey = (rec: Where, applet: string, k: { name: string; can: "rea
 
 export const endReach = (rec: Where, applet: string, id: string) =>
   call<{ id: string; revoked_at: string }>(rec, applet, "DELETE", `/account/vaults/${encodeURIComponent(rec.vault)}/statements/${encodeURIComponent(id)}`);
+
+/** One working rule item as returned by `GET /api/skills` (T-641 A2). */
+export type WorkingRuleItem = {
+  id: string;
+  path: string;
+  title: string;
+  description: string | null;
+  hash: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+};
+
+/** Current working rules snapshot from `GET /api/skills`; null on older doors that answer 404/405/501. */
+export type WorkingRulesRead = {
+  rev: string;
+  count: number;
+  skills: WorkingRuleItem[];
+};
+
+export type WorkingRuleRefusalCode = "skills_changed" | "conflict" | "admin_required" | "forbidden" | "managing_ended" | "failed";
+
+export class WorkingRuleRefusalError extends Error {
+  readonly code: WorkingRuleRefusalCode;
+  readonly status: number;
+  constructor(code: WorkingRuleRefusalCode, message: string, status = 409) {
+    super(message);
+    this.name = "WorkingRuleRefusalError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/**
+ * Read a vault's current working rules snapshot (`GET /api/skills`) using the vault's everyday sign-in.
+ * Returns null on older doors (404/405/501) or when the response does not carry a `rev` and `skills[]`.
+ */
+export async function readWorkingRules(rec: VaultRecord, fetchImpl: typeof fetch = fetch): Promise<WorkingRulesRead | null> {
+  const f = withCurrentToken(rec.key, fetchImpl);
+  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/skills`, {
+    method: "GET",
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token ?? ""}` },
+  });
+  let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  if (res.status === 401) {
+    const fresh = await refreshOnce(rec.key).catch(() => null);
+    if (fresh) { void res.body?.cancel().catch(() => {}); res = await ask(fresh); }
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501) return null;
+  const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!res.ok) {
+    const msg = typeof json?.message === "string" && json.message ? json.message : `Your Parachute answered ${res.status}.`;
+    throw Object.assign(new Error(msg), { status: res.status, code: typeof json?.error === "string" ? json.error : String(res.status) });
+  }
+  if (!json || typeof json.rev !== "string" || !Array.isArray(json.skills)) return null;
+  const skills: WorkingRuleItem[] = json.skills.flatMap((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+    const s = raw as Record<string, unknown>;
+    if (typeof s.id !== "string" || typeof s.path !== "string") return [];
+    const fields = s.fields && typeof s.fields === "object" && !Array.isArray(s.fields) ? (s.fields as Record<string, unknown>) : null;
+    const description = typeof s.description === "string" ? s.description : typeof fields?.description === "string" ? fields.description : null;
+    const title = typeof s.title === "string" && s.title ? s.title : typeof s.name === "string" && s.name ? s.name : titleOf({ id: s.id, path: s.path });
+    const updatedAt = typeof s.updated_at === "string" ? s.updated_at : typeof s.updatedAt === "string" ? s.updatedAt : null;
+    const updatedBy = typeof s.updated_by === "string" ? s.updated_by : typeof s.last_updated_by === "string" ? s.last_updated_by : null;
+    const hash = typeof s.hash === "string" ? s.hash : null;
+    return [{ id: s.id, path: s.path, title, description, hash, updatedAt, updatedBy }];
+  });
+  // (how many there are is the door's count, not how many this app could read)
+  return { rev: json.rev, count: json.skills.length, skills };
+}
+
+/**
+ * Promote an existing record to working rules in ONE admin write under managing sign-in (`vault:<v>:admin`).
+ * Guarded by both `if_updated_at` and `if_skills_rev`; never silently retries and never calls `PUT .../brief { follow }`
+ * (Cloud PR #518 leaves the owner's own vault unpinned).
+ */
+export async function promoteWorkingRule(
+  rec: VaultRecord,
+  applet: string,
+  door: "records" | "notes",
+  opts: { id: string; body: string; description: string; ifUpdatedAt: string; ifSkillsRev: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }> {
+  const h = manageHeld(rec, applet);
+  if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this notebook has ended.", 401);
+  // Plain `"skill"` is still the engine's type name here (builtins.ts:64), not `"parachute/skill"`.
+  const payload = door === "records"
+    ? {
+        body: opts.body,
+        fields: { description: opts.description },
+        types: { add: ["skill"] },
+        if_updated_at: opts.ifUpdatedAt,
+        if_skills_rev: opts.ifSkillsRev,
+      }
+    : {
+        content: opts.body,
+        metadata: { description: opts.description },
+        tags: { add: ["skill"] },
+        if_updated_at: opts.ifUpdatedAt,
+        if_skills_rev: opts.ifSkillsRev,
+      };
+  const res = await fetchImpl(`${vaultUrlOf(rec)}/api/${door}/${encodeURIComponent(opts.id)}`, {
+    method: "PATCH",
+    cache: "no-store",
+    headers: { authorization: `Bearer ${h.access}`, "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> | null = null;
+  try { json = text ? (JSON.parse(text) as Record<string, unknown>) : null; } catch { /* not JSON */ }
+  if (res.status === 401) {
+    endManage(rec);
+    throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this notebook has ended.", 401);
+  }
+  if (!res.ok) {
+    // core answers its code as `error_type` (routes.ts conflictResponse: `skills_changed`, `conflict`, `skill_needs_admin`)
+    const rawCode = typeof json?.error_type === "string" ? json.error_type : typeof json?.error === "string" ? json.error : typeof json?.code === "string" ? json.code : "";
+    const rawMsg = typeof json?.message === "string" ? json.message : "";
+    if (res.status === 409) {
+      if (rawCode === "skills_changed" || /skills_changed/i.test(rawMsg)) {
+        throw new WorkingRuleRefusalError("skills_changed", "Other working rules in this notebook changed while you were reading.", 409);
+      }
+      throw new WorkingRuleRefusalError("conflict", "This note changed while you were reading.", 409);
+    }
+    if (res.status === 403) {
+      const code: WorkingRuleRefusalCode = rawCode === "admin_required" || rawCode === "skill_needs_admin" ? "admin_required" : "forbidden";
+      // the hub's yes came without its admin (the box left unticked): what is held can't do this, so it is given back
+      if (code === "admin_required") endManage(rec);
+      throw new WorkingRuleRefusalError(code, "You don't have permission to update working rules in this notebook.", 403);
+    }
+    throw new WorkingRuleRefusalError("failed", rawMsg || `Your Parachute answered ${res.status}.`, res.status);
+  }
+  return {
+    id: typeof json?.id === "string" ? json.id : opts.id,
+    updatedAt: typeof json?.updatedAt === "string" ? json.updatedAt : typeof json?.updated_at === "string" ? json.updated_at : null,
+    skillsRevAfter: typeof json?.skills_rev_after === "string" ? json.skills_rev_after : null,
+  };
+}

@@ -15,8 +15,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, kindOf, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
-import { Group, Shared, Sharing } from "./sharing";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
 import { StructuredView, formatJsonText, isCodeRec, structuredBadge, structuredFormatOf, validateStructured } from "./structured";
@@ -26,7 +26,7 @@ export default function Vault() {
   const [list, setList] = useState<Held[] | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const [at, setAt] = useSaved<At>("at", { vault: null, type: null, record: null });
-  const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, ...next }));
+  const go = (next: Partial<At>) => setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, rules: false, ...next }));
   // a [[wikilink]] followed from one note to another (this session): the note it came from, and where it was read, is a
   // step under the one it leads to, so Back goes to it, at that place. Opening a note any other way starts it over
   const [trail, setTrail] = useState<Step[]>([]);
@@ -44,13 +44,13 @@ export default function Vault() {
     // (Home's line sends `show: "changes"`: the vault's Changes)
     // (and the way back from the hub's yes to manage who reaches a vault: `show: "sharing"`)
     // (and a new vault's "Bring in what you have": `show: "tables"`, its types and tables)
-    const take = (l: { vault?: string; record?: string; show?: string } | null) => { if (l?.vault) setAt({ vault: l.vault, type: null, record: l.record ?? null, changes: l.show === "changes" && !l.record, sharing: l.show === "sharing" && !l.record, tables: l.show === "tables" && !l.record,
+    const take = (l: { vault?: string; record?: string; show?: string } | null) => { if (l?.vault) setAt({ vault: l.vault, type: null, record: l.record ?? null, changes: l.show === "changes" && !l.record, sharing: l.show === "sharing" && !l.record, tables: l.show === "tables" && !l.record, rules: l.show === "rules" && !!l.record,
       // `show: "new"`: a new note there, ready to type in (the host's "Write a note": docs/HOSTING.md)
       fresh: l.show === "new" && !l.record ? freshKey() : null }); };
     ready().then((r: { launch?: { vault?: string; record?: string; show?: string } }) => { take(r.launch ?? null); return load(); }, setFailed);
     // a new start opens on the vault's notes (T-476 demo snag 10: it reopened on Types and tables, or Changes, wherever it
     // was left); a note left open stays open, and the vault too. A new note never written in isn't where it opens either
-    setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, tables: false, type: null, fresh: a.fresh && !a.record ? null : a.fresh }));
+    setAt((a: At) => ({ ...a, sharing: false, changes: false, packs: false, applets: false, tables: false, rules: false, type: null, fresh: a.fresh && !a.record ? null : a.fresh }));
     return onLaunch(take);
   }, []);
   // one vault and nothing else: it opens straight on its notes, and with it the person's own, no vault words (T-476)
@@ -105,7 +105,7 @@ export default function Vault() {
   // one step from the notes: the vault's types and tables (a search hit there opens among the notes)
   if (at.tables && !at.record) return <VaultScreen v={v} openType={(type) => go({ type, record: null })} open={(record) => go({ record, tables: false, fresh: null })}
     packs={() => setAt((a: At) => ({ ...a, packs: true }))} />;
-  return <NotesScreen v={v} alone={one && v.mine} vaults={one ? undefined : toList} record={at.record} fresh={at.fresh ?? null} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })} follow={follow} readAt={readAt}
+  return <NotesScreen v={v} alone={one && v.mine} vaults={one ? undefined : toList} record={at.record} fresh={at.fresh ?? null} openRules={!!at.rules} clearRules={() => setAt((a: At) => (a.rules ? { ...a, rules: false } : a))} open={(record) => go({ record, fresh: null })} write={(fresh) => go({ record: null, fresh })} follow={follow} readAt={readAt}
     made={(record) => setAt((a: At) => ({ ...a, record }))} tables={() => go({ tables: true, record: null, fresh: null })}
     sharing={() => setAt((a: At) => ({ ...a, sharing: true }))} changes={() => setAt((a: At) => ({ ...a, changes: true }))} applets={() => setAt((a: At) => ({ ...a, applets: true }))} />;
 }
@@ -160,12 +160,21 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const hide = (ref: string, hidden: boolean) => { setBusy(ref); (vaults as any).hide(ref, hidden).then(again, (e: unknown) => quiet(e, hidden ? "Not hidden" : "Not shown")).finally(() => setBusy(null)); };
   const newVault = () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New vault didn't open")); };
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
-  type Line = { ref: string; name: string; meta: string; aside?: string; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null; browserOnly?: boolean };
+  type Line = { ref: string; name: string; meta: string; aside?: string; under?: string; action?: { label: string; onPress: () => void }; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null; browserOnly?: boolean };
   const ownShared = useOwnShared(list);
-  const held = (v: Held): Line => ({ ref: v.ref ?? v.key, name: v.name, hidden: !!v.hidden, shared: !v.mine || !!ownShared[v.key],
-    meta: [placeOf(v, list), v.mine ? (v.home ? "main" : ownShared[v.key] ? "shared" : "") : v.may === "write" ? "you can change it" : v.may === "read" ? "you can read it" : ""].filter(Boolean).join(" · "),
-    // (a shared vault held here says what its AI may do on its Sharing screen)
-    onPress: () => onOpen(v.key), page: null });
+  const sharedRules = useSharedRules(list);
+  const held = (v: Held): Line => {
+    const s = !v.mine ? sharedRules[v.key] : null;
+    const changed = s?.state === "changed", waiting = s?.state === "not_followed" && (s.count ?? 0) > 0;
+    // a tap to Cloud's page where they are read; without that page, only what is so (Sharing says the rest)
+    const readLabel = !v.aiPage ? null : changed ? "Rules changed · Read" : waiting ? "Working rules · Read" : null;
+    const quietLabel = v.aiPage ? null : changed ? "Working rules changed" : waiting ? "Working rules waiting" : null;
+    return { ref: v.ref ?? v.key, name: v.name, hidden: !!v.hidden, shared: !v.mine || !!ownShared[v.key],
+      meta: [placeOf(v, list), v.mine ? (v.home ? "main" : ownShared[v.key] ? "shared" : "") : v.may === "write" ? "you can change it" : v.may === "read" ? "you can read it" : ""].filter(Boolean).join(" · "),
+      ...(readLabel ? { action: { label: readLabel, onPress: () => void links_.follow(v.aiPage!) } } : quietLabel ? { under: quietLabel } : {}),
+      // (a shared vault held here says what its AI may do on its Sharing screen)
+      onPress: () => onOpen(v.key), page: null };
+  };
   const other = (o: Other): Line => ({ ref: o.ref, name: o.name, hidden: o.hidden, shared: !o.mine,
     meta: o.browserOnly ? [o.may === "write" ? "you can change it" : o.may === "read" ? "you can read it" : "", "Opens in your browser for now"].filter(Boolean).join(" · ")
       : o.elsewhere ? `on ${o.host} · through your AI` : o.mine ? "" : o.may === "write" ? "you can change it" : o.may === "read" ? "you can read it" : "",
@@ -177,7 +186,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const page = (l: Line) => (l.page ? <Button small kind="quiet" onClick={() => void links_.follow(l.page!)}>{l.browserOnly ? "Open in browser" : "What your AI may do there"}</Button> : undefined);
   const rows = (lines: Line[]) => lines.filter((l) => !l.hidden).map((l) => ({ key: l.ref, glyph: l.shared ? "◎" : "○", title: l.name, meta: l.meta, data: { vault: l.name },
     ...(hiding ? { aside: <Button small kind="quiet" aria-label={`Hide ${l.name}`} busy={busy === l.ref} disabled={busy !== null} onClick={() => hide(l.ref, true)}>Hide</Button> }
-      : { aside: l.onPress ? l.aside : page(l), ...(l.onPress ? { onPress: l.onPress } : {}) }) }));
+      : { aside: l.onPress ? l.aside : page(l), ...(l.under ? { under: l.under } : {}), ...(l.action ? { action: l.action } : {}), ...(l.onPress ? { onPress: l.onPress } : {}) }) }));
   return (
     <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" onClick={() => write(main.key)}>New note</Button> : undefined}>
       <Search label="Search all vaults" placeholder="Search all vaults" onSearch={setTerm} live={300} />
@@ -223,6 +232,38 @@ function useOwnShared(list: Held[]): Record<string, boolean> {
     for (const v of list.filter((x) => x.mine)) void peopleOf(v).then((n) => { if (on && n?.length) setM((was) => ({ ...was, [v.key]: true })); });
     return () => { on = false; };
   }, [list.map((v) => v.key).join("|")]);
+  return m;
+}
+/** Working-rules read state for shared vaults on the list (T-641 A2): cached to avoid N+1 flicker, quietly empty offline/on older doors. */
+const sharedRulesKnown = new Map<string, WordsSkills | null>();
+const sharedRulesAsked = new Map<string, Promise<WordsSkills | null>>();
+function sharedRulesOf(v: Held, fresh = false): Promise<WordsSkills | null> {
+  const ask = (vaults as { words?: (key: string) => Promise<WordsInfo | null> }).words;
+  if (v.mine || typeof ask !== "function") return Promise.resolve(null);
+  let p = fresh ? undefined : sharedRulesAsked.get(v.key);
+  if (!p) {
+    p = ask(v.key).then((w) => w?.skills ?? null, () => null).then((s) => { sharedRulesKnown.set(v.key, s); return s; });
+    sharedRulesAsked.set(v.key, p);
+  }
+  return p;
+}
+function useSharedRules(list: Held[]): Record<string, WordsSkills | null> {
+  const sharedKey = list.filter((x) => !x.mine && !x.hidden).map((v) => v.key).join("|");
+  const [m, setM] = useState<Record<string, WordsSkills | null>>(() => {
+    const init: Record<string, WordsSkills | null> = {};
+    for (const v of list) if (!v.mine && sharedRulesKnown.has(v.key)) init[v.key] = sharedRulesKnown.get(v.key) ?? null;
+    return init;
+  });
+  useEffect(() => {
+    let on = true;
+    const targets = list.filter((x) => !x.mine && !x.hidden);
+    const read = (fresh: boolean) => {
+      for (const v of targets) void sharedRulesOf(v, fresh).then((s) => { if (on) setM((was) => (was[v.key] === s ? was : { ...was, [v.key]: s })); });
+    };
+    read(false);
+    const off = typeof onShown === "function" ? onShown((shown: boolean) => { if (shown) read(true); }) : undefined;
+    return () => { on = false; off?.(); };
+  }, [sharedKey]);
   return m;
 }
 
@@ -298,7 +339,7 @@ const freshKey = () => `new-${Date.now().toString(36)}${Math.random().toString(3
 
 /** A vault's first screen: its notes. A calm list, newest first; a search; New note in one tap; the open note beside the
  *  list on a computer, in its place on a phone. Types and tables, Changes and Sharing are one step away. */
-function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, made, tables, sharing, changes, applets, follow, readAt }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null;
+function NotesScreen({ v, alone, vaults: toVaults, record, fresh, openRules, clearRules, open, write, made, tables, sharing, changes, applets, follow, readAt }: { v: Held; alone: boolean; /** the list of vaults, with more than one */ vaults?: () => void; record: string | null; fresh: string | null; openRules?: boolean; clearRules?: () => void;
   open: (id: string | null) => void; write: (fresh: string) => void; made: (id: string) => void; tables: () => void; sharing: () => void; changes: () => void; applets: () => void; follow?: Follow; readAt?: { id: string; scroll: number } | null }) {
   const [rows, setRows] = useState<Rec[] | null>(null);
   const [next, setNext] = useState<number | null>(null);
@@ -540,7 +581,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   const shown = record ?? (wide && fresh === null && !found ? newest : null);
   const openNow = shown !== null || fresh !== null;
   const note = openNow
-    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
+    ? <RecordView key={slot.current?.key ?? shown!} v={v} id={shown} notes beside={wide} openRules={openRules && shown === record} clearRules={clearRules} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === shown ? readAt.scroll : null}
         onMade={(id) => { if (slot.current) slot.current.id = id; made(id); if (wide) void load(); }} onSaved={(n) => { const { body, links, ...row } = n; local.current.set(n.id, { ...row, ...(body !== undefined ? { preview: body.replace(/\s+/g, " ").trim().slice(0, 120) } : {}) }); // a note goes to the list it is in, and leaves the other (a note moved into or out of a folder by its new path)
           const f = folderOfPath(n.path);
           setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, k === f ? { ...p, rows: withSaved(p.rows, n) } : { ...p, rows: p.rows.filter((r) => r.id !== n.id) }])));
@@ -990,13 +1031,17 @@ type Place = { line: number; offset: number };
 const blocksIn = (el: Element) => [...el.querySelectorAll<HTMLElement>("[data-line]")].filter((b) => !b.querySelector("[data-line]"));
 
 /** One record: its fields, types and tags, words, links both ways, and history. */
-function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow, scrollTo = null }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
+function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, onMade, onSaved, follow, scrollTo = null }: { v: Held; /** null: a new note, in the vault once it has words */ id: string | null; open: (id: string | null) => void;
   /** a [[wikilink]] in its words followed: Back comes to this note again (absent: it opens as any other) */ follow?: Follow;
   /** come back to by Back from a note it linked to: read from where it was left */ scrollTo?: number | null;
   /** among the vault's notes: its fields, links and history wait under one line unless it is a record of a type */ notes?: boolean;
   /** it stands beside the vault's notes (a computer's page) */ beside?: boolean;
+  /** back from managing sign-in: open "Use as working rules" review panel automatically (T-641 A2) */ openRules?: boolean;
+  clearRules?: () => void;
   onMade?: (id: string) => void; /** its words were kept: the record as it is now */ onSaved?: (r: Rec) => void }) {
   const [madeId, setMadeId] = useState<string | null>(null);
+  const [promoting, setPromoting] = useState(!!openRules);
+  useEffect(() => { if (openRules) setPromoting(true); }, [openRules]);
   const id = given ?? madeId;
   const [got, setR] = useState<Rec | null>(null);
   // a new note, before it is in the vault, is an empty one
@@ -1396,6 +1441,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
     : !auto ? <>{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
     : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
+  const workingRule = isWorkingRule(r);
+  const canPromoteRules = v.mine && canEdit && !workingRule && !!r.id && typeof (vaults as any).workingRules === "function" && typeof (vaults as any).useAsWorkingRules === "function";
   return (
     <article aria-label={r.title} ref={top}>
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
@@ -1408,7 +1455,8 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
       {!saysItsName(r) && <h2 className="pa-title">{r.title}</h2>}
       {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
       <div className="chips">
-        {r.types.map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {workingRule && <span className="chip type">Working rules</span>}
+        {r.types.filter((t) => t !== "skill").map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
         {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
@@ -1437,7 +1485,15 @@ function RecordView({ v, id: given, open, notes, beside, onMade, onSaved, follow
                   toast(`No note named “${target}” yet.`);
                 }} /> : canEdit ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
+            {workingRule && <p className="note-meta">Used as working rules for this notebook.</p>}
+            {promoting && canPromoteRules
+              ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
+              : (canWrite && r.id) || canPromoteRules
+                ? <div className="acts">
+                    {canWrite && r.id && <MoveNote v={v} r={r} moved={(to) => { if (to.vault === v.key) { void load(); toast(folderOf(to.path) === folderOf(r.path) && to.path !== r.path ? `Renamed ${pathTitle(to.path)}.` : to.path.includes("/") ? `Moved to ${to.path.slice(0, to.path.lastIndexOf("/"))}.` : "Moved out of its folder."); } else { toast(`Moved to ${to.name}.`); open(null); } }} />}
+                    {canPromoteRules && <Button small kind="quiet" onClick={() => setPromoting(true)}>Use as working rules</Button>}
+                  </div>
+                : null}
           </>}
       <details className="more" open={moreOpen} onToggle={(e) => setMore((e.currentTarget as HTMLDetailsElement).open)}>
       <summary onClick={() => setPeeked(true)}>Fields, links, history, sharing</summary>

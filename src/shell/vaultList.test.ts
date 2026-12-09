@@ -85,4 +85,22 @@ describe("vaultList in native shell (P0-2)", () => {
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ name: "recipes", mine: false, cloud: true, level: "read", may: "read" });
   });
+
+  it("heldVaults includes aiPage for a Cloud shared vault even when toWrite is false (T-641 A2 working rules review)", () => {
+    const shared = saveVault({
+      issuer: CLOUD_HUB,
+      vault: "novel",
+      tokenEndpoint: `${CLOUD_HUB}/oauth/token`,
+      clientId: "c1",
+      accessToken: "t1",
+      scope: "vault:novel:read vault:novel:write",
+      addedAt: "2026-12-09T00:00:00Z",
+      door: "cloud",
+    });
+    setWhose(shared, "theirs");
+    noteListed(CLOUD_HUB, [], { shared: [{ name: "novel", level: "write", may: "write" }], elsewhere: [], front: FRONT });
+
+    const list = heldVaults(undefined, new Set());
+    expect(list[0]?.aiPage).toBe(`${FRONT}/account/shared-vault?vault=novel`);
+  });
 });

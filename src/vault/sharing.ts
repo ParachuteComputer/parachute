@@ -3,7 +3,7 @@
 // reads an invite with nothing but its code, and accepts it with their key (native `acceptInvite`). The names of a
 // vault's people, for naming who wrote what, are read with the vault's own sign-in (the hub's `names`).
 import type { PeopleNames } from "../applet/changes";
-import type { PeopleRow, PersonRow } from "../applet/modules/vaults";
+import type { PeopleRow, PersonRow, WorkingRulesStatus } from "../applet/modules/vaults";
 import { nativeNow, type InviteView } from "../services/native";
 import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
@@ -44,8 +44,17 @@ async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body
   return json as T;
 }
 
-type CloudPerson = { id: string; name: string; email: string; can: "read" | "write"; signs_in: "email" | "key" };
+type CloudWorkingRules = { state?: unknown; label?: unknown; at?: unknown };
+type CloudPerson = { id: string; name: string; email: string; can: "read" | "write"; signs_in: "email" | "key"; working_rules?: CloudWorkingRules };
 type CloudInvite = { id: string; name: string; email: string; can: "read" | "write"; expires_at: string };
+
+function parseWorkingRules(raw: unknown): WorkingRulesStatus | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const w = raw as CloudWorkingRules;
+  if (w.state !== "using" && w.state !== "changed" && w.state !== "not_using" && w.state !== "unknown") return undefined;
+  if (typeof w.label !== "string") return undefined;
+  return { state: w.state, label: w.label, ...(typeof w.at === "string" ? { at: w.at } : {}) };
+}
 
 /** Who else is in a vault on Cloud, and its open invites, for its owner. A vault not theirs: `not_owner`. */
 async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
@@ -53,7 +62,10 @@ async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
     // (the person's display name beside it: never a reason the list fails)
     const [r, mine] = await Promise.all([cloudCall<{ people: CloudPerson[]; invites: CloudInvite[] }>(rec, "GET", "/people"), accountName(rec).catch(() => null)]);
     return {
-      people: r.people.map((p) => ({ key: p.id, name: p.name, role: p.can === "write" ? "member" : "read", email: p.email, signsIn: p.signs_in })),
+      people: r.people.map((p) => {
+        const workingRules = parseWorkingRules(p.working_rules);
+        return { key: p.id, name: p.name, role: p.can === "write" ? "member" : "read", email: p.email, signsIn: p.signs_in, ...(workingRules ? { workingRules } : {}) };
+      }),
       invites: r.invites.map((i) => ({ id: i.id, name: i.name, expires_at: i.expires_at, email: i.email, can: i.can })),
       from: mine?.name ?? savedFrom(), byEmail: true,
     };

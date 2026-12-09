@@ -1,7 +1,8 @@
 // The admin held for managing who reaches a vault (vault/manage.ts): for the applet that asked and no other, for this
 // visit, never past its time, and ended at the hub (its access and refresh tokens) every way it is let go.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { endAllManage, endManageFor, holdManage, listReach, manageHeld, ManageEndedError } from "./manage";
+import { endAllManage, endManageFor, holdManage, listReach, manageHeld, ManageEndedError, promoteWorkingRule, readWorkingRules, WorkingRuleRefusalError } from "./manage";
+import type { VaultRecord } from "./store";
 
 const rec = { issuer: "https://hub.example", vault: "recipes" };
 const pending = { issuer: "https://hub.example", clientId: "c1", revocationEndpoint: "https://hub.example/oauth/revoke", applet: "home:vault" };
@@ -74,5 +75,130 @@ describe("whether a hub lists who reaches a vault", () => {
     answer = new Response("{}", { status: 401 });
     vi.stubGlobal("fetch", vi.fn(async () => answer));
     expect(await hubLists({ issuer: "https://slow.example", vault: "v" })).toBe(true);
+  });
+});
+
+describe("working rules helpers (T-641 A2)", () => {
+  const vaultRec: VaultRecord = {
+    key: "https://hub.example novel",
+    issuer: "https://hub.example",
+    vault: "novel",
+    url: "https://vault.example/vault/novel",
+    tokenEndpoint: "https://hub.example/oauth/token",
+    clientId: "c1",
+    accessToken: "everyday-tok",
+    scope: "vault:novel:read vault:novel:write",
+    addedAt: "2026-12-09T00:00:00Z",
+  };
+  const managePending = { issuer: "https://hub.example", clientId: "c1", revocationEndpoint: "https://hub.example/oauth/revoke", applet: "home:vault" };
+
+  it("readWorkingRules reads GET /api/skills using vault URL and degrades cleanly to null on 404", async () => {
+    const seen: { url: string; auth: string | null }[] = [];
+    const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      seen.push({ url: String(u), auth: new Headers(init?.headers).get("authorization") });
+      return Response.json({
+        rev: "9c1e".repeat(16),
+        skills: [
+          { id: "s1", path: "Guides/How we work", title: "How we work", description: "Novel rules", hash: "5b0a", updated_at: "2026-12-09T17:00:00Z", updated_by: "u1" },
+          { id: "s2", path: "Guides/Tone", name: "tone", fields: { description: "Noir tone" }, hash: "7d0c", updatedAt: "2026-12-09T17:05:00Z", last_updated_by: "u1" },
+        ],
+      });
+    }) as unknown as typeof fetch;
+
+    const snap = await readWorkingRules(vaultRec, f);
+    expect(seen).toEqual([{ url: "https://vault.example/vault/novel/api/skills", auth: "Bearer everyday-tok" }]);
+    expect(snap).toEqual({
+      rev: "9c1e".repeat(16),
+      count: 2,
+      skills: [
+        { id: "s1", path: "Guides/How we work", title: "How we work", description: "Novel rules", hash: "5b0a", updatedAt: "2026-12-09T17:00:00Z", updatedBy: "u1" },
+        { id: "s2", path: "Guides/Tone", title: "tone", description: "Noir tone", hash: "7d0c", updatedAt: "2026-12-09T17:05:00Z", updatedBy: "u1" },
+      ],
+    });
+
+    const older = vi.fn(async () => new Response("not found", { status: 404 })) as unknown as typeof fetch;
+    expect(await readWorkingRules(vaultRec, older)).toBeNull();
+  });
+
+  it("promoteWorkingRule requires held managing sign-in (never everyday token) and sends ONE guarded admin PATCH without calling /brief", async () => {
+    const calls: { url: string; method: string; auth: string | null; body: unknown }[] = [];
+    const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      calls.push({ url: String(u), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization"), body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Response.json({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skills_rev_after: "ffff".repeat(16) });
+    }) as unknown as typeof fetch;
+
+    // Without managing sign-in: refused immediately, zero network calls
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "Ask before rewriting chapters.", description: "Novel rules", ifUpdatedAt: "2026-12-09T16:58:40Z", ifSkillsRev: "e3b0".repeat(16),
+    }, f)).rejects.toMatchObject({ code: "managing_ended" });
+    expect(calls).toHaveLength(0);
+
+    // With managing sign-in: ONE admin PATCH on records door
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    const res = await promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "Ask before rewriting chapters.", description: "Novel rules", ifUpdatedAt: "2026-12-09T16:58:40Z", ifSkillsRev: "e3b0".repeat(16),
+    }, f);
+    expect(res).toEqual({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skillsRevAfter: "ffff".repeat(16) });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({
+      url: "https://vault.example/vault/novel/api/records/r1",
+      method: "PATCH",
+      auth: "Bearer admin-tok",
+      body: {
+        body: "Ask before rewriting chapters.",
+        fields: { description: "Novel rules" },
+        types: { add: ["skill"] },
+        if_updated_at: "2026-12-09T16:58:40Z",
+        if_skills_rev: "e3b0".repeat(16),
+      },
+    });
+    // Notes door format
+    await promoteWorkingRule(vaultRec, "home:vault", "notes", {
+      id: "r2", body: "Notes door body", description: "Notes desc", ifUpdatedAt: "2026-12-09T16:58:40Z", ifSkillsRev: "e3b0".repeat(16),
+    }, f);
+    expect(calls[1]).toEqual({
+      url: "https://vault.example/vault/novel/api/notes/r2",
+      method: "PATCH",
+      auth: "Bearer admin-tok",
+      body: {
+        content: "Notes door body",
+        metadata: { description: "Notes desc" },
+        tags: { add: ["skill"] },
+        if_updated_at: "2026-12-09T16:58:40Z",
+        if_skills_rev: "e3b0".repeat(16),
+      },
+    });
+    // Owner never calls PUT /account/vaults/<v>/brief
+    expect(calls.some((c) => c.url.includes("/brief"))).toBe(false);
+  });
+
+  it("promoteWorkingRule surfaces structured 409 skills_changed, 409 conflict, 403 admin_required, and 401 without retrying", async () => {
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    let count = 0;
+    const mk = (status: number, body: unknown) => vi.fn(async () => { count++; return Response.json(body, { status }); }) as unknown as typeof fetch;
+
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1",
+    }, mk(409, { error: "Conflict", error_type: "skills_changed", message: "The working rules changed since you read them." }))).rejects.toSatisfy((e: unknown) => e instanceof WorkingRuleRefusalError && e.code === "skills_changed");
+    expect(count).toBe(1);
+
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1",
+    }, mk(409, { error: "conflict", error_type: "conflict", message: "note changed" }))).rejects.toSatisfy((e: unknown) => e instanceof WorkingRuleRefusalError && e.code === "conflict");
+    expect(count).toBe(2);
+
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1",
+    }, mk(403, { error: "Forbidden", error_type: "skill_needs_admin", message: "admin required" }))).rejects.toSatisfy((e: unknown) => e instanceof WorkingRuleRefusalError && e.code === "admin_required");
+    expect(count).toBe(3);
+    // admin refused (the hub's yes came without its admin box): what is held is given back, so the panel asks again
+    expect(manageHeld(vaultRec, "home:vault")).toBeNull();
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1",
+    }, mk(401, { error: "invalid_token" }))).rejects.toSatisfy((e: unknown) => e instanceof WorkingRuleRefusalError && e.code === "managing_ended");
+    expect(count).toBe(4);
+    expect(manageHeld(vaultRec, "home:vault")).toBeNull();
   });
 });

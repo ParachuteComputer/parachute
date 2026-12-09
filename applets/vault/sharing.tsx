@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { app, Button, Field, link as links_, List, Loading, onShown, Page, Problem, toast, vaults, when } from "parachute";
-import { Held, peopleKnown, Other, Rec, TypeRow, label, quiet, refused, said, shown } from "./helpers";
+import { Held, NOT_RECORDED, peopleKnown, Other, Rec, TypeRow, WordsInfo, WordsSkills, WorkingRulesSnapshot, WorkingRulesStatus, label, quiet, refused, said, shown } from "./helpers";
 
 /** A person in a vault, as its owner sees them (the hub's `list-access`, signed by the person's key). */
 type PendingInvite = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
-type PeopleNow = { people: { key: string; name: string | null; role: string; email?: string; signsIn?: "email" | "key" }[]; invites: PendingInvite[]; from?: string | null; byEmail?: boolean }
+type PeopleNow = { people: { key: string; name: string | null; role: string; email?: string; signsIn?: "email" | "key"; workingRules?: WorkingRulesStatus }[]; invites: PendingInvite[]; from?: string | null; byEmail?: boolean }
   | { people: null; why: "no_key" | "not_owner" | "no_hub" | "unknown_key" };
 const roleWords = (role: string) => (role === "member" ? "reads and changes everything" : role === "read" ? "reads everything" : "runs this vault with you");
 const shortKey = (k: string) => `${k.slice(0, 8)}…`;
@@ -76,6 +76,64 @@ function useReach(v: Held) {
 export type Group = "ai" | "people" | "apps";
 type Ended = { key: string; group: Group; title: string };
 
+/** One quiet line under a member row for whether their AI uses this notebook's working rules (T-641 A2). */
+export function memberRulesLine(name: string | null, w?: WorkingRulesStatus): string | null {
+  if (!w) return null;
+  const who = name?.trim() || null;
+  if (w.state === "using") {
+    const d = w.at ? when.date(w.at) : "";
+    return `${who ? `${who}'s` : "Their"} AI: uses them${d ? ` since ${d}` : ""}`;
+  }
+  if (w.state === "changed") return `waiting for ${who ?? "them"} to read your change`;
+  if (w.state === "not_using") return "not using them";
+  if (w.state === "unknown") return "can't check right now";
+  return null;
+}
+
+/** One quiet line under "Your AI here" for a member of a shared notebook (T-641 A2). */
+export function memberOwnRulesLine(skills?: WordsSkills): string | null {
+  if (!skills) return null;
+  if (skills.state === "changed") return "Working rules changed — read them before your AI uses them again.";
+  if ((skills.count ?? 0) <= 0) return null;
+  if (skills.state === "followed") {
+    const d = skills.at ? when.date(skills.at) : "";
+    return `Your AI uses this notebook's working rules${d ? ` since ${d}` : ""}`;
+  }
+  if (skills.state === "not_followed") return "Working rules waiting for your read.";
+  return null;
+}
+
+/** What the door keeps for this vault (line, main, shared, member working-rules state), read once per screen. */
+function useWords(v: Held) {
+  const w = vaults as unknown as { words?: (key: string) => Promise<WordsInfo | null>; say?: (key: string, line: string) => Promise<WordsInfo | null> };
+  const [words, setWords] = useState<WordsInfo | null>(null);
+  const current = useRef(v.key);
+  const load = () => {
+    if (typeof w.words !== "function") return Promise.resolve();
+    const key = v.key;
+    return w.words(key).then((x) => { if (current.current === key) setWords(x); }, () => {});
+  };
+  useEffect(() => { current.current = v.key; setWords(null); void load(); }, [v.key]);
+  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
+  return { words, setWords, canSay: typeof w.say === "function", say: w.say, load };
+}
+
+/** Owner's working-rules summary from `GET /api/skills` (quietly absent on older doors that don't support it). */
+function useOwnerWorkingRules(v: Held) {
+  const ask = (vaults as unknown as { workingRules?: (key: string) => Promise<WorkingRulesSnapshot> }).workingRules;
+  const on = v.mine && typeof ask === "function";
+  const [snap, setSnap] = useState<WorkingRulesSnapshot | null>(null);
+  const current = useRef(v.key);
+  const load = () => {
+    if (!on) return Promise.resolve();
+    const key = v.key;
+    return ask!(key).then((x) => { if (current.current === key) setSnap(x); }, () => { if (current.current === key) setSnap(null); });
+  };
+  useEffect(() => { current.current = v.key; setSnap(null); void load(); }, [v.key]);
+  useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void load(); }) : undefined), [v.key]);
+  return { snap, load };
+}
+
 /** Who reaches a vault, in one list (docs/VAULT.md "Sharing"): your AIs and agents first, then people, then apps and
  *  devices (this Parachute, its applets here, other devices, app keys), then what anyone with a link can read. Each row
  *  says what it reaches in plain words and ends with one tap; what was ended stays in the list, said so. Connect an AI
@@ -88,6 +146,8 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   const [one, setOne] = useState<string | null>(null);
   const people = usePeople(v);
   const reach = useReach(v);
+  const aiWords = useWords(v);
+  const ownerRules = useOwnerWorkingRules(v);
   // an End that answers after another vault is shown marks nothing there
   const shownKey = useRef(v.key);
   shownKey.current = v.key;
@@ -95,12 +155,13 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   const [giving, setGiving] = useState(false);
   const [ended, setEnded] = useState<Ended[]>([]);
   const [from, setFrom] = useState<string | null>(null);
+  const [boxName, setBoxName] = useState("");
   const [made, setMade] = useState<{ id: string; name: string; url: string; until: string } | null>(null);
   const [sent, setSent] = useState<{ name: string; email: string; until: string } | null>(null);
   const [resending, setResending] = useState<string | null>(null);
   useEffect(() => {
     let on = true;
-    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null); setSent(null); setResending(null);
+    setOne(null); setOpen(null); setGiving(false); setEnded([]); setMade(null); setSent(null); setResending(null); setBoxName("");
     const ask = (vaults as { hubs?: () => Promise<{ address: string | null; vaults: string[] }[]> }).hubs;
     if (typeof ask === "function") ask().then((hs) => { if (on) setOne(hs.find((h) => h.vaults.includes(v.key))?.address ?? null); }, () => {});
     return () => { on = false; };
@@ -116,7 +177,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   useEffect(() => { void load(); }, [v.key]);
   // back from the background: who is in may have changed (the hub's list reads itself again, useReach)
   useEffect(() => (typeof onShown === "function" ? onShown((on: boolean) => { if (on) void people.load(); }) : undefined), [v.key]);
-  const refresh = () => Promise.all([load(), people.load(), reach.load()]);
+  const refresh = () => Promise.all([load(), people.load(), reach.load(), aiWords.load(), ownerRules.load()]);
 
   const { sh, rows, managing } = reach;
   // managing ended (hidden, run out): the key form closes with it, and doesn't come back by itself
@@ -155,14 +216,19 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
     ...hubPeople.filter((r) => !gone(r.member!.key ?? r.id)).map((r) => {
       const mine = np?.people.find((p) => p.key === r.member!.key);
       const name = mine ? (mine.name ?? UNNAMED) : r.name;
-      return { key: r.id, title: name, meta: <>{`${roleWords(r.member!.role)}${used(r)}`}{keyDetails(r.member!.key)}</>, aside: endButton(name, () => void end(r, name), name === UNNAMED ? r.member!.key : null) };
+      const rulesLine = memberRulesLine(mine?.name ?? r.name, mine?.workingRules);
+      return { key: r.id, title: name, meta: <>{`${roleWords(r.member!.role)}${used(r)}`}{keyDetails(r.member!.key)}{rulesLine && <span className="member-rules">{rulesLine}</span>}</>, aside: endButton(name, () => void end(r, name), name === UNNAMED ? r.member!.key : null) };
     }),
     ...(fromHub ? [] : np?.people ?? []).filter((p) => !gone(p.key)).map((p) => {
       const name = p.name ?? UNNAMED;
       const vault = v.key;
+      const rulesLine = memberRulesLine(p.name, p.workingRules);
       // on Parachute Cloud a person is their address: how they sign in, never a key to tell them apart by
-      const meta = np?.byEmail ? `${p.role === "read" ? "can only read" : "can change"} · ${p.email ?? ""} · ${p.signsIn === "key" ? "signs in with their key" : "signs in by email"}` : null;
-      return { key: p.key, title: name, meta: meta ?? <>{roleWords(p.role)}{p.name ? null : keyDetails(p.key)}</>, aside: endButton(name, () => void (vaults as any).end(vault, p.key).then((r: { ended?: boolean }) => {
+      const baseMeta = np?.byEmail ? `${p.role === "read" ? "can only read" : "can change"} · ${p.email ?? ""} · ${p.signsIn === "key" ? "signs in with their key" : "signs in by email"}` : null;
+      const meta = rulesLine
+        ? <>{baseMeta ?? <>{roleWords(p.role)}{p.name ? null : keyDetails(p.key)}</>}<span className="member-rules">{rulesLine}</span></>
+        : baseMeta ?? <>{roleWords(p.role)}{p.name ? null : keyDetails(p.key)}</>;
+      return { key: p.key, title: name, meta, aside: endButton(name, () => void (vaults as any).end(vault, p.key).then((r: { ended?: boolean }) => {
         didEnd({ key: p.key, group: "people", title: name }, vault);
         toast(r?.ended === false ? "Already ended." : `${p.name ? `${p.name}'s` : "Their"} access is ended.`);
         return Promise.all([reach.load(), people.load()]);
@@ -204,10 +270,14 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   // apps and devices: this Parachute, the applets let in on this device, Parachute on your other devices, app keys
   const apps = others.filter((r) => groupOf(r) === "apps" && !gone(r.id)).map(keyRow);
 
+  const isMain = aiWords.words?.main === true;
+  const openNewNotebook = typeof (vaults as any).newVault === "function" ? () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New notebook didn't open")); } : null;
+
   const invite = async (name: string) => {
     try {
       const r = await (vaults as any).invite(v.key, name, from);
       setMade({ id: r.id, name, url: r.url, until: r.expires_at });
+      setBoxName("");
       await people.load();
     } catch (e) { quiet(e, "No link made"); throw e; }
   };
@@ -247,8 +317,12 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
               {from === null
                 ? <Field label="Your name, as the people you share with see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void (naming.current = false, setFrom(x.trim())) : Promise.reject(new Error("name")))} />
                 : v.cloud
-                  ? <InviteByEmail v={v} from={from} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
-                  : <Field label="Invite someone" placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />}
+                  ? <InviteByEmail v={v} from={from} isMain={isMain} openNewNotebook={openNewNotebook} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
+                  : <>
+                      <Field label="Invite someone" value={boxName} onChange={setBoxName} placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />
+                      <p className="note-meta">Everything in {v.name} becomes visible to {boxName.trim() || "them"}.</p>
+                      {isMain && <p className="note-meta">This is your main notebook — your own notes will need another private notebook.{openNewNotebook && <> <Button small kind="quiet" onClick={openNewNotebook}>Make a private notebook</Button></>}</p>}
+                    </>}
             </>}
           {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
           {made && <div className="invite-made" aria-label="Invite link">
@@ -265,11 +339,15 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
           : !managing && <div className="acts"><p className="note-meta">Your Parachute keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
+        {v.mine && ownerRules.snap?.supported && <section aria-label="Working rules">
+          <h2 className="sect">Working rules</h2>
+          <p className="note-meta">{ownerRules.snap.count > 0 ? `Working rules (${ownerRules.snap.count}). Your AI uses them.` : "No working rules yet. Turn any note into rules for both AIs."}</p>
+        </section>}
         {(v.mine || personRows.length > 0) && <List label="People" rows={[...(v.mine ? [{ key: "you", title: "You", meta: "owner" }] : []), ...personRows, ...endedRows("people")]} />}
         {v.cloud && (np?.invites?.length ?? 0) > 0 && <p className="note-meta">If it doesn't arrive, ask them to check spam.</p>}
-        {!v.mine && v.cloud && <Shared v={v} left={left} />}
+        {!v.mine && (v.cloud || v.aiPage) && <Shared v={v} left={left} words={aiWords.words} setWords={aiWords.setWords} canSay={aiWords.canSay} say={aiWords.say} />}
         {/* a vault of the person's own: their line for their AI, as on one shared with them (T-476; nothing where the door keeps none) */}
-        {v.mine && <ForAi v={v} />}
+        {v.mine && <ForAi v={v} words={aiWords.words} setWords={aiWords.setWords} canSay={aiWords.canSay} say={aiWords.say} />}
         {people.failed && <Problem error={people.failed} onRetry={people.load}>{fromHub ? `The invites to ${v.name} couldn't be read` : `Who is in ${v.name} couldn't be read`}</Problem>}
         <List label="Apps and devices" rows={[
           { key: "self:app", title: "Parachute, on this device", meta: `${a.level === "write" ? "reads and changes" : "reads"} every type`,
@@ -287,12 +365,13 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
 
 /** Invite someone by email (Parachute Cloud, T-476): their address, what you call them, can change or can only read.
  *  Cloud mails them the invite; they type a code it mails them, and are in. */
-function InviteByEmail({ v, from, sent, onRefresh }: { v: Held; from: string; sent: (r: { name: string; email: string; until: string } | null) => void; onRefresh: () => void }) {
+function InviteByEmail({ v, from, isMain, openNewNotebook, sent, onRefresh }: { v: Held; from: string; isMain: boolean; openNewNotebook: (() => void) | null; sent: (r: { name: string; email: string; until: string } | null) => void; onRefresh: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [can, setCan] = useState<"write" | "read">("write");
   const [busy, setBusy] = useState(false);
   const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && name.trim().length > 0;
+  const who = name.trim() || "them";
   const go = () => {
     if (!nameOk(name)) return;
     setBusy(true);
@@ -312,6 +391,8 @@ function InviteByEmail({ v, from, sent, onRefresh }: { v: Held; from: string; se
         <Button small kind={can === "write" ? "primary" : "plain"} aria-pressed={can === "write"} onClick={() => setCan("write")}>Can change</Button>
         <Button small kind={can === "read" ? "primary" : "plain"} aria-pressed={can === "read"} onClick={() => setCan("read")}>Can only read</Button>
       </div>
+      <p className="note-meta">Everything in {v.name} becomes visible to {who}.</p>
+      {isMain && <p className="note-meta">This is your main notebook — your own notes will need another private notebook.{openNewNotebook && <> <Button small kind="quiet" onClick={openNewNotebook}>Make a private notebook</Button></>}</p>}
       <p className="note-meta">We mail them an invite. They type a code we send to that address, and they're in {v.name}: no password, no app. {can === "read" ? `${name.trim() || "They"} can read everything in ${v.name}, not change it.` : `Their changes show as ${name.trim() || "theirs"}.`}</p>
       <div className="acts"><Button small kind="primary" disabled={!ok} busy={busy} onClick={go}>Send</Button></div>
     </div>
@@ -319,18 +400,20 @@ function InviteByEmail({ v, from, sent, onRefresh }: { v: Held; from: string; se
 }
 
 /** A vault someone shared with you on Parachute Cloud: take a copy of it, or leave it. */
-export function Shared({ v, left }: { v: Held; left: () => void }) {
+export function Shared({ v, left, words, setWords, canSay, say }: { v: Held; left: () => void; words?: WordsInfo | null; setWords?: (w: WordsInfo | null) => void; canSay?: boolean; say?: (key: string, line: string) => Promise<WordsInfo | null> }) {
   const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
   const copy = () => { setBusy("copy"); (vaults as any).copy(v.key).then(() => toast(`A copy of ${v.name} is in your downloads.`), (e: unknown) => quiet(e, "No copy made")).finally(() => setBusy(null)); };
   const leave = () => { setBusy("leave"); (vaults as any).leave(v.key).then((r: { left?: boolean }) => { if (r?.left) { toast(`You left ${v.name}.`); left(); } }, (e: unknown) => quiet(e, "Not left")).finally(() => setBusy(null)); };
+  const rulesLine = memberOwnRulesLine(words?.skills);
   return (
     <section aria-label="Shared with you">
       <p className="sect">Shared with you</p>
-      <p className="note-meta">{v.name} is someone else's. You can take a copy of everything in it before you leave.</p>
+      <p className="note-meta">{v.name} is someone else's. {v.cloud ? "You can take a copy of everything in it before you leave." : "You can take a copy of everything in it."}</p>
       {/* what the person's AI may do here is theirs to say, on their account's page (Parachute Cloud, T-476) */}
-      <ForAi v={v} />
-      {v.aiPage && <div className="acts"><Button small kind="quiet" onClick={() => void links_.follow(v.aiPage!)}>Your AI reads it · Allow writing</Button></div>}
-      <div className="acts"><Button small busy={busy === "copy"} disabled={busy !== null} onClick={copy}>Take a copy</Button> <Button small kind="quiet" busy={busy === "leave"} disabled={busy !== null} onClick={leave}>Leave</Button></div>
+      <ForAi v={v} words={words} setWords={setWords} canSay={canSay} say={say} />
+      {v.aiPage && <div className="acts"><Button small kind="quiet" onClick={() => void links_.follow(v.aiPage!)}>Your AI here</Button></div>}
+      {rulesLine && <p className="note-meta">{rulesLine}</p>}
+      <div className="acts"><Button small busy={busy === "copy"} disabled={busy !== null} onClick={copy}>Take a copy</Button>{v.cloud && <> <Button small kind="quiet" busy={busy === "leave"} disabled={busy !== null} onClick={leave}>Leave</Button></>}</div>
     </section>
   );
 }
@@ -338,26 +421,182 @@ export function Shared({ v, left }: { v: Held; left: () => void }) {
 /** What the person's AI is told about this vault (T-476 several vaults): their own line on what it is for, and
  *  whether it is their main vault. The vault's door keeps it and repeats it to an AI connected to every vault; a door
  *  that keeps none shows nothing here. */
-function ForAi({ v }: { v: Held }) {
-  type W = { for: string | null; main: boolean; shared: boolean };
-  const w = vaults as unknown as { words?: (key: string) => Promise<W | null>; say?: (key: string, line: string) => Promise<W | null> };
-  const [now, setNow] = useState<W | null>(null);
+function ForAi({ v, words: given, setWords: setGiven, canSay: givenCanSay, say: givenSay }: { v: Held; words?: WordsInfo | null; setWords?: (w: WordsInfo | null) => void; canSay?: boolean; say?: (key: string, line: string) => Promise<WordsInfo | null> }) {
+  const w = vaults as unknown as { words?: (key: string) => Promise<WordsInfo | null>; say?: (key: string, line: string) => Promise<WordsInfo | null> };
+  const [own, setOwn] = useState<WordsInfo | null>(null);
+  const managed = setGiven !== undefined;
   useEffect(() => {
-    setNow(null);
+    if (managed) return;
+    setOwn(null);
     if (typeof w.words !== "function") return;
     let on = true;
-    w.words(v.key).then((x) => { if (on) setNow(x); }, () => {});
+    w.words(v.key).then((x) => { if (on) setOwn(x); }, () => {});
     return () => { on = false; };
-  }, [v.key]);
-  if (!now || typeof w.say !== "function") return null;
+  }, [v.key, managed]);
+  const now = managed ? (given ?? null) : own;
+  const setNow = managed ? setGiven! : setOwn;
+  const sayFn = givenSay ?? w.say;
+  const canSay = givenCanSay ?? typeof sayFn === "function";
+  if (!now || !canSay || !sayFn) return null;
   // the door's own words when it refuses (a sign-in that only reads this vault, a door that keeps none any more)
-  const keep = (line: string, done: string) => w.say!(v.key, line).then((r) => { if (r) { setNow(r); toast(done); } else toast("This Parachute doesn't keep that yet."); }, (e: unknown) => { quiet(e, "Not kept"); throw e; /* the typed line stays in its field */ });
+  // (an answer without the working-rules state keeps the one read: saying a line doesn't change it)
+  const keep = (line: string, done: string) => sayFn(v.key, line).then((r) => { if (r) { setNow(r.skills || !now.skills ? r : { ...r, skills: now.skills }); toast(done); } else toast("This Parachute doesn't keep that yet."); }, (e: unknown) => { quiet(e, "Not kept"); throw e; /* the typed line stays in its field */ });
   return (
     <section aria-label="What your AI is told">
       <h2 className="sect">What your AI is told</h2>
       <p className="note-meta">{now.main ? `${v.name} is your main vault: what you ask it to keep goes here unless you say where. ` : now.shared ? `Other people read ${v.name}: it writes here only when you say so. ` : ""}{now.for ? `You said: “${now.for}”` : "Say in a line what this vault is for."}</p>
       <Field label={`What ${v.name} is for`} placeholder="Like: the household's shopping, chores and trips" action="Keep" onAction={(x) => keep(x, "Your AI is told that from its next chat.")} />
       {now.for && <div className="acts"><Button small kind="quiet" onClick={() => void keep("", "Cleared.").catch(() => {})}>Clear the line</Button></div>}
+    </section>
+  );
+}
+
+/** Plain-language explanation of a structured refusal when promoting a note to working rules (T-641 A2). */
+function refusalText(e: unknown): { code: string; text: string } {
+  const raw = said(e);
+  const m = /^(skills_changed|conflict|managing_ended|admin_required|forbidden|not_confirmed|needs_tap)\s*:\s*/i.exec(raw);
+  const code = m ? m[1].toLowerCase() : "failed";
+  if (code === "skills_changed") return { code, text: "Other working rules in this notebook changed while you were reading. Refresh to review the latest rules before saving." };
+  if (code === "conflict") return { code, text: "This note changed while you were reading. Refresh to read the latest version before saving." };
+  if (code === "managing_ended") return { code, text: "Your temporary permission has ended. Confirm permission again to continue." };
+  if (code === "admin_required") return { code, text: "Parachute wasn't given admin for this notebook. Confirm permission again, with the admin box ticked on your Parachute's page." };
+  if (code === "forbidden") return { code, text: "You don't have permission to update working rules in this notebook." };
+  if (code === "needs_tap") return { code, text: "Tap again to confirm." };
+  if (code === "not_confirmed") return { code, text: "" };
+  return { code, text: "Couldn't update working rules right now. Refresh and try again." };
+}
+
+/** Owner review panel for promoting a note to working rules in one guarded admin write (T-641 A2). */
+export function UseAsWorkingRules({ v, r, cameBack, onDone, onCancel }: { v: Held; r: Rec; /** back from the hub's yes this panel asked for */ cameBack?: boolean; onDone: () => void; onCancel: () => void }) {
+  const api = vaults as unknown as {
+    workingRules?: (vault: string, id?: string) => Promise<WorkingRulesSnapshot>;
+    useAsWorkingRules?: (vault: string, id: string, opts: { body: string; description: string; if_updated_at: string; if_skills_rev: string }) => Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }>;
+    manage?: (vault: string, record?: string) => Promise<unknown>;
+    stopManaging?: (vault: string) => Promise<unknown>;
+  };
+  const [snap, setSnap] = useState<WorkingRulesSnapshot | null>(null);
+  const [rec, setRec] = useState<Rec>(r);
+  const [desc, setDesc] = useState(() => (typeof r.fields?.description === "string" ? r.fields.description : ""));
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [managingBusy, setManagingBusy] = useState(false);
+  const [refusal, setRefusal] = useState<{ code: string; text: string } | null>(null);
+  const reqId = useRef(0);
+  // whether the managing held now is this panel's to give back (it asked for it), or Sharing's, taken before
+  const ours = useRef(!!cameBack);
+  const giveBack = () => { if (ours.current) void api.stopManaging?.(v.key)?.catch?.(() => {}); };
+
+  const loadReview = async () => {
+    const n = ++reqId.current;
+    setLoading(true);
+    setLoadFailed(null);
+    setRefusal(null);
+    try {
+      const s = await api.workingRules!(v.key, r.id);
+      const latest = s.record ?? await vaults.get(v.key, r.id).catch(() => r);
+      if (n !== reqId.current) return;
+      if (!s.managing) ours.current = true;
+      setSnap(s);
+      setRec(latest);
+      if (!desc && typeof latest.fields?.description === "string" && latest.fields.description) setDesc(latest.fields.description);
+    } catch (e) {
+      if (n === reqId.current) setLoadFailed(e);
+    } finally {
+      if (n === reqId.current) setLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadReview(); }, [v.key, r.id]);
+  // the admin is given back when the person finishes or cancels, not on unmount (a StrictMode remount right after the
+  // hub's yes would end it); otherwise it ends as managing always does (leaving, pagehide, its 15 minutes: vault/manage.ts)
+  const cancel = () => { giveBack(); onCancel(); };
+
+  const askManage = async () => {
+    if (!api.manage || managingBusy) return;
+    setManagingBusy(true);
+    setRefusal(null);
+    try {
+      await api.manage(v.key, rec.id);
+      await loadReview();
+    } catch (e) {
+      const f = refusalText(e);
+      if (f.text) setRefusal(f);
+    } finally {
+      setManagingBusy(false);
+    }
+  };
+
+  const submit = async () => {
+    if (!api.useAsWorkingRules || !snap?.rev || !rec.updatedAt || !desc.trim() || busy) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await api.useAsWorkingRules(v.key, rec.id, {
+        body: rec.body ?? "",
+        description: desc.trim(),
+        if_updated_at: rec.updatedAt,
+        if_skills_rev: snap.rev,
+      });
+      giveBack();
+      toast("Now used as working rules.");
+      onDone();
+    } catch (e) {
+      const f = refusalText(e);
+      if (f.code === "managing_ended" || f.code === "admin_required") setSnap((cur) => (cur ? { ...cur, managing: false } : cur));
+      if (f.text) setRefusal(f);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changedByOther = rec.changedByOther ?? (!!rec.changedBy && rec.changedBy !== NOT_RECORDED && !/^You\b/.test(rec.changedBy));
+
+  return (
+    <section className="give" aria-label="Use as working rules">
+      <p className="sect">Use as working rules</p>
+      {loadFailed ? (
+        <Problem error={loadFailed} onRetry={() => void loadReview()}>Couldn't read the latest working rules</Problem>
+      ) : loading || !snap ? (
+        <Loading>Checking working rules…</Loading>
+      ) : !snap.supported ? (
+        <>
+          <p className="note-meta">This Parachute doesn't support working rules yet.</p>
+          <div className="acts"><Button small kind="quiet" onClick={cancel}>Close</Button></div>
+        </>
+      ) : (
+        <>
+          {changedByOther && rec.changedBy && (
+            <p className="note-meta">Note: last changed by {rec.changedBy}{rec.updatedAt ? `, ${when.ago(rec.updatedAt)}` : ""}.</p>
+          )}
+          <p className="note-meta">Read the full text below before turning it into working rules for {v.name}:</p>
+          <pre className="rules-plain" aria-label="Working rules text">{rec.body ?? ""}</pre>
+          <Field label="One-line description" value={desc} onChange={setDesc} placeholder="When your AI should use these rules" />
+          {refusal && (
+            <div className="warn">
+              <p>{refusal.text}</p>
+              <div className="acts">
+                <Button small onClick={() => void loadReview()}>Refresh</Button>
+                {(refusal.code === "managing_ended" || refusal.code === "admin_required") && <Button small kind="primary" busy={managingBusy} onClick={() => void askManage()}>Confirm permission</Button>}
+              </div>
+            </div>
+          )}
+          {!snap.managing ? (
+            <>
+              <p className="note-meta">Confirm temporary permission on your Parachute to update working rules in {v.name}.</p>
+              <div className="acts">
+                <Button small kind="primary" busy={managingBusy} disabled={managingBusy} onClick={() => void askManage()}>Confirm permission</Button>
+                <Button small kind="quiet" disabled={managingBusy} onClick={cancel}>Cancel</Button>
+              </div>
+            </>
+          ) : (
+            <div className="acts">
+              <Button small kind="primary" busy={busy} disabled={busy || !desc.trim() || !rec.updatedAt || !snap.rev} onClick={() => void submit()}>Use as working rules</Button>
+              <Button small kind="quiet" disabled={busy} onClick={cancel}>Cancel</Button>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

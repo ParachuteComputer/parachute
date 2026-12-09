@@ -10,7 +10,27 @@
 import { withCurrentToken } from "./client";
 import { findVault, originOf, type VaultRecord } from "./store";
 
-export type Words = { for: string | null; main: boolean; shared: boolean };
+export type WordsSkills = {
+  state: "not_followed" | "followed" | "changed";
+  rev?: string | null;
+  followed_rev?: string;
+  count?: number;
+  at?: string;
+};
+
+export type Words = { for: string | null; main: boolean; shared: boolean; skills?: WordsSkills };
+
+function parseSkills(raw: unknown): WordsSkills | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const s = raw as Record<string, unknown>;
+  if (s.state !== "not_followed" && s.state !== "followed" && s.state !== "changed") return undefined;
+  const out: WordsSkills = { state: s.state };
+  if (typeof s.rev === "string" || s.rev === null) out.rev = s.rev;
+  if (typeof s.followed_rev === "string") out.followed_rev = s.followed_rev;
+  if (typeof s.count === "number" && Number.isFinite(s.count)) out.count = s.count;
+  if (typeof s.at === "string") out.at = s.at;
+  return out;
+}
 
 async function ask(rec: VaultRecord, body?: { for?: string | null; main?: boolean }): Promise<Words | null> {
   const f = withCurrentToken(rec.key, fetch);
@@ -23,7 +43,8 @@ async function ask(rec: VaultRecord, body?: { for?: string | null; main?: boolea
   if (res.status === 404 || res.status === 405) return null;
   const json = (await res.json().catch(() => null)) as (Partial<Words> & { message?: string }) | null;
   if (!res.ok) throw Object.assign(new Error(json?.message ?? `The door answered ${res.status}.`), { status: res.status });
-  return { for: typeof json?.for === "string" ? json.for : null, main: json?.main === true, shared: json?.shared === true };
+  const skills = parseSkills(json?.skills);
+  return { for: typeof json?.for === "string" ? json.for : null, main: json?.main === true, shared: json?.shared === true, ...(skills ? { skills } : {}) };
 }
 
 /** What the door keeps for this vault; null when it keeps none (an older door) or can't be asked now. */

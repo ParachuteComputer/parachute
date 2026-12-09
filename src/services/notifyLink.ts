@@ -28,15 +28,15 @@ export function notifyPath(raw: string): string | null {
 
 /** What an applet is told it was opened for (from its address's query): a room and a message. */
 /** A vault and a record in it, for an applet that reaches every vault (`app: [vaults]`): Vault opens there. */
-export function vaultLaunchOf(params: URLSearchParams): { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" } | null {
+export function vaultLaunchOf(params: URLSearchParams): { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" } | null {
   const vault = params.get("vault"), record = params.get("record");
   if (!vault || vault.length > 200 || /[\u0000-\u001f]/.test(vault)) return null;
   // `show=changes`: the vault's Changes (Home's line, T-476); `show=sharing`: its Sharing (back from the hub's yes to
-  // manage who reaches it)
+  // manage who reaches it); `show=rules`: a record's "Use as working rules" review panel (back from managing sign-in)
   const show = params.get("show");
   // `show=tables`: its types and tables, one step from its notes (a new vault's "Bring in what you have", Parachute
   // Cloud's import step); `show=new`: a new note there, ready to type in (Cloud's "Write a note": signInFlow startAdded)
-  return { vault, ...(record && ROOM.test(record) ? { record } : {}), ...(show === "changes" || show === "sharing" || show === "tables" || show === "new" ? { show } : {}) };
+  return { vault, ...(record && ROOM.test(record) ? { record } : {}), ...(show === "changes" || show === "sharing" || show === "tables" || show === "new" || show === "rules" ? { show } : {}) };
 }
 
 export function launchOf(params: URLSearchParams): { room: string; event?: string } | null {
