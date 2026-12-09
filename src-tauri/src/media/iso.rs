@@ -108,6 +108,8 @@ struct TopBox {
     end: u64,
     /// Its declared size runs past the end of the file.
     cut: bool,
+    /// Its size is 0: it runs to the end of the file, wherever that is, so a cut can be inside it.
+    to_end: bool,
 }
 
 /// The file's top-level boxes, from their headers alone: `mdat` can be hundreds of MB.
@@ -152,6 +154,7 @@ fn top_level<R: Read + Seek>(
             body_at: at + header,
             end,
             cut: at.saturating_add(len) > size,
+            to_end: compact == 0,
         });
         if at.saturating_add(len) >= size {
             break;
@@ -263,8 +266,7 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
             offsets.len() + 1
         };
         // The first row must start at the first chunk: players read the chunks before it by that row, and so would differ.
-        // Each row covers at least one chunk: players move a row that doesn't, and would read the chunks differently.
-        if first == 0 || (row == 0 && first != 1) || stop <= first || stop > offsets.len() + 1 {
+        if first == 0 || (row == 0 && first != 1) || stop < first || stop > offsets.len() + 1 {
             return Err(bad());
         }
         for chunk in first..stop {
@@ -573,7 +575,7 @@ fn read_fragments<R: Read + Seek>(
     // One budget for every track: the samples moov lists itself count too.
     let mut seen: u64 = tracks.iter().map(|(_, f)| f.sizes.len() as u64).sum();
     // A fragment that runs past the end is a cut only if the file ends within it: nothing whole comes after it.
-    let ends_within = |moof_start: u64| boxes.iter().filter(|b| b.start > moof_start).all(|b| b.cut);
+    let ends_within = |moof_start: u64| boxes.iter().filter(|b| b.start > moof_start).all(|b| b.cut || b.to_end);
     for b in boxes.iter().filter(|b| &b.kind == b"moof") {
         // A recorder killed partway: the fragments before this one stand, as a player would show them.
         if b.cut {

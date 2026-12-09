@@ -918,3 +918,28 @@ fn a_whole_recording_whose_last_fragment_points_past_the_end_is_damage() {
     raw[last + 12..last + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
     assert_eq!(clean(raw).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
 }
+
+#[test]
+fn an_ogg_end_trim_on_an_empty_last_page_moves_to_the_page_before() {
+    let raw = fixture("voice_encoder.ogg");
+    let pages = ogg_pages(&raw);
+    let mut out = Vec::new();
+    for (i, (a, z)) in pages.iter().enumerate() {
+        let mut p = raw[*a..*z].to_vec();
+        p[5] &= !4; // not the end any more
+        out.extend(resealed(p, i as u32));
+    }
+    // an empty last page whose position trims 240 samples (5 ms) off the end, within the last page's own 312
+    let last = &raw[pages[3].0..pages[3].1];
+    let end = u64::from_le_bytes(last[6..14].try_into().unwrap()) - 240;
+    let mut trim = last[..26].to_vec();
+    trim[5] = 4;
+    trim[6..14].copy_from_slice(&end.to_le_bytes());
+    trim.push(0);
+    out.extend(resealed(trim, pages.len() as u32));
+    let (_, before) = relay_takes_voice(&out).unwrap();
+    let clean = clean(out.clone()).unwrap();
+    let (_, after) = relay_takes_voice(&clean).unwrap();
+    assert!((before - after - 0.005).abs() < 1e-9, "trimmed by 5 ms: {before} → {after}");
+    assert_eq!(ogg_audio(&clean), ogg_audio(&out));
+}

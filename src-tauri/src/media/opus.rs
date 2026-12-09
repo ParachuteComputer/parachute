@@ -559,9 +559,21 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
             open = *v == 255;
         }
         if lacing.is_empty() {
-            if !open {
-                audio.push((p, lacing, p.granule));
+            if open {
+                continue;
             }
+            // An end trim on an emptied page belongs to the page before, where the last packet ends, if it keeps the
+            // positions in order there; otherwise the page stays with its own.
+            let at = |g: &[u8; 8]| u64::from_le_bytes(*g);
+            let n = audio.len();
+            if n > 0 && p.granule != [0xff; 8] && audio[n - 1].2 != [0xff; 8] {
+                let floor = audio[..n - 1].iter().map(|a| a.2).filter(|g| *g != [0xff; 8]).map(|g| at(&g)).max().unwrap_or(0);
+                if (floor..=at(&audio[n - 1].2)).contains(&at(&p.granule)) {
+                    audio[n - 1].2 = p.granule;
+                    continue;
+                }
+            }
+            audio.push((p, lacing, p.granule));
             continue;
         }
         let granule = if lacing.iter().any(|v| *v < 255) { p.granule } else { [0xff; 8] };
