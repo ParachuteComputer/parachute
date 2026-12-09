@@ -6,7 +6,7 @@
 // Needs a hub with sharing (core T-476). On core from npm, which has none yet, the test says so and skips, unless
 // E2E_CORE_NEXT=1 says this hub is a core that must have it (CI's 0.9.0-pre.2 leg; the red run on a core without it).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page, type TestInfo } from "./test";
@@ -306,6 +306,9 @@ test("Aaron invites Bo to recipes; Bo accepts with his own key; their edits read
 });
 
 // ── T-641 Slice A2: Shared-vault working rules E2E against local Cloud + Vault door ──
+// Vault shows working rules only with its switch on (applets/vault/helpers.tsx SHOW_WORKING_RULES_UI, hidden since T-657);
+// the built app is what runs here, so each test reads the switch as shipped and checks that side
+const RULES_SHOWN = /export const SHOW_WORKING_RULES_UI = true;/.test(readFileSync(join(process.cwd(), "applets/vault/helpers.tsx"), "utf8"));
 
 function fakeJwt(aud: string, sub: string): string {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -475,8 +478,8 @@ async function startWorkingRulesDoor() {
   };
 }
 
-test.describe("working rules in shared notebooks (T-641 A2)", () => {
-  test("member sees 'Rules changed · Read' on Vaults list and 'Your AI here' + status in Sharing", async ({ browser }, info) => {
+test.describe("working rules in shared vaults (T-641 A2, hidden since T-657)", () => {
+  test("member sees what their AI may do in Sharing, with working rules only when shown", async ({ browser }, info) => {
     test.setTimeout(90_000);
     const door = await startWorkingRulesDoor();
     door.setRole("member");
@@ -498,23 +501,28 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
         }));
       }, { origin: door.origin, homeToken: door.homeToken, memberToken: door.memberToken });
 
-      // 1. Shared notebook Sharing sheet: grant Vault access to `novel`, verify "Your AI here" + changed status
+      // 1. Shared vault's Sharing sheet: grant Vault access to `novel`, verify "What your AI may do here" (+ changed status)
       await page.goto("/v/home/a/parachute%3Avault?vault=novel&show=sharing");
       await give(page, "novel");
       const v = vaultApplet(page);
-      await expect(v.getByRole("button", { name: "Your AI here" })).toBeVisible({ timeout: 20_000 });
-      await expect(v.getByText("Working rules changed — read them before your AI uses them again.")).toBeVisible();
+      await expect(v.getByRole("button", { name: "What your AI may do here" })).toBeVisible({ timeout: 20_000 });
+      if (RULES_SHOWN) await expect(v.getByText("Working rules changed — read them before your AI uses them again.")).toBeVisible();
+      else await expect(v.getByText(/working rules/i)).toHaveCount(0);
       await shot(page, "a2-01-member-your-ai-here");
-      await expect(v.getByText(/\b(skills?|revisions?|pins?|pinned|follow(?:ed|ing|s)?)\b/i)).toHaveCount(0);
+      await expect(v.getByText(/\b(skills?|revisions?|pins?|pinned|follow(?:ed|ing|s)?|notebooks?)\b/i)).toHaveCount(0);
 
-      // 2. Vaults list: "Rules changed · Read" on shared notebook row
+      // 2. Vaults list: "Rules changed · Read" on the shared vault's row, only when shown
       await page.goto("/v/home/a/parachute%3Avault");
       const yourVaults = v.getByRole("button", { name: "Your vaults" });
       const vaultsHeading = v.getByRole("heading", { level: 1, name: "Vaults" });
       await yourVaults.or(vaultsHeading).waitFor({ timeout: 20_000 });
       if (await yourVaults.isVisible()) await yourVaults.click();
       await expect(vaultsHeading).toBeVisible({ timeout: 20_000 });
-      await expect(v.getByRole("button", { name: "Rules changed · Read" })).toBeVisible({ timeout: 20_000 });
+      if (RULES_SHOWN) await expect(v.getByRole("button", { name: "Rules changed · Read" })).toBeVisible({ timeout: 20_000 });
+      else {
+        await expect(v.getByText("novel", { exact: true })).toBeVisible({ timeout: 20_000 });
+        await expect(v.getByText(/rules/i)).toHaveCount(0);
+      }
       await shot(page, "a2-02-member-rules-changed-read");
     } finally {
       await ctx.close();
@@ -522,7 +530,50 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
     }
   });
 
+  test("owner, with working rules hidden, sees people and a plain note: no rules summary, statuses or Use as working rules", async ({ browser }, info) => {
+    test.skip(RULES_SHOWN, "working rules are shown: the test below checks them");
+    test.setTimeout(90_000);
+    const door = await startWorkingRulesDoor();
+    door.setRole("owner");
+    const ctx = await browser.newContext({ ...info.project.use, storageState: { cookies: [], origins: [] } });
+    const page = await ctx.newPage();
+    try {
+      await page.goto("/");
+      await page.evaluate(({ origin, ownerToken }) => {
+        localStorage.setItem("parachute.vaults.v1", JSON.stringify([
+          { key: "novel", issuer: origin, vault: "novel", tokenEndpoint: `${origin}/oauth/token`, clientId: "c-e2e", accessToken: ownerToken, scope: "vault:novel:read vault:novel:write", addedAt: "2026-12-09T00:00:00Z", door: "cloud" },
+        ]));
+        localStorage.setItem("parachute.whose.v1", JSON.stringify({ whose: { [`${origin} novel`]: "mine" }, ask: [] }));
+        localStorage.setItem("parachute.home.v1", "novel");
+      }, { origin: door.origin, ownerToken: door.ownerToken });
+
+      await page.goto("/v/novel/a/parachute%3Avault?vault=novel&show=sharing");
+      const v = vaultApplet(page);
+      await expect(v.getByText("Cousin", { exact: true })).toBeVisible({ timeout: 20_000 });
+      await expect(v.getByText("Priya", { exact: true })).toBeVisible();
+      await expect(v.getByText(/working rules|uses them|read your change/i)).toHaveCount(0);
+      await shot(page, "t657-03-owner-people");
+      await v.getByRole("button", { name: "Invite someone" }).click();
+      await v.getByLabel("Invite someone").fill("Alex");
+      await expect(v.getByText("Everything in novel becomes visible to Alex.")).toBeVisible();
+      await expect(v.getByText(/This is your main vault/)).toBeVisible();
+      await expect(v.getByText(/notebooks?/i)).toHaveCount(0);
+      await shot(page, "t657-04-owner-invite-main-vault");
+
+      await page.goto("/v/novel/a/parachute%3Avault?vault=novel&record=r-guide");
+      await expect(v.getByText("Always ask before rewriting someone else's chapter.")).toBeVisible({ timeout: 20_000 });
+      await expect(v.getByRole("button", { name: "Use as working rules" })).toHaveCount(0);
+      await expect(v.getByText(/working rules/i)).toHaveCount(0);
+      await shot(page, "t657-05-owner-note");
+      expect(door.patches).toHaveLength(0);
+    } finally {
+      await ctx.close();
+      await door.close();
+    }
+  });
+
   test("owner sees per-member working-rules status, acquires managing sign-in, handles 409 skills_changed, and promotes a note without calling /brief", async ({ browser }, info) => {
+    test.skip(!RULES_SHOWN, "working rules are hidden (applets/vault/helpers.tsx SHOW_WORKING_RULES_UI, T-657)");
     test.setTimeout(90_000);
     const door = await startWorkingRulesDoor();
     door.setRole("owner");
@@ -548,7 +599,7 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       await v.getByRole("button", { name: "Invite someone" }).click();
       await v.getByLabel("Invite someone").fill("Alex");
       await expect(v.getByText("Everything in novel becomes visible to Alex.")).toBeVisible();
-      await expect(v.getByText(/This is your main notebook/)).toBeVisible();
+      await expect(v.getByText(/This is your main vault/)).toBeVisible();
       await shot(page, "a2-04-owner-invite-visibility");
 
       // 2. Owner RecordView -> "Use as working rules" -> acquires managing sign-in via real OAuth flow
@@ -569,17 +620,17 @@ test.describe("working rules in shared notebooks (T-641 A2)", () => {
       door.bumpSkillsRev("bbbb".repeat(16));
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await page.getByRole("dialog", { name: /Use “Guides\/How we work” as working rules\?/ }).getByRole("button", { name: "Use as working rules" }).click();
-      await expect(v.getByText(/Other working rules in this notebook changed while you were reading\./)).toBeVisible({ timeout: 20_000 });
+      await expect(v.getByText(/Other working rules in this vault changed while you were reading\./)).toBeVisible({ timeout: 20_000 });
       await shot(page, "a2-06-owner-409-refusal", true);
       expect(door.patches).toHaveLength(1);
       expect(door.patches[0].auth).toBe(`Bearer ${door.adminToken}`);
 
       // 4. Refresh loads latest rev, then submit succeeds with ONE guarded admin write
       await v.getByRole("button", { name: "Refresh" }).click();
-      await expect(v.getByText(/Other working rules in this notebook changed/)).toHaveCount(0);
+      await expect(v.getByText(/Other working rules in this vault changed/)).toHaveCount(0);
       await v.getByRole("button", { name: "Use as working rules" }).click();
       await page.getByRole("dialog", { name: /Use “Guides\/How we work” as working rules\?/ }).getByRole("button", { name: "Use as working rules" }).click();
-      await expect(v.getByText("Used as working rules for this notebook.")).toBeVisible({ timeout: 20_000 });
+      await expect(v.getByText("Used as working rules for this vault.")).toBeVisible({ timeout: 20_000 });
       await shot(page, "a2-07-owner-promoted", true);
       expect(door.patches).toHaveLength(2);
       expect(door.patches[1].body).toMatchObject({

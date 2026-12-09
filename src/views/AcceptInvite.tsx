@@ -50,7 +50,7 @@ function fromAddress(): { hub: string; code: string } | null {
 
 /** Accept an invite to someone's vault (docs/design/SHARING.md). Two kinds:
  *  - Parachute Cloud's, by email (T-476): the mailed link opens this page; Join mails the invited address a code; the
- *    code lets them in (no password, no app, no key), and their notebook opens.
+ *    code lets them in (no password, no app, no key), and their vault opens.
  *  - a box's, by link: paste it, read who and what, Accept; your key signs the acceptance, then the usual sign-in. */
 export default function AcceptInvite() {
   const key = useKey();
@@ -116,11 +116,11 @@ export default function AcceptInvite() {
         return;
       }
       // accepted on the invite's own origin, where Cloud keeps a person's sign-in (my., or staging's one origin); the
-      // notebook is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
+      // vault is then opened through the Parachute that origin names (cloud.'s descriptor), whose sign-in finds them
       const r = accepted ? null : await acceptWithCode(invite.hub, invite.code, signin.replace(/\s+/g, ""));
       const hub = signInHubFor(invite.hub, hostedHub, window.location.origin);
       if (r) { setAccepted(true); writeMailed(invite.code, null); }
-      // in: the notebook opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
+      // in: the vault opens, as someone else's, at the level the invite gave (on Cloud's own page the code has
       // signed this browser in; elsewhere Cloud's sign-in page asks for it)
       const next = await startShared(hub, r?.vault ?? invite.vault, (r?.can ?? (invite.can === "read" ? "read" : "write")));
       await goTo(next.go);

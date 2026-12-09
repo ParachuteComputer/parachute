@@ -174,7 +174,7 @@ export type WorkingRulesSnapshot = { supported: boolean; rev: string | null; cou
 export type PersonRow = { key: string; name: string | null; role: "read" | "member" | "write" | string;
   /** on Parachute Cloud (T-476): their address, and whether they sign in by email or with their own key */
   email?: string; signsIn?: "email" | "key";
-  /** on Parachute Cloud (T-641 A2): whether this person's AI uses this notebook's working rules */
+  /** on Parachute Cloud (T-641 A2): whether this person's AI uses this vault's working rules */
   workingRules?: WorkingRulesStatus };
 export type InviteRow = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
 export type PeopleRow = { people: PersonRow[]; invites: InviteRow[];

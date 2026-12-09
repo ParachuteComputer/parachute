@@ -64,6 +64,8 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Order seedlings", "# Order seedlings Part of the Garden plan.", ["task"])).toBe("task · Part of the Garden plan.");
     expect(w("Untitled", "")).toBe("");
     expect(api.wordsOf({ title: "No preview", types: ["reading_list"] })).toBe("reading list");
+    // working rules hidden (SHOW_WORKING_RULES_UI, T-657): a skill note says its type as any other
+    expect(api.wordsOf({ title: "How we work", types: ["skill"] })).toBe("skill");
   });
 });
 
