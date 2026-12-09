@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -191,7 +191,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
     <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" onClick={() => write(main.key)}>New note</Button> : undefined}>
       <Search label="Search all vaults" placeholder="Search all vaults" onSearch={setTerm} live={300} />
       {found ? (found.length
-        ? <List label="Found" rows={found.map(({ v, r }) => ({ key: `${v.key}|${r.id}`, title: r.title, meta: [v.name, ...r.types].join(" · "), aside: when.short(r.updatedAt), onPress: () => onRecord(v.key, r.id) }))} />
+        ? <List label="Found" rows={found.map(({ v, r }) => ({ key: `${v.key}|${r.id}`, title: r.title, meta: [v.name, ...r.types.map((t) => typeLabel(t, r))].join(" · "), aside: when.short(r.updatedAt), onPress: () => onRecord(v.key, r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : <>
           {yours.some((l) => !l.hidden) && <List label="Yours" rows={rows(yours)} />}
@@ -811,7 +811,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
     <Page title="Types and tables" wide className="vlt" onRefresh={load}>
       <Search label={`Search ${v.name}`} placeholder={`Search ${v.name}`} onSearch={setTerm} live={300} />
       {found ? (found.length
-        ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types, whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
+        ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types.map((t) => typeLabel(t, r)), whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : failed ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
         : !types ? <Loading />

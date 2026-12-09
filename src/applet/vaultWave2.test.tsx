@@ -274,6 +274,19 @@ describe("The vault's working-rules type among its types (T-643)", () => {
   });
 });
 
+describe("Search on a schema-34 vault (T-643)", () => {
+  it("finds its working rules by their plain word, never their machine type", async () => {
+    recs = [rec("r-s", "Guides/Tea", "Ask first.", 1, { types: ["parachute/skill"], ...({ shape: "v34" } as object) }), rec("r-p", "Plants/Tomato", "", 2, { types: ["plant"] })];
+    launch = { vault: "home" };
+    render(<Vault />);
+    fireEvent.click(await screen.findByRole("button", { name: "Types and tables" }));
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search home" }).catch(() => screen.findByLabelText("Search home")), { target: { value: "Tea" } });
+    await screen.findByText("Tea", {}, { timeout: 3000 });
+    expect(document.body.textContent).toContain("skill");
+    expect(document.body.textContent).not.toMatch(/parachute\//);
+  });
+});
+
 describe("Parachute's own records on a schema-34 vault (T-643)", () => {
   it("are listed by name, never with their machine type", async () => {
     recs = [rec("r-t", "Parachute/Theme", "", 1, { types: ["parachute/theme"], ...({ own: true } as object) }), rec("r-p", "Plants/Tomato", "", 2, { types: ["plant"] })];
