@@ -19,6 +19,7 @@ import { BUNDLED, OFFICIAL_NAMES, PARACHUTE_PUBLISHER, officialImports, type Off
 import { filesOf } from "./imports";
 import { readFiles } from "./resolveImports";
 import type { VaultRecord } from "../vault/store";
+import { reshape } from "../vault/builtins";
 
 /** Which of Parachute's own may be made one's own: both of them. A copy made of one retired since (T-582: Journal,
  *  Recorder, Home) is read as an applet of the person's own like any other (copiedFromOf: none of this build's). */
@@ -42,8 +43,16 @@ function canonical(x: unknown): string {
 /** A record's fields without `copied_from`: what the copy must keep as Parachute's had it to run as Parachute's. */
 const fieldsBut = (fields: Record<string, unknown>) => { const { copied_from: _, ...rest } = fields; return rest; };
 
-/** The note of a copy, as the vault answers it. */
-export type CopyNote = { content?: string | null; extension?: string | null; tags?: readonly string[] | null; metadata?: Record<string, unknown> | null };
+/** The note of a copy, as the vault answers it (`types`: a record door's, a schema-34 vault's built-in among them). */
+export type CopyNote = { content?: string | null; extension?: string | null; tags?: readonly string[] | null; types?: readonly string[] | null; metadata?: Record<string, unknown> | null };
+
+/** A record's names and fields (but `copied_from`) in one shape whichever it was read in: both sides of the comparison
+ *  go through `reshape` (vault/builtins.ts, DESIGN-TYPE-SYSTEM §8.3), so a copy made before its vault moved to
+ *  schema 34 is still the same record as this build's, and the same as an update a publisher on either engine serves. */
+const shapedOf = (types: readonly string[] | null | undefined, tags: readonly string[] | null | undefined, fields: Record<string, unknown>): string => {
+  const r = reshape({ types: [...(types ?? [])], tags: [...(tags ?? [])], fields: fieldsBut(fields) });
+  return canonical({ types: [...r.types].sort(), tags: [...r.tags].sort(), fields: r.fields });
+};
 
 /** Which of Parachute's own this note still is, byte for byte: it says it was copied from one, and its code, extension,
  *  tags and fields (but `copied_from`) are exactly what one of `shipped` holds for that applet (this app's own copy, or
@@ -53,10 +62,9 @@ export function shippedCopy(n: CopyNote, shipped: readonly Official[]): Official
   const meta = plain(n.metadata) ? n.metadata : null;
   const from = meta ? copiedFromOf(meta.copied_from) : null;
   if (!meta || !from || !MINE_NAMES.includes(from.applet)) return null;
-  const mine = canonical(fieldsBut(meta));
-  const tags = canonical([...(n.tags ?? [])].sort());
+  const mine = shapedOf(n.types, n.tags, meta);
   return shipped.some((o) => o.name === from.applet && o.body === (n.content ?? "") && o.record.extension === String(n.extension ?? "").replace(/^\./, "")
-    && canonical([...o.record.tags].sort()) === tags && canonical(o.record.fields) === mine) ? from.applet : null;
+    && shapedOf((o.record as { types?: readonly string[] }).types, o.record.tags, o.record.fields) === mine) ? from.applet : null;
 }
 
 /** The one of `shipped` this note still is, its own files included (`filesSame`: the copy's folder in the vault holds

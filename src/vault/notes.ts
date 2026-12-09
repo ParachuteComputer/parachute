@@ -4,6 +4,7 @@ import type { Note } from "@openparachute/surface-client";
 import { extensionOf, isCodeExtension } from "../applet/code";
 import { stripExt } from "../applet/contract";
 import { isHousekeepingPath } from "../applet/tiers";
+import { inParachuteNamespace } from "./builtins";
 
 /** A journal entry's path, as Journal (and the Uni app) files it: Journal/2026/11-21/07-15 Walked to the bakery (or
  *  under Notes/, as the Uni app once did); the seconds when the minute was taken (07-15-42), and a number when that
@@ -95,7 +96,8 @@ const APP_TAGS = new Set(["parachute-settings", "parachute-bundle", "parachute-a
  *  (`Parachute/…`, the vault's system space `.parachute/`). A person's own note under `Parachute/From/` (where the
  *  pointers to another Parachute's things live) is theirs, and shows. */
 export const isHousekeeping = (n: { path?: string | null; tags?: readonly string[] | null }) =>
-  (n.tags ?? []).some((t) => APP_TAGS.has(t)) || isHousekeepingPath(n.path);
+  // a schema-34 vault's records of Parachute's own types, wherever they are (their types are among a note's tags)
+  (n.tags ?? []).some((t) => APP_TAGS.has(t) || inParachuteNamespace(t)) || isHousekeepingPath(n.path);
 
 /** Notes that are the app's own: its housekeeping, and an applet's or a component's code. Never among what the person
  *  wrote lately (the launcher, `app.recent`, Vault's Lately and search). */

@@ -72,6 +72,9 @@ whether I install the apk/dmg before or after you do the home thing".
 - **A newer applet asks for nothing on an older app**, its notifications and counts included. Raising `needs` on Rooms
   stops its notifications on devices that haven't updated, and its screen there says to update.
 
+An engine's version is the same rule's other side: a vault on schema 34 holds Parachute's own records in another
+shape, read one shape per vault (docs/design/SHAPES.md).
+
 Tests: `src/applet/level.test.ts` (an older app opening Aaron's records made newer, components and a followed org's
 app included), `e2e/versions.spec.ts` (the same in the real build: listed, update line, no card, no frame; a missing
 part: the short line in the app's look, no React error; any other failure in one line, no stack; an

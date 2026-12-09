@@ -18,6 +18,7 @@ import { parseSignals, type Signal } from "./signals.ts";
 import { parseSettings, type SettingsSection } from "./settingsSection.ts";
 import { inParachuteSpace } from "./parachuteSource.ts";
 import { copiedFromOf, type CopiedFrom } from "./mine.ts";
+import { marked } from "../vault/builtins";
 
 /** The app's own applet ids: a note may not take one. */
 export const BUILT_IN_IDS = ["vault"];
@@ -85,7 +86,8 @@ function newerEntry(r: { id: string; path: string }, raw: unknown, vault: string
 /** `level`: this build's (level.ts); a test gives an older one. */
 export function readApplet(r: Row, vault: string, theirs = false, isHub: (origin: string) => boolean = () => false, level = APP_LEVEL): { ok: true; entry: AppletEntry } | { ok: false; error: string } {
   if (typeof r.id !== "string" || !r.id || typeof r.path !== "string" || !r.path) return { ok: false, error: "it isn't a note" };
-  if (!Array.isArray(r.tags) || !r.tags.includes("applet")) return { ok: false, error: "it isn't tagged applet" };
+  // on a schema-34 vault only a parachute/applet is one: an old-shape record planted there isn't (vault/builtins.ts)
+  if (!Array.isArray(r.tags) || !marked(r, "applet")) return { ok: false, error: "it isn't tagged applet" };
   const meta = plain(r.metadata) ? r.metadata : {};
   // written for a newer app: listed, never read further or run
   if (tooNew(meta.needs, level)) return { ok: true, entry: newerEntry({ id: r.id, path: r.path }, meta.applet, vault, neededWhy(meta.needs, level)) };

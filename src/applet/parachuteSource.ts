@@ -17,6 +17,9 @@ import { importsOf, MAX_FILES } from "./imports";
 import { readFiles, type ImportsRead } from "./resolveImports";
 import { OFFICIAL_FILES } from "./officialFiles";
 import type { VaultRecord } from "../vault/store";
+import { unshape } from "../vault/builtins";
+/** An unshaped record's tags and fields, its types left out (an official record is read by its tag). */
+const pickShaped = (u: { tags: string[]; fields: Record<string, unknown> }) => ({ tags: u.tags.filter((t) => !t.startsWith("parachute/")), fields: u.fields });
 
 /** Parachute's release keys (x-only, hex). An index signed by any other key is refused. None yet: the key is made and
  *  kept off every machine that runs agents (docs/design/PARACHUTE-SOURCE.md, "The release key"); until it is listed
@@ -107,7 +110,10 @@ function filesOfEntry(x: unknown): IndexFile[] | null {
   }
   return out;
 }
-function recordOf(x: unknown): OfficialRecord | null {
+function recordOf(raw: unknown): OfficialRecord | null {
+  // a publisher that serves the new shape (a `parachute/applet` with its fields at the top level) is read as the old
+  // one, as a schema-34 vault's records are (vault/builtins.ts unshape): the same record, the same hashes
+  const x = plain(raw) && Array.isArray(raw.types) && !Array.isArray(raw.fields) ? (({ types: _t, ...rest }) => ({ ...rest, ...pickShaped(unshape(raw)) }))(raw) : raw;
   if (!plain(x) || typeof x.path !== "string" || !x.path || x.path.length > 300 || !["tsx", "jsx", "html"].includes(x.extension as string)) return null;
   if (!Array.isArray(x.tags) || !x.tags.every((t) => typeof t === "string") || !x.tags.includes("applet") || !plain(x.fields)) return null;
   return { path: x.path, extension: x.extension as OfficialRecord["extension"], tags: x.tags as string[], fields: x.fields };

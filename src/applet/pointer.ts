@@ -18,6 +18,8 @@ export type Pointer = { hub: string; vault: string; record: string; kind: Pointe
 export type PointerParse = { ok: true; pointer: Pointer } | { ok: false; error: string };
 
 const KEYS = ["hub", "vault", "record", "kind", "id", "name", "code"];
+/** The blob's keys, as vault/builtins.ts moves them on a schema-34 vault (its test checks the two agree). */
+export { KEYS as POINTER_KEYS };
 const VAULT = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RECORD = /^[A-Za-z0-9_-]{1,64}$/;

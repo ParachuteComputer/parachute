@@ -16,6 +16,9 @@ down, it signs the key list and nothing else. Made-up names in examples.
 
 ## Bundles (docs/NAVIGATION.md "Bundles")
 
+On a schema-34 vault these records are typed (`parachute/bundle`, `parachute/approval`, …) with their fields flat; the
+app reads either shape, one per vault (docs/design/SHAPES.md).
+
 A bundle is `Parachute/Bundles/<id>` (tagged `parachute-bundle`, under `fields.bundle`; an "app record" at
 `Parachute/Apps/<id>` until 11-20, read until 2026-12-20; builds from before 11-20 read only those names, so until then the app writes the names the
 vault already uses, and `scripts/migrate-bundles.ts` moves them once no device runs such a build): where applets come from (one applet, a vault, every vault on a hub), the bar, the

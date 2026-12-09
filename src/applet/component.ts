@@ -18,6 +18,7 @@
 import { hasHidden, hasOnly, plain } from "./contract.ts";
 import { parseManifest, shownGlyph, shownId, shownName, type Rule } from "./manifest.ts";
 import { APP_LEVEL, neededWhy, tooNew } from "./level.ts";
+import { marked } from "../vault/builtins.ts";
 
 export const COMPONENT_TAG = "component";
 export const COMPONENT_CONTRACT = 1;
@@ -28,6 +29,8 @@ export type Component = { contract: 1; id: string; name: string; glyph: string; 
 export type ComponentParse = { ok: true; component: Component } | { ok: false; error: string; newer?: true };
 
 const KEYS = ["contract", "id", "name", "glyph", "note", "props", "access"];
+/** The blob's keys, as vault/builtins.ts moves them on a schema-34 vault (its test checks the two agree). */
+export { KEYS as COMPONENT_KEYS };
 const PROP = /^[a-z][a-zA-Z0-9]{0,31}$/;
 export const MAX_PROPS = 12;
 
@@ -85,7 +88,7 @@ type Row = { id?: unknown; path?: unknown; tags?: unknown; metadata?: unknown; e
 /** One record as a component, or why not. */
 export function readComponent(r: Row, vault: string): { ok: true; entry: ComponentEntry } | { ok: false; error: string } {
   if (typeof r.id !== "string" || !r.id || typeof r.path !== "string" || !r.path) return { ok: false, error: "it isn't a record" };
-  if (!Array.isArray(r.tags) || !r.tags.includes(COMPONENT_TAG)) return { ok: false, error: "it isn't tagged component" };
+  if (!Array.isArray(r.tags) || !marked(r, COMPONENT_TAG)) return { ok: false, error: "it isn't tagged component" };
   const ext = String(r.extension ?? "md").replace(/^\./, "").toLowerCase();
   if (ext !== "tsx" && ext !== "jsx") return { ok: false, error: `its record is ${ext}, and a component is tsx or jsx` };
   const meta = plain(r.metadata) ? r.metadata : {};

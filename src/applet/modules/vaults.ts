@@ -78,7 +78,7 @@
 // budget; a change to a vault held only for reading is refused and the person is asked (vault/writeAsk.ts).
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
-import { canVaultsRead, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type SafeCreateExtension } from "../tiers.ts";
+import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type RecordRef, type SafeCreateExtension } from "../tiers.ts";
 import { attachedPicture, attachmentLists, storagePath } from "../files.ts";
 export { storagePath };
 import type { UniModule } from "../router.ts";
@@ -275,6 +275,8 @@ const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const GRANT_TYPE = { test: (x: string) => /^[!-~]{1,128}$/.test(x) && x !== "*" };
 const VIEWS = VIEWS_FOLDER;
 const VIEW_TAG = "parachute-view";
+/** A saved view on a schema-34 vault (vault/builtins.ts): the one built-in type Vault writes (tiers.ts canVaultsWriteRecord). */
+const VIEW_TYPE = "parachute/view";
 const GUARDED = ["applet", "component", "parachute-pointer"];
 /** What makes a record readable by anyone with its link, on the hub (core routes.ts `isNotePublished`): the vault's
  *  `published_tag` (`publish` unless its config names another, which only an admin reads), or the field `published`
@@ -295,7 +297,11 @@ async function askFirst(deps: VaultsDeps, q: { title: string; body: string; act:
   if (a !== "yes") throw new ContractError(ERROR_CODES.failed, "not_confirmed: the person said no");
 }
 /** A name the app keeps for itself (an applet's, a component's, the app's own), but a saved view's. */
-export const appsOwn = (t: string) => t !== VIEW_TAG && (/^parachute/i.test(t) || GUARDED.some((g) => t === g || t.startsWith(`${g}/`)));
+/** A saved view's own name, either shape's. */
+const viewName = (t: string) => t === VIEW_TAG || t === VIEW_TYPE;
+/** The names a record (a version, a tombstone) carries: none of the app's own, a saved view's included, may come back. */
+const ownNamed = (x: Record<string, unknown> | null) => !!x && ["types", "tags"].some((k) => Array.isArray(x[k]) && (x[k] as unknown[]).some((t) => typeof t === "string" && (appsOwn(t) || viewName(t))));
+export const appsOwn = (t: string) => t !== VIEW_TAG && t !== VIEW_TYPE && (/^parachute/i.test(t) || GUARDED.some((g) => t === g || t.startsWith(`${g}/`)));
 const str = (x: unknown, max = 300): x is string => typeof x === "string" && x.length > 0 && x.length <= max && !hasHidden(x);
 const vaultOk = (x: unknown): x is string => str(x, 200);
 const strOr = (x: unknown) => (typeof x === "string" ? x : null);
@@ -802,7 +808,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
             // `more` and `read` count the hub's rows (code and Tier 0/1 are left out of what shows, not out of the paging)
             const page = all.slice(0, q.limit);
-            const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsRead(x.path)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
+            // a trust record (`parachute/approval`, `keys`, `allowed`) is never Vault's, wherever it is (tiers.ts type tiers)
+            const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsReadRecord(x as RecordRef)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
               .map((x) => recOf(x, names)).filter((x): x is Rec => !!x);
             return { records: q.named ? await madeOf(q.vault, door, rows, (n) => ctx.charge(n)) : rows, more: all.length > q.limit, read: page.length };
           } catch (e) { throw failed(e); }
@@ -814,7 +821,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           held(vault); ctx.charge(1);
           try {
             const r = await getRec(vault, id, true, true);
-            if (!canVaultsRead(r.path)) throw refuse("this record is private to Parachute");
+            if (!canVaultsReadRecord(r)) throw refuse("this record is private to Parachute");
             // who made it and who changed it last, by name (an AI by its key's name; this device's Parachute as you)
             const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
             if (r.createdVia === undefined) return r;
@@ -921,7 +928,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
                 // as it is now; none when it is gone
                 const now = await getRec(vault, id, true).catch((e: unknown) => { if (gone(e)) return null; throw e; });
                 if (!now) return null;
-                if (!canVaultsRead(now.path)) throw refuse("this record is private to Parachute");
+                if (!canVaultsReadRecord(now)) throw refuse("this record is private to Parachute");
                 if (isCodeExtension({ path: now.path, extension: now.extension })) throw refuse("an applet's code isn't handed over");
                 return { path: now.path, body: clip(now.body ?? ""), fields: now.fields, types: now.types, tags: now.tags };
               }
@@ -966,13 +973,13 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (guarded(now) || appsPath(now.path)) throw refuse("this record is the app's own: no applet changes it");
             if (if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           } else if (if_updated_at !== undefined) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it was deleted since it was read"); }
-          if (isCodeExtension({ path: wasPath, extension: typeof was.extension === "string" ? was.extension : null }) || appsPath(wasPath) || wasPath.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
+          if (isCodeExtension({ path: wasPath, extension: typeof was.extension === "string" ? was.extension : null }) || appsPath(wasPath) || wasPath.startsWith(VIEWS) || ownNamed(was)) throw refuse("this record is the app's own: no applet changes it");
           // a deleted record comes back at its tombstone's place (core), which may not be where version ix was: judge that too
           if (!now) {
             let tomb: Record<string, unknown> | null = null;
             try { const raw = await deps.request(vault, "GET", `/${door}/${encodeURIComponent(id)}/versions?limit=1`); const l = plain(raw) && Array.isArray(raw.versions) ? raw.versions : []; tomb = plain(l[0]) ? l[0] : null; } catch (e) { throw failed(e); }
             const tp = tomb && typeof tomb.path === "string" ? tomb.path : "";
-            if (!tomb || isCodeExtension({ path: tp, extension: typeof tomb.extension === "string" ? tomb.extension : null }) || appsPath(tp) || tp.startsWith(VIEWS)) throw refuse("this record is the app's own: no applet changes it");
+            if (!tomb || isCodeExtension({ path: tp, extension: typeof tomb.extension === "string" ? tomb.extension : null }) || appsPath(tp) || tp.startsWith(VIEWS) || ownNamed(tomb)) throw refuse("this record is the app's own: no applet changes it");
           }
           // what comes back published, or a change to one that is: the person says yes first
           const wasPublic = wasFields[PUBLISH_FIELD] === true;
@@ -1030,6 +1037,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           // judged on the record as it is now: never code, an applet, a component or Tier 0/1/2 (saved views and applet settings allowed)
           if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
           if (now.path.startsWith(VIEWS) && change.types?.remove?.length) throw refuse("a saved view keeps its names");
+          // a saved view's name only on a saved view, in its own folder
+          if (!now.path.startsWith(VIEWS) && adding.some(viewName)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
           // the change is to the version judged above, or none
           if (change.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           // what is written into a published record anyone with its link reads: the person says yes first
@@ -1063,7 +1072,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if ([...rec.types, ...rec.tags].some(publishName) || (rec.fields && PUBLISH_FIELD in rec.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
           if (rec.types.length || rec.tags.length) { const p = await publishingTypes(vault); if ([...rec.types, ...rec.tags].some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
           // a saved view is a record of its own kind, in its own folder, and nothing else goes there
-          if (view !== rec.tags.includes(VIEW_TAG)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
+          if (view !== [...rec.tags, ...rec.types].some(viewName)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
           const door = await deps.door(vault);
           try {
             const raw = await deps.request(vault, "POST", `/${door}`, bodyFor(door, { path: rec.path, body: rec.body, ...(rec.extension ? { extension: rec.extension } : {}), ...(rec.fields ? { fields: rec.fields } : {}), types: rec.types, tags: rec.tags } as never));
@@ -1085,7 +1094,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
             if ("upsert" in e && e.upsert) {
               const r = recOf(e.upsert, names);
-              if (r && canVaultsRead(r.path) && !isCodeExtension({ path: r.path, extension: r.extension })) deps.emit("vaults.events", { id, upsert: r });
+              if (r && canVaultsReadRecord(r) && !isCodeExtension({ path: r.path, extension: r.extension })) deps.emit("vaults.events", { id, upsert: r });
             } else if ("remove" in e && e.remove) deps.emit("vaults.events", { id, remove: e.remove });
           });
           watches.set(id, stop);

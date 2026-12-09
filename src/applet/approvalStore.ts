@@ -16,6 +16,7 @@ import { APPROVAL_TAG, KEYS_PATH, KEYS_TAG, PICK_CODE, approvalContent, approval
 import type { VaultRef } from "./vaultPick";
 import { deviceAgent } from "../shell/agent";
 import { withdrawCarried } from "./carriedStore";
+import { typedFor } from "../vault/builtins";
 
 const SEEN_KEY = "parachute.approvals.seen.v1";
 const ANCHOR_KEY = "parachute.anchor.v1";
@@ -58,7 +59,7 @@ async function keyList(home: VaultRecord, anchor: string, kept = false): Promise
   const seen = readMap(LIST_SEEN_KEY)[anchor];
   let best: KeyList | null = null;
   for (const r of rows) {
-    if (stripExt(r.path ?? "") !== KEYS_PATH) continue;
+    if (stripExt(r.path ?? "") !== KEYS_PATH || !typedFor(r, KEYS_TAG)) continue;
     const l = checkKeyList((r.metadata as Record<string, unknown> | undefined)?.keys, anchor, typeof seen === "number" ? seen : null);
     if (l && (!best || l.seq > best.seq)) best = l;
   }
@@ -87,7 +88,8 @@ type ApprovalRow = { id: string; updatedAt?: string; metadata?: Record<string, u
 async function rowsFor(home: VaultRecord, s: Subject, kept = false): Promise<ApprovalRow[]> {
   const path = approvalPath(s);
   const rows = await (kept ? keptClientFor(home) : clientFor(home)).queryNotes({ pathPrefix: path, includeMetadata: true, limit: 10 });
-  return (rows as (ApprovalRow & { path?: string })[]).filter((r) => stripExt(r.path ?? "") === path);
+  // at its path, and on a schema-34 vault also of its type: both locks (vault/builtins.ts typedFor)
+  return (rows as (ApprovalRow & { path?: string })[]).filter((r) => stripExt(r.path ?? "") === path && typedFor(r, APPROVAL_TAG));
 }
 
 /** The approvals for a subject: the home vault's (from the copy kept of the read, `kept`), and the one this device

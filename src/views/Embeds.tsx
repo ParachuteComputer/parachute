@@ -43,6 +43,7 @@ import { LINK_OUT_HOLD_MS } from "../shell/frameSource";
 import { useSettledPress } from "../ui/press";
 import { resolvedOf } from "../applet/discovery";
 import type { Manifest } from "../applet/manifest";
+import { marked } from "../vault/builtins";
 
 const grants = deviceGrants();
 const KIT = buildKitSource({ vaultClientSource });
@@ -95,7 +96,7 @@ async function find(host: VaultRecord, embed: Embed): Promise<Place> {
   const name = named?.pointer.name ?? embed.name;
   if (!n) return { state: "gone", name, vault: rec.vault };
   const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
-  if (!(n.tags ?? []).includes("component")) return { state: "invalid", name, why: "its record isn't a component" };
+  if (!marked(n, "component")) return { state: "invalid", name, why: "its record isn't a component" };
   if (ext !== "tsx" && ext !== "jsx") return { state: "invalid", name, why: "a component is TSX or JSX" };
   const source = n.content ?? "";
   if (whose !== "mine" && source.length > MAX_CODE_CHARS) return { state: "invalid", name, why: "its code is bigger than a component from someone else's vault may be" };
