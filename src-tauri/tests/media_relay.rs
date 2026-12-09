@@ -855,3 +855,34 @@ fn a_portrait_4k_video_is_taken_as_the_relay_takes_it() {
     let meta = relay_takes_mp4(&clean).unwrap();
     assert_eq!((meta.width, meta.height), (2160, 3840));
 }
+
+#[test]
+fn an_ogg_page_with_no_segments_inside_a_packet_is_left_out() {
+    let raw = fixture("voice_encoder.ogg");
+    let pages = ogg_pages(&raw);
+    // a page with a lacing table and a body, its flags and granule from the page it stands for
+    let page = |from: &[u8], flags: u8, lacing: &[u8], body: &[u8]| {
+        let mut p = from[..26].to_vec();
+        p[5] = flags;
+        p.push(lacing.len() as u8);
+        p.extend_from_slice(lacing);
+        p.extend_from_slice(body);
+        p
+    };
+    let audio = &raw[pages[2].0..pages[2].1];
+    let parts = [
+        raw[pages[0].0..pages[0].1].to_vec(),
+        raw[pages[1].0..pages[1].1].to_vec(),
+        page(audio, 0, &[255], &[0xfc; 255]), // a packet that runs on
+        page(audio, 1, &[], &[]),             // a page with nothing in it
+        page(audio, 1, &[10], &[0xfc; 10]),   // the packet's end
+        raw[pages[3].0..pages[3].1].to_vec(),
+    ];
+    let mut out = Vec::new();
+    for (i, p) in parts.into_iter().enumerate() {
+        out.extend(resealed(p, i as u32));
+    }
+    assert!(relay_takes_voice(&out).is_err(), "the relay refuses it as made");
+    let clean = clean(out).unwrap();
+    assert!(relay_takes_voice(&clean).is_ok(), "{:?}", relay_takes_voice(&clean));
+}

@@ -267,8 +267,9 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
         }
         for chunk in first..stop {
             let take = per.min(sizes.len() - next);
+            // An stsc that over-counts leaves the last chunks empty: nothing to copy, and nothing lost.
             if take == 0 {
-                return Err(bad());
+                continue;
             }
             let len: u64 = sizes[next..next + take].iter().map(|s| u64::from(*s)).sum();
             let from = offsets[chunk - 1];
@@ -280,7 +281,7 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
             next += take;
         }
     }
-    if next != sizes.len() || chunks.len() != offsets.len() {
+    if next != sizes.len() || chunks.is_empty() {
         return Err(bad());
     }
     // Written from the chunks as read, so a last chunk the source's stsc over-counts is listed as it really is.
@@ -566,7 +567,8 @@ fn read_fragments<R: Read + Seek>(
     let mut total = 0u64;
     // One budget for every track: the samples moov lists itself count too.
     let mut seen: u64 = tracks.iter().map(|(_, f)| f.sizes.len() as u64).sum();
-    let last_moof = boxes.iter().filter(|b| &b.kind == b"moof").map(|b| b.start).max();
+    // The file was cut short: its last box runs past the end.
+    let cut_short = boxes.last().is_some_and(|b| b.cut);
     for b in boxes.iter().filter(|b| &b.kind == b"moof") {
         // A recorder killed partway: the fragments before this one stand, as a player would show them.
         if b.cut {
@@ -697,10 +699,10 @@ fn read_fragments<R: Read + Seek>(
                         sample_flags & 0x0001_0000 == 0,
                     ));
                 }
-                // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it. Only
-                // in the last fragment: one that overruns with more after it is a bad offset, and the rest would be lost.
-                if start.checked_add(bytes).map_or(true, |end| end > size) {
-                    return if Some(moof_start) == last_moof { Ok(()) } else { Err(bad()) };
+                // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it. Only in
+                // a file that was cut: in a whole one, a run past the end is a bad offset, and what follows would be lost.
+                if count > 0 && start.checked_add(bytes).map_or(true, |end| end > size) {
+                    return if cut_short { Ok(()) } else { Err(bad()) };
                 }
                 if let (Some(frag), true) = (kept.as_deref_mut(), count > 0) {
                     if let Some(time) = time_now.take() {
@@ -1400,7 +1402,16 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
         }
         let trex_of = |id: u32| trex.iter().find(|(t, _)| *t == id).map(|(_, v)| *v);
         // Each track's own list is capped; together they are too, before any is expanded.
-        if tracks.iter().map(|t| t.tables.samples as usize).sum::<usize>() > MAX_SAMPLES {
+        // Fragments are matched to tracks by id: two with one id can't be told apart.
+        if tracks.iter().enumerate().any(|(i, t)| tracks[..i].iter().any(|u| u.id == t.id)) {
+            return Err(damaged());
+        }
+        let listed: u64 = tracks
+            .iter()
+            .filter(|t| t.tables_error.is_none() && !t.tables.stts.is_empty())
+            .map(|t| u64::from(t.tables.samples))
+            .sum();
+        if listed > MAX_SAMPLES as u64 {
             return Err(damaged());
         }
         let mut frags: Vec<(u32, Fragments)> = tracks
@@ -1571,7 +1582,7 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
         0
     };
     let media_len: u64 = still_len + order.iter().map(|(_, _, c)| c.len).sum::<u64>();
-    // Chunks that overlap or repeat would copy the same bytes again: never larger than what came in.
+    // Chunks that overlap or repeat copy the same bytes again: whatever the tables say, never larger than what came in.
     if media_len > size.saturating_add(still_len) {
         return Err(damaged());
     }
