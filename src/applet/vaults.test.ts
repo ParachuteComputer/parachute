@@ -104,6 +104,13 @@ describe("the vaults word", () => {
     expect(recOf({ id: "a", path: "Books/A", content: "x", tags: ["book", "fav"], metadata: { s: 1 } }, new Set(["book"]))).toMatchObject({ types: ["book"], tags: ["fav"], body: "x", fields: { s: 1 } });
     expect(queryPath({ vault: "v", type: "book", where: [], limit: 10, offset: 0 }, "notes")).toContain("include_metadata=true");
   });
+  it("a row read from a schema-34 vault says so (its working rules are parachute/skill there), and is the person's own words", () => {
+    const r = recOf({ id: "a", path: "Rules/Tea", body: "Brew tea.", types: ["parachute/skill"], tags: [], fields: { description: "tea" }, shape: "v34" })!;
+    expect(r).toMatchObject({ shape: "v34", types: ["parachute/skill"], own: false });
+    expect("shape" in recOf({ id: "a", path: "Rules/Tea", types: ["skill"], tags: [] })!).toBe(false);
+    // any other of Parachute's own types stays the app's own
+    expect(recOf({ id: "b", path: "Themes/Dusk", types: ["parachute/theme"], tags: [], shape: "v34" })!.own).toBe(true);
+  });
   it("a list row carries the hub's one-line preview (a list has no body): a notes list's line under the title", () => {
     expect(recOf({ id: "a", path: "Garden/Compost log", preview: "Turned the pile on Sunday. It steams.", displayTitle: "Turned the pile" })!.preview).toBe("Turned the pile on Sunday. It steams.");
     // none said, none carried; a long one is cut; anything but words is left out

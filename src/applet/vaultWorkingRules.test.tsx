@@ -462,6 +462,37 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       expectNoForbiddenWords();
     });
 
+    // T-643: core 34 keeps working rules as `parachute/skill`; a plain `skill` there is the person's own type
+    const shown = async (rec: Record<string, unknown>) => {
+      const note = { id: "r1", path: "Guides/How we work", title: "How we work", createdAt: "2026-12-08T10:00:00Z", updatedAt: "2026-12-09T16:58:40Z",
+        tags: [], fields: { description: "How we work" }, body: "Ask first.", links: [], ...rec };
+      kit.vaults.list.mockResolvedValue([ownedVault]);
+      kit.ready.mockResolvedValue({ launch: { vault: "novel", record: "r1" } });
+      kit.vaults.get.mockResolvedValue(note);
+      kit.vaults.query.mockResolvedValue({ records: [note], more: false, read: 1 });
+      kit.vaults.workingRules.mockResolvedValue({ supported: true, rev: "e3b0".repeat(16), count: 1, skills: [], managing: false, record: note });
+      render(<Vault />);
+      await screen.findByRole("heading", { name: "How we work" }).catch(() => screen.findAllByText("How we work"));
+      const chips = () => [...document.querySelectorAll(".chips .chip.type")].map((c) => c.textContent);
+      await waitFor(() => expect(chips().length).toBeGreaterThan(0));
+      return chips();
+    };
+    it("a schema-34 record of parachute/skill reads as working rules, never as the raw type", async () => {
+      expect(await shown({ types: ["parachute/skill"], shape: "v34" })).toEqual(["Working rules"]);
+      expect(screen.queryByRole("button", { name: "Use as working rules" })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/parachute\/skill/);
+      expectNoForbiddenWords();
+    });
+    it("a person's own skill type on a schema-34 vault stays theirs: shown as it is, and can be made working rules", async () => {
+      expect(await shown({ types: ["skill"], shape: "v34" })).toEqual(["skill"]);
+      expect(await screen.findByRole("button", { name: "Use as working rules" })).toBeTruthy();
+      expect(screen.queryByText("Used as working rules for this notebook.")).toBeNull();
+    });
+    it("before 34 a plain skill is still working rules", async () => {
+      expect(await shown({ types: ["skill"] })).toEqual(["Working rules"]);
+      expect(screen.queryByRole("button", { name: "Use as working rules" })).toBeNull();
+    });
+
     it("RecordView hides 'Use as working rules' for a member viewing a shared notebook", async () => {
       const note = {
         id: "r1", path: "Guides/How we work", title: "How we work",

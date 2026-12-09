@@ -24,6 +24,10 @@ import { blobFieldsOf, builtinOf, carriesBlob, isBuiltinType, isLegacyName, isLe
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
 export const SCHEMA_V34 = 34;
+/** The type that makes a record working rules (a skill, core skills.ts): `parachute/skill` on a schema-34 vault, plain
+ *  `skill` before it. On 34 a plain `skill` is refused (`old_platform_name`) unless the vault made its own type by that
+ *  name, and then it is the person's own type, not working rules. */
+export const rulesTypeOf = (s: Shape): "parachute/skill" | "skill" => (s === "v34" ? "parachute/skill" : "skill");
 export const shapeOfVersion = (v: unknown): Shape => (typeof v === "number" && Number.isFinite(v) && v >= SCHEMA_V34 ? "v34" : "legacy");
 
 const shapes = new Map<string, Shape>();

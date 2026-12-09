@@ -140,6 +140,9 @@ export type Rec = {
   types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own record (its settings, approvals, saved views, an applet's code): left out of what the person wrote */
   own: boolean;
+  /** read from a schema-34 vault (records.ts): Parachute's own names there are `parachute/*` types, so its working rules
+   *  are `parachute/skill` and a plain `skill` is the person's own type (applets/vault/helpers.tsx rulesTypeOf) */
+  shape?: "v34";
   /** its first words on one line, as the hub's lists carry them (a list has no body): for a line under its title */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
@@ -374,6 +377,7 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
     createdAt, updatedAt, types, tags, fields: { ...fields },
     own: isAppOwn({ path, tags: [...types, ...tagsIn], extension }),
   };
+  if (raw.shape === "v34") out.shape = "v34";
   if (body !== undefined) out.body = body;
   const bodyRev = strOr(raw.body_rev);
   if (bodyRev) out.body_rev = bodyRev;

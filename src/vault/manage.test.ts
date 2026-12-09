@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endAllManage, endManageFor, holdManage, listReach, manageHeld, ManageEndedError, promoteWorkingRule, readWorkingRules, WorkingRuleRefusalError } from "./manage";
 import type { VaultRecord } from "./store";
+import { forgetShapes } from "./shape";
 
 const rec = { issuer: "https://hub.example", vault: "recipes" };
 const pending = { issuer: "https://hub.example", clientId: "c1", revocationEndpoint: "https://hub.example/oauth/revoke", applet: "home:vault" };
@@ -10,6 +11,7 @@ let ended: string[] = [];
 let answer: Response = new Response("{}");
 beforeEach(() => {
   sessionStorage.clear();
+  forgetShapes();
   ended = [];
   // the hub, which this app does not control: answered here
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -123,6 +125,8 @@ describe("working rules helpers (T-641 A2)", () => {
   it("promoteWorkingRule requires held managing sign-in (never everyday token) and sends ONE guarded admin PATCH without calling /brief", async () => {
     const calls: { url: string; method: string; auth: string | null; body: unknown }[] = [];
     const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      // (the engine's description, asked once for the vault's shape: an engine before 34 says no schema_version)
+      if (String(u).endsWith("/api/vault")) return Response.json({ name: "novel" });
       calls.push({ url: String(u), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization"), body: init?.body ? JSON.parse(String(init.body)) : null });
       return Response.json({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skills_rev_after: "ffff".repeat(16) });
     }) as unknown as typeof fetch;
@@ -172,10 +176,29 @@ describe("working rules helpers (T-641 A2)", () => {
     expect(calls.some((c) => c.url.includes("/brief"))).toBe(false);
   });
 
+  it("promoteWorkingRule on a schema-34 vault adds parachute/skill (core refuses a plain skill there: old_platform_name)", async () => {
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    const calls: { url: string; method: string; auth: string | null; body: unknown }[] = [];
+    const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      calls.push({ url: String(u), method: init?.method ?? "GET", auth: new Headers(init?.headers).get("authorization"), body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (String(u).endsWith("/api/vault")) return Response.json({ name: "novel", schema_version: 34 });
+      // as core a5058d8c answers the write (routes.ts): the record in record words, and the rules' new rev
+      return Response.json({ id: "r1", types: ["parachute/skill"], tags: [], updatedAt: "2026-12-09T17:02:11.805Z", created: false, skills_rev_after: "e773".repeat(16) });
+    }) as unknown as typeof fetch;
+    const res = await promoteWorkingRule(vaultRec, "home:vault", "records", {
+      id: "r1", body: "Brew tea.", description: "tea", ifUpdatedAt: "2026-12-09T17:02:11.676Z", ifSkillsRev: "e3b0".repeat(16),
+    }, f);
+    expect(res).toEqual({ id: "r1", updatedAt: "2026-12-09T17:02:11.805Z", skillsRevAfter: "e773".repeat(16) });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(["GET https://vault.example/vault/novel/api/vault", "PATCH https://vault.example/vault/novel/api/records/r1"]);
+    // the engine is asked with the admin held, never the everyday token
+    expect(calls[0].auth).toBe("Bearer admin-tok");
+    expect(calls[1].body).toEqual({ body: "Brew tea.", fields: { description: "tea" }, types: { add: ["parachute/skill"] }, if_updated_at: "2026-12-09T17:02:11.676Z", if_skills_rev: "e3b0".repeat(16) });
+  });
+
   it("promoteWorkingRule surfaces structured 409 skills_changed, 409 conflict, 403 admin_required, and 401 without retrying", async () => {
     holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
     let count = 0;
-    const mk = (status: number, body: unknown) => vi.fn(async () => { count++; return Response.json(body, { status }); }) as unknown as typeof fetch;
+    const mk = (status: number, body: unknown) => vi.fn(async (u: unknown) => { if (String(u).endsWith("/api/vault")) return Response.json({ name: "novel" }); count++; return Response.json(body, { status }); }) as unknown as typeof fetch;
 
     await expect(promoteWorkingRule(vaultRec, "home:vault", "records", {
       id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1",

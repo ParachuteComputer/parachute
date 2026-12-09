@@ -97,7 +97,8 @@ const APP_TAGS = new Set(["parachute-settings", "parachute-bundle", "parachute-a
  *  pointers to another Parachute's things live) is theirs, and shows. */
 export const isHousekeeping = (n: { path?: string | null; tags?: readonly string[] | null }) =>
   // a schema-34 vault's records of Parachute's own types, wherever they are (their types are among a note's tags)
-  (n.tags ?? []).some((t) => APP_TAGS.has(t) || inParachuteNamespace(t)) || isHousekeepingPath(n.path);
+  // (but working rules, `parachute/skill`: the owner's own words, a note of theirs as a plain `skill` is before 34)
+  (n.tags ?? []).some((t) => APP_TAGS.has(t) || (inParachuteNamespace(t) && t !== "parachute/skill")) || isHousekeepingPath(n.path);
 
 /** Notes that are the app's own: its housekeeping, and an applet's or a component's code. Never among what the person
  *  wrote lately (the launcher, `app.recent`, Vault's Lately and search). */
