@@ -14,7 +14,8 @@ absent or lower means the old. A vault on 34 is remembered on this device (`para
 the background. A vault that can't be asked is read the old way this time and asked again after 30 s, but a write of
 Parachute's own records is not sent until the engine says (`vault_shape_unknown`). A vault believed older is asked
 again before each write of Parachute's own records, and when a read meets a record of a built-in type, so a hub that
-moves to 34 while the app runs is read and written in the new shape from then on.
+moves to 34 while the app runs is read and written in the new shape from then on. The engine is asked at most
+once per 30 s per vault, so a write in the first 30 s after a move can still go out in the old shape.
 
 On a schema-34 vault the old shape is never honoured: a record tagged `parachute-applet` with a nested blob, planted
 by anyone with a write key, is not an applet, not an approval, not a bundle. On an older vault a `parachute/applet`

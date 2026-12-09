@@ -9,7 +9,7 @@ import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, markWritten } from "./readCache";
 import { forgetWriters } from "./writersKept";
-import { queryTo34, rowFrom34, shapeNow } from "./shape";
+import { noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
  *  call, so a change of whose it is applies at once. */
@@ -136,8 +136,13 @@ export function shapedLive(c: VaultClient, vaultUrl: string): VaultClient {
   let vaultApi: string;
   try { const u = new URL(`${vaultUrl.replace(/\/+$/, "")}/api/notes`); vaultApi = `${u.origin}${u.pathname.replace(/\/notes$/, "")}`; } catch { return c; }
   c.subscribe = ((query: Parameters<VaultClient["subscribe"]>[0], handlers: Parameters<VaultClient["subscribe"]>[1], opts?: Parameters<VaultClient["subscribe"]>[2]) => {
-    if (shapeNow(vaultApi) !== "v34") return live(query, handlers, opts);
-    const row = (n: unknown) => (n && typeof n === "object" && !Array.isArray(n) ? rowFrom34(n as Record<string, unknown>, vaultApi) : n) as never;
+    // what it hands back is read here too: a later change to one of Parachute's own records waits on the engine's answer
+    if (shapeNow(vaultApi) !== "v34") return live(query, {
+      ...handlers,
+      ...(handlers.onSnapshot ? { onSnapshot: (ns: unknown[]) => { noteOwn(vaultApi, ns); handlers.onSnapshot!(ns as never); } } : {}),
+      ...(handlers.onUpsert ? { onUpsert: (n: unknown) => { noteOwn(vaultApi, n); handlers.onUpsert!(n as never); } } : {}),
+    } as typeof handlers, opts);
+    const row = (n: unknown) => (noteOwn(vaultApi, n), n && typeof n === "object" && !Array.isArray(n) ? rowFrom34(n as Record<string, unknown>, vaultApi) : n) as never;
     return live(queryTo34(toNotesSearchParams(query)), {
       ...handlers,
       ...(handlers.onSnapshot ? { onSnapshot: (ns: unknown[]) => handlers.onSnapshot!((ns ?? []).map(row)) } : {}),

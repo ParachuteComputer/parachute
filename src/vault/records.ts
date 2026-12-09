@@ -226,7 +226,8 @@ async function writeFor34(json: unknown, method: string, rest: string | undefine
  *  first (it may have moved to 34 since); with no answer the write isn't sent (null): never guessed. */
 async function shapeForCall(vaultApi: string, auth: string | null, f: typeof fetch, json: unknown, method: string, rest: string | undefined): Promise<Shape | null> {
   const s = await shapeOf(vaultApi, auth, f);
-  const id = method !== "GET" && rest && /^\/[^/]+$/.test(rest) ? decodeURIComponent(rest.slice(1)) : null;
+  let id: string | null = null;
+  try { id = method !== "GET" && rest && /^\/[^/]+$/.test(rest) ? decodeURIComponent(rest.slice(1)) : null; } catch { /* not an id: as it is */ }
   return s === "v34" || !namesOwn(json, vaultApi, id) ? s : shapeAgain(vaultApi, auth, f);
 }
 const shapeUnknown = () => new Response(JSON.stringify({ error: "the vault didn't say how it keeps Parachute's own records: nothing was written; try again", error_type: "vault_shape_unknown" }),
