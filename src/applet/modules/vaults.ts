@@ -536,31 +536,35 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     // the receipts only on the records door (a notes door has none), and only for a screen that names makers
     return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
-  /** When each stamp's name was last asked, per vault and sign-in, and the read under way: a stamp is asked once a minute
-   *  at most, whatever came of it (the shell's read answers a refusal with no names, and never fails), and never twice at
-   *  once. */
+  /** When each stamp's name was last asked, per vault and sign-in, and the read under way for it: a stamp is asked once a
+   *  minute at most, whatever came of it (the shell's read answers a refusal with no names, and never fails), and never
+   *  twice at once. A read with no answer in 10 s is let go (lists stop waiting on it; its stamps are asked again after
+   *  the minute). */
   const namesAsked = new Map<string, number>();
+  let stopped = false;
   const namesPending = new Map<string, { read: Promise<PeopleNames>; late: boolean }>();
-  /** The people's names a list waits for: a read that goes out is charged, and waited on 2 s at most (the names live on
-   *  the sharing hub, another door that may be slow). Past that the list draws with the names known, and the frame is
-   *  told to draw again once, when names come. */
+  /** The people's names a list waits for: only the stamps it needs, 2 s at most (the names live on the sharing hub,
+   *  another door that may be slow), and a read that goes out is charged. Past 2 s the list draws with the names known,
+   *  and the frame is told to draw again once, when the names come. */
   const namesOf = (vault: string, bys: string[], known: PeopleNames, charge: (n: number) => void): Promise<PeopleNames> => {
     if (!deps.names) return Promise.resolve(known);
     const at = `${vault} ${deps.account?.(vault) ?? ""}`, now = Date.now();
-    let pending = namesPending.get(at);
-    const ask = bys.filter((b) => !known[b] && now - (namesAsked.get(`${at} ${b}`) ?? -Infinity) >= 60_000);
-    if (ask.length && !pending) {
+    const need = bys.filter((b) => !known[b]);
+    // (the shell asks 100 stamps a read at most)
+    const ask = need.filter((b) => !namesPending.has(`${at} ${b}`) && now - (namesAsked.get(`${at} ${b}`) ?? -Infinity) >= 60_000).slice(0, 100);
+    if (ask.length) {
       charge(1);
-      for (const b of ask) namesAsked.set(`${at} ${b}`, now);
-      const entry: { read: Promise<PeopleNames>; late: boolean } = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), late: false };
-      void entry.read.then((n) => { namesPending.delete(at); if (entry.late && Object.keys(n).length) deps.emit("vault.fresh", {}); });
-      namesPending.set(at, pending = entry);
+      const entry = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), late: false };
+      const done = () => { for (const b of ask) if (namesPending.get(`${at} ${b}`) === entry) namesPending.delete(`${at} ${b}`); };
+      for (const b of ask) { namesAsked.set(`${at} ${b}`, now); namesPending.set(`${at} ${b}`, entry); }
+      const letGo = setTimeout(done, 10_000);
+      void entry.read.then((n) => { clearTimeout(letGo); done(); if (entry.late && !stopped && Object.keys(n).length) deps.emit("vault.fresh", {}); });
     }
-    if (!pending) return Promise.resolve(known);
-    const p = pending;
+    const reads = [...new Set(need.flatMap((b) => namesPending.get(`${at} ${b}`) ?? []))];
+    if (!reads.length) return Promise.resolve(known);
     let late: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<PeopleNames>((ok) => { late = setTimeout(() => { p.late = true; ok({}); }, 2000); });
-    return Promise.race([p.read, waited]).then((n) => { clearTimeout(late); return { ...known, ...n }; });
+    const waited = new Promise<PeopleNames[]>((ok) => { late = setTimeout(() => { for (const r of reads) r.late = true; ok([]); }, 2000); });
+    return Promise.race([Promise.all(reads.map((r) => r.read)), waited]).then((ns) => { clearTimeout(late); return Object.assign({ ...known }, ...ns); });
   };
   /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
    *  minute) and its people's names (`namesOf`: 2 s at most, each stamp asked once a minute at most), and emits no
@@ -668,7 +672,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   };
 
   return {
-    stop() { for (const s of watches.values()) s(); watches.clear(); kept.release(); },
+    stop() { stopped = true; for (const s of watches.values()) s(); watches.clear(); kept.release(); },
     namespace: "vaults",
     methods: {
       list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.listed ? deps.listed() : deps.list()) },
