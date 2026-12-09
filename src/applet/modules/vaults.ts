@@ -536,6 +536,18 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     // the receipts only on the records door (a notes door has none), and only for a screen that names makers
     return { writers: readWriters(get), imports: imports ? readImports(get, door) : Promise.resolve(new Map() as Imports) };
   }, () => charge(imports && door === "records" ? 2 : 1), imports);
+  /** When a vault's names read last failed: not asked again for a minute (a hub that refuses would be asked, and waited
+   *  on, by every list read). */
+  const namesMissed = new Map<string, number>();
+  /** The people's names a list waits for: charged as a read, and never more than 2 s (the names live on the sharing hub,
+   *  another door that may be slow): past that the list draws with the names known. */
+  const namesOf = (vault: string, bys: string[], known: PeopleNames, charge: (n: number) => void): Promise<PeopleNames> => {
+    if (!deps.names || !bys.some((b) => !known[b]) || Date.now() - (namesMissed.get(vault) ?? -Infinity) < 60_000) return Promise.resolve(known);
+    charge(1);
+    const read = deps.names(vault, bys).then((n) => ({ ...known, ...n }), () => { namesMissed.set(vault, Date.now()); return known; });
+    let late: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([read, new Promise<PeopleNames>((ok) => { late = setTimeout(() => ok(known), 2000); })]).finally(() => clearTimeout(late));
+  };
   /** Who made each record of a list, by name (T-641), as `get` names one. The list waits for the vault's writers (kept a
    *  minute) and its people's names (kept for the session): one read each, the first time, and no `vault.fresh` after,
    *  which would make every screen of the frame read again (an applet has 60 calls in 10 s: contract.ts LIMITS).  A record the hub stamped nothing
@@ -548,7 +560,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     const bys = [...new Set(rows.flatMap((r) => (r.createdBy ? [r.createdBy] : [])))];
     const known = deps.knownNames?.(vault, bys) ?? {};
     const [writers, imports, names] = await Promise.all([named.writers.catch(() => new Map() as Writers), named.imports.catch(() => new Map() as Imports),
-      deps.names && bys.some((b) => !known[b]) ? deps.names(vault, bys).then((n) => ({ ...known, ...n }), () => known) : Promise.resolve(known)]);
+      namesOf(vault, bys, known, charge)]);
     return rows.map((r) => {
       if (r.createdVia === undefined || (!r.createdBy && !r.createdVia)) return r;
       const by = r.createdBy ?? null, via = r.createdVia ?? null, made = imports.get(r.id), mine = isSelf(cid, via);

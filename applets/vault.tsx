@@ -466,7 +466,6 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
   useEffect(() => { if (pick && listed && (!byMade || byMade.key !== pick.key)) void readMade(pick); }, [pick?.key, v.key, listed]);
   // who made the vault's newest notes, in every folder (a folder's notes are read only when it opens): one read a visit
   // of a shared vault, so Made by knows the people and AIs in one whose notes are all in folders
-  // (read again when the vault's names for its people come: onFresh, below)
   const [, setMakersRead] = useState(0);
   const readMakers = () => {
     const key = v.key;
@@ -500,10 +499,7 @@ function NotesScreen({ v, alone, vaults: toVaults, record, fresh, open, write, m
       if (e.remove) { local.current.delete(e.remove); setRows((was: Rec[] | null) => was && was.filter((r) => r.id !== e.remove)); setParts((all) => Object.fromEntries(Object.entries(all).map(([k, p]) => [k, { ...p, rows: p.rows.filter((r) => r.id !== e.remove) }]))); }
       soon ??= setTimeout(() => { soon = null; void again(); }, 1000);
     });
-    // who made each note is drawn with the names known, and again when the vault's names for its people come (T-641;
-    // the list itself is read again by Page's onRefresh, which runs on fresh)
-    const off = typeof onFresh === "function" ? onFresh((w) => { if (!w?.vaults) void readMakers(); }) : undefined;
-    return () => { stop(); off?.(); if (soon) clearTimeout(soon); };
+    return () => { stop(); if (soon) clearTimeout(soon); };
   }, [v.key, listed]);
   useEffect(() => {
     if (!term) { setFound(null); return; }

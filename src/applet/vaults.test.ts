@@ -1,6 +1,6 @@
 // The `vaults` and `sharing` words (modules/vaults.ts): what an applet that asked for them may do across the person's
 // vaults, and what it never may, whatever its card says.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createVaultsModule, queryPath, recOf, writablePath, type VaultsDeps } from "./modules/vaults";
 import { storagePath } from "./files";
 import { createRouter } from "./router";
@@ -850,7 +850,7 @@ describe("vaults.query: who made each note (T-641)", () => {
     { id: "c", path: "Soup", tags: [], createdBy: "u-me", createdVia: "key:self-client", lastUpdatedBy: null, lastUpdatedVia: null },
     { id: "d", path: "Old stew", tags: [], createdBy: null, createdVia: null, lastUpdatedBy: null, lastUpdatedVia: null },
   ];
-  const make = () => {
+  const make = (over: Partial<Record<"names" | "knownNames", unknown>> = {}) => {
     const paths: string[] = [];
     const deps = {
       list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
@@ -860,9 +860,11 @@ describe("vaults.query: who made each note (T-641)", () => {
       knownNames: () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
       names: async () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
       watch: () => () => {}, emit: () => {},
+      ...over,
     } as unknown as VaultsDeps;
     const router = createRouter([createVaultsModule(["vaults"], deps)]);
-    return { paths, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge() {}, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: unknown }[] }> };
+    let charged = 0;
+    return { paths, charged: () => charged, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge(n: number) { charged += n; }, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: { person: string | null } }[] }> };
   };
   it("asks the hub for one person's, or one writer's, notes", () => {
     const u = new URLSearchParams(queryPath({ vault: "v", where: [], limit: 10, offset: 0, createdBy: "u-bo", createdVia: "key:claude" }, "records").split("?")[1]);
@@ -885,5 +887,27 @@ describe("vaults.query: who made each note (T-641)", () => {
     // without `named`, a list names no one (and reads nothing more)
     const plain = await call({ vault: "home" });
     expect(plain.records.every((r) => r.maker === undefined && r.madeBy === undefined)).toBe(true);
+  });
+  it("never waits more than 2 s on the sharing hub's names, and a refused names read isn't asked again by every list", async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const hung = make({ knownNames: () => ({}), names: () => { asked++; return new Promise(() => {}); } });
+      const read = hung.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      const { records } = await read;
+      expect(records.find((r) => r.id === "a")?.maker?.person).toBeNull();
+      expect(asked).toBe(1);
+      let refused = 0;
+      const no = make({ knownNames: () => ({}), names: async () => { refused++; throw new Error("429"); } });
+      await no.call({ vault: "home", named: true });
+      await no.call({ vault: "home", named: true });
+      expect(refused).toBe(1);
+      const charged = no.charged();
+      await vi.advanceTimersByTimeAsync(61_000);
+      await no.call({ vault: "home", named: true });
+      expect(refused).toBe(2);
+      expect(no.charged() - charged).toBeGreaterThan(1);
+    } finally { vi.useRealTimers(); }
   });
 });
