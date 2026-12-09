@@ -122,8 +122,9 @@ of every link, each with `sourceNote` and `targetNote` summaries.
 - **Which shape.** `shape.ts` keeps each engine's `schema_version` (and this device remembers the number for a vault
   on 34 or later). The record door marks each answered record that carries links `links_shape: "v35"` on a vault at
   35 or later and strips that key on any other (`linksMarked`, `src/vault/records.ts`), so a row can't mark itself.
-  `linksOf(raw, shape)` reads one shape or the other and answers null for the wrong one. A vault that moves from 34
-  to 35 while the app runs is read in groups once the engine is asked again (at the next start, or the 30 s ask).
+  `linksOf(raw, shape)` reads one shape or the other and answers null for the wrong one. Links that arrive in the
+  other shape than the one the vault was last known in (it moved to 35, or was restored below it) make the door ask
+  the engine again before marking, as a built-in type on a vault believed older does; its answer decides.
 - **Vault** (`recOf`, `modules/vaults.ts`) hands on `links` (`{dir, id, path, relationship, title?, via?,
   written?}`), and on 35 `unresolved` and `linkGroups` (`{dir, relationship, via?, label?, count, more}`). The
   record screen says each link's relationship ("author", "mention"), keys each row by the link (`dir`,
