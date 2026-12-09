@@ -8,7 +8,7 @@ import { saveVault, type VaultRecord } from "./store";
 import { clientFor, dropClient } from "./client";
 import { dropAllKept } from "./readCache";
 import { forgetDoors } from "./records";
-import { forgetShapes, queryTo34, shapeOf, shapeOfVersion, writeTo34 } from "./shape";
+import { forgetShapes, queryTo34, shapeAgain, shapeOf, shapeOfVersion, shapeSure, writeTo34 } from "./shape";
 import { marked, reshape, typedFor } from "./builtins";
 import { fakeV34 } from "./fakeV34.testlib";
 import { readApplets } from "../applet/useApplets";
@@ -60,6 +60,21 @@ describe("the shape is the engine's schema_version", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(await shapeOf(v.api, null, restored.fetch)).toBe("legacy");
     expect(localStorage.getItem("parachute.shapes.v1")).toBe("{}");
+  });
+
+  it("a 404 is an engine from before the route, unless the vault was found on 34: then it is no answer, and 34 stays", async () => {
+    const v = fakeV34();
+    const gone = (async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
+    expect(await shapeSure(v.api, null, gone)).toBe("legacy");
+    forgetShapes();
+    await shapeOf(v.api, null, v.fetch);
+    forgetShapes();
+    localStorage.setItem("parachute.shapes.v1", JSON.stringify({ [v.api]: 34 }));
+    expect(await shapeOf(v.api, null, gone)).toBe("v34");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await shapeOf(v.api, null, gone)).toBe("v34");
+    expect(await shapeAgain(v.api, null, gone)).toBeNull();
+    expect(JSON.parse(localStorage.getItem("parachute.shapes.v1")!)).toEqual({ [v.api]: 34 });
   });
 });
 

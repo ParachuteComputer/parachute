@@ -11,13 +11,21 @@ import { approveUntilBack } from "./helpers";
 
 type Row = { id: string };
 
+/** The layouts `homeIn` took away, to put back after (later specs start from the vault's own). */
+const putBack: (() => Promise<void>)[] = [];
+const restoreHomes = async () => { while (putBack.length) await putBack.shift()!().catch(() => {}); };
+
 /** The person's home as their records name it, in `vault`: the settings note's `start` (and `bar`); on schema 34, which
  *  carries neither there, the open bundle's record (Parachute's own starting layout's, its id unique) says them. */
 async function homeIn(t: { origin: string; token: string }, vault: string, start: unknown, bar?: unknown[]): Promise<Row[]> {
   const made = [await api(t, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
     metadata: { parachute: { start, ...(bar ? { bar } : {}) } } }, vault) as Row];
   if (await onV34(t, vault)) {
-    for (const tag of ["parachute-app", "parachute-bundle"]) for (const n of await api(t, "GET", `notes?tag=${tag}`, undefined, vault) as Row[]) await api(t, "DELETE", `notes/${n.id}`, undefined, vault);
+    for (const tag of ["parachute-app", "parachute-bundle"]) for (const n of await api(t, "GET", `notes?tag=${tag}`, undefined, vault) as Row[]) {
+      const whole = await api(t, "GET", `notes/${n.id}`, undefined, vault) as { path: string; tags?: string[]; content?: string; metadata?: unknown };
+      await api(t, "DELETE", `notes/${n.id}`, undefined, vault);
+      putBack.push(() => api(t, "POST", "notes", { path: whole.path, tags: whole.tags, content: whole.content, metadata: whole.metadata }, vault).then(() => {}));
+    }
     made.push(await api(t, "POST", "notes", { path: "Parachute/Apps/start", tags: ["parachute-app"], content: "an app",
       metadata: { app: { contract: 1, id: "start", name: "Parachute's own", start, ...(bar ? { bar } : {}) } } }, vault) as Row);
   }
@@ -85,6 +93,7 @@ test("first sign-in with a home in the settings: its card first, and after Allow
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
     for (const n of made) await api(hub, "DELETE", `notes/${n.id}`).catch(() => {});
+    await restoreHomes();
   }
 });
 
@@ -102,6 +111,7 @@ test("Allow on the first start's home asks nothing more of the hub (the sign-in 
     expect(await page.evaluate(() => localStorage.getItem("parachute.start.v1"))).not.toBeNull();
   } finally {
     for (const n of made) await api(hub, "DELETE", `notes/${n.id}`).catch(() => {});
+    await restoreHomes();
   }
 });
 
@@ -120,7 +130,7 @@ test("several vaults: the one holding the settings is offered as home, and Allow
   }
   // a hub that keeps the person's main vault (core 0.9.1 and later) names the one an earlier sign-in made home: none here,
   // so the sign-in decides by the settings (an older core has no such door)
-  const noMain = async () => { for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await fetch(`${hub.origin}/account/vaults/${v}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${v}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: false }) }); };
+  const noMain = async () => { for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await fetch(`${hub.origin}/account/vaults/${v}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${v}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: false }) }).then(async (r) => expect(r.ok || !(await onV34(hub, v)), `no main vault: ${r.status}`).toBe(true)); }; // (a hub before 34 keeps none: 405)
   await noMain();
   const fixture = join(import.meta.dirname, "fixtures/vault/Applets/Recipes");
   const made: Row[] = [];
@@ -142,6 +152,7 @@ test("several vaults: the one holding the settings is offered as home, and Allow
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
     for (const n of made) await api(at, "DELETE", `notes/${n.id}`, undefined, home).catch(() => {});
+    await restoreHomes();
     // (its sign-in told the hub pantry is the main vault: the specs after it sign in where the hub hasn't said)
     await noMain();
   }

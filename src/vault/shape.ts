@@ -7,7 +7,8 @@
 // Asked once a session for each vault, beside the record door's own probe (records.ts). A vault found on 34 is
 // remembered on this device, so a later start never reads it the old way first (a vault goes back only through a
 // restore from its backup, and then it answers a lower number, which is believed). A vault that can't be asked is read
-// the old way this time and asked again shortly: the old shape is what every engine before 0.9.2 keeps.
+// the old way this time and asked again shortly: the old shape is what every engine before 0.9.2 keeps. One with no
+// such route (a 404) is from before it, so before 34, unless it was found on 34, when a 404 is no answer.
 //
 // On a schema-34 vault the record door's traffic is turned at this one place (records.ts), so the rest of the app reads
 // and writes as it always has:
@@ -51,8 +52,12 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
   const p = (async (): Promise<Shape | null> => {
     try {
       const r = await f(`${vaultApi}/vault`, { headers: auth ? { authorization: auth } : {} });
-      // no such route: an engine from before it, so before 34 (a hosted door that answers only its own routes)
-      if (r.status === 404) { shapes.set(vaultApi, "legacy"); askedAt.set(vaultApi, Date.now()); remember(vaultApi, "legacy"); return "legacy" as const; }
+      // no such route: an engine from before it, so before 34. Never for a vault found on 34 (a proxy's or a door's
+      // passing 404 is no answer there): only a lower schema_version takes a vault back
+      if (r.status === 404) {
+        if (shapes.get(vaultApi) === "v34" || rememberedV34()[vaultApi] === SCHEMA_V34) return null;
+        shapes.set(vaultApi, "legacy"); askedAt.set(vaultApi, Date.now()); return "legacy" as const;
+      }
       if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
       const body = (await r.json()) as { schema_version?: unknown } | null;
       if (!body || typeof body !== "object") return null;
