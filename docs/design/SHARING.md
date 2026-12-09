@@ -70,7 +70,10 @@ hub still opens hub.db), and the password redemption page (`/account/setup/<toke
 password account.
 
 **Names.** The invite holds the name Aaron typed for Bo; that is Bo's name on this vault. The acceptance carries no
-name, so a leaked link can't name itself. Aaron's name is `from`, kept on his hub user (`users.display_name`, added the same way). Names
+name, so a leaked link can't name itself. Aaron's name is `from`, kept on his hub user (`users.display_name`, added the same way). The app asks for it
+before his first invite (*Your name, as the people you share with see it*), keeps it on the device and sends it with
+each invite; on Parachute Cloud it is the account's own too (`GET`/`PUT /account` `display_name`, editable in Settings ›
+Your account; a Cloud without it answers 404 and the device's name stands: T-641). Names
 are shown, never checked: authority comes from the key and the role. Bounded: 1 to 40 characters, no controls or invisible formatting (the joiners U+200C and U+200D stay), and not "You".
 
 **Attribution.** Every write already carries `by` = the hub user who wrote (the token's `sub`) and `via` = what wrote

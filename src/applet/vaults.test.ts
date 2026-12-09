@@ -840,3 +840,50 @@ describe("non-Markdown extension metadata (T-625)", () => {
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
   });
 });
+
+// Made by (T-641): a list asks the hub for what one person, or one writer of theirs, made (the hub's write stamps,
+// vault#298), and with `named` each row says who made it, as `get` names one record's maker.
+describe("vaults.query: who made each note (T-641)", () => {
+  const stamped = [
+    { id: "a", path: "Pie", tags: [], createdBy: "u-bo", createdVia: "key:3f2a0000-0000-4000-8000-000000000000", lastUpdatedBy: "u-bo", lastUpdatedVia: null },
+    { id: "b", path: "Jam", tags: [], createdBy: "u-bo", createdVia: "key:claude", lastUpdatedBy: null, lastUpdatedVia: null },
+    { id: "c", path: "Soup", tags: [], createdBy: "u-me", createdVia: "key:self-client", lastUpdatedBy: null, lastUpdatedVia: null },
+    { id: "d", path: "Old stew", tags: [], createdBy: null, createdVia: null, lastUpdatedBy: null, lastUpdatedVia: null },
+  ];
+  const make = () => {
+    const paths: string[] = [];
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
+      door: async () => "records",
+      async request(_v: string, _m: string, path: string) { paths.push(path); return path.startsWith("/writers") ? { writers: [] } : path.startsWith("/types") || path.startsWith("/tags") ? [] : stamped; },
+      self: () => "self-client", account: () => "u-me",
+      knownNames: () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
+      names: async () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
+      watch: () => () => {}, emit: () => {},
+    } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    return { paths, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge() {}, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: unknown }[] }> };
+  };
+  it("asks the hub for one person's, or one writer's, notes", () => {
+    const u = new URLSearchParams(queryPath({ vault: "v", where: [], limit: 10, offset: 0, createdBy: "u-bo", createdVia: "key:claude" }, "records").split("?")[1]);
+    expect([u.get("created_by"), u.get("created_via")]).toEqual(["u-bo", "key:claude"]);
+    expect(queryPath({ vault: "v", where: [], limit: 10, offset: 0 }, "notes")).not.toContain("created_by");
+  });
+  it("refuses a stamp that isn't plain words, or `named` that isn't yes or no", async () => {
+    const { call } = make();
+    for (const bad of [{ vault: "home", createdBy: "" }, { vault: "home", createdBy: "x".repeat(201) }, { vault: "home", createdVia: "a‮b" }, { vault: "home", named: "yes" }])
+      await expect(call(bad)).rejects.toMatchObject({ code: "bad_params" });
+  });
+  it("with `named`, each row says who made it: you, Bo, Bo's AI apart from Bo; a note stamped by no one, nobody", async () => {
+    const { call } = make();
+    const { records } = await call({ vault: "home", named: true });
+    const by = Object.fromEntries(records.map((r) => [r.id, { madeBy: r.madeBy, maker: r.maker }]));
+    expect(by.a.maker).toEqual({ by: "u-bo", via: "key:3f2a0000-0000-4000-8000-000000000000", person: "Bo", you: false, ai: false });
+    expect(by.b).toEqual({ madeBy: "Bo's claude", maker: { by: "u-bo", via: "key:claude", person: "Bo", you: false, ai: true } });
+    expect(by.c.maker).toMatchObject({ you: true, ai: false });
+    expect(by.d).toEqual({ madeBy: undefined, maker: undefined });
+    // without `named`, a list names no one (and reads nothing more)
+    const plain = await call({ vault: "home" });
+    expect(plain.records.every((r) => r.maker === undefined && r.madeBy === undefined)).toBe(true);
+  });
+});

@@ -2,6 +2,9 @@
 // when the person's home vault is on Parachute Cloud (a hosted door); on a box or a hub of one's own there is no such
 // page, and no group.
 //
+// **Your name** (T-641): the account's display name, as the people you share with see it, where Cloud keeps one
+// (`GET`/`PUT /account`); hidden on a Cloud that doesn't yet (Sharing's invite asks for it then, and the device keeps it).
+//
 // What the app can do, it does here (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
 // console that is disconnected in style and flow from the rest of the app"): **Download** is each vault's own export
 // (`GET <vault>/api/export`, the same file Cloud's page gives), read with this device's sign-in and saved to Downloads.
@@ -15,7 +18,7 @@
 // (`account_mcp_endpoint`'s origin), else the issuer, whose /console sends on to the front door.
 import { useEffect, useState } from "react";
 import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
-import { copyOf } from "../vault/sharing";
+import { accountName, copyOf, nameProblem, saveAccountName } from "../vault/sharing";
 import { useLocation } from "react-router";
 import { homeVault } from "../shell/frameSource";
 import { useVaults } from "../vault/hooks";
@@ -77,6 +80,45 @@ function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
   );
 }
 
+/** Your name, as the people you share with see it (T-641): the account's display name on Parachute Cloud, which an
+ *  invite goes out under and a shared vault names your writing by. Shown only where the account keeps one (Cloud's
+ *  `GET /account` says `display_name`); before that, the name is asked for in Sharing's invite and kept on the device. */
+function YourName({ home }: { home: VaultRecord }) {
+  const [now, setNow] = useState<{ supported: boolean; name: string | null } | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; line: string } | null>(null);
+  useEffect(() => {
+    let on = true;
+    setNow(null); setSaid(null);
+    accountName(home).then((x) => { if (on) { setNow(x); setDraft(x.name ?? ""); } }, () => undefined);
+    return () => { on = false; };
+  }, [home.key]);
+  if (!now?.supported) return null;
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = draft.trim(), why = nameProblem(name);
+    if (why) { setSaid({ ok: false, line: why }); return; }
+    setBusy(true); setSaid(null);
+    saveAccountName(home, name)
+      .then((kept) => { if (kept) { setNow({ supported: true, name }); setSaid({ ok: true, line: "Saved." }); } else setSaid({ ok: false, line: "Parachute Cloud doesn't keep a name here yet. Your next invite still goes out under it." }); })
+      .catch((err: unknown) => setSaid({ ok: false, line: err instanceof Error ? err.message : "Your name couldn't be saved." }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <form className="account-name" onSubmit={save}>
+      <h4 className="settings-sub">Your name</h4>
+      <label className="field">
+        <span>Your name, as the people you share with see it</span>
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Like Aaron" autoComplete="name" />
+      </label>
+      <p className="vault-acts"><button type="submit" className="quiet-button" disabled={busy || !draft.trim() || draft.trim() === now.name}>{busy ? "Saving…" : "Save"}</button></p>
+      <p className="small" role="status">{said?.ok ? said.line : ""}</p>
+      {said && !said.ok && <p className="error small" role="alert">{said.line}</p>}
+    </form>
+  );
+}
+
 export default function AccountSettings() {
   const vaults = useVaults();
   const home = homeVault(vaults);
@@ -95,6 +137,7 @@ export default function AccountSettings() {
   return (
     <section className="card" aria-labelledby="s-account">
       <h3 id="s-account" className="sr-only">Your account on Parachute Cloud</h3>
+      <YourName home={home} />
       {here.length > 0 && <Downloads vaults={here} page={page} />}
       {/* what only Cloud's page does: said before the tap, with the way back. Each row lands on its own part of the page
           (Cloud's console anchors: #connected, and #delete, which opens the folded delete section on arrival; #download

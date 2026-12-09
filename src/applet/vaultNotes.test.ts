@@ -9,8 +9,14 @@ const start = src.indexOf("// ── pure helpers (tested in src/applet/vaultNot
 const end = src.indexOf("// ── end pure helpers ──");
 if (start < 0 || end <= start) throw new Error("could not locate the pure helpers block in applets/vault/helpers.tsx");
 const code = transform(src.slice(start, end).replace(/^export /gm, ""), { transforms: ["typescript"] }).code;
+type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 type Row = { id: string; path?: string; title: string; preview?: string; types: string[]; tags?: string[]; updatedAt?: string };
-const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder };`)() as {
+const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWithItsName, withSaved, mergeHead, outsideOf, isNotesFolder, unstamped, madeByChoices, madeWords, byLine, honestWho };`)() as {
+  unstamped(r: { path: string; tags: string[]; types?: string[]; fields?: Record<string, unknown> }, shared: boolean): string;
+  madeByChoices(rows: { maker?: Maker; madeBy?: string }[]): { key: string; label: string; by: string; via?: string; notVia?: string[]; you: boolean; ai: boolean }[];
+  madeWords(r: Record<string, unknown>, shared: boolean): string;
+  byLine(c: { op: string; who: string; unstamped?: boolean }, op: string, shared: boolean): string;
+  honestWho(who: string, r: { path: string; tags: string[] } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean };
   opensWithItsName(body: string): boolean;
   wordsOf(r: { title: string; preview?: string; types: string[] }): string;
   dayOf(at: string | null, now?: number): string;
@@ -124,5 +130,66 @@ describe("outsideOf and isNotesFolder: which folders the rest of the list leaves
     expect(api.isNotesFolder("Notes")).toBe(true);
     expect(api.isNotesFolder("notes")).toBe(true);
     expect(api.isNotesFolder("Notes archive")).toBe(false);
+  });
+});
+
+// T-641: a note the hub stamped no maker on says what is known of it, never "Not recorded" and never a made-up name.
+describe("unstamped and honestWho: what is known of a note with no maker", () => {
+  const r = (o: { path?: string; tags?: string[]; fields?: Record<string, unknown> } = {}) => ({ path: o.path ?? "Notes/x", tags: o.tags ?? [], fields: o.fields ?? {} });
+  it("Imported when its tags or fields say an import or an ingest brought it", () => {
+    expect(api.unstamped(r({ tags: ["imported"] }), true)).toBe("Imported");
+    expect(api.unstamped(r({ tags: ["ingest/email"] }), false)).toBe("Imported");
+    expect(api.unstamped(r({ fields: { source: "notion import" } }), true)).toBe("Imported");
+    expect(api.unstamped(r({ fields: { imported_from: "Obsidian" } }), true)).toBe("Imported");
+    // a capture's source (text, voice) is no import
+    expect(api.unstamped(r({ fields: { source: "voice" } }), true)).toBe("Before sharing");
+  });
+  it("Starter note for a guide a new vault starts with", () => {
+    expect(api.unstamped(r({ tags: ["guide"] }), true)).toBe("Starter note");
+    expect(api.unstamped(r({ path: "Getting Started" }), false)).toBe("Starter note");
+  });
+  it("else Before sharing in a shared vault, Original note in one's own alone", () => {
+    expect(api.unstamped(r(), true)).toBe("Before sharing");
+    expect(api.unstamped(r(), false)).toBe("Original note");
+  });
+  it("only the module's Not recorded is replaced; a change says it plainly, never 'by' a label", () => {
+    expect(api.honestWho("Bo", r(), true, true)).toEqual({ who: "Bo" });
+    expect(api.honestWho("Not recorded", r({ tags: ["guide"] }), true, true)).toEqual({ who: "Starter note", unstamped: true });
+    expect(api.honestWho("Not recorded", r({ tags: ["guide"] }), false, true)).toEqual({ who: "Before sharing", unstamped: true });
+    expect(api.byLine({ op: "created", who: "Imported", unstamped: true }, "Made", true)).toBe("Imported");
+    expect(api.byLine({ op: "changed", who: "Before sharing", unstamped: true }, "Changed", true)).toBe("Changed · Before sharing");
+    expect(api.byLine({ op: "changed", who: "Original note", unstamped: true }, "Changed", false)).toBe("Changed");
+    expect(api.byLine({ op: "changed", who: "Bo" }, "Changed", true)).toBe("Changed by Bo");
+  });
+});
+
+describe("madeByChoices: Made by's people and their AIs (T-641)", () => {
+  const m = (by: string | null, via: string, o: Partial<Maker> = {}): Maker => ({ by, via, person: null, you: false, ai: false, ...o });
+  it("You first, then each person by name, each followed by their AIs; the person leaves their AIs' notes out", () => {
+    const cs = api.madeByChoices([
+      { maker: m("u-bo", "key:3f2a", { person: "Bo" }), madeBy: "Bo" },
+      { maker: m("u-bo", "key:claude", { person: "Bo", ai: true }), madeBy: "Bo's claude" },
+      { maker: m("u-me", "key:self", { you: true }), madeBy: "You, here" },
+      { maker: m("u-ana", "mcp", { person: "Ana" }), madeBy: "Ana" },
+      { maker: m(null, "git-import"), madeBy: "An import" },
+    ]);
+    expect(cs.map((c) => c.label)).toEqual(["You", "Ana", "Bo", "Bo's claude"]);
+    expect(cs[2]).toMatchObject({ by: "u-bo", notVia: ["key:claude"], ai: false });
+    expect(cs[3]).toMatchObject({ by: "u-bo", via: "key:claude", ai: true });
+    expect(cs[0]).not.toHaveProperty("notVia");
+  });
+  it("people with no name are told apart by number; one person seen twice is one choice", () => {
+    const cs = api.madeByChoices([{ maker: m("u-x", "api") }, { maker: m("u-y", "api") }, { maker: m("u-x", "mcp") }]);
+    expect(cs.map((c) => c.label)).toEqual(["Someone else", "Someone else (2)"]);
+    // two AIs of Bo's both named alike are two choices, told apart
+    const two = api.madeByChoices([{ maker: m("u-bo", "key:a", { person: "Bo", ai: true }), madeBy: "Bo's Claude (an app)" }, { maker: m("u-bo", "key:b", { person: "Bo", ai: true }), madeBy: "Bo's Claude (an app)" }]);
+    expect(two.map((c) => c.label)).toEqual(["Bo", "Bo's Claude (an app)", "Bo's Claude (an app) (2)"]);
+  });
+  it("a shared vault's row says who made it; one with no stamp, what is known of it", () => {
+    expect(api.madeWords({ maker: m("u-me", "key:self", { you: true }), madeBy: "You, here" }, true)).toBe("You");
+    expect(api.madeWords({ maker: m("u-bo", "key:claude", { person: "Bo", ai: true }), madeBy: "Bo's claude" }, true)).toBe("Bo's claude");
+    expect(api.madeWords({ path: "Old", tags: [], fields: {}, createdBy: null, createdVia: null }, true)).toBe("Before sharing");
+    // an older app's list says nothing of who made it
+    expect(api.madeWords({ path: "Old", tags: [], fields: {} }, true)).toBe("");
   });
 });

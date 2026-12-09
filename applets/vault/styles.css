@@ -66,6 +66,13 @@
 .vlt .doors > * { flex: none; }
 .vlt .doors .pa-button { padding-inline: 8px; }
 @media (min-width: 900px) { .vlt .doors { flex-wrap: wrap; overflow: visible; } }
+/* Made by (T-641): one quiet row under the doors in a shared vault, scrolled sideways on a phone like the doors */
+.vlt .madeby { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: -8px -4px calc(var(--gap) - 4px); padding: 4px; }
+.vlt .madeby::-webkit-scrollbar { display: none; }
+.vlt .madeby > * { flex: none; }
+.vlt .madeby .pa-button { padding-inline: 8px; }
+.vlt .madeby-label { margin-inline-end: 4px; font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }
+@media (min-width: 900px) { .vlt .madeby { flex-wrap: wrap; overflow: visible; } }
 .vlt .whosees { margin: -4px 0 var(--gap); font: var(--fs-small) var(--sans); color: var(--ink-muted); }
 .vlt .whosees.shared { color: var(--ok, var(--accent)); }
 .vlt .readonly { font: 500 var(--fs-label) var(--sans); color: var(--ink-muted); }

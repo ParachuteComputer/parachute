@@ -17,12 +17,13 @@ export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null :
 export const sharesByEmail = (rec: VaultRecord): boolean => rec.door === "cloud";
 
 const CLOUD_MS = 20_000;
-/** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). */
-async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown): Promise<T> {
+/** One call to Cloud's sharing door with this vault's own sign-in (the person's own Parachute's token for it). `under`:
+ *  where on Cloud's account door (the vault's own place, or `/account` itself for the person's display name, T-641). */
+async function cloudCall<T>(rec: VaultRecord, method: string, path: string, body?: unknown, under = `/account/vaults/${encodeURIComponent(rec.vault)}`): Promise<T> {
   const f = withCurrentToken(rec.key, fetch);
   const late = () => new Error("Parachute Cloud didn't answer in time. Try again.");
   // its own time: a call the person waited on a sheet for (the kit waits as long as the sheet is up) never hangs after it
-  const send = (token: string) => f(`${originOf(rec.issuer)}/account/vaults/${encodeURIComponent(rec.vault)}${path}`, {
+  const send = (token: string) => f(`${originOf(rec.issuer)}${under}${path}`, {
     method, cache: "no-store", signal: AbortSignal.timeout(CLOUD_MS),
     headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -49,11 +50,12 @@ type CloudInvite = { id: string; name: string; email: string; can: "read" | "wri
 /** Who else is in a vault on Cloud, and its open invites, for its owner. A vault not theirs: `not_owner`. */
 async function cloudPeople(rec: VaultRecord): Promise<PeopleRow> {
   try {
-    const r = await cloudCall<{ people: CloudPerson[]; invites: CloudInvite[] }>(rec, "GET", "/people");
+    // (the person's display name beside it: never a reason the list fails)
+    const [r, mine] = await Promise.all([cloudCall<{ people: CloudPerson[]; invites: CloudInvite[] }>(rec, "GET", "/people"), accountName(rec).catch(() => null)]);
     return {
       people: r.people.map((p) => ({ key: p.id, name: p.name, role: p.can === "write" ? "member" : "read", email: p.email, signsIn: p.signs_in })),
       invites: r.invites.map((i) => ({ id: i.id, name: i.name, expires_at: i.expires_at, email: i.email, can: i.can })),
-      from: savedFrom(), byEmail: true,
+      from: mine?.name ?? savedFrom(), byEmail: true,
     };
   } catch (e) {
     const code = (e as { code?: string }).code;
@@ -101,6 +103,59 @@ export async function vaultPeople(rec: VaultRecord): Promise<PeopleRow> {
 /** The person's own name, as the people they invite see it, kept on this device for the next invite. */
 const FROM = "parachute.sharing.from";
 export const savedFrom = (): string | null => { try { return localStorage.getItem(FROM); } catch { return null; } };
+const keepFrom = (name: string) => { try { localStorage.setItem(FROM, name); } catch { /* asked again next time */ } };
+
+/** A name as the hubs take one (core share-invites.ts `parseName`, Cloud's the same): 1 to 40 characters you can see,
+ *  not "You". The words to say when it isn't, else null. */
+export const nameProblem = (x: string): string | null => {
+  const t = x.trim();
+  return [...t].length >= 1 && [...t].length <= 40 && !/^you$/i.test(t) && !/(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(x) ? null : "A name is 1 to 40 characters you can see, and not “You”.";
+};
+
+/** The display name each Cloud account door said, by its origin, this session (null: none set there yet). */
+const accountNames = new Map<string, string | null>();
+/** The Cloud account doors that said they keep no display name, this session: asked no more. */
+const nameless = new Set<string>();
+/** A door that keeps no display name: one before Cloud's account name (C2), which answers 404 (or 405, 501) at
+ *  `/account`, or an answer with no `display_name`. */
+const noName = (e: unknown) => [404, 405, 501].includes((e as { status?: number })?.status ?? 0);
+
+/**
+ * The person's display name (T-641), as the people they share with see it: on Parachute Cloud, the account's own
+ * (`GET /account` → `display_name`); `supported` only where the door keeps one. Everywhere else (a box, a hub of one's
+ * own, Cloud before its account name), the name this device kept from the last invite. Never throws for a door that
+ * keeps none; any other failure is the caller's to say.
+ */
+export async function accountName(rec: VaultRecord): Promise<{ supported: boolean; name: string | null }> {
+  if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return { supported: false, name: savedFrom() };
+  try {
+    const r = await cloudCall<Record<string, unknown> | null>(rec, "GET", "", undefined, "/account");
+    if (r && typeof r === "object" && "display_name" in r) {
+      const n = typeof r.display_name === "string" && r.display_name.trim() ? r.display_name.trim() : null;
+      accountNames.set(originOf(rec.issuer), n);
+      if (n) keepFrom(n);
+      return { supported: true, name: n ?? savedFrom() };
+    }
+  } catch (e) { if (!noName(e)) throw e; }
+  nameless.add(originOf(rec.issuer));
+  return { supported: false, name: savedFrom() };
+}
+
+/** Keep the person's display name: on this device always, and on their Cloud account where it keeps one (`PUT
+ *  /account {display_name}`). True when the account kept it; false where the door keeps none (the invite's `from`
+ *  still carries it). */
+export async function saveAccountName(rec: VaultRecord, name: string): Promise<boolean> {
+  const n = name.trim();
+  const why = nameProblem(n);
+  if (why) throw new Error(why);
+  keepFrom(n);
+  if (!sharesByEmail(rec)) return false;
+  try {
+    await cloudCall(rec, "PUT", "", { display_name: n }, "/account");
+    accountNames.set(originOf(rec.issuer), n);
+    return true;
+  } catch (e) { if (noName(e)) { nameless.add(originOf(rec.issuer)); return false; } throw e; }
+}
 
 async function tool(rec: VaultRecord, name: "invite-to-vault" | "take-back-invite" | "revoke-access", args: Record<string, string>): Promise<Record<string, unknown>> {
   const hub = sharingHub(rec);
@@ -116,12 +171,13 @@ export async function inviteTo(rec: VaultRecord, name: string, from: string | nu
       // someone already in: by the name the person gave them (Cloud's words name their address)
       throw (e as { code?: string })?.code === "already_member" ? Object.assign(new Error(`${name} is in ${rec.vault} already.`), { code: "already_member" }) : e;
     });
-    if (from) { try { localStorage.setItem(FROM, from); } catch { /* asked again next time */ } }
+    // the name it went out under is the account's from now on, where the account keeps one (T-641; never fails the invite)
+    if (from) { keepFrom(from); if (!nameless.has(originOf(rec.issuer)) && accountNames.get(originOf(rec.issuer)) !== from) void saveAccountName(rec, from).catch(() => false); }
     if (!r.sent) throw new Error(`The invite is made, but its mail to ${r.email} didn't go. Take it back and try again.`);
     return { id: r.id, url: "", expires_at: r.expires_at, email: r.email };
   }
   const r = await tool(rec, "invite-to-vault", { name, ...(from ? { from } : {}) });
-  if (from) { try { localStorage.setItem(FROM, from); } catch { /* kept on the hub too */ } }
+  if (from) keepFrom(from);
   if (typeof r.id !== "string" || typeof r.url !== "string" || typeof r.expires_at !== "string") throw new Error("Your Parachute's answer couldn't be read.");
   return { id: r.id, url: r.url, expires_at: r.expires_at };
 }
