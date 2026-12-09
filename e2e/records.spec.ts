@@ -2,7 +2,7 @@
 // and never on `/api/notes`; on one without it (0.8) it asks once and keeps `/api/notes`. CI runs this on both.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, VAULT } from "./hub";
+import { api, defineType, hubState, onV34, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -43,10 +43,12 @@ test("the app goes through the record door where the hub has one, and asks once 
 // owner made them types, which is the case this guards.
 test("a tag that becomes a type (the door lists it under types, not tags) still finds applets and opens notes in them", async ({ page }) => {
   test.skip(!(await hasDoor()), "only a hub with the record door has types");
-  const admin = mintToken(`vault:${VAULT}:admin`);
   for (const tag of ["applet", "recipe"]) {
-    const r = await fetch(`${hubState().origin}/vault/${VAULT}/api/tags/${tag}`, { method: "PUT", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify({ fields: { note: { type: "string" } } }) });
-    expect((await r.json()).kind).toBe("type");
+    const r = await defineType(tag, { fields: { note: { type: "string" } } });
+    expect(r.status, await r.clone().text()).toBe(200);
+    const kind = (await r.json()).kind;
+    // (schema 34's type rows carry no kind: every row there is a type)
+    if (!(await onV34(hubState()))) expect(kind).toBe("type");
   }
   await page.goto(`/v/${VAULT}?with=vault`);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();

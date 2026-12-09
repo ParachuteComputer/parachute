@@ -91,6 +91,9 @@ export const legacyOf = (type: string): string | null => BY_TYPE.get(type)?.lega
 export const isLegacyParachuteName = (name: string): boolean => BY_LEGACY.has(name) && !PLAIN.has(name);
 /** Does a name, as a query names it, mean one of the platform's records (an old name, plain words included)? */
 export const isLegacyName = (name: string): boolean => BY_LEGACY.has(name);
+/** Parachute's own types whose records show among a person's notes, as their plain `applet`, `component` and `skill`
+ *  did before schema 34; the rest are the app's housekeeping. */
+export const LISTED_TYPES: ReadonlySet<string> = new Set(["parachute/applet", "parachute/component", "parachute/skill"]);
 /** A `parachute/…` name: Parachute's own namespace, look-alike roots excluded (lowercase ASCII only). */
 export const inParachuteNamespace = (name: unknown): boolean => typeof name === "string" && name.startsWith("parachute/");
 

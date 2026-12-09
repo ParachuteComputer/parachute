@@ -7,7 +7,8 @@
 // Asked once a session for each vault, beside the record door's own probe (records.ts). A vault found on 34 is
 // remembered on this device, so a later start never reads it the old way first (a vault goes back only through a
 // restore from its backup, and then it answers a lower number, which is believed). A vault that can't be asked is read
-// the old way this time and asked again shortly: the old shape is what every engine before 0.9.2 keeps.
+// the old way this time and asked again shortly: the old shape is what every engine before 0.9.2 keeps. One with no
+// such route (a 404) is from before it, so before 34, unless it was found on 34, when a 404 is no answer.
 //
 // On a schema-34 vault the record door's traffic is turned at this one place (records.ts), so the rest of the app reads
 // and writes as it always has:
@@ -19,11 +20,15 @@
 //               blob whole (as every one of the app's writers does) clears with `null` what the blob held before and
 //               no longer does, and names its object fields in `replace_fields`, so schema 34's merge patch leaves no
 //               stale key behind (§2.6).
-import { blobFieldsOf, builtinOf, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
+import { BUILTINS, blobFieldsOf, builtinOf, LISTED_TYPES, carriesBlob, isBuiltinType, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
 
 export type Shape = "v34" | "legacy";
 /** The schema the new shape arrives with (core 0.9.2). */
 export const SCHEMA_V34 = 34;
+/** The type that makes a record working rules (a skill, core skills.ts): `parachute/skill` on a schema-34 vault, plain
+ *  `skill` before it. On 34 a plain `skill` is refused (`old_platform_name`) unless the vault made its own type by that
+ *  name, and then it is the person's own type, not working rules. */
+export const rulesTypeOf = (s: Shape): "parachute/skill" | "skill" => (s === "v34" ? "parachute/skill" : "skill");
 export const shapeOfVersion = (v: unknown): Shape => (typeof v === "number" && Number.isFinite(v) && v >= SCHEMA_V34 ? "v34" : "legacy");
 
 const shapes = new Map<string, Shape>();
@@ -39,7 +44,7 @@ const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -47,6 +52,12 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
   const p = (async (): Promise<Shape | null> => {
     try {
       const r = await f(`${vaultApi}/vault`, { headers: auth ? { authorization: auth } : {} });
+      // no such route: an engine from before it, so before 34. Never for a vault found on 34 (a proxy's or a door's
+      // passing 404 is no answer there): only a lower schema_version takes a vault back
+      if (r.status === 404) {
+        if (shapes.get(vaultApi) === "v34" || rememberedV34()[vaultApi] === SCHEMA_V34) return null;
+        shapes.set(vaultApi, "legacy"); askedAt.set(vaultApi, Date.now()); return "legacy" as const;
+      }
       if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
       const body = (await r.json()) as { schema_version?: unknown } | null;
       if (!body || typeof body !== "object") return null;
@@ -76,6 +87,12 @@ export async function shapeOf(vaultApi: string, auth: string | null, f: typeof f
   if (s) return s;
   quietUntil.set(vaultApi, Date.now() + RETRY_MS);
   return "legacy";
+}
+
+/** Which shape this vault keeps Parachute's own records in, or null when the engine gives no answer: for a write whose
+ *  words depend on it, which can't fall back to the older shape (`parachute/skill` or `skill`). */
+export async function shapeSure(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
+  return shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : await ask(vaultApi, auth, f));
 }
 
 /** Ask the engine again, past what this session believed (a write of Parachute's own records on a vault not known to
@@ -159,8 +176,9 @@ export function answerFrom34(a: unknown, vaultApi: string | null = null): unknow
   return isRow(a) ? rowFrom34(a, vaultApi) : a;
 }
 
-/** The names a query asks for as tags, the platform's own asked for as types instead. */
-export function queryTo34(search: URLSearchParams): URLSearchParams {
+/** The names a query asks for as tags, the platform's own asked for as types instead; on a `list` (a GET of the bare
+ *  list), an unnamed one also asks back the hidden types the app lists (below). */
+export function queryTo34(search: URLSearchParams, list = true, hidden: readonly string[] = []): URLSearchParams {
   const q = new URLSearchParams(search);
   for (const [tagKey, typeKey] of [["tag", "type"], ["exclude_tag", "exclude_type"]] as const) {
     const asked = q.getAll(tagKey).flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
@@ -173,8 +191,51 @@ export function queryTo34(search: URLSearchParams): URLSearchParams {
     q.delete(typeKey);
     q.set(typeKey, [...new Set([...had, ...types])].join(","));
   }
+  // a list that names nothing (no tag, type, path or neighbour) leaves out every hidden type's records on 34, and all of
+  // Parachute's own types are hidden: asked back, less the app's plumbing (and core's own hidden guide and template), it
+  // lists applets, components and working rules among the person's notes as before 34
+  if (list && unnamed(q)) {
+    q.set("include_hidden", "true");
+    const had = q.getAll("exclude_type").flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
+    q.set("exclude_type", [...new Set([...had, ...UNLISTED, ...hidden])].join(","));
+  }
   return q;
 }
+/** The types the person hid in a vault (`GET /api/types?hidden=true`, schema 34): an unnamed list that asks hidden
+ *  types back leaves these out still. Kept a minute per vault; none known until read. */
+const hiddenTypes = new Map<string, { names: string[]; at: number }>();
+const HIDDEN_FOR_MS = 60_000;
+export const hiddenTypesNow = (vaultApi: string): string[] => hiddenTypes.get(vaultApi)?.names ?? [];
+const hiddenAsking = new Map<string, Promise<string[]>>();
+/** Asked only for a list that names nothing (the one they matter to); one ask at a time per vault, a few seconds at
+ *  most, and an ask that gets no answer keeps what was known for the next minute too (the list goes on without). */
+export function hiddenTypesOf(vaultApi: string, auth: string | null, f: typeof fetch, search?: URLSearchParams): Promise<string[]> {
+  if (search && !unnamed(search)) return Promise.resolve([]);
+  const kept = hiddenTypes.get(vaultApi);
+  if (kept && kept.at > Date.now() - HIDDEN_FOR_MS) return Promise.resolve(kept.names);
+  const running = hiddenAsking.get(vaultApi);
+  if (running) return running;
+  const p = (async () => {
+    let names = kept?.names ?? [];
+    try {
+      const r = await f(`${vaultApi}/types?hidden=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(HIDDEN_WAIT_MS) });
+      const rows = r.ok ? await r.json() as unknown : null;
+      // (only rows that say they are hidden: an engine that ignored the ask would list every type)
+      if (Array.isArray(rows)) names = rows.flatMap((x) => (x && typeof x === "object" && (x as { hidden?: unknown }).hidden === true && typeof (x as { name?: unknown }).name === "string" ? [(x as { name: string }).name] : []));
+    } catch { /* kept as it was */ }
+    hiddenTypes.set(vaultApi, { names, at: Date.now() });
+    return names;
+  })().finally(() => hiddenAsking.delete(vaultApi));
+  hiddenAsking.set(vaultApi, p);
+  return p;
+}
+const HIDDEN_WAIT_MS = 4000;
+
+/** What makes a list one the hub answers as asked, hidden types and all (core's routes.ts `isUnnamed`), and the one-record reads. */
+const UNNAMING = ["tag", "type", "path", "path_prefix", "near[note_id]", "include_hidden", "id"];
+const unnamed = (q: URLSearchParams) => !UNNAMING.some((k) => q.has(k));
+/** The hidden types an unnamed list still leaves out. */
+const UNLISTED = [...BUILTINS.map((b) => b.type).filter((t) => !LISTED_TYPES.has(t)), "guide", "template"];
 
 /** A `{add, remove}` change of names: the old `parachute-…` names moved to the same change of types. */
 function namesChangeTo34(tags: Record<string, unknown>, types: unknown): { tags: Record<string, unknown>; types?: Record<string, unknown> } {
@@ -228,4 +289,6 @@ export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
   && ["applet", "component", "bundle", "app", "theme", "frame", "view", "parachute", "pointer", "receipt", "approval", "keys", "allowed"].some((k) => plain((b.fields as Record<string, unknown>)[k]));
 
 /** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
+/** What this device knows of the vault's shape without asking: null when it hasn't been told. */
+export const shapeKnown = (vaultApi: string): Shape | null => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : null);
 export const shapeNow = (vaultApi: string): Shape => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : "legacy");

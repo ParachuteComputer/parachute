@@ -4,7 +4,7 @@
 // changes one, typed by the type's own definition. Needs a hub with the record door (core 0.9).
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, record, VAULT } from "./hub";
+import { api, defineType, hubState, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -19,9 +19,7 @@ const status = async (path: string) => (await api(hubState(), "GET", `notes?id=$
 async function world() {
   const made: string[] = [];
   // the type, as the AI defined it (an admin pass: on a hub before core's T-476, write access couldn't)
-  const admin = mintToken(`vault:${VAULT}:admin`);
-  const put = await fetch(`${hubState().origin}/vault/${VAULT}/api/tags/book`, { method: "PUT", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
-    body: JSON.stringify({ description: "A book", fields: { book_status: { type: "string", enum: ["to-read", "reading", "read"] }, book_author: { type: "string" } } }) });
+  const put = await defineType("book", { description: "A book", fields: { book_status: { type: "string", enum: ["to-read", "reading", "read"] }, book_author: { type: "string" } } });
   expect(put.status).toBe(200);
   for (const [title, author] of [["The Overstory", "Richard Powers"], ["A Pattern Language", "Christopher Alexander"]]) {
     made.push((await record(hubState(), "create", { path: `Books/${title}`, body: `Imported from [[Books I want to read]].`, types: ["book"], fields: { book_status: "to-read", book_author: author } })).id as string);

@@ -99,7 +99,9 @@ test("in a bundle with the list, it is first there too, under New, with Not now"
   try {
     const shells = await api(ai, "POST", "notes", applet(`Shells ${stamp}`, `shells-${stamp}`)) as Row;
     made.push(shells.id);
-    await page.goto("/");
+    // the list of applets (since 12-05 the starting layout opens on Vault, with the list one tap away on the bar; this
+    // spec runs only on a hub that lists its writers, so the 0.9 leg never ran it)
+    await page.goto("/applets");
     const list = page.frameLocator("iframe.app-frame").getByRole("list", { name: "New" });
     await expect(list.getByRole("link", { name: new RegExp(`Shells ${stamp}`) })).toBeVisible({ timeout: 20_000 });
     await expect(bar(page).getByRole("link", { name: new RegExp(`Shells ${stamp}`) })).toContainText("New");

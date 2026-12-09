@@ -15,6 +15,9 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { randomBytes } from "node:crypto";
 import { newKey, pubOf } from "./keys";
+import { recordsFetch } from "../src/vault/records";
+import { reshape } from "../src/vault/builtins";
+import { answerFrom34 } from "../src/vault/shape";
 
 export const STATE = join(import.meta.dirname, ".hub.json");
 export const VAULT = "kitchen";
@@ -22,11 +25,17 @@ export const ORG_VAULT = "techne";
 /** The person's other vaults at home, each with one applet; and Techne's vault the person isn't given. */
 export const MORE_VAULTS = [{ vault: "letters", applet: "Post", glyph: "✉" }, { vault: "pantry", applet: "Shelves", glyph: "❦" }] as const;
 export const NOT_GIVEN = "board";
-export type HubState = { origin: string; password: string; home: string; pid: number; token: string };
+export type HubState = { origin: string; password: string; home: string; pid: number; token: string; vaultPort?: number };
 /** The person's key (a throwaway, made per run), and the org's hub. */
 export type State = HubState & { key: string; techne?: HubState };
 
 const BIN = process.env.PARACHUTE_CORE || "parachute-core";
+/** PARACHUTE_CORE_FROM: an older core the hubs are made and seeded with first, then served by PARACHUTE_CORE on the same
+ *  homes: a vault the person has had, moved by the newer engine as it opens it (0.9 → schema 34, T-643). The specs then
+ *  run against the moved vaults. While setup runs on the older core its commands are that core's. */
+const FROM = process.env.PARACHUTE_CORE_FROM || null;
+let setupBin: string | null = null;
+const bin = () => setupBin ?? BIN;
 /** A free port below the ephemeral range (a machine whose ephemeral ports are nearly all held can't give one there). */
 const freePort = async (): Promise<number> => {
   for (let i = 0; i < 50; i++) {
@@ -41,8 +50,34 @@ function files(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? files(p) : [p]; });
 }
 
+/** Is this vault on schema 34 (core #247: Parachute's own records as `parachute/*` types)? Asked once per vault. */
+const schemas = new Map<string, Promise<boolean>>();
+export function onV34(state: Pick<HubState, "origin" | "token">, vault = VAULT): Promise<boolean> {
+  const key = `${state.origin} ${vault}`;
+  if (!schemas.has(key)) schemas.set(key, fetch(`${state.origin}/vault/${vault}/api/vault`, { headers: { authorization: `Bearer ${state.token}` } })
+    .then((r) => r.json()).then((b: { schema_version?: unknown }) => typeof b?.schema_version === "number" && b.schema_version >= 34, () => false));
+  return schemas.get(key)!;
+}
+/** The specs write Parachute's own records in the old shape (a tag and a blob), as the app does inside: on a schema-34
+ *  vault they go through the app's own turn (src/vault/records.ts recordsFetch), which reshapes them as the app's writes
+ *  are, and answers in the old shape. Elsewhere straight to the hub. */
+const turned = recordsFetch();
+/** The vault's admin token for a spec's clean-up, minted once per vault (a spec may remove 1,500 records). */
+const admins = new Map<string, string>();
+const adminOf = (h: HubState, vault: string) => {
+  const key = `${h.origin} ${vault}`;
+  if (!admins.has(key)) admins.set(key, mintToken(`vault:${vault}:admin`, h));
+  return admins.get(key)!;
+};
+
 export async function api(state: Pick<HubState, "origin" | "token">, method: string, path: string, body?: unknown, vault = VAULT) {
-  const r = await fetch(`${state.origin}/vault/${vault}/api/${path}`, { method, headers: { authorization: `Bearer ${state.token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const v34 = await onV34(state, vault);
+  // a spec's clean-up: on schema 34 removing one of Parachute's own records takes admin or the key that made it (core's
+  // BUILTIN_CLASS_FORBIDDEN), and a spec's records are made by several keys, so it is done as the vault's admin
+  // (a spec's own token for a vault, `{origin, token}`, is cleaned up as that hub's admin too)
+  const h = "home" in state ? state as HubState : [hubState(), hubState().techne].find((x) => x?.origin === state.origin);
+  const token = v34 && method === "DELETE" && h ? adminOf(h, vault) : state.token;
+  const r = await (v34 ? turned : fetch)(`${state.origin}/vault/${vault}/api/${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   if (r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${text.slice(0, 200)}`);
   return text ? JSON.parse(text) : null;
@@ -54,21 +89,31 @@ async function startHub(vault: string, host: string, onStarted: (h: HubState) =>
   const password = randomBytes(18).toString("base64url");
   writeFileSync(join(home, "pw"), password, { mode: 0o600 });
   const env = { ...process.env, PARACHUTE_HOME: join(home, "home") };
-  execFileSync(BIN, ["bootstrap", "--embedded", "--home", env.PARACHUTE_HOME, "--username", "owner", "--password-file", join(home, "pw"), "--vault", vault, "--json"], { env, stdio: "pipe" });
+  execFileSync(bin(), ["bootstrap", "--embedded", "--home", env.PARACHUTE_HOME, "--username", "owner", "--password-file", join(home, "pw"), "--vault", vault, "--json"], { env, stdio: "pipe" });
   const port = await freePort(), vaultPort = await freePort();
   const origin = `http://${host}:${port}`;
+  const started: HubState = { origin, password, home, pid: 0, token: "", vaultPort };
+  started.pid = await serve(started, () => onStarted(started));
+  return { ...started, token: cli(started, ["auth", "mint-token", "--scope", `vault:${vault}:write`, "--json"]).token as string };
+}
+
+/** Serve a hub's home (made by startHub) with the core in use; its pid. `onSpawned`: as soon as it runs, so teardown
+ *  can find it even if it never gets ready. */
+async function serve(h: HubState, onSpawned: () => void = () => {}): Promise<number> {
+  const env = { ...process.env, PARACHUTE_HOME: join(h.home, "home") };
+  const port = new URL(h.origin).port;
   // a clock a spec can move on (e2e/clock.ts): the hub runs on Bun, which preloads it
-  const clock = join(home, "clock");
-  const child = spawn(BIN, ["serve", "--embedded", "--home", env.PARACHUTE_HOME, "--listen", `127.0.0.1:${port}`, "--vault-listen", `127.0.0.1:${vaultPort}`],
+  const clock = join(h.home, "clock");
+  const child = spawn(bin(), ["serve", "--embedded", "--home", env.PARACHUTE_HOME, "--listen", `127.0.0.1:${port}`, "--vault-listen", `127.0.0.1:${h.vaultPort}`],
     // PARACHUTE_APP_ORIGIN: where this app is served for the specs, so a hub that hands an AI links into the app
     // (core's app-links, T-476) hands out ones a spec can open (e2e/ailinks.spec.ts)
     // PARACHUTE_DOCS_URL: a closed port, so a hub's `docs` tool answers from the copy built into core and no spec waits
     // on, or changes with, parachute.computer (e2e/airecipe.spec.ts reads the applet recipe from it)
-    { env: { ...env, PARACHUTE_HUB_ORIGIN: origin, PARACHUTE_APP_ORIGIN: `http://localhost:${process.env.E2E_PORT ?? "4173"}`, PARACHUTE_DOCS_URL: "http://127.0.0.1:9", PARACHUTE_E2E_CLOCK: clock, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload ${join(import.meta.dirname, "clock.ts")}`.trim() },
+    { env: { ...env, PARACHUTE_HUB_ORIGIN: h.origin, PARACHUTE_APP_ORIGIN: `http://localhost:${process.env.E2E_PORT ?? "4173"}`, PARACHUTE_DOCS_URL: "http://127.0.0.1:9", PARACHUTE_E2E_CLOCK: clock, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload ${join(import.meta.dirname, "clock.ts")}`.trim() },
       stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const started: HubState = { origin, password, home, pid: child.pid!, token: "" };
+  h.pid = child.pid!;
   // from here on, teardown can find the hub and its home even if the rest of setup fails
-  onStarted(started);
+  onSpawned();
   let log = "";
   child.stdout.on("data", (d) => { log += d; }); child.stderr.on("data", (d) => { log += d; });
   const until = Date.now() + 30_000;
@@ -77,13 +122,27 @@ async function startHub(vault: string, host: string, onStarted: (h: HubState) =>
     await new Promise((r) => setTimeout(r, 200));
   }
   child.unref();
-  return { ...started, token: cli(started, ["auth", "mint-token", "--scope", `vault:${vault}:write`, "--json"]).token as string };
+  return child.pid!;
 }
+
+/** Stop a hub and serve its home again with PARACHUTE_CORE (PARACHUTE_CORE_FROM made it): the newer engine moves its vaults. */
+async function moveOn(h: HubState): Promise<void> {
+  // what was asked of its vaults before the move answers for the older engine
+  for (const k of [...schemas.keys()]) if (k.startsWith(`${h.origin} `)) schemas.delete(k);
+  stop(h);
+  for (const until = Date.now() + 10_000; alive(h.pid);) {
+    if (Date.now() > until) throw new Error("the older hub didn't stop");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  setupBin = null;
+  await serve(h);
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** One `parachute-core` command against a hub of the tests, as its operator; its JSON answer. */
 export function cli(h: Pick<HubState, "home" | "origin">, args: string[]) {
   const env = { ...process.env, PARACHUTE_HOME: join(h.home, "home"), PORT: new URL(h.origin).port };
-  const out = execFileSync(BIN, args, { env, stdio: "pipe" }).toString();
+  const out = execFileSync(bin(), args, { env, stdio: "pipe" }).toString();
   try { return JSON.parse(out); } catch { return { out }; }
 }
 
@@ -108,6 +167,7 @@ export default async function globalSetup() {
   everySpecKeepsSignIns();
   const state: Partial<State> = { key: newKey() };
   const keep = () => writeFileSync(STATE, JSON.stringify(state), { mode: 0o600 });
+  setupBin = FROM;
   try {
     Object.assign(state, await startHub(VAULT, "127.0.0.1", (h) => { Object.assign(state, h); keep(); }));
     keep();
@@ -136,15 +196,48 @@ export default async function globalSetup() {
     cli(state.techne, ["vault", "create", NOT_GIVEN, "--json", "--no-mirror"]);
     await account(state.techne, "grant-access", { pubkey: pub, vault: ORG_VAULT, role: "read" });
     keep();
+    if (FROM) {
+      // both hubs, made and seeded by the older core, served from here on by the newer one, which moves their vaults
+      await moveOn(state as State); keep();
+      await moveOn(state.techne); keep();
+      const moved = await fetch(`${state.origin}/vault/${VAULT}/api/vault`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { schema_version?: unknown };
+      if (typeof moved.schema_version !== "number" || moved.schema_version < 34) throw new Error(`the vaults weren't moved to schema 34 by ${BIN}: ${JSON.stringify(moved)}`);
+      process.stdout.write(`e2e hubs: made with ${FROM}, served by ${BIN}: ${VAULT} at schema ${moved.schema_version}\n`);
+    }
   } catch (e) {
     await globalTeardown();
     throw e;
   }
 }
 
+/** Make a name a type with fields, as the vault's admin: `PUT /api/types/<name>` on schema 34 (core #247: a plain tag
+ *  takes only a description there, and refuses `fields` with 422), `PUT /api/tags/<name>` before it. */
+export async function defineType(name: string, def: Record<string, unknown>, vault = VAULT): Promise<Response> {
+  const h = hubState();
+  const admin = mintToken(`vault:${vault}:admin`, h);
+  const where = (await onV34(h, vault)) ? "types" : "tags";
+  return fetch(`${h.origin}/vault/${vault}/api/${where}/${encodeURIComponent(name)}`, { method: "PUT", headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" }, body: JSON.stringify(def) });
+}
+
 /** A token with another scope on the e2e hub (e.g. `vault:kitchen:admin`, to change what a tag is). */
 export function mintToken(scope: string, h: Pick<HubState, "home" | "origin"> = hubState(), more: string[] = []): string {
   return cli(h, ["auth", "mint-token", "--scope", scope, ...more, "--json"]).token as string;
+}
+
+/** What the hub is told of a vault's place (core's `PUT /account/vaults/<v>/brief`, from 0.9.1): `main`, so a sign-in
+ *  goes straight to it and `list-vaults` names it the person's main one. A sign-in tells the hub its vault is the main,
+ *  so a spec that signs in to a vault of its own says so first. False when the hub has no such door (before 0.9.1). */
+export async function hubMain(vault: string, main: boolean, h: Pick<HubState, "home" | "origin"> = hubState()): Promise<boolean> {
+  const res = await fetch(`${h.origin}/account/vaults/${vault}/brief`, {
+    method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${vault}:write`, h)}`, "content-type": "application/json" }, body: JSON.stringify({ main }),
+  });
+  return res.ok;
+}
+/** No main vault the hub names, among the e2e vaults: a sign-in offers them all. */
+export async function noMainVault(h: Pick<HubState, "home" | "origin"> = hubState()): Promise<boolean> {
+  let ok = true;
+  for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) ok = (await hubMain(v, false, h)) && ok;
+  return ok;
 }
 
 /** Put a hub's clock `aheadMs` ahead of the real time (e2e/clock.ts): the hub's and its vault's, and wait until both are. */
@@ -197,11 +290,23 @@ async function tools(state: Pick<HubState, "origin" | "token">, vault = VAULT): 
 export async function record(state: Pick<HubState, "origin" | "token">, verb: "create" | "update", args: Record<string, unknown>, vault = VAULT) {
   if ((await tools(state, vault)).has(`${verb}-record`)) {
     // a name the vault holds as a type goes in `types` (the record door refuses it in `tags`)
-    const kinds = await fetch(`${state.origin}/vault/${vault}/api/types`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { name: string; kind: string }[];
-    const types = new Set(kinds.filter((k) => k.kind === "type").map((k) => k.name));
+    const kinds = await fetch(`${state.origin}/vault/${vault}/api/types`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { name: string; kind?: string }[];
+    // (schema 34's /types lists only types, its rows with no kind)
+    const types = new Set(kinds.filter((k) => k.kind === "type" || k.kind === undefined).map((k) => k.name));
     const tags = Array.isArray(args.tags) ? (args.tags as string[]) : null;
     if (tags?.some((t) => types.has(t))) args = { ...args, tags: tags.filter((t) => !types.has(t)), types: tags.filter((t) => types.has(t)) };
-    const r = await mcp(state, `${verb}-record`, args, vault);
+    // on schema 34 an AI writes Parachute's own records as the hub's docs say: the built-in type, its fields at the top
+    // level (src/vault/builtins.ts reshape, the app's own map); the answer read back in the old shape, as the app reads it
+    const v34 = await onV34(state, vault);
+    if (v34 && (Array.isArray(args.tags) || Array.isArray(args.types)) && verb === "create") {
+      const shaped = reshape({ types: args.types, tags: args.tags, fields: args.fields });
+      args = { ...args, types: shaped.types, tags: shaped.tags, ...(args.fields !== undefined || shaped.types.length ? { fields: shaped.fields } : {}) };
+    } else if (v34 && verb === "update" && args.fields !== undefined && typeof args.id === "string") {
+      // a change's blob, flattened by the type of the record it changes
+      const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { types?: string[] };
+      args = { ...args, fields: reshape({ types: was.types ?? [], tags: [], fields: args.fields }).fields };
+    }
+    const r = v34 ? answerFrom34(await mcp(state, `${verb}-record`, args, vault)) : await mcp(state, `${verb}-record`, args, vault);
     const { body, fields, ...rest } = r as Record<string, unknown>;
     return { ...rest, ...(body !== undefined ? { content: body } : {}), ...(fields !== undefined ? { metadata: fields } : {}) };
   }

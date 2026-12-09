@@ -140,6 +140,9 @@ export type Rec = {
   types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own record (its settings, approvals, saved views, an applet's code): left out of what the person wrote */
   own: boolean;
+  /** read from a schema-34 vault (records.ts): Parachute's own names there are `parachute/*` types, so its working rules
+   *  are `parachute/skill` and a plain `skill` is the person's own type (applets/vault/helpers.tsx rulesTypeOf) */
+  shape?: "v34";
   /** its first words on one line, as the hub's lists carry them (a list has no body): for a line under its title */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
@@ -153,7 +156,9 @@ export type Rec = {
  *  vault names them (null: unnamed); whether it was the person themselves (any of their devices or keys) and whether
  *  it was an AI or an app of someone's own (a named key that isn't a person's own Parachute). */
 export type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
-export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> };
+export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }>;
+  /** The vault's working-rules type: its plain `skill` below schema 34 (on 34 they are `parachute/skill`, never listed). */
+  rules?: true };
 export type Version = { ix: number; at: string; actor: string | null; via: string | null;
   /** level 5: what the write was (`update`, `restore`, `delete`, …), the key's kind, the writer as a person reads it */
   op?: string; kind?: string | null; who?: string; mine?: boolean;
@@ -243,6 +248,8 @@ export type VaultsDeps = {
   pick?(accept: string[], multiple: boolean): Promise<{ name: string; type: string; bytes: ArrayBuffer }[]>;
   /** The vault's record door: `records` (core 0.9) or `notes` (0.8). */
   door(vault: string): Promise<"records" | "notes">;
+  /** Which shape the vault keeps Parachute's own records in (shape.ts), or null when it doesn't say. Absent: not asked. */
+  shape?(vault: string): Promise<"v34" | "legacy" | null>;
   watch(vault: string, type: string | null, on: (e: WatchEvent) => void): () => void;
   access(vault: string): Promise<AccessRow>;
   /** The applets in a vault, as the app lists them (names only, never their code). */
@@ -374,6 +381,7 @@ export function recOf(raw: unknown, typeNames?: ReadonlySet<string>): Rec | null
     createdAt, updatedAt, types, tags, fields: { ...fields },
     own: isAppOwn({ path, tags: [...types, ...tagsIn], extension }),
   };
+  if (raw.shape === "v34") out.shape = "v34";
   if (body !== undefined) out.body = body;
   const bodyRev = strOr(raw.body_rev);
   if (bodyRev) out.body_rev = bodyRev;
@@ -660,6 +668,10 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       const kind = r.kind === "type" || (r.kind === undefined && Object.keys(fields).length > 0) ? "type" : "tag";
       return [{ name: r.name, kind, count: typeof r.count === "number" ? r.count : 0, description: strOr(r.description), fields }];
     });
+    // a plain `skill` type is the vault's working rules only below schema 34: on 34 it is a type the person made, and
+    // an unknown shape says nothing (never relabelled on a guess)
+    const skill = out.find((t) => t.name === "skill" && t.kind === "type");
+    if (skill && (door === "notes" || (await deps.shape?.(vault).catch(() => null)) === "legacy")) skill.rules = true;
     // only the hub's answer is kept for the checks that read the names (a copy's draws one record, no more)
     if (!shows || !deps.read) typeNames.set(vault, new Set(out.filter((t) => t.kind === "type").map((t) => t.name)));
     return out;

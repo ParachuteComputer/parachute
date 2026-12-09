@@ -9,7 +9,8 @@
 // refresh its sign-in.)
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mcp, mintToken, VAULT } from "./hub";
+import { api, hubState, mcp, mintToken, onV34, record, VAULT } from "./hub";
+import { answerFrom34 } from "../src/vault/shape";
 import { signIn } from "./helpers";
 import { applyPack, checkPack, RECEIPTS, receiptRecord, refusalWords, type PackTarget } from "../src/kit/packs";
 
@@ -73,19 +74,22 @@ async function openPacks(page: Page) {
 /** An AI applying the pack over MCP with the write access a person grants: list-types, manage-types per type,
  *  create-record with if_exists "ignore" per record, the receipt last (docs: build/templates). */
 const overMcp = (state: { origin: string; token: string }): PackTarget => ({
-  types: async () => (await mcp(state, "list-types", { include_schema: true })).map((t: any) => ({ ...t, fields: t.fields ?? {} })),
+  // (schema 34 answers `{types, also}`; before it, the rows)
+  types: async () => { const r = await mcp(state, "list-types", { include_schema: true }); return (Array.isArray(r) ? r : r?.types ?? []).map((t: any) => ({ ...t, fields: t.fields ?? {} })); },
   defineType: async (name, def) => mcp(state, "manage-types", { tag: name, kind: "type", ...def }).then(() => "ok" as const, (e: Error) => {
     if (/With write access you can/.test(e.message)) return { refused: refusalWords(e.message) };
     if (/admin/.test(e.message)) return "unsupported" as const;
     throw e;
   }),
-  create: async (r) => { const x = await mcp(state, "create-record", { ...r, if_exists: "ignore" }); return { id: x.id, updatedAt: x.updatedAt ?? x.updated_at ?? null, existed: x.existed === true }; },
+  // (record(): on schema 34 a record of Parachute's own goes as the AI writes it there, its type and flat fields)
+  create: async (r) => { const x = await record(state, "create", { ...r, if_exists: "ignore" }) as any; return { id: x.id, updatedAt: x.updatedAt ?? x.updated_at ?? null, existed: x.existed === true }; },
   receipt: async (id) => {
-    const x = await mcp(state, "query-records", { id: `${RECEIPTS}${id}` }).catch(() => null);
+    const raw = await mcp(state, "query-records", { id: `${RECEIPTS}${id}` }).catch(() => null);
+    const x = raw && await onV34(state) ? answerFrom34(raw) : raw;
     const r = Array.isArray(x) ? x[0] : x?.records?.[0] ?? x;
     return r?.fields?.receipt ? { receipt: r.fields.receipt, id: r.id, updatedAt: r.updatedAt ?? null } : null;
   },
-  writeReceipt: async (r, was) => { const rec = receiptRecord(r); await (was ? mcp(state, "update-record", { id: was.id, fields: rec.fields, body: rec.body }) : mcp(state, "create-record", rec)); },
+  writeReceipt: async (r, was) => { const rec = receiptRecord(r); await (was ? record(state, "update", { id: was.id, fields: rec.fields, body: rec.body }) : record(state, "create", rec)); },
 });
 
 let byApp: Awaited<ReturnType<typeof snapshot>> | null = null;
@@ -194,20 +198,25 @@ test.describe.serial("Packs", () => {
     const app = await openPacks(page);
     await app.getByRole("button", { name: "Add Core types" }).click();
     const said = app.getByRole("region", { name: "What Core types did" });
-    await expect(said).toContainText("task is already a type here and keeps its own fields. The pack's due, project and who weren't added: adding fields to a type made elsewhere needs admin.");
+    // core 34 lets a write key add fields to a type made elsewhere (0.8 needed admin): the pack's fields join the
+    // person's own, which stay as they were
+    const adds = await onV34(hub());
+    if (adds) await expect(said).toContainText("due, project and who on task");
+    else await expect(said).toContainText("task is already a type here and keeps its own fields. The pack's due, project and who weren't added: adding fields to a type made elsewhere needs admin.");
     await expect(said).toContainText("Templates/meeting/Meeting is already a record of yours, so it stays as it is.");
     await expect(said).toContainText("meeting's date wasn't added: your type journal has a date field of its own, set up differently.");
     expect(Object.keys(((await api(hub(), "GET", "types/meeting")) as { fields: object }).fields).sort()).toEqual(["people", "project"]);
     await shot(page, "05-own-task-kept");
     const task = (await api(hub(), "GET", "types/task")) as { description: string; fields: Record<string, { enum?: string[] }> };
     expect(task.description).toBe("Mine");
-    expect(Object.keys(task.fields).sort()).toEqual(["priority", "status"]);
+    expect(Object.keys(task.fields).sort()).toEqual(adds ? ["due", "priority", "project", "status", "who"] : ["priority", "status"]);
     expect(task.fields.status.enum).toEqual(["open", "closed"]);
     expect((await api(hub(), "GET", `records/${encodeURIComponent("Templates/meeting/Meeting")}`)).body).toBe("My own meeting notes.\n");
     const receipt = (await api(hub(), "GET", `records/${encodeURIComponent(`${RECEIPTS}core-types`)}`)).fields.receipt;
-    expect(Object.keys(receipt.made.types).sort()).toEqual(["meeting", "person", "project", "template"]);
+    expect(Object.keys(receipt.made.types).sort()).toEqual(adds ? ["meeting", "person", "project", "task", "template"] : ["meeting", "person", "project", "template"]);
     expect(receipt.made.records.map((r: { path: string }) => r.path)).not.toContain("Templates/meeting/Meeting");
-    expect(receipt.skipped.join(" ")).toContain("task is already a type here");
+    if (adds) expect(receipt.made.types.task.sort()).toEqual(["due", "project", "who"]);
+    else expect(receipt.skipped.join(" ")).toContain("task is already a type here");
   });
 
   test("on a server where write can't define a type yet, Add a pack says so and writes nothing", async ({ page }) => {

@@ -20,7 +20,7 @@ export type Other = { ref: string; name: string; host: string; mine: boolean; ma
 export const mayChange = (v: Pick<Held, "mine" | "level" | "may" | "cloud">) =>
   v.mine || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
-export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
+export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec>; rules?: true };
 export type WordsSkills = { state: "not_followed" | "followed" | "changed"; rev?: string | null; followed_rev?: string; count?: number; at?: string };
 export type WordsInfo = { for: string | null; main: boolean; shared: boolean; skills?: WordsSkills };
 export type WorkingRulesStatus = { state: "using" | "changed" | "not_using" | "unknown"; label: string; at?: string };
@@ -28,6 +28,8 @@ export type WorkingRulesSnapshot = { supported: boolean; rev: string | null; cou
 export type Rec = { id: string; path: string; extension?: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own (its settings, approvals, saved views): out of Lately and search unless asked for; absent from an older app */
   own?: boolean;
+  /** read from a schema-34 vault (modules/vaults.ts recOf): its working rules are `parachute/skill` (`rulesTypeOf`) */
+  shape?: "v34";
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
@@ -62,9 +64,6 @@ export const kindOf = (s: Spec | undefined, v?: unknown) => {
   return t === "boolean" ? "yesno" : t === "integer" || t === "number" ? "number" : t === "date" ? "date" : t === "array" ? "list" : "text";
 };
 export const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
-/** Working rules are the vault's `skill` type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
- *  recOf): a plain #skill tag is only a tag. */
-export const isWorkingRule = (r: Pick<Rec, "types">) => r.types.includes("skill");
 /** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
  *  the same). */
 export const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
@@ -120,10 +119,23 @@ export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").repla
  *  AI may do, nothing more. The module, its guards and every screen stay; `true` shows them again. Cloud keeps the same
  *  switch (Cloud #520). */
 export const SHOW_WORKING_RULES_UI = false;
-export const label = (name: string) => (name === "skill" && SHOW_WORKING_RULES_UI ? "working rules" : name.replace(/_/g, " "));
+/** A type's name as a person reads it. A schema-34 vault's `parachute/skill` is its working rules, said so when they show,
+ *  and plain "skill" while they are hidden (never its machine name); a plain `skill` there is the person's own type. */
+export const label = (name: string) => (name === "parachute/skill" ? (SHOW_WORKING_RULES_UI ? "working rules" : "skill") : name.replace(/_/g, " "));
+/** The type that makes a record working rules in its vault: `parachute/skill` on a schema-34 vault (the record says so,
+ *  modules/vaults.ts recOf), plain `skill` before it. On 34 a plain `skill` is the person's own type, shown as it is. */
+export const rulesTypeOf = (r: Pick<Rec, "shape">) => (r.shape === "v34" ? "parachute/skill" : "skill");
+/** Working rules are the vault's skill type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
+ *  recOf): a plain #skill tag is only a tag. */
+export const isWorkingRule = (r: Pick<Rec, "types" | "shape">) => r.types.includes(rulesTypeOf(r));
+/** A type as a person reads it in the vault's list of them: its working-rules type (modules/vaults.ts) as "working rules",
+ *  when they show. */
+export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW_WORKING_RULES_UI ? "working rules" : label(t.name));
+/** A record's type as a person reads it: its vault's working-rules type as "working rules", when they show. */
+export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
-export function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
+export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {
   // a link reads as its words (a wikilink by its note's name, not its folder); a name keeps its own underscores
   // (a link the hub's preview cut off before its end can't say its name yet: it reads "…")
   const flat = (x: string) => x.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a.split("/").pop() ?? a).replace(/!?\[\[[^\]]*$/, " …").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(^|\s)#{1,6}\s+/g, "$1")
@@ -137,7 +149,7 @@ export function wordsOf(r: { title: string; preview?: string; types: string[] })
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map(label), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+  return [...r.types.map((t) => typeLabel(t, r)), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */

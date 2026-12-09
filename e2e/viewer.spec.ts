@@ -2,7 +2,7 @@
 // card; your vaults, a type's records as a table, a record opened, a field changed (and the vault holds the new value),
 // a record an AI writes appearing while it is open; and a record no other applet opens opening in it.
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, record, VAULT } from "./hub";
+import { api, hubState, mintToken, onV34, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -270,7 +270,9 @@ test.describe("Vault", () => {
     await v.getByRole("button", { name: "Make" }).click();
     await expect(v.getByRole("article", { name: "First seedling" })).toBeVisible();
     const types = await api(hub(), "GET", "types");
-    expect(types.some((t: { name: string; kind: string }) => t.name === "seedling" && t.kind === "type")).toBe(true);
+    // (schema 34's /types lists only types, its rows with no kind)
+    const v34 = await onV34(hub());
+    expect(types.some((t: { name: string; kind?: string }) => t.name === "seedling" && (t.kind === "type" || (v34 && t.kind === undefined)))).toBe(true);
     // Sharing: Revoke asks on the app's own sheet; yes takes an applet's access back here (Vault itself is Parachute's
     // own: it has no grant to take back, docs/design/PARACHUTE-SOURCE.md)
     await page.goto(`/v/${VAULT}?with=vault`);

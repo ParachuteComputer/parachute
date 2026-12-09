@@ -8,7 +8,7 @@ import { saveVault, type VaultRecord } from "./store";
 import { clientFor, dropClient } from "./client";
 import { dropAllKept } from "./readCache";
 import { forgetDoors } from "./records";
-import { forgetShapes, queryTo34, shapeOf, shapeOfVersion, writeTo34 } from "./shape";
+import { forgetShapes, queryTo34, shapeAgain, shapeOf, shapeOfVersion, shapeSure, writeTo34 } from "./shape";
 import { marked, reshape, typedFor } from "./builtins";
 import { fakeV34 } from "./fakeV34.testlib";
 import { readApplets } from "../applet/useApplets";
@@ -60,6 +60,19 @@ describe("the shape is the engine's schema_version", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(await shapeOf(v.api, null, restored.fetch)).toBe("legacy");
     expect(localStorage.getItem("parachute.shapes.v1")).toBe("{}");
+  });
+
+  it("a 404 is an engine from before the route, unless the vault was found on 34: then it is no answer, and 34 stays", async () => {
+    const v = fakeV34();
+    const gone = (async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
+    expect(await shapeSure(v.api, null, gone)).toBe("legacy");
+    forgetShapes();
+    localStorage.setItem("parachute.shapes.v1", JSON.stringify({ [v.api]: 34 }));
+    expect(await shapeOf(v.api, null, gone)).toBe("v34");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await shapeOf(v.api, null, gone)).toBe("v34");
+    expect(await shapeAgain(v.api, null, gone)).toBeNull();
+    expect(JSON.parse(localStorage.getItem("parachute.shapes.v1")!)).toEqual({ [v.api]: 34 });
   });
 });
 
@@ -268,12 +281,54 @@ describe("writes on a schema-34 vault", () => {
   });
 });
 
+describe("a list that names nothing, on schema 34 (T-643)", () => {
+  it("lists a person's notes, applets, components and working rules, and leaves out the app's plumbing and the types the person hid", async () => {
+    const v = fakeV34();
+    v.plant({ path: "Notes/Groceries", body: "eggs" });
+    v.plant(captureNew());
+    v.plant({ path: "Guides/How we work", types: ["parachute/skill"], fields: { description: "how" } });
+    v.plant({ path: "Parachute/Settings", types: ["parachute/settings"] });
+    v.plant({ path: "Diary/Today", types: ["secret"] });
+    v.hide("secret");
+    const rows = await on(v).queryNotes({ limit: 50 });
+    expect(rows.map((r) => r.path).sort()).toEqual(["Applets/Capture", "Guides/How we work", "Notes/Groceries"].sort());
+  });
+  it("the person's hidden types are asked for only by a list that names nothing, and only rows that say hidden count", async () => {
+    const v = fakeV34();
+    v.plant({ path: "Notes/Groceries", body: "eggs", types: ["shopping"] });
+    const c = on(v);
+    await c.queryNotes({ tag: ["shopping"], limit: 5 });
+    expect(v.seen.some((x) => x.startsWith("GET /types"))).toBe(false);
+    // an engine that answers every type to ?hidden=true (none say hidden) hides nothing
+    const loose = fakeV34();
+    loose.plant({ path: "Notes/Groceries", body: "eggs", types: ["shopping"] });
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("/types?hidden=true") ? Response.json([{ name: "shopping" }]) : loose.fetch(input, init)) as typeof fetch;
+    forgetShapes(); dropClient(rec.key);
+    vi.stubGlobal("fetch", f);
+    expect((await clientFor(rec).queryNotes({ limit: 5 })).map((r) => r.path)).toEqual(["Notes/Groceries"]);
+  });
+});
+
 describe("the wire words", () => {
   it("a platform name asked for as a tag is asked for as its type; any other stays a tag", () => {
     expect(queryTo34(new URLSearchParams("tag=parachute-bundle,parachute-app&limit=5")).toString()).toBe("limit=5&type=parachute%2Fbundle");
     expect(queryTo34(new URLSearchParams("tag=applet,pinned")).toString()).toBe("tag=pinned&type=parachute%2Fapplet");
-    expect(queryTo34(new URLSearchParams("exclude_tag=parachute-view")).toString()).toBe("exclude_type=parachute%2Fview");
+    expect(queryTo34(new URLSearchParams("tag=x&exclude_tag=parachute-view")).toString()).toBe("tag=x&exclude_type=parachute%2Fview");
     expect(queryTo34(new URLSearchParams("tag=book")).toString()).toBe("tag=book");
+  });
+
+  it("a list that names nothing lists applets, components and working rules as before 34, and none of the app's plumbing", () => {
+    // schema 34 leaves every hidden type's records out of such a list, and all of Parachute's own types are hidden
+    const q = queryTo34(new URLSearchParams("order_by=updated_at&limit=61&exclude_type=recipe"));
+    expect(q.get("include_hidden")).toBe("true");
+    const out = q.get("exclude_type")!.split(",");
+    expect(out).toContain("recipe");
+    for (const t of ["parachute/settings", "parachute/bundle", "parachute/pointer", "parachute/held", "guide", "template"]) expect(out, t).toContain(t);
+    for (const t of ["parachute/applet", "parachute/component", "parachute/skill"]) expect(out, t).not.toContain(t);
+    // a list that names what it wants is the hub's to answer as asked
+    for (const named of ["tag=book", "type=recipe", "path_prefix=Notes", "path=Notes/a", "include_hidden=false", "near%5Bnote_id%5D=x"]) {
+      expect(queryTo34(new URLSearchParams(named)).has("include_hidden") && !named.startsWith("include_hidden"), named).toBe(false);
+    }
   });
 
   it("a batch is reshaped item by item; a change of names moves an old parachute- name to the types", () => {

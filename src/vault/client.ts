@@ -9,7 +9,7 @@ import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, markWritten } from "./readCache";
 import { forgetWriters } from "./writersKept";
-import { noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
+import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
  *  call, so a change of whose it is applies at once. */
@@ -143,7 +143,7 @@ export function shapedLive(c: VaultClient, vaultUrl: string): VaultClient {
       ...(handlers.onUpsert ? { onUpsert: (n: unknown) => { noteOwn(vaultApi, n); handlers.onUpsert!(n as never); } } : {}),
     } as typeof handlers, opts);
     const row = (n: unknown) => (noteOwn(vaultApi, n), n && typeof n === "object" && !Array.isArray(n) ? rowFrom34(n as Record<string, unknown>, vaultApi) : n) as never;
-    return live(queryTo34(toNotesSearchParams(query)), {
+    return live(queryTo34(toNotesSearchParams(query), true, hiddenTypesNow(vaultApi)), {
       ...handlers,
       ...(handlers.onSnapshot ? { onSnapshot: (ns: unknown[]) => handlers.onSnapshot!((ns ?? []).map(row)) } : {}),
       ...(handlers.onUpsert ? { onUpsert: (n: unknown) => handlers.onUpsert!(row(n)) } : {}),

@@ -2,7 +2,7 @@
 // record here is one a newer Parachute would write; this build is the older app. It says "Update Parachute to open …"
 // and runs nothing of them, where it used to ask for and run code it couldn't draw, or hide the applet.
 import { expect, test, type Page } from "./test";
-import { api, hubState, record, VAULT } from "./hub";
+import { api, hubState, onV34, record, VAULT } from "./hub";
 import { installApplet, ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -41,6 +41,9 @@ test("a record that needs a newer app is listed, and says to update instead of a
 });
 
 test("a manifest with a key this app doesn't know is listed and says to update, not hidden or refused", async ({ page }) => {
+  // on schema 34 an applet's manifest is its record's flat fields: a key this app doesn't know is a field like any other
+  // (a newer applet says so with `needs`, the test above)
+  test.skip(await onV34(hubState()), "schema 34 keeps no manifest blob for an unknown key to sit in");
   const later = await installApplet("journal", {}, (r) => ({ ...r, path: "Applets/Later notes", fields: { ...r.fields, applet: { ...(r.fields.applet as object), id: "later-notes", name: "Later notes", later: { anything: true } } } }));
   try {
     await openChip(page, /Later notes/);

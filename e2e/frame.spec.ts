@@ -4,7 +4,7 @@
 // stops gives way to the built-in one; and a hostile frame from the vault is as sealed as the built-in one.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mcp, VAULT } from "./hub";
+import { api, hubState, mcp, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -19,7 +19,8 @@ async function cleanUp() {
 }
 test.beforeEach(cleanUp);
 test.afterEach(cleanUp);
-const write = (content: string, path = "Parachute/Frame") => mcp(hubState(), "create-note", { path, extension: "tsx", tags: ["parachute-frame"], content });
+// (an AI writes as its hub's tools take it: record() writes a schema-34 vault's built-in type, parachute/frame)
+const write = (content: string, path = "Parachute/Frame") => record(hubState(), "create", { path, extension: "tsx", tags: ["parachute-frame"], body: content });
 
 test("Make this mine copies the built-in frame into the home vault as one record, and runs it", async ({ page }) => {
   await page.goto("/settings/you");
@@ -27,7 +28,9 @@ test("Make this mine copies the built-in frame into the home vault as one record
   await page.getByRole("button", { name: "Make this mine" }).click();
   await expect(status(page)).toHaveText("Your frame runs: Parachute/Frame.");
   const [rec] = await frameNotes();
-  expect(rec).toMatchObject({ path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"] });
+  expect(rec).toMatchObject({ path: "Parachute/Frame", extension: "tsx" });
+  // (on schema 34 its type too, which a notes row lists among its tags)
+  expect(rec.tags.filter((t) => t !== "parachute/frame")).toEqual(["parachute-frame"]);
   expect(rec.content).toBe(DEFAULT);
   expect(rec.metadata.frame?.based_on).toMatch(/^tsx:[0-9a-f]{64}$/);
   await page.goto(`/v/${VAULT}?with=vault`);
@@ -80,7 +83,7 @@ test("a frame an agent writes into the home vault asks first; the built-in one r
 
 test("a newer built-in frame is offered in Settings, never written over theirs", async ({ page }) => {
   const mine = DEFAULT.replace("export default function Frame()", "// mine\nexport default function Frame()");
-  const made = await mcp(hubState(), "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"], content: mine, metadata: { frame: { based_on: "tsx:an-older-built-in" } } });
+  const made = await record(hubState(), "create", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"], body: mine, fields: { frame: { based_on: "tsx:an-older-built-in" } } });
   await page.goto("/applets");
   await page.getByRole("button", { name: "Use it" }).click();
   await expect(frameEl(page)).toHaveAttribute("data-frame", "vault");

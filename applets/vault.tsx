@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, rulesTypeOf, typeLabel, typeTitle, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -191,7 +191,7 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
     <Page title="Vaults" className="vlt" aside={main ? <Button kind="primary" onClick={() => write(main.key)}>New note</Button> : undefined}>
       <Search label="Search all vaults" placeholder="Search all vaults" onSearch={setTerm} live={300} />
       {found ? (found.length
-        ? <List label="Found" rows={found.map(({ v, r }) => ({ key: `${v.key}|${r.id}`, title: r.title, meta: [v.name, ...r.types].join(" · "), aside: when.short(r.updatedAt), onPress: () => onRecord(v.key, r.id) }))} />
+        ? <List label="Found" rows={found.map(({ v, r }) => ({ key: `${v.key}|${r.id}`, title: r.title, meta: [v.name, ...r.types.map((t) => typeLabel(t, r))].join(" · "), aside: when.short(r.updatedAt), onPress: () => onRecord(v.key, r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : <>
           {yours.some((l) => !l.hidden) && <List label="Yours" rows={rows(yours)} />}
@@ -811,13 +811,13 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
     <Page title="Types and tables" wide className="vlt" onRefresh={load}>
       <Search label={`Search ${v.name}`} placeholder={`Search ${v.name}`} onSearch={setTerm} live={300} />
       {found ? (found.length
-        ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types, whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
+        ? <List label="Found" rows={found.map((r) => ({ key: r.id, title: r.title, meta: [...r.types.map((t) => typeLabel(t, r)), whereOf(r)].filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
         : <Empty>Nothing matches.</Empty>)
         : failed ? <ReadProblem error={failed} v={v} onRetry={load}>{`${v.name} couldn't be read`}</ReadProblem>
         : !types ? <Loading />
         : <div className="cols two">
             <section>
-              {typed.length ? <List label="Types" rows={typed.map((t) => ({ key: t.name, title: label(t.name), meta: Object.keys(t.fields ?? {}).map(label).join(" · ") || t.description || "", aside: String(t.count), onPress: () => openType(t.name), data: { type: t.name } }))} />
+              {typed.length ? <List label="Types" rows={typed.map((t) => ({ key: t.name, title: typeTitle(t), meta: Object.keys(t.fields ?? {}).map(label).join(" · ") || t.description || "", aside: String(t.count), onPress: () => openType(t.name), data: { type: t.name } }))} />
                 : <Empty>No types yet. A type is a kind of record (a book, a task) with fields of its own. Add a pack to start with people, projects, meetings and tasks, or bring in your Notion workspace.</Empty>}
               {canWrite && <Field label="New type" placeholder="A name, like book" action="Make" onAction={makeType} />}
               {/* packs (T-476, docs/PACKS.md): types, templates and views added with one tap */}
@@ -834,7 +834,7 @@ function VaultScreen({ v, openType, open, packs }: { v: Held; openType: (t: stri
               {tags.length > 0 && <List label="Tags" rows={tags.slice(0, 30).map((t) => ({ key: t.name, title: `#${t.name}`, aside: String(t.count), onPress: () => openType(`#${t.name}`) }))} />}
               {own
                 ? <>
-                    <List label="Parachute's own" rows={(owned ?? []).map((r) => ({ key: r.id, title: r.title, meta: r.types.join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
+                    <List label="Parachute's own" rows={(owned ?? []).map((r) => ({ key: r.id, title: r.title, meta: r.types.filter((t) => !t.startsWith("parachute/")).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))} />
                     {owned === null ? <Loading /> : <p className="lede">{owned.length ? `What Parachute keeps for itself here: its settings, your bars and saved views${ownedCut ? " (the newest of them)" : ""}. Parachute changes these, not you.` : "Parachute keeps nothing of its own here."}</p>}
                   </>
                 : null}
@@ -849,6 +849,8 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const isTag = type.startsWith("#");
   const name = isTag ? type.slice(1) : type;
   const [spec, setSpec] = useState<TypeRow | null>(null);
+  // the type as the person reads it: the vault's working-rules type (its plain skill below schema 34) as "working rules"
+  const nameSaid = spec?.name === name ? typeTitle(spec) : label(name);
   // the type's fields have been asked for (answered or not): which filters are text is known only then
   const [specKnown, setSpecKnown] = useState<string | null>(null);
   const [views, setViews] = useState<View[]>([]);
@@ -957,10 +959,10 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
   const count = rows && whole ? rows.length : spec?.count;
   useEffect(() => { if (rows && whole) setSpec((s) => (s && s.count !== rows.length ? { ...s, count: rows.length } : s)); }, [rows, whole]);
   return (
-    <Page title={isTag ? `#${name}` : label(name)} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt" onRefresh={() => load(true)}>
+    <Page title={isTag ? `#${name}` : nameSaid} kicker={`${v.name}${count != null ? ` · ${count} ${count === 1 ? "record" : "records"}` : ""}`} wide className="vlt" onRefresh={() => load(true)}>
       {views.length > 0 && <Tabs label="Views" tabs={viewTabs} current={view.id ?? (view.name === "All" ? "All" : "")} onChange={(k) => setView(k === "All" ? PLAIN : views.find((w) => w.id === k) ?? PLAIN)} />}
       <div className="bar">
-        <div className="grow"><Search label={`Search ${label(name)}`} placeholder={`Search ${label(name)}`} onSearch={setTerm} live={300} /></div>
+        <div className="grow"><Search label={`Search ${nameSaid}`} placeholder={`Search ${nameSaid}`} onSearch={setTerm} live={300} /></div>
         <Button small kind={panel === "filter" || view.where.length ? "primary" : "plain"} onClick={() => setPanel(panel === "filter" ? "" : "filter")}>{view.where.length ? `Filter · ${view.where.length}` : "Filter"}</Button>
         <Button small kind={panel === "group" || view.group ? "primary" : "plain"} onClick={() => setPanel(panel === "group" ? "" : "group")}>{view.group ? `Group · ${label(view.group)}` : "Group"}</Button>
         <Button small onClick={() => setView((w: View) => ({ ...w, layout: layout === "table" ? "list" : "table", picked: true }))}>{layout === "table" ? "List" : "Table"}</Button>
@@ -972,18 +974,18 @@ function TypeScreen({ v, type, record, open, follow, readAt }: { v: Held; type: 
         <section>
           {failed ? <Problem error={failed} onRetry={load}>These records couldn't be read</Problem>
             : rows === null || shownRows === null ? <Loading />
-            : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${label(name)} records yet.`}</Empty>
+            : !shownRows.length ? <><Empty>{term || view.where.length ? (more && words.length ? "Nothing matches among the records read so far." : "Nothing matches.") : `No ${nameSaid} records yet.`}</Empty>
               {more && <div className="acts"><Button small onClick={next} disabled={busy}>Read more</Button></div>}</>
             : layout === "list"
-              ? <List label={label(name)} hideLabel rows={shownRows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
+              ? <List label={nameSaid} hideLabel rows={shownRows.map((r) => ({ key: r.id, title: r.title, current: r.id === record, meta: cols.slice(0, 3).map((c) => shownAs(spec?.fields?.[c], r.fields[c])).filter(Boolean).join(" · "), aside: when.short(r.updatedAt), onPress: () => open(r.id) }))}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />
-              : <Table label={label(name)} columns={columns} sort={view.group ? undefined : view.sort ?? undefined} onSort={(k) => sortBy(k === "updated" ? "updated" : k)}
+              : <Table label={nameSaid} columns={columns} sort={view.group ? undefined : view.sort ?? undefined} onSort={(k) => sortBy(k === "updated" ? "updated" : k)}
                   {...(groups ? { groups: groups.map((g) => ({ key: g.key, label: g.label, count: g.rows.length, rows: g.rows.map(tableRow) })) } : { rows: shownRows.map(tableRow) })}
                   more={more ? { label: "More", onPress: next, busy } : undefined} />}
           {/* a text filter narrows only what was read: said while the hub has more */}
           {words.length > 0 && more && !!shownRows?.length && <p className="note-meta">Matches among the records read so far. More reads more.</p>}
-          {canWrite && <Field label={`New ${isTag ? `#${name}` : label(name)}`} placeholder="Its name" action="Add" onAction={add} />}
-          {canWrite && template && <p className="note-meta">A new {label(name)} starts from the template {template.title}.</p>}
+          {canWrite && <Field label={`New ${isTag ? `#${name}` : nameSaid}`} placeholder="Its name" action="Add" onAction={add} />}
+          {canWrite && template && <p className="note-meta">A new {nameSaid} starts from the template {template.title}.</p>}
           {canWrite && (view.where.length > 0 || view.group || view.sort || view.layout !== "table") && !view.id && <Field label="Save this view" placeholder="A name for it" action="Save" onAction={saveView} />}
         </section>
         {record && <aside className="side"><div className="paper"><RecordView key={record} v={v} id={record} open={(id) => open(id)} follow={follow} scrollTo={readAt && readAt.id === record ? readAt.scroll : null} /></div></aside>}
@@ -1457,7 +1459,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
       <div className="chips">
         {workingRule && <span className="chip type">Working rules</span>}
-        {r.types.filter((t) => !workingRule || t !== "skill").map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.types.filter((t) => !workingRule || t !== rulesTypeOf(r)).map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
         {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null

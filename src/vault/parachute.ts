@@ -178,13 +178,13 @@ export const LIST_VAULTS_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: 
 /** The tags of the records that make a vault the person's home: their settings (homeSettings.ts), else their app record
  *  (apps.ts; `parachute-app`, being renamed `parachute-bundle`). */
 export const HOME_TAGS = ["parachute-settings", "parachute-app", "parachute-bundle"] as const;
-/** The same records on a schema-34 vault (vault/builtins.ts). The body below still names the old tags: it is signed as
- *  written (src-tauri/src/door.rs), and both shapes answer them. */
+/** The same records on a schema-34 vault (vault/builtins.ts). The body below names both: a schema-34 vault answers the
+ *  old tags with nothing (core a5058d8c, T-643), an older one has no record under the new names. */
 export const HOME_TYPES = ["parachute/settings", "parachute/bundle"] as const;
 /** The second call a sign-in makes on the account MCP, beside the listing: which of the person's vaults hold those
  *  records (`query-notes` across every vault the token reaches, at most 50 rows each: the hub's lean rows, with path,
  *  tags and a short preview, no content and no fields). The key signs this same body (src-tauri/src/door.rs). */
-export const HOME_RECORDS_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "query-notes", arguments: { tag: [...HOME_TAGS], include_content: false, include_metadata: false, limit: 50 } } });
+export const HOME_RECORDS_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "query-notes", arguments: { tag: [...HOME_TAGS, ...HOME_TYPES], include_content: false, include_metadata: false, limit: 50 } } });
 
 /** Of `among`, the one vault that holds the person's settings, else the one that holds an app record; null when none
  *  does, when two do (a hub the person runs may hold someone else's settings too: they pick), or when the answer can't

@@ -21,7 +21,17 @@ jobs:
           - core: "0.8.0"
           - core: "c84c16b04a56e2e669460af088980b327f745aff"   # 0.9.0-pre.2 plus the folder aggregate (parachute-core#188) and its folders under a folder (#194), branch uni/t476-folder-under-on-pre2; move to the release that has them
             next: "1"
-    name: web (core ${{ matrix.core }})
+          # schema 34 (core #247, T-643 Phase 2): Parachute's own records as `parachute/*` types, working rules as
+          # `parachute/skill`, a plain `applet`/`skill` refused; the app reads both shapes (src/vault/shape.ts). Move to the
+          # release that carries it.
+          - core: "a5058d8cf08334c3916c255aea9dbd46e104f4c7"
+            next: "1"
+          # the same, on vaults the 0.9 leg's core made and seeded, then opened by schema 34 (moved as they open: e2e/hub.ts
+          # PARACHUTE_CORE_FROM): a person's own vault after the update, not only a fresh one
+          - core: "a5058d8cf08334c3916c255aea9dbd46e104f4c7"
+            from: "c84c16b04a56e2e669460af088980b327f745aff"
+            next: "1"
+    name: web (core ${{ matrix.core }}${{ matrix.from && format(' from {0}', matrix.from) || '' }})
     runs-on: ubuntu-latest
     # (about 36 min on next by 12-02: the specs in Chromium, then the applet frame in WebKit; a slower runner took 40
     # and was cut off one spec from the end three times on one PR, T-476)
@@ -52,6 +62,11 @@ jobs:
       - uses: ./.github/actions/core
         with:
           core: ${{ matrix.core }}
+      - uses: ./.github/actions/core
+        if: matrix.from
+        with:
+          core: ${{ matrix.from }}
+          env: PARACHUTE_CORE_FROM
       # the bridge needs the record door and person-scoped tokens: core 0.9 (0.9.0-pre.1 is what Aaron's hub runs) and next
       - name: People CardDAV bridge end to end (a real hub, DAVx5's requests)
         if: matrix.core != '0.8.0'
@@ -64,7 +79,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report-${{ matrix.core }}
+          name: playwright-report-${{ matrix.core }}${{ matrix.from && '-migrated' || '' }}
           path: |
             playwright-report
             test-results
@@ -118,6 +133,11 @@ jobs:
         include:
           - core: "0.8.0"
           - core: "c84c16b04a56e2e669460af088980b327f745aff"   # 0.9.0-pre.2 plus the folder aggregate (parachute-core#188) and its folders under a folder (#194), branch uni/t476-folder-under-on-pre2; move to the release that has them
+            next: "1"
+          # schema 34 (core #247, T-643 Phase 2): Parachute's own records as `parachute/*` types, working rules as
+          # `parachute/skill`, a plain `applet`/`skill` refused; the app reads both shapes (src/vault/shape.ts). Move to the
+          # release that carries it.
+          - core: "a5058d8cf08334c3916c255aea9dbd46e104f4c7"
             next: "1"
     name: shell (core ${{ matrix.core }})
     runs-on: ubuntu-latest

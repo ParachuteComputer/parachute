@@ -17,11 +17,17 @@
 // the bundle's `publishers` line; --parachute none takes it out. On --bar and --start, `parachute:vault` names one. As the app does, a new record takes the names the vault already uses (the older
 // ones, which builds from before 11-20 read, until one is under the newer). (--app and --app-name are their older names, read until 2026-12-20.)
 //
+// On a schema-34 vault (core 0.9.2: `GET /api/vault` says `schema_version` 34 or more) the records are written as the
+// app writes them there, each a `parachute/*` type with its fields at the top level (src/vault/builtins.ts reshape),
+// and read back the way the script reads the older shape (unshape).
+//
 // The token is a vault write token (`parachute auth mint-token --scope vault:<vault>:write`). A record already at an
 // applet's path is updated in place (its code and fields), so running it again changes only what changed. Each applet
 // still asks the person on its card before it runs; changed code or a changed server asks again.
 import { readFileSync } from "node:fs";
 import { appletRecord, withImports, type AppletRecord } from "../applets/record.ts";
+// the app's one map between the two shapes of Parachute's own records (docs/design/SHAPES.md): pure, so Node reads it
+import { reshape, typeOfLegacy, unshape } from "../src/vault/builtins.ts";
 const defaults = JSON.parse(readFileSync(new URL("../src/shell/default-bundles.json", import.meta.url), "utf8")) as { id: string; name?: string; bar?: unknown[] }[];
 const shipped = defaults.map((b) => b.id);
 // Parachute's own applets and where they are published: as src/applet/parachuteSource.ts has them (it imports the
@@ -65,7 +71,7 @@ function args(argv: string[]): Args {
   return a;
 }
 
-type Row = { id: string; path: string; updatedAt?: string; content?: string; metadata?: Record<string, unknown>; tags?: string[] };
+type Row = { id: string; path: string; updatedAt?: string; content?: string; metadata?: Record<string, unknown>; tags?: string[]; types?: string[] };
 
 function hubApi(a: Args) {
   const base = `${a.hub}/vault/${a.vault}`;
@@ -78,19 +84,32 @@ function hubApi(a: Args) {
   }
   let toolNames: Set<string> | null = null;
   const tools = async () => toolNames ??= new Set((await (await fetch(`${base}/mcp`, { method: "POST", headers: { ...auth, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) })).json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name));
+  // the vault's shape, asked once (src/vault/shape.ts): 34 or more is the new one
+  let shape: Promise<boolean> | null = null;
+  const v34 = () => shape ??= fetch(`${base}/api/vault`, { headers: auth }).then((r) => (r.ok ? r.json() : null)).then((b: { schema_version?: unknown } | null) => typeof b?.schema_version === "number" && b.schema_version >= 34, () => false);
+  // a row read on 34, as the script reads the older shape: its old name among its tags, its blob rebuilt; its types kept
+  const read = async (rows: Row[]) => (await v34()) ? rows.map((x) => { const u = unshape({ types: x.types, tags: x.tags, fields: x.metadata }); return { ...x, tags: u.tags, metadata: u.fields }; }) : rows;
   return {
+    v34,
     async find(path: string): Promise<Row | null> {
       const r = await fetch(`${base}/api/notes?path_prefix=${encodeURIComponent(path)}&include_content=true&include_metadata=true&limit=20`, { headers: auth });
       if (!r.ok) throw new Error(`reading ${path}: ${r.status}`);
-      return ((await r.json()) as Row[]).find((x) => x.path === path || x.path === `${path}.md`) ?? null;
+      return (await read((await r.json()) as Row[])).find((x) => x.path === path || x.path === `${path}.md`) ?? null;
     },
     async findTag(tag: string): Promise<Row[]> {
-      const r = await fetch(`${base}/api/notes?tag=${encodeURIComponent(tag)}&include_metadata=true&limit=20`, { headers: auth });
+      // on 34 an old name is asked for as its type (the old name finds nothing there)
+      const name = (await v34()) ? typeOfLegacy(tag) ?? tag : tag;
+      const r = await fetch(`${base}/api/notes?tag=${encodeURIComponent(name)}&include_metadata=true&limit=20`, { headers: auth });
       if (!r.ok) throw new Error(`reading #${tag}: ${r.status}`);
-      return r.json() as Promise<Row[]>;
+      return read((await r.json()) as Row[]);
     },
-    /** Create or update in record words where the hub has them (0.9), else note words (0.8). */
-    async write(verb: "create" | "update", x: Record<string, unknown>) {
+    /** Create or update in record words where the hub has them (0.9), else note words (0.8). On 34 in its shape: a new
+     *  record's names and blob reshaped, a change's blob flattened by the type of the record it changes (`was`). */
+    async write(verb: "create" | "update", x: Record<string, unknown>, was: Row | null = null) {
+      if (await v34()) {
+        const shaped = reshape({ types: verb === "create" ? x.types : was?.types, tags: verb === "create" ? x.tags : [], fields: x.fields });
+        x = verb === "create" ? { ...x, types: shaped.types, tags: shaped.tags, fields: shaped.fields } : { ...x, ...(x.fields !== undefined ? { fields: shaped.fields } : {}) };
+      }
       const record = (await tools()).has(`${verb}-record`);
       if (record) return call(`${verb}-record`, x);
       const { body, fields, ...rest } = x;
@@ -119,7 +138,7 @@ async function main() {
     // `needs` (the oldest app it runs on, docs/design/VERSIONS.md) is the code's: one it no longer says goes (the hub
     // merges fields, so it is removed with null)
     const dropNeeds = fieldsWere.needs !== undefined && rec.fields.needs === undefined ? { needs: null } : {};
-    if (a.apply) await api.write("update", { id: was.id, body: rec.body, fields: { ...fieldsWere, ...dropNeeds, ...rec.fields }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) });
+    if (a.apply) await api.write("update", { id: was.id, body: rec.body, fields: { ...fieldsWere, ...dropNeeds, ...rec.fields }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) }, was);
   }
   const own = (n: string) => { const o = n.startsWith("parachute:") ? n.slice(10) : null; if (o !== null && !OFFICIAL_NAMES.includes(o)) throw new Error(`no applet ${n}`); return o; };
   const place = (n: string) => { if (own(n)) return { vault: a.vault, applet: n }; const r = records[n] ?? (() => { try { return appletRecord(n, new Proxy({}, { has: () => true, get: () => "" })); } catch { return null; } })(); if (!r) throw new Error(`no applet ${n}`); return { vault: a.vault, applet: r.path }; };
@@ -134,7 +153,8 @@ async function main() {
     const fresh = await api.find(`Parachute/Bundles/${id}`), old = fresh ? null : await api.find(`Parachute/Apps/${id}`);
     // a new record takes the names the vault already uses: the older ones (which builds from before 11-20 read) until one
     // is under the newer
-    const newer = !!fresh || (!old && (await api.findTag("parachute-bundle")).length > 0);
+    // (on 34 there is one name, `parachute/bundle`, and the newer path)
+    const newer = !!fresh || (await api.v34()) || (!old && (await api.findTag("parachute-bundle")).length > 0);
     const had = fresh ?? old, path = had?.path ?? `Parachute/${newer ? "Bundles" : "Apps"}/${id}`, key = newer ? "bundle" : "app";
     const body = (had?.metadata?.[key] as Record<string, unknown> | undefined) ?? { contract: 1, id };
     // --source "*": every vault on this hub; "garden": every applet in garden; "garden/Applets/SeedLog": one applet
@@ -154,7 +174,7 @@ async function main() {
     else {
       say(`${had ? "update" : "add"} the bundle ${id} at ${path}${old ? " (under its older names until it is moved)" : ""}: ${JSON.stringify(bundle)}`);
       if (a.apply) {
-        if (had) await api.write("update", { id: had.id, fields: { ...(had.metadata ?? {}), [key]: bundle }, ...(had.updatedAt ? { if_updated_at: had.updatedAt } : {}) });
+        if (had) await api.write("update", { id: had.id, fields: { ...(had.metadata ?? {}), [key]: bundle }, ...(had.updatedAt ? { if_updated_at: had.updatedAt } : {}) }, had);
         else await api.write("create", { path, body: `The ${String(bundle.name ?? id)} bundle: where its applets come from, its bar and its home. See docs/design/APP-RECORD.md.`, tags: [newer ? "parachute-bundle" : "parachute-app"], fields: { [key]: bundle } });
       }
     }
@@ -172,7 +192,7 @@ async function main() {
   else {
     for (const k of ["services", "bundle", "app"] as const) if (!same(p[k], next[k])) say(`settings ${k}: ${JSON.stringify(next[k] ?? null)}`);
     if (a.apply) {
-      if (was) await api.write("update", { id: was.id, fields: { ...(was.metadata ?? {}), parachute: next }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) });
+      if (was) await api.write("update", { id: was.id, fields: { ...(was.metadata ?? {}), parachute: next }, ...(was.updatedAt ? { if_updated_at: was.updatedAt } : {}) }, was);
       else await api.write("create", { path: "Parachute/Settings", body: "The Parachutes, the servers and the bundle of the Parachute app. See docs/NAVIGATION.md.", tags: ["parachute-settings"], fields: { parachute: next } });
     }
   }

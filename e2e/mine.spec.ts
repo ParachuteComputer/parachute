@@ -4,7 +4,7 @@
 // mine writes a copy of Vault with `copied_from` into the home, which runs with no card and takes Vault's place on the
 // bar; its first change shows the card; Go back puts Parachute's Vault on the bar again and keeps the copy.
 import { expect, test } from "./test";
-import { api, hubState } from "./hub";
+import { api, hubState, noMainVault } from "./hub";
 import { signIn, ui } from "./helpers";
 
 /** A screenshot for the walkthrough and film, only when WALKTHROUGH_DIR is set (as e2e/start.spec.ts does). */
@@ -19,6 +19,9 @@ test("a new person's bar is Vault, Applets and Settings; Make it mine copies Vau
   const keep: Row[] = [];
   for (const tag of ["parachute-settings", "parachute-bundle", "parachute-app"]) for (const n of await api(hub, "GET", `notes?tag=${tag}&include_metadata=true&include_content=true`) as Row[]) { keep.push(n); await api(hub, "DELETE", `notes/${n.id}`); }
   const before = new Set((await api(hub, "GET", "notes?path_prefix=Parachute%2FApplets%2F&limit=500") as Row[]).map((n) => n.id));
+  // nor a main vault the hub names: a spec before this one signed in to another vault, which tells a hub that keeps one
+  // (core after 0.9.0-pre.2) that it is the main (e2e/parachutes.spec.ts tidy does the same)
+  await noMainVault();
   try {
     await signIn(page);
     const bar = page.getByRole("navigation", { name: "Bar" });

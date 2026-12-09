@@ -18,7 +18,7 @@ const api = new Function(`${code}; return { wordsOf, dayOf, saysItsName, opensWi
   byLine(c: { op: string; who: string; unstamped?: boolean }, op: string, shared: boolean): string;
   honestWho(who: string, r: { path: string; tags: string[] } | null, made: boolean, shared: boolean): { who: string; unstamped?: boolean };
   opensWithItsName(body: string): boolean;
-  wordsOf(r: { title: string; preview?: string; types: string[] }): string;
+  wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string;
   dayOf(at: string | null, now?: number): string;
   saysItsName(r: { id: string; path: string; title: string; body?: string }): boolean;
   withSaved(rows: readonly Row[], n: Row & { body?: string }): Row[];
@@ -66,6 +66,18 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(api.wordsOf({ title: "No preview", types: ["reading_list"] })).toBe("reading list");
     // working rules hidden (SHOW_WORKING_RULES_UI, T-657): a skill note says its type as any other
     expect(api.wordsOf({ title: "How we work", types: ["skill"] })).toBe("skill");
+  });
+  it("a schema-34 vault's parachute/skill says skill while working rules are hidden, never its machine name", () => {
+    expect(api.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("skill");
+    expect(api.wordsOf({ title: "Tea", types: ["skill"], shape: "v34" })).toBe("skill");
+  });
+  it("with working rules shown, says them by the record's vault: parachute/skill on schema 34, where a plain skill is the person's own type", () => {
+    const SWITCH = /const SHOW_WORKING_RULES_UI = false;/;
+    if (!SWITCH.test(code)) throw new Error("the pure helpers have no SHOW_WORKING_RULES_UI switch");
+    const shown = new Function(`${code.replace(SWITCH, "const SHOW_WORKING_RULES_UI = true;")}; return { wordsOf };`)() as Pick<typeof api, "wordsOf">;
+    expect(shown.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("working rules");
+    expect(shown.wordsOf({ title: "Tea", types: ["skill"], shape: "v34" })).toBe("skill");
+    expect(shown.wordsOf({ title: "Tea", types: ["skill"] })).toBe("working rules");
   });
 });
 

@@ -4,7 +4,7 @@ import type { Note } from "@openparachute/surface-client";
 import { extensionOf, isCodeExtension } from "../applet/code";
 import { stripExt } from "../applet/contract";
 import { isHousekeepingPath } from "../applet/tiers";
-import { inParachuteNamespace } from "./builtins";
+import { inParachuteNamespace, LISTED_TYPES } from "./builtins";
 
 /** A journal entry's path, as Journal (and the Uni app) files it: Journal/2026/11-21/07-15 Walked to the bakery (or
  *  under Notes/, as the Uni app once did); the seconds when the minute was taken (07-15-42), and a number when that
@@ -96,13 +96,19 @@ const APP_TAGS = new Set(["parachute-settings", "parachute-bundle", "parachute-a
  *  (`Parachute/…`, the vault's system space `.parachute/`). A person's own note under `Parachute/From/` (where the
  *  pointers to another Parachute's things live) is theirs, and shows. */
 export const isHousekeeping = (n: { path?: string | null; tags?: readonly string[] | null }) =>
-  // a schema-34 vault's records of Parachute's own types, wherever they are (their types are among a note's tags)
-  (n.tags ?? []).some((t) => APP_TAGS.has(t) || inParachuteNamespace(t)) || isHousekeepingPath(n.path);
+  // a schema-34 vault's records of Parachute's own types, wherever they are (their types are among a note's tags),
+  // but those whose older plain word showed among the notes still do: working rules, applets and components
+  (n.tags ?? []).some((t) => APP_TAGS.has(t) || (inParachuteNamespace(t) && !LISTED_TYPES.has(t))) || isHousekeepingPath(n.path);
 
 /** Notes that are the app's own: its housekeeping, and an applet's or a component's code. Never among what the person
  *  wrote lately (the launcher, `app.recent`, Vault's Lately and search). */
 export const isAppOwn = (n: { path?: string | null; tags?: readonly string[] | null; extension?: string | null }) =>
-  isCodeExtension(n) || (n.tags ?? []).some((t) => t === "applet" || t.startsWith("applet/") || t === "component" || t.startsWith("component/")) || isHousekeeping(n);
+  isCodeExtension(n) || (n.tags ?? []).some((t) => t === "applet" || t.startsWith("applet/") || t === "component" || t.startsWith("component/")
+    || t === "parachute/applet" || t === "parachute/component") || isHousekeeping(n);
+
+/** A note's tags as a person reads them: a schema-34 record's `parachute/…` type rides among its tags (beside the
+ *  plain word an older vault had, `applet`), and is never shown. */
+export const tagsShown = (n: { tags?: readonly string[] | null }): string[] => (n.tags ?? []).filter((t) => !inParachuteNamespace(t));
 
 /** The app's own address for a note in a vault. */
 export const noteHref = (vaultKey: string, idOrPath: string) => `/v/${encodeURIComponent(vaultKey)}/n/${encodeURIComponent(idOrPath)}`;

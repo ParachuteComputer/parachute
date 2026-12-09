@@ -17,6 +17,7 @@ import { onOrigin } from "./oauth";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 import { refreshOnce, withCurrentToken } from "./client";
 import { titleOf } from "./notes";
+import { rulesTypeOf, shapeSure } from "./shape";
 
 const KEY = "parachute.manage";
 
@@ -254,19 +255,23 @@ export async function promoteWorkingRule(
 ): Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }> {
   const h = manageHeld(rec, applet);
   if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this vault has ended.", 401);
-  // Plain `"skill"` is still the engine's type name here (builtins.ts:64), not `"parachute/skill"`.
+  // the vault's own word for working rules: `parachute/skill` on schema 34, plain `skill` before (shape.ts rulesTypeOf)
+  // (no answer is no write: on 34 a plain `skill` is a type the person may have made, and adding it makes no working rules)
+  const shape = await shapeSure(`${vaultUrlOf(rec)}/api`, `Bearer ${h.access}`, fetchImpl);
+  if (!shape) throw new WorkingRuleRefusalError("failed", "Your vault didn't say which version it runs. Try again in a moment.", 503);
+  const rules = rulesTypeOf(shape);
   const payload = door === "records"
     ? {
         body: opts.body,
         fields: { description: opts.description },
-        types: { add: ["skill"] },
+        types: { add: [rules] },
         if_updated_at: opts.ifUpdatedAt,
         if_skills_rev: opts.ifSkillsRev,
       }
     : {
         content: opts.body,
         metadata: { description: opts.description },
-        tags: { add: ["skill"] },
+        tags: { add: [rules] },
         if_updated_at: opts.ifUpdatedAt,
         if_skills_rev: opts.ifSkillsRev,
       };

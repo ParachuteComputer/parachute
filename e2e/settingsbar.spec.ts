@@ -3,7 +3,7 @@
 // at a phone's width (the foot) and a computer's (the sidebar down the left edge).
 import { expect, test, type Page } from "./test";
 import { clearBarAndHome, writeBundle } from "./helpers";
-import { api, hubState, VAULT } from "./hub";
+import { api, hubState, onV34, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 test.afterEach(clearBarAndHome);
@@ -97,7 +97,9 @@ test("a bundle whose bar is empty, or names only its own places, still ends with
   await writeBundle({ bar: [] });
   await page.goto("/");
   await expect(bar(page).getByRole("link")).toHaveText([/Applets/, /Settings/]);
-  await writeBundle({ bar: [{ screen: "home" }, { shipped: "capture" }, { screen: "settings" }] });
+  // schema 34 refuses a bar entry naming Settings (its screens are an enum without it), so there the record can't say so
+  const v34 = await onV34(hubState());
+  await writeBundle({ bar: [{ screen: "home" }, { shipped: "capture" }, ...(v34 ? [] : [{ screen: "settings" }])] });
   await page.goto("/");
   // a record can't name, move or hide Settings: an entry that says so is left out, and the shell's own is last
   // (its home is Vault, the starting layout's: the record of `start` says so where it doesn't)
