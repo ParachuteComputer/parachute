@@ -43,7 +43,7 @@ const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { hiddenTypes.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { hiddenTypes.clear(); hiddenAsking.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -187,7 +187,7 @@ export function queryTo34(search: URLSearchParams, list = true, hidden: readonly
   // a list that names nothing (no tag, type, path or neighbour) leaves out every hidden type's records on 34, and all of
   // Parachute's own types are hidden: asked back, less the app's plumbing (and core's own hidden guide and template), it
   // lists applets, components and working rules among the person's notes as before 34
-  if (list && !UNNAMING.some((k) => q.has(k))) {
+  if (list && unnamed(q)) {
     q.set("include_hidden", "true");
     const had = q.getAll("exclude_type").flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
     q.set("exclude_type", [...new Set([...had, ...UNLISTED, ...hidden])].join(","));
@@ -199,21 +199,34 @@ export function queryTo34(search: URLSearchParams, list = true, hidden: readonly
 const hiddenTypes = new Map<string, { names: string[]; at: number }>();
 const HIDDEN_FOR_MS = 60_000;
 export const hiddenTypesNow = (vaultApi: string): string[] => hiddenTypes.get(vaultApi)?.names ?? [];
-export async function hiddenTypesOf(vaultApi: string, auth: string | null, f: typeof fetch): Promise<string[]> {
+const hiddenAsking = new Map<string, Promise<string[]>>();
+/** Asked only for a list that names nothing (the one they matter to); one ask at a time per vault, a few seconds at
+ *  most, and an ask that gets no answer keeps what was known for the next minute too (the list goes on without). */
+export function hiddenTypesOf(vaultApi: string, auth: string | null, f: typeof fetch, search?: URLSearchParams): Promise<string[]> {
+  if (search && !unnamed(search)) return Promise.resolve([]);
   const kept = hiddenTypes.get(vaultApi);
-  if (kept && kept.at > Date.now() - HIDDEN_FOR_MS) return kept.names;
-  try {
-    const r = await f(`${vaultApi}/types?hidden=true`, { headers: auth ? { authorization: auth } : {} });
-    const rows = r.ok ? await r.json() as unknown : null;
-    if (!Array.isArray(rows)) return kept?.names ?? [];
-    const names = rows.flatMap((x) => (x && typeof x === "object" && typeof (x as { name?: unknown }).name === "string" ? [(x as { name: string }).name] : []));
+  if (kept && kept.at > Date.now() - HIDDEN_FOR_MS) return Promise.resolve(kept.names);
+  const running = hiddenAsking.get(vaultApi);
+  if (running) return running;
+  const p = (async () => {
+    let names = kept?.names ?? [];
+    try {
+      const r = await f(`${vaultApi}/types?hidden=true`, { headers: auth ? { authorization: auth } : {}, signal: AbortSignal.timeout(HIDDEN_WAIT_MS) });
+      const rows = r.ok ? await r.json() as unknown : null;
+      // (only rows that say they are hidden: an engine that ignored the ask would list every type)
+      if (Array.isArray(rows)) names = rows.flatMap((x) => (x && typeof x === "object" && (x as { hidden?: unknown }).hidden === true && typeof (x as { name?: unknown }).name === "string" ? [(x as { name: string }).name] : []));
+    } catch { /* kept as it was */ }
     hiddenTypes.set(vaultApi, { names, at: Date.now() });
     return names;
-  } catch { return kept?.names ?? []; }
+  })().finally(() => hiddenAsking.delete(vaultApi));
+  hiddenAsking.set(vaultApi, p);
+  return p;
 }
+const HIDDEN_WAIT_MS = 4000;
 
 /** What makes a list one the hub answers as asked, hidden types and all (core's routes.ts `isUnnamed`), and the one-record reads. */
 const UNNAMING = ["tag", "type", "path", "path_prefix", "near[note_id]", "include_hidden", "id"];
+const unnamed = (q: URLSearchParams) => !UNNAMING.some((k) => q.has(k));
 /** The hidden types an unnamed list still leaves out. */
 const UNLISTED = [...BUILTINS.map((b) => b.type).filter((t) => !LISTED_TYPES.has(t)), "guide", "template"];
 
@@ -269,4 +282,6 @@ export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
   && ["applet", "component", "bundle", "app", "theme", "frame", "view", "parachute", "pointer", "receipt", "approval", "keys", "allowed"].some((k) => plain((b.fields as Record<string, unknown>)[k]));
 
 /** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
+/** What this device knows of the vault's shape without asking: null when it hasn't been told. */
+export const shapeKnown = (vaultApi: string): Shape | null => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : null);
 export const shapeNow = (vaultApi: string): Shape => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : "legacy");

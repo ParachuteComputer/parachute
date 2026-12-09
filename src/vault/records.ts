@@ -291,7 +291,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       if (shape !== "v34") return answered(await base(input, init), false, vaultApi, (a) => a, again);
       const q = new URL(url);
       const rlist = !rm[2] && methodOf(input, init) === "GET";
-      q.search = queryTo34(q.searchParams, rlist, rlist ? await hiddenTypesOf(vaultApi, auth, base) : []).toString();
+      q.search = queryTo34(q.searchParams, rlist, rlist ? await hiddenTypesOf(vaultApi, auth, base, q.searchParams) : []).toString();
       let body = init?.body;
       if (typeof body === "string" && body) {
         try { body = JSON.stringify(await writeFor34(JSON.parse(body), methodOf(input, init), rm[2], vaultApi, auth, base)); } catch { /* not JSON: as it is */ }
@@ -316,7 +316,7 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     let target = urlIn(url);
     if (v34) {
       const list = !m[2] && methodOf(input, init) === "GET";
-      const t = new URL(target); t.search = queryTo34(t.searchParams, list, list ? await hiddenTypesOf(vaultApi, auth, base) : []).toString(); target = t.toString();
+      const t = new URL(target); t.search = queryTo34(t.searchParams, list, list ? await hiddenTypesOf(vaultApi, auth, base, t.searchParams) : []).toString(); target = t.toString();
     }
     const send = async (fresh: boolean) => {
       let body = init?.body;

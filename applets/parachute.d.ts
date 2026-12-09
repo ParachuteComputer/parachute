@@ -218,7 +218,9 @@ declare module "parachute" {
      *  same note, a new path (level 14; before, Parachute's own Vault only). To another vault (a copy there, the original
      *  deleted): Parachute's own Vault only, during a tap. */
     move?(vault: string, id: string, ifUpdatedAt: string, to: string, folder: string, name?: string): Promise<{ id: string; vault: string; path: string }>;
-    types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }> }[]>;
+    /** Its types and tags with counts and declared fields; `rules: true` on its working-rules type (a plain `skill`
+     *  below core schema 34: on 34 working rules are Parachute's own `parachute/skill`, which isn't listed). */
+    types(vault: string): Promise<{ name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, { type?: string; enum?: unknown[]; description?: string }>; rules?: true }[]>;
     /** The top folders that hold notes of no type, from one read of the vault (the first 80 types are left out): by name, with how
      *  many notes each holds (at most 80: the biggest; a name with a comma is left out). An older app has none (check `typeof vaults.folders`); a vault from before it answers with an error.
      *  `under` a folder ("Notion/"): the folders in it, by their full names ("Notion/Wren's notes"); none from a vault that groups only by top folder. */

@@ -280,6 +280,20 @@ describe("a list that names nothing, on schema 34 (T-643)", () => {
     const rows = await on(v).queryNotes({ limit: 50 });
     expect(rows.map((r) => r.path).sort()).toEqual(["Applets/Capture", "Guides/How we work", "Notes/Groceries"].sort());
   });
+  it("the person's hidden types are asked for only by a list that names nothing, and only rows that say hidden count", async () => {
+    const v = fakeV34();
+    v.plant({ path: "Notes/Groceries", body: "eggs", types: ["shopping"] });
+    const c = on(v);
+    await c.queryNotes({ tag: ["shopping"], limit: 5 });
+    expect(v.seen.some((x) => x.startsWith("GET /types"))).toBe(false);
+    // an engine that answers every type to ?hidden=true (none say hidden) hides nothing
+    const loose = fakeV34();
+    loose.plant({ path: "Notes/Groceries", body: "eggs", types: ["shopping"] });
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("/types?hidden=true") ? Response.json([{ name: "shopping" }]) : loose.fetch(input, init)) as typeof fetch;
+    forgetShapes(); dropClient(rec.key);
+    vi.stubGlobal("fetch", f);
+    expect((await clientFor(rec).queryNotes({ limit: 5 })).map((r) => r.path)).toEqual(["Notes/Groceries"]);
+  });
 });
 
 describe("the wire words", () => {
