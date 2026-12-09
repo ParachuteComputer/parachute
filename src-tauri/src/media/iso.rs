@@ -263,7 +263,8 @@ fn flat_tables(stbl: &[u8], size: u64) -> Result<Tables> {
             offsets.len() + 1
         };
         // The first row must start at the first chunk: players read the chunks before it by that row, and so would differ.
-        if first == 0 || (row == 0 && first != 1) || stop < first || stop > offsets.len() + 1 {
+        // Each row covers at least one chunk: players move a row that doesn't, and would read the chunks differently.
+        if first == 0 || (row == 0 && first != 1) || stop <= first || stop > offsets.len() + 1 {
             return Err(bad());
         }
         for chunk in first..stop {
@@ -571,8 +572,8 @@ fn read_fragments<R: Read + Seek>(
     let mut total = 0u64;
     // One budget for every track: the samples moov lists itself count too.
     let mut seen: u64 = tracks.iter().map(|(_, f)| f.sizes.len() as u64).sum();
-    // Where each whole fragment starts: one that runs past the end is a cut only if no whole fragment follows it.
-    let whole_moofs: Vec<u64> = boxes.iter().filter(|b| &b.kind == b"moof" && !b.cut).map(|b| b.start).collect();
+    // A fragment that runs past the end is a cut only if the file ends within it: nothing whole comes after it.
+    let ends_within = |moof_start: u64| boxes.iter().filter(|b| b.start > moof_start).all(|b| b.cut);
     for b in boxes.iter().filter(|b| &b.kind == b"moof") {
         // A recorder killed partway: the fragments before this one stand, as a player would show them.
         if b.cut {
@@ -704,9 +705,9 @@ fn read_fragments<R: Read + Seek>(
                     ));
                 }
                 // This run's samples aren't all there: the same killed recorder, so stop at the whole ones before it. Only in
-                // the last whole fragment: with another after it, it's a bad offset, and what follows would be lost.
+                // a file that ends within this fragment: otherwise it's a bad offset, and what it points past would be lost.
                 if count > 0 && start.checked_add(bytes).map_or(true, |end| end > size) {
-                    return if whole_moofs.iter().any(|s| *s > moof_start) { Err(bad()) } else { Ok(()) };
+                    return if ends_within(moof_start) { Ok(()) } else { Err(bad()) };
                 }
                 if let (Some(frag), true) = (kept.as_deref_mut(), count > 0) {
                     if let Some(time) = time_now.take() {
@@ -1405,9 +1406,9 @@ pub(super) fn rewrite(input: &[u8]) -> Result<Option<Rewritten>> {
             ));
         }
         let trex_of = |id: u32| trex.iter().find(|(t, _)| *t == id).map(|(_, v)| *v);
-        // Fragments are matched to tracks by id: two picture or sound tracks with one id can't be told apart.
+        // Fragments are matched to tracks by id: a picture or sound track sharing its id with any other can't be told apart.
         let media = |t: &Track<'_>| matches!(&t.handler, b"vide" | b"soun");
-        if tracks.iter().enumerate().any(|(i, t)| media(t) && tracks[..i].iter().any(|u| media(u) && u.id == t.id)) {
+        if tracks.iter().enumerate().any(|(i, t)| tracks[..i].iter().any(|u| u.id == t.id && (media(t) || media(u)))) {
             return Err(damaged());
         }
         // Each track's own list is capped; together they are too, before any is expanded.

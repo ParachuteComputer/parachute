@@ -545,7 +545,8 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
         return Err(damaged());
     }
     // Each audio page's lacing without empty packets (a 0 that doesn't close a run of 255s): the relay refuses them, and
-    // they carry no sound. A page left with no lacing at all goes.
+    // they carry no sound. A page left with no packet end has no position, unless it is left with nothing at all: then it
+    // keeps its own (an end trim, on the last page), or goes if it sits inside a packet, where the relay can't take it.
     let mut audio: Vec<(&Page<'_>, Vec<u8>, [u8; 8])> = Vec::new();
     let mut open = false;
     for p in &pages[audio_from..] {
@@ -557,26 +558,20 @@ pub(super) fn normalize_ogg(b: &[u8]) -> Result<Vec<u8>> {
             lacing.push(*v);
             open = *v == 255;
         }
-        let granule = if lacing.iter().any(|v| *v < 255) || p.granule == [0xff; 8] {
-            p.granule
-        } else {
-            [0xff; 8] // its only packet end was an empty packet: now no packet ends here
-        };
-        if !lacing.is_empty() {
-            audio.push((p, lacing, granule));
-        } else if p.granule != [0xff; 8] {
-            // An empty page that held a position (an end trim on the last one): the page before ends there too, if a packet
-            // ends on it.
-            if let Some(last) = audio.last_mut().filter(|(_, l, _)| l.last() != Some(&255)) {
-                last.2 = p.granule;
+        if lacing.is_empty() {
+            if !open {
+                audio.push((p, lacing, p.granule));
             }
+            continue;
         }
+        let granule = if lacing.iter().any(|v| *v < 255) { p.granule } else { [0xff; 8] };
+        audio.push((p, lacing, granule));
     }
     // Cut off with a packet left open: back to the last page that closes one, since end-of-stream can't close it.
     while audio.last().is_some_and(|(_, l, _)| l.last() == Some(&255)) {
         audio.pop();
     }
-    if audio.is_empty() {
+    if !audio.iter().any(|(_, l, _)| l.iter().any(|v| *v < 255)) {
         return Err(damaged());
     }
     let mut out = Vec::with_capacity(b.len());

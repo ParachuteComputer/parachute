@@ -909,3 +909,12 @@ fn a_bad_fragment_in_a_recording_also_cut_short_is_still_damage() {
     let cut = raw.len() - 100;
     assert_eq!(clean(raw[..cut].to_vec()).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
 }
+
+#[test]
+fn a_whole_recording_whose_last_fragment_points_past_the_end_is_damage() {
+    let mut raw = fixture("voice_webkit_fragmented.m4a");
+    let truns: Vec<usize> = raw.windows(4).enumerate().filter(|(_, w)| *w == b"trun").map(|(i, _)| i).collect();
+    let last = *truns.last().unwrap();
+    raw[last + 12..last + 16].copy_from_slice(&0x7fff_0000u32.to_be_bytes());
+    assert_eq!(clean(raw).unwrap_err(), "This file is damaged or incomplete, so it can't be sent.");
+}
