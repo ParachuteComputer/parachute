@@ -21,7 +21,7 @@ describe("an invite link", () => {
 });
 
 // Parachute Cloud's invite page is on my.parachute.computer; its sign-in (the issuer) is cloud.parachute.computer. The
-// code is accepted, and the notebook signed in to, where the person signs in (T-476): else the session lands on the
+// code is accepted, and the vault signed in to, where the person signs in (T-476): else the session lands on the
 // wrong host and Cloud asks for a second code.
 describe("where an invite's person signs in", () => {
   it("the hub the page's host names, for an invite on this page's own origin; else the invite's own", () => {

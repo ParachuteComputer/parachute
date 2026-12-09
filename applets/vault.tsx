@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 // who reaches a vault (vaults.reach, manage, giveKey, endReach, stopManaging) level 6; being a folder of files (docs/WRITE-AN-APPLET.md) makes it level 13: its record says `needs: 13`, so an
 // older app says to update
 import { app, Button, Empty, Field, Fields, Link, link as links_, List, Loading, Note, onBack, onFresh, onLaunch, onShown, Page, Problem, ready, Search, Table, Tabs, toast, useSaved, vaults, when, Write } from "parachute";
-import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
+import { At, peopleKnown, Change, Held, MadeBy, Other, PAGE, PLAIN, ReadProblem, Rec, Sides, Spec, TypeRow, VIEWS, View, Where, WordsInfo, WordsSkills, aOrAn, byLine, clean, honestWho, dayOf, folderOf, isNotesFolder, isRef, isShared, isWorkingRule, kindOf, SHOW_WORKING_RULES_UI, label, listedIn, madeByChoices, madeWords, mayChange, mergeHead, opensWithItsName, othersSeen, outsideOf, pathTitle, placeOf, quiet, said, saysItsName, shown, shownAs, whereAt, whereOf, withSaved, wordsOf } from "./helpers";
 import { Group, Shared, Sharing, UseAsWorkingRules } from "./sharing";
 import { ChangeView, ChangesScreen, Line, historyRows, opWord, same, summaryOf } from "./changes";
 import { FromNotion, Packs, count, makeTemplate, templateFor } from "./packs";
@@ -162,9 +162,9 @@ function Vaults({ list, onOpen, onRecord, write, again }: { list: Held[]; onOpen
   const openOther = (o: Other) => { setBusy(o.ref); (vaults as any).openOther(o.ref).catch((e: unknown) => { quiet(e, `${o.name} didn't open`); setBusy(null); }); };
   type Line = { ref: string; name: string; meta: string; aside?: string; under?: string; action?: { label: string; onPress: () => void }; shared: boolean; hidden: boolean; onPress?: () => void; page?: string | null; browserOnly?: boolean };
   const ownShared = useOwnShared(list);
-  const sharedRules = useSharedRules(list);
+  const sharedRules = useSharedRules(SHOW_WORKING_RULES_UI ? list : []);
   const held = (v: Held): Line => {
-    const s = !v.mine ? sharedRules[v.key] : null;
+    const s = !v.mine && SHOW_WORKING_RULES_UI ? sharedRules[v.key] : null;
     const changed = s?.state === "changed", waiting = s?.state === "not_followed" && (s.count ?? 0) > 0;
     // a tap to Cloud's page where they are read; without that page, only what is so (Sharing says the rest)
     const readLabel = !v.aiPage ? null : changed ? "Rules changed · Read" : waiting ? "Working rules · Read" : null;
@@ -1441,8 +1441,9 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
     : state === "changed" ? <><Button small onClick={() => void keepMine()}>Keep mine</Button><Button small kind="quiet" onClick={useTheirs}>Use theirs</Button></>
     : !auto ? <>{fmt === "json" && <Button small kind="quiet" disabled={busy} onClick={formatJson}>Format</Button>}<Button small kind="primary" busy={busy} disabled={busy} onClick={() => void saveNow()}>Save</Button><Button small kind="quiet" disabled={busy} onClick={leave}>Cancel</Button></>
     : <>{state === "failed" && <Button small onClick={() => void saveWords()}>Try again</Button>}<Button small kind="primary" onClick={() => void done()}>Done</Button></>;
-  const workingRule = isWorkingRule(r);
-  const canPromoteRules = v.mine && canEdit && !workingRule && !!r.id && typeof (vaults as any).workingRules === "function" && typeof (vaults as any).useAsWorkingRules === "function";
+  // (working rules hidden: a `skill` note is a note of that type, as any other, SHOW_WORKING_RULES_UI)
+  const workingRule = SHOW_WORKING_RULES_UI && isWorkingRule(r);
+  const canPromoteRules = SHOW_WORKING_RULES_UI && v.mine && canEdit && !workingRule && !!r.id && typeof (vaults as any).workingRules === "function" && typeof (vaults as any).useAsWorkingRules === "function";
   return (
     <article aria-label={r.title} ref={top}>
       {/* one quiet bar at the note's head, held there as it scrolls: what it is, or where the words are; Edit, or Done */}
@@ -1456,7 +1457,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       {/* (a type or tag is taken off while writing, never by a stray tap while reading) */}
       <div className="chips">
         {workingRule && <span className="chip type">Working rules</span>}
-        {r.types.filter((t) => t !== "skill").map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
+        {r.types.filter((t) => !workingRule || t !== "skill").map((t) => <span key={t} className="chip type">{label(t)}{canWrite && editing !== null && <Button small kind="quiet" aria-label={`Take off ${label(t)}`} onClick={() => void change({ types: { remove: [t] } }, `No longer ${aOrAn(label(t))}.`).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
         {r.tags.map((t) => <span key={t} className="chip">#{t}{canWrite && editing !== null && !["publish", "published"].includes(t.toLowerCase()) && <Button small kind="quiet" aria-label={`Take off #${t}`} onClick={() => void change({ tags: { remove: [t] } }).catch(() => { /* said in a toast */ })}>×</Button>}</span>)}
       </div>
       {editing !== null
@@ -1485,7 +1486,7 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
                   toast(`No note named “${target}” yet.`);
                 }} /> : canEdit ? <Button kind="quiet" className="start" onClick={write}>Start writing</Button> : <p className="note-meta">No words yet.</p>}
             </div>
-            {workingRule && <p className="note-meta">Used as working rules for this notebook.</p>}
+            {workingRule && <p className="note-meta">Used as working rules for this vault.</p>}
             {promoting && canPromoteRules
               ? <UseAsWorkingRules v={v} r={r} cameBack={!!openRules} onDone={() => { setPromoting(false); clearRules?.(); void load(); }} onCancel={() => { setPromoting(false); clearRules?.(); }} />
               : (canWrite && r.id) || canPromoteRules

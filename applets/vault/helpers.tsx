@@ -62,7 +62,6 @@ export const kindOf = (s: Spec | undefined, v?: unknown) => {
   return t === "boolean" ? "yesno" : t === "integer" || t === "number" ? "number" : t === "date" ? "date" : t === "array" ? "list" : "text";
 };
 export const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
-export const label = (name: string) => (name === "skill" ? "working rules" : name.replace(/_/g, " "));
 /** Working rules are the vault's `skill` type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
  *  recOf): a plain #skill tag is only a tag. */
 export const isWorkingRule = (r: Pick<Rec, "types">) => r.types.includes("skill");
@@ -117,6 +116,11 @@ export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").repla
 
 
 // ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──
+/** Working rules (T-641 A2) are hidden for now (Aaron, 12-09): early shared vaults show notes, who wrote them and what an
+ *  AI may do, nothing more. The module, its guards and every screen stay; `true` shows them again. Cloud keeps the same
+ *  switch (Cloud #520). */
+export const SHOW_WORKING_RULES_UI = false;
+export const label = (name: string) => (name === "skill" && SHOW_WORKING_RULES_UI ? "working rules" : name.replace(/_/g, " "));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
 export function wordsOf(r: { title: string; preview?: string; types: string[] }): string {
@@ -133,7 +137,7 @@ export function wordsOf(r: { title: string; preview?: string; types: string[] })
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map((t) => (t === "skill" ? "working rules" : t.replace(/_/g, " "))), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+  return [...r.types.map(label), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */
