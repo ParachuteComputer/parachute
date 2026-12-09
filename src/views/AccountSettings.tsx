@@ -3,7 +3,7 @@
 // page, and no group.
 //
 // **Your name** (T-641): the account's display name, as the people you share with see it, where Cloud keeps one
-// (`GET`/`PUT /account`); hidden on a Cloud that doesn't yet (Sharing's invite asks for it then, and the device keeps it).
+// (`GET /account/summary`, `PUT /account/display-name`); hidden on a Cloud that doesn't yet (Sharing's invite asks for it then, and the device keeps it).
 //
 // What the app can do, it does here (T-476, Aaron 12-01: "if I click to download my data it brings me to a cloud
 // console that is disconnected in style and flow from the rest of the app"): **Download** is each vault's own export
@@ -82,7 +82,7 @@ function Downloads({ vaults, page }: { vaults: VaultRecord[]; page: string }) {
 
 /** Your name, as the people you share with see it (T-641): the account's display name on Parachute Cloud, which an
  *  invite goes out under and a shared vault names your writing by. Shown only where the account keeps one (Cloud's
- *  `GET /account` says `display_name`); before that, the name is asked for in Sharing's invite and kept on the device. */
+ *  `GET /account/summary` says `display_name`); before that, the name is asked for in Sharing's invite and kept on the device. */
 function YourName({ home }: { home: VaultRecord }) {
   const [now, setNow] = useState<{ supported: boolean; name: string | null } | null>(null);
   const [draft, setDraft] = useState("");

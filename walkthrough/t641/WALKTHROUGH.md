@@ -17,5 +17,5 @@ labels on notes from before sharing. Look at the row under the buttons and the f
 5. **Your own vault stays quiet.** (kitchen, checked in the test)
    "A vault that is only yours shows no names and no filter."
 
-Not shown: Settings › Your account › Your name. It appears only on Parachute Cloud once Cloud serves `GET /account`
+Not shown: Settings › Your account › Your name. It appears only on Parachute Cloud once Cloud serves `GET /account/summary`
 with `display_name` (C2), which no test hub has yet.
