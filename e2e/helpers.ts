@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { api, hubState, record, VAULT } from "./hub";
+import { api, hubState, onV34, record, VAULT } from "./hub";
 import { withImports, type AppletRecord } from "./applets.ts";
 import { keyDoor } from "./keys";
 
@@ -192,6 +192,16 @@ async function settingsNotes(): Promise<Row[]> {
 /** The applet alone on the bar, in the settings note the suite may already hold; answers how to put it back. */
 export async function barOf(applet: string): Promise<() => Promise<void>> {
   const bar = [{ vault: VAULT, applet }];
+  // a schema-34 settings note carries no pins: there the bar is the open bundle's record (made, or changed and put back)
+  if (await onV34(hubState())) {
+    const had = await bundleOf();
+    await writeBundle({ ...(had?.body ?? {}), bar });
+    return async () => {
+      const now = await bundleOf();
+      if (had) await writeBundle(had.body).catch(() => {});
+      else if (now) await api(hubState(), "DELETE", `notes/${now.id}`).catch(() => {});
+    };
+  }
   const [n] = await settingsNotes();
   if (!n) {
     const made = (await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar } } })) as Row;
@@ -225,8 +235,10 @@ export async function bundleOf(): Promise<{ id: string; body: Record<string, any
  *  person's record of Parachute's own starting layout, `start`), made or replaced. */
 export async function writeBundle(parts: { bar?: unknown[]; start?: unknown; publishers?: unknown[] }) {
   const app = { contract: 1, id: "start", name: "Parachute's own", ...parts };
-  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/start");
-  if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
+  // (the app's own record of it may be under the newer names: on schema 34 its id is unique among bundles, so that one
+  // is changed, never a second made beside it)
+  const n = (await tagged("parachute-app")).find((r) => at(r) === "Parachute/Apps/start") ?? (await tagged("parachute-bundle")).find((r) => at(r) === "Parachute/Bundles/start");
+  if (n) await api(hubState(), "PATCH", `notes/${n.id}`, { metadata: { [at(n).startsWith("Parachute/Bundles/") ? "bundle" : "app"]: app }, if_updated_at: (await api(hubState(), "GET", `notes/${n.id}`)).updatedAt });
   else await api(hubState(), "POST", "notes", { path: "Parachute/Apps/start", content: "an app", tags: ["parachute-app"], metadata: { app } });
 }
 
