@@ -17,7 +17,7 @@ import { onOrigin } from "./oauth";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
 import { refreshOnce, withCurrentToken } from "./client";
 import { titleOf } from "./notes";
-import { rulesTypeOf, shapeOf } from "./shape";
+import { rulesTypeOf, shapeSure } from "./shape";
 
 const KEY = "parachute.manage";
 
@@ -256,7 +256,10 @@ export async function promoteWorkingRule(
   const h = manageHeld(rec, applet);
   if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this notebook has ended.", 401);
   // the vault's own word for working rules: `parachute/skill` on schema 34, plain `skill` before (shape.ts rulesTypeOf)
-  const rules = rulesTypeOf(await shapeOf(`${vaultUrlOf(rec)}/api`, `Bearer ${h.access}`, fetchImpl));
+  // (no answer is no write: on 34 a plain `skill` is a type the person may have made, and adding it makes no working rules)
+  const shape = await shapeSure(`${vaultUrlOf(rec)}/api`, `Bearer ${h.access}`, fetchImpl);
+  if (!shape) throw new WorkingRuleRefusalError("failed", "Your vault didn't say which version it runs. Try again in a moment.", 503);
+  const rules = rulesTypeOf(shape);
   const payload = door === "records"
     ? {
         body: opts.body,

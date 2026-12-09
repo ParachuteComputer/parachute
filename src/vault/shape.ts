@@ -43,7 +43,7 @@ const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34
 
 /** What this session found out (for tests). */
 export const shapesKnown = () => new Map(shapes);
-export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+export const forgetShapes = () => { hiddenTypes.clear(); shapes.clear(); asking.clear(); quietUntil.clear(); askedAt.clear(); ownSeen.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
 
 function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
   const running = asking.get(vaultApi);
@@ -80,6 +80,12 @@ export async function shapeOf(vaultApi: string, auth: string | null, f: typeof f
   if (s) return s;
   quietUntil.set(vaultApi, Date.now() + RETRY_MS);
   return "legacy";
+}
+
+/** Which shape this vault keeps Parachute's own records in, or null when the engine gives no answer: for a write whose
+ *  words depend on it, which can't fall back to the older shape (`parachute/skill` or `skill`). */
+export async function shapeSure(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
+  return shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : await ask(vaultApi, auth, f));
 }
 
 /** Ask the engine again, past what this session believed (a write of Parachute's own records on a vault not known to
@@ -165,7 +171,7 @@ export function answerFrom34(a: unknown, vaultApi: string | null = null): unknow
 
 /** The names a query asks for as tags, the platform's own asked for as types instead; on a `list` (a GET of the bare
  *  list), an unnamed one also asks back the hidden types the app lists (below). */
-export function queryTo34(search: URLSearchParams, list = true): URLSearchParams {
+export function queryTo34(search: URLSearchParams, list = true, hidden: readonly string[] = []): URLSearchParams {
   const q = new URLSearchParams(search);
   for (const [tagKey, typeKey] of [["tag", "type"], ["exclude_tag", "exclude_type"]] as const) {
     const asked = q.getAll(tagKey).flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
@@ -184,10 +190,28 @@ export function queryTo34(search: URLSearchParams, list = true): URLSearchParams
   if (list && !UNNAMING.some((k) => q.has(k))) {
     q.set("include_hidden", "true");
     const had = q.getAll("exclude_type").flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
-    q.set("exclude_type", [...new Set([...had, ...UNLISTED])].join(","));
+    q.set("exclude_type", [...new Set([...had, ...UNLISTED, ...hidden])].join(","));
   }
   return q;
 }
+/** The types the person hid in a vault (`GET /api/types?hidden=true`, schema 34): an unnamed list that asks hidden
+ *  types back leaves these out still. Kept a minute per vault; none known until read. */
+const hiddenTypes = new Map<string, { names: string[]; at: number }>();
+const HIDDEN_FOR_MS = 60_000;
+export const hiddenTypesNow = (vaultApi: string): string[] => hiddenTypes.get(vaultApi)?.names ?? [];
+export async function hiddenTypesOf(vaultApi: string, auth: string | null, f: typeof fetch): Promise<string[]> {
+  const kept = hiddenTypes.get(vaultApi);
+  if (kept && kept.at > Date.now() - HIDDEN_FOR_MS) return kept.names;
+  try {
+    const r = await f(`${vaultApi}/types?hidden=true`, { headers: auth ? { authorization: auth } : {} });
+    const rows = r.ok ? await r.json() as unknown : null;
+    if (!Array.isArray(rows)) return kept?.names ?? [];
+    const names = rows.flatMap((x) => (x && typeof x === "object" && typeof (x as { name?: unknown }).name === "string" ? [(x as { name: string }).name] : []));
+    hiddenTypes.set(vaultApi, { names, at: Date.now() });
+    return names;
+  } catch { return kept?.names ?? []; }
+}
+
 /** What makes a list one the hub answers as asked, hidden types and all (core's routes.ts `isUnnamed`), and the one-record reads. */
 const UNNAMING = ["tag", "type", "path", "path_prefix", "near[note_id]", "include_hidden", "id"];
 /** The hidden types an unnamed list still leaves out. */

@@ -2,7 +2,7 @@
 // and never on `/api/notes`; on one without it (0.8) it asks once and keeps `/api/notes`. CI runs this on both.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "./test";
-import { api, defineType, hubState, VAULT } from "./hub";
+import { api, defineType, hubState, onV34, VAULT } from "./hub";
 import { ui } from "./helpers";
 
 test.use({ storageState: "e2e/.signed-in.json" });
@@ -47,7 +47,8 @@ test("a tag that becomes a type (the door lists it under types, not tags) still 
     const r = await defineType(tag, { fields: { note: { type: "string" } } });
     expect(r.status, await r.clone().text()).toBe(200);
     const kind = (await r.json()).kind;
-    if (kind !== undefined) expect(kind).toBe("type");
+    // (schema 34's type rows carry no kind: every row there is a type)
+    if (!(await onV34(hubState()))) expect(kind).toBe("type");
   }
   await page.goto(`/v/${VAULT}?with=vault`);
   await expect(ui(page).getByRole("list", { name: "Applets" }).getByRole("link", { name: /Recipe box/ })).toBeVisible();

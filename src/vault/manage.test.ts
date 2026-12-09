@@ -195,6 +195,18 @@ describe("working rules helpers (T-641 A2)", () => {
     expect(calls[1].body).toEqual({ body: "Brew tea.", fields: { description: "tea" }, types: { add: ["parachute/skill"] }, if_updated_at: "2026-12-09T17:02:11.676Z", if_skills_rev: "e3b0".repeat(16) });
   });
 
+  it("promoteWorkingRule writes nothing when the vault doesn't say its schema (a plain skill may be the person's own type on 34)", async () => {
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    const calls: string[] = [];
+    const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${String(u)}`);
+      return String(u).endsWith("/api/vault") ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json({ id: "r1", types: ["skill"], updatedAt: "t2" });
+    }) as unknown as typeof fetch;
+    await expect(promoteWorkingRule(vaultRec, "home:vault", "records", { id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1" }, f))
+      .rejects.toSatisfy((e: unknown) => e instanceof WorkingRuleRefusalError && e.code === "failed");
+    expect(calls).toEqual(["GET https://vault.example/vault/novel/api/vault"]);
+  });
+
   it("promoteWorkingRule surfaces structured 409 skills_changed, 409 conflict, 403 admin_required, and 401 without retrying", async () => {
     holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
     let count = 0;

@@ -20,7 +20,7 @@ export type Other = { ref: string; name: string; host: string; mine: boolean; ma
 export const mayChange = (v: Pick<Held, "mine" | "level" | "may" | "cloud">) =>
   v.mine || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
-export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
+export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec>; rules?: true };
 export type WordsSkills = { state: "not_followed" | "followed" | "changed"; rev?: string | null; followed_rev?: string; count?: number; at?: string };
 export type WordsInfo = { for: string | null; main: boolean; shared: boolean; skills?: WordsSkills };
 export type WorkingRulesStatus = { state: "using" | "changed" | "not_using" | "unknown"; label: string; at?: string };
@@ -122,6 +122,8 @@ export const rulesTypeOf = (r: Pick<Rec, "shape">) => (r.shape === "v34" ? "para
 /** Working rules are the vault's skill type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
  *  recOf): a plain #skill tag is only a tag. */
 export const isWorkingRule = (r: Pick<Rec, "types" | "shape">) => r.types.includes(rulesTypeOf(r));
+/** A type as a person reads it in the vault's list of them: its working-rules type (modules/vaults.ts) as "working rules". */
+export const typeTitle = (t: { name: string; rules?: true }) => (t.rules ? "working rules" : label(t.name));
 /** A record's type as a person reads it: its vault's working-rules type as "working rules". */
 export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title

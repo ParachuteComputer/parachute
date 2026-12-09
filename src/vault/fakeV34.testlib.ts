@@ -23,6 +23,8 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   const api = `${origin}/vault/${vault}/api`;
   const records = new Map<string, FakeRecord>();
   const seen: string[] = [];
+  /** Types the person hid (`PUT /types/<name> {hidden: true}`); every built-in is hidden too, as on core 34. */
+  const hidden = new Set<string>();
   let n = 0, clock = 0;
   const stamp = () => `2026-12-08T10:00:${String(clock++).padStart(2, "0")}.000Z`;
   /** Why this engine refuses the record, or null. */
@@ -49,7 +51,10 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     const any = (k: string) => (q.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const types = any("type"), tags = any("tag"), noTypes = any("exclude_type"), noTags = any("exclude_tag");
     const prefix = q.get("path_prefix") ?? q.get("pathPrefix"), id = q.get("id");
-    return [...records.values()].filter((r) => (!id || r.id === id) && (!prefix || r.path.startsWith(prefix))
+    // core's routes.ts isUnnamed: a list that names nothing leaves out the records of hidden types
+    const unnamed = !types.length && !tags.length && !prefix && !q.get("path") && q.get("include_hidden") !== "true";
+    const isHidden = (t: string) => t.startsWith("parachute/") || hidden.has(t);
+    return [...records.values()].filter((r) => (!id || r.id === id) && !(unnamed && !id && r.types.some(isHidden)) && (!prefix || r.path.startsWith(prefix))
       && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => r.tags.includes(t)))
       && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => r.tags.includes(t)));
   };
@@ -62,6 +67,7 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
     const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : null;
     if (at === "/vault" && schema === "down") return json(503, { error: "down" });
     if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
+    if (at === "/types" && url.searchParams.get("hidden") === "true") return json(200, [...hidden].map((name) => ({ name, hidden: true })));
     if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
     if (at === "/records" && method === "GET") return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
     if (at === "/records" && method === "POST") {
@@ -102,5 +108,5 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   }) as typeof globalThis.fetch;
   /** The engine moves (an upgrade while the app runs), or stops answering `GET /api/vault`. */
   const engine = (n: number | null | "down") => { schema = n; };
-  return { api, fetch, records, plant, seen, engine };
+  return { api, fetch, records, plant, seen, engine, hide: (name: string) => hidden.add(name) };
 }

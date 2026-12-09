@@ -26,7 +26,7 @@
 //   untouched everything else under /api (tags, storage, the live query, the vault's info).
 
 import { isBuiltinType } from "./builtins";
-import { answerFrom34, forgetShapes, holdsBuiltin, knownRecord, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
+import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -211,7 +211,7 @@ async function tagRead(u: URL, api: string, name: string, input: RequestInfo | U
   const typed = await base(input instanceof Request ? new Request(at, input) : at, init);
   if (!typed.ok || !isJson(typed)) return typed;
   const def = await typed.json() as Record<string, unknown>;
-  return new Response(JSON.stringify({ ...def, tag: typeof def.name === "string" ? def.name : decodeURIComponent(name) }), { status: 200, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify({ ...def, tag: typeof def.name === "string" ? def.name : name }), { status: 200, headers: { "content-type": "application/json" } });
 }
 const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 const isJson = (r: Response) => (r.headers.get("content-type") ?? "").includes("json");
@@ -272,7 +272,8 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     let u: URL;
     try { u = new URL(url); } catch { return base(input, init); }
-    const auth = new Headers(init?.headers).get("authorization");
+    // (a Request carries its own headers; init's, when given, are what is sent)
+    const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("authorization");
     const m = NOTES.exec(u.pathname);
     if (!m) {
       // a records call made as it is (the Vault applet's module, imports, moves): turned only on a schema-34 vault
@@ -289,12 +290,13 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
       if (!shape) return shapeUnknown();
       if (shape !== "v34") return answered(await base(input, init), false, vaultApi, (a) => a, again);
       const q = new URL(url);
-      q.search = queryTo34(q.searchParams, !rm[2] && methodOf(input, init) === "GET").toString();
+      const rlist = !rm[2] && methodOf(input, init) === "GET";
+      q.search = queryTo34(q.searchParams, rlist, rlist ? await hiddenTypesOf(vaultApi, auth, base) : []).toString();
       let body = init?.body;
       if (typeof body === "string" && body) {
         try { body = JSON.stringify(await writeFor34(JSON.parse(body), methodOf(input, init), rm[2], vaultApi, auth, base)); } catch { /* not JSON: as it is */ }
       }
-      return answered(await base(q.toString(), { ...init, ...(body !== undefined ? { body } : {}) }), true, vaultApi, (a) => a, again);
+      return answered(await base(input instanceof Request ? new Request(q.toString(), input) : q.toString(), { ...init, ...(body !== undefined ? { body } : {}) }), true, vaultApi, (a) => a, again);
     }
     const vaultApi = `${u.origin}${m[1]}`;
     const door = await doorOf(vaultApi, init?.headers, base);
@@ -312,7 +314,10 @@ export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof
     const v34 = shape === "v34";
     if (v34 && json !== undefined) json = await writeFor34(json, methodOf(input, init), m[2], vaultApi, auth, base);
     let target = urlIn(url);
-    if (v34) { const t = new URL(target); t.search = queryTo34(t.searchParams, !m[2] && methodOf(input, init) === "GET").toString(); target = t.toString(); }
+    if (v34) {
+      const list = !m[2] && methodOf(input, init) === "GET";
+      const t = new URL(target); t.search = queryTo34(t.searchParams, list, list ? await hiddenTypesOf(vaultApi, auth, base) : []).toString(); target = t.toString();
+    }
     const send = async (fresh: boolean) => {
       let body = init?.body;
       if (json !== undefined && namesTags(json)) {

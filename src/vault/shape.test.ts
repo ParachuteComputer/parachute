@@ -268,6 +268,20 @@ describe("writes on a schema-34 vault", () => {
   });
 });
 
+describe("a list that names nothing, on schema 34 (T-643)", () => {
+  it("lists a person's notes, applets, components and working rules, and leaves out the app's plumbing and the types the person hid", async () => {
+    const v = fakeV34();
+    v.plant({ path: "Notes/Groceries", body: "eggs" });
+    v.plant(captureNew());
+    v.plant({ path: "Guides/How we work", types: ["parachute/skill"], fields: { description: "how" } });
+    v.plant({ path: "Parachute/Settings", types: ["parachute/settings"] });
+    v.plant({ path: "Diary/Today", types: ["secret"] });
+    v.hide("secret");
+    const rows = await on(v).queryNotes({ limit: 50 });
+    expect(rows.map((r) => r.path).sort()).toEqual(["Applets/Capture", "Guides/How we work", "Notes/Groceries"].sort());
+  });
+});
+
 describe("the wire words", () => {
   it("a platform name asked for as a tag is asked for as its type; any other stays a tag", () => {
     expect(queryTo34(new URLSearchParams("tag=parachute-bundle,parachute-app&limit=5")).toString()).toBe("limit=5&type=parachute%2Fbundle");

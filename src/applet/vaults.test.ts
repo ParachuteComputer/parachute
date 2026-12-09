@@ -963,3 +963,24 @@ describe("vaults.query: who made each note (T-641)", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("the vault's working-rules type among its types (T-643)", () => {
+  const typesWith = async (door: "records" | "notes", shape: (() => Promise<"v34" | "legacy" | null>) | undefined) => {
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "h", mine: true, home: true, level: "write", connector: "https://h/vault/home/mcp", view: null, reach: "anyone" }],
+      door: async () => door, ...(shape ? { shape } : {}),
+      request: async () => [{ name: "skill", kind: "type", count: 2, fields: { description: { type: "string" } } }, { name: "book", kind: "type", count: 1, fields: { status: { type: "string" } } }],
+      applets: async () => [], watch: () => () => {}, access: async () => { throw new Error("no"); }, revoke: async () => {}, readOnly: async () => {}, confirm: async () => "yes", emit: () => {},
+    } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(["vaults"], deps)]);
+    const rows = await router.call("vaults", "types", { vault: "home" }, {}, { charge() {}, closed: () => false }) as { name: string; rules?: true }[];
+    return Object.fromEntries(rows.map((r) => [r.name, r.rules ?? false]));
+  };
+  it("a plain skill type is working rules below schema 34, the person's own type on 34, and nothing is said when the vault doesn't say", async () => {
+    expect(await typesWith("records", async () => "legacy")).toEqual({ skill: true, book: false });
+    expect(await typesWith("notes", undefined)).toEqual({ skill: true, book: false });
+    expect(await typesWith("records", async () => "v34")).toEqual({ skill: false, book: false });
+    expect(await typesWith("records", async () => null)).toEqual({ skill: false, book: false });
+    expect(await typesWith("records", async () => { throw new Error("offline"); })).toEqual({ skill: false, book: false });
+  });
+});

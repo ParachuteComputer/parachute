@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { app, Button, Field, link as links_, List, Loading, onShown, Page, Problem, toast, vaults, when } from "parachute";
-import { Held, NOT_RECORDED, peopleKnown, Other, Rec, TypeRow, WordsInfo, WordsSkills, WorkingRulesSnapshot, WorkingRulesStatus, label, quiet, refused, said, shown } from "./helpers";
+import { Held, NOT_RECORDED, peopleKnown, Other, Rec, TypeRow, WordsInfo, WordsSkills, WorkingRulesSnapshot, WorkingRulesStatus, label, quiet, refused, said, shown, typeTitle } from "./helpers";
 
 /** A person in a vault, as its owner sees them (the hub's `list-access`, signed by the person's key). */
 type PendingInvite = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
@@ -646,7 +646,7 @@ function GiveKey({ v, taken, cancel, made }: { v: Held; taken: string[]; cancel:
       <p className="sect">Which types</p>
       <div className="chips" role="group" aria-label="Which types">
         <Button small kind={(all) ? "primary" : "plain"} aria-pressed={all} onClick={() => setAll(!all)}>Every type</Button>
-        {!all && (types ?? []).map((t) => <Button small key={t.name} kind={(picked.includes(t.name)) ? "primary" : "plain"} aria-pressed={picked.includes(t.name)} onClick={() => toggle(t.name)}>{label(t.name)}</Button>)}
+        {!all && (types ?? []).map((t) => <Button small key={t.name} kind={(picked.includes(t.name)) ? "primary" : "plain"} aria-pressed={picked.includes(t.name)} onClick={() => toggle(t.name)}>{typeTitle(t)}</Button>)}
       </div>
       {types && !types.length && !all && <p className="note-meta">{v.name} has no types yet: give every type, or make a type first.</p>}
       <p className="note-meta">{name || "It"} {can === "write" ? "reads, adds, changes and deletes" : "reads"} {all ? "every record" : picked.length ? `${picked.map(label).join(", ")} records` : "the types you pick"} in {v.name}, and nothing else, for a year or until you end it. Its key is shown once, on Parachute's own sheet.</p>

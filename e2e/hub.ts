@@ -125,6 +125,8 @@ async function serve(h: HubState, onSpawned: () => void = () => {}): Promise<num
 
 /** Stop a hub and serve its home again with PARACHUTE_CORE (PARACHUTE_CORE_FROM made it): the newer engine moves its vaults. */
 async function moveOn(h: HubState): Promise<void> {
+  // what was asked of its vaults before the move answers for the older engine
+  for (const k of [...schemas.keys()]) if (k.startsWith(`${h.origin} `)) schemas.delete(k);
   stop(h);
   for (const until = Date.now() + 10_000; alive(h.pid);) {
     if (Date.now() > until) throw new Error("the older hub didn't stop");

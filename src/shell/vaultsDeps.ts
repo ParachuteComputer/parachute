@@ -2,6 +2,7 @@
 // with this device's sign-in (a change to a vault held only for reading is refused before it is sent, and the person
 // is asked: vault/writeAsk.ts), the vault's live changes, and what the app knows of who reaches a vault.
 import { severalVaults } from "../vault/several";
+import { shapeOfVersion } from "../vault/shape";
 import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
@@ -156,8 +157,18 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     }
     return d;
   };
+  const shapes = new Map<string, Promise<"v34" | "legacy" | null>>();
+  const shapeOfKey = (key: string) => {
+    let s = shapes.get(key);
+    if (!s) {
+      s = req(key).request("/api/vault").then((v) => shapeOfVersion((v as { schema_version?: unknown } | null)?.schema_version), () => { shapes.delete(key); return null; });
+      shapes.set(key, s);
+    }
+    return s;
+  };
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
+    shape: shapeOfKey,
     ...(opts.ask ? { ask: opts.ask } : {}),
     list: () => heldVaults(opts.given, opts.lists ? hiddenNow() : undefined).map((v) => (v.key === opts.here ? { ...v, here: true } : v)),
     hubs: () => heldHubs(opts.given, !!opts.everyHub),

@@ -239,6 +239,33 @@ describe("A type's records on a phone", () => {
   });
 });
 
+describe("The vault's working-rules type among its types (T-643)", () => {
+  it("its plain skill before schema 34 reads as working rules, in the list and on its page; a skill type of the person's own as it is", async () => {
+    const shown = async (rules: boolean) => {
+      vaults.types.mockResolvedValue([{ name: "skill", kind: "type", count: 1, description: null, fields: { description: {} }, ...(rules ? { rules: true as const } : {}) }] as never);
+      recs = [rec("r-s", "Guides/How we work", "Ask first.", 1, { types: ["skill"], fields: { description: "how" } })];
+      launch = { vault: "home" };
+      render(<Vault />);
+      fireEvent.click(await screen.findByRole("button", { name: "Types and tables" }));
+      // the list of types names it so (its records' line says the same of them: wordsOf)
+      const named = await screen.findByText(rules ? "working rules" : "skill", { selector: "button *, a *, li *, [role=button] *" }).catch(() => screen.findByText(rules ? "working rules" : "skill"));
+      const inList = named.textContent;
+      fireEvent.click(named);
+      const page = (await screen.findByRole("heading", { level: 1 })).textContent;
+      cleanup();
+      return { inList, page };
+    };
+    try {
+      const legacy = await shown(true);
+      expect(legacy.inList).toBe("working rules");
+      expect(legacy.page).toBe("working rules");
+      const own = await shown(false);
+      expect(own.inList).toBe("skill");
+      expect(own.page).toBe("skill");
+    } finally { vaults.types.mockReset().mockImplementation(async () => [{ name: "plant", kind: "type", count: 1, description: null, fields: { family: {}, sow: {}, harvest: {}, spacing: {}, water: {} } }] as never); }
+  });
+});
+
 describe("Changes", () => {
   const change = { key: "r-c:0", id: "r-c", path: "Garden/Seed list", title: "Seed list", op: "changed", at: at(2), via: "key:claude", kind: "app", by: null, mine: false, who: "Claude (an app)", from: "key:claude", before: 0, after: null, gone: false, own: false, seen: at(2) };
   it("a change that altered nothing it can show says no more than what and when (no \"no difference\" row); the change opened closes with the app's Back", async () => {
