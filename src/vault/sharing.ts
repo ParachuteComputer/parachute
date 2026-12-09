@@ -105,6 +105,9 @@ const FROM = "parachute.sharing.from";
 export const savedFrom = (): string | null => { try { return localStorage.getItem(FROM); } catch { return null; } };
 const keepFrom = (name: string) => { try { localStorage.setItem(FROM, name); } catch { /* asked again next time */ } };
 
+/** A name as Cloud keeps it (validation.ts cleanName): trimmed, runs of spaces made one. */
+const folded = (x: string) => x.trim().replace(/ +/g, " ");
+
 /** A name as the hubs take one (core share-invites.ts `parseName`, Cloud's the same): 1 to 40 characters you can see,
  *  not "You". The words to say when it isn't, else null. */
 export const nameProblem = (x: string): string | null => {
@@ -142,22 +145,28 @@ export async function accountName(rec: VaultRecord): Promise<{ supported: boolea
 }
 
 /** Keep the person's display name: on this device always, and on their Cloud account where it keeps one (`PUT
- *  /account/display-name {display_name}`). True when the account kept it; false where the door keeps none (the invite's
- *  `from` still carries it). */
-export async function saveAccountName(rec: VaultRecord, name: string): Promise<boolean> {
+ *  /account/display-name {display_name}`). The name as the account kept it (Cloud cleans it); null where the door keeps none (the
+ *  invite's `from` still carries it). */
+export async function saveAccountName(rec: VaultRecord, name: string): Promise<string | null> {
   const n = name.trim();
   const why = nameProblem(n);
   if (why) throw new Error(why);
   keepFrom(n);
-  if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return false;
+  if (!sharesByEmail(rec) || nameless.has(originOf(rec.issuer))) return null;
   try {
     const r = await cloudCall<Record<string, unknown> | null>(rec, "PUT", "/display-name", { display_name: n }, "/account");
     // kept as Cloud cleaned it (it folds runs of spaces); an answer without it still means kept
     const kept = r && typeof r === "object" && typeof r.display_name === "string" && r.display_name.trim() ? r.display_name.trim() : n;
     accountNames.set(originOf(rec.issuer), kept);
     if (kept !== n) keepFrom(kept);
-    return true;
-  } catch (e) { if (noName(e)) { nameless.add(originOf(rec.issuer)); return false; } throw e; }
+    return kept;
+  } catch (e) {
+    // a door whose summary already said it keeps a name isn't written off over one refused save: that's a failure to say
+    if (!noName(e)) throw e;
+    if (accountNames.has(originOf(rec.issuer))) throw new Error("Parachute Cloud didn't take your name just now. Try again later.");
+    nameless.add(originOf(rec.issuer));
+    return null;
+  }
 }
 
 async function tool(rec: VaultRecord, name: "invite-to-vault" | "take-back-invite" | "revoke-access", args: Record<string, string>): Promise<Record<string, unknown>> {
@@ -175,7 +184,7 @@ export async function inviteTo(rec: VaultRecord, name: string, from: string | nu
       throw (e as { code?: string })?.code === "already_member" ? Object.assign(new Error(`${name} is in ${rec.vault} already.`), { code: "already_member" }) : e;
     });
     // the name it went out under is the account's from now on, where the account keeps one (T-641; never fails the invite)
-    if (from) { keepFrom(from); if (!nameless.has(originOf(rec.issuer)) && accountNames.get(originOf(rec.issuer)) !== from) void saveAccountName(rec, from).catch(() => false); }
+    if (from) { keepFrom(folded(from)); if (!nameless.has(originOf(rec.issuer)) && accountNames.get(originOf(rec.issuer)) !== folded(from)) void saveAccountName(rec, from).catch(() => null); }
     if (!r.sent) throw new Error(`The invite is made, but its mail to ${r.email} didn't go. Take it back and try again.`);
     return { id: r.id, url: "", expires_at: r.expires_at, email: r.email };
   }
