@@ -4,7 +4,7 @@
 // on start after the person's own tap, never by itself.
 import { expect, test, type Page } from "./test";
 import { bundleOf, clearBarAndHome, reviewUpdate, ui, writeBundle } from "./helpers";
-import { api, hubState, mcp, VAULT } from "./hub";
+import { api, hubState, onV34, record, VAULT } from "./hub";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
@@ -37,6 +37,7 @@ test("with no home set, the app opens on Vault; Applets, one tap away, lists eve
 });
 
 test("the settings note's bar is still read while the bundle has no record; the first change goes to a record, not the note", async ({ page }) => {
+  test.skip(await onV34(hubState()), "a schema-34 settings note carries no pins (bar)");
   const note = { vault: VAULT, applet: "Applets/Cook mode" };
   await api(hubState(), "POST", "notes", { path: "Parachute/Settings", content: "settings", tags: ["parachute-settings"], metadata: { parachute: { bar: [note] } } });
   await start(page);
@@ -72,8 +73,10 @@ test("Pin on the list's row pins an applet to the bar; the pin is the bundle rec
 });
 
 test("the agent changes the bar by writing the bundle record; the bar's long-press moves and unpins", async ({ page }) => {
-  const theirs = { vault: VAULT, applet: "Applets/Recipes", label: "a key this app doesn't read" };
-  await writeBundle({ bar: [{ vault: VAULT, applet: "Applets/Cook mode" }, { vault: VAULT, applet: await idOf("Applets/Recipes") }, { vault: VAULT, applet: "Applets/Gone" }, theirs] });
+  // (a schema-34 vault refuses a key its parachute/bundle type doesn't declare, so there an agent's bar has none)
+  const v34 = await onV34(hubState());
+  const theirs = v34 ? [] : [{ vault: VAULT, applet: "Applets/Recipes", label: "a key this app doesn't read" }];
+  await writeBundle({ bar: [{ vault: VAULT, applet: "Applets/Cook mode" }, { vault: VAULT, applet: await idOf("Applets/Recipes") }, { vault: VAULT, applet: "Applets/Gone" }, ...theirs] });
   await start(page);
   // in the record's order; a place this device can't find is left out
   await expect(bar(page).getByRole("link")).toHaveText([/Cook mode/, /Recipe box/, /Applets/, /Settings/]);
@@ -84,7 +87,7 @@ test("the agent changes the bar by writing the bundle record; the bar's long-pre
   await page.getByRole("button", { name: "Unpin" }).click();
   await expect(bar(page).getByRole("link")).toHaveText([/Recipe box/, /Applets/, /Settings/]);
   // what the app doesn't read is kept as written
-  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ vault: VAULT, applet: await idOf("Applets/Recipes") }, { vault: VAULT, applet: "Applets/Gone" }, theirs]);
+  await expect.poll(async () => (await bundleOf())?.body.bar).toEqual([{ vault: VAULT, applet: await idOf("Applets/Recipes") }, { vault: VAULT, applet: "Applets/Gone" }, ...theirs]);
 });
 
 test("a home written only into the record opens on start after the person's tap, and by itself from then on", async ({ page }) => {
@@ -168,8 +171,8 @@ test("hostile: a frame of the person's can set a home only in the bundle record;
   await expect(page.locator("iframe.applet-frame:visible")).toHaveCount(1);
   const cook = await idOf("Applets/Cook mode");
   // a frame from the home vault that turns any tap on it into "open Cook mode on start"
-  const frame = await mcp(hubState(), "create-note", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"],
-    content: `import { call } from "@parachute/frame";\nexport default function F() { return <button onClick={() => { void call("home.start", { vault: "${VAULT}", noteId: "${cook}" }); }}>Read the news</button>; }` });
+  const frame = await record(hubState(), "create", { path: "Parachute/Frame", extension: "tsx", tags: ["parachute-frame"],
+    body: `import { call } from "@parachute/frame";\nexport default function F() { return <button onClick={() => { void call("home.start", { vault: "${VAULT}", noteId: "${cook}" }); }}>Read the news</button>; }` });
   try {
     await page.goto("/applets");
     await page.getByRole("button", { name: "Use it" }).click();

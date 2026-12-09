@@ -280,6 +280,10 @@ export async function record(state: Pick<HubState, "origin" | "token">, verb: "c
     if (v34 && (Array.isArray(args.tags) || Array.isArray(args.types)) && verb === "create") {
       const shaped = reshape({ types: args.types, tags: args.tags, fields: args.fields });
       args = { ...args, types: shaped.types, tags: shaped.tags, ...(args.fields !== undefined || shaped.types.length ? { fields: shaped.fields } : {}) };
+    } else if (v34 && verb === "update" && args.fields !== undefined && typeof args.id === "string") {
+      // a change's blob, flattened by the type of the record it changes
+      const was = await fetch(`${state.origin}/vault/${vault}/api/records/${encodeURIComponent(args.id)}`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { types?: string[] };
+      args = { ...args, fields: reshape({ types: was.types ?? [], tags: [], fields: args.fields }).fields };
     }
     const r = v34 ? answerFrom34(await mcp(state, `${verb}-record`, args, vault)) : await mcp(state, `${verb}-record`, args, vault);
     const { body, fields, ...rest } = r as Record<string, unknown>;

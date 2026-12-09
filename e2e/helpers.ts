@@ -215,7 +215,8 @@ const at = (n: Rec) => n.path.replace(/\.md$/, "");
  *  and nowhere else; the settings note's are only read, as an alias until 2026-12-20, while there is no record. */
 export async function bundleOf(): Promise<{ id: string; body: Record<string, any> } | undefined> {
   const app = (await tagged("parachute-app")).find((n) => at(n) === "Parachute/Apps/start");
-  if (app) return { id: app.id, body: app.metadata.app };
+  // (on schema 34 both names are one type, read back under `fields.bundle`)
+  if (app) return { id: app.id, body: app.metadata.app ?? app.metadata.bundle };
   const b = (await tagged("parachute-bundle")).find((n) => at(n) === "Parachute/Bundles/start");
   return b && { id: b.id, body: b.metadata.bundle };
 }
