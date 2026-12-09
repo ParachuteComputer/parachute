@@ -903,7 +903,7 @@ describe("vaults.query: who made each note (T-641)", () => {
       await again;
       expect(asked).toBe(1);
       answer({ "u-bo": { name: "Bo", you: false } });
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
       expect(fresh).toEqual(["vault.fresh"]);
       // a list that needs no name waits on no one's read; a read with no answer in 10 s is let go, asked again after the minute
       let known: Record<string, { name: string; you: boolean }> = {}, asks = 0;

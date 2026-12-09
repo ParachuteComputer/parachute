@@ -541,15 +541,15 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
    *  twice at once. A read with no answer in 10 s is let go (no screen waits on it; its stamps are asked again after
    *  the minute). */
   const namesAsked = new Map<string, number>();
-  let stopped = false;
   type NamesRead = { read: Promise<PeopleNames>; got: PeopleNames | null; late: boolean };
   const namesPending = new Map<string, NamesRead>();
-  // names that came after a screen stopped waiting: the frame told to draw again once for all of them, not once each
+  // names that came after a screen stopped waiting: the frame told to draw again once a second at most, not once each
+  // (as `get` tells it for the writers; a frame made again is still the module's, AppletScreen keeps it)
   let freshSoon = false;
   const drawAgain = () => {
-    if (freshSoon || stopped) return;
+    if (freshSoon) return;
     freshSoon = true;
-    setTimeout(() => { freshSoon = false; if (!stopped) deps.emit("vault.fresh", {}); }, 0);
+    setTimeout(() => { freshSoon = false; deps.emit("vault.fresh", {}); }, 1000);
   };
   /** The people's names a screen draws with: only the stamps it needs, waited on `wait` ms at most (2 s for a list; `get`
    *  waits not at all), as the names live on the sharing hub, another door that may be slow. A read that goes out is
@@ -564,13 +564,16 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     const ask = fresh.slice(0, 100);
     if (ask.length) {
       charge(1);
-      const entry: NamesRead = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), got: null, late: fresh.length > ask.length };
+      const more = fresh.length > ask.length;
+      const entry: NamesRead = { read: deps.names(vault, ask).catch(() => ({}) as PeopleNames), got: null, late: more || wait <= 0 };
       const done = () => { for (const b of ask) if (namesPending.get(`${at} ${b}`) === entry) namesPending.delete(`${at} ${b}`); };
       for (const b of ask) { namesAsked.set(`${at} ${b}`, now); namesPending.set(`${at} ${b}`, entry); }
-      // let go after 10 s: no screen waits on it, and an answer after that draws nothing
-      const letGo = setTimeout(() => { entry.late = false; done(); }, 10_000);
-      void entry.read.then((n) => { clearTimeout(letGo); entry.got = n; done(); if (entry.late && Object.keys(n).length) drawAgain(); });
+      // let go after 10 s: no screen waits on it any longer (an answer after that still draws, once)
+      const letGo = setTimeout(() => { entry.late = true; done(); }, 10_000);
+      void entry.read.then((n) => { clearTimeout(letGo); entry.got = n; done(); if (entry.late && (more || Object.keys(n).length)) drawAgain(); });
     }
+    // (a screen that doesn't wait marks only its own read: another's draws when its own screen waits on it)
+    if (wait <= 0) return Promise.resolve(known);
     const reads = [...new Set(need.flatMap((b) => namesPending.get(`${at} ${b}`) ?? []))];
     if (!reads.length) return Promise.resolve(known);
     let late: ReturnType<typeof setTimeout> | undefined;
@@ -684,7 +687,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
   };
 
   return {
-    stop() { stopped = true; namesAsked.clear(); namesPending.clear(); for (const s of watches.values()) s(); watches.clear(); kept.release(); },
+    stop() { namesAsked.clear(); namesPending.clear(); for (const s of watches.values()) s(); watches.clear(); kept.release(); },
     namespace: "vaults",
     methods: {
       list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.listed ? deps.listed() : deps.list()) },
@@ -823,7 +826,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             // drawn at once (a record opened again comes from the copy kept): names known already, the rest asked behind
             const bys = [r.createdBy, r.updatedBy].filter((b): b is string => typeof b === "string");
             const names = deps.knownNames?.(vault, bys) ?? {};
-            void namesOf(vault, bys, names, (n) => ctx.charge(n), 0);
+            // (a frame out of calls still has its record: no names asked)
+            try { void namesOf(vault, bys, names, (n) => ctx.charge(n), 0); } catch { /* rate_limited */ }
             const made = imports.get(r.id), madeMine = isSelf(cid, r.createdVia ?? null);
             const maker = writer(r.createdBy ?? null, r.createdVia ?? null, madeMine, names, account, writers);
             return { ...r, madeMine, madeFrom: made && made.via !== null && made.via === r.createdVia ? `import:${made.receipt}|${r.createdVia}` : writerKey(r.createdVia ?? null, r.createdBy ?? null, madeMine),
