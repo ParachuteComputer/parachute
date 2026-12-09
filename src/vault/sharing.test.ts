@@ -140,6 +140,29 @@ describe("an invite by email, as Cloud answers it", () => {
     await expect(takeBackInvite(findVault("shared")!, "inv-r")).resolves.toBe(false);
     await expect(endAccess(findVault("shared")!, "u-1")).resolves.toBe(false);
   });
+
+  it("parses optional working_rules on Cloud people rows and omits it cleanly on older doors (T-641 A2)", async () => {
+    cloud({
+      invites: () => new Response(JSON.stringify({
+        people: [
+          { id: "u-1", name: "Cousin", email: "cousin@example.com", can: "write", signs_in: "email",
+            working_rules: { state: "using", label: "uses them", at: "2026-12-09T18:40:00Z" } },
+          { id: "u-2", name: "Priya", email: "priya@example.com", can: "read", signs_in: "key",
+            working_rules: { state: "changed", label: "waiting for them to read your change" } },
+          { id: "u-3", name: "Bo", email: "bo@example.com", can: "write", signs_in: "email" },
+        ],
+        invites: [],
+      }), { status: 200, headers: { "content-type": "application/json" } }),
+    });
+    const p = await vaultPeople(findVault("shared")!);
+    expect(p.people).toEqual([
+      { key: "u-1", name: "Cousin", role: "member", email: "cousin@example.com", signsIn: "email",
+        workingRules: { state: "using", label: "uses them", at: "2026-12-09T18:40:00Z" } },
+      { key: "u-2", name: "Priya", role: "read", email: "priya@example.com", signsIn: "key",
+        workingRules: { state: "changed", label: "waiting for them to read your change" } },
+      { key: "u-3", name: "Bo", role: "member", email: "bo@example.com", signsIn: "email" },
+    ]);
+  });
 });
 
 // Your name, as the people you share with see it (T-641): Parachute Cloud's account keeps it once Cloud has it (C2:

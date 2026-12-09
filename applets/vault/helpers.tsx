@@ -21,13 +21,17 @@ export const mayChange = (v: Pick<Held, "mine" | "level" | "may" | "cloud">) =>
   v.mine || v.level === "write" || (v.cloud ? v.may === "write" : v.may !== "read");
 export type Spec = { type?: string; enum?: unknown[]; description?: string; cardinality?: string };
 export type TypeRow = { name: string; kind: "type" | "tag"; count: number; description: string | null; fields: Record<string, Spec> };
+export type WordsSkills = { state: "not_followed" | "followed" | "changed"; rev?: string | null; followed_rev?: string; count?: number; at?: string };
+export type WordsInfo = { for: string | null; main: boolean; shared: boolean; skills?: WordsSkills };
+export type WorkingRulesStatus = { state: "using" | "changed" | "not_using" | "unknown"; label: string; at?: string };
+export type WorkingRulesSnapshot = { supported: boolean; rev: string | null; count: number; skills: { id: string; path: string; title: string; description: string | null; hash: string | null; updatedAt: string | null; updatedBy: string | null }[]; managing: boolean; record?: Rec };
 export type Rec = { id: string; path: string; extension?: string; title: string; createdAt: string | null; updatedAt: string | null; types: string[]; tags: string[]; fields: Record<string, unknown>;
   /** the app's own (its settings, approvals, saved views): out of Lately and search unless asked for; absent from an older app */
   own?: boolean;
   /** its first words on one line, as the hub's lists carry them; absent from an older app */
   preview?: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
-  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; madeMine?: boolean; madeFrom?: string;
+  /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; changedByOther?: boolean; madeMine?: boolean; madeFrom?: string;
   /** who made it, for the Made by filter (T-641; asked with `named`); absent from an older app */
   maker?: Maker; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
 /** Who made a record, as the module tells people apart (src/applet/changes.ts `makerOf`). */
@@ -39,7 +43,8 @@ export type At = { vault: string | null; type: string | null; record: string | n
   /** the person went back to the list of vaults (T-476): it opens there next time; until then, on the main vault */ list?: boolean; changes?: boolean; packs?: boolean;
   /** the vault's types and tables, one step from its notes */ tables?: boolean;
   /** the applets kept in this vault (the person's own, an AI's): one step from its notes */ applets?: boolean;
-  /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null };
+  /** a new note being written, not in the vault until it has words: its key keeps the box in place when it is made */ fresh?: string | null;
+  /** back from managing sign-in to promote this record to working rules (T-641 A2) */ rules?: boolean };
 export type Change = { key: string; id: string; path: string; title: string; op: "created" | "changed" | "deleted" | "restored"; at: string; via: string | null; kind: string | null;
   by: string | null; mine: boolean; who: string;
   /** the hub stamped no writer on it (T-641): `who` is what is known of it ("Imported", "Before sharing"…), not a name */
@@ -57,7 +62,10 @@ export const kindOf = (s: Spec | undefined, v?: unknown) => {
   return t === "boolean" ? "yesno" : t === "integer" || t === "number" ? "number" : t === "date" ? "date" : t === "array" ? "list" : "text";
 };
 export const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "" : typeof v === "boolean" ? (v ? "yes" : "no") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));
-export const label = (name: string) => name.replace(/_/g, " ");
+export const label = (name: string) => (name === "skill" ? "working rules" : name.replace(/_/g, " "));
+/** Working rules are the vault's `skill` type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
+ *  recOf): a plain #skill tag is only a tag. */
+export const isWorkingRule = (r: Pick<Rec, "types">) => r.types.includes("skill");
 /** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
  *  the same). */
 export const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
@@ -125,7 +133,7 @@ export function wordsOf(r: { title: string; preview?: string; types: string[] })
   if (title && words.toLowerCase().startsWith(title.toLowerCase()) && !/^[\p{L}\p{N}_]/u.test(words.slice(title.length))) words = words.slice(title.length);
   // it opens with a heading that is the start of its name ("# Journal" in "Journal 2026-11-27"): those words go too
   else if (raw.startsWith("#")) { const t = title.split(" "), w = words.split(" "); let n = 0; while (n < t.length && n < w.length - 1 && t[n].toLowerCase() === w[n].toLowerCase()) n++; words = w.slice(n).join(" "); }
-  return [...r.types.map((t) => t.replace(/_/g, " ")), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
+  return [...r.types.map((t) => (t === "skill" ? "working rules" : t.replace(/_/g, " "))), words.replace(/^[\s.:,;·–—-]+/, "")].filter(Boolean).join(" · ");
 }
 /** The stretches a list of notes is told in, as a notes app does: today, yesterday, the last seven days, the month, the
  *  year, and before. Each row says its own date. */

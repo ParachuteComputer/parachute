@@ -26,6 +26,30 @@ describe("the person's words for their AI", () => {
     expect(calls[0]).toMatchObject({ url: "https://hub.example/account/vaults/ari/brief", method: "GET", auth: "Bearer tok" });
   });
 
+  it("preserves optional member skills payload from GET /account/vaults/<v>/brief and ignores absent/malformed values (T-641 A2)", async () => {
+    answer = () => Response.json({
+      vault: "novel", for: "Our book", main: false, shared: true,
+      skills: { state: "followed", rev: "a".repeat(64), followed_rev: "a".repeat(64), count: 2, at: "2026-12-09T18:40:00Z" },
+    });
+    expect(await readWords(rec("novel"))).toEqual({
+      for: "Our book", main: false, shared: true,
+      skills: { state: "followed", rev: "a".repeat(64), followed_rev: "a".repeat(64), count: 2, at: "2026-12-09T18:40:00Z" },
+    });
+
+    answer = () => Response.json({
+      vault: "novel", for: null, main: false, shared: true,
+      skills: { state: "changed", rev: "b".repeat(64), followed_rev: "a".repeat(64), count: 1 },
+    });
+    expect(await readWords(rec("novel"))).toEqual({
+      for: null, main: false, shared: true,
+      skills: { state: "changed", rev: "b".repeat(64), followed_rev: "a".repeat(64), count: 1 },
+    });
+
+    // owner or older door: omits skills; invalid state is ignored cleanly
+    answer = () => Response.json({ vault: "novel", for: null, main: false, shared: true, skills: { state: "bogus" } });
+    expect(await readWords(rec("novel"))).toEqual({ for: null, main: false, shared: true });
+  });
+
   it("a door from before this keeps none: nothing is shown, and nothing is thrown", async () => {
     answer = () => new Response("not found", { status: 404 });
     expect(await readWords(rec("ari"))).toBeNull();

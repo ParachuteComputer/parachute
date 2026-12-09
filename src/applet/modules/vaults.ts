@@ -68,6 +68,14 @@
 //                                              applet: {name, until, types, address}
 //     endReach({vault, id})                    end one: its next request is refused; a person's row ends their membership
 //     stopManaging({vault})                    give the hub's yes back now (leaving Sharing does)
+//     manage({vault, record})                  (T-641 A2) the same yes, back to that record's "Use as working rules"
+//     workingRules({vault, id?})               the vault's working rules (`GET /api/skills`): {supported, rev, count,
+//                                              skills, managing, record?}; supported false on an older door; a
+//                                              record (`id`), or the rules' names, only with `vaults` too
+//     useAsWorkingRules({vault, id, bytes})    while managing, after the person's yes on the app's own sheet: one admin
+//                                              write making the record working rules (its description; its text as
+//                                              stored, never other text), refused if it or the rules changed meanwhile;
+//                                              needs `vaults` too
 //
 // What it never does, whatever the card says: change a code record (HTML, TSX, JSX) or one carrying an applet's,
 // component's or the app's own name (`applet`, `component`, `parachute-*`: its settings, apps, approvals, keys), give or
@@ -87,7 +95,9 @@ import { packMethods } from "./packs.ts";
 import { cleanFolder, moveRecord, pathIn } from "../../vault/move.ts";
 import { importName, isSelf, makerOf, namesOf as peopleNamesOf, readChanges, readImports, readWriters, writer, writerKey, type Imports, type PeopleNames, type Writers } from "../changes.ts";
 import { keptWriters } from "../../vault/writersKept.ts";
-import { isAppOwn, titleOf } from "../../vault/notes.ts";
+import type { Words } from "../../vault/words";
+import type { WorkingRuleItem } from "../../vault/manage";
+import { isAppOwn, titleOf } from "../../vault/notes";
 
 export type HeldVault = { key: string; name: string; host: string; mine: boolean; home: boolean; level: "read" | "write" | null;
   /** Parachute's own Vault only: the person reaches more than this one vault (another held, one not opened here, one
@@ -137,6 +147,7 @@ export type Rec = {
   /** asked with `named` (a list) or by `get`: who made it, as a person reads it (changes.ts `writer`), whether this
    *  device's Parachute did, which writer it was (`writerKey`), and the maker as the Made by filter needs it (`Maker`) */
   madeBy?: string; madeMine?: boolean; madeFrom?: string; maker?: Maker;
+  changedBy?: string; changedByOther?: boolean;
 };
 /** Who made a record, for a list's Made by filter (T-641): their `by` stamp and the writer (`via`); the person, as the
  *  vault names them (null: unnamed); whether it was the person themselves (any of their devices or keys) and whether
@@ -158,9 +169,13 @@ export type WatchEvent = { upsert?: Rec } | { remove?: string };
 /** An address as Cloud takes one for an invite; a Cloud account's id (a person on a vault there, T-476). */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export type WorkingRulesStatus = { state: "using" | "changed" | "not_using" | "unknown"; label: string; at?: string };
+export type WorkingRulesSnapshot = { supported: boolean; rev: string | null; count: number; skills: WorkingRuleItem[]; managing: boolean; record?: Rec };
 export type PersonRow = { key: string; name: string | null; role: "read" | "member" | "write" | string;
   /** on Parachute Cloud (T-476): their address, and whether they sign in by email or with their own key */
-  email?: string; signsIn?: "email" | "key" };
+  email?: string; signsIn?: "email" | "key";
+  /** on Parachute Cloud (T-641 A2): whether this person's AI uses this notebook's working rules */
+  workingRules?: WorkingRulesStatus };
 export type InviteRow = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
 export type PeopleRow = { people: PersonRow[]; invites: InviteRow[];
   /** the person's own name as the people they invite see it, kept on this device (null: not given yet) */
@@ -205,8 +220,8 @@ export type VaultsDeps = {
   moves?: { tapped(): boolean };
   /** Parachute's own Vault: what the person says of a vault for their AI (its line, whether it is their main vault),
    *  kept by the vault's door; null when the door keeps none. `say` sets the line, during a tap. */
-  words?(key: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
-  say?(key: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
+  words?(key: string): Promise<Words | null>;
+  say?(key: string, line: string): Promise<Words | null>;
   /** GET/POST/PATCH/DELETE/PUT under the vault's API (`/records…`, `/types…`; PUT only for a pack's types, packs.ts), its JSON; a 404 rejects with `not_found`. */
   request(vault: string, method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT", path: string, body?: unknown): Promise<unknown>;
   /** Upload a file to the vault's storage (multipart, for Notion import attachments); absent: attachments are skipped. */
@@ -249,8 +264,12 @@ export type VaultsDeps = {
   /** Who reaches a vault (vault/manage.ts), while Parachute manages it; null when it doesn't now; false when the hub
    *  has no such list (an older hub, Parachute Cloud for now). */
   reach?(vault: string): Promise<ReachRow[] | null | false>;
-  /** Go to the hub to manage who reaches a vault, coming back to where the applet is. */
-  manage?(vault: string): Promise<void>;
+  /** Go to the hub to manage who reaches a vault (or, with `record`, its working rules), coming back to where the applet is. */
+  manage?(vault: string, record?: string): Promise<void>;
+  /** Current working rules snapshot (`GET /api/skills`) and whether managing sign-in is held (T-641 A2). */
+  workingRules?(vault: string): Promise<WorkingRulesSnapshot>;
+  /** Promote an existing note to working rules in one admin write guarded by `if_updated_at` and `if_skills_rev`. */
+  useAsWorkingRules?(vault: string, opts: { id: string; body: string; description: string; ifUpdatedAt: string; ifSkillsRev: string }): Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }>;
   giveKey?(vault: string, k: { name: string; can: "read" | "write"; types: string[] | null }): Promise<GivenKey>;
   endReach?(vault: string, id: string): Promise<void>;
   stopManaging?(vault: string): void;
@@ -515,6 +534,11 @@ const failed = (e: unknown) => {
   // the vault refused this device's sign-in and the hub refused to refresh it (the shell says so: vaultsDeps.ts): no
   // longer reached (its owner may have ended the share, docs/design/SHARING.md, or the sign-in was ended elsewhere)
   if ((e as { name?: string })?.name === "NoReachError") return new ContractError(ERROR_CODES.failed, "no_reach");
+  // structured working-rule refusals (vault/manage.ts WorkingRuleRefusalError): preserve the code prefix for the applet
+  if ((e as { name?: string })?.name === "WorkingRuleRefusalError" && typeof (e as { code?: unknown }).code === "string") {
+    const code = (e as { code: string }).code;
+    return new ContractError(ERROR_CODES.failed, `${code}: ${m}`.slice(0, 300));
+  }
   // a record put back where another now is (core's 409 path_conflict): not a change meanwhile, and not tried again
   if (/path_conflict/i.test(m)) return new ContractError(ERROR_CODES.failed, "path_taken: another record is at its place now");
   if (/conflict/i.test(m)) return new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read");
@@ -1167,13 +1191,86 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         },
       },
       manage: {
-        cap: null, validate: one(vaultOnly(), "sharing"),
-        async run({ vault }: { vault: string }, _s, ctx) {
+        cap: null, validate: one((p) => (vaultOnly(["record"])(p) && (p.record === undefined || (typeof p.record === "string" && ID.test(p.record))) ? p as { vault: string; record?: string } : null), "sharing"),
+        async run({ vault, record }: { vault: string; record?: string }, _s, ctx) {
           const v = held(vault); ctx.charge(1);
           if (!deps.manage) throw refuse("this Parachute can't manage who reaches a vault");
+          if (record) {
+            await askFirst(deps, { title: `Manage working rules in ${sheetText(v.name)}?`, body: `Your Parachute (${sheetText(v.host)}) lets Parachute update the working rules in ${sheetText(v.name)} until you finish. On your Parachute's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
+            await deps.manage(vault, record);
+            return null;
+          }
           await askFirst(deps, { title: `Manage who reaches ${sheetText(v.name)}?`, body: `Your Parachute (${sheetText(v.host)}) lets Parachute see every key, AI and app that reaches ${sheetText(v.name)}, make a key for an AI, and end one, until you leave Sharing. On your Parachute's page, make sure its admin box is ticked, then Approve.`, act: "Continue" });
           await deps.manage(vault);
           return null;
+        },
+      },
+      workingRules: {
+        // (a record's words, and the rules' names, are `vaults`' to read: sharing alone learns only how many there are)
+        cap: null, validate: one((p) => { if (p.id !== undefined) need("vaults"); return vaultOnly(["id"])(p) && (p.id === undefined || (typeof p.id === "string" && ID.test(p.id))) ? p as { vault: string; id?: string } : null; }, "sharing"),
+        async run({ vault, id }: { vault: string; id?: string }, _s, ctx) {
+          held(vault); ctx.charge(id ? 2 : 1);
+          if (!deps.workingRules) return { supported: false, rev: null, count: 0, skills: [], managing: false };
+          try {
+            const all = await deps.workingRules(vault);
+            const snap = allowed.includes("vaults") ? all : { ...all, skills: [] };
+            if (!id) return snap;
+            const r = await getRec(vault, id, true, false);
+            if (!canVaultsReadRecord(r)) throw refuse("this record is private to Parachute");
+            const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
+            // (no stamp of who last changed it, by person or by writer: nothing to say of them)
+            if (!r.updatedBy && !r.updatedVia) return { ...snap, record: r };
+            const door = await deps.door(vault);
+            const named = writersOf(vault, door, (n) => ctx.charge(n), false);
+            const bys = [r.createdBy, r.updatedBy].filter((b): b is string => typeof b === "string");
+            const known = deps.knownNames?.(vault, bys) ?? {};
+            const [writers, names] = await Promise.all([named.writers.catch(() => new Map() as Writers), namesOf(vault, bys, known, (n) => ctx.charge(n))]);
+            const updMine = isSelf(cid, r.updatedVia ?? null);
+            const editor = makerOf(r.updatedBy ?? null, r.updatedVia ?? null, updMine, names, account, writers);
+            const changedBy = writer(r.updatedBy ?? null, r.updatedVia ?? null, updMine, names, account, writers);
+            const changedByOther = !!(r.updatedBy || r.updatedVia) && !editor.you;
+            return { ...snap, record: { ...r, changedBy, changedByOther } };
+          } catch (e) { throw failed(e); }
+        },
+      },
+      useAsWorkingRules: {
+        cap: null,
+        validate: one((p) => {
+          // (it reads the record's words to keep them as they are: `vaults`' too)
+          need("vaults");
+          if (!vaultOnly(["id", "bytes"])(p) || typeof p.id !== "string" || !ID.test(p.id)) return null;
+          const j = jsonOf(p.bytes);
+          if (!j || !hasOnly(j, ["body", "description", "if_updated_at", "if_skills_rev"])) return null;
+          if (typeof j.body !== "string" || j.body.length > BODY_MAX) return null;
+          if (typeof j.description !== "string" || !j.description.trim() || j.description.trim().length > 500 || hasHidden(j.description)) return null;
+          if (!str(j.if_updated_at, 64) || !str(j.if_skills_rev, 128)) return null;
+          return { vault: p.vault as string, id: p.id, body: j.body, description: j.description.trim(), ifUpdatedAt: j.if_updated_at, ifSkillsRev: j.if_skills_rev };
+        }, "sharing"),
+        async run({ vault, id, body, description, ifUpdatedAt, ifSkillsRev }: { vault: string; id: string; body: string; description: string; ifUpdatedAt: string; ifSkillsRev: string }, _s, ctx) {
+          const v = held(vault); ctx.charge(2);
+          if (!deps.useAsWorkingRules) throw refuse("this Parachute can't update working rules yet");
+          let now: Rec;
+          try { now = await getRec(vault, id, true); } catch (e) { throw failed(e); }
+          if (guarded(now) || appsPath(now.path) || now.path.startsWith(VIEWS) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
+          // the text the person read is the text kept: an applet can't send other words under this admin write
+          if (ifUpdatedAt !== now.updatedAt || body !== (now.body ?? "")) {
+            changedMeanwhile.add(`${vault} ${id}`);
+            throw new ContractError(ERROR_CODES.failed, "conflict: this note changed while you were reading");
+          }
+          await askFirst(deps, {
+            title: `Use “${sheetText(now.path)}” as working rules?`,
+            body: `Your AI will use its text as working rules in ${sheetText(v.name)} (${sheetText(v.host)}), with this description: “${sheetText(description)}”. It begins: “${sheetText(body.replace(/\s+/g, " ").trim())}${body.replace(/\s+/g, " ").trim().length > 200 ? "…" : ""}” Anyone else in ${sheetText(v.name)} reads them before their AI uses them.`,
+            act: "Use as working rules",
+          });
+          try {
+            const out = await deps.useAsWorkingRules(vault, { id: now.id, body, description, ifUpdatedAt, ifSkillsRev });
+            changedMeanwhile.add(`${vault} ${id}`);
+            return out;
+          } catch (e) {
+            const f = failed(e);
+            if (/^(?:conflict|skills_changed):/i.test(f.message)) changedMeanwhile.add(`${vault} ${id}`);
+            throw f;
+          }
         },
       },
       giveKey: {

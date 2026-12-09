@@ -110,7 +110,7 @@ export const FRAME_KIT = String.raw`(function () {
     // asked on the app's own sheet first (modules/vaults.ts askFirst): the person reads it as long as they like, and the
     // answer after their yes must still land (T-476 sims: an invite sent after 20 s on the sheet showed nothing)
     "vaults.invite": 3600000, "vaults.end": 3600000, "vaults.leave": 3600000, "vaults.copy": 3600000, "vaults.publish": 3600000, "vaults.revoke": 3600000,
-    "vaults.readOnly": 3600000, "vaults.manage": 3600000, "vaults.giveKey": 3600000, "vaults.endReach": 3600000 };
+    "vaults.readOnly": 3600000, "vaults.manage": 3600000, "vaults.giveKey": 3600000, "vaults.endReach": 3600000, "vaults.useAsWorkingRules": 3600000 };
   // bytes as an ArrayBuffer (what the shell takes), from an ArrayBuffer or a view of one
   function buf(b) { return b instanceof ArrayBuffer ? b : b && ArrayBuffer.isView(b) ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : null; }
   function post(m) { parent.postMessage(m, "*"); }
@@ -807,9 +807,11 @@ export const FRAME_KIT = String.raw`(function () {
       copy: function (vault) { return call("vaults", "copy", { vault: vault }); },
       takeBack: function (vault, id) { return call("vaults", "takeBack", { vault: vault, id: id }); },
       end: function (vault, key, name) { return call("vaults", "end", { vault: vault, key: key, name: name || "" }); },
-      // who reaches a vault, a key for an AI, ending one (level 6, T-476)
+      // who reaches a vault, a key for an AI, ending one (level 6, T-476); working rules (T-641 A2)
       reach: function (vault) { return call("vaults", "reach", { vault: vault }); },
-      manage: function (vault) { return call("vaults", "manage", { vault: vault }); },
+      manage: function (vault, record) { return call("vaults", "manage", record ? { vault: vault, record: record } : { vault: vault }); },
+      workingRules: function (vault, id) { return call("vaults", "workingRules", id ? { vault: vault, id: id } : { vault: vault }); },
+      useAsWorkingRules: function (vault, id, o) { return call("vaults", "useAsWorkingRules", { vault: vault, id: id, bytes: new TextEncoder().encode(JSON.stringify(o || {})).buffer }); },
       giveKey: function (vault, k) { return call("vaults", "giveKey", { vault: vault, name: k && k.name, can: k && k.can, types: k && k.types ? k.types : null }); },
       endReach: function (vault, id) { return call("vaults", "endReach", { vault: vault, id: id }); },
       stopManaging: function (vault) { return call("vaults", "stopManaging", { vault: vault }); }

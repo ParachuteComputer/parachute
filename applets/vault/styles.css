@@ -16,6 +16,8 @@
 .vlt .old { padding: 8px 12px; border-left: 3px solid var(--line-strong); }
 .vlt .addr { font: var(--fs-small) var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .vlt .give { margin: 0 0 var(--gap); padding: 8px 12px; border-left: 3px solid var(--accent); }
+.vlt .member-rules { display: block; margin-top: 4px; font: 400 var(--fs-label)/1.35 var(--sans); color: var(--ink-muted); }
+.vlt .rules-plain { margin: 0 0 var(--gap); padding: 12px; max-height: 40vh; overflow: auto; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-input); background: var(--fill); color: var(--ink); font: var(--fs-small)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vlt .acts { display: flex; flex-wrap: wrap; gap: var(--gap); }
 .vlt .run { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: calc(var(--gap) * 1.25) 0 4px; }
 .vlt .run .who { font: 600 var(--fs-body) var(--sans); }

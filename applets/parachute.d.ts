@@ -12,7 +12,7 @@ declare module "parachute" {
     services: Record<string, unknown>[];
     theme?: Record<string, string>;
     open?: { note: { id: string; path: string }; screen: string };
-    launch?: { room?: string; event?: string; vault?: string; record?: string; show?: "changes" | "sharing" };
+    launch?: { room?: string; event?: string; vault?: string; record?: string; show?: "changes" | "sharing" | "rules" };
     place?: "settings";
     screen?: string;
     shown?: boolean;
@@ -208,8 +208,8 @@ declare module "parachute" {
     settled?(): Promise<boolean>;
     /** Parachute's own Vault only: what the person says of a vault for their AI, kept by the vault's door (null: a
      *  door that keeps none). `say` sets the one line, during a tap; an empty line clears it. */
-    words?(vault: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
-    say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean } | null>;
+    words?(vault: string): Promise<{ for: string | null; main: boolean; shared: boolean; skills?: { state: "not_followed" | "followed" | "changed"; rev?: string | null; followed_rev?: string; count?: number; at?: string } } | null>;
+    say?(vault: string, line: string): Promise<{ for: string | null; main: boolean; shared: boolean; skills?: { state: "not_followed" | "followed" | "changed"; rev?: string | null; followed_rev?: string; count?: number; at?: string } } | null>;
     /** Parachute's own Vault only, during a tap: open a vault this device doesn't hold, for reading. The page leaves for the hub. */
     openOther?(ref: string): Promise<{ ok: true }>;
     /** Parachute's own Vault: the shell's New vault screen, during a tap. */
@@ -257,7 +257,9 @@ declare module "parachute" {
     takeBack(vault: string, id: string): Promise<unknown>;
     end(vault: string, key: string, name?: string): Promise<unknown>;
     reach(vault: string): Promise<unknown>;
-    manage(vault: string): Promise<unknown>;
+    manage(vault: string, record?: string): Promise<unknown>;
+    workingRules?(vault: string, id?: string): Promise<{ supported: boolean; rev: string | null; count: number; skills: { id: string; path: string; title: string; description: string | null; hash: string | null; updatedAt: string | null; updatedBy: string | null }[]; managing: boolean; record?: VaultsRecord & { changedBy?: string; changedByOther?: boolean } }>;
+    useAsWorkingRules?(vault: string, id: string, opts: { body: string; description: string; if_updated_at: string; if_skills_rev: string }): Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }>;
     giveKey(vault: string, k: { name: string; can: "read" | "write"; types?: string[] | null }): Promise<unknown>;
     endReach(vault: string, id: string): Promise<unknown>;
     stopManaging(vault: string): Promise<unknown>;

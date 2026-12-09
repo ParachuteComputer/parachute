@@ -6,7 +6,8 @@ import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
 import { askManage } from "../vault/signInFlow";
-import { endManage, endReach, hubLists, listReach, makeKey, ManageEndedError, manageHeld, type HubGrantRow } from "../vault/manage";
+import { endManage, endReach, hubLists, listReach, makeKey, ManageEndedError, manageHeld, promoteWorkingRule, readWorkingRules, type HubGrantRow } from "../vault/manage";
+import { markWritten } from "../vault/readCache";
 import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
@@ -59,10 +60,10 @@ export function heldVaults(given?: (key: string) => boolean, hidden?: ReadonlySe
     // someone else's: what the person may do there, as its door said (Cloud's `shared` rows; read-only by default on
     // Cloud while held for reading before the listing loads), and where they say what their AI may do there
     const may = mine ? null : mayIn(hub, v.vault) ?? ((cloud || v.door === "cloud") && level === "read" ? "read" : null);
-    const front = !mine && hidden ? frontOf(hub) : null;
+    const front = !mine && hidden ? (frontOf(hub) ?? (cloud || v.door === "cloud" ? cloudFrontFor(hub) : null)) : null;
     const browserInvite = shell && (cloud || v.door === "cloud") ? cloudFrontFor(hub) : undefined;
     return { key: v.key, name: v.vault, host: hostOf(v.issuer), mine, home: home?.key === v.key, level, connector: connectorAddress(v), view: viewBase(v), reach: reachOf(vaultUrlOf(v)), cloud,
-      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && toWriteIn(hub, v.vault) ? { aiPage: aiPageFor(front, v.vault) } : {}), ...(browserInvite ? { browserInvite } : {}) };
+      ref, ...(may ? { may } : {}), ...(hidden ? { hidden: hidden.has(ref), several } : {}), ...(front && (cloud || v.door === "cloud" || toWriteIn(hub, v.vault)) ? { aiPage: aiPageFor(front, v.vault) } : {}), ...(browserInvite ? { browserInvite } : {}) };
   });
 }
 
@@ -141,6 +142,20 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
   };
   const req = (key: string) => clientFor(rec(key)) as unknown as VaultClient & Requesting;
   const applet = opts.applet ?? "";
+  const doorOf = (key: string): Promise<"records" | "notes"> => {
+    let d = doors.get(key);
+    if (!d) {
+      // the answer kept from before, when there is one (a hub doesn't lose its door): no ask before the first read
+      d = (keptClientFor(rec(key)) as unknown as VaultClient & Requesting).request("/api/records?limit=1").then(() => "records" as const, (e: unknown) => {
+        // only "no such route" says there is no door; anything else is asked again next time
+        if ((e as { status?: number })?.status === 404 || (e as { name?: string })?.name === "VaultNotFoundError") return "notes" as const;
+        doors.delete(key);
+        return noReach(key)(e);
+      });
+      doors.set(key, d);
+    }
+    return d;
+  };
   return {
     ...(opts.pick ? { pick: opts.pick } : {}),
     ...(opts.ask ? { ask: opts.ask } : {}),
@@ -200,20 +215,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       try { const u = new URL(`${vaultUrlOf(r).replace(/\/+$/, "")}/api${path}`); opts.read?.(key, `${u.pathname}${u.search}`); } catch { /* not a URL */ }
       return (keptClientFor(r) as unknown as VaultClient & Requesting).request(`/api${path}`, { cache: "no-store" }).catch(noReach(key));
     } } : {}),
-    door(key) {
-      let d = doors.get(key);
-      if (!d) {
-        // the answer kept from before, when there is one (a hub doesn't lose its door): no ask before the first read
-        d = (keptClientFor(rec(key)) as unknown as VaultClient & Requesting).request("/api/records?limit=1").then(() => "records" as const, (e: unknown) => {
-          // only "no such route" says there is no door; anything else is asked again next time
-          if ((e as { status?: number })?.status === 404 || (e as { name?: string })?.name === "VaultNotFoundError") return "notes" as const;
-          doors.delete(key);
-          return noReach(key)(e);
-        });
-        doors.set(key, d);
-      }
-      return d;
-    },
+    door: doorOf,
     watch(key, type, on: (e: WatchEvent) => void) {
       if (!opts.given(key)) throw new Error(NOT_GIVEN);
       try {
@@ -275,16 +277,35 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
         throw e;
       }
     },
-    async manage(key) {
-      // never ask the hub for a vault's admin where nothing could be read with it
-      if (!(await hubLists(rec(key)))) throw new Error("This vault's Parachute has no list of who reaches it.");
-      // back to this vault's Sharing (Vault reads `show`), where the person asked
+    async manage(key, record) {
+      const v = rec(key);
       const back = new URL(opts.back(), window.location.origin);
       back.searchParams.set("vault", key);
-      // to Sharing, not to a record Vault was opened on
-      back.searchParams.delete("record");
-      back.searchParams.set("show", "sharing");
-      await goTo(await askManage(rec(key), `${back.pathname}${back.search}`, applet));
+      if (record) {
+        // never ask the hub for a vault's admin where working rules can't be written with it (an older door)
+        if (!(await readWorkingRules(v).catch(() => null))) throw new Error("This vault's Parachute doesn't keep working rules yet.");
+        // back to this record's "Use as working rules" review panel (T-641 A2)
+        back.searchParams.set("record", record);
+        back.searchParams.set("show", "rules");
+      } else {
+        // never ask the hub for a vault's admin where nothing could be read with it
+        if (!(await hubLists(v))) throw new Error("This vault's Parachute has no list of who reaches it.");
+        // back to this vault's Sharing (Vault reads `show`), where the person asked
+        back.searchParams.delete("record");
+        back.searchParams.set("show", "sharing");
+      }
+      await goTo(await askManage(v, `${back.pathname}${back.search}`, applet));
+    },
+    async workingRules(key) {
+      const v = rec(key);
+      const snap = await readWorkingRules(v).catch(noReach(key));
+      return { supported: snap !== null, rev: snap?.rev ?? null, count: snap?.count ?? 0, skills: snap?.skills ?? [], managing: !!manageHeld(v, applet) };
+    },
+    async useAsWorkingRules(key, opts) {
+      const v = rec(key);
+      const out = await promoteWorkingRule(v, applet, await doorOf(key), opts);
+      markWritten(v.key);
+      return out;
     },
     async giveKey(key, k) {
       const v = rec(key);
