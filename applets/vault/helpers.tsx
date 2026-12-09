@@ -35,7 +35,13 @@ export type Rec = { id: string; path: string; extension?: string; title: string;
   body?: string; body_rev?: string; createdBy?: string | null; createdVia?: string | null; updatedBy?: string | null; updatedVia?: string | null;
   /** who made it and who changed it last, as a person reads them (level 5), and whether this device's Parachute made it */ madeBy?: string; changedBy?: string; changedByOther?: boolean; madeMine?: boolean; madeFrom?: string;
   /** who made it, for the Made by filter (T-641; asked with `named`); absent from an older app */
-  maker?: Maker; links?: { dir: "out" | "in"; id: string; path: string; relationship: string }[] };
+  maker?: Maker; links?: Link[];
+  /** schema 35 (T-655): links by their words alone, with no record the reader sees; and each relationship's count, of
+   *  which `links` holds up to five. Absent before 35 and from an older app */
+  unresolved?: { relationship: string; written: string; via?: string }[];
+  linkGroups?: { dir: "out" | "in"; relationship: string; via?: string; label?: string; count: number; more: boolean }[] };
+/** A link of a record, its far end one the reader sees: `title` and `via`, `written` from schema 35 (absent before). */
+export type Link = { dir: "out" | "in"; id: string; path: string; relationship: string; title?: string; via?: string; written?: string };
 /** Who made a record, as the module tells people apart (src/applet/changes.ts `makerOf`). */
 export type Maker = { by: string | null; via: string | null; person: string | null; you: boolean; ai: boolean };
 export type Where = { field: string; op: string; value: unknown };
@@ -67,10 +73,12 @@ export const shown = (v: unknown) => (v === null || v === undefined || v === "" 
 /** "a" or "an" before a word, by how it sounds as most words go: an invoice, an hour, a user, a url (src/kit/packs.ts has
  *  the same). */
 export const aOrAn = (w: string) => `${/^(?:hour|honest|honou?r)/i.test(w) || (/^[aeiou]/i.test(w) && !/^(?:uni|us[aeiu]|usb|uti|ur[aeol]|uu|one|once|eu)/i.test(w)) ? "an" : "a"} ${w}`;
-/** A reference names a record by its path: shown by the record's name (its last part), as a person reads it. */
+/** A reference names a record: by its path on schema 34 and before, as `[[path|Title]]` from 35 (T-655). */
 export const isRef = (s: Spec | undefined) => s?.type === "reference";
-export const shownAs = (s: Spec | undefined, v: unknown) => (isRef(s) && v !== null && v !== undefined && v !== ""
-  ? (Array.isArray(v) ? v : [v]).map((x) => (typeof x === "string" ? x.split("/").pop() || x : shown(x))).join(", ") : shown(v));
+/** A value as a list or a table cell says it: a reference (a declared one, or a value that is all `[[…]]` links) by the
+ *  record's name, never its brackets or folders. */
+export const shownAs = (s: Spec | undefined, v: unknown) => (v !== null && v !== undefined && v !== "" && (isRef(s) || allLinks(v))
+  ? (Array.isArray(v) ? v : [v]).map((x) => { const r = parseRef(x); return r ? refName(r) : shown(x); }).join(", ") : shown(v));
 export const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");
 /** A linked record's name from its path: its last segment, unless that is an id (a record with no name of its own). */
 export const pathTitle = (path: string) => { const last = (path.split("/").filter(Boolean).pop() ?? "").replace(/\.(md|html?|tsx|jsx)$/i, ""); return !last || /^(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i.test(last) ? "A record with no name" : last; };
@@ -113,6 +121,47 @@ export const quiet = (e: unknown, what: string) => {
 };
 export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 
+
+// ── link helpers (tested in src/vault/links.test.ts; parseRef and refName are src/vault/links.ts's, copied: an applet
+// can't import app code) ──
+/** A reference value read: `[[People/ada|Ada Lovelace]]`, `[[People/ada]]` or `People/ada`; null for anything else. */
+export function parseRef(v: unknown): { target: string; label: string | null; bracketed: boolean } | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (!s) return null;
+  const m = /^\[\[([^[\]]+)\]\]$/.exec(s);
+  if (!m) return /^\[\[\s*\]\]$/.test(s) ? null : { target: s, label: null, bracketed: false };
+  const bar = m[1].indexOf("|");
+  const target = (bar < 0 ? m[1] : m[1].slice(0, bar)).trim();
+  const label = bar < 0 ? null : m[1].slice(bar + 1).trim() || null;
+  return target ? { target, label, bracketed: true } : null;
+}
+/** The words a person reads for a reference: its label, else its target's last part (a heading's words kept). */
+export function refName(r: { target: string; label: string | null }): string {
+  if (r.label) return r.label;
+  const h = r.target.indexOf("#"), file = h < 0 ? r.target : r.target.slice(0, h);
+  return `${file.split("/").filter(Boolean).pop() ?? ""}${h < 0 ? "" : r.target.slice(h)}` || r.target;
+}
+/** A value that is one `[[…]]` link, or a list of nothing else (schema 35 reads every link value so). */
+export const allLinks = (v: unknown) => { const xs = Array.isArray(v) ? v : [v]; return xs.length > 0 && xs.every((x) => parseRef(x)?.bracketed === true); };
+/** A relationship as a person reads it: a link in the words is a mention; a field's name with its underscores spaced. */
+export const relWord = (rel: string) => (rel === "wikilink" ? "mention" : rel.replace(/[_-]+/g, " ").trim() || "link");
+/** A link's identity for a list's key (D14, A1): its way, relationship, how it was written, its record and its words, so
+ *  two relationships to one record (an author also mentioned) are two rows. */
+export const linkKey = (l: { dir: string; relationship: string; via?: string; id?: string; written?: string }) => `${l.dir}|${l.relationship}|${l.via ?? ""}|${l.id ?? ""}|${l.written ?? ""}`;
+/** A reference list as its edit box holds it (D14): an entry whose path holds a comma is written `[[…]]` so the list's
+ *  commas don't split it. */
+export const refsForEdit = (v: readonly unknown[]) => v.map((x) => (typeof x === "string" && x.includes(",") && !parseRef(x)?.bracketed ? `[[${x.trim()}]]` : x));
+/** The list typed back (`typed`, split by the kit at commas outside brackets) as the field is written: an entry the box
+ *  wrapped goes back bare, as it was; on a vault before schema 35 (`linked: false`) every `[[path]]` is written as its
+ *  bare path, which is what a reference field holds there. */
+export const refsFromEdit = (typed: readonly unknown[], was: readonly unknown[], linked: boolean) => typed.map((x) => {
+  const r = parseRef(x);
+  if (!r?.bracketed) return x;
+  if (!linked) return r.target;
+  return !r.label && was.some((w) => typeof w === "string" && w.trim() === r.target && !parseRef(w)?.bracketed) ? r.target : x;
+});
+// ── end link helpers ──
 
 // ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──
 /** Working rules (T-641 A2) are hidden for now (Aaron, 12-09): early shared vaults show notes, who wrote them and what an

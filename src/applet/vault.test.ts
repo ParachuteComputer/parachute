@@ -681,6 +681,21 @@ describe("the hub's query words, kept to the folders", () => {
     }
   });
 
+  it("schema 35's grouped links reach a sealed applet in the hydrated shape it has always read, judged the same (T-655)", async () => {
+    // the record door marks a schema-35 answer (records.ts linksMarked); its far ends are in brief, one outside the folders
+    const toast = notes.find((n) => n.id === "r1")!;
+    toast.links_shape = "v35";
+    toast.links = { out: [{ relationship: "wikilink", via: "body", count: 3, items: [{ id: "a2", path: "Recipes/Tagged", title: "Tagged" }, { id: "j1", path: "Journal/Secret", title: "Secret" }, { id: null, written: "Jam", state: "missing" }] }],
+      in: [{ relationship: "ingredient", via: "field", count: 1, items: [{ id: "a3", path: "Recipes/Page.html" }] }] };
+    const one = await frame().fetch("GET", "/api/notes/r1?include_links=true");
+    expect(one.status).toBe(200);
+    expect(one.body.links).toEqual([
+      { sourceId: "r1", targetId: "a2", relationship: "wikilink", metadata: {}, createdAt: null, sourceNote: expect.objectContaining({ id: "r1", path: "Recipes/Toast" }), targetNote: expect.objectContaining({ id: "a2", path: "Recipes/Tagged" }) },
+      { sourceId: "a3", targetId: "r1", relationship: "ingredient", metadata: {}, createdAt: null, sourceNote: expect.objectContaining({ id: "a3", path: "Recipes/Page.html" }), targetNote: expect.objectContaining({ id: "r1" }) },
+    ]);
+    expect(JSON.stringify(one.body)).not.toMatch(/Secret|Jam|links_shape/);
+  });
+
   it("names only the tags on its folders' notes, each with its count there", async () => {
     const r = await frameOn(hub).get("/api/tags");
     expect(r.status).toBe(200);

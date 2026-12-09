@@ -82,13 +82,28 @@ export function valueText(v: unknown): string {
   return String(v);
 }
 
+/** A list's entries from what was typed: split at each comma, except inside `[[…]]`, so a link to a record whose path
+ *  holds a comma (`[[Journal/@November 21, 2026]]`) stays one entry (T-655 D14). */
+export function listItems(typed: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = "";
+  for (let i = 0; i < typed.length; i++) {
+    const two = typed.slice(i, i + 2);
+    if (two === "[[") { depth++; cur += two; i++; continue; }
+    if (two === "]]" && depth > 0) { depth--; cur += two; i++; continue; }
+    if (typed[i] === "," && depth === 0) { out.push(cur); cur = ""; continue; }
+    cur += typed[i];
+  }
+  out.push(cur);
+  return out.map((x) => x.trim()).filter(Boolean);
+}
 /** A typed value from what was typed, by the field's kind: a number, yes/no, a list; "" is none (null). */
 export function valueFrom(kind: FieldKind, text: string): unknown {
   const typed = text.trim();
   if (kind === "yesno") return typed === "true" ? true : typed === "false" ? false : null;
   if (!typed) return null;
   if (kind === "number") { const n = Number(typed); return Number.isFinite(n) ? n : typed; }
-  if (kind === "list") return typed.split(",").map((s) => s.trim()).filter(Boolean);
+  if (kind === "list") return listItems(typed);
   return kind === "long" ? text : typed;
 }
 const textOf = (kind: FieldKind, v: unknown) => (v === null || v === undefined ? "" : kind === "list" && Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v));

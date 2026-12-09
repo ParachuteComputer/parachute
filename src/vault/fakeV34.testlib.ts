@@ -3,7 +3,10 @@
 // `types` beside `tags`; `GET /api/vault` says `schema_version: 34`; `?type=` and `?tag=` match any of a comma list;
 // a change's `fields` is a JSON merge patch (RFC 7386) with `replace_fields`. It refuses what a schema-34 engine refuses
 // and the app must never send: an old `parachute-…` name, or a built-in record whose blob wasn't moved to the top level.
-// Records can be planted directly (`plant`), as an AI with a write key could.
+// Records can be planted directly (`plant`), as an AI with a write key could. Links (`link`) come back with
+// `?include_links=true` as the engine of each schema sends them (T-655): every link hydrated with both ends' summaries
+// below 35; from 35 grouped by relationship (D11: `{relationship, via, label?, count, more?, items[≤5]}`, at most 12
+// groups each way, then `also`), each far end in brief, and a link whose words name no record by its words alone.
 import { BUILTINS, isBuiltinType } from "./builtins";
 
 export type FakeRecord = { id: string; path: string; body: string; extension?: string; types: string[]; tags: string[]; fields: Record<string, unknown>; updated_at: string };
@@ -58,7 +61,32 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
       && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => r.tags.includes(t)))
       && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => r.tags.includes(t)));
   };
-  const out = (r: FakeRecord, q?: URLSearchParams) => ({ ...r, ...(q?.get("include_fields") === "false" ? { fields: undefined } : {}) });
+  /** Links as stored: written on `from`, bound to `to` (null: no record answers to its words). */
+  const links: { from: string; to: string | null; relationship: string; via: "body" | "field" | "link"; written: string; metadata?: Record<string, unknown> }[] = [];
+  const link = (from: FakeRecord, to: FakeRecord | null, relationship = "wikilink", o: { via?: "body" | "field" | "link"; written?: string; metadata?: Record<string, unknown> } = {}) =>
+    links.push({ from: from.id, to: to?.id ?? null, relationship, via: o.via ?? (relationship === "wikilink" ? "body" : "field"), written: o.written ?? to?.path ?? "?", ...(o.metadata ? { metadata: o.metadata } : {}) });
+  const summary = (r: FakeRecord) => ({ id: r.id, path: r.path, fields: r.fields, tags: r.tags, types: r.types, createdAt: r.updated_at, updatedAt: r.updated_at });
+  const titled = (r: FakeRecord) => (typeof r.fields.title === "string" ? r.fields.title : undefined);
+  /** The links of one record, in this engine's shape. */
+  const linksFor = (r: FakeRecord) => {
+    const mine = links.filter((l) => l.from === r.id || l.to === r.id);
+    if (typeof schema !== "number" || schema < 35) return mine.filter((l) => l.to).map((l) => ({ sourceId: l.from, targetId: l.to, relationship: l.relationship, metadata: l.metadata ?? {}, createdAt: r.updated_at, sourceNote: summary(records.get(l.from)!), targetNote: summary(records.get(l.to!)!) }));
+    const side = (dir: "out" | "in") => {
+      const rows = mine.filter((l) => (dir === "out" ? l.from === r.id : l.to === r.id && l.from !== r.id));
+      const by = new Map<string, typeof rows>();
+      for (const l of rows) { const k = `${l.relationship}\u0000${l.via}`; by.set(k, [...(by.get(k) ?? []), l]); }
+      const groups = [...by.values()].sort((a, b) => b.length - a.length).map((ls) => ({
+        relationship: ls[0].relationship, via: ls[0].via, count: Math.min(ls.length, 100), ...(ls.length > 5 ? { more: true } : {}),
+        items: ls.slice(0, 5).map((l) => { const far = records.get((dir === "out" ? l.to : l.from) ?? ""); return far
+          ? { id: far.id, path: far.path, ...(titled(far) ? { title: titled(far) } : {}), types: far.types, written: l.written, state: "bound", ...(l.metadata ? { metadata: l.metadata } : {}) }
+          : { id: null, written: l.written, state: "missing" }; }),
+      }));
+      return { groups: groups.slice(0, 12), also: Math.max(0, groups.length - 12) };
+    };
+    const o = side("out"), i = side("in");
+    return { out: o.groups, in: i.groups, ...(o.also || i.also ? { also: { out: { relationships: o.also }, in: { relationships: i.also } } } : {}) };
+  };
+  const out = (r: FakeRecord, q?: URLSearchParams) => ({ ...r, ...(q?.get("include_fields") === "false" ? { fields: undefined } : {}), ...(q?.get("include_links") === "true" ? { links: linksFor(r) } : {}) });
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     const method = (init?.method ?? "GET").toUpperCase();
@@ -108,5 +136,5 @@ export function fakeV34(origin = "https://hub.example", vault = "home", schema: 
   }) as typeof globalThis.fetch;
   /** The engine moves (an upgrade while the app runs), or stops answering `GET /api/vault`. */
   const engine = (n: number | null | "down") => { schema = n; };
-  return { api, fetch, records, plant, seen, engine, hide: (name: string) => hidden.add(name) };
+  return { api, fetch, records, plant, link, seen, engine, hide: (name: string) => hidden.add(name) };
 }

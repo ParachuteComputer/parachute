@@ -23,10 +23,13 @@
 //             asked beside the door's probe. On a schema-34 vault every records call (and the notes calls sent to it)
 //             is turned at this one place: rows unshaped and marked, the platform's tag names asked for as types, old-
 //             shape writes reshaped (shape.ts). Any other vault's traffic is as it was.
+//   links     a record's `include_links` comes hydrated before schema 35 and grouped from it (links.ts): each record that
+//             carries links is marked `links_shape: "v35"` on a vault whose engine says 35 or later, on no other.
 //   untouched everything else under /api (tags, storage, the live query, the vault's info).
 
 import { isBuiltinType } from "./builtins";
-import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
+import { answerFrom34, forgetShapes, hiddenTypesOf, holdsBuiltin, knownRecord, linksShapeNow, mayCarryBlob, namesOwn, noteOwn, queryTo34, shapeAgain, shapeOf, writeTo34, type Shape } from "./shape";
+import type { LinksShape } from "./links";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -248,6 +251,18 @@ async function shapeForCall(vaultApi: string, auth: string | null, f: typeof fet
 const shapeUnknown = () => new Response(JSON.stringify({ error: "the vault didn't say how it keeps Parachute's own records: nothing was written; try again", error_type: "vault_shape_unknown" }),
   { status: 503, headers: { "content-type": "application/json" } });
 
+/** Each record of an answer that carries `links`, marked with the shape they come in (T-655, links.ts): `links_shape:
+ *  "v35"` on a vault whose engine says schema 35 or later, and no mark on any other, whatever a row says itself. */
+export function linksMarked(a: unknown, shape: LinksShape): unknown {
+  if (Array.isArray(a)) return a.map((x) => linksMarked(x, shape));
+  if (!a || typeof a !== "object") return a;
+  const r = a as Record<string, unknown>;
+  for (const k of ["records", "notes"]) if (Array.isArray(r[k])) return { ...r, [k]: linksMarked(r[k], shape) };
+  if (typeof r.id !== "string" || !("links" in r || "links_shape" in r)) return a;
+  const { links_shape: _said, ...rest } = r;
+  return shape === "v35" ? { ...rest, links_shape: "v35" } : rest;
+}
+
 /** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. A vault
  *  believed older that answers with a built-in type is asked again (it may have moved to 34 while the app ran). */
 async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown, again: () => Promise<Shape | null>): Promise<Response> {
@@ -258,7 +273,7 @@ async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: 
     const a = JSON.parse(text) as unknown;
     if (res.ok) noteOwn(vaultApi, a);
     const now34 = v34 || (res.ok && holdsBuiltin(a) && (await again()) === "v34");
-    body = JSON.stringify(out(now34 && res.ok ? answerFrom34(a, vaultApi) : a));
+    body = JSON.stringify(out(linksMarked(now34 && res.ok ? answerFrom34(a, vaultApi) : a, linksShapeNow(vaultApi))));
   } catch { /* not JSON after all */ }
   const headers = new Headers(res.headers);
   headers.delete("content-length"); headers.delete("content-encoding");

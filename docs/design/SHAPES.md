@@ -85,6 +85,61 @@ Checked against a real hub on core `a5058d8c` (#247), fresh and on vaults made b
 - `parachute/allowed.subject` is the string `<hub>|<vault>|<record>|<applet>` (§4.3 says only "string"; the applet's
   name is part of what the Allow is for).
 
+## Links from schema 35 (T-655 Phase 1)
+
+Core's schema 35 (DESIGN-LINKS-AND-RELATIONSHIPS §3.2, §4.1; CROSS-CRITIQUE D11) changes two things the app reads.
+The app reads both before any vault moves, by the same rule: the engine's `schema_version`, never the records.
+
+**A reference value** comes as `[[People/ada|Ada Lovelace]]` (the target's path, its title after `|` when the path's
+last part isn't it) or `[[Ada Lovelace]]` (the words as written, for a target the reader can't see or that isn't
+there), alone or in a list, at any depth of a person's own fields. On 34 and before a reference field holds the bare
+path, title or id. `parseRef` (`src/vault/links.ts`) reads all three forms to `{target, label, bracketed}`; only a
+whole value is a link (`see [[Foo]] later` is text). The Vault applet keeps a copy of `parseRef` and `refName` in
+`applets/vault/helpers.tsx` (an applet can't import app code; `src/vault/links.test.ts` holds the two equal).
+
+- Shown, a reference is its label, else its target's last part, never `[[ ]]` or folders (`shownAs`); a value that
+  is all `[[…]]` links reads the same way in any field.
+- Edited, a list is split at commas outside `[[ ]]` (the kit's `listItems`), and an entry whose path holds a comma is
+  put in the box as `[[…]]` and written back bare, as it was (D14). On a vault before 35 every `[[path]]` typed into a
+  reference list is written as its bare path, which is what a reference holds there. On 35 a value sent back as read
+  is unchanged (§3.2).
+
+**`include_links`** on one record comes grouped on 35 (`GET /api/records/<id>?include_links=true`):
+
+```jsonc
+"links": {
+  "out": [ { "relationship": "author", "via": "field", "label": "…", "count": 1, "more": false,
+             "items": [ { "id": "01J…", "path": "People/ada", "title": "Ada Lovelace", "written": "Ada Lovelace",
+                          "state": "bound", "metadata": { … } } ] } ],   // ≤ 5 items, ≤ 12 groups each way
+  "in":  [ … ],
+  "also": { "out": { "relationships": 0 }, "in": { "relationships": 3 } } }
+```
+
+An item with no `id` is a link by its words alone (no record, or none the reader sees); §4.1's separate
+`unresolved: [{relationship, written, via}]` is read too, and so is `also` given once. Below 35 `links` is the list
+of every link, each with `sourceNote` and `targetNote` summaries.
+
+- **Which shape.** `shape.ts` keeps each engine's `schema_version` (and this device remembers the number for a vault
+  on 34 or later). The record door marks each answered record that carries links `links_shape: "v35"` on a vault at
+  35 or later and strips that key on any other (`linksMarked`, `src/vault/records.ts`), so a row can't mark itself.
+  `linksOf(raw, shape)` reads one shape or the other and answers null for the wrong one. A vault that moves from 34
+  to 35 while the app runs is read in groups once the engine is asked again (at the next start, or the 30 s ask).
+- **Vault** (`recOf`, `modules/vaults.ts`) hands on `links` (`{dir, id, path, relationship, title?, via?,
+  written?}`), and on 35 `unresolved` and `linkGroups` (`{dir, relationship, via?, label?, count, more}`). The
+  record screen says each link's relationship ("author", "mention"), keys each row by the link (`dir`,
+  relationship, `via`, record and words; A1), lists links by their words as "no record by this name", and says
+  what the groups counted past the five sent ("And 8 more by mention.").
+- **A far end the caller may not read is left out (A5).** `recOf` judges each link's far end as `get` judges a
+  record (`canVaultsReadRecord`: no Tier 0/1 path, no trust type), and drops a link whose far end the engine didn't
+  describe. Its id, path and title never reach the applet, and a group's count no longer counts it
+  (`src/applet/linkEnds.security.test.ts`). The links past the five sent are counted by the engine, unjudged.
+- **Sealed applets** (`modules/vault.ts`) keep the hydrated shape they always had: on 35 each item becomes a link
+  with brief ends (`id`, `path`, `tags`), judged on its folders and types as before; links by their words alone are
+  left out.
+
+Phase 4 (§9.1) puts chips, the picker and Connections on these; the hydrated reader goes when no vault the app reads
+is below 35.
+
 ## Subtract
 
 Phase 4 (spec §8.1) flips the app's internal shape to schema 34 and retires `unshape` and the old-shape readers once
