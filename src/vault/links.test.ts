@@ -56,9 +56,9 @@ describe("linksOf: include_links in each shape", () => {
     { sourceId: "c", targetId: "a", relationship: "wikilink", sourceNote: { id: "c", path: "Meetings/1" }, targetNote: { id: "a", path: "Books/A" } },
   ];
   const grouped = {
-    out: [{ relationship: "author", via: "field", count: 1, items: [{ id: "b", path: "People/ada", title: "Ada Lovelace", written: "Ada Lovelace", state: "bound", metadata: { role: "lead" } }] },
+    out: [{ relationship: "author", via: "field", count: 1, items: [{ id: "b", path: "People/ada", title: "Ada Lovelace", types: ["person"], written: "Ada Lovelace", state: "bound", metadata: { role: "lead" } }] },
       { relationship: "translators", via: "field", count: 1, items: [{ id: null, written: "Luigi Menabrea", state: "missing" }] }],
-    in: [{ relationship: "wikilink", via: "body", count: 9, more: true, items: [{ id: "c", path: "Meetings/1", title: "Reading group" }] }],
+    in: [{ relationship: "wikilink", via: "body", count: 9, more: true, items: [{ id: "c", path: "Meetings/1", title: "Reading group", types: [] }] }],
     also: { out: { relationships: 0 }, in: { relationships: 3 } },
   };
   it("hydrated: each link with its far end's summary", () => {
@@ -70,7 +70,7 @@ describe("linksOf: include_links in each shape", () => {
   it("grouped (schema 35): rows from the items, a missing record by its words, each group's count, and also", () => {
     const l = linksOf({ id: "a", links: grouped }, "v35")!;
     expect(l.rows).toEqual([
-      { dir: "out", id: "b", path: "People/ada", relationship: "author", title: "Ada Lovelace", via: "field", written: "Ada Lovelace", metadata: { role: "lead" }, types: [], tags: [], described: true },
+      { dir: "out", id: "b", path: "People/ada", relationship: "author", title: "Ada Lovelace", via: "field", written: "Ada Lovelace", metadata: { role: "lead" }, types: ["person"], tags: [], described: true },
       { dir: "in", id: "c", path: "Meetings/1", relationship: "wikilink", title: "Reading group", via: "body", types: [], tags: [], described: true },
     ]);
     expect(l.unresolved).toEqual([{ relationship: "translators", written: "Luigi Menabrea", via: "field", state: "missing" }]);
@@ -80,7 +80,7 @@ describe("linksOf: include_links in each shape", () => {
     expect(linksOf({ id: "a", links: { out: [], in: [], unresolved: [{ relationship: "wikilink", written: "Luigi", via: "body" }], also: { relationships: 2 } } }, "v35")).toMatchObject({ unresolved: [{ relationship: "wikilink", written: "Luigi", via: "body" }], also: { out: 2, in: 0 } });
   });
   it("an item never shown is off the count; one link by its words said twice is one", () => {
-    const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 4, items: [{ id: "a", path: "Self" }, { id: "b", path: "B" }, { id: null }, { id: null, written: "Nowhere" }] }], in: [],
+    const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 4, items: [{ id: "a", path: "Self" }, { id: "b", path: "B", types: [] }, { id: null }, { id: null, written: "Nowhere" }] }], in: [],
       unresolved: [{ relationship: "wikilink", via: "body", written: "Nowhere" }] } }, "v35")!;
     expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 2, more: false, shown: 2 }]);
     expect(l.unresolved).toEqual([{ relationship: "wikilink", via: "body", written: "Nowhere" }]);

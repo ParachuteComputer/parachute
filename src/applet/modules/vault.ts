@@ -275,8 +275,8 @@ const linksIn = (n: VaultNote, prefixes: readonly string[]) => n.links_shape ===
  *  on its own path and types as a hydrated one is; a link by its words alone, with no record, is left out. */
 const groupedIn = (n: VaultNote, prefixes: readonly string[]) => (linksOf(n as unknown as Record<string, unknown>, "v35")?.rows ?? []).flatMap((l) => {
   const end = { id: l.id, path: l.path, tags: l.tags };
-  if (!readable(prefixes, { path: l.path, types: l.types, tags: l.tags })) return [];
-  const here = { id: n.id, path: n.path ?? null, tags: [] };
+  if (!l.described || !readable(prefixes, { path: l.path, types: l.types, tags: l.tags })) return [];
+  const here = { id: n.id, path: n.path ?? null, tags: n.tags ?? [] };
   return [{ sourceId: l.dir === "out" ? n.id : l.id, targetId: l.dir === "out" ? l.id : n.id, relationship: l.relationship, metadata: l.metadata ?? {}, createdAt: null,
     ...(l.dir === "out" ? { sourceNote: linkEnd(here), targetNote: linkEnd(end) } : { sourceNote: linkEnd(end), targetNote: linkEnd(here) }) }];
 });

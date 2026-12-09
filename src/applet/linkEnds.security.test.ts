@@ -27,14 +27,17 @@ describe("recOf drops a link whose far end the caller may not read (A5)", () => 
   it("schema 35 groups: the same, and the group's count leaves the dropped ones out", () => {
     const r = recOf({ ...here, links_shape: "v35", links: {
       out: [{ relationship: "wikilink", via: "body", count: 3, items: [
-        { id: "b", path: "People/Ada", title: "Ada Lovelace" },
-        { id: "appr", path: "Parachute/Approvals/abc", title: "Approval of Reading" },
+        { id: "b", path: "People/Ada", title: "Ada Lovelace", types: ["person"] },
+        { id: "appr", path: "Parachute/Approvals/abc", title: "Approval of Reading", types: [] },
         { id: "keys", path: "Somewhere/Keys", types: ["parachute/keys"] },
+        // its types not said (a trust type can sit at any path), or no path: not judged, so left out
+        { id: "untyped", path: "Recipes/a", title: "Untyped Secret" },
+        { id: "pathless", types: [], title: "Pathless Secret" },
       ] }],
       in: [],
     } })!;
     expect(r.links!.map((l) => l.id)).toEqual(["b"]);
-    expect(JSON.stringify(r)).not.toMatch(/Approval|Keys/);
+    expect(JSON.stringify(r)).not.toMatch(/Approval|Keys|Secret|untyped|pathless/);
     expect(r.linkGroups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 1, more: false, shown: 1 }]);
   });
 });

@@ -120,7 +120,8 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
         out.rows.push({ dir, id: it.id, path: typeof it.path === "string" ? it.path : null, relationship,
           ...(strOf(it.title) ? { title: it.title as string } : {}), ...(via ? { via } : {}), ...(written ? { written } : {}),
           ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}),
-          types: strs(it.types), tags: strs(it.tags), described: true });
+          // described only with its types said (a trust type can sit at any path) and its path: else left out (A5)
+          types: strs(it.types), tags: strs(it.tags), described: Array.isArray(it.types) && typeof it.path === "string" && !!it.path });
       }
     }
     // `also` per direction, or once for both (§4.1 wrote it once)

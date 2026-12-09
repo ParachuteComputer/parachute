@@ -1513,7 +1513,9 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
       {names.length ? <Fields label="Fields" fields={names.map((n) => {
         const v0 = r.fields[n];
         const many = isRef(spec[n]) && (spec[n]?.cardinality === "many" || Array.isArray(v0));
-        const readOnly = !canWrite || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
+        // (a list entry holding a comma and a | or [ ] can't be kept whole in the box: shown, not edited)
+        const unwrappable = many && Array.isArray(v0) && v0.some((x) => typeof x === "string" && x.includes(",") && /[[\]|]/.test(x) && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x));
+        const readOnly = !canWrite || unwrappable || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
         if (readOnly && (isRef(spec[n]) || allLinks(v0))) return { name: n, kind: "text", choices: [], value: shownAs(spec[n], v0) || null, readOnly: true };
         return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: many && Array.isArray(v0) ? refsForEdit(v0) : v0 ?? null, readOnly };
       })}

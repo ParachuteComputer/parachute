@@ -80,6 +80,14 @@ describe("Vault: a record's links and references", () => {
     expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["People/Luigi", "Journal/@November 21, 2026", "Journal/@December 1, 2026"] } });
   });
 
+  it("a reference list with an entry that can't sit in [[ ]] (a comma and a |) is shown, not edited, so a save can't split it", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: ["People/Luigi", "Odd/a|b, c"] } };
+    render(<Vault />);
+    const fields = await screen.findByLabelText("Fields");
+    await waitFor(() => expect(fields.textContent).toContain("Luigi, a|b, c"));
+    expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
   it("schema 35: titles, not paths; a link by its words alone; the count past what was sent; references by name", async () => {
     rec = BOOK_35;
     render(<Vault />);
