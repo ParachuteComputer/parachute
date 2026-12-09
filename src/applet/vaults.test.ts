@@ -1,6 +1,6 @@
 // The `vaults` and `sharing` words (modules/vaults.ts): what an applet that asked for them may do across the person's
 // vaults, and what it never may, whatever its card says.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createVaultsModule, queryPath, recOf, writablePath, type VaultsDeps } from "./modules/vaults";
 import { storagePath } from "./files";
 import { createRouter } from "./router";
@@ -850,7 +850,7 @@ describe("vaults.query: who made each note (T-641)", () => {
     { id: "c", path: "Soup", tags: [], createdBy: "u-me", createdVia: "key:self-client", lastUpdatedBy: null, lastUpdatedVia: null },
     { id: "d", path: "Old stew", tags: [], createdBy: null, createdVia: null, lastUpdatedBy: null, lastUpdatedVia: null },
   ];
-  const make = () => {
+  const make = (over: Partial<Record<"names" | "knownNames" | "emit", unknown>> = {}) => {
     const paths: string[] = [];
     const deps = {
       list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "", view: null, reach: "anyone" }],
@@ -860,9 +860,11 @@ describe("vaults.query: who made each note (T-641)", () => {
       knownNames: () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
       names: async () => ({ "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } }),
       watch: () => () => {}, emit: () => {},
+      ...over,
     } as unknown as VaultsDeps;
     const router = createRouter([createVaultsModule(["vaults"], deps)]);
-    return { paths, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge() {}, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: unknown }[] }> };
+    let charged = 0, room = Infinity;
+    return { paths, charged: () => charged, room: (n: number) => { room = n; }, call: (p: unknown) => router.call("vaults", "query", p, {}, { charge(n: number) { if (charged + n > room) throw Object.assign(new Error("rate_limited"), { code: "rate_limited" }); charged += n; }, closed: () => false }) as Promise<{ records: { id: string; madeBy?: string; maker?: { person: string | null } }[] }> };
   };
   it("asks the hub for one person's, or one writer's, notes", () => {
     const u = new URLSearchParams(queryPath({ vault: "v", where: [], limit: 10, offset: 0, createdBy: "u-bo", createdVia: "key:claude" }, "records").split("?")[1]);
@@ -885,5 +887,72 @@ describe("vaults.query: who made each note (T-641)", () => {
     // without `named`, a list names no one (and reads nothing more)
     const plain = await call({ vault: "home" });
     expect(plain.records.every((r) => r.maker === undefined && r.madeBy === undefined)).toBe(true);
+  });
+  it("never waits more than 2 s on the sharing hub's names; a stamp is asked once a minute at most, and only that read is charged", async () => {
+    vi.useFakeTimers();
+    try {
+      // a hub that hangs: the list draws unnamed at 2 s, a second list asks nothing more, and names come late are drawn
+      let asked = 0, answer: (n: Record<string, { name: string; you: boolean }>) => void = () => {};
+      const fresh: string[] = [];
+      const hung = make({ knownNames: () => ({}), names: () => { asked++; return new Promise((ok) => { answer = ok; }); }, emit: (e: string) => fresh.push(e) });
+      const read = hung.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await read).records.find((r) => r.id === "a")?.maker?.person).toBeNull();
+      const again = hung.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      await again;
+      expect(asked).toBe(1);
+      answer({ "u-bo": { name: "Bo", you: false } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fresh).toEqual(["vault.fresh"]);
+      // a list that needs no name waits on no one's read; a read with no answer in 10 s is let go, asked again after the minute
+      let known: Record<string, { name: string; you: boolean }> = {}, asks = 0;
+      const stuck = make({ knownNames: () => known, names: () => { asks++; return new Promise(() => {}); } });
+      void stuck.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(0);
+      known = { "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } };
+      let drawn = false;
+      void stuck.call({ vault: "home", named: true }).then(() => { drawn = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(drawn).toBe(true);
+      known = {};
+      await vi.advanceTimersByTimeAsync(61_000);
+      let after = false;
+      void stuck.call({ vault: "home", named: true }).then(() => { after = true; });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect([asks, after]).toEqual([2, true]);
+      // two reads a list waits on: past 2 s, the names of the one that came are kept, though the other hangs
+      let some: Record<string, { name: string; you: boolean }> = { "u-me": { name: "Aaron", you: true } };
+      const two = make({ knownNames: () => some, names: (_v: string, bys: string[]) => bys.includes("u-bo") ? new Promise((ok) => setTimeout(() => ok({ "u-bo": { name: "Bo", you: false } }), 300)) : new Promise(() => {}) });
+      void two.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(0);
+      some = {};
+      const both = two.call({ vault: "home", named: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect((await both).records.find((r) => r.id === "a")?.maker?.person).toBe("Bo");
+      // a hub that says wait: the shell's read answers with no names (never fails); not asked, or charged, again for a minute
+      let refused = 0;
+      const no = make({ knownNames: () => ({}), names: async () => { refused++; return {}; } });
+      await no.call({ vault: "home", named: true });
+      const charged = no.charged();
+      await no.call({ vault: "home", named: true });
+      expect([refused, no.charged() - charged]).toEqual([1, 1]); // (the list itself)
+      await vi.advanceTimersByTimeAsync(61_000);
+      await no.call({ vault: "home", named: true });
+      expect(refused).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a frame out of calls still has its list, drawn with the names known: the names read is the one left out", async () => {
+    vi.useFakeTimers();
+    try {
+      let asked = 0;
+      const { call, room, charged } = make({ knownNames: () => ({}), names: async () => { asked++; return {}; } });
+      await call({ vault: "home", named: true });
+      // past the minute: the list (1) and the writers with their receipts (2) fit, the names read doesn't
+      await vi.advanceTimersByTimeAsync(61_000);
+      room(charged() + 3);
+      const { records } = await call({ vault: "home", named: true });
+      expect([records.length, asked]).toEqual([4, 1]);
+    } finally { vi.useRealTimers(); }
   });
 });
