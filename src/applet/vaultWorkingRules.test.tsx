@@ -207,28 +207,38 @@ const saved = new Map<string, unknown>();
   saved: { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => { if (v == null) saved.delete(k); else saved.set(k, v); } },
 };
 
-const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
-const Vault = out.default as React.ComponentType;
+const outside = (id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })());
+// as shipped: working rules hidden (helpers.tsx SHOW_WORKING_RULES_UI, T-657)
+const Vault = (await loadFolderApplet("vault", outside)).default as React.ComponentType;
+// the same applet with the switch turned on, so the hidden screens stay working for the day they come back
+const SWITCH = /export const SHOW_WORKING_RULES_UI = (?:true|false);/;
+const VaultRules = (await loadFolderApplet("vault", outside, "", (key, src) => {
+  if (key !== "helpers") return src;
+  if (!SWITCH.test(src)) throw new Error("applets/vault/helpers.tsx has no SHOW_WORKING_RULES_UI switch");
+  return src.replace(SWITCH, "export const SHOW_WORKING_RULES_UI = true;");
+})).default as React.ComponentType;
 
-describe("Vault applet working-rules UI (T-641 A2)", () => {
-  beforeEach(() => {
-    saved.clear();
-    toasts.length = 0;
-    kit.link.follow.mockReset().mockResolvedValue(true);
-    kit.vaults.list.mockReset();
-    kit.vaults.access.mockReset().mockResolvedValue({ level: "write", mine: true, home: false, hub: "https://cloud.example", connector: "https://cloud.example/mcp", applets: [] });
-    kit.vaults.query.mockReset().mockResolvedValue({ records: [], more: false, read: 0 });
-    kit.vaults.get.mockReset();
-    kit.vaults.people.mockReset().mockResolvedValue({ people: [], invites: [], from: "Tester A", byEmail: true });
-    kit.vaults.invite.mockReset().mockResolvedValue({ id: "inv-1", url: "", expires_at: "2026-12-16T00:00:00Z", email: "cousin@example.com" });
-    kit.vaults.words.mockReset().mockResolvedValue(null);
-    kit.vaults.say.mockReset().mockResolvedValue(null);
-    kit.vaults.workingRules.mockReset().mockResolvedValue({ supported: true, rev: "e3b0".repeat(16), count: 0, skills: [], managing: false });
-    kit.vaults.useAsWorkingRules.mockReset().mockResolvedValue({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skillsRevAfter: "9c1e".repeat(16) });
-    kit.vaults.manage.mockReset().mockResolvedValue(null);
-    kit.vaults.stopManaging.mockReset().mockResolvedValue(null);
-    kit.ready.mockReset().mockResolvedValue({ launch: {} });
-  });
+function resetKit() {
+  saved.clear();
+  toasts.length = 0;
+  kit.link.follow.mockReset().mockResolvedValue(true);
+  kit.vaults.list.mockReset();
+  kit.vaults.access.mockReset().mockResolvedValue({ level: "write", mine: true, home: false, hub: "https://cloud.example", connector: "https://cloud.example/mcp", applets: [] });
+  kit.vaults.query.mockReset().mockResolvedValue({ records: [], more: false, read: 0 });
+  kit.vaults.get.mockReset();
+  kit.vaults.people.mockReset().mockResolvedValue({ people: [], invites: [], from: "Tester A", byEmail: true });
+  kit.vaults.invite.mockReset().mockResolvedValue({ id: "inv-1", url: "", expires_at: "2026-12-16T00:00:00Z", email: "cousin@example.com" });
+  kit.vaults.words.mockReset().mockResolvedValue(null);
+  kit.vaults.say.mockReset().mockResolvedValue(null);
+  kit.vaults.workingRules.mockReset().mockResolvedValue({ supported: true, rev: "e3b0".repeat(16), count: 0, skills: [], managing: false });
+  kit.vaults.useAsWorkingRules.mockReset().mockResolvedValue({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skillsRevAfter: "9c1e".repeat(16) });
+  kit.vaults.manage.mockReset().mockResolvedValue(null);
+  kit.vaults.stopManaging.mockReset().mockResolvedValue(null);
+  kit.ready.mockReset().mockResolvedValue({ launch: {} });
+}
+
+describe("Vault applet working-rules UI, switched on (T-641 A2)", () => {
+  beforeEach(resetKit);
   afterEach(() => cleanup());
 
   describe("Member UI", () => {
@@ -237,7 +247,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       level: "write", cloud: true, view: null, may: "write", aiPage: "https://my.example/account/shared-vault?vault=novel",
     };
 
-    it("Shared sheet relabels aiPage button to 'Your AI here' and renders all working-rules states with zero forbidden words", async () => {
+    it("Shared sheet's aiPage button 'What your AI may do here' and renders all working-rules states with zero forbidden words", async () => {
       kit.vaults.list.mockResolvedValue([sharedVault]);
       kit.ready.mockResolvedValue({ launch: { vault: "novel", show: "sharing" } });
 
@@ -246,10 +256,10 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         for: null, main: false, shared: true,
         skills: { state: "followed", count: 1, at: "2026-12-09T18:40:00Z" },
       });
-      render(<Vault />);
-      const btn = await screen.findByRole("button", { name: "Your AI here" });
+      render(<VaultRules />);
+      const btn = await screen.findByRole("button", { name: "What your AI may do here" });
       expect(screen.queryByRole("button", { name: /Allow writing/ })).toBeNull();
-      await screen.findByText(/Your AI uses this notebook's working rules since /);
+      await screen.findByText(/Your AI uses this vault's working rules since /);
       fireEvent.click(btn);
       expect(kit.link.follow).toHaveBeenCalledWith("https://my.example/account/shared-vault?vault=novel");
       expectNoForbiddenWords();
@@ -260,7 +270,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         for: null, main: false, shared: true,
         skills: { state: "changed", count: 1 },
       });
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByText("Working rules changed — read them before your AI uses them again.");
       expectNoForbiddenWords();
       cleanup();
@@ -270,7 +280,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         for: null, main: false, shared: true,
         skills: { state: "not_followed", count: 2 },
       });
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByText("Working rules waiting for your read.");
       expectNoForbiddenWords();
       cleanup();
@@ -280,8 +290,8 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         for: null, main: false, shared: true,
         skills: { state: "not_followed", count: 0 },
       });
-      render(<Vault />);
-      await screen.findByRole("button", { name: "Your AI here" });
+      render(<VaultRules />);
+      await screen.findByRole("button", { name: "What your AI may do here" });
       expect(screen.queryByText(/working rules/i)).toBeNull();
       expectNoForbiddenWords();
     });
@@ -301,7 +311,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       });
       saved.set("at", { vault: null, list: true, type: null, record: null });
 
-      render(<Vault />);
+      render(<VaultRules />);
       const chgBtn = await screen.findByRole("button", { name: "Rules changed · Read" });
       const waitBtn = await screen.findByRole("button", { name: "Working rules · Read" });
       fireEvent.click(chgBtn);
@@ -319,7 +329,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       level: "write", cloud: true, view: null,
     };
 
-    it("Owner sharing sheet shows working-rules summary, quiet per-member statuses, and invite visibility + main-notebook note", async () => {
+    it("Owner sharing sheet shows working-rules summary, quiet per-member statuses, and invite visibility + main-vault note", async () => {
       kit.vaults.list.mockResolvedValue([ownedVault]);
       kit.ready.mockResolvedValue({ launch: { vault: "novel", show: "sharing" } });
       kit.vaults.workingRules.mockResolvedValue({ supported: true, rev: "a".repeat(64), count: 2, skills: [], managing: false });
@@ -340,18 +350,18 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         byEmail: true,
       });
 
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByText("Working rules (2). Your AI uses them.");
       await screen.findByText(/Cousin's AI: uses them since /);
       await screen.findByText("waiting for Priya to read your change");
       await screen.findByText("not using them");
       await screen.findByText("can't check right now");
 
-      // Invite sheet shows visibility wording + main notebook note
+      // Invite sheet shows visibility wording + main vault note
       fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
       fireEvent.change(await screen.findByLabelText("What you call them"), { target: { value: "Alex" } });
       expect(screen.getByText("Everything in novel becomes visible to Alex.")).toBeTruthy();
-      expect(screen.getByText(/This is your main notebook — your own notes will need another private notebook\./)).toBeTruthy();
+      expect(screen.getByText(/This is your main vault — your own notes will need another private vault\./)).toBeTruthy();
       expectNoForbiddenWords();
 
       // Sending an invite never calls PUT .../brief (words/say)
@@ -366,14 +376,14 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       kit.ready.mockResolvedValue({ launch: { vault: "novel", show: "sharing" } });
       kit.vaults.workingRules.mockResolvedValueOnce({ supported: true, rev: "e3b0".repeat(16), count: 0, skills: [], managing: false });
 
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByText("No working rules yet. Turn any note into rules for both AIs.");
       expectNoForbiddenWords();
       cleanup();
 
       // Older door: supported === false -> nothing shown
       kit.vaults.workingRules.mockResolvedValueOnce({ supported: false, rev: null, count: 0, skills: [], managing: false });
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByRole("heading", { level: 1, name: "Sharing" });
       await waitFor(() => expect(kit.vaults.workingRules).toHaveBeenCalledTimes(2));
       expect(screen.queryByText(/No working rules yet/)).toBeNull();
@@ -402,7 +412,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         supported: true, rev: "e3b0".repeat(16), count: 0, skills: [], managing: true, record: note,
       });
 
-      render(<Vault />);
+      render(<VaultRules />);
       fireEvent.click(await screen.findByRole("button", { name: "Use as working rules" }));
 
       // Plain text shown verbatim (not rendered markdown), plus last editor warning
@@ -425,7 +435,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       // Simulate 409 skills_changed first: plain-language refusal + Refresh, zero silent retry
       kit.vaults.useAsWorkingRules.mockRejectedValueOnce(new Error("skills_changed: Other rules changed."));
       fireEvent.click(submitBtn);
-      await screen.findByText(/Other working rules in this notebook changed while you were reading\./);
+      await screen.findByText(/Other working rules in this vault changed while you were reading\./);
       expect(kit.vaults.useAsWorkingRules).toHaveBeenCalledTimes(1);
       expect(kit.vaults.useAsWorkingRules).toHaveBeenCalledWith("novel", "r1", {
         body: note.body,
@@ -441,13 +451,13 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
         supported: true, rev: newRev, count: 1, skills: [], managing: true, record: note,
       });
       fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-      await waitFor(() => expect(screen.queryByText(/Other working rules in this notebook changed/)).toBeNull());
+      await waitFor(() => expect(screen.queryByText(/Other working rules in this vault changed/)).toBeNull());
 
       kit.vaults.useAsWorkingRules.mockResolvedValueOnce({ id: "r1", updatedAt: "2026-12-09T17:02:11Z", skillsRevAfter: "9c1e".repeat(16) });
       kit.vaults.get.mockResolvedValue({ ...note, types: ["skill"], fields: { description: "How we collaborate on the novel" }, updatedAt: "2026-12-09T17:02:11Z" });
       fireEvent.click(screen.getByRole("button", { name: "Use as working rules" }));
 
-      await screen.findByText("Used as working rules for this notebook.");
+      await screen.findByText("Used as working rules for this vault.");
       expect(kit.vaults.useAsWorkingRules).toHaveBeenCalledTimes(2);
       expect(kit.vaults.useAsWorkingRules).toHaveBeenLastCalledWith("novel", "r1", {
         body: note.body,
@@ -471,7 +481,7 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       kit.vaults.get.mockResolvedValue(note);
       kit.vaults.query.mockResolvedValue({ records: [note], more: false, read: 1 });
       kit.vaults.workingRules.mockResolvedValue({ supported: true, rev: "e3b0".repeat(16), count: 1, skills: [], managing: false, record: note });
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByRole("heading", { name: "How we work" }).catch(() => screen.findAllByText("How we work"));
       const chips = () => [...document.querySelectorAll(".chips .chip.type")].map((c) => c.textContent);
       await waitFor(() => expect(chips().length).toBeGreaterThan(0));
@@ -486,14 +496,14 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
     it("a person's own skill type on a schema-34 vault stays theirs: shown as it is, and can be made working rules", async () => {
       expect(await shown({ types: ["skill"], shape: "v34" })).toEqual(["skill"]);
       expect(await screen.findByRole("button", { name: "Use as working rules" })).toBeTruthy();
-      expect(screen.queryByText("Used as working rules for this notebook.")).toBeNull();
+      expect(screen.queryByText("Used as working rules for this vault.")).toBeNull();
     });
     it("before 34 a plain skill is still working rules", async () => {
       expect(await shown({ types: ["skill"] })).toEqual(["Working rules"]);
       expect(screen.queryByRole("button", { name: "Use as working rules" })).toBeNull();
     });
 
-    it("RecordView hides 'Use as working rules' for a member viewing a shared notebook", async () => {
+    it("RecordView hides 'Use as working rules' for a member viewing a shared vault", async () => {
       const note = {
         id: "r1", path: "Guides/How we work", title: "How we work",
         createdAt: "2026-12-08T10:00:00Z", updatedAt: "2026-12-09T16:58:40Z",
@@ -504,10 +514,92 @@ describe("Vault applet working-rules UI (T-641 A2)", () => {
       kit.vaults.get.mockResolvedValue(note);
       kit.vaults.query.mockResolvedValue({ records: [note], more: false, read: 1 });
 
-      render(<Vault />);
+      render(<VaultRules />);
       await screen.findByText("Plain note");
       expect(screen.queryByRole("button", { name: "Use as working rules" })).toBeNull();
       expectNoForbiddenWords();
     });
+  });
+});
+
+// ── 3. As shipped (T-657): working rules hidden, shared vaults plain ──
+
+describe("Vault applet with working rules hidden (T-657)", () => {
+  beforeEach(resetKit);
+  afterEach(() => cleanup());
+  const noNotebook = () => expect(document.body.textContent ?? "").not.toMatch(/notebook/i);
+  const sharedVault = {
+    key: "novel", name: "novel", host: "cloud.example", mine: false, home: false,
+    level: "write", cloud: true, view: null, may: "write", aiPage: "https://my.example/account/shared-vault?vault=novel",
+  };
+  const ownedVault = { key: "novel", name: "novel", host: "cloud.example", mine: true, home: true, level: "write", cloud: true, view: null };
+
+  it("a member's Sharing sheet keeps what their AI may do, Take a copy and Leave, and says nothing of working rules", async () => {
+    kit.vaults.list.mockResolvedValue([sharedVault]);
+    kit.ready.mockResolvedValue({ launch: { vault: "novel", show: "sharing" } });
+    kit.vaults.words.mockResolvedValue({ for: null, main: false, shared: true, skills: { state: "changed", count: 1 } });
+    render(<Vault />);
+    const btn = await screen.findByRole("button", { name: "What your AI may do here" });
+    await waitFor(() => expect(kit.vaults.words).toHaveBeenCalled());
+    fireEvent.click(btn);
+    expect(kit.link.follow).toHaveBeenCalledWith("https://my.example/account/shared-vault?vault=novel");
+    expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Take a copy" })).toBeTruthy();
+    expect(screen.queryByText(/working rules/i)).toBeNull();
+    noNotebook();
+  });
+
+  it("the Vaults list has no working-rules cue on a shared vault whose rules changed", async () => {
+    const home = { key: "home", name: "home", host: "cloud.example", mine: true, home: true, level: "write", cloud: true, view: null, several: true, ref: "cloud home" };
+    kit.vaults.list.mockResolvedValue([home, { ...sharedVault, ref: "cloud novel" }]);
+    kit.vaults.words.mockResolvedValue({ for: null, main: false, shared: true, skills: { state: "changed", count: 1 } });
+    saved.set("at", { vault: null, list: true, type: null, record: null });
+    render(<Vault />);
+    await screen.findByText("novel");
+    expect(screen.queryByRole("button", { name: /Read$/ })).toBeNull();
+    expect(screen.queryByText(/rules/i)).toBeNull();
+    noNotebook();
+  });
+
+  it("an owner's Sharing sheet lists people without working-rules lines or summary, and the invite says vault", async () => {
+    kit.vaults.list.mockResolvedValue([ownedVault]);
+    kit.ready.mockResolvedValue({ launch: { vault: "novel", show: "sharing" } });
+    kit.vaults.workingRules.mockResolvedValue({ supported: true, rev: "a".repeat(64), count: 2, skills: [], managing: false });
+    kit.vaults.words.mockResolvedValue({ for: null, main: true, shared: true });
+    kit.vaults.people.mockResolvedValue({
+      people: [
+        { key: "u-1", name: "Cousin", role: "member", email: "cousin@example.com", signsIn: "email", workingRules: { state: "using", label: "uses them", at: "2026-12-09T18:40:00Z" } },
+        { key: "u-2", name: "Priya", role: "read", email: "priya@example.com", signsIn: "email", workingRules: { state: "changed", label: "waiting" } },
+      ],
+      invites: [], from: "Tester A", byEmail: true,
+    });
+    render(<Vault />);
+    await screen.findByText("Cousin");
+    await screen.findByText("Priya");
+    expect(screen.queryByText(/working rules/i)).toBeNull();
+    expect(screen.queryByText(/uses them|read your change|not using them|can't check right now/)).toBeNull();
+    expect(kit.vaults.workingRules).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
+    fireEvent.change(await screen.findByLabelText("What you call them"), { target: { value: "Alex" } });
+    expect(screen.getByText(/This is your main vault — your own notes will need another private vault\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Make a private vault" })).toBeTruthy();
+    noNotebook();
+  });
+
+  it("an owner's note has no Use as working rules, even back from sign-in, and a skill note is a note of its type", async () => {
+    const note = { id: "r1", path: "Guides/How we work", title: "How we work", createdAt: "2026-12-08T10:00:00Z", updatedAt: "2026-12-09T16:58:40Z",
+      types: ["skill"], tags: [], fields: {}, body: "Plain note", links: [] };
+    kit.vaults.list.mockResolvedValue([ownedVault]);
+    kit.ready.mockResolvedValue({ launch: { vault: "novel", record: "r1", show: "rules" } });
+    kit.vaults.get.mockResolvedValue(note);
+    kit.vaults.query.mockResolvedValue({ records: [note], more: false, read: 1 });
+    render(<Vault />);
+    await screen.findByText("Plain note");
+    expect(screen.queryByRole("button", { name: "Use as working rules" })).toBeNull();
+    expect(screen.queryByLabelText("Use as working rules")).toBeNull();
+    expect(screen.queryByText(/working rules/i)).toBeNull();
+    expect(document.querySelector(".chips")?.textContent).toContain("skill");
+    expect(kit.vaults.workingRules).not.toHaveBeenCalled();
+    noNotebook();
   });
 });

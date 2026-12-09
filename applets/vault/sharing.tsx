@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { app, Button, Field, link as links_, List, Loading, onShown, Page, Problem, toast, vaults, when } from "parachute";
-import { Held, NOT_RECORDED, peopleKnown, Other, Rec, TypeRow, WordsInfo, WordsSkills, WorkingRulesSnapshot, WorkingRulesStatus, label, quiet, refused, said, shown, typeTitle } from "./helpers";
+import { Held, NOT_RECORDED, peopleKnown, Other, Rec, TypeRow, WordsInfo, WordsSkills, WorkingRulesSnapshot, WorkingRulesStatus, label, quiet, refused, said, shown, SHOW_WORKING_RULES_UI, typeTitle } from "./helpers";
 
 /** A person in a vault, as its owner sees them (the hub's `list-access`, signed by the person's key). */
 type PendingInvite = { id: string; name: string; expires_at: string; email?: string; can?: "read" | "write" };
@@ -76,9 +76,9 @@ function useReach(v: Held) {
 export type Group = "ai" | "people" | "apps";
 type Ended = { key: string; group: Group; title: string };
 
-/** One quiet line under a member row for whether their AI uses this notebook's working rules (T-641 A2). */
+/** One quiet line under a member row for whether their AI uses this vault's working rules (T-641 A2). */
 export function memberRulesLine(name: string | null, w?: WorkingRulesStatus): string | null {
-  if (!w) return null;
+  if (!w || !SHOW_WORKING_RULES_UI) return null;
   const who = name?.trim() || null;
   if (w.state === "using") {
     const d = w.at ? when.date(w.at) : "";
@@ -90,14 +90,14 @@ export function memberRulesLine(name: string | null, w?: WorkingRulesStatus): st
   return null;
 }
 
-/** One quiet line under "Your AI here" for a member of a shared notebook (T-641 A2). */
+/** One quiet line under "What your AI may do here" for a member of a shared vault (T-641 A2). */
 export function memberOwnRulesLine(skills?: WordsSkills): string | null {
-  if (!skills) return null;
+  if (!skills || !SHOW_WORKING_RULES_UI) return null;
   if (skills.state === "changed") return "Working rules changed — read them before your AI uses them again.";
   if ((skills.count ?? 0) <= 0) return null;
   if (skills.state === "followed") {
     const d = skills.at ? when.date(skills.at) : "";
-    return `Your AI uses this notebook's working rules${d ? ` since ${d}` : ""}`;
+    return `Your AI uses this vault's working rules${d ? ` since ${d}` : ""}`;
   }
   if (skills.state === "not_followed") return "Working rules waiting for your read.";
   return null;
@@ -121,7 +121,7 @@ function useWords(v: Held) {
 /** Owner's working-rules summary from `GET /api/skills` (quietly absent on older doors that don't support it). */
 function useOwnerWorkingRules(v: Held) {
   const ask = (vaults as unknown as { workingRules?: (key: string) => Promise<WorkingRulesSnapshot> }).workingRules;
-  const on = v.mine && typeof ask === "function";
+  const on = SHOW_WORKING_RULES_UI && v.mine && typeof ask === "function";
   const [snap, setSnap] = useState<WorkingRulesSnapshot | null>(null);
   const current = useRef(v.key);
   const load = () => {
@@ -271,7 +271,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
   const apps = others.filter((r) => groupOf(r) === "apps" && !gone(r.id)).map(keyRow);
 
   const isMain = aiWords.words?.main === true;
-  const openNewNotebook = typeof (vaults as any).newVault === "function" ? () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New notebook didn't open")); } : null;
+  const openNewVault = typeof (vaults as any).newVault === "function" ? () => { (vaults as any).newVault().catch((e: unknown) => quiet(e, "New vault didn't open")); } : null;
 
   const invite = async (name: string) => {
     try {
@@ -317,11 +317,11 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
               {from === null
                 ? <Field label="Your name, as the people you share with see it" placeholder="Like Aaron" action="Keep" onAction={(x) => (nameOk(x) ? void (naming.current = false, setFrom(x.trim())) : Promise.reject(new Error("name")))} />
                 : v.cloud
-                  ? <InviteByEmail v={v} from={from} isMain={isMain} openNewNotebook={openNewNotebook} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
+                  ? <InviteByEmail v={v} from={from} isMain={isMain} openNewVault={openNewVault} sent={(r) => { setSent(r); if (r) void people.load(); }} onRefresh={() => void people.load()} />
                   : <>
                       <Field label="Invite someone" value={boxName} onChange={setBoxName} placeholder="Their name, like Bo" action="Make the link" onAction={(x) => (nameOk(x) ? invite(x) : Promise.reject(new Error("name")))} />
                       <p className="note-meta">Everything in {v.name} becomes visible to {boxName.trim() || "them"}.</p>
-                      {isMain && <p className="note-meta">This is your main notebook — your own notes will need another private notebook.{openNewNotebook && <> <Button small kind="quiet" onClick={openNewNotebook}>Make a private notebook</Button></>}</p>}
+                      {isMain && <p className="note-meta">This is your main vault — your own notes will need another private vault.{openNewVault && <> <Button small kind="quiet" onClick={openNewVault}>Make a private vault</Button></>}</p>}
                     </>}
             </>}
           {sent && <p className="note-meta">Sent to {sent.email}. {sent.name} opens it, types the code we mail them, and is in. It works until {when.date(sent.until)}.</p>}
@@ -339,7 +339,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
           : !managing && <div className="acts"><p className="note-meta">Your Parachute keeps every key, AI and app it lets into {v.name}.</p><Button small onClick={() => void manage()}>Show them all</Button></div>)}
         {(managing || ended.some((e) => e.group === "ai")) && <List label="AIs and agents" rows={[...ais, ...endedRows("ai")]} />}
         {managing && !ais.length && !ended.some((e) => e.group === "ai") && <p className="note-meta">No AI reaches {v.name}. Connect one above.</p>}
-        {v.mine && ownerRules.snap?.supported && <section aria-label="Working rules">
+        {SHOW_WORKING_RULES_UI && v.mine && ownerRules.snap?.supported && <section aria-label="Working rules">
           <h2 className="sect">Working rules</h2>
           <p className="note-meta">{ownerRules.snap.count > 0 ? `Working rules (${ownerRules.snap.count}). Your AI uses them.` : "No working rules yet. Turn any note into rules for both AIs."}</p>
         </section>}
@@ -365,7 +365,7 @@ export function Sharing({ v, left }: { v: Held; /** the vault was left: back to 
 
 /** Invite someone by email (Parachute Cloud, T-476): their address, what you call them, can change or can only read.
  *  Cloud mails them the invite; they type a code it mails them, and are in. */
-function InviteByEmail({ v, from, isMain, openNewNotebook, sent, onRefresh }: { v: Held; from: string; isMain: boolean; openNewNotebook: (() => void) | null; sent: (r: { name: string; email: string; until: string } | null) => void; onRefresh: () => void }) {
+function InviteByEmail({ v, from, isMain, openNewVault, sent, onRefresh }: { v: Held; from: string; isMain: boolean; openNewVault: (() => void) | null; sent: (r: { name: string; email: string; until: string } | null) => void; onRefresh: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [can, setCan] = useState<"write" | "read">("write");
@@ -392,7 +392,7 @@ function InviteByEmail({ v, from, isMain, openNewNotebook, sent, onRefresh }: { 
         <Button small kind={can === "read" ? "primary" : "plain"} aria-pressed={can === "read"} onClick={() => setCan("read")}>Can only read</Button>
       </div>
       <p className="note-meta">Everything in {v.name} becomes visible to {who}.</p>
-      {isMain && <p className="note-meta">This is your main notebook — your own notes will need another private notebook.{openNewNotebook && <> <Button small kind="quiet" onClick={openNewNotebook}>Make a private notebook</Button></>}</p>}
+      {isMain && <p className="note-meta">This is your main vault — your own notes will need another private vault.{openNewVault && <> <Button small kind="quiet" onClick={openNewVault}>Make a private vault</Button></>}</p>}
       <p className="note-meta">We mail them an invite. They type a code we send to that address, and they're in {v.name}: no password, no app. {can === "read" ? `${name.trim() || "They"} can read everything in ${v.name}, not change it.` : `Their changes show as ${name.trim() || "theirs"}.`}</p>
       <div className="acts"><Button small kind="primary" disabled={!ok} busy={busy} onClick={go}>Send</Button></div>
     </div>
@@ -411,7 +411,7 @@ export function Shared({ v, left, words, setWords, canSay, say }: { v: Held; lef
       <p className="note-meta">{v.name} is someone else's. {v.cloud ? "You can take a copy of everything in it before you leave." : "You can take a copy of everything in it."}</p>
       {/* what the person's AI may do here is theirs to say, on their account's page (Parachute Cloud, T-476) */}
       <ForAi v={v} words={words} setWords={setWords} canSay={canSay} say={say} />
-      {v.aiPage && <div className="acts"><Button small kind="quiet" onClick={() => void links_.follow(v.aiPage!)}>Your AI here</Button></div>}
+      {v.aiPage && <div className="acts"><Button small kind="quiet" onClick={() => void links_.follow(v.aiPage!)}>What your AI may do here</Button></div>}
       {rulesLine && <p className="note-meta">{rulesLine}</p>}
       <div className="acts"><Button small busy={busy === "copy"} disabled={busy !== null} onClick={copy}>Take a copy</Button>{v.cloud && <> <Button small kind="quiet" busy={busy === "leave"} disabled={busy !== null} onClick={leave}>Leave</Button></>}</div>
     </section>
@@ -456,11 +456,11 @@ function refusalText(e: unknown): { code: string; text: string } {
   const raw = said(e);
   const m = /^(skills_changed|conflict|managing_ended|admin_required|forbidden|not_confirmed|needs_tap)\s*:\s*/i.exec(raw);
   const code = m ? m[1].toLowerCase() : "failed";
-  if (code === "skills_changed") return { code, text: "Other working rules in this notebook changed while you were reading. Refresh to review the latest rules before saving." };
+  if (code === "skills_changed") return { code, text: "Other working rules in this vault changed while you were reading. Refresh to review the latest rules before saving." };
   if (code === "conflict") return { code, text: "This note changed while you were reading. Refresh to read the latest version before saving." };
   if (code === "managing_ended") return { code, text: "Your temporary permission has ended. Confirm permission again to continue." };
-  if (code === "admin_required") return { code, text: "Parachute wasn't given admin for this notebook. Confirm permission again, with the admin box ticked on your Parachute's page." };
-  if (code === "forbidden") return { code, text: "You don't have permission to update working rules in this notebook." };
+  if (code === "admin_required") return { code, text: "Parachute wasn't given admin for this vault. Confirm permission again, with the admin box ticked on your Parachute's page." };
+  if (code === "forbidden") return { code, text: "You don't have permission to update working rules in this vault." };
   if (code === "needs_tap") return { code, text: "Tap again to confirm." };
   if (code === "not_confirmed") return { code, text: "" };
   return { code, text: "Couldn't update working rules right now. Refresh and try again." };

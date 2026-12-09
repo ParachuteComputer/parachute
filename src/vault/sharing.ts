@@ -322,7 +322,7 @@ export async function lookInvite(hub: string, code: string): Promise<InviteView 
   return (await res.json()) as InviteView;
 }
 
-/** The Parachute an invite's notebook is opened through: the one that serves this page when the invite is on this
+/** The Parachute an invite's vault is opened through: the one that serves this page when the invite is on this
  *  page's own origin (Cloud's invite page is on my.parachute.computer, its descriptor and issuer are
  *  cloud.parachute.computer: the page's host names its hub, hosted.ts), else the invite's own hub. Pure. */
 export function signInHubFor(inviteHub: string, hostedHub: string | null, pageOrigin: string): string {
@@ -342,7 +342,7 @@ export async function joinInvite(hub: string, code: string): Promise<{ email: st
  *  which is where a person's sign-in session lives (production: my.parachute.computer, where Cloud sends every browser
  *  sign-in, its `authorizeHomeRedirect`; staging: its one origin). From a page on that origin the browser is signed in
  *  there too. From another page nothing is set (the installed app doesn't get here: its invite page says to open the
- *  invite in the browser; a web build served elsewhere accepts, then can't open the notebook through my.). */
+ *  invite in the browser; a web build served elsewhere accepts, then can't open the vault through my.). */
 export async function acceptWithCode(inviteHub: string, code: string, signinCode: string): Promise<{ vault: string; can: "read" | "write"; signed_in: boolean }> {
   const at = originOf(inviteHub);
   const res = await fetch(`${at}/account/invites/accept`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, signin_code: signinCode }),

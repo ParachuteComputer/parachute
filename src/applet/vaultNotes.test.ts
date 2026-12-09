@@ -64,11 +64,12 @@ describe("wordsOf: a note's first words in the list", () => {
     expect(w("Order seedlings", "# Order seedlings Part of the Garden plan.", ["task"])).toBe("task · Part of the Garden plan.");
     expect(w("Untitled", "")).toBe("");
     expect(api.wordsOf({ title: "No preview", types: ["reading_list"] })).toBe("reading list");
+    // working rules hidden (SHOW_WORKING_RULES_UI, T-657): a skill note says its type as any other
+    expect(api.wordsOf({ title: "How we work", types: ["skill"] })).toBe("skill");
   });
-  it("says working rules by the record's vault: parachute/skill on schema 34, where a plain skill is the person's own type", () => {
-    expect(api.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("working rules");
+  it("a schema-34 vault's parachute/skill says skill while working rules are hidden, never its machine name", () => {
+    expect(api.wordsOf({ title: "Tea", types: ["parachute/skill"], shape: "v34" })).toBe("skill");
     expect(api.wordsOf({ title: "Tea", types: ["skill"], shape: "v34" })).toBe("skill");
-    expect(api.wordsOf({ title: "Tea", types: ["skill"] })).toBe("working rules");
   });
 });
 

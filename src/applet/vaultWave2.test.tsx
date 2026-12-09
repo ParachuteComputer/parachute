@@ -75,8 +75,11 @@ const kit = {
 };
 (globalThis as unknown as { parachute: unknown }).parachute = { saved: { get: (k: string) => saved.get(k), set: (k: string, v: unknown) => { if (v == null) saved.delete(k); else saved.set(k, v); } } };
 
-const out = await loadFolderApplet("vault", (id) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })()));
+const outside = (id: string) => (id === "react" ? React : id === "react/jsx-runtime" ? JSXRuntime : id === "parachute" ? kit : (() => { throw new Error(id); })());
+const out = await loadFolderApplet("vault", outside);
 const Vault = out.default as React.ComponentType;
+/** The same applet with its working-rules screens switched on (helpers.tsx SHOW_WORKING_RULES_UI, T-657: off as shipped). */
+const VaultRules = (await loadFolderApplet("vault", outside, "", (_k, src) => src.replace(/export const SHOW_WORKING_RULES_UI = (?:true|false);/, "export const SHOW_WORKING_RULES_UI = true;"))).default as React.ComponentType;
 
 beforeEach(() => { recs = []; launch = null; toasts.length = 0; backs.length = 0; saved.clear(); vi.clearAllMocks(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -241,14 +244,15 @@ describe("A type's records on a phone", () => {
 
 describe("The vault's working-rules type among its types (T-643)", () => {
   it("its plain skill before schema 34 reads as working rules, in the list and on its page; a skill type of the person's own as it is", async () => {
-    const shown = async (rules: boolean) => {
+    const shown = async (rules: boolean, App: React.ComponentType = VaultRules) => {
       vaults.types.mockResolvedValue([{ name: "skill", kind: "type", count: 1, description: null, fields: { description: {} }, ...(rules ? { rules: true as const } : {}) }] as never);
       recs = [rec("r-s", "Guides/How we work", "Ask first.", 1, { types: ["skill"], fields: { description: "how" } })];
       launch = { vault: "home" };
-      render(<Vault />);
+      render(<App />);
       fireEvent.click(await screen.findByRole("button", { name: "Types and tables" }));
       // the list of types names it so (its records' line says the same of them: wordsOf)
-      const named = await screen.findByText(rules ? "working rules" : "skill", { selector: "button *, a *, li *, [role=button] *" }).catch(() => screen.findByText(rules ? "working rules" : "skill"));
+      const said = rules && App === VaultRules ? "working rules" : "skill";
+      const named = await screen.findByText(said, { selector: "button *, a *, li *, [role=button] *" }).catch(() => screen.findByText(said));
       const inList = named.textContent;
       fireEvent.click(named);
       const page = (await screen.findByRole("heading", { level: 1 })).textContent;
@@ -262,6 +266,10 @@ describe("The vault's working-rules type among its types (T-643)", () => {
       const own = await shown(false);
       expect(own.inList).toBe("skill");
       expect(own.page).toBe("skill");
+      // as shipped, working rules hidden (T-657): the type as any other
+      const hidden = await shown(true, Vault);
+      expect(hidden.inList).toBe("skill");
+      expect(hidden.page).toBe("skill");
     } finally { vaults.types.mockReset().mockImplementation(async () => [{ name: "plant", kind: "type", count: 1, description: null, fields: { family: {}, sow: {}, harvest: {}, spacing: {}, water: {} } }] as never); }
   });
 });

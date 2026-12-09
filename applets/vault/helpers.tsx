@@ -115,17 +115,24 @@ export const clean = (s: string) => s.replace(/[#*`>\[\]\\:?"<>|^]/g, " ").repla
 
 
 // ── pure helpers (tested in src/applet/vaultNotes.test.ts) ──
-export const label = (name: string) => (name === "parachute/skill" ? "working rules" : name.replace(/_/g, " "));
+/** Working rules (T-641 A2) are hidden for now (Aaron, 12-09): early shared vaults show notes, who wrote them and what an
+ *  AI may do, nothing more. The module, its guards and every screen stay; `true` shows them again. Cloud keeps the same
+ *  switch (Cloud #520). */
+export const SHOW_WORKING_RULES_UI = false;
+/** A type's name as a person reads it. A schema-34 vault's `parachute/skill` is its working rules, said so when they show,
+ *  and plain "skill" while they are hidden (never its machine name); a plain `skill` there is the person's own type. */
+export const label = (name: string) => (name === "parachute/skill" ? (SHOW_WORKING_RULES_UI ? "working rules" : "skill") : name.replace(/_/g, " "));
 /** The type that makes a record working rules in its vault: `parachute/skill` on a schema-34 vault (the record says so,
  *  modules/vaults.ts recOf), plain `skill` before it. On 34 a plain `skill` is the person's own type, shown as it is. */
 export const rulesTypeOf = (r: Pick<Rec, "shape">) => (r.shape === "v34" ? "parachute/skill" : "skill");
 /** Working rules are the vault's skill type (a records door; a notes door lists its typed names as types too, modules/vaults.ts
  *  recOf): a plain #skill tag is only a tag. */
 export const isWorkingRule = (r: Pick<Rec, "types" | "shape">) => r.types.includes(rulesTypeOf(r));
-/** A type as a person reads it in the vault's list of them: its working-rules type (modules/vaults.ts) as "working rules". */
-export const typeTitle = (t: { name: string; rules?: true }) => (t.rules ? "working rules" : label(t.name));
-/** A record's type as a person reads it: its vault's working-rules type as "working rules". */
-export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) ? "working rules" : label(t));
+/** A type as a person reads it in the vault's list of them: its working-rules type (modules/vaults.ts) as "working rules",
+ *  when they show. */
+export const typeTitle = (t: { name: string; rules?: true }) => (t.rules && SHOW_WORKING_RULES_UI ? "working rules" : label(t.name));
+/** A record's type as a person reads it: its vault's working-rules type as "working rules", when they show. */
+export const typeLabel = (t: string, r: Pick<Rec, "shape">) => (t === rulesTypeOf(r) && SHOW_WORKING_RULES_UI ? "working rules" : label(t));
 /** A note's first words for its line in the list: the hub's preview without its markdown, and without its own title
  *  said again; its types first when it is a record of a type. */
 export function wordsOf(r: { title: string; preview?: string; types: string[]; shape?: "v34" }): string {

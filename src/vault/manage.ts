@@ -254,7 +254,7 @@ export async function promoteWorkingRule(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ id: string; updatedAt: string | null; skillsRevAfter: string | null }> {
   const h = manageHeld(rec, applet);
-  if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this notebook has ended.", 401);
+  if (!h) throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this vault has ended.", 401);
   // the vault's own word for working rules: `parachute/skill` on schema 34, plain `skill` before (shape.ts rulesTypeOf)
   // (no answer is no write: on 34 a plain `skill` is a type the person may have made, and adding it makes no working rules)
   const shape = await shapeSure(`${vaultUrlOf(rec)}/api`, `Bearer ${h.access}`, fetchImpl);
@@ -286,7 +286,7 @@ export async function promoteWorkingRule(
   try { json = text ? (JSON.parse(text) as Record<string, unknown>) : null; } catch { /* not JSON */ }
   if (res.status === 401) {
     endManage(rec);
-    throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this notebook has ended.", 401);
+    throw new WorkingRuleRefusalError("managing_ended", "Temporary permission for this vault has ended.", 401);
   }
   if (!res.ok) {
     // core answers its code as `error_type` (routes.ts conflictResponse: `skills_changed`, `conflict`, `skill_needs_admin`)
@@ -294,7 +294,7 @@ export async function promoteWorkingRule(
     const rawMsg = typeof json?.message === "string" ? json.message : "";
     if (res.status === 409) {
       if (rawCode === "skills_changed" || /skills_changed/i.test(rawMsg)) {
-        throw new WorkingRuleRefusalError("skills_changed", "Other working rules in this notebook changed while you were reading.", 409);
+        throw new WorkingRuleRefusalError("skills_changed", "Other working rules in this vault changed while you were reading.", 409);
       }
       throw new WorkingRuleRefusalError("conflict", "This note changed while you were reading.", 409);
     }
@@ -302,7 +302,7 @@ export async function promoteWorkingRule(
       const code: WorkingRuleRefusalCode = rawCode === "admin_required" || rawCode === "skill_needs_admin" ? "admin_required" : "forbidden";
       // the hub's yes came without its admin (the box left unticked): what is held can't do this, so it is given back
       if (code === "admin_required") endManage(rec);
-      throw new WorkingRuleRefusalError(code, "You don't have permission to update working rules in this notebook.", 403);
+      throw new WorkingRuleRefusalError(code, "You don't have permission to update working rules in this vault.", 403);
     }
     throw new WorkingRuleRefusalError("failed", rawMsg || `Your Parachute answered ${res.status}.`, res.status);
   }

@@ -1,4 +1,4 @@
-// Vocabulary lint test (T-592): ensures internal jargon ("hub", "scope", "nsec", "sandbox", "Expose step")
+// Vocabulary lint test (T-592): ensures internal jargon ("hub", "scope", "nsec", "sandbox", "Expose step"), and "notebook" for a vault (T-657),
 // never leaks back into everyday user-facing UI copy across views, shell, frame, applets, key screens,
 // and user-facing vault error builders.
 // Parses TypeScript/TSX with the TypeScript AST so comments, imports, identifiers, type literals,
@@ -35,6 +35,8 @@ const BANNED: { word: string; re: RegExp }[] = [
   { word: "nsec", re: /\bnsec[0-9a-z]*\b/i },
   { word: "sandbox", re: /\bsandbox\b/i },
   { word: "expose step", re: /\bexpose step\b/i },
+  // one word for a person's place of notes: vault (T-657, Aaron 12-09; Cloud #520 says the same)
+  { word: "notebook", re: /\bnotebooks?\b/i },
 ];
 
 /** JSX attributes whose string values are shown to the user (or read aloud by screen readers). */

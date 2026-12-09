@@ -7,12 +7,14 @@ import * as yaml from "yaml";
 import { transpile } from "./code";
 
 /** `file`: one of its files (`structured` for applets/vault/structured.tsx) to have the exports of, not the applet's own.
- *  `yaml` is the package itself, as the frame of an applet that imports it has it (kits/kitFor.ts). */
-export async function loadFolderApplet(name: string, outside: (id: string) => unknown, file = ""): Promise<Record<string, unknown>> {
+ *  `yaml` is the package itself, as the frame of an applet that imports it has it (kits/kitFor.ts). `edit`: each file's
+ *  source before it compiles (`helpers` for applets/vault/helpers.tsx, "" the applet's own), as a switch turned on. */
+export async function loadFolderApplet(name: string, outside: (id: string) => unknown, file = "", edit?: (key: string, src: string) => string): Promise<Record<string, unknown>> {
   const dir = join(process.cwd(), "applets");
   const compiled = new Map<string, string>();
   const compile = async (key: string, file: string) => {
-    const r = await transpile(readFileSync(file, "utf8"), "tsx");
+    const src = readFileSync(file, "utf8");
+    const r = await transpile(edit ? edit(key, src) : src, "tsx");
     if (!r.ok) throw new Error(`${file} failed to compile: ${r.error}`);
     compiled.set(key, r.js);
     for (const m of r.js.matchAll(/require\(["']\.\/([a-z0-9-]+)(\.css)?["']\)/g)) if (!m[2] && !compiled.has(m[1])) await compile(m[1], join(dir, name, `${m[1]}.tsx`));
