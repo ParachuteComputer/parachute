@@ -173,7 +173,7 @@ describe("your display name (T-641)", () => {
     expect(seen.find((s) => s.call === "POST /account/vaults/shared/invites")?.body).toMatchObject({ from: "Mara" });
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara");
     await inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
-    expect(await saveAccountName(findVault("shared")!, "Mara B")).toBe(false);
+    expect(await saveAccountName(findVault("shared")!, "Mara B")).toBeNull();
     // the door said it keeps no name: never asked again
     expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "GET /account/summary", body: undefined }]);
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara B");
@@ -186,7 +186,7 @@ describe("your display name (T-641)", () => {
     }, "https://older.example");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: null });
     await inviteTo(findVault("shared")!, "Priya", "Mara", { email: "priya@example.com", can: "write" });
-    expect(await saveAccountName(findVault("shared")!, "Mara B")).toBe(false);
+    expect(await saveAccountName(findVault("shared")!, "Mara B")).toBeNull();
     expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "GET /account/summary", body: undefined }]);
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara B");
   });
@@ -199,7 +199,7 @@ describe("your display name (T-641)", () => {
       return new Response(null, { status: 404 });
     }, "https://c2.example");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: null });
-    expect(await saveAccountName(findVault("shared")!, "  Mara  ")).toBe(true);
+    expect(await saveAccountName(findVault("shared")!, "  Mara  ")).toBe("Mara");
     expect(seen.find((s) => s.call === "PUT /account/display-name")?.body).toEqual({ display_name: "Mara" });
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Mara" });
     expect(await vaultPeople(findVault("shared")!)).toMatchObject({ from: "Mara", byEmail: true });
@@ -218,17 +218,31 @@ describe("your display name (T-641)", () => {
       if (method === "PUT" && path === "/account/display-name") return echo ? new Response(JSON.stringify({ display_name: "Dee Dee" })) : new Response(null, { status: 204 });
       return new Response(JSON.stringify({ display_name: null }));
     }, "https://clean.example");
-    expect(await saveAccountName(findVault("shared")!, "Dee   Dee")).toBe(true);
+    expect(await saveAccountName(findVault("shared")!, "Dee   Dee")).toBe("Dee Dee");
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Dee Dee");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
     echo = false;
-    expect(await saveAccountName(findVault("shared")!, "Mara")).toBe(true);
+    expect(await saveAccountName(findVault("shared")!, "Mara")).toBe("Mara");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Mara" });
+  });
+  it("an invite under the name as typed, which Cloud keeps folded, asks no PUT again; a PUT refused after the summary said it keeps one doesn't hide it", async () => {
+    saveVault({ ...rec, issuer: "https://fold.example", tokenEndpoint: "https://fold.example/oauth/token" });
+    let refuse = false;
+    const seen = cloud((method, path, body) => {
+      if (method === "PUT" && path === "/account/display-name") return refuse ? new Response(null, { status: 404 }) : new Response(JSON.stringify({ display_name: (body as { display_name: string }).display_name.replace(/ +/g, " ") }));
+      return new Response(JSON.stringify({ display_name: "Dee Dee" }));
+    }, "https://fold.example");
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
+    await inviteTo(findVault("shared")!, "Priya", "Dee   Dee", { email: "priya@example.com", can: "write" });
+    expect(seen.filter((s) => s.call === "PUT /account/display-name")).toHaveLength(0);
+    refuse = true;
+    await expect(saveAccountName(findVault("shared")!, "Mara")).rejects.toThrow(/404/);
+    expect(await accountName(findVault("shared")!)).toEqual({ supported: true, name: "Dee Dee" });
   });
   it("direct PUT /account/display-name returning 404 marks the door unsupported cleanly and keeps the name on this device", async () => {
     saveVault({ ...rec, issuer: "https://put404.example", tokenEndpoint: "https://put404.example/oauth/token" });
     const seen = cloud(null, "https://put404.example");
-    expect(await saveAccountName(findVault("shared")!, "Mara")).toBe(false);
+    expect(await saveAccountName(findVault("shared")!, "Mara")).toBeNull();
     expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: "Mara" });
     expect(seen.filter((s) => s.call.includes("/account/summary") || s.call.includes("/account/display-name"))).toEqual([{ call: "PUT /account/display-name", body: { display_name: "Mara" } }]);
     expect(localStorage.getItem("parachute.sharing.from")).toBe("Mara");
@@ -238,7 +252,7 @@ describe("your display name (T-641)", () => {
     const seen = cloud(null, "https://box.example");
     localStorage.setItem("parachute.sharing.from", "Aaron");
     expect(await accountName(findVault("shared")!)).toEqual({ supported: false, name: "Aaron" });
-    expect(await saveAccountName(findVault("shared")!, "Aaron")).toBe(false);
+    expect(await saveAccountName(findVault("shared")!, "Aaron")).toBeNull();
     expect(seen).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 // Settings › Your account › Your name (T-641): reads from GET /account/summary and saves via PUT /account/display-name,
 // and hides cleanly when GET /account/summary omits display_name or returns 404.
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AccountSettings from "./AccountSettings";
@@ -40,7 +40,7 @@ describe("AccountSettings › Your name (T-641)", () => {
         return new Response(JSON.stringify({ email: "aaron@example.com", handle: "aaron", display_name: "Aaron", plan: "free" }), { status: 200 });
       }
       if (method === "PUT" && url.pathname === "/account/display-name") {
-        return new Response(JSON.stringify({ display_name: (body as { display_name: string }).display_name }), { status: 200 });
+        return new Response(JSON.stringify({ display_name: (body as { display_name: string }).display_name.replace(/ +/g, " ") }), { status: 200 });
       }
       return new Response(null, { status: 404 });
     }));
@@ -50,12 +50,15 @@ describe("AccountSettings › Your name (T-641)", () => {
     const input = await screen.findByLabelText("Your name, as the people you share with see it");
     expect((input as HTMLInputElement).value).toBe("Aaron");
 
-    fireEvent.change(input, { target: { value: "  Mara  " } });
+    fireEvent.change(input, { target: { value: "  Mara   B  " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByText("Saved.");
     expect(calls.filter((c) => c.call.startsWith("GET /account/summary"))).toHaveLength(1);
-    expect(calls.find((c) => c.call === "PUT /account/display-name")?.body).toEqual({ display_name: "Mara" });
+    expect(calls.find((c) => c.call === "PUT /account/display-name")?.body).toEqual({ display_name: "Mara   B" });
+    // the name as Cloud kept it, and Save has nothing left to do
+    expect((input as HTMLInputElement).value).toBe("Mara B");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("hides Your name when GET /account/summary omits display_name", async () => {
@@ -74,6 +77,7 @@ describe("AccountSettings › Your name (T-641)", () => {
     render(<MemoryRouter><AccountSettings /></MemoryRouter>);
 
     await waitFor(() => expect(summaryAsked).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // the answer settles before it's judged
     expect(screen.queryByRole("heading", { name: "Your name" })).toBeNull();
   });
 
@@ -90,6 +94,7 @@ describe("AccountSettings › Your name (T-641)", () => {
     render(<MemoryRouter><AccountSettings /></MemoryRouter>);
 
     await waitFor(() => expect(summaryAsked).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 50))); // the answer settles before it's judged
     expect(screen.queryByRole("heading", { name: "Your name" })).toBeNull();
   });
 });
