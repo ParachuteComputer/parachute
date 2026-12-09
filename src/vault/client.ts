@@ -1,5 +1,5 @@
 // One VaultClient per vault record, with the token refreshed when the vault says it expired.
-import { VaultClient } from "@openparachute/surface-client";
+import { toNotesSearchParams, VaultClient } from "@openparachute/surface-client";
 import { refresh, revoke } from "./oauth";
 import { bodyRevFetch } from "./bodyRev";
 import { recordsFetch } from "./records";
@@ -9,6 +9,7 @@ import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, markWritten } from "./readCache";
 import { forgetWriters } from "./writersKept";
+import { queryTo34, rowFrom34, shapeNow } from "./shape";
 
 /** The fetch for a vault's hub: someone else's is read up to a limit (limited.ts), the person's own as before. Judged per
  *  call, so a change of whose it is applies at once. */
@@ -120,12 +121,31 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
 const chainFor = (rec: VaultRecord): typeof fetch => marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec))))));
-const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => new VaultClient({
+const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => shapedLive(new VaultClient({
   vaultUrl: vaultUrlOf(rec),
   tokenProvider: () => findVault(rec.key)?.accessToken ?? rec.accessToken,
   onAuthError: () => refreshOnce(rec.key),
   fetchImpl,
-});
+}), vaultUrlOf(rec));
+
+/** A live query (`subscribe`, a WebSocket the record door's fetch never sees) on a schema-34 vault: asked and answered
+ *  as records.ts asks and answers a notes call there (shape.ts), so a watched theme or applet reads the same. Any other
+ *  vault's is as it was. The shape is the one this session already found (a live query follows a read). */
+export function shapedLive(c: VaultClient, vaultUrl: string): VaultClient {
+  const live = c.subscribe.bind(c);
+  let vaultApi: string;
+  try { const u = new URL(`${vaultUrl.replace(/\/+$/, "")}/api/notes`); vaultApi = `${u.origin}${u.pathname.replace(/\/notes$/, "")}`; } catch { return c; }
+  c.subscribe = ((query: Parameters<VaultClient["subscribe"]>[0], handlers: Parameters<VaultClient["subscribe"]>[1], opts?: Parameters<VaultClient["subscribe"]>[2]) => {
+    if (shapeNow(vaultApi) !== "v34") return live(query, handlers, opts);
+    const row = (n: unknown) => (n && typeof n === "object" && !Array.isArray(n) ? rowFrom34(n as Record<string, unknown>, vaultApi) : n) as never;
+    return live(queryTo34(toNotesSearchParams(query)), {
+      ...handlers,
+      ...(handlers.onSnapshot ? { onSnapshot: (ns: unknown[]) => handlers.onSnapshot!((ns ?? []).map(row)) } : {}),
+      ...(handlers.onUpsert ? { onUpsert: (n: unknown) => handlers.onUpsert!(row(n)) } : {}),
+    } as typeof handlers, opts);
+  }) as VaultClient["subscribe"];
+  return c;
+}
 
 export function clientFor(rec: VaultRecord): VaultClient {
   const hit = clients.get(rec.key);

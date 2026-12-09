@@ -1,0 +1,182 @@
+// One shape per vault (T-643 Phase 1, DESIGN-TYPE-SYSTEM-AND-PRIMITIVES §6.3, §8.1): which shape a vault keeps
+// Parachute's own records in is the engine's word, never a guess from what its records look like.
+//
+//   GET <vault>/api/vault → { …, schema_version: 34 }     a number ≥ 34: the new shape (`parachute/*` types, top-level
+//                                                          fields, `slug`); absent or lower: the old one (tags, blobs).
+//
+// Asked once a session for each vault, beside the record door's own probe (records.ts). A vault found on 34 is
+// remembered on this device, so a later start never reads it the old way first (a vault goes back only through a
+// restore from its backup, and then it answers a lower number, which is believed). A vault that can't be asked is read
+// the old way this time and asked again shortly: the old shape is what every engine before 0.9.2 keeps.
+//
+// On a schema-34 vault the record door's traffic is turned at this one place (records.ts), so the rest of the app reads
+// and writes as it always has:
+//   rows in     each record unshaped (builtins.ts): its old name among its tags, its blob rebuilt; and marked
+//               `shape: "v34"`, so a reader judges it by its built-in type alone (`marked`, `typedFor`);
+//   queries     a platform name asked for as a tag (`tag=parachute-bundle`, `tag=applet`) is asked for as the type
+//               (`type=parachute/bundle`); `exclude_tag` likewise;
+//   writes      an old-shape record reshaped: the built-in type, its fields at the top level. A change that writes a
+//               blob whole (as every one of the app's writers does) clears with `null` what the blob held before and
+//               no longer does, and names its object fields in `replace_fields`, so schema 34's merge patch leaves no
+//               stale key behind (§2.6).
+import { blobFieldsOf, builtinOf, carriesBlob, isLegacyName, isLegacyParachuteName, reshape, typedOf, typeOfLegacy, unshape, type Builtin } from "./builtins";
+
+export type Shape = "v34" | "legacy";
+/** The schema the new shape arrives with (core 0.9.2). */
+export const SCHEMA_V34 = 34;
+export const shapeOfVersion = (v: unknown): Shape => (typeof v === "number" && Number.isFinite(v) && v >= SCHEMA_V34 ? "v34" : "legacy");
+
+const shapes = new Map<string, Shape>();
+const asking = new Map<string, Promise<Shape>>();
+/** When an ask that got no answer may be made again (ms since epoch), per vault. */
+const quietUntil = new Map<string, number>();
+const RETRY_MS = 30_000;
+const SHAPES_KEY = "parachute.shapes.v1";
+const rememberedV34 = (): Record<string, unknown> => { try { const v = JSON.parse(localStorage.getItem(SHAPES_KEY) ?? "{}") as unknown; return v && typeof v === "object" ? v as Record<string, unknown> : {}; } catch { return {}; } };
+const remember = (vaultApi: string, s: Shape) => { try { const m = rememberedV34(); if (s === "v34") m[vaultApi] = SCHEMA_V34; else delete m[vaultApi]; localStorage.setItem(SHAPES_KEY, JSON.stringify(m)); } catch { /* this session only */ } };
+
+/** What this session found out (for tests). */
+export const shapesKnown = () => new Map(shapes);
+export const forgetShapes = () => { shapes.clear(); asking.clear(); quietUntil.clear(); known.clear(); try { localStorage.removeItem(SHAPES_KEY); } catch { /* none kept */ } };
+
+function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape | null> {
+  const running = asking.get(vaultApi);
+  if (running) return running;
+  const p = (async (): Promise<Shape | null> => {
+    try {
+      const r = await f(`${vaultApi}/vault`, { headers: auth ? { authorization: auth } : {} });
+      if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
+      const body = (await r.json()) as { schema_version?: unknown } | null;
+      if (!body || typeof body !== "object") return null;
+      const s = shapeOfVersion(body.schema_version);
+      shapes.set(vaultApi, s);
+      remember(vaultApi, s);
+      return s;
+    } catch { return null; }
+  })().finally(() => asking.delete(vaultApi));
+  asking.set(vaultApi, p as Promise<Shape>);
+  return p;
+}
+
+/** Which shape this vault keeps Parachute's own records in. `vaultApi`: `<vault>/api`. */
+export async function shapeOf(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Shape> {
+  const known = shapes.get(vaultApi);
+  if (known) return known;
+  if (rememberedV34()[vaultApi] === SCHEMA_V34) {
+    shapes.set(vaultApi, "v34");
+    // asked again behind it once this session: a restore from a backup answers a lower number
+    void ask(vaultApi, auth, f);
+    return "v34";
+  }
+  if ((quietUntil.get(vaultApi) ?? 0) > Date.now()) return "legacy";
+  const s = await ask(vaultApi, auth, f);
+  if (s) return s;
+  quietUntil.set(vaultApi, Date.now() + RETRY_MS);
+  return "legacy";
+}
+
+// ── what this session read of each vault's built-in records, for the writes that change them ──
+
+/** A built-in record read here: its type, and the fields its blob held then (what a whole-blob write replaces). */
+type Known = { type: string; current: string[] | null };
+const known = new Map<string, Map<string, Known>>();
+const learnt = (vaultApi: string) => { let m = known.get(vaultApi); if (!m) { m = new Map(); known.set(vaultApi, m); } return m; };
+export const knownRecord = (vaultApi: string, id: string): Known | null => known.get(vaultApi)?.get(id) ?? null;
+
+const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const strs = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === "string") : []);
+
+/** One record from a schema-34 vault, as the app reads it: unshaped, its built-in type kept among its types, marked. */
+export function rowFrom34(r: Record<string, unknown>, vaultApi: string | null = null): Record<string, unknown> {
+  const { shape: _shape, ...rest } = r;
+  const key = "fields" in r ? "fields" : "metadata" in r ? "metadata" : null;
+  const types = strs(r.types), tags = strs(r.tags);
+  // a row in note words (a live query's) may list its types only among its tags: the built-in among them is its type
+  const typed = typedOf(types) ?? typedOf(tags);
+  if (!typed) return { ...rest, shape: "v34" };
+  const allTypes = types.includes(typed.type) ? types : [...types, typed.type];
+  const raw = key && plain(r[key]) ? (r[key] as Record<string, unknown>) : null;
+  const u = unshape({ types: allTypes, tags, fields: raw ?? {} });
+  if (vaultApi && typeof r.id === "string") learnt(vaultApi).set(r.id, { type: typed.type, current: raw ? blobFieldsOf(typed, raw) : null });
+  return { ...rest, types: allTypes, tags: u.tags, ...(key && raw ? { [key]: u.fields } : {}), shape: "v34" };
+}
+
+const isRow = (x: unknown): x is Record<string, unknown> => plain(x) && typeof x.id === "string";
+/** A JSON answer from a schema-34 vault (a record, a list of them, `{records|notes: […], …}`), each record as the app reads it. */
+export function answerFrom34(a: unknown, vaultApi: string | null = null): unknown {
+  if (Array.isArray(a)) return a.map((x) => (isRow(x) ? rowFrom34(x, vaultApi) : x));
+  if (!plain(a)) return a;
+  for (const k of ["records", "notes"]) if (Array.isArray(a[k])) return { ...a, [k]: answerFrom34(a[k], vaultApi) };
+  return isRow(a) ? rowFrom34(a, vaultApi) : a;
+}
+
+/** The names a query asks for as tags, the platform's own asked for as types instead. */
+export function queryTo34(search: URLSearchParams): URLSearchParams {
+  const q = new URLSearchParams(search);
+  for (const [tagKey, typeKey] of [["tag", "type"], ["exclude_tag", "exclude_type"]] as const) {
+    const asked = q.getAll(tagKey).flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
+    if (!asked.some(isLegacyName)) continue;
+    const types = [...new Set(asked.filter(isLegacyName).map((t) => typeOfLegacy(t)!))];
+    const tags = asked.filter((t) => !isLegacyName(t));
+    q.delete(tagKey);
+    if (tags.length) q.set(tagKey, tags.join(","));
+    const had = q.getAll(typeKey).flatMap((v) => v.split(",")).map((t) => t.trim()).filter(Boolean);
+    q.delete(typeKey);
+    q.set(typeKey, [...new Set([...had, ...types])].join(","));
+  }
+  return q;
+}
+
+/** A `{add, remove}` change of names: the old `parachute-…` names moved to the same change of types. */
+function namesChangeTo34(tags: Record<string, unknown>, types: unknown): { tags: Record<string, unknown>; types?: Record<string, unknown> } {
+  const typesOut: Record<string, unknown> = plain(types) ? { ...types } : {};
+  const tagsOut: Record<string, unknown> = { ...tags };
+  let moved = false;
+  for (const side of ["add", "remove"]) {
+    const list = strs(tags[side]);
+    const go = list.filter(isLegacyParachuteName);
+    if (!go.length) continue;
+    moved = true;
+    tagsOut[side] = list.filter((t) => !isLegacyParachuteName(t));
+    typesOut[side] = [...new Set([...strs(typesOut[side]), ...go.map((t) => typeOfLegacy(t)!)])];
+  }
+  return moved ? { tags: tagsOut, types: typesOut } : { tags };
+}
+
+/**
+ * A write (in record words) for a schema-34 vault: an old-shape record as the new shape. `target`: for a change to one
+ * record, what this session knows of it (its built-in type, and the fields its blob held); `patch`: a change, not a new
+ * record. Each item of a batch alike.
+ */
+export function writeTo34(b: unknown, target: Known | null, patch: boolean, targetOf: (id: string) => Known | null = () => null): unknown {
+  if (!plain(b)) return b;
+  if (Array.isArray(b.records)) return { ...b, records: b.records.map((x) => writeTo34(x, plain(x) && typeof x.id === "string" ? targetOf(x.id) : null, patch, targetOf)) };
+  const out: Record<string, unknown> = { ...b };
+  const fields = plain(b.fields) ? b.fields : null;
+  const namedTypes = Array.isArray(b.types), namedTags = Array.isArray(b.tags);
+  const r = reshape({ types: namedTypes ? b.types : target ? [target.type] : [], tags: namedTags ? b.tags : [], fields: fields ?? {} });
+  const typed = typedOf(r.types);
+  if (namedTypes || (namedTags && typed && !target)) out.types = r.types;
+  if (namedTags) out.tags = r.tags;
+  if (plain(b.tags)) Object.assign(out, namesChangeTo34(b.tags, b.types));
+  const was: Builtin | null = typed ?? (target ? builtinOf(target.type) : null);
+  if (fields && was && (typed?.type === "parachute/held" || carriesBlob(was, fields))) {
+    const flat: Record<string, unknown> = { ...r.fields };
+    if (typed?.type !== "parachute/held") {
+      const now = blobFieldsOf(was, flat);
+      // the blob is written whole: what it held before and doesn't now is cleared, never left behind by the merge
+      if (patch && target?.current) for (const k of target.current) if (!(k in flat)) flat[k] = null;
+      const objects = now.filter((k) => plain(flat[k]));
+      if (patch && objects.length) out.replace_fields = [...new Set([...strs(b.replace_fields), ...objects])];
+    }
+    out.fields = flat;
+  }
+  return out;
+}
+
+/** Does a change to a record name fields an old-shape write of a built-in would carry (so the record's type matters)? */
+export const mayCarryBlob = (b: unknown): boolean => plain(b) && plain(b.fields)
+  && ["applet", "component", "bundle", "app", "theme", "frame", "view", "parachute", "pointer", "receipt", "approval", "keys", "allowed"].some((k) => plain((b.fields as Record<string, unknown>)[k]));
+
+/** The shape this session knows a vault keeps, without asking: found already, or remembered on 34; else the old one. */
+export const shapeNow = (vaultApi: string): Shape => shapes.get(vaultApi) ?? (rememberedV34()[vaultApi] === SCHEMA_V34 ? "v34" : "legacy");

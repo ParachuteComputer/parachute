@@ -12,6 +12,7 @@ import { keptClientFor } from "../vault/client";
 import { MAX_CODE_CHARS } from "../vault/limited";
 import { originOf, listVaults, type VaultRecord } from "../vault/store";
 import { whoseOf } from "../vault/whose";
+import { marked } from "../vault/builtins";
 
 export type Imported = { id: string; name: string; vault: string; host: string; own: boolean; whose: "mine" | "theirs" | "trusted"; kind: "tsx" | "jsx"; source: string; hash: string;
   /** a file of its own (`./shelf`): when it was last written, to say which changed on the card */
@@ -105,7 +106,7 @@ async function readComponentImports(rec: VaultRecord, source: string): Promise<I
     if (!n) return { ok: false, error: `«${id}» is gone from ${p.vault}` };
     const ext = String((n as { extension?: string }).extension ?? "md").replace(/^\./, "").toLowerCase();
     const body = n.content ?? "";
-    if (!(n.tags ?? []).includes(COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return { ok: false, error: `«${id}» in ${p.vault} isn't a TSX or JSX component` };
+    if (!marked(n, COMPONENT_TAG) || (ext !== "tsx" && ext !== "jsx")) return { ok: false, error: `«${id}» in ${p.vault} isn't a TSX or JSX component` };
     if (whose !== "mine" && body.length > MAX_CODE_CHARS) return { ok: false, error: `«${id}» is bigger than a component from someone else's vault may be` };
     const later = componentNewer(n.metadata);
     if (later) return { ok: false, error: `«${id}», which it imports, was made for a newer Parachute: ${later}`, newer: true };

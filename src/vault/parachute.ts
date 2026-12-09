@@ -178,6 +178,9 @@ export const LIST_VAULTS_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: 
 /** The tags of the records that make a vault the person's home: their settings (homeSettings.ts), else their app record
  *  (apps.ts; `parachute-app`, being renamed `parachute-bundle`). */
 export const HOME_TAGS = ["parachute-settings", "parachute-app", "parachute-bundle"] as const;
+/** The same records on a schema-34 vault (vault/builtins.ts). The body below still names the old tags: it is signed as
+ *  written (src-tauri/src/door.rs), and both shapes answer them. */
+export const HOME_TYPES = ["parachute/settings", "parachute/bundle"] as const;
 /** The second call a sign-in makes on the account MCP, beside the listing: which of the person's vaults hold those
  *  records (`query-notes` across every vault the token reaches, at most 50 rows each: the hub's lean rows, with path,
  *  tags and a short preview, no content and no fields). The key signs this same body (src-tauri/src/door.rs). */
@@ -197,10 +200,12 @@ export function homeFrom(body: unknown, among: readonly string[]): string | null
       if (typeof v?.vault !== "string" || !among.includes(v.vault)) continue;
       // each vault's answer: its rows, or { notes: rows } (core 0.9)
       const rows = Array.isArray(v.notes) ? v.notes : Array.isArray((v.notes as { notes?: unknown } | null)?.notes) ? (v.notes as { notes: unknown[] }).notes : [];
-      for (const n of rows as { tags?: unknown }[]) {
-        const tags = Array.isArray(n?.tags) ? n.tags : [];
-        if (tags.includes(HOME_TAGS[0])) settings.add(v.vault);
-        else if (tags.includes(HOME_TAGS[1]) || tags.includes(HOME_TAGS[2])) apps.add(v.vault);
+      for (const n of rows as { tags?: unknown; types?: unknown }[]) {
+        // a schema-34 vault answers these old names with its records of the built-in types (core translates an old
+        // `parachute-…` name on input through 0.9.x), each row naming its type in `types` or among its tags
+        const names = [...(Array.isArray(n?.tags) ? n.tags : []), ...(Array.isArray(n?.types) ? n.types : [])];
+        if (names.includes(HOME_TAGS[0]) || names.includes(HOME_TYPES[0])) settings.add(v.vault);
+        else if (names.includes(HOME_TAGS[1]) || names.includes(HOME_TAGS[2]) || names.includes(HOME_TYPES[1])) apps.add(v.vault);
       }
     }
     const one = (s: Set<string>) => (s.size === 1 ? [...s][0] : null);

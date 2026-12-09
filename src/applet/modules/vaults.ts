@@ -78,7 +78,7 @@
 // budget; a change to a vault held only for reading is refused and the person is asked (vault/writeAsk.ts).
 import { CODE_PATH, isCodeExtension } from "../code.ts";
 import { ContractError, ERROR_CODES, hasHidden, hasOnly, plain } from "../contract.ts";
-import { canVaultsRead, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type SafeCreateExtension } from "../tiers.ts";
+import { canVaultsRead, canVaultsReadRecord, canVaultsWrite, isShellPath, SAFE_CREATE_EXTENSIONS, VIEWS_FOLDER, type RecordRef, type SafeCreateExtension } from "../tiers.ts";
 import { attachedPicture, attachmentLists, storagePath } from "../files.ts";
 export { storagePath };
 import type { UniModule } from "../router.ts";
@@ -275,6 +275,8 @@ const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const GRANT_TYPE = { test: (x: string) => /^[!-~]{1,128}$/.test(x) && x !== "*" };
 const VIEWS = VIEWS_FOLDER;
 const VIEW_TAG = "parachute-view";
+/** A saved view on a schema-34 vault (vault/builtins.ts): the one built-in type Vault writes (tiers.ts canVaultsWriteRecord). */
+const VIEW_TYPE = "parachute/view";
 const GUARDED = ["applet", "component", "parachute-pointer"];
 /** What makes a record readable by anyone with its link, on the hub (core routes.ts `isNotePublished`): the vault's
  *  `published_tag` (`publish` unless its config names another, which only an admin reads), or the field `published`
@@ -295,7 +297,7 @@ async function askFirst(deps: VaultsDeps, q: { title: string; body: string; act:
   if (a !== "yes") throw new ContractError(ERROR_CODES.failed, "not_confirmed: the person said no");
 }
 /** A name the app keeps for itself (an applet's, a component's, the app's own), but a saved view's. */
-export const appsOwn = (t: string) => t !== VIEW_TAG && (/^parachute/i.test(t) || GUARDED.some((g) => t === g || t.startsWith(`${g}/`)));
+export const appsOwn = (t: string) => t !== VIEW_TAG && t !== VIEW_TYPE && (/^parachute/i.test(t) || GUARDED.some((g) => t === g || t.startsWith(`${g}/`)));
 const str = (x: unknown, max = 300): x is string => typeof x === "string" && x.length > 0 && x.length <= max && !hasHidden(x);
 const vaultOk = (x: unknown): x is string => str(x, 200);
 const strOr = (x: unknown) => (typeof x === "string" ? x : null);
@@ -802,7 +804,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             const all: unknown[] = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.records) ? raw.records : plain(raw) && Array.isArray(raw.notes) ? raw.notes : [];
             // `more` and `read` count the hub's rows (code and Tier 0/1 are left out of what shows, not out of the paging)
             const page = all.slice(0, q.limit);
-            const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsRead(x.path)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
+            // a trust record (`parachute/approval`, `keys`, `allowed`) is never Vault's, wherever it is (tiers.ts type tiers)
+            const rows = page.filter((x) => plain(x) && (typeof x.path !== "string" || canVaultsReadRecord(x as RecordRef)) && !isCodeExtension({ path: typeof x.path === "string" ? x.path : "", extension: typeof x.extension === "string" ? x.extension : null }))
               .map((x) => recOf(x, names)).filter((x): x is Rec => !!x);
             return { records: q.named ? await madeOf(q.vault, door, rows, (n) => ctx.charge(n)) : rows, more: all.length > q.limit, read: page.length };
           } catch (e) { throw failed(e); }
@@ -814,7 +817,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           held(vault); ctx.charge(1);
           try {
             const r = await getRec(vault, id, true, true);
-            if (!canVaultsRead(r.path)) throw refuse("this record is private to Parachute");
+            if (!canVaultsReadRecord(r)) throw refuse("this record is private to Parachute");
             // who made it and who changed it last, by name (an AI by its key's name; this device's Parachute as you)
             const cid = deps.self?.(vault) ?? null, account = deps.account?.(vault) ?? null;
             if (r.createdVia === undefined) return r;
@@ -921,7 +924,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
                 // as it is now; none when it is gone
                 const now = await getRec(vault, id, true).catch((e: unknown) => { if (gone(e)) return null; throw e; });
                 if (!now) return null;
-                if (!canVaultsRead(now.path)) throw refuse("this record is private to Parachute");
+                if (!canVaultsReadRecord(now)) throw refuse("this record is private to Parachute");
                 if (isCodeExtension({ path: now.path, extension: now.extension })) throw refuse("an applet's code isn't handed over");
                 return { path: now.path, body: clip(now.body ?? ""), fields: now.fields, types: now.types, tags: now.tags };
               }
@@ -1085,7 +1088,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
             if (ctx.closed()) { watches.get(id)?.(); watches.delete(id); return; }
             if ("upsert" in e && e.upsert) {
               const r = recOf(e.upsert, names);
-              if (r && canVaultsRead(r.path) && !isCodeExtension({ path: r.path, extension: r.extension })) deps.emit("vaults.events", { id, upsert: r });
+              if (r && canVaultsReadRecord(r) && !isCodeExtension({ path: r.path, extension: r.extension })) deps.emit("vaults.events", { id, upsert: r });
             } else if ("remove" in e && e.remove) deps.emit("vaults.events", { id, remove: e.remove });
           });
           watches.set(id, stop);

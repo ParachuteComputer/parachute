@@ -42,6 +42,7 @@ import { madeByOwnAi } from "./ownAi";
 import { userOf } from "../services/signals";
 import type { Levels } from "./levels";
 import { ANY_HUB, barEntryOf, recordOf, BUNDLE_TAG, bundleOf as bundleRecordOf, bundlesFrom, defaultBundles, followed, homeFace, isAppPlace, newerBundle, offersOwn, oldChoiceOver, openBundle, startingBundle, BUNDLE_FOLDER, type AppPlace, type BarEntry, OLD_BUNDLE_FOLDER, OLD_BUNDLE_TAG, type Bundle } from "./bundles";
+import { fromV34 } from "../vault/builtins";
 
 export const SETTINGS_TAG = "parachute-settings";
 export const SETTINGS_PATH = "Parachute/Settings";
@@ -142,7 +143,9 @@ export async function readPlaces(s: Settings): Promise<void> {
 
 /** `bundles`: the bundle records read from the home vault (and, for one that follows someone else's, from theirs), as
  *  written; `app` is the record's body (its name from before the rename, kept for the copies devices already hold). */
-type RawBundle = { app: unknown; path: string | null; noteId: string | null; hubOf?: string };
+/** `anywhere`: read from a schema-34 vault, where a bundle is found by its type in any folder (vault/builtins.ts), so its
+ *  path isn't held to `Parachute/Bundles/<id>`. */
+type RawBundle = { app: unknown; path: string | null; noteId: string | null; hubOf?: string; anywhere?: true };
 type Kept = { vault: string; settings: Settings; noteId: string | null; updatedAt: string | null; found: Record<string, Found>; apps?: RawBundle[] };
 const storage = () => (typeof localStorage === "undefined" ? null : localStorage);
 const keyOf = (p: Place) => `${p.vault}|${p.hub ?? ""}|${p.applet}`;
@@ -471,12 +474,13 @@ export const sameRecord = (a: string | null | undefined, b: string) => {
 async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
   const out: RawBundle[] = [];
   for (const { row: r, body: raw } of await bundleRows(keptClientFor(home))) {
-    const a = bundleRecordOf(raw, r.path ?? null, r.id);
+    const anywhere = fromV34(r) ? { anywhere: true as const } : {};
+    const a = bundleRecordOf(raw, anywhere.anywhere ? null : r.path ?? null, r.id);
     // one made for a newer Parachute is kept as it is (never read here), so the list can say to update
-    if (!a) { if (newerBundle(raw) && plain(raw) && atFolder(r.path, raw.id)) out.push({ app: raw, path: r.path ?? null, noteId: r.id }); continue; }
-    if (!a.live) { out.push({ app: raw, path: r.path ?? null, noteId: r.id }); continue; }
+    if (!a) { if (newerBundle(raw) && plain(raw) && (anywhere.anywhere || atFolder(r.path, raw.id))) out.push({ app: raw, path: r.path ?? null, noteId: r.id, ...anywhere }); continue; }
+    if (!a.live) { out.push({ app: raw, path: r.path ?? null, noteId: r.id, ...anywhere }); continue; }
     const there = listVaults().find((v) => originOf(v.issuer) === a.live!.hub && v.vault === a.live!.vault);
-    if (!there) { out.push({ app: raw, path: r.path ?? null, noteId: r.id }); continue; }
+    if (!there) { out.push({ app: raw, path: r.path ?? null, noteId: r.id, ...anywhere }); continue; }
     try {
       // a slow Parachute of theirs never holds up the start: past a few seconds, the copy kept from before
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -485,10 +489,10 @@ async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
       const theirs = listed.find((x) => sameRecord(x.row.path, a.live!.path));
       // its places mean their hub when they name none
       // their record, under the person's own id and name, and never less careful than the person's own (bundles.ts followed)
-      out.push(theirs && plain(theirs.body) ? { app: followed(a, raw, theirs.body), path: r.path ?? null, noteId: r.id, hubOf: a.live.hub } : { app: raw, path: r.path ?? null, noteId: r.id });
+      out.push(theirs && plain(theirs.body) ? { app: followed(a, raw, theirs.body), path: r.path ?? null, noteId: r.id, hubOf: a.live.hub, ...anywhere } : { app: raw, path: r.path ?? null, noteId: r.id, ...anywhere });
     } catch {
       const was = keptNow()?.vault === home.key ? keptNow()?.apps?.find((x) => x.noteId === r.id && x.hubOf) : undefined;
-      out.push(was ?? { app: raw, path: r.path ?? null, noteId: r.id });
+      out.push(was ?? { app: raw, path: r.path ?? null, noteId: r.id, ...anywhere });
     }
   }
   return out;
@@ -498,7 +502,7 @@ async function readBundleRecords(home: VaultRecord): Promise<RawBundle[]> {
 export async function bundlesIn(rec: VaultRecord): Promise<Bundle[]> {
   const shipped = new Set(defaultBundles().map((d) => d.id));
   // each id once: the newer record first, as the home's are read (bundlesFrom)
-  const all = (await bundleRows(keptClientFor(rec))).map(({ row, body }) => bundleRecordOf(body, row.path ?? null, row.id)).filter((b): b is Bundle => !!b && !shipped.has(b.id));
+  const all = (await bundleRows(keptClientFor(rec))).map(({ row, body }) => bundleRecordOf(body, fromV34(row) ? null : row.path ?? null, row.id)).filter((b): b is Bundle => !!b && !shipped.has(b.id));
   return all.filter((b, i) => all.findIndex((x) => x.id === b.id) === i);
 }
 /** Open a bundle kept in another of the person's vaults: it is read there first, then that vault becomes the home and
@@ -520,7 +524,7 @@ export async function chooseBundleIn(rec: VaultRecord, id: string): Promise<void
     throw e;
   }
 }
-const parseBundles = (raw: readonly RawBundle[]): Bundle[] => bundlesFrom(raw.map((r) => { const a = bundleRecordOf(r.app, r.path, r.noteId); return a && r.hubOf ? { ...a, hubOf: r.hubOf } : a; }).filter((a): a is Bundle => !!a));
+const parseBundles = (raw: readonly RawBundle[]): Bundle[] => bundlesFrom(raw.map((r) => { const a = bundleRecordOf(r.app, r.anywhere ? null : r.path, r.noteId); return a && r.hubOf ? { ...a, hubOf: r.hubOf } : a; }).filter((a): a is Bundle => !!a));
 
 /** The person's bundles: the built-ins and their records, as last read. */
 export function bundlesNow(): Bundle[] {
@@ -557,7 +561,7 @@ export function bundleMissing(): string | null {
 export function bundleNewer(chosen: string | null = bundleMissing()): string | null {
   const home = homeVault(), k = keptNow();
   if (!chosen || !home || k?.vault !== home.key) return null;
-  const raw = (k.apps ?? []).find((r) => plain(r.app) && r.app.id === chosen && newerBundle(r.app) && atFolder(r.path, chosen))?.app;
+  const raw = (k.apps ?? []).find((r) => plain(r.app) && r.app.id === chosen && newerBundle(r.app) && (r.anywhere || atFolder(r.path, chosen)))?.app;
   if (!plain(raw)) return null;
   return typeof raw.name === "string" && raw.name.length > 0 && raw.name.length <= 60 && !/[\u0000-\u001f]/.test(raw.name) ? raw.name : chosen;
 }

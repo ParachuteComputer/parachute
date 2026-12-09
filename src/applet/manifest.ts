@@ -49,6 +49,8 @@ const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const VAULT = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const TYPE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/;
 const KEYS = ["contract", "id", "name", "glyph", "note", "access", "reach", "search", "screens"];
+/** The blob's keys, as vault/builtins.ts moves them on a schema-34 vault (its test checks the two agree). */
+export { KEYS as MANIFEST_KEYS };
 const DEFAULT_GLYPH = "◇";
 /** Folders an applet may never be given: sourced from the canonical 4-tier policy (tiers.ts). */
 export { RESERVED_FOLDERS };

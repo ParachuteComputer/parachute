@@ -15,8 +15,11 @@
 // run with only a line): a changed applet keeps running the version allowed, and says a new one is ready to review
 // (applet/approvedStore.ts), on Cloud as on every device. A record's `held` (versions stopped under that rule) is still read.
 import { stripExt } from "./contract";
+import { fromV34 } from "../vault/builtins";
 
 export const CARRIED_TAG = "parachute-allowed";
+/** Its built-in type on a schema-34 vault (vault/builtins.ts). */
+export const CARRIED_TYPE = "parachute/allowed";
 export const CARRIED_FOLDER = "Parachute/Allowed/";
 /** How long a carried Allow lasts, as a device's own (grant.ts GRANT_DAYS). */
 export const CARRIED_DAYS = 365;
@@ -69,10 +72,14 @@ export function carriedOf(x: unknown): Carried | null {
 export const carriedBody = (c: Carried): string =>
   `${c.subject.applet}: ${c.allowed ? "allowed" : "taken back"} on one of your devices, for the others to follow on Parachute Cloud (docs/design/PERMISSIONS.md).\n\n\u0060\u0060\u0060json\n${JSON.stringify(c)}\n\u0060\u0060\u0060\n`;
 /** A row of the home vault as the hub answered it. */
-export type Row = { content?: string | null; path?: string | null; tags?: readonly string[] | null; metadata?: Record<string, unknown> | null; lastUpdatedBy?: string | null; lastUpdatedVia?: string | null };
+export type Row = { content?: string | null; path?: string | null; tags?: readonly string[] | null; types?: readonly string[] | null; shape?: unknown; metadata?: Record<string, unknown> | null; lastUpdatedBy?: string | null; lastUpdatedVia?: string | null };
 
-/** Whether a row holds exactly what the app writes there: its one tag and its one field. */
-export const appsShape = (r: Row): boolean => (r.tags ?? []).length === 1 && r.tags![0] === CARRIED_TAG && Object.keys(r.metadata ?? {}).join() === "allowed";
+/** Whether a row holds exactly what the app writes there: its one tag and its one field. On a schema-34 vault: exactly
+ *  the type `parachute/allowed`, no tag of its own, and no field the type doesn't name (vault/builtins.ts: the row comes
+ *  unshaped, so its declared fields are its one `allowed` field and its tags are the type and its old name only). */
+export const appsShape = (r: Row): boolean => fromV34(r)
+  ? (r.types ?? []).length === 1 && r.types![0] === CARRIED_TYPE && (r.tags ?? []).every((t) => t === CARRIED_TYPE || t === CARRIED_TAG) && Object.keys(r.metadata ?? {}).join() === "allowed"
+  : (r.tags ?? []).length === 1 && r.tags![0] === CARRIED_TAG && Object.keys(r.metadata ?? {}).join() === "allowed";
 /** Why a carried Allow doesn't count, or the record. Checks only who wrote it and where (not this code). */
 export type Trusted = { ok: true; carried: Carried } | { ok: false; why: string };
 export function trustedRow(rows: readonly Row[] | null, o: { cloud: boolean; subject: CarriedSubject; account: string | null; writers: readonly Writer[] | null }): Trusted {

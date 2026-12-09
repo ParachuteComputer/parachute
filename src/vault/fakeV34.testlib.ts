@@ -1,0 +1,99 @@
+// A schema-34 vault for tests (T-643): the network faked as the engine core 0.9.2 is specified to be
+// (DESIGN-TYPE-SYSTEM §2.6, §4.3, §5.1), with only the rules the app's reads and writes meet. Records in record words,
+// `types` beside `tags`; `GET /api/vault` says `schema_version: 34`; `?type=` and `?tag=` match any of a comma list;
+// a change's `fields` is a JSON merge patch (RFC 7386) with `replace_fields`. It refuses what a schema-34 engine refuses
+// and the app must never send: an old `parachute-…` name, or a built-in record whose blob wasn't moved to the top level.
+// Records can be planted directly (`plant`), as an AI with a write key could.
+import { BUILTINS, isBuiltinType } from "./builtins";
+
+export type FakeRecord = { id: string; path: string; body: string; extension?: string; types: string[]; tags: string[]; fields: Record<string, unknown>; updated_at: string };
+const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function mergePatch(target: unknown, patch: unknown): unknown {
+  if (!plain(patch)) return patch;
+  const out: Record<string, unknown> = plain(target) ? { ...target } : {};
+  for (const [k, v] of Object.entries(patch)) { if (v === null) delete out[k]; else out[k] = mergePatch(out[k], v); }
+  return out;
+}
+const BLOBS = new Map(BUILTINS.filter((b) => b.blob).map((b) => [b.type, b.blob!.name]));
+
+/** `schema`: what `GET /api/vault` says, or null for an engine that says nothing (before 0.9.2). */
+export function fakeV34(origin = "https://hub.example", vault = "home", schema: number | null = 34) {
+  const api = `${origin}/vault/${vault}/api`;
+  const records = new Map<string, FakeRecord>();
+  const seen: string[] = [];
+  let n = 0, clock = 0;
+  const stamp = () => `2026-12-08T10:00:${String(clock++).padStart(2, "0")}.000Z`;
+  /** Why this engine refuses the record, or null. */
+  const refusal = (r: Pick<FakeRecord, "types" | "tags" | "fields">): string | null => {
+    if (r.tags.some((t) => /^parachute/i.test(t))) return `old_name: ${r.tags.find((t) => /^parachute/i.test(t))} (use types)`;
+    const typed = r.types.filter(isBuiltinType);
+    if (typed.length > 1) return "two built-in types";
+    const blob = typed[0] && BLOBS.get(typed[0]);
+    // a blob left nested (its object under its old field name) doesn't fit the type's declared fields
+    if (blob && plain(r.fields[blob]) && typed[0] !== "parachute/allowed") return `record_fails_type: ${typed[0]} has no field ${blob}`;
+    if (typed[0] === "parachute/allowed" && plain(r.fields.allowed)) return "record_fails_type: parachute/allowed.allowed is a boolean";
+    return null;
+  };
+  const plant = (r: Partial<FakeRecord> & { path: string }): FakeRecord => {
+    const rec: FakeRecord = { id: `r${++n}`, body: "", types: [], tags: [], fields: {}, updated_at: stamp(), ...r };
+    records.set(rec.id, rec);
+    return rec;
+  };
+  const list = (q: URLSearchParams) => {
+    const any = (k: string) => (q.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const types = any("type"), tags = any("tag"), noTypes = any("exclude_type"), noTags = any("exclude_tag");
+    const prefix = q.get("path_prefix") ?? q.get("pathPrefix"), id = q.get("id");
+    return [...records.values()].filter((r) => (!id || r.id === id) && (!prefix || r.path.startsWith(prefix))
+      && (!types.length || types.some((t) => r.types.includes(t))) && (!tags.length || tags.some((t) => r.tags.includes(t)))
+      && !noTypes.some((t) => r.types.includes(t)) && !noTags.some((t) => r.tags.includes(t)));
+  };
+  const out = (r: FakeRecord, q?: URLSearchParams) => ({ ...r, ...(q?.get("include_fields") === "false" ? { fields: undefined } : {}) });
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    const method = (init?.method ?? "GET").toUpperCase();
+    const at = url.pathname.slice(`/vault/${vault}/api`.length);
+    seen.push(`${method} ${at}${url.search}`);
+    const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : null;
+    if (at === "/vault") return json(200, { name: vault, description: null, ...(schema === null ? {} : { schema_version: schema }) });
+    if (at === "/types") return json(200, [...new Set([...records.values()].flatMap((r) => r.types))].map((name) => ({ name })));
+    if (at === "/records" && method === "GET") return json(200, list(url.searchParams).map((r) => out(r, url.searchParams)));
+    if (at === "/records" && method === "POST") {
+      const items = Array.isArray(body?.records) ? body!.records as Record<string, unknown>[] : [body!];
+      const made: FakeRecord[] = [];
+      for (const b of items) {
+        const r = { types: (b.types as string[]) ?? [], tags: (b.tags as string[]) ?? [], fields: (b.fields as Record<string, unknown>) ?? {} };
+        const why = refusal(r);
+        if (why) return json(422, { error: why, error_type: why.split(":")[0] });
+        made.push(plant({ path: b.path as string, body: (b.body as string) ?? "", ...(b.extension ? { extension: b.extension as string } : {}), ...r }));
+      }
+      return json(201, Array.isArray(body?.records) ? made : made[0]);
+    }
+    const one = /^\/records\/([^/]+)$/.exec(at);
+    if (one) {
+      const id = decodeURIComponent(one[1]);
+      const r = records.get(id) ?? [...records.values()].find((x) => x.path === id);
+      if (!r) return json(404, { error: "Not found", error_type: "not_found" });
+      if (method === "GET") return json(200, out(r, url.searchParams));
+      if (method === "PATCH") {
+        if (body!.if_updated_at && body!.if_updated_at !== r.updated_at) return json(409, { error: "conflict", error_type: "conflict" });
+        let fields = r.fields;
+        if (plain(body!.fields)) {
+          const replace = new Set(Array.isArray(body!.replace_fields) ? body!.replace_fields as string[] : []);
+          const patch = body!.fields as Record<string, unknown>;
+          fields = mergePatch(fields, Object.fromEntries(Object.entries(patch).filter(([k]) => !replace.has(k)))) as Record<string, unknown>;
+          for (const k of replace) { if (patch[k] === null || patch[k] === undefined) delete fields[k]; else fields[k] = patch[k]; }
+        }
+        const next = { ...r, fields, ...(Array.isArray(body!.types) ? { types: body!.types as string[] } : {}), ...(Array.isArray(body!.tags) ? { tags: body!.tags as string[] } : {}), ...(typeof body!.body === "string" ? { body: body!.body } : {}) };
+        const why = refusal(next);
+        if (why) return json(422, { error: why, error_type: why.split(":")[0] });
+        next.updated_at = stamp();
+        records.set(r.id, next);
+        return json(200, next);
+      }
+    }
+    return json(404, { error: "Not found", error_type: "not_found" });
+  }) as typeof globalThis.fetch;
+  return { api, fetch, records, plant, seen };
+}

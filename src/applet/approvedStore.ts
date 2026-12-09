@@ -25,6 +25,7 @@ import { subjectOf as approvalSubject } from "./approvalStore";
 import type { Imported } from "./resolveImports";
 import type { VaultRef } from "./vaultPick";
 import { deviceGrants } from "./grants";
+import { typedOf, unshape } from "../vault/builtins";
 
 /** The applet's record as the hub gave it: what readApplet reads, and who made and wrote it (the card's history). */
 export type ReleaseRecord = {
@@ -78,13 +79,27 @@ export const asksForOf = (rec: Pick<VaultRecord, "issuer" | "vault">, recordId: 
   (vaults: VaultRef[] | null, circles: string[] | null = null) => asksOf(approvalSubject(rec, recordId, entry.manifest.id), entry, fields, targets, vaults, circles);
 
 export type Verified = { entry: AppletEntry; kind: CodeKind; source: string; imports: Imported[]; note: Note; scope: string; code: string; asks: string; asksFor: (vaults: VaultRef[] | null, circles?: string[] | null) => Promise<string> };
+/** A kept record in the shape this app reads inside: as it is, or unshaped when it names its built-in type and holds
+ *  its fields at the top level. A copy, never the kept object itself. */
+function asReadHere(rec: ReleaseRecord & { types?: unknown }): { tags: string[]; metadata: Record<string, unknown> } {
+  const metadata = JSON.parse(JSON.stringify(rec.metadata ?? {})) as Record<string, unknown>;
+  const types = Array.isArray(rec.types) ? rec.types.filter((t): t is string => typeof t === "string") : [];
+  if (!typedOf(types) || (metadata.applet && typeof metadata.applet === "object")) return { tags: [...rec.tags], metadata };
+  const u = unshape({ types, tags: rec.tags, fields: metadata });
+  return { tags: u.tags, metadata: u.fields };
+}
+
 /** A release read again from its own bytes, as the screen reads a record: its entry (from its own fields, never the
  *  vault's now), and its grant key, code hash and asks hash worked out again. Null unless all three are the ones it was
  *  kept under, and it is the record asked for. `roles`: the vault's role tags now (dropped from what it opens, as the
  *  screen drops them). */
 export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId: string; theirs: boolean; isHub: (origin: string) => boolean; roles: readonly string[] }): Promise<Verified | null> {
   if (r.v !== 1 || r.rec.id !== o.recordId || r.record !== o.recordId || r.origin !== originOf(o.rec.issuer) || r.vault !== o.rec.vault) return null;
-  const note = { ...r.rec, metadata: JSON.parse(JSON.stringify(r.rec.metadata)) as Record<string, unknown> } as unknown as Note;
+  // a release kept from a schema-34 vault holds the record as this app read it there (unshaped: vault/shape.ts); one a
+  // later build kept in the new shape (its built-in type, its fields at the top level) is read the same way, so the
+  // hashes below are the ones it was allowed under (DESIGN-TYPE-SYSTEM §8.3)
+  const here = asReadHere(r.rec);
+  const note = { ...r.rec, tags: here.tags, metadata: here.metadata } as unknown as Note;
   const kind = codeKindOf(r.rec);
   if (!kind) return null;
   const a = readApplet(note as unknown as Parameters<typeof readApplet>[0], o.rec.key, o.theirs, o.isHub);

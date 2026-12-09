@@ -222,3 +222,56 @@ export function isHousekeepingPath(path: string | null | undefined): boolean {
   const lo = path.toLowerCase();
   return (lo === "parachute" || lo.startsWith("parachute/")) && !lo.startsWith("parachute/from/");
 }
+
+// ── Type tiers (T-643, DESIGN-TYPE-SYSTEM §6.1): a record's tier is the stricter of its path's and its type's ──
+//
+// On a schema-34 vault Parachute's own records may live in any folder, found by their built-in type (`parachute/…`),
+// so a path's tier alone no longer covers a bundle at `Projects/World/bundle`. A record carrying a `parachute/*` name
+// is off-limits to sealed applets wherever it lives, but an applet's own settings record; to Vault and anything granted
+// `vaults` a trust record is never readable, and no built-in but a saved view is writable. A record carrying none is
+// judged by its path, as before. Look-alike roots (`pаrachute/…` with another script's letter) are ordinary names.
+
+/** A record as a gate judges it: its path, and its names (its types; a row in note words lists them among its tags). */
+export type RecordRef = { path?: string | null; types?: readonly unknown[] | null; tags?: readonly unknown[] | null };
+/** The trust types: pinned to their paths, and read by the shell only. */
+export const TRUST_TYPES = ["parachute/approval", "parachute/keys", "parachute/allowed"] as const;
+export type TypeClass = { tier: 1; kind: "trust" } | { tier: 2; kind: "builtin" } | { tier: 2; kind: "view" } | { tier: 3; kind: "applet-settings" };
+
+/** The `parachute/*` names a record carries. */
+export function parachuteNames(r: RecordRef | null | undefined): string[] {
+  if (!r) return [];
+  const all = [...(Array.isArray(r.types) ? r.types : []), ...(Array.isArray(r.tags) ? r.tags : [])];
+  return [...new Set(all.filter((t): t is string => typeof t === "string" && t.startsWith("parachute/")))];
+}
+
+/** The tier a record's type gives it, or null when it carries no `parachute/*` name (its path decides alone). */
+export function classifyType(r: RecordRef | null | undefined): TypeClass | null {
+  const names = parachuteNames(r);
+  if (!names.length) return null;
+  if (names.some((n) => (TRUST_TYPES as readonly string[]).includes(n))) return { tier: 1, kind: "trust" };
+  if (names.every((n) => n === "parachute/applet-settings")) return { tier: 3, kind: "applet-settings" };
+  if (names.every((n) => n === "parachute/view")) return { tier: 2, kind: "view" };
+  return { tier: 2, kind: "builtin" };
+}
+
+/** Both of a record's tiers, its path's and its type's (the stricter one is what holds). */
+export const classifyRecord = (r: RecordRef): { path: PathClass | null; type: TypeClass | null } => ({ path: r.path ? classifyPath(r.path) : null, type: classifyType(r) });
+
+/** Sealed applet read gate on a record: its path's gate, and no `parachute/*` type but its own settings record's (an
+ *  applet-settings record at a single `Parachute/Settings/<Name>` path, which the path's gate and its folders scope). */
+export function canSealedAppletReadRecord(r: RecordRef | null | undefined): boolean {
+  if (!r || !canSealedAppletRead(r.path)) return false;
+  const t = classifyType(r);
+  return !t || (t.kind === "applet-settings" && classifyPath(r.path!).kind === "applet-settings");
+}
+/** Sealed applet write gate on a record: as its read gate. */
+export const canSealedAppletWriteRecord = (r: RecordRef | null | undefined): boolean => canSealedAppletReadRecord(r);
+
+/** Vault / `vaults` read gate on a record: its path's gate, and never a trust type. */
+export const canVaultsReadRecord = (r: RecordRef | null | undefined): boolean => !!r && canVaultsRead(r.path) && classifyType(r)?.kind !== "trust";
+/** Vault / `vaults` write gate on a record: its path's gate, and no built-in type but a saved view's. */
+export function canVaultsWriteRecord(r: RecordRef | null | undefined): boolean {
+  if (!r || !canVaultsWrite(r.path)) return false;
+  const t = classifyType(r);
+  return !t || t.kind === "view";
+}

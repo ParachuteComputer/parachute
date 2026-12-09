@@ -39,7 +39,8 @@ describe("detection, once per vault", () => {
     expect(await (await f(`${V}/notes?tag=applet`)).json()).toEqual([{ id: "1", content: "b", metadata: {}, tags: ["applet"], types: ["applet"] }]);
     expect((await f(`${V}/notes/missing`)).status).toBe(404);
     await f(`${V}/notes?tag=x`);
-    expect(seen).toEqual(["/records?limit=1", "/records?tag=applet", "/records/missing", "/records?tag=x"]);
+    // and the vault's engine is asked once which shape it keeps Parachute's own records in (shape.ts)
+    expect(seen).toEqual(["/records?limit=1", "/vault", "/records?tag=applet", "/records/missing", "/records?tag=x"]);
     expect(doorsKnown().get(V)).toBe("records");
   });
 
@@ -55,7 +56,7 @@ describe("detection, once per vault", () => {
     let n = 0;
     const f = recordsFetch(hub(true, seen, () => (n++ === 0 ? json(401, { error: "expired" }) : json(200, []))));
     await f(`${V}/notes?tag=a`); await f(`${V}/notes?tag=b`);
-    expect(seen).toEqual(["/records?limit=1", "/notes?tag=a", "/records?limit=1", "/records?tag=b"]);
+    expect(seen).toEqual(["/records?limit=1", "/notes?tag=a", "/records?limit=1", "/vault", "/records?tag=b"]);
   });
 
   it("a proxy's page for any address (a 200 that isn't JSON) is no door, decided once", async () => {
@@ -101,6 +102,6 @@ describe("types on a write", () => {
     types = ["applet", "recipe"];
     const two = await f(`${V}/notes`, { method: "POST", body: JSON.stringify({ path: "B", content: "x", tags: ["recipe"] }) });
     expect(two.status).toBe(201);
-    expect(seen).toEqual(["/records?limit=1", "/types", "/records", "/records", "/types", "/records"]);
+    expect(seen).toEqual(["/records?limit=1", "/vault", "/types", "/records", "/records", "/types", "/records"]);
   });
 });

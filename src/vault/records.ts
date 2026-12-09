@@ -19,7 +19,14 @@
 //             A name sent in `types` goes as asked (a new name becomes a type); when the vault refuses its kind (a plain
 //             tag there, or a shared vault whose types are its owner's to make) it is sent again as a tag. A hub with no
 //             door (0.8) has no types: there every name in `types` goes in `tags`.
-//   untouched everything not under /api/notes (tags, storage, the live query, the vault's info).
+//   shape     which shape the vault keeps Parachute's own records in, from its engine's `schema_version` (shape.ts),
+//             asked beside the door's probe. On a schema-34 vault every records call (and the notes calls sent to it)
+//             is turned at this one place: rows unshaped and marked, the platform's tag names asked for as types, old-
+//             shape writes reshaped (shape.ts). Any other vault's traffic is as it was.
+//   untouched everything else under /api (tags, storage, the live query, the vault's info).
+
+import { isBuiltinType } from "./builtins";
+import { answerFrom34, forgetShapes, knownRecord, mayCarryBlob, queryTo34, shapeOf, writeTo34 } from "./shape";
 
 type Door = "records" | "notes";
 const doors = new Map<string, Door>();
@@ -32,7 +39,7 @@ const asking = new Map<string, Promise<Door | null>>();
 
 /** What this session found out about each vault (for tests). */
 export const doorsKnown = () => new Map(doors);
-export const forgetDoors = () => { doors.clear(); asking.clear(); typeNames.clear(); try { localStorage.removeItem(DOORS_KEY); } catch { /* none kept */ } };
+export const forgetDoors = () => { doors.clear(); asking.clear(); typeNames.clear(); forgetShapes(); try { localStorage.removeItem(DOORS_KEY); } catch { /* none kept */ } };
 
 /** Each vault's type names, as last read from its `/api/types`. */
 const typeNames = new Map<string, Promise<Set<string>>>();
@@ -43,7 +50,8 @@ function typesOf(vaultApi: string, auth: string | null, f: typeof fetch, fresh =
     const r = await f(`${vaultApi}/types`, { headers: auth ? { authorization: auth } : {} });
     if (!r.ok) throw new Error(`types: ${r.status}`);
     const rows = (await r.json()) as { name?: unknown; kind?: unknown }[];
-    return new Set(rows.filter((x) => x?.kind === "type" && typeof x.name === "string").map((x) => x.name as string));
+    // a schema-34 vault lists types only, with no `kind` on its rows (§8.4): each is a type
+    return new Set(rows.filter((x) => (x?.kind === "type" || x?.kind === undefined) && typeof x?.name === "string").map((x) => x.name as string));
   })();
   typeNames.set(vaultApi, p);
   p.catch(() => { if (typeNames.get(vaultApi) === p) typeNames.delete(vaultApi); });
@@ -57,7 +65,7 @@ export function splitTypes(b: unknown, types: Set<string>): unknown {
     // a name already in `types` on this write (e.g. from `fields.opens` on a fresh vault before /api/types defines it)
     // must not stay duplicated in `tags`, or core 0.9 refuses it with 422 `tag_kind`
     const declared = new Set(Array.isArray(b.types) ? (b.types as unknown[]).filter((t): t is string => typeof t === "string") : []);
-    const isType = (t: string) => types.has(t) || declared.has(t);
+    const isType = (t: string) => types.has(t) || declared.has(t) || isBuiltinType(t);
     const named = (b.tags as unknown[]).filter((t): t is string => typeof t === "string");
     const asTypes = named.filter(isType);
     if (asTypes.length) {
@@ -120,7 +128,7 @@ export const typesAsTags = (b: unknown): unknown => typesToTags(b, () => false, 
 /** A write the vault refused for a name's kind (422 `tag_kind`): each name as the vault holds it now. A type goes in
  *  `types` only when the vault lists it as one; any other (a plain tag already, or one a member of a shared vault may
  *  not make a type) goes as a tag. The same names on the same record: only their kind changes. */
-export const asTheVaultHolds = (b: unknown, types: Set<string>): unknown => splitTypes(typesToTags(b, (t) => types.has(t), "records"), types);
+export const asTheVaultHolds = (b: unknown, types: Set<string>): unknown => splitTypes(typesToTags(b, (t) => types.has(t) || isBuiltinType(t), "records"), types);
 
 const NOTES = /^(.*\/api)\/notes(\/.*)?$/;
 const QUERY_IN: Record<string, string> = { include_content: "include_body", include_metadata: "include_fields", content_offset: "body_offset", content_length: "body_length" };
@@ -189,49 +197,98 @@ function doorOf(vaultApi: string, headers: HeadersInit | undefined, f: typeof fe
   return p;
 }
 
-/** A fetch for VaultClient: notes calls go through the record door where the hub has one. */
+const RECORDS = /^(.*\/api)\/records(\/.*)?$/;
+const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+const isJson = (r: Response) => (r.headers.get("content-type") ?? "").includes("json");
+
+/** What a schema-34 vault holds of one record, read now: its built-in type and the fields its blob held (shape.ts). */
+async function learn(vaultApi: string, id: string, auth: string | null, f: typeof fetch) {
+  try {
+    const r = await f(`${vaultApi}/records/${encodeURIComponent(id)}?include_body=false`, { headers: auth ? { authorization: auth } : {} });
+    if (r.ok && isJson(r)) answerFrom34(await r.json(), vaultApi);
+  } catch { /* not known: written as it is */ }
+  return knownRecord(vaultApi, id);
+}
+
+/** A write in record words for a schema-34 vault (shape.ts writeTo34), the record it changes looked up when needed. */
+async function writeFor34(json: unknown, method: string, rest: string | undefined, vaultApi: string, auth: string | null, f: typeof fetch): Promise<unknown> {
+  const patch = method === "PATCH";
+  const one = patch && rest && /^\/[^/]+$/.test(rest) ? decodeURIComponent(rest.slice(1)) : null;
+  const target = one ? knownRecord(vaultApi, one) ?? (mayCarryBlob(json) ? await learn(vaultApi, one, auth, f) : null) : null;
+  // a batch of changes: each item's record, as this session read it
+  if (patch && plain(json) && Array.isArray(json.records)) {
+    for (const x of json.records) if (plain(x) && typeof x.id === "string" && !knownRecord(vaultApi, x.id) && mayCarryBlob(x)) await learn(vaultApi, x.id, auth, f);
+  }
+  return writeTo34(json, target, patch, (id) => knownRecord(vaultApi, id));
+}
+
+/** A JSON answer as the app reads it: on a schema-34 vault each record unshaped (shape.ts), and `out` after. */
+async function answered(res: Response, v34: boolean, vaultApi: string, out: (a: unknown) => unknown): Promise<Response> {
+  if ([204, 205, 304].includes(res.status) || !isJson(res)) return res;
+  const text = await res.text();
+  let body = text;
+  try { const a = JSON.parse(text) as unknown; body = JSON.stringify(out(v34 && res.ok ? answerFrom34(a, vaultApi) : a)); } catch { /* not JSON after all */ }
+  const headers = new Headers(res.headers);
+  headers.delete("content-length"); headers.delete("content-encoding");
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** A fetch for VaultClient: notes calls go through the record door where the hub has one; on a schema-34 vault, records
+ *  calls (and the notes calls sent to it) read and write Parachute's own records in that vault's shape. */
 export function recordsFetch(base: typeof fetch = (...a) => fetch(...a)): typeof fetch {
   return async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     let u: URL;
     try { u = new URL(url); } catch { return base(input, init); }
+    const auth = new Headers(init?.headers).get("authorization");
     const m = NOTES.exec(u.pathname);
-    if (!m) return base(input, init);
-    const door = await doorOf(`${u.origin}${m[1]}`, init?.headers, base);
+    if (!m) {
+      // a records call made as it is (the Vault applet's module, imports, moves): turned only on a schema-34 vault
+      const rm = RECORDS.exec(u.pathname);
+      if (!rm) return base(input, init);
+      const vaultApi = `${u.origin}${rm[1]}`;
+      if ((await shapeOf(vaultApi, auth, base)) !== "v34") return base(input, init);
+      const q = new URL(url);
+      q.search = queryTo34(q.searchParams).toString();
+      let body = init?.body;
+      if (typeof body === "string" && body) {
+        try { body = JSON.stringify(await writeFor34(JSON.parse(body), methodOf(input, init), rm[2], vaultApi, auth, base)); } catch { /* not JSON: as it is */ }
+      }
+      return answered(await base(q.toString(), { ...init, ...(body !== undefined ? { body } : {}) }), true, vaultApi, (a) => a);
+    }
+    const vaultApi = `${u.origin}${m[1]}`;
+    const door = await doorOf(vaultApi, init?.headers, base);
     if (door === "notes" && typeof init?.body === "string" && init.body) {
       let b: unknown;
       try { b = JSON.parse(init.body); } catch { return base(input, init); }
       return base(input, { ...init, body: JSON.stringify(typesAsTags(b)) });
     }
     if (door !== "records") return base(input, init);
-    const vaultApi = `${u.origin}${m[1]}`;
-    const auth = new Headers(init?.headers).get("authorization");
+    // a hub with no record door (0.8) keeps the old shape: only a vault with the door is asked
+    const v34 = (await shapeOf(vaultApi, auth, base)) === "v34";
     let json: unknown = undefined;
     if (typeof init?.body === "string" && init.body) { try { json = bodyIn(JSON.parse(init.body)); } catch { /* not JSON: as it is */ } }
+    if (v34 && json !== undefined) json = await writeFor34(json, methodOf(input, init), m[2], vaultApi, auth, base);
+    let target = urlIn(url);
+    if (v34) { const t = new URL(target); t.search = queryTo34(t.searchParams).toString(); target = t.toString(); }
     const send = async (fresh: boolean) => {
       let body = init?.body;
       if (json !== undefined && namesTags(json)) {
         const types = await typesOf(vaultApi, auth, base, fresh).catch(() => new Set<string>());
         body = JSON.stringify(fresh ? asTheVaultHolds(json, types) : splitTypes(json, types));
       } else if (json !== undefined) body = JSON.stringify(json);
-      return base(urlIn(url), { ...init, body });
+      return base(target, { ...init, body });
     };
     let res = await send(false);
     // the door gone from a hub this device remembered it on (no route: a 405, or a 404 that isn't the door's own JSON "no
     // such record"): asked again next time
-    if (res.status === 405 || (res.status === 404 && !(res.headers.get("content-type") ?? "").includes("json"))) { doors.delete(vaultApi); remember(vaultApi, null); }
+    if (res.status === 405 || (res.status === 404 && !isJson(res))) { doors.delete(vaultApi); remember(vaultApi, null); }
     // a name became a type since the vault's types were read, or a name sent as a type the vault holds as a tag (or won't
     // let this caller make one): read them again, and send each name as the vault holds it, once
     if (res.status >= 400 && res.status < 500 && namesTags(json)) {
       const why = (await res.clone().json().catch(() => null)) as { error_type?: string } | null;
       if (why?.error_type === "tag_kind") res = await send(true);
     }
-    if ([204, 205, 304].includes(res.status) || !(res.headers.get("content-type") ?? "").includes("json")) return res;
-    const text = await res.text();
-    let out = text;
-    try { out = JSON.stringify(answerOut(JSON.parse(text))); } catch { /* not JSON after all */ }
-    const headers = new Headers(res.headers);
-    headers.delete("content-length"); headers.delete("content-encoding");
-    return new Response(out, { status: res.status, statusText: res.statusText, headers });
+    return answered(res, v34, vaultApi, answerOut);
   };
 }
