@@ -84,6 +84,19 @@ describe("vaults module working-rules methods (T-641 A2)", () => {
     expect(res.record?.changedByOther).toBe(true);
   });
 
+  it("sharing alone reads no record and no rule's name: a record, or promoting one, needs vaults too", async () => {
+    const deps = makeDeps({ workingRules: vi.fn(async () => ({ supported: true, rev: "e3b0".repeat(16), count: 1, skills: [{ id: "s1", path: "Rules", title: "Rules", description: "d", hash: null, updatedAt: null, updatedBy: null }], managing: true })) });
+    const r = createRouter([createVaultsModule(["sharing"], deps)]);
+    await expect(r.call("vaults", "workingRules", { vault: "novel", id: "r1" }, {}, ctx)).rejects.toMatchObject({ code: "not_granted" });
+    await expect(r.call("vaults", "useAsWorkingRules", {
+      vault: "novel", id: "r1", bytes: bytes({ body: "# Rules\nAsk before editing chapters.", description: "d", if_updated_at: "2026-12-09T16:58:40Z", if_skills_rev: "e3b0".repeat(16) }),
+    }, {}, ctx)).rejects.toMatchObject({ code: "not_granted" });
+    const snap = (await r.call("vaults", "workingRules", { vault: "novel" }, {}, ctx)) as { count: number; skills: unknown[] };
+    expect(snap.count).toBe(1);
+    expect(snap.skills).toEqual([]);
+    expect(deps.useAsWorkingRules).not.toHaveBeenCalled();
+  });
+
   it("gates workingRules and useAsWorkingRules under the existing sharing capability", async () => {
     const r = createRouter([createVaultsModule(["vaults"], makeDeps())]);
     await expect(r.call("vaults", "workingRules", { vault: "novel" }, {}, ctx)).rejects.toMatchObject({ code: "not_granted" });

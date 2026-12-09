@@ -70,10 +70,12 @@
 //     stopManaging({vault})                    give the hub's yes back now (leaving Sharing does)
 //     manage({vault, record})                  (T-641 A2) the same yes, back to that record's "Use as working rules"
 //     workingRules({vault, id?})               the vault's working rules (`GET /api/skills`): {supported, rev, count,
-//                                              skills, managing, record?}; supported false on an older door
+//                                              skills, managing, record?}; supported false on an older door; a
+//                                              record (`id`), or the rules' names, only with `vaults` too
 //     useAsWorkingRules({vault, id, bytes})    while managing, after the person's yes on the app's own sheet: one admin
 //                                              write making the record working rules (its description; its text as
-//                                              stored, never other text), refused if it or the rules changed meanwhile
+//                                              stored, never other text), refused if it or the rules changed meanwhile;
+//                                              needs `vaults` too
 //
 // What it never does, whatever the card says: change a code record (HTML, TSX, JSX) or one carrying an applet's,
 // component's or the app's own name (`applet`, `component`, `parachute-*`: its settings, apps, approvals, keys), give or
@@ -1204,12 +1206,14 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
         },
       },
       workingRules: {
-        cap: null, validate: one((p) => (vaultOnly(["id"])(p) && (p.id === undefined || (typeof p.id === "string" && ID.test(p.id))) ? p as { vault: string; id?: string } : null), "sharing"),
+        // (a record's words, and the rules' names, are `vaults`' to read: sharing alone learns only how many there are)
+        cap: null, validate: one((p) => { if (p.id !== undefined) need("vaults"); return vaultOnly(["id"])(p) && (p.id === undefined || (typeof p.id === "string" && ID.test(p.id))) ? p as { vault: string; id?: string } : null; }, "sharing"),
         async run({ vault, id }: { vault: string; id?: string }, _s, ctx) {
           held(vault); ctx.charge(id ? 2 : 1);
           if (!deps.workingRules) return { supported: false, rev: null, count: 0, skills: [], managing: false };
           try {
-            const snap = await deps.workingRules(vault);
+            const all = await deps.workingRules(vault);
+            const snap = allowed.includes("vaults") ? all : { ...all, skills: [] };
             if (!id) return snap;
             const r = await getRec(vault, id, true, false);
             if (!canVaultsReadRecord(r)) throw refuse("this record is private to Parachute");
@@ -1232,6 +1236,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
       useAsWorkingRules: {
         cap: null,
         validate: one((p) => {
+          // (it reads the record's words to keep them as they are: `vaults`' too)
+          need("vaults");
           if (!vaultOnly(["id", "bytes"])(p) || typeof p.id !== "string" || !ID.test(p.id)) return null;
           const j = jsonOf(p.bytes);
           if (!j || !hasOnly(j, ["body", "description", "if_updated_at", "if_skills_rev"])) return null;
@@ -1253,7 +1259,7 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           }
           await askFirst(deps, {
             title: `Use “${sheetText(now.path)}” as working rules?`,
-            body: `Your AI will use its text as working rules in ${sheetText(v.name)} (${sheetText(v.host)}), with this description: “${sheetText(description)}”. Anyone else in ${sheetText(v.name)} reads them before their AI uses them.`,
+            body: `Your AI will use its text as working rules in ${sheetText(v.name)} (${sheetText(v.host)}), with this description: “${sheetText(description)}”. It begins: “${sheetText(body.replace(/\s+/g, " ").trim())}${body.replace(/\s+/g, " ").trim().length > 200 ? "…" : ""}” Anyone else in ${sheetText(v.name)} reads them before their AI uses them.`,
             act: "Use as working rules",
           });
           try {
