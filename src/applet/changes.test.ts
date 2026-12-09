@@ -454,3 +454,25 @@ describe("makerOf: who made a record, for Made by", () => {
     expect(makerOf("u-x", "api", false, names, "u-me", writers)).toMatchObject({ person: null, you: false });
   });
 });
+
+describe("someone else's own Parachute where the hub calls every sign-in an app (core 0.9.1 keys.ts ownerOf, T-643)", () => {
+  // core a5058d8c names the app's OAuth sign-in `{name: "Parachute…", kind: "app"}`; its `by` stamp says whose it is
+  const names: PeopleNames = { "u-bo": { name: "Bo", you: false }, "u-me": { name: "Aaron", you: true } };
+  const bo = "key:e0293128-cef3-4b0b-b5aa-458438d35d1d-3", mine = "key:d36eca3b-623c-4434-82e8-64ec013f9221-4", claude = "key:9b1d0000-0000-4000-8000-000000000000";
+  const writers: Writers = new Map([[bo, { name: "Parachute", kind: "app" }], [mine, { name: "Parachute on Mac", kind: "app" }], [claude, { name: "Claude", kind: "app" }], ["key:parachute", { name: "Parachute", kind: "app" }]]);
+  it("reads as that person; an AI of theirs as theirs; and never makes a writer you", () => {
+    expect(writer("u-bo", bo, false, names, "u-me", writers)).toBe("Bo");
+    expect(makerOf("u-bo", bo, false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: false });
+    expect(writer("u-bo", claude, false, names, "u-me", writers)).toBe("Bo's Claude (an app)");
+    expect(makerOf("u-bo", claude, false, names, "u-me", writers)).toMatchObject({ person: "Bo", ai: true });
+    // yours only on the vault's word (kind person): the name alone never says so
+    expect(writer("u-me", mine, false, names, "u-me", writers)).toBe("Parachute on Mac (an app)");
+    // a key minted by that name is no client id the hub made: it keeps its name
+    expect(writer("u-bo", "key:parachute", false, names, "u-me", writers)).toBe("Bo's Parachute (an app)");
+  });
+  it("a key minted by name for someone (core 0.9.1: kind person, no name) is an AI or app of theirs, by its name", () => {
+    const minted: Writers = new Map([["key:bo-claude", { name: null, kind: "person" }]]);
+    expect(writer("u-bo", "key:bo-claude", false, names, "u-me", minted)).toBe("Bo's bo-claude");
+    expect(makerOf("u-bo", "key:bo-claude", false, names, "u-me", minted)).toMatchObject({ person: "Bo", ai: true });
+  });
+});

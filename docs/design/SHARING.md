@@ -95,8 +95,9 @@ it. The slice changes no stamp; the app names `by` through `names`.
 - **Names in Changes, History and a home applet's line**: one rule (`changes.ts` `writer`), at every place a writer is named (Changes, the
   record's History in `modules/vaults.ts`, a home applet's line):
   - this device's sign-in wrote it: "You, here";
-  - another person: their name ("Bo"), through their own Parachute too; their AI, "Bo's claude" ("Bo's Claude" where
-    the vault names its writers);
+  - another person: their name ("Bo"), through their own Parachute too (also where the hub calls that sign-in an app,
+    as core 0.9.1 calls every OAuth sign-in: a client id the hub made under the app's own name, by the hub's `by`
+    stamp; never you on that); their AI, "Bo's claude" ("Bo's Claude" where the vault names its writers);
   - you elsewhere, only on the vault's word and made only by the app: a writer of kind `person` (on Parachute Cloud
     only Parachute's own web app; on a box a key a person holds), named by an app or by no more than its client id,
     for no one stamped, your account, or the person the vault says is you: "You, on your phone", "You, in Parachute on

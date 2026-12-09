@@ -207,6 +207,18 @@ describe("working rules helpers (T-641 A2)", () => {
     expect(calls).toEqual(["GET https://vault.example/vault/novel/api/vault"]);
   });
 
+  it("promoteWorkingRule on an engine with no /api/vault (older than 34) adds plain skill", async () => {
+    holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
+    const bodies: unknown[] = [];
+    const f = vi.fn(async (u: unknown, init?: RequestInit) => {
+      if (String(u).endsWith("/api/vault")) return Response.json({ error: "not_found" }, { status: 404 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "r1", types: ["skill"], updatedAt: "t2", skills_rev_after: "e773".repeat(16) });
+    }) as unknown as typeof fetch;
+    await promoteWorkingRule(vaultRec, "home:vault", "records", { id: "r1", body: "x", description: "d", ifUpdatedAt: "t1", ifSkillsRev: "rev1" }, f);
+    expect(bodies).toMatchObject([{ types: { add: ["skill"] } }]);
+  });
+
   it("promoteWorkingRule surfaces structured 409 skills_changed, 409 conflict, 403 admin_required, and 401 without retrying", async () => {
     holdManage(managePending, { access_token: "admin-tok", refresh_token: "admin-ref", expires_in: 900 } as never, "novel");
     let count = 0;

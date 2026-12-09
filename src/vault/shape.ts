@@ -51,6 +51,8 @@ function ask(vaultApi: string, auth: string | null, f: typeof fetch): Promise<Sh
   const p = (async (): Promise<Shape | null> => {
     try {
       const r = await f(`${vaultApi}/vault`, { headers: auth ? { authorization: auth } : {} });
+      // no such route: an engine from before it, so before 34 (a hosted door that answers only its own routes)
+      if (r.status === 404) { shapes.set(vaultApi, "legacy"); askedAt.set(vaultApi, Date.now()); remember(vaultApi, "legacy"); return "legacy" as const; }
       if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
       const body = (await r.json()) as { schema_version?: unknown } | null;
       if (!body || typeof body !== "object") return null;

@@ -6,10 +6,23 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "./test";
-import { api, hubState, mintToken, MORE_VAULTS, VAULT } from "./hub";
+import { api, hubState, mintToken, MORE_VAULTS, onV34, VAULT } from "./hub";
 import { approveUntilBack } from "./helpers";
 
 type Row = { id: string };
+
+/** The person's home as their records name it, in `vault`: the settings note's `start` (and `bar`); on schema 34, which
+ *  carries neither there, the open bundle's record (Parachute's own starting layout's, its id unique) says them. */
+async function homeIn(t: { origin: string; token: string }, vault: string, start: unknown, bar?: unknown[]): Promise<Row[]> {
+  const made = [await api(t, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
+    metadata: { parachute: { start, ...(bar ? { bar } : {}) } } }, vault) as Row];
+  if (await onV34(t, vault)) {
+    for (const tag of ["parachute-app", "parachute-bundle"]) for (const n of await api(t, "GET", `notes?tag=${tag}`, undefined, vault) as Row[]) await api(t, "DELETE", `notes/${n.id}`, undefined, vault);
+    made.push(await api(t, "POST", "notes", { path: "Parachute/Apps/start", tags: ["parachute-app"], content: "an app",
+      metadata: { app: { contract: 1, id: "start", name: "Parachute's own", start, ...(bar ? { bar } : {}) } } }, vault) as Row);
+  }
+  return made;
+}
 
 /** Sign in on this new device with a password and the hub's consent, until the app is back: on the home's screen. At
  *  the pick, `home` is chosen; or, with `offered`, the test only checks the app offers it and takes what is offered. */
@@ -54,8 +67,7 @@ test("first sign-in with a home in the settings: its card first, and after Allow
   test.setTimeout(120_000);
   const hub = hubState();
   for (const n of await api(hub, "GET", "notes?tag=parachute-settings") as Row[]) await api(hub, "DELETE", `notes/${n.id}`);
-  const settings = await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
-    metadata: { parachute: { start: { vault: VAULT, applet: "Applets/Recipes" }, bar: [{ vault: VAULT, applet: "Applets/Recipes" }] } } }) as Row;
+  const made = await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" }, [{ vault: VAULT, applet: "Applets/Recipes" }]);
   try {
     await signInToHome(page);
     // the home's screen, not the list: its card once this new device's self-test has passed, nothing running
@@ -72,7 +84,7 @@ test("first sign-in with a home in the settings: its card first, and after Allow
     await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Recipe box" })).toBeVisible();
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
-    await api(hub, "DELETE", `notes/${settings.id}`).catch(() => {});
+    for (const n of made) await api(hub, "DELETE", `notes/${n.id}`).catch(() => {});
   }
 });
 
@@ -80,8 +92,7 @@ test("Allow on the first start's home asks nothing more of the hub (the sign-in 
   test.setTimeout(120_000);
   const hub = hubState();
   for (const n of await api(hub, "GET", "notes?tag=parachute-settings") as Row[]) await api(hub, "DELETE", `notes/${n.id}`);
-  const settings = await api(hub, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
-    metadata: { parachute: { start: { vault: VAULT, applet: "Applets/Recipes" } } } }) as Row;
+  const made = await homeIn(hub, VAULT, { vault: VAULT, applet: "Applets/Recipes" });
   try {
     await signInToHome(page);
     await expect(page.getByRole("region", { name: /asking for access/ })).toBeVisible({ timeout: 45_000 });
@@ -90,7 +101,7 @@ test("Allow on the first start's home asks nothing more of the hub (the sign-in 
     expect(new URL(page.url()).origin).not.toBe(hub.origin);
     expect(await page.evaluate(() => localStorage.getItem("parachute.start.v1"))).not.toBeNull();
   } finally {
-    await api(hub, "DELETE", `notes/${settings.id}`).catch(() => {});
+    for (const n of made) await api(hub, "DELETE", `notes/${n.id}`).catch(() => {});
   }
 });
 
@@ -107,12 +118,15 @@ test("several vaults: the one holding the settings is offered as home, and Allow
     const t = v === VAULT ? hub : { origin: hub.origin, token: mintToken(`vault:${v}:write`) };
     for (const n of await api(t, "GET", "notes?tag=parachute-settings", undefined, v) as Row[]) await api(t, "DELETE", `notes/${n.id}`, undefined, v);
   }
+  // a hub that keeps the person's main vault (core 0.9.1 and later) names the one an earlier sign-in made home: none here,
+  // so the sign-in decides by the settings (an older core has no such door)
+  const noMain = async () => { for (const v of [VAULT, ...MORE_VAULTS.map((m) => m.vault)]) await fetch(`${hub.origin}/account/vaults/${v}/brief`, { method: "PUT", headers: { authorization: `Bearer ${mintToken(`vault:${v}:write`)}`, "content-type": "application/json" }, body: JSON.stringify({ main: false }) }); };
+  await noMain();
   const fixture = join(import.meta.dirname, "fixtures/vault/Applets/Recipes");
   const made: Row[] = [];
   try {
     made.push(await api(at, "POST", "notes", { path: "Applets/Recipes", extension: "html", tags: ["applet"], content: readFileSync(`${fixture}.html`, "utf8"), metadata: JSON.parse(readFileSync(`${fixture}.json`, "utf8")) }, home) as Row);
-    made.push(await api(at, "POST", "notes", { path: "Parachute/Settings", tags: ["parachute-settings"], content: "settings",
-      metadata: { parachute: { start: { vault: home, applet: "Applets/Recipes" }, bar: [{ vault: home, applet: "Applets/Recipes" }] } } }, home) as Row);
+    made.push(...await homeIn(at, home, { vault: home, applet: "Applets/Recipes" }, [{ vault: home, applet: "Applets/Recipes" }]));
     await signInToHome(page, home, true);
     expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("parachute.vaults.v1") ?? "[]") as { vault: string }[]).map((v) => v.vault))).toEqual([home]);
     await expect(page).toHaveURL(new RegExp(`/v/${home}/a/`));
@@ -128,6 +142,8 @@ test("several vaults: the one holding the settings is offered as home, and Allow
     await expect(page.getByText(/is stopped/)).toHaveCount(0);
   } finally {
     for (const n of made) await api(at, "DELETE", `notes/${n.id}`, undefined, home).catch(() => {});
+    // (its sign-in told the hub pantry is the main vault: the specs after it sign in where the hub hasn't said)
+    await noMain();
   }
 });
 

@@ -74,7 +74,9 @@ export async function api(state: Pick<HubState, "origin" | "token">, method: str
   const v34 = await onV34(state, vault);
   // a spec's clean-up: on schema 34 removing one of Parachute's own records takes admin or the key that made it (core's
   // BUILTIN_CLASS_FORBIDDEN), and a spec's records are made by several keys, so it is done as the vault's admin
-  const token = v34 && method === "DELETE" && "home" in state ? adminOf(state as HubState, vault) : state.token;
+  // (a spec's own token for a vault, `{origin, token}`, is cleaned up as that hub's admin too)
+  const h = "home" in state ? state as HubState : [hubState(), hubState().techne].find((x) => x?.origin === state.origin);
+  const token = v34 && method === "DELETE" && h ? adminOf(h, vault) : state.token;
   const r = await (v34 ? turned : fetch)(`${state.origin}/vault/${vault}/api/${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   if (r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${text.slice(0, 200)}`);

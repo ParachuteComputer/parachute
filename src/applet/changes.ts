@@ -316,6 +316,12 @@ export function shownName(raw: string, people: readonly string[] = []): string |
 export const APP_MARK = " (an app)";
 const appName = (name: string, whose: string | null) => `${whose ? `${whose}'s ` : ""}${name}${APP_MARK}`;
 
+/** A sign-in the hub made for Parachute's own app (a client id, its name the app's pattern) that the hub calls an app,
+ *  as core 0.9.1 calls every OAuth sign-in (keys.ts ownerOf): someone else's reads as that person, by the hub's `by`
+ *  stamp, as before a vault listed its writers. Never you: that takes the vault's word (kind `person`). */
+const parachuteSignIn = (w: WriterInfo | undefined, key: string | null): boolean =>
+  !!w && key !== null && w.kind === "app" && APP_CLIENT.test(key) && deviceIn(w.name) !== null;
+
 /**
  * Who wrote, by one rule at every place a writer is named (Changes, a record's History, its made and changed by, Home's
  * line; docs/design/SHARING.md). Only the app makes a "You…" label; a name someone chose never does.
@@ -346,7 +352,7 @@ export function writer(by: string | null, via: string | null, mine: boolean, nam
     return you ? youOn(deviceIn(w!.name)) : other ?? "Someone else's Parachute";
   }
   if (other && key !== null) {
-    if (chosen) return appName(chosen, other);
+    if (chosen && !parachuteSignIn(w, key)) return appName(chosen, other);
     return APP_CLIENT.test(key) ? other : `${other}'s ${key}`;
   }
   if (other && (via === null || via === "api" || via === "mcp" || via.startsWith("nostr:"))) return other;
@@ -362,7 +368,9 @@ export function makerOf(by: string | null, via: string | null, mine: boolean, na
   const key = via?.startsWith("key:") ? via.slice(4) : null;
   const w = via ? writers?.get(via) : undefined;
   const you = mine || (!!by && ((!!account && by === account) || !!names?.[by]?.you));
-  const theirs = w?.kind === "person" || (key !== null && APP_CLIENT.test(key) && !w?.name);
+  // (a key minted by name for someone, `key:<name>` with no name of the vault's, reads as theirs by that name, "Bo's
+  // helper", as `writer` says it: one of their AIs or apps, though the vault says whose it is, kind person)
+  const theirs = (w?.kind === "person" && (key === null || APP_CLIENT.test(key) || !!w.name)) || (key !== null && APP_CLIENT.test(key) && !w?.name) || (!you && parachuteSignIn(w, key));
   return { by, via, person: you ? null : personOf(by, names), you, ai: !mine && key !== null && !theirs };
 }
 
