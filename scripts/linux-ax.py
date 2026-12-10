@@ -6,7 +6,7 @@ workflow's smoke test (scripts/linux-smoke.sh). The Linux twin of scripts/mac-ax
   python3 scripts/linux-ax.py <process> press <text>          press the button or link that says <text>
   python3 scripts/linux-ax.py <process> type <field> <text>   type into the field labelled or placeholdered <field>
 press and type wait up to 10 s for what they look for (a page may still be loading); exit 1 when it never shows.
-<process> is the app's name on the accessibility bus (the binary's: parachute). Needs python3-gi with Atspi 2.0 and a
+<process> is the app's name on the accessibility bus (the binary's: parachute-app). Needs python3-gi with Atspi 2.0 and a
 session D-Bus with the accessibility bus (at-spi2-core)."""
 import sys
 import time

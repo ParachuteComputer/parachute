@@ -39,4 +39,27 @@ describe("the update line on a Mac", () => {
     expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
   });
+
+  // T-670: a Linux AppImage updates in place as the Mac does (its own file, src-tauri/src/updates.rs)
+  it("says Restart on a Linux AppImage that updates in place, and Download where it doesn't", async () => {
+    const linux = JSON.stringify({ v: 1, at: OWN.at + 60, commit: "fedcba9", files: { linux: "p.AppImage" } });
+    await checkUpdates(true, async () => ({ feed: FEED, body: linux, platform: "linux", in_place: true }));
+    show();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+    let hold: () => void = () => {};
+    await act(async () => {
+      void download({ at: OWN.at + 60, commit: "fedcba9", url: "https://builds.example.org/parachute/p.AppImage" }, true, (step) => new Promise<void>((done) => {
+        step({ stage: "install", checked: true, commit: "fedcba9", at: OWN.at + 60 });
+        hold = done;
+      }));
+    });
+    expect(screen.getByRole("status").textContent).toBe("Restarting with the newer Parachute…");
+    hold();
+    cleanup();
+    resetUpdates();
+    await checkUpdates(true, async () => ({ feed: FEED, body: linux, platform: "linux", in_place: false }));
+    show();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+  });
 });

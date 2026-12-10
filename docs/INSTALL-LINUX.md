@@ -109,7 +109,7 @@ Then open Parachute again. To see the key's entry: `secret-tool search service c
 Sign-in returns and links to notes open the app. Check it is the handler:
 
 ```sh
-xdg-mime query default x-scheme-handler/parachute   # parachute.desktop
+xdg-mime query default x-scheme-handler/parachute   # parachute.desktop (the .deb's: Parachute.desktop)
 ```
 
 A link opened while Parachute runs goes to the open window; it doesn't start a second copy.

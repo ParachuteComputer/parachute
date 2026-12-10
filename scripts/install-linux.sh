@@ -155,7 +155,7 @@ Icon=parachute-app
 Terminal=false
 Categories=Office;
 MimeType=x-scheme-handler/parachute;
-StartupWMClass=parachute
+StartupWMClass=parachute-app
 EOF
 mv -f "$desktop.new" "$desktop"
 

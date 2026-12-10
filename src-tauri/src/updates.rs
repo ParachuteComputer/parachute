@@ -90,11 +90,18 @@ const PLATFORM: &str = if cfg!(target_os = "android") {
     "linux-other"
 };
 
-/// Whether this copy reads its feed at all. On Linux only an AppImage does (`appimage`: `$APPIMAGE`, which the AppImage's
-/// runtime sets to its own file): a package (.deb, Arch) is its package manager's to update, so it says nothing rather
-/// than offer an AppImage beside the installed package.
-fn reads_feed(platform: &str, appimage: Option<&std::ffi::OsStr>) -> bool {
-    !platform.starts_with("linux") || appimage.is_some_and(|p| !p.is_empty())
+/// Whether this copy reads its feed at all. On Linux only an AppImage does: built as one (`bundled_appimage`: the bundle
+/// type Tauri writes into each package's program), and running as one (`appimage`: `$APPIMAGE`, which the AppImage's
+/// runtime sets to its own file, the one the update is written over). Both, as `$APPIMAGE` alone is passed on to
+/// anything started from an AppImage, a package's copy too. A package (.deb, Arch) is its package manager's to update, so
+/// it says nothing rather than offer an AppImage beside the installed package.
+fn reads_feed(platform: &str, appimage: Option<&std::ffi::OsStr>, bundled_appimage: bool) -> bool {
+    !platform.starts_with("linux") || (bundled_appimage && appimage.is_some_and(|p| !p.is_empty()))
+}
+
+/// Whether this program was bundled as the AppImage (not the .deb, nor a build run from cargo).
+fn bundled_appimage() -> bool {
+    matches!(tauri::utils::platform::bundle_type(), Some(tauri::utils::config::BundleType::AppImage))
 }
 
 /// Only https, or http to this machine (a test feed).
@@ -107,7 +114,7 @@ fn feed_url(raw: &str) -> Result<url::Url, String> {
 /// The feed, read now; `None` when this build has none.
 #[tauri::command]
 pub async fn update_feed() -> Result<Option<Feed>, String> {
-    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref()) {
+    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref(), bundled_appimage()) {
         return Ok(None);
     }
     let Some((url, body)) = read_feed().await? else { return Ok(None) };
@@ -500,7 +507,7 @@ async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
-    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref()) {
+    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref(), bundled_appimage()) {
         return Err(file("Parachute installed as a package is updated by its package manager."));
     }
     let target = if cfg!(target_os = "macos") { MAC_TARGET } else { LINUX_TARGET };
@@ -616,15 +623,18 @@ mod tests {
     #[test]
     fn on_linux_only_an_appimage_reads_the_feed() {
         use std::ffi::OsStr;
-        // an AppImage: its runtime names its own file
-        assert!(super::reads_feed("linux", Some(OsStr::new("/home/a/.local/share/parachute/Parachute.AppImage"))));
+        let file = Some(OsStr::new("/home/a/.local/share/parachute/Parachute.AppImage"));
+        // an AppImage: bundled as one, and its runtime names its own file
+        assert!(super::reads_feed("linux", file, true));
         // the .deb or the Arch package (no $APPIMAGE, or an empty one): the package manager's to update
-        assert!(!super::reads_feed("linux", None));
-        assert!(!super::reads_feed("linux", Some(OsStr::new(""))));
-        assert!(!super::reads_feed("linux-other", None));
+        assert!(!super::reads_feed("linux", None, false));
+        assert!(!super::reads_feed("linux", Some(OsStr::new("")), true));
+        // a package's copy started from an AppImage's terminal inherits $APPIMAGE: still the package manager's
+        assert!(!super::reads_feed("linux", file, false));
+        assert!(!super::reads_feed("linux-other", None, false));
         // everywhere else the build's feed is read as before
         for p in ["mac", "android", "windows"] {
-            assert!(super::reads_feed(p, None), "{p}");
+            assert!(super::reads_feed(p, None, false), "{p}");
         }
     }
 

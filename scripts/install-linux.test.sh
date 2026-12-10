@@ -100,6 +100,8 @@ check_installed() {
   grep -qx "Exec=\"$app\" %u" "$desktop" || fail "$label: the entry doesn't start the AppImage with the link (%u): $(grep Exec "$desktop")"
   grep -qx 'MimeType=x-scheme-handler/parachute;' "$desktop" || fail "$label: the entry doesn't handle parachute://"
   grep -qx 'Icon=parachute-app' "$desktop" || fail "$label: no icon named in the entry"
+  # the window's class is the program's name: the dock matches the window to this entry by it
+  grep -qx 'StartupWMClass=parachute-app' "$desktop" || fail "$label: the entry's window class isn't the program's"
   [ -f "$h/.local/share/icons/hicolor/128x128/apps/parachute-app.png" ] || fail "$label: no icon installed"
   [ "$(readlink "$h/.local/bin/parachute-app")" = "$app" ] || fail "$label: ~/.local/bin/parachute-app doesn't link to the app"
   if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$desktop" || fail "$label: the entry isn't valid"; fi
