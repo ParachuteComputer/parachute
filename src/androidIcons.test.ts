@@ -77,7 +77,8 @@ describe("Android launcher icon", () => {
     for (const [d, k] of Object.entries(DENSITIES))
       for (const name of ["ic_launcher", "ic_launcher_round", "ic_launcher_foreground", "ic_launcher_monochrome"]) {
         const rel = `mipmap-${d}/${name}.png`, img = png(join(RES, rel));
-        if (name.endsWith("ground") || name.endsWith("chrome")) expect([img.w, img.h], rel).toEqual([108 * k, 108 * k]);
+        const dp = name === "ic_launcher" || name === "ic_launcher_round" ? 48 : 108;
+        expect([img.w, img.h], rel).toEqual([dp * k, dp * k]);
         expect(existsSync(join(EXPORT, rel)), rel).toBe(true);
         expect(readFileSync(join(EXPORT, rel)).equals(readFileSync(join(RES, rel))), `${rel} differs from the export`).toBe(true);
       }
