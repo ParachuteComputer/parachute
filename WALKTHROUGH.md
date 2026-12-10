@@ -1,25 +1,24 @@
-# A friend you share a vault with lands somewhere honest (T-629)
+# Applets keep working offline (T-679, Phase 0)
 
-**What is judged:** what a brand-new invitee sees on Parachute Cloud, with no vault of their own: the invite, the
-vault they land in, and Settings. Look at the words on each screen and which buttons are there (and which aren't).
-Every shot is the real web build in a phone-sized browser, with Parachute Cloud faked on this machine.
+**What is judged:** what an allowed applet shows when its vault can't be reached. Look at the one quiet line at the top
+of each screen and whether the applet's content is there. Every shot is the real web build in a phone-sized browser,
+against a real local hub with every request to it cut off.
 
-**Run it:** `npm run build && npx vite preview --port 47391`, then
-`node scripts/walkthrough-t629/drive.mjs http://localhost:47391 <dir>` and
-`node scripts/walkthrough-t629/settings.mjs http://localhost:47391 <dir>` (they seed a guest holding only
-`recipes`, read only, and answer Cloud's calls locally).
+**Run it:** `PARACHUTE_CORE=<path to parachute-core 0.8.0> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/auth.setup.ts e2e/offline.spec.ts --project=setup --project=phone`
+(Journal is installed into the test vault, allowed, opened once online; then the hub is cut off.)
 
-1. **The invite** (`walkthrough/t629/02-invite-code.png`). Show the invite page after Join, reloaded.
-   "The invite says Parachute Cloud now, not a server name. If you switch to your mail app for the code and come
-   back, the code box is still there."
-2. **A used invite** (`walkthrough/t629/03-invite-used.png`). Show `/invite#<used code>`.
-   "An invite that's already used says so, and offers Already joined? Open Parachute."
-3. **The shared vault** (`walkthrough/t629/01-guest-vault.png`). Open `/vault?vault=recipes`.
-   "With no vault of their own, Vault now opens the one shared with them, not 'Sign in to a vault of yours first'.
-   It says Shared with you · you can read it, links to Leave or take a copy, and has no New note."
-4. **Settings → Vaults** (`walkthrough/t629/04-settings-leave.png`). Open `/settings/vaults?again=recipes`.
-   "Their row has Take a copy and Leave, and Sign out is ready when their access has ended."
+1. **Read before, offline now** — `walkthrough/t679-01-kept-reads.png`
+   Journal opened again with the hub out of reach. The entry it read before is there, and one small line above the title
+   says "Offline · as of 2:22 PM". Nothing else changes.
+2. **Nothing read, still opens** — `walkthrough/t679-02-kept-release.png`
+   This device kept no reads of Journal, only the version the person allowed. Before, this said "Parachute can't reach
+   kitchen". Now that version opens, checked again on this device, with one line: "Offline: using the version you allowed
+   on Dec 10".
+3. **Running from the kept version** — `walkthrough/t679-03-kept-release-running.png`
+   Journal runs. It says plainly it couldn't read the journal, because nothing was kept of it; the applet itself works.
+4. **Back online** — `walkthrough/t679-04-back-online.png`
+   The hub answers again: both lines are gone and the entry comes from the hub.
 
-Not shown (unit-tested only): the installed app's browser handoff for Cloud sharing, the owner opening their own
-invite in the same browser, New vault's Cloud name rules and Go back with the form kept, and Send again on a
-pending invite.
+Not on screen, covered by tests: a Save tapped offline no longer stops earlier reads from showing; Capture files an
+entry written at 23:50 offline on that day even when it goes after midnight; signing out of a vault clears Capture's and
+Vault's drafts for it, and long recordings stay.

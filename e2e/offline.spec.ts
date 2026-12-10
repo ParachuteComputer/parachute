@@ -3,12 +3,16 @@
 //     kept of what it allowed (src/applet/approvedStore.ts), under one quiet line "Offline: using the version you
 //     allowed on …" — before, "Parachute can't reach kitchen";
 //   - one opened with its reads kept draws them, and its Page says "Offline · as of …" in one quiet line.
-import { expect, test } from "./test";
+import { expect, test, type Page } from "./test";
 import { api, hubState, record, VAULT } from "./hub";
 import { ui } from "./helpers";
 import { appletRecord } from "./applets.ts";
 
 test.use({ storageState: "e2e/.signed-in.json" });
+
+/** WALKTHROUGH_DIR: screenshots of the key screens for the walkthrough (WALKTHROUGH.md), else none. */
+const WALK = process.env.WALKTHROUGH_DIR;
+const shot = async (page: Page, name: string) => { if (WALK) await page.screenshot({ path: `${WALK}/${name}.png` }); };
 
 test("an allowed applet opens offline: from its kept release when nothing was read, from the kept reads with a quiet line when they are there", async ({ page }) => {
   test.setTimeout(120_000);
@@ -39,6 +43,7 @@ test("an allowed applet opens offline: from its kept release when nothing was re
     await expect(app.getByText(`Late walk ${stamp} under the stars.`)).toBeVisible({ timeout: 20_000 });
     await expect(app.getByRole("status").filter({ hasText: /^Offline · as of / })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/Parachute can't reach/)).toHaveCount(0);
+    await shot(page, "t679-01-kept-reads");
 
     // 2. with nothing kept of its reads (a device that never read them, a cleared copy): the release this device kept
     // runs, verified, with no read of the hub, and the shell says so once
@@ -47,8 +52,10 @@ test("an allowed applet opens offline: from its kept release when nothing was re
     await page.goto(address);
     await expect(page.getByRole("status").filter({ hasText: /^Offline: using the version you allowed on / })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/Parachute can't reach/)).toHaveCount(0);
+    await shot(page, "t679-02-kept-release");
     await page.getByRole("button", { name: /^Open Journal/ }).click({ timeout: 20_000 });
     await expect(app.getByRole("heading", { name: "Journal" })).toBeVisible({ timeout: 20_000 });
+    await shot(page, "t679-03-kept-release-running");
 
     // 3. the hub back: the note is read again, and the line goes
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -57,6 +64,7 @@ test("an allowed applet opens offline: from its kept release when nothing was re
     await expect(app.getByText(`Late walk ${stamp} under the stars.`)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(/^Offline: using the version/)).toHaveCount(0);
     await expect(app.getByText(/^Offline · as of /)).toHaveCount(0);
+    await shot(page, "t679-04-back-online");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     for (const id of made) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
