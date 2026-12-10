@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import vectors from "./command-approval.json";
 import fuzz from "./command-approval-fuzz.json";
 import { DENIED, NAMED_KINDS, checkFilters, checkPublish, deniedKind, isCommandApproval, parseServices, requestUrl, serviceLines, servicesKeyPart, type HttpService, type RelayService } from "./services";
-import { grantKey, grantLines, grantOf } from "./grant";
+import { canonical, grantKey, grantLines, grantOf } from "./grant";
+import { faceOf, faceTexts } from "./face";
+import { sha256Hex } from "./needs";
 import { parseManifest } from "./manifest";
 import { readApplet } from "./discovery";
 import { parseEnvelope } from "./contract";
@@ -238,6 +240,54 @@ describe("the keyring's additions (docs/design/KEYRING.md)", () => {
     expect(checkPublish(s, { kind: 9, content: "hi", tags: [] }).ok).toBe(false);
     expect(checkPublish(s, { kind: 9, content: "hi", tags: [["h", garden.id], ["h", "other"]] }).ok).toBe(false);
     expect(checkPublish(s, { kind: 7, content: "+", tags: [["e", id], ["h", garden.id]] }).ok).toBe(true);
+  });
+});
+
+describe("an http service narrowed to some methods (T-676)", () => {
+  const m = (() => { const r = parseManifest({ contract: 2, id: "people", name: "People", access: [{ vault: "here", allow: [{ path: "People/", verbs: ["read"] }] }] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
+  const people = (x: Record<string, unknown> = {}) => http({ id: "people", url: "https://msg.example/msg/v1/people/", ...x });
+  it("reads methods made upper case, each once and sorted, and refuses any other shape", () => {
+    expect(one<HttpService>(people({ methods: ["get"] })).methods).toEqual(["GET"]);
+    expect(one<HttpService>(people({ methods: ["post", "GET", "get", "Head"] })).methods).toEqual(["GET", "HEAD", "POST"]);
+    expect(one<HttpService>(people()).methods).toBeUndefined();
+    expect(one<HttpService>(people({ methods: ["GET", "POST"], approve: { field: "op", ops: ["send.approve"] } })).methods).toEqual(["GET", "POST"]);
+    for (const bad of [people({ methods: [] }), people({ methods: "GET" }), people({ methods: ["TRACE"] }), people({ methods: ["GET", "CONNECT"] }), people({ methods: [1] }),
+      people({ methods: ["GET "] }), people({ methods: ["poſt"] }), people({ methods: ["GET", "HEAD"], approve: { field: "op", ops: ["send.approve"] } }), people({ methods: ["GET"], join: { field: "op", ops: ["mesh.join"] } }), people({ methods: null }), people({ methods: Array(13).fill("GET") }), relay({ methods: ["GET"] })]) expect(parse([bad]).ok, JSON.stringify(bad)).toBe(false);
+  });
+  it("says on the card which methods and under which path, in every auth; without methods, the words as before", () => {
+    const lines = (x: Record<string, unknown>) => serviceLines([one<HttpService>(people(x))]).map((l) => l.text)[0];
+    expect(lines({ methods: ["GET"] })).toBe("With your everyday key: send only GET requests to msg.example, under /msg/v1/people/, signed as you");
+    expect(lines({ methods: ["HEAD", "GET"] })).toBe("With your everyday key: send only GET and HEAD requests to msg.example, under /msg/v1/people/, signed as you");
+    // as before methods: a card kept with an approval marks nothing new (face.ts changeOf)
+    expect(lines({})).toBe("With your everyday key: send requests to msg.example signed as you");
+    expect(lines({ auth: "token" })).toBe("Use a token you give it for msg.example");
+    expect(lines({ url: "https://msg.example/", methods: ["GET"] })).toBe("With your everyday key: send only GET requests to msg.example signed as you");
+    expect(lines({ url: "https://msg.example/" })).toBe("With your everyday key: send requests to msg.example signed as you");
+    expect(lines({ auth: "token", methods: ["GET"] })).toBe("Use a token you give it for only GET requests to msg.example, under /msg/v1/people/");
+    expect(lines({ auth: "none", methods: ["GET"] })).toBe("Send only GET requests to msg.example, under /msg/v1/people/");
+    // the card's face says the same, beside the host
+    const face = (x: Record<string, unknown>) => faceTexts(faceOf(grantOf(m, "v", [], [], [one(people(x))]), "Applets/"));
+    expect(face({ methods: ["GET"] })).toContain("As you on msg.example (your everyday key): sends only GET requests, under /msg/v1/people/, signed as you. What it reads can go there.");
+    expect(face({})).toContain("As you on msg.example (your everyday key): sends requests signed as you. What it reads can go there.");
+    expect(face({ auth: "token" })).toContain("With a token you give it, sends requests to msg.example. What it reads can go there.");
+    expect(face({ auth: "none" })).toContain("Sends requests to msg.example. What it reads can go there.");
+    expect(face({ url: "https://msg.example/" })).toContain("As you on msg.example (your everyday key): sends requests signed as you. What it reads can go there.");
+    expect(face({ auth: "none", methods: ["GET", "HEAD"] })).toContain("Sends only GET and HEAD requests to msg.example, under /msg/v1/people/. What it reads can go there.");
+    expect(face({ auth: "token", methods: ["GET"] })).toContain("With a token you give it, sends only GET requests to msg.example, under /msg/v1/people/. What it reads can go there.");
+  });
+  it("keeps the key of a grant without methods byte for byte, and asks again when methods are added or widened", async () => {
+    const k = (x: Record<string, unknown>) => grantKey(grantOf(m, "v", [], [], [one(people(x))]), "Applets/People");
+    const s = one<HttpService>(people());
+    // the key as it was computed before methods existed (this commit's parent): its services part, written out
+    const before = await sha256Hex(canonical({ v: 3, note: "Applets/People", applet: "people", vault: "v", allow: [canonical({ path: "People/", verbs: ["read"] })], opens: [],
+      services: [{ id: s.id, kind: "http", url: s.url, auth: "nip98" }] }));
+    expect(await k({})).toBe(before);
+    const get = await k({ methods: ["GET"] });
+    expect(get).not.toBe(before);
+    expect(await k({ methods: ["get", "GET"] })).toBe(get);
+    const both = await k({ methods: ["GET", "POST"] });
+    expect(both).not.toBe(get);
+    expect(await k({ methods: ["POST", "get"] })).toBe(both);
   });
 });
 

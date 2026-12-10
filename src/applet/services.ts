@@ -7,6 +7,7 @@
 //     - { id: rooms, kind: nostr-relay, url: wss://relay.example, publish: [9, 7], media: true,
 //         private: [{ kind: 30078, d: "read-state:", t: read-state }] }
 //     - { id: mail, kind: http, url: https://mail.example/mail/, auth: nip98 }
+//     - { id: people, kind: http, url: https://mail.example/msg/v1/people/, auth: nip98, methods: [GET] }
 import { npubEncode } from "nostr-tools/nip19";
 import { hasHidden, hasOnly, plain } from "./contract.ts";
 import denied from "./denied-kinds.json";
@@ -14,6 +15,8 @@ import denied from "./denied-kinds.json";
 export const SERVICE_KINDS = ["nostr-relay", "http"] as const;
 export const HTTP_AUTHS = ["none", "nip98", "token"] as const;
 export type HttpAuth = (typeof HTTP_AUTHS)[number];
+/** The methods a request to an http service may use; `methods` on one narrows it to some of them. */
+export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 /** Techne's program sign-in (services/programSignIn.ts): only the shell's own Techne service has it, never an applet's
  *  declared one (`auth: "program"` isn't in HTTP_AUTHS, so a declaration naming it is refused). `client`: the app's
  *  client metadata URL; `scope`: what this token may do; `proxy`: the AppView a platform method is sent on to;
@@ -34,8 +37,9 @@ export type RelayService = { id: string; kind: "nostr-relay"; url: string; publi
  *  key signs only a JSON body whose `field` is a string not in `ops` (docs/design/KEYRING.md). */
 export type Approve = { field: string; ops: string[] };
 /** `join`: ops that ask to join a private network, signed as you only after this device's join level (the passcode
- *  and the unlock, by default: docs/design/KEYRING.md "Joining a network"). */
-export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; approve?: Approve; join?: Approve; program?: Program };
+ *  and the unlock, by default: docs/design/KEYRING.md "Joining a network"). `methods`: the only methods it may send
+ *  (upper case, each once, sorted); absent, any of METHODS. */
+export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program };
 export type Service = RelayService | HttpService;
 
 /** The words a card uses for the kinds it knows. Any other kind a service declares is "kind N events". Every kind the
@@ -172,11 +176,13 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     return { ok: true, value: s };
   }
   if (x.kind === "http") {
-    if (!hasOnly(x, ["id", "kind", "url", "auth", "approve", "join"])) return fail(`${id}: an http service is {id, kind, url, auth?, approve?, join?}`);
+    if (!hasOnly(x, ["id", "kind", "url", "auth", "methods", "approve", "join"])) return fail(`${id}: an http service is {id, kind, url, auth?, methods?, approve?, join?}`);
     const u = normalUrl(x.url, ["https", "http"], true);
     if (!u.ok) return fail(`${id}: ${u.error}`);
     const auth = x.auth === undefined ? "none" : x.auth;
     if (typeof auth !== "string" || !(HTTP_AUTHS as readonly string[]).includes(auth)) return fail(`${id}: auth is ${HTTP_AUTHS.join(", ")}`);
+    const methods = x.methods === undefined ? undefined : methodsOf(x.methods);
+    if (methods === null) return fail(`${id}: methods is a list of some of ${METHODS.join(", ")}`);
     const opsLine = (name: "approve" | "join"): { ok: true; value?: Approve } | { ok: false; error: string } => {
       const a = x[name];
       if (a === undefined) return { ok: true };
@@ -189,13 +195,24 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (!a.ok) return fail(a.error);
     if (!j.ok) return fail(j.error);
     const approve = a.value, join = j.value;
+    // an op is named in a body: narrowed to GET and HEAD, it could never send one (services.rs refuses the same)
+    if ((approve || join) && methods && methods.every((m) => m === "GET" || m === "HEAD")) return fail(`${id}: approve and join ops go in a body: methods must name one that sends one`);
     // one op, one meaning (services.rs refuses the same)
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
-    const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
+    const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
     if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
     return { ok: true, value: s };
   }
   return fail(`${id}: kind is ${SERVICE_KINDS.join(" or ")}`);
+}
+
+/** An http service's `methods`: 1 to 6 of METHODS, in any ASCII case, made upper case, each once and sorted (services.rs
+ *  `methods_of` reads them the same). Null when it isn't. */
+export function methodsOf(x: unknown): string[] | null {
+  // ASCII letters only, so no case rule outside ASCII (a long s, a dotless i) can make one a method here and not there
+  if (!Array.isArray(x) || !x.length || x.length > METHODS.length * 2 || !x.every((m) => typeof m === "string" && /^[A-Za-z]+$/.test(m))) return null;
+  const up = [...new Set((x as string[]).map((m) => m.toUpperCase()))];
+  return up.every((m) => METHODS.includes(m)) ? up.sort() : null;
 }
 
 /** `fields.services`: absent is none; anything wrong refuses the whole list (the applet then reaches no service).
@@ -248,6 +265,14 @@ export type LineOptions = {
 export function approveWords(ops: readonly string[], at: string, third = false): string {
   return `${third ? "signs" : "sign"} its ${joinWords([...ops])} requests to ${at} with your approval key`;
 }
+/** What an http service may send, as its card says it: "requests"; with `methods`, "only GET requests" and ", under
+ *  /its/path/" when its url's path isn't the whole server. Without `methods` the words are as they were before it, so a
+ *  card kept with an approval (approvals.ts) marks nothing new on a service that didn't change. */
+export function httpWords(s: Pick<HttpService, "url" | "methods">): { requests: string; under: string } {
+  if (!s.methods) return { requests: "requests", under: "" };
+  const path = new URL(s.url).pathname;
+  return { requests: `only ${joinWords(s.methods)} requests`, under: path === "/" ? "" : `, under ${path}` };
+}
 export const EVERYDAY = "With your everyday key: ";
 export const HIGH_RISK = "High risk. With your key: ";
 
@@ -278,9 +303,10 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
         if (gw) out.push({ text: `${gw} gets your public key and where to reach this phone. It reads the rooms their admins added it to, and sends this phone only which room and message, sealed`, stress: true });
       }
     } else {
-      out.push(s.auth === "nip98" ? { text: `${EVERYDAY}send requests to ${at} signed as you`, stress: true }
-        : s.auth === "token" ? { text: `Use a token you give it for ${at}`, stress: true }
-        : { text: `Send requests to ${at}`, stress: false });
+      const { requests, under } = httpWords(s);
+      out.push(s.auth === "nip98" ? { text: `${EVERYDAY}send ${requests} to ${at}${under}${under ? "," : ""} signed as you`, stress: true }
+        : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
+        : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
       if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → Security asks for joining (your passcode and unlock, unless you changed it)`, stress: true });
     }
@@ -297,7 +323,7 @@ export const servicesKeyPart = (services: readonly Service[]) =>
         ...(s.rooms?.length ? { rooms: s.rooms.map((r) => `${r.id}/${r.name}`).sort() } : {}),
         ...(s.approvals ? { approvals: [...s.approvals.from].sort() } : {}),
         ...(s.notify ? { notify: { mentions: s.notify.mentions, from: [...s.notify.from].sort(), ...(s.notify.gateway ? { gateway: s.notify.gateway } : {}) } } : {}) }
-    : { id: s.id, kind: s.kind, url: s.url, auth: s.auth, ...(s.approve ? { approve: { field: s.approve.field, ops: [...s.approve.ops].sort() } } : {}),
+    : { id: s.id, kind: s.kind, url: s.url, auth: s.auth, ...(s.methods ? { methods: [...s.methods].sort() } : {}), ...(s.approve ? { approve: { field: s.approve.field, ops: [...s.approve.ops].sort() } } : {}),
         ...(s.join ? { join: { field: s.join.field, ops: [...s.join.ops].sort() } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
 
 // ── the checks on each call ──
@@ -409,7 +435,6 @@ export function requestUrl(s: HttpService, path: unknown): Parsed<string> {
   return { ok: true, value: u.href };
 }
 
-export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 export const REQUEST_HEADERS = ["content-type", "accept", "if-match", "if-none-match", "range"];
 export const RESPONSE_HEADERS = ["content-type", "content-length", "etag", "last-modified", "location"];
 

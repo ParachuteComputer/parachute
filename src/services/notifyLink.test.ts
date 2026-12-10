@@ -18,4 +18,12 @@ describe("a notification's link", () => {
     expect(launchOf(new URLSearchParams("room=r1&event=nope"))).toEqual({ room: "r1" });
     expect(launchOf(new URLSearchParams("event=" + ev))).toBeNull();
   });
+  it("hands it a record and a thread as plain words, a message only in its room, and leaves a vault's address to Vault (T-676)", () => {
+    expect(launchOf(new URLSearchParams(`room=r1&event=${ev}&record=People%2FAna&thread=t%2042`))).toEqual({ room: "r1", event: ev, record: "People/Ana", thread: "t 42" });
+    expect(launchOf(new URLSearchParams("record=01KA"))).toEqual({ record: "01KA" });
+    expect(launchOf(new URLSearchParams(`thread=x&event=${ev}`))).toEqual({ thread: "x" });
+    expect(launchOf(new URLSearchParams(`record=${"a".repeat(201)}&thread=a%0Ab`))).toBeNull();
+    expect(launchOf(new URLSearchParams("vault=kitchen&record=01KA"))).toBeNull();
+    expect(launchOf(new URLSearchParams("record=a&other=b"))).toEqual({ record: "a" });
+  });
 });

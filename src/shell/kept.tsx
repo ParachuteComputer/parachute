@@ -19,6 +19,7 @@
 // changed grant shows the card, as on any open.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation, type Location } from "react-router";
+import { LAUNCH_SLOTS } from "../services/notifyLink";
 import AppletScreen from "../views/AppletScreen";
 import { openBundleNow } from "./homeSettings";
 import { keepOf } from "./bundles";
@@ -31,8 +32,9 @@ export const KEEP = phone() ? KEEP_PHONE : KEEP_DESKTOP;
 
 const APPLET = /^\/v\/([^/]+)\/a\/([^/]+)$/;
 /** The query words that keep an address the applet's own (a notification's launch); any other makes it a fresh screen. */
-// a room and a message in it (a notification's tap), or a vault and a record in it (Vault, applet/parachuteSource.ts)
-const LAUNCH_WORDS = new Set(["room", "event", "vault", "record"]);
+// a place (services/notifyLink.ts LAUNCH_SLOTS: a notification's tap, another applet's app.open), or a vault and a
+// record in it (Vault, applet/parachuteSource.ts)
+const LAUNCH_WORDS = new Set<string>([...LAUNCH_SLOTS, "vault"]);
 
 /** A path segment as the router reads it (decoded), so one applet written two ways is one screen. */
 const seg = (x: string) => { try { return decodeURIComponent(x); } catch { return null; } };

@@ -27,6 +27,8 @@
 //   uni.theme.get() / .on(cb)        → the app's look (src/theme): every token is also a CSS var --<key> on <html>
 //   uni.signal(id, count)            → its own number for a signal its record declares: the bar's count (modules/signals.ts)
 //   uni.app.recent/pins/open         → what it may ask of the app (modules/app.ts), new here: the Uni app has none
+//   uni.app.open(href, launch?)      → (open) during a tap; `launch` {room?, event?, record?, thread?} opens an applet
+//                                      there: it hears them as its launch (an app before 12-09 refuses a launch)
 //   uni.app.links(links, from)       → (open) what each note link leads to: "note", "away" or null (links/resolve.ts);
 //                                      the React kit's Link, Linked, Note and `link` use it: an applet needn't
 //   uni.app.follow(link, {from, choose}) → (open) open what a note link leads to, during a tap: whether it went
@@ -533,7 +535,8 @@ export const FRAME_KIT = String.raw`(function () {
   var uni = {
     contract: 1,
     ready: function () { return readyP; },
-    // what the app opened it for, from a notification's tap: {room, event?}, or null; and each later one
+    // what the app opened it for, from a notification's tap or another applet's app.open: {room?, event?, record?,
+    // thread?} (or a vault's {vault, record?, show?}), or null; and each later one
     launch: function () { return readyP.then(function (d) { return (d && d.launch) || null; }); },
     onLaunch: function (cb) {
       launchCbs.push(cb);
@@ -576,7 +579,7 @@ export const FRAME_KIT = String.raw`(function () {
       pins: function () { return call("app", "pins", {}); },
       // with app: [changes] (level 5): what others changed today, how many and by whom; {count, names, more, href}
       changes: function () { return call("app", "changes", {}); },
-      open: function (href) { return call("app", "open", { href: href }); },
+      open: function (href, launch) { return call("app", "open", launch == null ? { href: href } : { href: href, launch: launch }); },
       yourAccount: function () { return call("app", "yourAccount", {}); },
       signInAgain: function (o) { return call("app", "signInAgain", o || {}); },
       copy: function (text) { return call("app", "copy", { text: text }); },

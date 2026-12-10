@@ -508,6 +508,24 @@ describe("a tap that already paid", () => {
   });
 });
 
+describe("an http service narrowed to some methods (T-676)", () => {
+  it("sends only a method it named, and nothing at all for another", async () => {
+    const sent: { method: string; path: string }[] = [];
+    const http: Native["http"] = async (_s, _v, req) => { sent.push({ method: req.method, path: req.path }); return { status: 200, headers: {}, body: "" }; };
+    const people: Service = { id: "people", kind: "http", url: "https://msg.example/msg/v1/people/", auth: "nip98", methods: ["GET", "HEAD"] };
+    const all: Service = { id: "all", kind: "http", url: "https://msg.example/all/", auth: "nip98" };
+    const b = createBroker({ native: { ...native(), http }, session: "s", applet: { name: "People", subject: "v\u0000p" }, services: [people, all], hubs: [], emit: () => {} });
+    try {
+      expect((await b.fetch({ service: "people", path: "ana" })).status).toBe(200);
+      expect((await b.fetch({ service: "people", path: "ana", method: "head" })).status).toBe(200);
+      for (const method of ["POST", "put", "PATCH", "DELETE"]) await expect(b.fetch({ service: "people", path: "ana", method, body: "{}" }), method).rejects.toMatchObject({ code: "out_of_scope" });
+      // without methods, as before: any of them
+      expect((await b.fetch({ service: "all", path: "x", method: "DELETE" })).status).toBe(200);
+      expect(sent).toEqual([{ method: "GET", path: "ana" }, { method: "HEAD", path: "ana" }, { method: "DELETE", path: "x" }]);
+    } finally { b.close(); }
+  });
+});
+
 describe("files: the bytes as the applet gives them; cleaning is its own call (T-476)", () => {
   it("hands the native side the upload's bytes unchanged, fitting the server only when asked, and cleanImage's answer back as bytes", async () => {
     const n = native();

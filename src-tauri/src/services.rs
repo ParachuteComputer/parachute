@@ -184,7 +184,9 @@ pub enum ServiceKind {
     /// `join` (docs/design/KEYRING.md "Joining a network"): a JSON body whose `field` is one of its ops asks to join a
     /// private network, signed with the person's key only after this device's `join` level (levels.rs).
     /// `program`: what an `auth: "program"` service signs in for (program.rs), and only then.
-    Http { auth: Auth, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
+    /// `methods`: the only methods a request may use (upper case, each once, sorted: [`methods_of`]); `None`, any of
+    /// [`METHODS`].
+    Http { auth: Auth, methods: Option<Vec<String>>, approve: Option<Approve>, join: Option<Approve>, program: Option<crate::program::Program> },
 }
 
 /// One declared service, normalised: `url` as the web side shows and keys it (a relay's without its trailing `/`, an
@@ -422,8 +424,8 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "approve", "join", "program"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, approve?, join?, program?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "methods", "approve", "join", "program"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, methods?, approve?, join?, program?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
@@ -432,6 +434,10 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 Some(Some("token")) => Auth::Token,
                 Some(Some("program")) => Auth::Program,
                 _ => return Err(bad(format!("{id}: auth is none, nip98, token or program"))),
+            };
+            let methods = match o.get("methods") {
+                None => None,
+                Some(m) => Some(methods_of(m).ok_or_else(|| bad(format!("{id}: methods is a list of some of GET, HEAD, POST, PUT, PATCH and DELETE")))?),
             };
             let ops_line = |name: &str| -> Result<Option<Approve>, Refusal> {
                 match o.get(name) {
@@ -454,6 +460,10 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             };
             let approve = ops_line("approve")?;
             let join = ops_line("join")?;
+            // an op is named in a body: narrowed to GET and HEAD, it could never send one (services.ts refuses the same)
+            if (approve.is_some() || join.is_some()) && methods.as_ref().is_some_and(|ms| ms.iter().all(|m| m == "GET" || m == "HEAD")) {
+                return Err(bad(format!("{id}: approve and join ops go in a body: methods must name one that sends one")));
+            }
             // one op, one meaning: a body can't be both an approval and a join
             if let (Some(a), Some(j)) = (&approve, &join) {
                 if a.field != j.field || a.ops.iter().any(|op| j.ops.contains(op)) {
@@ -468,9 +478,37 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 _ => None,
             };
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
-            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, approve, join, program } })
+            Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, methods, approve, join, program } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
+    }
+}
+
+/// An http service's `methods` as the web side reads them (services.ts `methodsOf`): 1 to 6 of [`METHODS`] in any ASCII case
+/// (a list of up to 12, so a name written twice in two cases still reads), made upper case, each once, sorted.
+pub fn methods_of(x: &Value) -> Option<Vec<String>> {
+    let xs = x.as_array().filter(|xs| !xs.is_empty() && xs.len() <= METHODS.len() * 2)?;
+    let mut out: Vec<String> = Vec::new();
+    for m in xs {
+        // ASCII letters only, so no case rule outside ASCII (a long s, a dotless i) can make one a method here and not there
+        let up = m.as_str().filter(|m| m.bytes().all(|b| b.is_ascii_alphabetic()))?.to_ascii_uppercase();
+        if !METHODS.contains(&up.as_str()) {
+            return None;
+        }
+        if !out.contains(&up) {
+            out.push(up);
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
+/// A request's method (upper case) against a service's `methods`.
+fn method_allowed(methods: &[String], method: &str) -> Result<(), Refusal> {
+    if methods.iter().any(|m| m == method) {
+        Ok(())
+    } else {
+        Err(scope(format!("it may send only {} requests there", methods.join(", "))))
     }
 }
 
@@ -688,22 +726,32 @@ pub fn nip98_event(keys: &Keys, url: &Url, method: &str, body: Option<&[u8]>) ->
     nip98_with(keys, url, method, body, None)
 }
 
+/// The tag only an approve op's NIP-98 carries (docs/design/KEYRING.md "The approval key"), as `JOIN_MARK` is a join
+/// op's: added only on the approve path, after this device's approvals level passed, and signed with the approval key;
+/// never on an everyday request or a join. A server that requires it knows the request came through that gate.
+pub const APPROVE_MARK: [&str; 2] = ["parachute", "approve"];
+
+/// NIP-98 for an approve op: the same event with `APPROVE_MARK` and the op.
+pub fn nip98_approve_event(keys: &Keys, url: &Url, method: &str, body: Option<&[u8]>, op: &str) -> Result<Event, Refusal> {
+    nip98_with(keys, url, method, body, Some((APPROVE_MARK, op)))
+}
+
 /// The tag only a join op's NIP-98 carries (docs/design/KEYRING.md "Joining a network"): the everyday path never adds
 /// it, and no applet signs kind 27235 itself, so an enroller that requires it knows this device's join level passed.
 pub const JOIN_MARK: [&str; 2] = ["parachute", "join"];
 
 /// NIP-98 for a join op: the same event with `JOIN_MARK` and the op.
 pub fn nip98_join_event(keys: &Keys, url: &Url, method: &str, body: Option<&[u8]>, op: &str) -> Result<Event, Refusal> {
-    nip98_with(keys, url, method, body, Some(op))
+    nip98_with(keys, url, method, body, Some((JOIN_MARK, op)))
 }
 
-fn nip98_with(keys: &Keys, url: &Url, method: &str, body: Option<&[u8]>, join: Option<&str>) -> Result<Event, Refusal> {
+fn nip98_with(keys: &Keys, url: &Url, method: &str, body: Option<&[u8]>, mark: Option<([&str; 2], &str)>) -> Result<Event, Refusal> {
     let mut tags = vec![tag(&["u", url.as_str()])?, tag(&["method", method])?, tag(&["nonce", &random_nonce()])?];
     if let Some(b) = body {
         tags.push(tag(&["payload", &sha256_hex(b)])?);
     }
-    if let Some(op) = join {
-        tags.push(tag(&[JOIN_MARK[0], JOIN_MARK[1], op])?);
+    if let Some((m, op)) = mark {
+        tags.push(tag(&[m[0], m[1], op])?);
     }
     sign(keys, EventBuilder::new(Kind::from(HTTP_AUTH_KIND), "").tags(tags))
 }
@@ -1254,9 +1302,13 @@ impl Broker {
         Ok(ev)
     }
 
-    /// Which key a request would be signed with (the command takes the device unlock before an approval).
+    /// Which key a request would be signed with (the command takes the device unlock before an approval). A method its
+    /// `methods` doesn't name is refused here too, so no unlock or passcode is asked for a request that can't go.
     pub fn http_role(&self, session: &str, service: &str, req: &HttpReq) -> Result<Role, Refusal> {
         let call = self.call(session, service)?;
+        if let ServiceKind::Http { methods: Some(ms), .. } = &call.service.kind {
+            method_allowed(ms, &req.method.to_ascii_uppercase())?;
+        }
         match &call.service.kind {
             ServiceKind::Http { auth: Auth::Nip98, approve, join, .. } => {
                 let body = req.body.as_deref().map(decode_body).transpose()?;
@@ -1271,13 +1323,17 @@ impl Broker {
     /// and must be the one the caller took the keys for.
     pub async fn http(&self, keys: &Keys, role: &Role, session: &str, service: &str, req: &HttpReq) -> Result<HttpRes, Refusal> {
         let call = self.call(session, service)?;
-        let (auth, approve, join, program) = match &call.service.kind {
-            ServiceKind::Http { auth, approve, join, program } => (*auth, approve.clone(), join.clone(), program.clone()),
+        let (auth, methods, approve, join, program) = match &call.service.kind {
+            ServiceKind::Http { auth, methods, approve, join, program } => (*auth, methods.clone(), approve.clone(), join.clone(), program.clone()),
             ServiceKind::Relay { .. } => return Err(scope(format!("{service} isn't an http service"))),
         };
         let method = req.method.to_ascii_uppercase();
         if !METHODS.contains(&method.as_str()) {
             return Err(scope("the method is GET, HEAD, POST, PUT, PATCH or DELETE"));
+        }
+        // narrowed by its declaration: only the methods it named (broker.ts refuses the same first)
+        if let Some(ms) = &methods {
+            method_allowed(ms, &method)?;
         }
         let url = request_url(&call.service.url, &req.path)?;
         let mut headers = reqwest::header::HeaderMap::new();
@@ -1300,7 +1356,8 @@ impl Broker {
                 self.guard(&call.hubs, &url).await?;
                 let ev = match role {
                     Role::Join(op) => nip98_join_event(keys, &url, &method, body.as_deref(), op)?,
-                    _ => nip98_event(keys, &url, &method, body.as_deref())?,
+                    Role::Approval(op) => nip98_approve_event(keys, &url, &method, body.as_deref(), op)?,
+                    Role::Everyday => nip98_event(keys, &url, &method, body.as_deref())?,
                 };
                 let with = match role {
                     Role::Everyday => String::new(),
@@ -2278,7 +2335,7 @@ mod tests {
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "https://push.example/" } })).is_ok());
         assert!(parse_service(&json!({ "id": "rooms", "kind": "nostr-relay", "url": "wss://relay.example", "notify": { "mentions": true, "gateway": "http://localhost:8790/" } })).is_ok());
         let h = parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "approve": { "field": "op", "ops": ["send.approve"] } })).unwrap();
-        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
+        assert_eq!(h.kind, ServiceKind::Http { auth: Auth::Nip98, methods: None, approve: Some(Approve { field: "op".into(), ops: vec!["send.approve".into()] }), join: None, program: None });
         for bad in [
             json!({ "rooms": [] }), json!({ "rooms": [{ "id": "a b", "name": "x" }] }), json!({ "rooms": [{ "id": "a", "name": "x" }, { "id": "a", "name": "y" }] }),
             json!({ "approvals": { "from": [] } }), json!({ "approvals": { "from": ["npub1x"] } }), json!({ "approvals": { "from": [uni, uni] } }),
@@ -2396,4 +2453,183 @@ mod tests {
         assert_eq!(http_role(None, Some(b"op=send.approve")).unwrap(), Role::Everyday, "no approve: as before");
     }
 
+
+    // ── T-676: methods, and the approve op's mark ──
+
+    #[test]
+    fn methods_are_read_as_the_web_side_reads_them() {
+        let svc = |m: Value| parse_service(&json!({ "id": "people", "kind": "http", "url": "https://msg.example/msg/v1/people/", "auth": "nip98", "methods": m }));
+        let methods = |m: Value| match svc(m).unwrap().kind {
+            ServiceKind::Http { methods, .. } => methods,
+            _ => panic!(),
+        };
+        assert_eq!(methods(json!(["get"])), Some(vec!["GET".to_string()]));
+        assert_eq!(methods(json!(["post", "GET", "get", "Head"])), Some(vec!["GET".to_string(), "HEAD".into(), "POST".into()]));
+        let ServiceKind::Http { methods: none, .. } = parse_service(&mail()).unwrap().kind else { panic!() };
+        assert_eq!(none, None, "absent: any method, as before");
+        for bad in [json!([]), json!("GET"), json!(["TRACE"]), json!(["GET", "CONNECT"]), json!([1]), json!(["GET "]), json!(["po\u{17f}t"]), json!(null), json!(vec!["GET"; 13])] {
+            assert_eq!(code(svc(bad.clone())), "bad_service", "{bad}");
+        }
+        // only an http service has methods
+        assert_eq!(code(parse_service(&with(relay(), "methods", json!(["GET"])))), "bad_service");
+        // an approve or join op goes in a body: not with GET and HEAD only
+        let ops = |m: Value, line: &str| parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "methods": m, line: { "field": "op", "ops": ["send.approve"] } }));
+        assert_eq!(code(ops(json!(["GET", "HEAD"]), "approve")), "bad_service");
+        assert_eq!(code(ops(json!(["GET"]), "join")), "bad_service");
+        assert!(ops(json!(["GET", "POST"]), "approve").is_ok());
+    }
+
+    /// A server on this device that answers every request and keeps what each one was sent with: its method, path and
+    /// Authorization header. The hub probe's well-known paths get a 404, as a server that isn't a hub answers.
+    async fn recorder() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Option<String>)>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    let head_end = loop {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break i;
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                    let mut lines = head.split("\r\n");
+                    let mut first = lines.next().unwrap_or("").split(' ');
+                    let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
+                    let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))).collect();
+                    let len: usize = headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+                    while buf.len() < head_end + 4 + len {
+                        let n = sock.read(&mut chunk).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let status = if path.starts_with("/.well-known/") {
+                        "404 Not Found"
+                    } else {
+                        kept.lock().unwrap().push((method, path, headers.iter().find(|(k, _)| k == "authorization").map(|(_, v)| v.clone())));
+                        "200 OK"
+                    };
+                    let _ = sock.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 2\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nok").as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), seen)
+    }
+
+    /// The NIP-98 event a request was sent with, read back from its Authorization header.
+    fn sent_event(auth: &Option<String>) -> Event {
+        let b64 = auth.as_deref().and_then(|a| a.strip_prefix("Nostr ")).expect("signed");
+        let ev: Event = serde_json::from_slice(&B64.decode(b64).unwrap()).unwrap();
+        assert!(ev.verify().is_ok());
+        ev
+    }
+    fn marks(ev: &Event) -> Vec<Vec<String>> {
+        ev.tags.iter().map(|t| t.as_slice().to_vec()).filter(|t| t.first().map(String::as_str) == Some("parachute")).collect()
+    }
+
+    #[tokio::test]
+    async fn only_an_approve_ops_request_carries_the_approve_mark_signed_with_the_approval_key() {
+        let (origin, seen) = recorder().await;
+        let everyday = Keys::generate();
+        let approval = crate::approvals::approval_role(Keys::generate());
+        let approval_keys = crate::approvals::for_approve_op(&approval);
+        assert_ne!(everyday.public_key(), approval_keys.public_key());
+        let svc = json!({ "id": "mail", "kind": "http", "url": format!("{origin}/api/"), "auth": "nip98",
+            "approve": { "field": "op", "ops": ["send.approve"] }, "join": { "field": "op", "ops": ["mesh.join"] } });
+        let b = Broker::new(dir("approve-mark")).unwrap();
+        b.open(&everyday, "s1", &applet(), &[svc], &[]).unwrap();
+        let req = |m: &str, body: Option<&str>| HttpReq { method: m.into(), path: "op".into(), body: body.map(|x| B64.encode(x)), ..Default::default() };
+
+        // everyday: a GET, a POST with no op, and a POST naming an op it didn't declare
+        for r in [req("GET", None), req("POST", Some(r#"{"op":"send.draft"}"#)), req("POST", Some(r#"{"x":1}"#))] {
+            let role = b.http_role("s1", "mail", &r).unwrap();
+            assert_eq!(role, Role::Everyday);
+            assert_eq!(b.http(&everyday, &role, "s1", "mail", &r).await.unwrap().status, 200);
+        }
+        // the approve op, as svc_http sends it: in that role, with the approval key
+        let approve = req("POST", Some(r#"{"op":"send.approve","opId":"x"}"#));
+        let role = b.http_role("s1", "mail", &approve).unwrap();
+        assert_eq!(role, Role::Approval("send.approve".into()));
+        b.http(approval_keys, &role, "s1", "mail", &approve).await.unwrap();
+        // the join op: the person's key, its own mark
+        let join = req("POST", Some(r#"{"op":"mesh.join"}"#));
+        let role = b.http_role("s1", "mail", &join).unwrap();
+        assert_eq!(role, Role::Join("mesh.join".into()));
+        b.http(&everyday, &role, "s1", "mail", &join).await.unwrap();
+        // an approve op's body sent as everyday is refused before anything goes (the role is worked out again)
+        assert_eq!(code(b.http(&everyday, &Role::Everyday, "s1", "mail", &approve).await), "refused");
+
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        for (i, (method, path, auth)) in seen.iter().enumerate() {
+            let ev = sent_event(auth);
+            assert_eq!(path, "/api/op");
+            assert!(ev.tags.iter().any(|t| t.as_slice() == ["method", method.as_str()]));
+            match i {
+                0..=2 => {
+                    assert!(marks(&ev).is_empty(), "an everyday request carries no parachute mark: {:?}", marks(&ev));
+                    assert_eq!(ev.pubkey, everyday.public_key());
+                }
+                3 => {
+                    assert_eq!(marks(&ev), vec![vec!["parachute".to_string(), "approve".into(), "send.approve".into()]]);
+                    assert_eq!(ev.pubkey, approval_keys.public_key(), "signed with the approval key");
+                }
+                _ => {
+                    assert_eq!(marks(&ev), vec![vec!["parachute".to_string(), "join".into(), "mesh.join".into()]], "a join carries its own mark, never approve's");
+                    assert_eq!(ev.pubkey, everyday.public_key());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_marks_are_each_their_own() {
+        let k = Keys::generate();
+        let url = Url::parse("https://mail.example/api/op").unwrap();
+        let a = nip98_approve_event(&k, &url, "POST", Some(b"{}"), "send.approve").unwrap();
+        assert_eq!(marks(&a), vec![vec!["parachute".to_string(), "approve".into(), "send.approve".into()]]);
+        assert!(a.verify().is_ok());
+        assert_eq!(marks(&nip98_join_event(&k, &url, "POST", Some(b"{}"), "mesh.join").unwrap()), vec![vec!["parachute".to_string(), "join".into(), "mesh.join".into()]]);
+        assert!(marks(&nip98_event(&k, &url, "POST", Some(b"{}")).unwrap()).is_empty());
+        assert_ne!(APPROVE_MARK, JOIN_MARK);
+    }
+
+    #[tokio::test]
+    async fn a_narrowed_service_sends_only_the_methods_it_named() {
+        let (origin, seen) = recorder().await;
+        let k = Keys::generate();
+        let svc = json!({ "id": "people", "kind": "http", "url": format!("{origin}/msg/v1/people/"), "auth": "nip98", "methods": ["GET", "head"] });
+        let all = json!({ "id": "all", "kind": "http", "url": format!("{origin}/all/"), "auth": "none" });
+        let b = Broker::new(dir("methods")).unwrap();
+        b.open(&k, "s1", &applet(), &[svc, all], &[]).unwrap();
+        let req = |m: &str| HttpReq { method: m.into(), path: "ana".into(), ..Default::default() };
+        for m in ["POST", "put", "PATCH", "DELETE"] {
+            // refused when the role is worked out, before any unlock or passcode (svc_http), and again when sent
+            assert_eq!(code(b.http_role("s1", "people", &req(m))), "out_of_scope", "{m}");
+            assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "people", &req(m)).await), "out_of_scope", "{m}");
+        }
+        assert_eq!(b.http_role("s1", "people", &req("get")).unwrap(), Role::Everyday);
+        assert!(b.log_lines("vault:home/rooms@abc").is_empty(), "nothing was signed for a refused method");
+        assert_eq!(b.http(&k, &Role::Everyday, "s1", "people", &req("get")).await.unwrap().status, 200);
+        assert_eq!(b.http(&k, &Role::Everyday, "s1", "people", &req("HEAD")).await.unwrap().status, 200);
+        // without methods, any of them, as before
+        assert_eq!(b.http(&k, &Role::Everyday, "s1", "all", &req("DELETE")).await.unwrap().status, 200);
+        let sent: Vec<(String, String)> = seen.lock().unwrap().iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
+        assert_eq!(sent, vec![("GET".into(), "/msg/v1/people/ana".into()), ("HEAD".into(), "/msg/v1/people/ana".into()), ("DELETE".into(), "/all/ana".into())]);
+    }
 }

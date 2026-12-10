@@ -84,7 +84,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
       </> });
       continue;
     }
-    const at = /^As you on (.+)$/.exec(l.lead)?.[1] ?? /^Sends requests to (.+)$/.exec(l.lead)?.[1] ?? null;
+    const at = /^As you on (.+)$/.exec(l.lead)?.[1] ?? /^Sends (?:only [A-Z, ]+(?: and [A-Z]+)? )?requests to (.+)$/.exec(l.lead)?.[1] ?? null;
     const host = at ? at.split(" ")[0] : "";
     const [mark, title] = at ? ["◉", l.lead.startsWith("As you") ? `Act as you on ${host}` : `Reach ${host}`]
       : l.lead.startsWith("High risk") ? ["⚑", "Answer approvals as you"]

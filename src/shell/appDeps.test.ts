@@ -196,3 +196,85 @@ describe("app.signInAgain", () => {
     } finally { frame.remove(); }
   });
 });
+
+// T-676: an applet opens another at a place. Through a real session, with the shell's own answer (its tap check), and
+// read back as the screen reads it (notifyLink.ts launchOf): what the opener named is what the other applet hears.
+describe("app.open at a place", () => {
+  async function setup() {
+    const { createSession } = await import("../applet/session");
+    const { createRouter } = await import("../applet/router");
+    const { createAppModule } = await import("../applet/modules/app");
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    frame.getClientRects = () => [{}] as unknown as DOMRectList;
+    frame.focus();
+    let active = true;
+    Object.defineProperty(navigator, "userActivation", { configurable: true, get: () => ({ isActive: active }) });
+    const went: string[] = [];
+    const posts: { id?: string; result?: unknown; error?: { code: string } }[] = [];
+    const session = createSession({ post: (m) => posts.push(m as never), router: createRouter([createAppModule(["open"], appDeps((h) => went.push(h), () => frame, { pick: async () => [] }))]), grant: {} as never, now: () => 0 });
+    let n = 0;
+    const open = async (params: unknown) => {
+      const id = `o${n++}`;
+      session.handle({ uni: 1, id, ns: "app", method: "open", params });
+      await new Promise((r) => setTimeout(r, 0));
+      return posts.find((p) => p.id === id)!;
+    };
+    return { open, went, wearOff: () => { active = false; }, done: () => frame.remove() };
+  }
+  const APPLET = "/v/home/a/01KA3Z9V6B2W8XQJ4M7N5P0R1S";
+  const ev = "b".repeat(64);
+
+  it("hands the other applet its room, message, record and thread, exactly as named", async () => {
+    const { launchOf } = await import("../services/notifyLink");
+    const s = await setup();
+    try {
+      const launch = { room: "garden-1", event: ev, record: "People/Ana María & co?x=1#y", thread: "t/42 é ✓" };
+      expect((await s.open({ href: APPLET, launch })).result).toBe(true);
+      expect(s.went).toHaveLength(1);
+      const at = new URL(s.went[0], "http://app.invalid");
+      expect(at.pathname).toBe(APPLET);
+      expect(launchOf(at.searchParams)).toEqual(launch);
+      // one slot alone (an item-level place with no room)
+      expect((await s.open({ href: APPLET, launch: { record: "01KA" } })).result).toBe(true);
+      expect(launchOf(new URL(s.went[1], "http://app.invalid").searchParams)).toEqual({ record: "01KA" });
+    } finally { s.done(); }
+  });
+
+  it("as before: an href alone, and a room in its query", async () => {
+    const { launchOf } = await import("../services/notifyLink");
+    const s = await setup();
+    try {
+      expect((await s.open({ href: APPLET })).result).toBe(true);
+      expect((await s.open({ href: `${APPLET}?room=garden-1&event=${ev}` })).result).toBe(true);
+      expect(s.went).toEqual([APPLET, `${APPLET}?room=garden-1&event=${ev}`]);
+      expect(launchOf(new URL(s.went[1], "http://app.invalid").searchParams)).toEqual({ room: "garden-1", event: ev });
+    } finally { s.done(); }
+  });
+
+  it("only during a tap", async () => {
+    const s = await setup();
+    try {
+      s.wearOff();
+      expect((await s.open({ href: APPLET, launch: { room: "garden-1" } })).result).toBe(false);
+      expect(s.went).toEqual([]);
+    } finally { s.done(); }
+  });
+
+  it("refuses a launch that isn't plain slots of plain words, and goes nowhere", async () => {
+    const s = await setup();
+    try {
+      for (const launch of [{}, { room: "garden-1", x: "y" }, { room: 1 }, { record: ["a"] }, { record: "" }, { record: "a".repeat(201) }, { thread: "a\u0000b" }, { thread: "a\nb" },
+        { record: "a\u007fb" }, { record: "a\u0085b" }, { thread: "\ud800" }, { thread: "a\u202eb" }, { record: "a\u200bb" }, { thread: "a\u2028b" }, { record: undefined }, { record: undefined, thread: undefined }, { room: "a b" }, { room: "garden-1", event: "nope" }, { event: ev }, null, "room=x", ["room"]]) {
+        const r = await s.open({ href: APPLET, launch });
+        expect(r.error?.code, JSON.stringify(launch)).toBe("bad_params");
+      }
+      // only to an applet's own address, without a query of its own
+      for (const href of ["/", "/v/home", "/v/home/n/01X", `${APPLET}?room=a`]) expect((await s.open({ href, launch: { room: "garden-1" } })).error?.code, href).toBe("bad_params");
+      expect((await s.open({ href: APPLET, launch: { room: "garden-1" }, x: 1 })).error?.code).toBe("bad_params");
+      expect(s.went).toEqual([]);
+      // at the longest, it goes
+      expect((await s.open({ href: APPLET, launch: { record: "a".repeat(200), thread: "z".repeat(200) } })).result).toBe(true);
+    } finally { s.done(); }
+  });
+});

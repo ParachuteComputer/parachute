@@ -186,6 +186,8 @@ export function createBroker(opts: { native: Native; session: string; applet: { 
       const s = httpOf(p.service);
       const method = (p.method ?? "GET").toUpperCase();
       if (!METHODS.includes(method)) throw new BrokerError("bad_params", "that method isn't one a service takes");
+      // narrowed by its declaration (`methods`, docs/design/SERVICES.md): services.rs refuses the same
+      if (s.methods && !s.methods.includes(method)) throw new BrokerError("out_of_scope", `it may send only ${s.methods.join(", ")} requests there`);
       const url = requestUrl(s, p.path);
       if (!url.ok) throw new BrokerError("out_of_scope", url.error);
       const headers: Record<string, string> = {};

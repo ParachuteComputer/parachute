@@ -109,8 +109,11 @@ export function e2eNative(secretHex: string): Native {
       if (s.kind === "http" && s.auth === "nip98") {
         const tags = [["u", url], ["method", req.method], ["nonce", crypto.randomUUID()]];
         if (body?.length) tags.push(["payload", await sha256(body)]);
-        // a join op's carries the join mark (services.rs JOIN_MARK)
-        if (s.join && body?.length) { try { const j = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>; const op = j[s.join.field]; if (typeof op === "string" && s.join.ops.includes(op)) tags.push(["parachute", "join", op]); } catch { /* not JSON */ } }
+        // an approve op's carries the approve mark, a join op's the join mark (services.rs APPROVE_MARK, JOIN_MARK): here
+        // after the gate above, as Rust's; signed with the one test key, where Rust signs an approve op with the approval key
+        for (const [line, mark] of [[s.approve, "approve"], [s.join, "join"]] as const) {
+          if (line && body?.length) { try { const j = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>; const op = j[line.field]; if (typeof op === "string" && line.ops.includes(op)) tags.push(["parachute", mark, op]); } catch { /* not JSON */ } }
+        }
         const ev = sign(27235, "", tags); headers.authorization = authHeader(ev); log(session, service, `${req.method} ${new URL(url).pathname}`, ev.id);
       } else if (s.kind === "http" && s.auth === "program" && s.program) {
         // Techne's program sign-in: a token for this applet and this scope, kept for the session, then the request
