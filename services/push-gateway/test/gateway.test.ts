@@ -233,6 +233,8 @@ test("pushes to one endpoint leave in the order they were sent, a failed seal ho
   const [m] = matches(msg(), relay, [reg({ endpoint, keys: d.keys })], members);
   const offCurve = { ...d.keys, p256dh: b64u.encode(new Uint8Array([4, ...new Uint8Array(64).fill(1)])) };
   const pusher = new Pusher({ allowLoopback: false, log: () => {}, gone: () => {} });
+  // the field the transport is (renamed, this would stub nothing and push to the network)
+  assert.equal(typeof (pusher as unknown as { unifiedpush?: Sender }).unifiedpush, "function");
   (pusher as unknown as { unifiedpush: Sender }).unifiedpush = async (_reg, sealed) => {
     order.push(JSON.parse(new TextDecoder().decode(decrypt(sealed, d.priv, d.auth))).event);
     return 201;
