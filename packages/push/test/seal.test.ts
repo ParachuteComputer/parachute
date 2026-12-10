@@ -58,9 +58,11 @@ test(`sealed by default to exactly ${SEALED_BYTES} bytes, whatever it carries, a
     assert.equal(dec(nodeOpen(sealed, r.privateRaw, b64u.decode(r.keys.auth))), text, "the gateway's old decryptor opens it");
   }
   await assert.rejects(seal(enc("x".repeat(RECORD)), r.keys), /too long/, "one byte over: refused, never a second size");
-  // unpadded, still one record within the header's rs
-  assert.equal((await seal(new Uint8Array(4096 - 17), r.keys, { pad: null })).byteLength, 86 + 4096);
-  await assert.rejects(seal(new Uint8Array(4096 - 16), r.keys, { pad: null }), /too long/);
+  // unpadded or padded wider, never past the 4,096 bytes a push service must take
+  assert.equal((await seal(new Uint8Array(3993), r.keys, { pad: null })).byteLength, 4096);
+  await assert.rejects(seal(new Uint8Array(3994), r.keys, { pad: null }), /too long/);
+  assert.equal((await seal(enc("x"), r.keys, { pad: 3994 })).byteLength, 4096);
+  await assert.rejects(seal(enc("x"), r.keys, { pad: 3995 }), /pad is/);
 });
 
 test("opens only with the receiver's own keys; a changed byte doesn't open", async () => {

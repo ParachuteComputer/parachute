@@ -65,7 +65,7 @@ test("postPush: aes128gcm, TTL, Urgency, Topic and VAPID headers; no redirect fo
     answer = 302;
     const n = seen.length;
     const r = await postPush({ endpoint, body, allowLoopback: true });
-    assert.deepEqual(r, { outcome: "rejected", status: 0, error: "redirected" }, "a redirect is refused, not retried");
+    assert.deepEqual(r, { outcome: "rejected", status: 302, error: "redirected" }, "a redirect is refused, not retried");
     assert.equal(seen.length, n + 1, "the redirect's target is never asked");
     // refused before any request: a bad endpoint, topic, urgency or TTL
     assert.equal((await postPush({ endpoint, body })).outcome, "rejected", "http without allowLoopback");

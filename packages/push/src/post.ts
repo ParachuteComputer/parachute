@@ -51,7 +51,7 @@ export async function postPush(o: PostOptions): Promise<{ outcome: Outcome; stat
     await res.body?.cancel().catch(() => {});
     // a redirect (a 3xx, or a browser's opaque one) is refused, and not worth retrying: the push service isn't where the
     // person registered
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) return { outcome: "rejected", status: 0, error: "redirected" };
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) return { outcome: "rejected", status: res.status, error: "redirected" };
     return { outcome: classify(res.status), status: res.status };
   } catch {
     // no answer, or a timeout

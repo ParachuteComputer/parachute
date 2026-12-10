@@ -35,6 +35,7 @@ import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
 import { person } from "../e2e/services/client.ts";
 import { checkCard, makeCard, openAnswer, replyWrap, sealPub } from "../src/services/e2eCards.ts";
 import { b64u } from "../packages/push/src/index.ts";
+// the gateway's tests keep this decryptor (Node's crypto, written apart from the package): moving it moves this import
 import { decrypt } from "../services/push-gateway/test/decrypt.ts";
 import { parseFeed } from "../src/shell/feed.ts";
 

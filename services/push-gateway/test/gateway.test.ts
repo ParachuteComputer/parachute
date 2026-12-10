@@ -227,6 +227,22 @@ test("a push is sealed, carries no words, and a gone endpoint is unregistered", 
   srv.close();
 });
 
+test("pushes to one endpoint leave in the order they were sent, a failed seal holding none back", async () => {
+  const got: Buffer[] = [];
+  const srv = createServer((req, res) => { const parts: Buffer[] = []; req.on("data", (c) => parts.push(c)); req.on("end", () => { got.push(Buffer.concat(parts)); res.writeHead(201).end(); }); });
+  const port = await listenFree(srv);
+  try {
+    const endpoint = `http://localhost:${port}/upO?up=1`, d = device();
+    const [m] = matches(msg(), relay, [reg({ endpoint, keys: d.keys })], members);
+    const offCurve = { ...d.keys, p256dh: b64u.encode(new Uint8Array([4, ...new Uint8Array(64).fill(1)])) };
+    const pusher = new Pusher({ allowLoopback: true, log: () => {}, gone: () => {} });
+    const sent = await Promise.all(Array.from({ length: 10 }, (_, i) => pusher.send(reg({ endpoint, keys: i === 4 ? offCurve : d.keys }), { ...m.push, event: `e${i}` })));
+    assert.deepEqual(sent, ["sent", "sent", "sent", "sent", "failed", "sent", "sent", "sent", "sent", "sent"]);
+    const order = got.map((b) => JSON.parse(new TextDecoder().decode(decrypt(new Uint8Array(b), d.priv, d.auth))).event);
+    assert.deepEqual(order, ["e0", "e1", "e2", "e3", "e5", "e6", "e7", "e8", "e9"]);
+  } finally { srv.close(); }
+});
+
 test("the HTTP side: registers with the person's own signature over the gateway's own URL, once", async () => {
   const g = createGateway({ url: "http://push.test/", relays: [relay], secret: generateSecretKey(), file: null, allowLoopback: false, log: () => {} });
   const at = `http://127.0.0.1:${await listenFree(g.server)}`;

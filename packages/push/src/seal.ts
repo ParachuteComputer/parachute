@@ -13,6 +13,8 @@ export const TAG = 16;
 export const SEALED_BYTES = HEADER + RECORD + TAG;
 /** The record size the header states (as the gateway always sent): the one record fits well inside it. */
 export const RS = 4096;
+/** The most a push service must take (RFC 8030 §7.2, RFC 8291 §4): 4,096 bytes of payload, header and tag included. */
+export const MAX_SEALED = 4096;
 
 /** A receiver's keys as a registration (a browser's PushSubscription, the UnifiedPush connector) carries them: an
  *  uncompressed P-256 point and a 16-byte secret, base64url. */
@@ -57,9 +59,9 @@ export async function seal(plaintext: Uint8Array, keys: Keys | { p256dh: Uint8Ar
   const uaPublic = asBytes(keys.p256dh), auth = asBytes(keys.auth);
   if (uaPublic.length !== 65 || uaPublic[0] !== 4 || auth.length !== 16) throw new TypeError("keys are a 65-byte P-256 point and a 16-byte secret");
   const pad = opts.pad === undefined ? RECORD : opts.pad;
-  if (pad !== null && (!Number.isInteger(pad) || pad < 1 || pad + TAG > RS)) throw new RangeError(`pad is a record length from 1 to ${RS - TAG}`);
+  if (pad !== null && (!Number.isInteger(pad) || pad < 1 || HEADER + pad + TAG > MAX_SEALED)) throw new RangeError(`pad is a record length from 1 to ${MAX_SEALED - HEADER - TAG}`);
   if (pad !== null && plaintext.length + 1 > pad) throw new RangeError(`plaintext too long for one record of ${pad} bytes (at most ${pad - 1})`);
-  if (pad === null && plaintext.length + 1 + TAG > RS) throw new RangeError(`plaintext too long for one record (at most ${RS - TAG - 1} bytes)`);
+  if (pad === null && HEADER + plaintext.length + 1 + TAG > MAX_SEALED) throw new RangeError(`plaintext too long for one push (at most ${MAX_SEALED - HEADER - TAG - 1} bytes)`);
   const record = new Uint8Array(pad ?? plaintext.length + 1);
   record.set(plaintext);
   record[plaintext.length] = 2;
