@@ -65,7 +65,7 @@ test.describe("a record of a built-in type this app doesn't know (G8)", () => {
     // Vault's notes: the vault opens, and this record isn't among them (Parachute's own, src/vault/notes.ts isHousekeeping)
     await page.goto("/vault");
     const v = vaultUi(page);
-    await expect(v.getByText("Welcome")).toBeVisible();
+    await expect(v.getByText("Welcome", { exact: true })).toBeVisible();
     await expect(v.getByText("Garden ping")).toHaveCount(0);
     await expect(v.getByText(FOLDER)).toHaveCount(0);
 
