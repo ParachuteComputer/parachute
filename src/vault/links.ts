@@ -96,7 +96,8 @@ function hydrated(list: unknown[], self: string | null): Links {
 const unresolvedAdd = (l: Links, u: Unresolved) => { if (!l.unresolved.some((x) => x.relationship === u.relationship && x.via === u.via && x.written === u.written)) l.unresolved.push(u); };
 
 /** Schema 35 (D11): `{out, in}`, each up to 12 groups `{relationship, via, label?, count, more?, items[≤5]}`, then
- *  `also: {relationships: n}`; an item is the far end in brief (`id`, `path`, `title`, `written`, `state`, `metadata?`).
+ *  `also: {relationships: n}`; an item is the far end in brief (`id`, `path` or §4.1's `to`/`from`, `types`, `title`,
+ *  `written`, `state`, `metadata?`). An item without `types` or a path can't be judged (A5) and is left out by readers.
  *  An item with no record behind it (no `id`), and the §4.1 `unresolved` list, are links by their words alone. */
 function grouped(links: Record<string, unknown>, self: string | null): Links {
   const out: Links = { rows: [], unresolved: [], groups: [], also: { out: 0, in: 0 } };
@@ -117,11 +118,13 @@ function grouped(links: Record<string, unknown>, self: string | null): Links {
         }
         if (it.id === self) { group.count--; continue; }
         group.shown++;
-        out.rows.push({ dir, id: it.id, path: typeof it.path === "string" ? it.path : null, relationship,
+        // the far end's path: `path`, or §4.1's `to` (outbound) / `from` (inbound)
+        const path = strOf(it.path) ?? strOf(dir === "out" ? it.to : it.from) ?? null;
+        out.rows.push({ dir, id: it.id, path, relationship,
           ...(strOf(it.title) ? { title: it.title as string } : {}), ...(via ? { via } : {}), ...(written ? { written } : {}),
           ...(plain(it.metadata) && Object.keys(it.metadata).length ? { metadata: it.metadata } : {}),
           // described only with its types said (a trust type can sit at any path) and its path: else left out (A5)
-          types: strs(it.types), tags: strs(it.tags), described: Array.isArray(it.types) && typeof it.path === "string" && !!it.path });
+          types: strs(it.types), tags: strs(it.tags), described: Array.isArray(it.types) && path !== null });
       }
     }
     // `also` per direction, or once for both (§4.1 wrote it once)

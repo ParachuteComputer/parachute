@@ -85,6 +85,11 @@ describe("linksOf: include_links in each shape", () => {
     expect(l.groups).toEqual([{ dir: "out", relationship: "wikilink", via: "body", count: 2, more: false, shown: 2 }]);
     expect(l.unresolved).toEqual([{ relationship: "wikilink", via: "body", written: "Nowhere" }]);
   });
+  it("§4.1's to / from name the far end's path as well as path does", () => {
+    const l = linksOf({ id: "a", links: { out: [{ relationship: "wikilink", via: "body", count: 1, items: [{ id: "b", to: "Projects/X", types: ["project"] }] }],
+      in: [{ relationship: "author", via: "field", count: 1, items: [{ id: "c", from: "Books/Y", types: ["book"] }] }] } }, "v35")!;
+    expect(l.rows.map((r) => [r.dir, r.path, r.described])).toEqual([["out", "Projects/X", true], ["in", "Books/Y", true]]);
+  });
   it("one shape is never read as the other: the shape is the caller's to say", () => {
     expect(linksOf({ id: "a", links: grouped }, "hydrated")).toBeNull();
     expect(linksOf({ id: "a", links: hydrated }, "v35")).toBeNull();

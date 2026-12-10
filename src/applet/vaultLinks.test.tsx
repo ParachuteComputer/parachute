@@ -88,6 +88,49 @@ describe("Vault: a record's links and references", () => {
     expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
   });
 
+  it("an entry holding [[ or ]] that isn't one whole link makes the list shown, not edited (a save would split or join it)", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: ["Odd/x[[y", "Journal/@November 21, 2026"] } };
+    render(<Vault />);
+    const fields = await screen.findByLabelText("Fields");
+    await waitFor(() => expect(fields.textContent).toContain("x[[y, @November 21, 2026"));
+    expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
+  it("a reference to many held as one string with a comma is shown, not edited: two paths, or one holding a comma, isn't known", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "People/ada, People/bob" } };
+    render(<Vault />);
+    const fields = await screen.findByLabelText("Fields");
+    // shown as written: both, never only the last one's name
+    await waitFor(() => expect(fields.textContent).toContain("People/ada, People/bob"));
+    expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
+  it("a reference to many held as one string is a list of one: a save adds to it; one whole [[…]] with a comma stays editable", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "People/Luigi" } };
+    render(<Vault />);
+    const box = await screen.findByLabelText("translators") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("People/Luigi"));
+    fireEvent.change(box, { target: { value: "People/Luigi, People/ada" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(updateFn).toHaveBeenCalled());
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["People/Luigi", "People/ada"] } });
+    cleanup();
+    rec = { ...BOOK_35, fields: { ...BOOK_35.fields, translators: "[[Journal/@November 21, 2026]]" } };
+    render(<Vault />);
+    const again = await screen.findByLabelText("translators") as HTMLInputElement;
+    await waitFor(() => expect(again.value).toBe("[[Journal/@November 21, 2026]]"));
+  });
+
+  it("schema 34: [[path]] typed into an empty reference list is saved as the bare path", async () => {
+    rec = { ...BOOK_34, fields: { author: "People/ada" } };
+    render(<Vault />);
+    const box = await screen.findByLabelText("translators") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "[[Journal/@November 21, 2026]], [[People/ada|Ada]]" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(updateFn).toHaveBeenCalled());
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["Journal/@November 21, 2026", "People/ada"] } });
+  });
+
   it("schema 35: titles, not paths; a link by its words alone; the count past what was sent; references by name", async () => {
     rec = BOOK_35;
     render(<Vault />);
