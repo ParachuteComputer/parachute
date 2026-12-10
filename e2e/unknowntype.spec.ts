@@ -28,14 +28,18 @@ test.describe("a record of a built-in type this app doesn't know (G8)", () => {
   test.beforeEach(async () => { test.skip(!(await onV34(hub())), "Parachute's own types are schema 34's"); });
   test.afterAll(async () => {
     if (!(await onV34(hub()))) return;
-    // the type a newer engine would have had first, so a failed delete below leaves no row of it in the shared vault
-    const d = vaultDb();
-    d.prepare("DELETE FROM record_types WHERE type_name = ?").run(TYPE);
-    d.prepare("DELETE FROM types WHERE name = ?").run(TYPE);
-    const left = d.prepare("SELECT count(*) AS n FROM types WHERE name = ?").get(TYPE) as { n: number };
-    d.close();
-    expect(left.n).toBe(0);
-    for (const id of made.splice(0)) await api(hub(), "DELETE", `records/${id}`);
+    try {
+      // the type a newer engine would have had first, so a failed delete below leaves no row of it in the shared vault
+      const d = vaultDb();
+      d.prepare("DELETE FROM record_types WHERE type_name = ?").run(TYPE);
+      d.prepare("DELETE FROM types WHERE name = ?").run(TYPE);
+      const left = d.prepare("SELECT count(*) AS n FROM types WHERE name = ?").get(TYPE) as { n: number };
+      d.close();
+      expect(left.n).toBe(0);
+    } finally {
+      // each record goes on its own: one that fails to delete doesn't keep the rest
+      for (const id of made.splice(0)) await api(hub(), "DELETE", `records/${id}`).catch((e: unknown) => console.warn(`records/${id} not deleted: ${e}`));
+    }
   });
 
   test("the engine refuses it today; planted as a newer one leaves it, Vault's notes leave it out and it opens by its address", async ({ page }) => {

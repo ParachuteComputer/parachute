@@ -522,6 +522,14 @@ pub fn http_notify(n: &Value, url: &Url, auth: &Auth) -> Result<HttpNotify, Stri
     Ok(HttpNotify { gateway: gateway.as_str().to_string(), detail })
 }
 
+/// The push gateway an http service's `notify` names (or its default, `<url>push/`), for the hub check; `None` when it
+/// declares no `notify` (or isn't an http service). `raw` already passed [`parse_service`] as `s`.
+fn notify_gateway(raw: &Value, s: &Service) -> Option<Url> {
+    let ServiceKind::Http { auth, .. } = &s.kind else { return None };
+    let n = raw.get("notify")?;
+    http_notify(n, &Url::parse(&s.url).ok()?, auth).ok().and_then(|n| Url::parse(&n.gateway).ok())
+}
+
 /// An http service's `methods` as the web side reads them (services.ts `methodsOf`): 1 to 6 of [`METHODS`] in any ASCII case
 /// (a list of up to 12, so a name written twice in two cases still reads), made upper case, each once, sorted.
 pub fn methods_of(x: &Value) -> Option<Vec<String>> {
@@ -1146,6 +1154,16 @@ impl Broker {
             }
             if listed.contains(&o) {
                 return Err(no("hub_listed", format!("{}: that address is one of your Parachute hubs", s.id)));
+            }
+            // its push gateway (notify.gateway) is reached as a service too: never a hub (services.ts refuses the same)
+            if let Some(g) = notify_gateway(raw, &s) {
+                let g = origin_key(&g);
+                if known.contains(&g) {
+                    return Err(no("hub_known", format!("{}: notify.gateway is a Parachute hub this device signs in to", s.id)));
+                }
+                if listed.contains(&g) {
+                    return Err(no("hub_listed", format!("{}: notify.gateway is one of your Parachute hubs", s.id)));
+                }
             }
             if by_id.insert(s.id.clone(), s).is_some() {
                 return Err(bad("a service id is named twice"));
@@ -2093,6 +2111,21 @@ mod tests {
         assert_eq!(code(b.open(&k, "s", &Applet { name: "x".into(), subject: "a\0b".into() }, &[], &[])), "bad_service");
         let seven: Vec<Value> = (0..7).map(|i| with(mail(), "id", json!(format!("m{i}")))).collect();
         assert_eq!(code(b.open(&k, "s", &applet(), &seven, &[])), "bad_service");
+    }
+
+    #[test]
+    fn opening_refuses_a_notify_gateway_on_a_hub() {
+        // services.ts refuses the same: a push gateway on a Parachute hub is the hub reached as a service
+        let k = Keys::generate();
+        let d = dir("open-notify");
+        let b = Broker::new(d.clone()).unwrap();
+        let notify = |g: &str| with(mail(), "notify", json!({ "gateway": g, "detail": "none" }));
+        assert!(b.open(&k, "s", &applet(), &[notify("https://push.example/")], &["https://hub.example".into()]).is_ok());
+        assert_eq!(code(b.open(&k, "s", &applet(), &[notify("https://HUB.example./push/")], &["https://hub.example".into()])), "hub_listed");
+        crate::door::remember_hub(&d, &Url::parse("https://known.example/").unwrap()).unwrap();
+        assert_eq!(code(b.open(&k, "s", &applet(), &[notify("https://known.example/push/")], &[])), "hub_known");
+        // the default gateway is on the service's own origin, already checked: a service on a hub is refused as before
+        assert!(b.open(&k, "s", &applet(), &[with(mail(), "notify", json!({}))], &[]).is_ok());
     }
 
     #[test]
