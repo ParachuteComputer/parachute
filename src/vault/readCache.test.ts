@@ -279,6 +279,30 @@ describe("offline, after review (T-679 0.1)", () => {
     await expect(read(NOTE)).rejects.toThrow(TypeError);
     expect(await (await read(URL_A)).text()).toContain("one");
   });
+  it("whichever name it is read by (its path, the record door) after a change by id, one note's old copy isn't answered offline", async () => {
+    const { c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    const byPath = "https://hub.example/vault/home/api/notes?id=Notes%2Ftodo", record = "https://hub.example/vault/home/api/records/r1?include_links=true";
+    await read(byPath); await read(record); await read(URL_A);
+    await read("https://hub.example/vault/home/api/notes/0193-uuid", { method: "PATCH", body: "{}" });
+    c.off = true; later();
+    await expect(read(byPath)).rejects.toThrow(TypeError);
+    await expect(read(record)).rejects.toThrow(TypeError);
+    expect(await (await read(URL_A)).text()).toContain("one");
+  });
+  it("two writes that both reached no one leave no mark: the copies answer at once again", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    c.off = true;
+    const a = read("https://hub.example/vault/home/api/notes/n1", { method: "PATCH", body: "{}" });
+    vi.setSystemTime(Date.now() + 5);
+    const b = read("https://hub.example/vault/home/api/notes/n2", { method: "PATCH", body: "{}" });
+    await expect(a).rejects.toThrow(); await expect(b).rejects.toThrow();
+    c.off = false; h.body = '["new"]'; later();
+    // answered from the copy at once (the hub asked behind it), not waited for
+    expect(await (await read(URL_A)).text()).toContain("one");
+  });
   it("a read while a write is on its way is the hub's, not the copy from before it", async () => {
     const h = { body: '["before"]' };
     let land!: () => void;
