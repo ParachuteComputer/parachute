@@ -210,8 +210,14 @@ pub fn run() {
             let _ = app;
             Ok(())
         })
-        .run(context())
-        .expect("error while running Parachute");
+        .build(context())
+        .expect("error while running Parachute")
+        .run(|_app, _event| {
+            #[cfg(target_os = "linux")]
+            if let tauri::RunEvent::Exit = _event {
+                updates::restart_into_update(_app);
+            }
+        });
 }
 
 /// The app's commands, for its own pages only: build.rs reads this list into the app's ACL manifest, and

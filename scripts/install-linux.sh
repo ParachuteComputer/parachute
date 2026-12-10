@@ -78,7 +78,7 @@ fi
 
 if [ "$mode" != file ]; then
   arch=$(uname -m)
-  [ "$arch" = x86_64 ] || die "the Parachute AppImage is built for x86_64, and this computer is $arch: build it from source (docs/INSTALL-LINUX.md)"
+  [ "$arch" = x86_64 ] || die "the Parachute AppImage is built for x86_64, and this computer is $arch: there is no Parachute for it yet"
   command -v curl >/dev/null 2>&1 || die "curl is needed to download Parachute (or pass --file with an AppImage you have)"
 fi
 
@@ -103,7 +103,10 @@ if [ "$mode" != file ]; then
       if [ "$mode" = latest ]; then what="$API/repos/$REPO/releases/latest"; else what="$API/repos/$REPO/releases?per_page=1"; fi
       json=$(fetch -H 'Accept: application/vnd.github+json' "$what") || die "couldn't reach GitHub's list of releases ($what)"
       url=$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*_amd64\.AppImage"' | head -1 | sed 's/.*"\(http[^"]*\)"$/\1/')
-      [ -n "$url" ] || die "the newest release on $REPO has no Linux AppImage yet: try --prerelease, --version, or --file"
+      if [ -z "$url" ]; then
+        [ "$mode" = latest ] && die "the newest release on $REPO has no Linux AppImage yet: try --prerelease, --version, or --file"
+        die "the newest release on $REPO, a beta included, has no Linux AppImage: try --version, or --file"
+      fi
       name=${url##*/} tag=${url%/*} tag=${tag##*/} ;;
   esac
   base="$GITHUB/$REPO/releases/download/$tag"

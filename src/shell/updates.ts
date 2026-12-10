@@ -184,7 +184,7 @@ export async function download(offer: Offer, inPlace: boolean, native: Native = 
       writeTried(handed);
       now({ kind: "installing", checked: s.checked });
     });
-    // Android installed it; it closes the app any moment (the next start says so). (The Mac restarts before this.)
+    // Android installed it; it closes the app any moment (the next start says so). (The Mac and a Linux AppImage restart before this.)
     now({ kind: "installed" });
   } catch (e) {
     if (mine !== tries) return;
