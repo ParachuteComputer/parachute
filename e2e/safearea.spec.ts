@@ -1,43 +1,92 @@
-// An open applet on a screen with safe-area insets (Android edge to edge, the Daylight DC-1) fits the screen: the page
-// itself doesn't scroll, so an applet's composer pinned to its foot (Rooms) stays in view. The body pads by the insets
-// (styles.css), so the applet screen's height leaves them out; while the keyboard is up the frame keeps no 70dvh floor.
-// Chromium here reports no insets, so the stylesheet is served with each env(safe-area-inset-*) as a fixed length.
+// An open applet's frame fills the screen flush to what's fixed at its foot (the app's bar, the update line, the
+// recording line, the screen's own edge), with no blank band under it and no page scroll, so an applet's composer
+// pinned to its foot (Rooms) sits right above the bar (T-683: Daylight showed ~100px blank at rest, more with the
+// keyboard up). Across a phone, the Daylight DC-1 both ways round, a tablet and a wide screen with the sidebar; with
+// and without safe-area insets (Android pads the WebView itself and reports none, MainActivity.kt; iOS and edge-to-edge
+// browsers report them); and as a WebView older than Chromium 108 reads the stylesheet (the Daylight DC-1): each dvh
+// declaration and each :has() rule dropped. Chromium here reports no insets, so the stylesheet is served with each
+// env(safe-area-inset-*) as a fixed length.
 import { expect, test } from "./test";
 import { VAULT } from "./hub";
+import type { Page } from "@playwright/test";
 
 test.use({ storageState: "e2e/.signed-in.json" });
 
-const INSETS = { top: 24, bottom: 34, left: 0, right: 0 };
-const withInsets = (css: string) => css.replace(/env\(safe-area-inset-(top|bottom|left|right)\)/g, (_, side: keyof typeof INSETS) => `${INSETS[side]}px`);
+type Insets = { top: number; bottom: number; left: number; right: number };
+const NONE: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
+const EDGE: Insets = { top: 24, bottom: 34, left: 0, right: 0 };
+const withInsets = (css: string, insets: Insets) => css.replace(/env\(safe-area-inset-(top|bottom|left|right)\)/g, (_, side: keyof Insets) => `${insets[side]}px`);
+/** The stylesheet as a WebView older than Chromium 108 reads it: each dvh declaration gone, each rule with :has() too. */
+const asOldWebView = (css: string) => css.replace(/([{;]\s*)[\w-]+\s*:[^;{}()]*(?:\([^;{}]*\))?[^;{}]*\ddvh\b[^;{}]*;?/g, "$1").replace(/[^{};]*:has\([^{}]*\{[^{}]*\}/g, "");
 
 /** How far the page scrolls past the screen: 0 when it fits. */
-const overflow = (page: import("@playwright/test").Page) => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
 
-for (const [where, viewport] of [["a Daylight-sized tablet", { width: 1024, height: 1280 }], ["a phone", { width: 390, height: 844 }], ["a wide screen with the sidebar", { width: 1440, height: 900 }]] as const)
-  test(`an open applet fits ${where} with safe-area insets`, async ({ page }) => {
-    let insets = false;
-    await page.route("**/*.css", async (route) => {
-      const res = await route.fetch();
-      const css = await res.text();
-      insets ||= withInsets(css) !== css;
-      await route.fulfill({ response: res, body: withInsets(css) });
-    });
-    await page.setViewportSize(viewport);
-    await page.goto(`/v/${VAULT}/a/parachute:capture`);
-    const frame = page.locator("iframe.applet-frame:visible");
-    await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
-    expect(insets).toBe(true);
-    expect(await page.evaluate(() => getComputedStyle(document.body).paddingTop)).toBe(`${INSETS.top}px`);
-    await expect.poll(() => overflow(page), "the page doesn't scroll").toBeLessThanOrEqual(0);
-    // the update line showing (its room comes out of the body's foot padding)
-    await page.evaluate(() => document.documentElement.classList.add("update-showing"));
-    await expect.poll(() => overflow(page), "nor with the update line").toBeLessThanOrEqual(0);
-    await page.evaluate(() => document.documentElement.classList.remove("update-showing"));
-    // the keyboard up: Android shrinks the WebView to what's above it and marks the root (MainActivity.kt)
-    await page.setViewportSize({ width: viewport.width, height: Math.round(viewport.height * 0.45) });
-    await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
-    await expect.poll(() => frame.evaluate((el) => getComputedStyle(el).minHeight)).toBe("0px");
-    await expect.poll(() => overflow(page), "nor with the keyboard up").toBeLessThanOrEqual(0);
-    const foot = await frame.evaluate((el) => el.getBoundingClientRect().bottom);
-    expect(foot, "the frame's foot is on screen").toBeLessThanOrEqual(page.viewportSize()!.height);
-  });
+/** The blank band between the frame's foot and the top of what's fixed at the screen's foot (the bar along the bottom,
+ *  the update or recording line), or the screen's bottom inset where nothing is: negative where the frame runs under. */
+const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
+  const h = window.innerHeight, w = window.innerWidth;
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
+  if (!frame) return NaN;
+  const tops = [...document.querySelectorAll<HTMLElement>(".home-bar, .update-line")].map((el) => el.getBoundingClientRect())
+    .filter((r) => r.height > 0 && r.width > w / 2 && r.top > h / 2).map((r) => r.top);
+  return Math.min(h - inset, ...tops) - frame.getBoundingClientRect().bottom;
+}, insetBottom);
+
+/** A line at the foot as FootLine / RecordingLine draw it (an update offered, a recording running): its class on the
+ *  root, the line in the shell. */
+const footLine = (page: Page, recording: boolean) => page.evaluate((rec) => {
+  document.querySelector(".t683-line")?.remove();
+  const line = document.createElement("aside");
+  line.className = `update-line t683-line${rec ? " recording-line" : ""}`;
+  line.textContent = rec ? "Recording 0:01" : "A newer Parachute is ready";
+  document.querySelector(".with-bar")!.append(line);
+  document.documentElement.classList.remove("update-showing", "recording-showing");
+  document.documentElement.classList.add(rec ? "recording-showing" : "update-showing");
+}, recording);
+const noFootLine = (page: Page) => page.evaluate(() => { document.querySelector(".t683-line")?.remove(); document.documentElement.classList.remove("update-showing", "recording-showing"); });
+
+const VIEWPORTS = [["a phone", 390, 844], ["the Daylight upright", 600, 800], ["the Daylight upright, larger", 800, 1066], ["a tablet", 1024, 1280],
+  ["the Daylight on its side", 1066, 800], ["a phone on its side", 844, 390], ["a wide screen with the sidebar", 1440, 900]] as const;
+
+for (const [where, width, height] of VIEWPORTS)
+  for (const [insetsName, insets] of [["", NONE], [" with safe-area insets", EDGE]] as const)
+    for (const old of [false, true])
+      test(`an open applet fills ${where}${insetsName}${old ? " in an older WebView" : ""}`, async ({ page }) => {
+        let served = false;
+        await page.route("**/*.css", async (route) => {
+          const res = await route.fetch();
+          const css = await res.text();
+          let body = withInsets(css, insets);
+          if (old) { body = asOldWebView(body); expect(body, "an older WebView's stylesheet has no dvh, no :has()").not.toMatch(/\ddvh\b|:has\(/); }
+          served ||= body !== css;
+          await route.fulfill({ response: res, body });
+        });
+        await page.setViewportSize({ width, height });
+        await page.goto(`/v/${VAULT}/a/parachute:capture`);
+        await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
+        if (old || insets !== NONE) expect(served).toBe(true);
+        expect(await page.evaluate(() => getComputedStyle(document.body).paddingTop)).toBe(`${insets.top}px`);
+        const flush = async (state: string) => {
+          await expect.poll(() => overflow(page), `the page doesn't scroll ${state}`).toBeLessThanOrEqual(0);
+          await expect.poll(() => gap(page, insets.bottom), `the frame reaches the foot ${state}`).toBeLessThanOrEqual(2);
+          expect(await gap(page, insets.bottom), `nor runs under it ${state}`).toBeGreaterThanOrEqual(-1);
+        };
+        await flush("at rest");
+        await footLine(page, false);
+        await flush("with the update line");
+        await noFootLine(page);
+        await flush("once the update line goes");
+        // the keyboard up: Android shrinks the WebView to what's above it and marks the root (MainActivity.kt); the bar
+        // and the update line step aside, a recording's line stays
+        await page.setViewportSize({ width, height: Math.round(height * 0.5) });
+        await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+        await flush("with the keyboard up");
+        await footLine(page, false);
+        await flush("with the keyboard up and an update offered");
+        await footLine(page, true);
+        await flush("with the keyboard up while recording");
+        await page.evaluate(() => document.documentElement.classList.remove("keyboard-up"));
+        await page.setViewportSize({ width, height });
+        await flush("recording, the keyboard down again");
+      });

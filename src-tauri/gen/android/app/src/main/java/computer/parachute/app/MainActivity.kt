@@ -35,16 +35,13 @@ class MainActivity : TauriActivity() {
       v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       // the keyboard up or down: the page's root says so (`keyboard-up`), and the app's bar steps aside while one types
       // (styles.css). Android knows; the page would only guess from its size.
+      // Said at each dispatch, not only on a change: nothing here remembers what the page was told, so a dispatch before
+      // the webview exists, or one into a page that then reloaded, isn't taken as said; the next dispatch says it again.
       val up = ime.bottom > 0
-      if (up != keyboardUp) {
-        keyboardUp = up
-        webView(v)?.evaluateJavascript("document.documentElement.classList.toggle('keyboard-up', $up)", null)
-      }
+      webView(v)?.evaluateJavascript("document.documentElement.classList.toggle('keyboard-up', $up)", null)
       WindowInsetsCompat.Builder(insets).setInsets(sides, Insets.NONE).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build()
     }
   }
-
-  private var keyboardUp = false
 
   private fun webView(v: View): WebView? = when (v) {
     is WebView -> v

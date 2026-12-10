@@ -1,7 +1,7 @@
 // A recording going on this device (shell/recorder): said by the shell itself above the bar on every screen, with its
 // time, Pause and Stop. It is how the person always knows the microphone is on, whichever applet began it and whatever
 // that applet shows; Stop here keeps the recording, for the applet that began it to list.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { pauseRecording, refreshLive, resumeRecording, stopRecording, type Live } from "./recorder";
 import { resumeTidies } from "./recorder/tidy";
 
@@ -21,8 +21,9 @@ export function useRecordingWatch() {
 /** `live`: the recording going; null for the few seconds after Stop, when it says the recording is kept. */
 export default function RecordingLine({ live, onKept }: { live: Live | null; onKept: () => void }) {
   const [busy, setBusy] = useState(false);
-  // the foot grows by the line, as for the update's (styles.css): nothing under it is covered
-  useEffect(() => { document.documentElement.classList.add("update-showing"); return () => document.documentElement.classList.remove("update-showing"); }, []);
+  // the foot grows by the line, as for the update's (styles.css), with the keyboard up too: nothing under it is covered.
+  // Before the first paint: the line's height is the room it keeps (--update-h)
+  useLayoutEffect(() => { document.documentElement.classList.add("recording-showing"); return () => document.documentElement.classList.remove("recording-showing"); }, []);
   if (!live) return <aside className="update-line recording-line" aria-label="Recording"><span role="status">The recording is kept</span></aside>;
   const act = (f: () => Promise<unknown>) => { setBusy(true); void f().catch(() => {}).finally(() => setBusy(false)); };
   const paused = live.state === "paused";

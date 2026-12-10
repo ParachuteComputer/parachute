@@ -40,6 +40,19 @@ test("one tap records with its time and shape, and the app says so on its own li
   const line = page.getByRole("complementary", { name: "Recording" });
   await expect(line).toContainText("Recording");
   await expect(line.getByRole("button", { name: "Stop" })).toBeVisible();
+  // the line keeps its room with the keyboard up too (T-683): the frame's foot meets it, not under it
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: viewport.width, height: Math.round(viewport.height * 0.5) });
+  await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+  const band = () => page.evaluate(() => {
+    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0)!;
+    return document.querySelector(".recording-line")!.getBoundingClientRect().top - frame.getBoundingClientRect().bottom;
+  });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight), "the page doesn't scroll").toBeLessThanOrEqual(0);
+  await expect.poll(band, "the frame reaches the recording line").toBeLessThanOrEqual(2);
+  expect(await band(), "and doesn't run under it").toBeGreaterThanOrEqual(-1);
+  await page.evaluate(() => document.documentElement.classList.remove("keyboard-up"));
+  await page.setViewportSize(viewport);
 
   await app.getByRole("button", { name: "Stop", exact: true }).click();
   const open = app.getByRole("dialog");
