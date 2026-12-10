@@ -3,7 +3,7 @@
 // refused sign-in drop the vault's copies, and an answer on its way then isn't kept; another hub's vault of the same
 // name never reads them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askAgain, dropAllKept, dropKept, keptFetch, markWritten, onFresh, REVALIDATE_MS } from "./readCache";
+import { askAgain, dropAllKept, dropKept, keptFetch, markWritten, onFresh, REVALIDATE_MS, unreachable, writeThrough } from "./readCache";
 
 /** A hub in memory: what it answers now, and each request it got. */
 function hub() {
@@ -162,5 +162,96 @@ describe("a read that must be the hub's now", () => {
     expect(h.asked).toHaveLength(2);
     // the copy is the hub's answer just read
     expect(await (await read(URL_A)).text()).toBe('["now"]');
+  });
+});
+
+// T-679 0.1: offline, what was read before still shows. A hub that reaches no one throws a TypeError, as fetch does in
+// every engine ("Failed to fetch", "Load failed").
+describe("offline (T-679 0.1)", () => {
+  /** A hub that can be taken off the network: then every request to it throws, as fetch does. */
+  function cutHub() {
+    const { h, f } = hub();
+    const c = { off: false };
+    const g: typeof fetch = async (input, init) => { if (c.off) throw new TypeError("Failed to fetch"); return f(input, init); };
+    return { h, c, f: g };
+  }
+  it("a read seen before is answered from its copy while the hub can't be reached, and the vault reads as unreachable", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    expect(unreachable("home")).toBe(false);
+    c.off = true; later();
+    const r = await read(URL_A);
+    expect(await r.text()).toBe(h.body);
+    expect(Number(r.headers.get("x-parachute-kept"))).toBeGreaterThan(0);
+    await settle();
+    expect(unreachable("home")).toBe(true);
+    c.off = false; later();
+    await read(URL_A); await settle();
+    expect(unreachable("home")).toBe(false);
+  });
+  it("a write that reached no one leaves every copy read before it answering", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    c.off = true;
+    await expect(read("https://hub.example/vault/home/api/notes", { method: "POST", body: "{}" })).rejects.toThrow(TypeError);
+    later();
+    expect(await (await read(URL_A)).text()).toBe(h.body);
+  });
+  it("after a write that landed, an offline read is answered from the copy from before it (online, it is the hub's)", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    await read("https://hub.example/vault/home/api/notes", { method: "POST", body: "{}" });
+    // online: the hub's answer, waited for, as before
+    h.body = '[{"id":"a","content":"after"}]';
+    expect(await (await read(URL_A)).text()).toContain("after");
+    const other = "https://hub.example/vault/home/api/notes?tag=other";
+    await read(other);
+    await read("https://hub.example/vault/home/api/notes", { method: "POST", body: "{}" });
+    h.body = "[]";
+    c.off = true; later();
+    const r = await read(other);
+    expect(await r.text()).toContain("after");
+    expect(r.headers.get("x-parachute-kept")).not.toBeNull();
+    // a read with no copy at all still fails as it did
+    await expect(read("https://hub.example/vault/home/api/notes?tag=never")).rejects.toThrow(TypeError);
+  });
+  it("a read the caller can stop is answered from its copy; one already stopped stays stopped", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A, { signal: new AbortController().signal });
+    c.off = true; later();
+    const ctl = new AbortController();
+    expect(await (await read(URL_A, { signal: ctl.signal })).text()).toBe(h.body);
+    // the check behind the copy isn't stopped with it
+    ctl.abort();
+    await settle();
+    expect(unreachable("home")).toBe(true);
+    const gone = new AbortController(); gone.abort();
+    await expect(read(URL_A, { signal: gone.signal })).rejects.toThrow();
+  });
+  it("online, a cancellable read of a copy still asks the hub behind it, and the hub's new answer is told", async () => {
+    const { h, f } = hub();
+    const told: string[] = [];
+    const off = onFresh((_, k) => told.push(k));
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A, { signal: new AbortController().signal });
+    h.body = '["new"]'; later();
+    await read(URL_A, { signal: new AbortController().signal }); await settle();
+    expect(told).toEqual(["/vault/home/api/notes?tag=journal"]);
+    expect(h.asked).toHaveLength(2);
+    off();
+  });
+  it("writeThrough marks the vault written on any answer from the hub, and not when it reached no one", async () => {
+    const { h, f } = hub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    await expect(writeThrough("home", async () => { throw new TypeError("Load failed"); })).rejects.toThrow();
+    h.body = '["changed"]'; later();
+    expect(await (await read(URL_A)).text()).not.toContain("changed");
+    await writeThrough("home", async () => new Response("{}", { status: 409 }));
+    expect(await (await read(URL_A)).text()).toContain("changed");
   });
 });

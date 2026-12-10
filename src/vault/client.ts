@@ -7,7 +7,7 @@ import { findVault, originOf, updateVault, vaultUrlOf, type VaultRecord } from "
 import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
-import { dropKept, keptFetch, markWritten } from "./readCache";
+import { dropKept, keptFetch, writeThrough } from "./readCache";
 import { forgetWriters } from "./writersKept";
 import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
 
@@ -114,9 +114,8 @@ export function writesNeedWrite(key: string, f: typeof fetch): typeof fetch {
 const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (input, init) => {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   if (method === "GET" || method === "HEAD") return f(input, init);
-  // when it is sent, and again when it has landed: a read answered while it was on its way isn't trusted after it
-  markWritten(key);
-  try { return await f(input, init); } finally { markWritten(key); }
+  // a read answered while it was on its way isn't trusted once it has landed; one that reached no one changes nothing
+  return writeThrough(key, () => f(input, init));
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
