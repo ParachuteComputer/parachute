@@ -12,7 +12,8 @@ const V4: [number, number][] = [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 
 const V6: [bigint, number][] = [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8], ["::1", 128]].map(([a, p]) => [v6(a as string)!, p as number]);
 
 function v4(s: string): number | null {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  // no leading zeros (as Node's isIP): 012 is octal to some parsers
+  const m = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(s);
   if (!m) return null;
   const parts = m.slice(1).map(Number);
   if (parts.some((p) => p > 255)) return null;

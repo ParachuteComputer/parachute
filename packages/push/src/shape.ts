@@ -15,7 +15,7 @@ export const SILENT: readonly Kind[] = ["read", "signal"];
 export type Envelope = {
   v: 2;
   kind: Kind;
-  /** what it is about (an applet's opaque id, a mailbox) */
+  /** what it is about: an opaque id (an applet's, a mailbox's), never words */
   subject: string;
   /** the key it is for: a device whose key changed drops it */
   to: string;
@@ -41,6 +41,7 @@ export type ShapeOptions = { detail: Detail; limits?: Partial<typeof WORD_LIMITS
 
 const TOKEN = /^[A-Za-z0-9_-]{1,64}$/;
 const AT = /^[A-Za-z0-9_-]{1,200}$/;
+const SUBJECT = /^[A-Za-z0-9_-]{1,128}$/;
 const KEYS = ["v", "kind", "subject", "to", "thread", "id", "ts", "at", "from", "title", "body", "signal", "count", "badge"];
 const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const line = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max && !/[\u0000-\u001f\u007f]/.test(x);
@@ -100,8 +101,9 @@ function check(x: unknown): Parsed<Envelope> {
   if (extra) return fail(`a push has no ${extra}`);
   if (x.v !== 2) return fail("v is 2");
   if (!(KINDS as readonly unknown[]).includes(x.kind)) return fail(`kind is ${KINDS.join(", ")}`);
-  if (!line(x.subject, 256)) return fail("subject is one line of up to 256 characters");
-  if (!line(x.to, 128)) return fail("to is the key it is for");
+  // opaque ids, never words: they ride whatever the detail
+  if (typeof x.subject !== "string" || !SUBJECT.test(x.subject)) return fail("subject is an opaque id: 1 to 128 of A-Z a-z 0-9 _ -");
+  if (typeof x.to !== "string" || !SUBJECT.test(x.to)) return fail("to is the key it is for: 1 to 128 of A-Z a-z 0-9 _ -");
   if (typeof x.thread !== "string" || !TOKEN.test(x.thread)) return fail("thread is 1 to 64 of A-Z a-z 0-9 _ -");
   if (typeof x.id !== "string" || !TOKEN.test(x.id)) return fail("id is 1 to 64 of A-Z a-z 0-9 _ -");
   if (!Number.isSafeInteger(x.ts) || (x.ts as number) < 0) return fail("ts is a whole number of seconds");

@@ -40,7 +40,7 @@ test("its shape is held: kinds, ids, thread, at, signal and counts", () => {
   assert.ok(shape({ ...base, at: "x".repeat(200) }, { detail: "none" }).ok);
   const bad: unknown[] = [
     { ...base, v: 1 }, { ...base, kind: "chat" }, { ...base, thread: "a b" }, { ...base, thread: "x".repeat(65) }, { ...base, thread: "" },
-    { ...base, id: "é" }, { ...base, at: "x".repeat(201) }, { ...base, ts: -1 }, { ...base, ts: 1.5 }, { ...base, subject: "" },
+    { ...base, id: "é" }, { ...base, at: "x".repeat(201) }, { ...base, ts: -1 }, { ...base, ts: 1.5 }, { ...base, subject: "" }, { ...base, subject: "Taxes 2026" }, { ...base, to: "a key" },
     { ...base, to: 5 }, { ...base, kind: "signal" }, { ...base, count: -1 }, { ...base, badge: "2" }, { ...base, from: { vault: "x" } },
     { ...base, extra: 1 }, null, "notice",
   ];

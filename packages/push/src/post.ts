@@ -4,8 +4,8 @@ import { validateEndpoint, type EndpointOptions } from "./endpoint.ts";
 
 export const URGENCIES = ["very-low", "low", "normal", "high"] as const;
 export type Urgency = (typeof URGENCIES)[number];
-/** delivered: 2xx. gone: 404 or 410, unregister it. retryable: 429, 5xx or no answer. rejected: any other answer, or
- *  an endpoint refused before sending. */
+/** delivered: 2xx. gone: 404 or 410, unregister it. retryable: 429, 5xx or no answer. rejected: any other answer, a
+ *  redirect, or an endpoint refused before sending. */
 export type Outcome = "delivered" | "gone" | "retryable" | "rejected";
 /** The longest a push service is asked to keep a push: four weeks. */
 export const MAX_TTL = 28 * 24 * 3600;
@@ -49,8 +49,11 @@ export async function postPush(o: PostOptions): Promise<{ outcome: Outcome; stat
     const res = await (o.fetch ?? globalThis.fetch)(e.value, { method: "POST", headers, body: new Uint8Array(o.body), redirect: "error", signal: AbortSignal.timeout(o.timeoutMs ?? 10_000) });
     await res.body?.cancel().catch(() => {});
     return { outcome: classify(res.status), status: res.status };
-  } catch {
-    // no answer, a timeout, or a redirect (refused, not followed)
+  } catch (err) {
+    // a redirect is refused, not followed, and not worth retrying: the push service isn't where the person registered
+    const e = err as { message?: unknown; cause?: { message?: unknown } };
+    if (/redirect/i.test(`${e?.message} ${e?.cause?.message}`)) return { outcome: "rejected", status: 0, error: "redirected" };
+    // no answer, or a timeout
     return { outcome: "retryable", status: 0 };
   }
 }

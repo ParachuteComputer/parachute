@@ -59,6 +59,7 @@ export async function seal(plaintext: Uint8Array, keys: Keys | { p256dh: Uint8Ar
   const pad = opts.pad === undefined ? RECORD : opts.pad;
   if (pad !== null && (!Number.isInteger(pad) || pad < 1 || pad + TAG > RS)) throw new RangeError(`pad is a record length from 1 to ${RS - TAG}`);
   if (pad !== null && plaintext.length + 1 > pad) throw new RangeError(`plaintext too long for one record of ${pad} bytes (at most ${pad - 1})`);
+  if (pad === null && plaintext.length + 1 + TAG > RS) throw new RangeError(`plaintext too long for one record (at most ${RS - TAG - 1} bytes)`);
   const record = new Uint8Array(pad ?? plaintext.length + 1);
   record.set(plaintext);
   record[plaintext.length] = 2;

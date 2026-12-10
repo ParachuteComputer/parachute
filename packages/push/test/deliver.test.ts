@@ -23,6 +23,8 @@ test("isPrivateIp: the gateway's ranges", () => {
   for (const ip of ["0.1.2.3", "10.1.1.1", "100.127.0.1", "127.0.0.1", "169.254.1.1", "172.31.0.1", "192.0.0.8", "192.168.1.1", "198.19.0.1", "224.0.0.1", "255.255.255.255",
     "::", "::1", "::ffff:7f00:1", "::a00:1", "64:ff9b::1", "64:ff9b:1::1", "100::1", "2001::1", "2002::1", "fc00::1", "fdff::1", "fe80::1", "fec0::1", "ff02::1"]) assert.ok(isPrivateIp(ip), ip);
   for (const ip of ["8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.1.1", "198.20.0.1", "2606:4700::1111", "2001:db8::1".replace("db8", "4860"), "::ffff:808:808"]) assert.equal(isPrivateIp(ip), false, ip);
+  // leading zeros aren't an address here (nor to Node's isIP): one an octal reading would put on 10.0.0.1
+  for (const ip of ["012.0.0.1", "8.8.8.08", "::ffff:012.0.0.1"]) assert.ok(isPrivateIp(ip), ip);
 });
 
 test("postPush: aes128gcm, TTL, Urgency, Topic and VAPID headers; no redirect followed; outcomes sorted", async () => {
@@ -58,10 +60,12 @@ test("postPush: aes128gcm, TTL, Urgency, Topic and VAPID headers; no redirect fo
       answer = status;
       assert.deepEqual(await postPush({ endpoint, body, allowLoopback: true }), { outcome, status }, String(status));
     }
+    // no answer at all: retryable
+    assert.deepEqual(await postPush({ endpoint: "http://127.0.0.1:1/x", body, allowLoopback: true }), { outcome: "retryable", status: 0 });
     answer = 302;
     const n = seen.length;
     const r = await postPush({ endpoint, body, allowLoopback: true });
-    assert.deepEqual(r, { outcome: "retryable", status: 0 }, "a redirect is no answer");
+    assert.deepEqual(r, { outcome: "rejected", status: 0, error: "redirected" }, "a redirect is refused, not retried");
     assert.equal(seen.length, n + 1, "the redirect's target is never asked");
     // refused before any request: a bad endpoint, topic, urgency or TTL
     assert.equal((await postPush({ endpoint, body })).outcome, "rejected", "http without allowLoopback");
