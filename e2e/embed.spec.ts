@@ -55,6 +55,15 @@ test("Techne's Events on the home: the host's card says what its page shows, the
     await expect(card).toContainText("Shows things from techne (someone else's) on its page. What it reads here could reach techne.");
     await page.getByRole("button", { name: "Allow" }).click();
     await expect(host(page).getByRole("heading", { name: "Home" })).toBeVisible();
+    // a page with embeds is as tall as it says, with the keyboard up too: no floor of the full-height frame's (T-683)
+    const sized = page.locator("iframe.applet-frame.applet-frame-sized:visible");
+    const tall = () => sized.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    let was = -1;
+    await expect.poll(async () => { const now = await tall(); const still = now === was && now > 80; was = now; return still; }, "the page has said its height").toBe(true);
+    const asSaid = await tall();
+    await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
+    expect(await tall(), "the keyboard up").toBe(asSaid);
+    await page.evaluate(() => document.documentElement.classList.remove("keyboard-up"));
     // the embed's place: the shell's line and a sentence, never an Allow in the page
     const place = page.locator('.embed-place[data-embed="events"]');
     await expect(place).toContainText("«Events», from techne, asks to run here.");

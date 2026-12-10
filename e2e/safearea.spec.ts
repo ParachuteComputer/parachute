@@ -33,6 +33,12 @@ const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
   return Math.min(h - inset, ...tops) - frame.getBoundingClientRect().bottom;
 }, insetBottom);
 
+/** How far the frame's height is over its least, min(150px, 40% of the screen): never under it. */
+const tall = (page: Page) => page.evaluate(() => {
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
+  return frame ? frame.getBoundingClientRect().height - Math.min(150, window.innerHeight * 0.4) : NaN;
+});
+
 /** A line at the foot as FootLine / RecordingLine draw it (an update offered, a recording running): its class on the
  *  root, the line in the shell. */
 const footLine = (page: Page, recording: boolean) => page.evaluate((rec) => {
@@ -47,7 +53,8 @@ const footLine = (page: Page, recording: boolean) => page.evaluate((rec) => {
 const noFootLine = (page: Page) => page.evaluate(() => { document.querySelector(".t683-line")?.remove(); document.documentElement.classList.remove("update-showing", "recording-showing"); });
 
 const VIEWPORTS = [["a phone", 390, 844], ["the Daylight upright", 600, 800], ["the Daylight upright, larger", 800, 1066], ["a tablet", 1024, 1280],
-  ["the Daylight on its side", 1066, 800], ["a phone on its side", 844, 390], ["a wide screen with the sidebar", 1440, 900]] as const;
+  ["the Daylight on its side", 1066, 800], ["a phone on its side", 844, 390], ["a short tablet on its side", 900, 620], ["a short window with the sidebar", 1200, 700],
+  ["a wide screen with the sidebar", 1440, 900]] as const;
 
 for (const [where, width, height] of VIEWPORTS)
   for (const [insetsName, insets] of [["", NONE], [" with safe-area insets", EDGE]] as const)
@@ -71,6 +78,7 @@ for (const [where, width, height] of VIEWPORTS)
           await expect.poll(() => overflow(page), `the page doesn't scroll ${state}`).toBeLessThanOrEqual(0);
           await expect.poll(() => gap(page, insets.bottom), `the frame reaches the foot ${state}`).toBeLessThanOrEqual(2);
           expect(await gap(page, insets.bottom), `nor runs under it ${state}`).toBeGreaterThanOrEqual(-1);
+          expect(await tall(page), `nor falls under min(150px, 40%) ${state}`).toBeGreaterThanOrEqual(-1);
         };
         await flush("at rest");
         await footLine(page, false);
@@ -78,7 +86,13 @@ for (const [where, width, height] of VIEWPORTS)
         await noFootLine(page);
         await flush("once the update line goes");
         // the keyboard up: Android shrinks the WebView to what's above it and marks the root (MainActivity.kt); the bar
-        // and the update line step aside, a recording's line stays
+        // and the update line step aside, a recording's line stays. Only Android marks it, and there the page reports no
+        // insets (MainActivity uses them up), so with insets: a recording's line at rest only
+        if (insets !== NONE) {
+          await footLine(page, true);
+          await flush("recording");
+          return;
+        }
         await page.setViewportSize({ width, height: Math.round(height * 0.5) });
         await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
         await flush("with the keyboard up");
@@ -90,3 +104,19 @@ for (const [where, width, height] of VIEWPORTS)
         await page.setViewportSize({ width, height });
         await flush("recording, the keyboard down again");
       });
+
+// Lines above the frame that outgrow a short screen (a phone on its side, the keyboard up, recording): the page scrolls
+// then, but the frame keeps min(150px, 40%) of the screen, so what's typed into stays in view; it never falls to nothing.
+test("an open applet's frame never falls to nothing under lines that outgrow a short screen", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(`/v/${VAULT}/a/parachute:capture`);
+  await expect(page.frameLocator("iframe.applet-frame:visible").getByRole("heading", { name: "Capture", exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.setViewportSize({ width: 844, height: 195 });
+  await page.evaluate(() => {
+    document.documentElement.classList.add("keyboard-up");
+    const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame")].find((el) => el.getClientRects().length > 0)!;
+    for (let i = 0; i < 3; i++) { const line = document.createElement("p"); line.className = "pick-line"; line.textContent = `A line above the frame ${i + 1}`; frame.before(line); }
+  });
+  await footLine(page, true);
+  await expect.poll(() => tall(page), "the frame keeps min(150px, 40%)").toBeGreaterThanOrEqual(-1);
+});
