@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The iPhone app on a simulator, driven as a person would (scripts/ios-drive/Drive/Drive.swift, an XCUITest): a fresh
+# (baseline run for T-668 1.2: is the iPhone drive green on next as it is? This PR is closed, never merged.)
 # simulator of its own, the app installed, the e2e hub and the fake Buzz relay on loopback (e2e/ios/world.ts; the
 # simulator shares the Mac's loopback), then paste a key, sign in, open Rooms, allow it with Face ID (enrolled here, and
 # matched while the drive runs: the simulator has no face), see the room. Screenshots and the test's result go to the
