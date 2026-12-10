@@ -35,8 +35,8 @@ const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
 
 /** How far the frame's height is over its least, min(150px, 40% of the screen): never under it. */
 const tall = (page: Page) => page.evaluate(() => {
-  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0)!;
-  return frame.getBoundingClientRect().height - Math.min(150, window.innerHeight * 0.4);
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
+  return frame ? frame.getBoundingClientRect().height - Math.min(150, window.innerHeight * 0.4) : NaN;
 });
 
 /** A line at the foot as FootLine / RecordingLine draw it (an update offered, a recording running): its class on the
