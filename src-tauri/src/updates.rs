@@ -527,13 +527,14 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
     #[cfg(target_os = "macos")]
     app.restart();
     // Tauri's restart starts the app again with the arguments it was started with, and on Linux a link that started
-    // it is one (`parachute-app parachute://…`), which the new build would open again: the app leaves, and lib.rs's
-    // run loop starts the new build without it (`restart_into_update`)
+    // it is one (`parachute-app parachute://…`), which the new build would open again. So the app leaves with Tauri's
+    // restart code (which nothing can prevent), and lib.rs's run loop, which sees the exit first, starts the new build
+    // without the link (`restart_into_update`). Like `restart`, this never answers: the page keeps "Restarting…".
     #[cfg(target_os = "linux")]
     {
         RESTART_INTO_UPDATE.store(true, std::sync::atomic::Ordering::SeqCst);
-        app.exit(0);
-        Ok(())
+        app.request_restart();
+        std::future::pending().await
     }
 }
 
@@ -542,7 +543,8 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
 static RESTART_INTO_UPDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// lib.rs's run loop, as the app exits: after an update, start the new build, with the arguments this one was started
-/// with but not the link it opened (Tauri's own cleanup first, as `AppHandle::restart` does).
+/// with but not the link it opened (Tauri's own cleanup first, as `AppHandle::restart` does). It runs before Tauri's
+/// own restart, which would pass the link on, and leaves the process, so that one never comes.
 #[cfg(target_os = "linux")]
 pub fn restart_into_update<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
