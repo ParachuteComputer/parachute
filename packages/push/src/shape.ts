@@ -48,7 +48,7 @@ const counter = (x: unknown) => x === undefined || (Number.isSafeInteger(x) && (
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 /** Words as they may travel: well-formed (a lone surrogate becomes U+FFFD), empty as none. */
-const words = (s: unknown): string | undefined => (typeof s === "string" && s ? s.toWellFormed() : undefined);
+const words = (s: unknown): string | undefined => (typeof s === "string" && s ? s.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd") : undefined);
 
 const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 /** The characters a person sees (grapheme clusters; code points where Intl.Segmenter is missing). */

@@ -85,6 +85,30 @@ jobs:
             test-results
           retention-days: 7
 
+  push:
+    # @openparachute/push (packages/push, T-668): Web Crypto only, its tests and conformance in Node; then the push
+    # gateway's image, which takes the package from the repo's root (services/push-gateway/Dockerfile), built and asked
+    # to run the conformance checks and load the gateway inside it
+    name: push (packages/push, the gateway's image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The package (typecheck, tests, conformance)
+        run: cd packages/push && npm run typecheck && npm test && npm run conformance
+      - name: The gateway's image
+        run: docker build -t parachute-push-gateway:ci -f services/push-gateway/Dockerfile .
+      - name: The package and the gateway in the image
+        run: |
+          docker run --rm --entrypoint node parachute-push-gateway:ci -e '
+            import("@openparachute/push").then((m) => m.conformance()).then((r) => { if (!r.ok) { console.error(r.checks); process.exit(1); } return import("./src/server.ts"); })
+              .then((m) => { if (typeof m.createGateway !== "function") process.exit(1); console.log("conformance passes and the gateway loads in the image"); })'
+
   applet-host:
     # Parachute applets as an MCP App (packages/applet-host, T-476): the view built from this branch, served by core's
     # vault door (a core commit with the MCP App surface, built from source; move it on purpose), driven in the MCP Apps

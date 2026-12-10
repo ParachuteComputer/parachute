@@ -1,12 +1,13 @@
 // Sending a push: the minimal JSON (relay, room, event id, kind, why, and the key it was registered for; never the
-// message's words, never who wrote it), sealed to the registration's keys (webpush.ts), POSTed to its endpoint. No
+// message's words, never who wrote it), sealed to the registration's keys (@openparachute/push: every push the same
+// 1,638 bytes), POSTed to its endpoint. No
 // redirects followed; the address is checked again after DNS (a public name that resolves to a private address gets
 // nothing). Each endpoint has a budget; one the push server says is gone (404, 410) is unregistered.
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns";
 import { isIP, type LookupFunction } from "node:net";
-import { encrypt } from "./webpush.ts";
+import { seal } from "@openparachute/push";
 import { besideTrustedHost, onTrustedHost, privateAddress, redact, trustedHosts } from "./urls.ts";
 import type { Push } from "./match.ts";
 import type { SignalPush } from "./signals.ts";
@@ -123,7 +124,14 @@ export class Pusher {
       if (count) this.hold(reg, push as SignalPush);
       return "limited";
     }
-    const body = encrypt(new TextEncoder().encode(JSON.stringify(push)), reg.keys);
+    let body: Uint8Array;
+    try {
+      body = await seal(new TextEncoder().encode(JSON.stringify(push)), reg.keys);
+    } catch (e) {
+      // a push longer than one record (a relay's very long room id): not sent at another size, which would say something
+      this.opts.log(`push to ${where} not sealed (${(e as Error).message})`);
+      return "failed";
+    }
     const status = await this.unifiedpush(reg, body);
     if (status === 404 || status === 410) {
       this.opts.gone(reg.endpoint);

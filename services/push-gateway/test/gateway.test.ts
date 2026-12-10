@@ -7,7 +7,8 @@ import { createServer, type Server } from "node:http";
 import { createECDH, randomBytes } from "node:crypto";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { checkNip98, sha256Hex, Burned } from "../src/nip98.ts";
-import { b64u, decrypt, encrypt } from "../src/webpush.ts";
+import { b64u, isPrivateIp, keysOk, open, seal, SEALED_BYTES, validateEndpoint } from "@openparachute/push";
+import { decrypt } from "./decrypt.ts";
 import { matches, MAX_MENTIONS } from "../src/match.ts";
 import { LIMITS, parseRegister, Registry, type Reg } from "../src/registry.ts";
 import { endpointOk, privateAddress, trustedHosts } from "../src/urls.ts";
@@ -34,17 +35,34 @@ function device() {
   const e = createECDH("prime256v1");
   e.generateKeys();
   const auth = randomBytes(16);
-  return { priv: new Uint8Array(e.getPrivateKey()), auth: new Uint8Array(auth), keys: { p256dh: b64u.encode(e.getPublicKey()), auth: b64u.encode(auth) } };
+  return { priv: new Uint8Array(e.getPrivateKey()), pub: new Uint8Array(e.getPublicKey()), auth: new Uint8Array(auth), keys: { p256dh: b64u.encode(e.getPublicKey()), auth: b64u.encode(auth) } };
 }
 
-test("Web Push encryption matches RFC 8291's example, and opens with the receiver's keys only", () => {
-  const out = encrypt(enc("When I grow up, I want to be a watermelon"), { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" },
-    { senderPrivate: b64u.decode("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), salt: b64u.decode("DGv6ra1nlYgDCS1FRnbzlw") });
+test("Web Push encryption (@openparachute/push) matches RFC 8291's example, seals every push to 1,638 bytes, and opens with the receiver's keys only, in Node's crypto too", async () => {
+  const out = await seal(enc("When I grow up, I want to be a watermelon"), { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" },
+    { pad: null, salt: b64u.decode("DGv6ra1nlYgDCS1FRnbzlw"), sender: { privateKey: b64u.decode("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), publicKey: b64u.decode("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8") } });
   assert.equal(b64u.encode(out), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
   const d = device(), other = device();
-  const sealed = encrypt(enc("hello"), d.keys);
+  const sealed = await seal(enc("hello"), d.keys);
+  assert.equal(sealed.length, SEALED_BYTES);
   assert.equal(new TextDecoder().decode(decrypt(sealed, d.priv, d.auth)), "hello");
+  assert.equal(new TextDecoder().decode(await open(sealed, { privateKey: d.priv, publicKey: d.pub, auth: d.auth })), "hello");
   assert.throws(() => decrypt(sealed, other.priv, other.auth));
+  assert.ok(keysOk(d.keys));
+});
+
+test("the package's endpoint rules agree with the gateway's (urls.ts)", () => {
+  const cases = ["https://push.example/x", "http://push.example/x", "https://u:p@push.example/x", "https://push.example/x#f", "ftp://push.example/x", "https://10.0.0.1/x",
+    "https://127.0.0.1/x", "https://[::1]/x", "https://localhost/x", "https://[::ffff:10.0.0.1]/x", "https://[::ffff:8.8.8.8]/x", "https://[fd00::1]/x", "https://169.254.169.254/x",
+    "https://0x7f.1/x", "https://100.64.0.1/x", "https://[64:ff9b::a00:1]/x", "https://[2002:a00:1::]/x", "https://[2606:4700::1111]/x", "https://8.8.8.8/x", "https://[::a00:1]/x",
+    `https://push.example/${"x".repeat(1024)}`, "https://push.example/ x", "not a url", "http://127.0.0.1:8080/x", "http://localhost:8080/x", "http://[::1]:8080/x"];
+  for (const c of cases) for (const loop of [false, true]) assert.equal(validateEndpoint(c, { allowLoopback: loop }).ok, endpointOk(c, loop).ok, `${c} (loopback ${loop})`);
+  const ips = ["0.0.0.1", "9.255.255.255", "10.0.0.0", "100.63.255.255", "100.64.0.0", "100.127.255.255", "100.128.0.0", "126.255.255.255", "127.0.0.1", "169.253.0.1", "169.254.0.1",
+    "172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0", "192.0.0.1", "192.0.1.0", "192.167.255.255", "192.168.0.1", "198.17.255.255", "198.18.0.0", "198.19.255.255",
+    "198.20.0.0", "223.255.255.255", "224.0.0.0", "255.255.255.255", "8.8.8.8", "::", "::1", "::2", "::a00:1", "::ffff:a00:1", "::ffff:808:808", "::ffff:7f00:1", "64:ff9b::808:808",
+    "64:ff9b:1::1", "64:ff9b:2::1", "100::1", "100:0:0:1::1", "2001::1", "2001:0:ffff::1", "2001:1::1", "2001:4860::8888", "2002::1", "2003::1", "fbff::1", "fc00::1", "fdff::1",
+    "fe7f::1", "fe80::1", "febf::1", "fec0::1", "feff::1", "ff00::1", "2606:4700::1111"];
+  for (const ip of ips) assert.equal(isPrivateIp(ip), privateAddress(ip), ip);
 });
 
 test("a registration's signature: only this URL, method and body, now, once", () => {
@@ -183,10 +201,16 @@ test("a push is sealed, carries no words, and a gone endpoint is unregistered", 
   const [m] = matches(msg(), relay, [r], members);
   assert.equal(await pusher.send(r, m.push), "sent");
   assert.equal(got[0].headers["content-encoding"], "aes128gcm");
+  assert.equal(got[0].body.length, SEALED_BYTES, "every push one size: its length says nothing");
   assert.ok(!got[0].body.toString("latin1").includes("secret") && !got[0].body.toString("latin1").includes("garden"), "the push server sees no room and no words");
   const opened = JSON.parse(new TextDecoder().decode(decrypt(new Uint8Array(got[0].body), d.priv, d.auth)));
   assert.deepEqual(opened, m.push);
   assert.equal(opened.to, r.pubkey, "the key it was registered for rides inside the seal: a phone whose key changed drops it");
+  // longer than one record (a relay's very long room id): not sent, and not at another size; nothing thrown
+  const lines: string[] = [], logged = new Pusher({ allowLoopback: true, log: (l) => lines.push(l), gone: () => {} });
+  assert.equal(await logged.send(r, { ...m.push, room: "r".repeat(2000) }), "failed");
+  assert.equal(got.length, 1);
+  assert.match(lines.join("\n"), /not sealed/);
   status = 410;
   assert.equal(await pusher.send(r, m.push), "gone");
   assert.equal(registry.all(now()).length, 0, "unregistered on 410");
