@@ -329,6 +329,74 @@ describe("Capture in the moment", () => {
   });
 });
 
+describe("Capture offline across midnight (T-679 0.3)", () => {
+  /** Picks Journal, as a person does. */
+  async function journal() {
+    fireEvent.click(await screen.findByRole("button", { name: "Capture mode: Inbox" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Capture mode" })).getByRole("button", { name: /Journal/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  const dayOf = (d: Date) => { const [y, m, dd] = when.stamp(d).slice(0, 10).split("-"); return `Journal/${y}/${m}-${dd}/`; };
+  afterEach(() => vi.useRealTimers());
+
+  it("a journal entry saved at 23:50 offline and sent after midnight lands on the day it was written", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const evening = new Date(2026, 11, 4, 23, 50);
+    vi.setSystemTime(evening);
+    render(<Capture />);
+    await settle();
+    await journal();
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
+    fireEvent.change(box(), { target: { value: "Late walk under the stars" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/You're offline\./);
+    // back online twenty minutes later, on the next day
+    vi.setSystemTime(new Date(2026, 11, 5, 0, 10));
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Late walk under the stars`]));
+    expect(recs.get(paths()[0])!.tags).toEqual(["journal"]);
+    // nothing held once it went: the next capture is of its own moment
+    expect(keptHere.has("saving")).toBe(false);
+    await capture("Breakfast");
+    expect(paths()).toContain(`${dayOf(new Date(2026, 11, 5, 0, 10))}Breakfast`);
+  });
+
+  it("held through the app closing: opened again the next day, Save files it by when it was first tapped, in its mode", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const evening = new Date(2026, 11, 4, 23, 55);
+    vi.setSystemTime(evening);
+    render(<Capture />);
+    await settle();
+    await journal();
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Load failed"), { status: 0 }));
+    fireEvent.change(box(), { target: { value: "Owl by the shed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/You're offline\./);
+    cleanup();
+    vi.setSystemTime(new Date(2026, 11, 5, 8, 0));
+    render(<Capture />);
+    await settle();
+    await screen.findByRole("button", { name: "Capture mode: Journal" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Owl by the shed`]));
+  });
+
+  it("words emptied by hand let the held moment go", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 4, 23, 50));
+    render(<Capture />);
+    await settle();
+    await journal();
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
+    fireEvent.change(box(), { target: { value: "Not this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/You're offline\./);
+    expect(keptHere.has("saving")).toBe(true);
+    fireEvent.change(box(), { target: { value: "" } });
+    await waitFor(() => expect(keptHere.has("saving")).toBe(false));
+  });
+});
+
 describe("Capture's settings", () => {
   it("are saved in Parachute/Settings/Capture (modes in fields, plain explanation in the body), read again on the next open, and followed", async () => {
     const first = render(<Capture />);
