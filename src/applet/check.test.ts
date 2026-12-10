@@ -119,6 +119,17 @@ describe("checkAppletRecord", () => {
     expect(inFile.errors.some((e) => e.includes("imports yaml"))).toBe(true);
     expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 16 }, body: main, files } as AppletRecordInput)).errors).toEqual([]);
   });
+
+  it("an http service with methods or notify needs level 17: an older app refuses the key and with it every service", async () => {
+    const door = (x: Record<string, unknown>) => ({ id: "door", kind: "http", url: "https://door.example/msg/v1/", auth: "nip98", ...x });
+    for (const svc of [door({ notify: {} }), door({ methods: ["GET"] })]) {
+      const bare = await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, services: [svc] } });
+      expect(bare.errors.some((e) => e.includes("level 17") && e.includes('"needs": 17')), JSON.stringify(bare.errors)).toBe(true);
+      expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, needs: 17, services: [svc] } })).errors).toEqual([]);
+    }
+    // without them, no level asked
+    expect((await checkAppletRecord({ ...VALID, fields: { ...VALID.fields, services: [door({})] } })).errors).toEqual([]);
+  });
 });
 
 describe("checkAppletRecord reads code the way the frame runs it", () => {

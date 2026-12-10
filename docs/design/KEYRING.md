@@ -327,7 +327,7 @@ away from recents; Force stop kills any service and stops a distributor's delive
 is shown when no grant asks or the key is removed. Android asks for the notification permission once, when the first
 such grant is allowed, and never again by itself (notify.rs `take_ask`; asking on each return to the front looped a
 denial until Android removed the app). While they are off, Settings → Notifications while closed says so, and
-**Turn them on** opens the phone's notification settings for Parachute. Desktop: not in this step (the app notifies only while running there); said in PARITY.md.
+**Turn them on** opens the phone's notification settings for Parachute. Desktop: no system notifications yet, closed or running; while the app runs, the bar shows each applet's count (SERVICES.md).
 
 ## Threat model, additions
 

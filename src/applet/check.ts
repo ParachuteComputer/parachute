@@ -6,7 +6,7 @@ import { codeKindOf, KEEP_ONE_CHARS, PROVIDED_IMPORTS, transpile } from "./code.
 import { readApplet, type AppletEntry } from "./discovery.ts";
 import { fileName, filesOf, IMPORT_PREFIX, importsOf, MAX_FILES, MAX_IMPORTS, plainFile, plainImportId, stringsAfter } from "./imports.ts";
 import { PART_LEVEL, PART_NAMES } from "./kits/modules.ts";
-import { APP_LEVEL, FILES_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
+import { APP_LEVEL, FILES_LEVEL, HTTP_SERVICE_LEVEL, YAML_LEVEL, levelNeeded, neededWhy, tooNew } from "./level.ts";
 import { check as checkConformance, withoutComments, type Finding } from "../kit/conformance.ts";
 import { MAX_CODE_CHARS } from "../vault/limited.ts";
 
@@ -114,6 +114,11 @@ export async function checkAppletRecord(record: AppletRecordInput): Promise<Appl
       }
     }
   }
+
+  // an older app refuses a key it doesn't know on a service, and then every service: the applet says what it needs
+  const later = Array.isArray(meta.services) ? (meta.services as unknown[]).flatMap((x) => (x && typeof x === "object" && (x as Record<string, unknown>).kind === "http"
+    ? (["methods", "notify"] as const).filter((k) => (x as Record<string, unknown>)[k] !== undefined) : [])) : [];
+  if (later.length && levelNeeded(meta.needs) < HTTP_SERVICE_LEVEL) errors.push(`an http service with ${[...new Set(later)].join(" and ")} needs app level ${HTTP_SERVICE_LEVEL}: add "needs": ${HTTP_SERVICE_LEVEL} in fields, so an older app says to update rather than reaching no service`);
 
   // 3. Size advisories
   if (record.body.length > MAX_CODE_CHARS) {

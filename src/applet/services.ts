@@ -41,6 +41,13 @@ export type Approve = { field: string; ops: string[] };
  *  (upper case, each once, sorted); absent, any of METHODS. */
 export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAuth | "program"; methods?: string[]; approve?: Approve; join?: Approve; program?: Program };
 export type Service = RelayService | HttpService;
+/** How much a push says when an http service's door pushes to this phone: nothing, who sent it, or a preview. */
+export const NOTIFY_DETAILS = ["none", "sender", "preview"] as const;
+/** `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`): read and held to its rules, but
+ *  not acted on yet, so it isn't on the service, its card or its grant's key. `gateway`: where this phone registers,
+ *  `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says. A gateway on another origin
+ *  than the service's gets no words: `detail: "none"`, said. */
+export type HttpNotify = { gateway: string; detail: (typeof NOTIFY_DETAILS)[number] };
 
 /** The words a card uses for the kinds it knows. Any other kind a service declares is "kind N events". Every kind the
  *  deny list's ranges let through has words here (services.test.ts holds it). */
@@ -176,7 +183,7 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     return { ok: true, value: s };
   }
   if (x.kind === "http") {
-    if (!hasOnly(x, ["id", "kind", "url", "auth", "methods", "approve", "join"])) return fail(`${id}: an http service is {id, kind, url, auth?, methods?, approve?, join?}`);
+    if (!hasOnly(x, ["id", "kind", "url", "auth", "methods", "approve", "join", "notify"])) return fail(`${id}: an http service is {id, kind, url, auth?, methods?, approve?, join?, notify?}`);
     const u = normalUrl(x.url, ["https", "http"], true);
     if (!u.ok) return fail(`${id}: ${u.error}`);
     const auth = x.auth === undefined ? "none" : x.auth;
@@ -201,9 +208,33 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
     const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
     if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
+    // read and held to its rules, then left off the service until notifications on an http service ship (T-668)
+    if (x.notify !== undefined) {
+      const n = httpNotifyOf(x.notify, u.value, auth);
+      if (!n.ok) return fail(`${id}: ${n.error}`);
+      if (isHub(new URL(n.value.gateway).origin)) return fail(`${id}: notify.gateway is a Parachute hub, which no applet reaches as a service`);
+    }
     return { ok: true, value: s };
   }
   return fail(`${id}: kind is ${SERVICE_KINDS.join(" or ")}`);
+}
+
+/** An http service's `notify` (HttpNotify), given its url as read and its auth (services.rs `http_notify` reads it the
+ *  same; http-notify.json holds both to it). */
+export function httpNotifyOf(x: unknown, url: URL, auth: unknown): Parsed<HttpNotify> {
+  if (auth !== "nip98") return fail("notify needs auth nip98 (the gateway knows this phone by your key)");
+  if (!plain(x) || !hasOnly(x, ["gateway", "detail"])) return fail("notify is {gateway?, detail?}");
+  if (x.detail !== undefined && !(NOTIFY_DETAILS as readonly unknown[]).includes(x.detail)) return fail(`notify.detail is ${NOTIFY_DETAILS.join(", ").replace(/, (?=[^,]*$)/, " or ")}`);
+  let gateway = `${url.href}push/`;
+  if (x.gateway !== undefined) {
+    const g = normalUrl(x.gateway, ["https", "http"], true);
+    if (!g.ok) return fail(`notify.gateway: ${g.error.replace("an http service's url", "a gateway's url")}`);
+    gateway = g.value.href;
+  }
+  const detail = (x.detail ?? "sender") as HttpNotify["detail"];
+  // words ride only where the sender is the source: a gateway elsewhere is told nothing it could read
+  if (new URL(gateway).origin !== url.origin && detail !== "none") return fail("notify.gateway is on another origin than the service, so its pushes carry no words: say detail: none");
+  return { ok: true, value: { gateway, detail } };
 }
 
 /** An http service's `methods`: 1 to 6 of METHODS, in any ASCII case, made upper case, each once and sorted (services.rs

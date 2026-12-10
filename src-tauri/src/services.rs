@@ -424,8 +424,8 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             Ok(Service { id, url, origin, kind: ServiceKind::Relay { publish, media, private, rooms, approvals } })
         }
         Some("http") => {
-            if !only_keys(o, &["id", "kind", "url", "auth", "methods", "approve", "join", "program"]) {
-                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, methods?, approve?, join?, program?}}")));
+            if !only_keys(o, &["id", "kind", "url", "auth", "methods", "approve", "join", "program", "notify"]) {
+                return Err(bad(format!("{id}: an http service is {{id, kind, url, auth?, methods?, approve?, join?, program?, notify?}}")));
             }
             let u = normal_url(o.get("url").unwrap_or(&Value::Null), "https", "http", true).map_err(|e| bad(format!("{id}: {e}")))?;
             let auth = match o.get("auth").map(|a| a.as_str()) {
@@ -477,11 +477,49 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
                 _ if o.contains_key("program") => return Err(bad(format!("{id}: program goes with auth program"))),
                 _ => None,
             };
+            // read and held to its rules, then left off the service until notifications on an http service ship (T-668)
+            if let Some(n) = o.get("notify") {
+                http_notify(n, &u, &auth).map_err(|e| bad(format!("{id}: {e}")))?;
+            }
             let origin = Url::parse(&origin_key(&u)).map_err(|_| bad(format!("{id}: url must be an address")))?;
             Ok(Service { id, url: u.as_str().to_string(), origin, kind: ServiceKind::Http { auth, methods, approve, join, program } })
         }
         _ => Err(bad(format!("{id}: kind is nostr-relay or http"))),
     }
+}
+
+/// `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`), as services.ts `httpNotifyOf` reads
+/// it (src/applet/http-notify.json holds both to it): read and held to its rules, not acted on yet. `gateway`: where the
+/// phone registers, `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpNotify {
+    pub gateway: String,
+    pub detail: &'static str,
+}
+
+/// How much a push from an http service's door says: nothing, who sent it, or a preview.
+pub const NOTIFY_DETAILS: [&str; 3] = ["none", "sender", "preview"];
+
+/// Reads an http service's `notify` against its url (as read) and auth. Only with nip98 (the gateway knows the phone by
+/// the person's key); a gateway on another origin than the service gets no words, so it says `detail: "none"`.
+pub fn http_notify(n: &Value, url: &Url, auth: &Auth) -> Result<HttpNotify, String> {
+    if *auth != Auth::Nip98 {
+        return Err("notify needs auth nip98 (the gateway knows this phone by your key)".into());
+    }
+    let n = n.as_object().filter(|n| only_keys(n, &["gateway", "detail"])).ok_or("notify is {gateway?, detail?}")?;
+    let detail = match n.get("detail") {
+        None => "sender",
+        Some(d) => NOTIFY_DETAILS.iter().copied().find(|x| d.as_str() == Some(x)).ok_or("notify.detail is none, sender or preview")?,
+    };
+    let gateway = match n.get("gateway") {
+        None => Url::parse(&format!("{}push/", url.as_str())).map_err(|_| "notify.gateway must be an address".to_string())?,
+        Some(g) => normal_url(g, "https", "http", true).map_err(|e| format!("notify.gateway: {}", e.replace("an http service's url", "a gateway's url")))?,
+    };
+    // words ride only where the sender is the source: a gateway elsewhere is told nothing it could read
+    if origin_key(&gateway) != origin_key(url) && detail != "none" {
+        return Err("notify.gateway is on another origin than the service, so its pushes carry no words: say detail: none".into());
+    }
+    Ok(HttpNotify { gateway: gateway.as_str().to_string(), detail })
 }
 
 /// An http service's `methods` as the web side reads them (services.ts `methodsOf`): 1 to 6 of [`METHODS`] in any ASCII case
@@ -2631,5 +2669,37 @@ mod tests {
         assert_eq!(b.http(&k, &Role::Everyday, "s1", "all", &req("DELETE")).await.unwrap().status, 200);
         let sent: Vec<(String, String)> = seen.lock().unwrap().iter().map(|(m, p, _)| (m.clone(), p.clone())).collect();
         assert_eq!(sent, vec![("GET".into(), "/msg/v1/people/ana".into()), ("HEAD".into(), "/msg/v1/people/ana".into()), ("DELETE".into(), "/all/ana".into())]);
+    }
+
+    // ── T-668 1.1: notify on an http service, read and held to its rules, not acted on yet ──
+
+    #[test]
+    fn http_notify_is_read_as_the_web_side_reads_it() {
+        let cases: Value = serde_json::from_str(include_str!("../../src/applet/http-notify.json")).unwrap();
+        let cases = cases["cases"].as_array().unwrap();
+        assert!(cases.len() > 30);
+        for c in cases {
+            let mut svc = json!({ "id": "door", "kind": "http", "url": "https://door.example/msg/v1/", "auth": "nip98" });
+            for (k, v) in c["with"].as_object().unwrap() {
+                svc[k] = v.clone();
+            }
+            let parsed = parse_service(&svc);
+            if c["notify"].is_null() {
+                assert_eq!(code(parsed), "bad_service", "{}", c["with"]);
+                continue;
+            }
+            let s = parsed.unwrap_or_else(|e| panic!("{}: {e:?}", c["with"]));
+            let ServiceKind::Http { auth, .. } = &s.kind else { panic!() };
+            let n = http_notify(&svc["notify"], &Url::parse(&s.url).unwrap(), auth).unwrap();
+            assert_eq!(json!({ "gateway": n.gateway, "detail": n.detail }), c["notify"], "{}", c["with"]);
+            // not acted on yet: the service is the one without it
+            let mut bare = svc.clone();
+            bare.as_object_mut().unwrap().remove("notify");
+            assert_eq!(s, parse_service(&bare).unwrap(), "{}", c["with"]);
+        }
+        let e = http_notify(&json!({ "gateway": "https://door.example/push" }), &Url::parse("https://door.example/").unwrap(), &Auth::Nip98).unwrap_err();
+        assert!(e.contains("a gateway's url ends in /"), "{e}");
+        // a program's sign-in has no notify either
+        assert!(http_notify(&json!({}), &Url::parse("https://door.example/").unwrap(), &Auth::Program).is_err());
     }
 }
