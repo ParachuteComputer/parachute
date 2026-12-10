@@ -139,11 +139,11 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .applet-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); color: var(--ink); text-decoration: none; white-space: nowrap; font: 500 var(--fs-small) var(--sans); }
 .applet-chip span[aria-hidden] { color: var(--accent); }
 .applet-screen { display: flex; flex-direction: column; min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--update-h)); min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--update-h)); }
-.applet-frame { flex: 1 1 0px; width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); min-height: max(min(150px, 40vh), min(70vh, 100vh - 260px)); min-height: max(min(150px, 40dvh), min(70dvh, 100dvh - 260px)); border: 0; background: var(--ground); }
+.applet-frame { flex: 1 1 0px; width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); min-height: max(min(150px, 40vh), min(70vh, 100vh - 320px)); min-height: max(min(150px, 40dvh), min(70dvh, 100dvh - 320px)); border: 0; background: var(--ground); }
 .applet-frame.applet-frame-sized { flex: none; min-height: 0; width: 100%; margin: 0; }
 /* The frame fills what's left (basis 0px, not flex: 1's 0%: in a column with only a min-height a 0% basis is the
    iframe's own 150px). Its floor, for when cards or lines above it outgrow the screen (the page scrolls then), is 70dvh
-   less whatever the foot, the bar and a line can take (260px), so a short screen (a phone on its side, the keyboard up)
+   less what the insets, the bar, a line, the applet's header and a pick-line or two can take (320px), so a short screen (a phone on its side, the keyboard up)
    or one with insets and the update line doesn't scroll; never under min(150px, 40dvh), so what's typed into stays in
    view (T-654, T-683) */
 .embeds { display: grid; gap: 14px; margin-top: 14px; }
