@@ -3,7 +3,7 @@
 // refused sign-in drop the vault's copies, and an answer on its way then isn't kept; another hub's vault of the same
 // name never reads them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askAgain, dropAllKept, dropKept, keptFetch, markWritten, onFresh, REVALIDATE_MS, unreachable, writeThrough } from "./readCache";
+import { askAgain, dropAllKept, dropKept, keptFetch, markWritten, onFresh, REVALIDATE_MS, keptAt, unreachable, writeThrough } from "./readCache";
 
 /** A hub in memory: what it answers now, and each request it got. */
 function hub() {
@@ -184,6 +184,8 @@ describe("offline (T-679 0.1)", () => {
     const r = await read(URL_A);
     expect(await r.text()).toBe(h.body);
     expect(Number(r.headers.get("x-parachute-kept"))).toBeGreaterThan(0);
+    // how old what shows is, as the frame is told it (AppletScreen reachNow)
+    expect(keptAt("home", "/vault/home/api/notes?tag=journal")).toBe(Number(r.headers.get("x-parachute-kept")));
     await settle();
     expect(unreachable("home")).toBe(true);
     c.off = false; later();

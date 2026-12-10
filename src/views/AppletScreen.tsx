@@ -26,7 +26,7 @@ import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault } from "../vault/hooks";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
-import { askAgain, onFresh, onReach, unreachable } from "../vault/readCache";
+import { askAgain, keptAt, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
 import AppletFrame, { appletPage } from "../applet/frame";
 import GrantCard from "../applet/GrantCard";
@@ -927,7 +927,9 @@ export default function AppletScreen() {
   const managing = rec && entry ? subjectOf(rec.key, entry.noteId) : null;
   useEffect(() => () => { if (managing) endManageFor(managing); }, [managing]);
   // the frame's reads, from the kept copies while its page redraws on fresh data: noted, so it is told only of those
-  const reader = useMemo(() => (rec ? keptReaderFor(rec) : null), [rec?.key, rec?.issuer]); // eslint-disable-line react-hooks/exhaustive-deps
+  // (a read answered from a copy may change how old what the frame shows is: told, below)
+  const keptRead = useRef<() => void>(() => {});
+  const reader = useMemo(() => (rec ? keptReaderFor(rec, () => keptRead.current()) : null), [rec?.key, rec?.issuer]); // eslint-disable-line react-hooks/exhaustive-deps
   // its folders' live watches (vault.watch) end with the router they were asked of, and with the frame that asked
   const vaultModRef = useRef<ReturnType<typeof createVaultModule> | null>(null);
   const router = useMemo(() => (rec && entry && reader ? createRouter([
@@ -1038,7 +1040,9 @@ export default function AppletScreen() {
   const savedNow = saved && saved.subject === subject ? saved : null;
   const ready = useMemo(() => ({ applet: { id: entry?.manifest.id, name }, access: entry?.manifest.allow ?? [], services: entry?.services ?? [], ...(handed ? { open: handed } : {}), ...(sized ? { page: { embeds: entry!.embeds.map((e) => e.name) } } : {}), ...(launch ? { launch } : {}), shown: kept.shown,
     // read as it is sent (frame.tsx spreads it at each start), so a frame started again gets what was saved since
-    get saved() { return subject ? deviceSaved().now(subject) : {}; } }), [entry?.manifest.id, name, handed?.note.id, handed?.screen, sized, launchKey, entry, kept.shown, savedNow]); // eslint-disable-line react-hooks/exhaustive-deps
+    get saved() { return subject ? deviceSaved().now(subject) : {}; },
+    // started while its vault is out of reach: it knows at once (T-679 0.4)
+    get reach() { const r = reachNow(); reachSaid.current = JSON.stringify(r); return r; } }), [entry?.manifest.id, name, handed?.note.id, handed?.screen, sized, launchKey, entry, kept.shown, savedNow]); // eslint-disable-line react-hooks/exhaustive-deps
   const sessionNow = useRef<Session | null>(null);
   useEffect(() => { if (launch) sessionNow.current?.sendEvent("launch", launch); }, [launchKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // the hub's answer to a read the frame made differs from the copy it was answered with: the frame is told, and the
@@ -1051,6 +1055,29 @@ export default function AppletScreen() {
       t = setTimeout(() => { t = null; sessionNow.current?.sendEvent("vault.fresh", {}); }, 60);
     });
     return () => { off(); if (t) clearTimeout(t); };
+  }, [rec?.key, reader]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the vaults this frame reads, out of reach (T-679 0.4): it is told, with when the oldest copy it was answered from
+  // was read, so the kit's Page says "Offline · as of …" in one quiet line; told again when the hub answers
+  const reachNow = (): { offline: boolean; at: number | null } => {
+    if (!rec || !reader) return { offline: false, at: null };
+    const read = new Map<string, Set<string>>([[rec.key, reader.reads], ...vaultsReads.current]);
+    const offline = [...read.keys()].some((v) => unreachable(v));
+    let at: number | null = null;
+    if (offline) for (const [v, rs] of read) if (unreachable(v)) for (const r of rs) { const k = keptAt(v, r); if (k !== null && (at === null || k < at)) at = k; }
+    return { offline, at };
+  };
+  const reachSaid = useRef<string>("");
+  useEffect(() => {
+    if (!rec || !reader) return;
+    const tell = () => {
+      const r = reachNow(), k = JSON.stringify(r);
+      if (k === reachSaid.current) return;
+      reachSaid.current = k;
+      sessionNow.current?.sendEvent("vault.reach", r);
+    };
+    keptRead.current = () => { if (unreachable(rec.key) || vaultsReads.current.size) tell(); };
+    const off = onReach((vault) => { if (vault === rec.key || vaultsReads.current.has(vault)) tell(); });
+    return () => { off(); keptRead.current = () => {}; };
   }, [rec?.key, reader]); // eslint-disable-line react-hooks/exhaustive-deps
   // Parachute's own Vault: a vault found on a Parachute since (made in the console, on another device, by an AI) is told
   // to its list at once (vault/newVaults.ts), so it shows with no reload (T-476)

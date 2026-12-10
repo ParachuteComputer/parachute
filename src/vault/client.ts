@@ -179,12 +179,15 @@ export function keptClientFor(rec: VaultRecord): VaultClient {
 const keptFetchFor = (rec: VaultRecord) => keptFetch(rec.key, originOf(rec.issuer), chainFor(rec), () => signInState(rec.key));
 
 /** A kept client of its own that notes each read made through it (its path and query, as `onFresh` names them): for an
- *  applet's frame, told only of the reads it made. */
-export function keptReaderFor(rec: VaultRecord): { client: VaultClient; reads: Set<string> } {
+ *  applet's frame, told only of the reads it made. `kept`: told when a read was answered from a copy (T-679: the frame
+ *  hears how old what it shows is, while the hub can't be reached). */
+export function keptReaderFor(rec: VaultRecord, kept?: () => void): { client: VaultClient; reads: Set<string> } {
   const reads = new Set<string>(), f = keptFetchFor(rec);
-  const client = makeClient(rec, (input, init) => {
+  const client = makeClient(rec, async (input, init) => {
     try { const u = new URL(input instanceof Request ? input.url : String(input)); if ((init?.method ?? "GET").toUpperCase() === "GET" && reads.size < 1000) reads.add(`${u.pathname}${u.search}`); } catch { /* not a URL */ }
-    return f(input, init);
+    const res = await f(input, init);
+    if (kept && res.headers.has("x-parachute-kept")) { try { kept(); } catch { /* the listener's trouble is its own */ } }
+    return res;
   });
   return { client, reads };
 }
