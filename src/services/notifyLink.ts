@@ -26,7 +26,6 @@ export function notifyPath(raw: string): string | null {
   return query ? `${subject}?${query}` : subject;
 }
 
-/** What an applet is told it was opened for (from its address's query): a room and a message. */
 /** A vault and a record in it, for an applet that reaches every vault (`app: [vaults]`): Vault opens there. */
 export function vaultLaunchOf(params: URLSearchParams): { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" } | null {
   const vault = params.get("vault"), record = params.get("record");
@@ -39,8 +38,31 @@ export function vaultLaunchOf(params: URLSearchParams): { vault: string; record?
   return { vault, ...(record && ROOM.test(record) ? { record } : {}), ...(show === "changes" || show === "sharing" || show === "tables" || show === "new" || show === "rules" ? { show } : {}) };
 }
 
-export function launchOf(params: URLSearchParams): { room: string; event?: string } | null {
-  const room = params.get("room"), event = params.get("event");
-  if (!room || !ROOM.test(room)) return null;
-  return { room, ...(event && EVENT.test(event) ? { event } : {}) };
+/** Where an applet is opened (its launch, `onLaunch`): a room and a message in it, the words a notification's tap
+ *  carries; and a record or a thread, which another applet's `app.open({href, launch})` may name too. Each is plain
+ *  text the applet reads as untrusted: it grants nothing. */
+export const LAUNCH_SLOTS = ["room", "event", "record", "thread"] as const;
+export type Launch = Partial<Record<(typeof LAUNCH_SLOTS)[number], string>>;
+/** The longest a record or a thread may be. */
+export const LAUNCH_MAX = 200;
+/** Each slot's shape: a room as a notification names it, a message by its id (only with a room), and a record or a
+ *  thread as plain text: 1 to LAUNCH_MAX characters, no control character, nothing half of a character. */
+export function launchWord(slot: (typeof LAUNCH_SLOTS)[number], v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  if (slot === "room") return ROOM.test(v);
+  if (slot === "event") return EVENT.test(v);
+  return v.length > 0 && v.length <= LAUNCH_MAX && !/[\p{Cc}\p{Cs}]/u.test(v);
+}
+
+/** What an applet is told it was opened for, from its address's query: the slots well formed (a message only in a
+ *  room). A vault's address (`vault=`, vaultLaunchOf) is not this. */
+export function launchOf(params: URLSearchParams): Launch | null {
+  if (params.has("vault")) return null;
+  const out: Launch = {};
+  for (const slot of LAUNCH_SLOTS) {
+    const v = params.get(slot);
+    if (v !== null && launchWord(slot, v)) out[slot] = v;
+  }
+  if (!out.room) delete out.event;
+  return Object.keys(out).length ? out : null;
 }

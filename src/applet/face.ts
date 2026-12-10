@@ -8,7 +8,7 @@ import type { Grant } from "./grant";
 import { grantLines } from "./grant";
 import { sectionFace } from "./settingsSection";
 import { signalLines } from "./signals";
-import { NAMED_KINDS, approveWords, hostLine, hostWords, npubOf, postsSplit, roomsWords, type LineOptions } from "./services";
+import { NAMED_KINDS, approveWords, hostLine, hostWords, httpWords, npubOf, postsSplit, roomsWords, type LineOptions } from "./services";
 import { techneFace } from "./techne";
 import type { Imported } from "./resolveImports";
 import { importLines } from "./resolveImports";
@@ -48,9 +48,11 @@ export function faceOf(g: Grant, ownFolder: string | null, opts: LineOptions = {
         lines.push({ lead: "Notifies you while Parachute is closed", rest: `: ${what} ${there}${s.rooms?.length ? `, ${roomsWords(s)}` : ""}${gw ? `. Through ${gw}, which gets your public key and where to reach this phone` : ""}.`, risky: !!gw });
       }
     } else {
-      lines.push(s.auth === "nip98" ? { lead: `As you on ${at}`, rest: " (your everyday key): sends requests signed as you. What it reads can go there.", risky: true }
-        : s.auth === "token" ? { lead: `With a token you give it`, rest: `, sends requests to ${at}. What it reads can go there.`, risky: true }
-        : { lead: `Sends requests to ${at}`, rest: ". What it reads can go there.", risky: true });
+      // what it may send, said with the host: "only GET requests", and under which path (services.ts httpWords)
+      const { requests, under } = httpWords(s);
+      lines.push(s.auth === "nip98" ? { lead: `As you on ${at}`, rest: ` (your everyday key): sends ${requests}${under}${under ? "," : ""} signed as you. What it reads can go there.`, risky: true }
+        : s.auth === "token" ? { lead: `With a token you give it`, rest: `, sends ${requests} to ${at}${under}. What it reads can go there.`, risky: true }
+        : { lead: `Sends ${requests} to ${at}`, rest: `${under}. What it reads can go there.`, risky: true });
       if (s.approve) lines.push({ lead: "High risk, with your key:", rest: ` ${approveWords(s.approve.ops, at, true)}.`, risky: true });
       if (s.join) lines.push({ lead: "High risk, joins a network as you:", rest: ` asks ${at} to let this device join (${joinWords(s.join.ops)}), each time after your passcode and unlock (Settings → Security).`, risky: true });
     }

@@ -104,7 +104,7 @@ import { TechneKeyStep } from "../key/TechneKeyStep";
 import { accountPageOf, techneHost } from "../applet/techne";
 import { techneDeps } from "../shell/techneDeps";
 import { lineOptions, useKeyring } from "../services/keyring";
-import { launchOf, vaultLaunchOf } from "../services/notifyLink";
+import { LAUNCH_SLOTS, launchOf, vaultLaunchOf, type Launch } from "../services/notifyLink";
 import { nativeNow } from "../services/native";
 import { hubCheck, knownHubs } from "../services/hubs";
 import type { Session } from "../applet/session";
@@ -982,9 +982,10 @@ export default function AppletScreen() {
     f().then(() => setPinBusy(false), (e: unknown) => { setPinError(e instanceof Error ? e.message : "That couldn't be saved."); setPinBusy(false); });
   };
   const togglePin = () => pinAct(() => (fresh && !pinnedHere ? pinNew(pinVault!, pinId) : pinApplet(pinVault!, pinId, !pinnedHere)));
-  // a notification's tap opens the applet at a room and message (services/notifyLink.ts)
-  const launch: { room: string; event?: string } | { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" } | null = launchOf(params) ?? (entry?.app.includes("vaults") ? vaultLaunchOf(params) : null);
-  const launchKey = launch ? ("room" in launch ? `${launch.room}|${launch.event ?? ""}` : `${launch.vault}|${launch.record ?? ""}|${launch.show ?? ""}|${location.key}`) : "";
+  // a notification's tap, or another applet's app.open, opens the applet at a place: a room and message, a record, a
+  // thread (services/notifyLink.ts)
+  const launch: Launch | { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" } | null = launchOf(params) ?? (entry?.app.includes("vaults") ? vaultLaunchOf(params) : null);
+  const launchKey = launch ? ("vault" in launch ? `${launch.vault}|${launch.record ?? ""}|${launch.show ?? ""}|${location.key}` : LAUNCH_SLOTS.map((s) => (launch as Launch)[s] ?? "").join("\u0000")) : "";
   // what it was allowed, as its card said it (the folders, and each server with its rooms and keys): an applet reads its
   // room, or which key is Uni's, from here rather than from a copy of its own
   // `shown`: a frame that boots while its screen is kept hidden knows so from the start

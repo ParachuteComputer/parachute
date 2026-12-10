@@ -6,8 +6,9 @@
 //   app.changes()          (changes) what others (an AI, another app) changed today across those vaults: how many, by
 //                          whom (names only), and where Vault shows them: {count, names, more, href} (count 0: href null)
 //   app.pins()             what is on the bar: the home applet and the pins, by name, glyph and address
-//   app.open({href})       go to a note or an applet in the app (an applet at a room: ?room=&event=, its launch), during
-//                          a tap only (and a tap there starts it as any tap does)
+//   app.open({href, launch?})  go to a note or an applet in the app, during a tap only (and a tap there starts it as any
+//                          tap does); an applet at a place: `launch` {room?, event?, record?, thread?} (or, as before,
+//                          `?room=&event=` in its href), which that applet hears as its launch (`onLaunch`)
 //   app.yourAccount()      (open) go to Settings › Your account (Parachute Cloud's account page, linked out from there),
 //                          during a tap only: the one screen of the app's own an applet may send the person to
 //   app.links({links, from?})        (open) what each note link leads to: "note", "away" or null (links/resolve.ts)
@@ -25,6 +26,7 @@ import type { UniModule } from "../router.ts";
 import type { AppWord } from "../app.ts";
 import type { Answer } from "../../links/resolve.ts";
 import { LINKS_PER_CALL, MAX_LINK } from "../../links/note.ts";
+import { LAUNCH_SLOTS, launchWord, type Launch } from "../../services/notifyLink.ts";
 import { bareName, FILE_MAX, LINK_GAP_MS, linkOk, mediaType, parseAccept, PICTURES_A_MINUTE, PICTURES_AT_ONCE, pictureUrlOk, SAVE_GAP_MS } from "../files.ts";
 
 /** A note as `recent` gives it: its title, its vault's name, when it changed, and where it opens. No folder, no content. */
@@ -101,6 +103,23 @@ export function appHref(href: string): boolean {
   try { return new URL(path, "http://app.invalid").pathname === path; } catch { return false; }
 }
 
+/** `launch` as `app.open` takes it: an object of the slots only, at least one, each well formed (notifyLink.ts
+ *  `launchWord`), a message only with its room. Null when it isn't. */
+export function parseLaunch(x: unknown): Launch | null {
+  if (!plain(x) || !hasOnly(x, LAUNCH_SLOTS) || !Object.keys(x).length) return null;
+  const out: Launch = {};
+  for (const slot of LAUNCH_SLOTS) {
+    if (x[slot] === undefined) continue;
+    if (!launchWord(slot, x[slot])) return null;
+    out[slot] = x[slot] as string;
+  }
+  return out.event && !out.room ? null : out;
+}
+
+/** An applet's address with its launch as the query the applet's screen reads back (notifyLink.ts `launchOf`). */
+export const launchHref = (href: string, launch: Launch) =>
+  `${href}?${new URLSearchParams(LAUNCH_SLOTS.filter((s) => launch[s] !== undefined).map((s) => [s, launch[s]!])).toString()}`;
+
 export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now: () => number = Date.now): UniModule {
   const need = (w: AppWord) => { if (!allowed.includes(w)) throw new ContractError(ERROR_CODES.notGranted); };
   let lastLink = -Infinity, lastSave = -Infinity;
@@ -143,7 +162,14 @@ export function createAppModule(allowed: readonly AppWord[], deps: AppDeps, now:
       },
       open: {
         cap: null,
-        validate: (p) => { need("open"); return plain(p) && hasOnly(p, ["href"]) && typeof p.href === "string" && p.href.length <= 600 && appHref(p.href) ? { ok: true, value: p.href } : { ok: false }; },
+        validate: (p) => {
+          need("open");
+          if (!plain(p) || !hasOnly(p, ["href", "launch"]) || typeof p.href !== "string" || p.href.length > 600 || !appHref(p.href)) return { ok: false };
+          if (p.launch === undefined) return { ok: true, value: p.href };
+          // a place in an applet: its own address (no query of its own), and the slots as plain words
+          const launch = APPLET.test(p.href) ? parseLaunch(p.launch) : null;
+          return launch ? { ok: true, value: launchHref(p.href, launch) } : { ok: false };
+        },
         run: async (href: string) => deps.open(href),
       },
       copy: {
