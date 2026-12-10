@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The Mac app's version. Two kinds of build, two versions:
+# The desktop app's version: the Mac's (mac.yml) and Linux's (linux.yml), which update the same way. Two kinds of build,
+# two versions:
 #   scripts/mac-version.sh            a build of next (the update feed): tauri.conf.json's major.minor, and the commit
 #                                     count (scripts/play-version-code.sh) as the patch: <major>.<minor>.<count>, e.g.
 #                                     0.9.<count>. The Mac updates itself in place (src-tauri/src/updates.rs), and Tauri's
