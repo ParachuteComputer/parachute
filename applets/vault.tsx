@@ -1518,7 +1518,9 @@ function RecordView({ v, id: given, open, notes, beside, openRules, clearRules, 
         const list = refList(r.fields[n], many);
         // (an entry the box can't keep whole: a [[ or ]] not one whole link, or a comma beside a | or [ ]: shown, not edited)
         // (and one held as a single string with a comma: two paths, or one holding a comma? not known, so not edited)
-        const unwrappable = (many && typeof v0 === "string" && v0.includes(",")) || !!list?.some((x) => typeof x === "string" && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x) && (/\[\[|\]\]/.test(x) || (x.includes(",") && /[[\]|]/.test(x))));
+        const commaString = many && typeof v0 === "string" && v0.includes(",") && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(v0);
+        if (commaString) return { name: n, kind: "text", choices: [], value: v0, readOnly: true };
+        const unwrappable = !!list?.some((x) => typeof x === "string" && !/^\s*\[\[[^[\]]+\]\]\s*$/.test(x) && (/\[\[|\]\]/.test(x) || (x.includes(",") && /[[\]|]/.test(x))));
         const readOnly = !canWrite || unwrappable || (typeof v0 === "object" && v0 !== null && !Array.isArray(v0));
         if (readOnly && (isRef(spec[n]) || allLinks(v0))) return { name: n, kind: "text", choices: [], value: shownAs(spec[n], v0) || null, readOnly: true };
         return { name: n, kind: many ? "list" : kindOf(spec[n], v0), choices: (spec[n]?.enum ?? []).map(String), value: list ? refsForEdit(list) : v0 ?? null, readOnly };

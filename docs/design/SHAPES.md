@@ -102,7 +102,9 @@ whole value is a link (`see [[Foo]] later` is text). The Vault applet keeps a co
 - Edited, a list is split at commas outside `[[ ]]` (the kit's `listItems`), and in a reference list an entry whose
   path holds a comma is put in the box as `[[…]]` and written back exactly as it was (D14); one that also holds `|`,
   `[` or `]`, or holds `[[` or `]]` without being one whole link, can't be kept whole, so that list is shown, not
-  edited. A reference to many held as a single string is edited as a list of one, unless it holds a comma (two paths, or one path holding a comma? not known): then it is shown, not edited. On a vault before 35 every `[[path]]` typed into a
+  edited. A reference to many held as a single string is edited as a list of one, unless it holds a comma and is
+  not one whole `[[…]]` (two paths, or one path holding a comma? not known): then it is shown as written, not
+  edited. On a vault before 35 every `[[path]]` typed into a
   reference list is written as its bare path, which is what a reference holds there. On 35 a value sent back as read
   is unchanged (§3.2).
 

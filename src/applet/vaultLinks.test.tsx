@@ -97,18 +97,34 @@ describe("Vault: a record's links and references", () => {
   });
 
   it("a reference to many held as one string with a comma is shown, not edited: two paths, or one holding a comma, isn't known", async () => {
-    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "Journal/@November 21, 2026" } };
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "People/ada, People/bob" } };
     render(<Vault />);
     const fields = await screen.findByLabelText("Fields");
-    await waitFor(() => expect(fields.textContent).toContain("@November 21, 2026"));
+    // shown as written: both, never only the last one's name
+    await waitFor(() => expect(fields.textContent).toContain("People/ada, People/bob"));
     expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
+  it("a reference to many held as one string is a list of one: a save adds to it; one whole [[…]] with a comma stays editable", async () => {
+    rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "People/Luigi" } };
+    render(<Vault />);
+    const box = await screen.findByLabelText("translators") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("People/Luigi"));
+    fireEvent.change(box, { target: { value: "People/Luigi, People/ada" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(updateFn).toHaveBeenCalled());
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["People/Luigi", "People/ada"] } });
+    cleanup();
+    rec = { ...BOOK_35, fields: { ...BOOK_35.fields, translators: "[[Journal/@November 21, 2026]]" } };
+    render(<Vault />);
+    const again = await screen.findByLabelText("translators") as HTMLInputElement;
+    await waitFor(() => expect(again.value).toBe("[[Journal/@November 21, 2026]]"));
   });
 
   it("schema 34: [[path]] typed into an empty reference list is saved as the bare path", async () => {
     rec = { ...BOOK_34, fields: { author: "People/ada" } };
     render(<Vault />);
     const box = await screen.findByLabelText("translators") as HTMLInputElement;
-    await waitFor(() => expect(kit.vaults.types).toHaveBeenCalled());
     fireEvent.change(box, { target: { value: "[[Journal/@November 21, 2026]], [[People/ada|Ada]]" } });
     fireEvent.blur(box);
     await waitFor(() => expect(updateFn).toHaveBeenCalled());
