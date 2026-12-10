@@ -251,7 +251,7 @@ describe("an http service narrowed to some methods (T-676)", () => {
     expect(one<HttpService>(people({ methods: ["post", "GET", "get", "Head"] })).methods).toEqual(["GET", "HEAD", "POST"]);
     expect(one<HttpService>(people()).methods).toBeUndefined();
     for (const bad of [people({ methods: [] }), people({ methods: "GET" }), people({ methods: ["TRACE"] }), people({ methods: ["GET", "CONNECT"] }), people({ methods: [1] }),
-      people({ methods: ["GET "] }), people({ methods: null }), people({ methods: Array(13).fill("GET") }), relay({ methods: ["GET"] })]) expect(parse([bad]).ok, JSON.stringify(bad)).toBe(false);
+      people({ methods: ["GET "] }), people({ methods: ["poſt"] }), people({ methods: null }), people({ methods: Array(13).fill("GET") }), relay({ methods: ["GET"] })]) expect(parse([bad]).ok, JSON.stringify(bad)).toBe(false);
   });
   it("says on the card which methods and under which path, in every auth", () => {
     const lines = (x: Record<string, unknown>) => serviceLines([one<HttpService>(people(x))]).map((l) => l.text)[0];

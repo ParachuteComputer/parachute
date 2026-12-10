@@ -204,10 +204,11 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
   return fail(`${id}: kind is ${SERVICE_KINDS.join(" or ")}`);
 }
 
-/** An http service's `methods`: 1 to 6 of METHODS, any case, made upper case, each once and sorted (services.rs
+/** An http service's `methods`: 1 to 6 of METHODS, in any ASCII case, made upper case, each once and sorted (services.rs
  *  `methods_of` reads them the same). Null when it isn't. */
 export function methodsOf(x: unknown): string[] | null {
-  if (!Array.isArray(x) || !x.length || x.length > METHODS.length * 2 || !x.every((m) => typeof m === "string")) return null;
+  // ASCII letters only, so no case rule outside ASCII (a long s, a dotless i) can make one a method here and not there
+  if (!Array.isArray(x) || !x.length || x.length > METHODS.length * 2 || !x.every((m) => typeof m === "string" && /^[A-Za-z]+$/.test(m))) return null;
   const up = [...new Set((x as string[]).map((m) => m.toUpperCase()))];
   return up.every((m) => METHODS.includes(m)) ? up.sort() : null;
 }

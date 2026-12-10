@@ -183,6 +183,14 @@ differently is refused, so the split fails closed: a body that isn't plain JSON 
 encoding), a key named twice, or the field holding anything but a string. The mail gateway still decides by the key it
 maps; the separation is complete once it is told the approval key (with Uni and Hermes, outside this repo).
 
+An approve op's NIP-98 event carries **`["parachute", "approve", <the op>]`** (`services.rs` `APPROVE_MARK`, T-676),
+as a join op's carries `["parachute", "join", <the op>]` (below). Rust adds it only on the approve path, after this
+device's approvals level and unlock (or grace) passed, with the approval key signing; an everyday request never has
+it, whatever its body says, and a join op has its own mark and never this one (`services.rs` tests, over a real
+request to a server on this device). A server can require the tag, with `op` the body's op, to know the request came
+through that gate rather than as an everyday request; as with join, it is the app's promise, not a proof, while other
+software holds the same key.
+
 ## Joining a network
 
 "To get onto my personal wireguard, I want a key plus a passcode" (Aaron, 11-18). The WireGuard side is #systems'
@@ -347,7 +355,8 @@ denial until Android removed the app). While they are off, Settings → Notifica
 
 - **cargo**: the ported card, secret and seal tests; roles (no seal by the everyday role; no approval signature without
   the grant, with a separate and with the same key); a wrap opened by Uni's own verifier (`uni-ops/sealed`, run from its
-  path locally, never copied here); room scope on `svc_sign_event`; http approve ops refused with the everyday key.
+  path locally, never copied here); room scope on `svc_sign_event`; http approve ops refused with the everyday key; the
+  approve and join marks, each only on its own op's request (read back from what a server on this device received).
 - **Playwright** (web build, test signer): the rooms applet answers a card (the flow and the wire shape), the secret
   sheet, a scoped applet refused elsewhere, voice recorded (Chromium's fake microphone), sent and played back, a link
   opened, a file saved, a file attached.

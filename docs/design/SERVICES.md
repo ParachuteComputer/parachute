@@ -37,6 +37,11 @@ services:
     kind: http
     url: https://mail.example/mail/    # an https origin and a path prefix ending in /
     auth: nip98                  # http: none | nip98 (each request signed as you) | token (a token the shell keeps)
+  - id: people
+    kind: http
+    url: https://msg.example/msg/v1/people/
+    auth: nip98
+    methods: [GET]               # http, optional: the only methods it may send (absent: any of the six)
 ```
 
 (The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
@@ -108,6 +113,12 @@ applet still opens, and reaches no service; its settings page says why):
   and a `t` tag word. The applet can't publish or unseal anything else addressable.
 - `auth` only on `http`; a relay always signs in with NIP-42 (the shell answers the relay's challenge itself).
   `media`, `private` and `publish` only on `nostr-relay`.
+- `methods` only on `http`, and optional (T-676): 1 to 6 of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, in any ASCII
+  case, made upper case, each once, sorted. A request by any other method is `out_of_scope` in the broker and again in
+  Rust, before anything is signed or sent. Absent, any of the six, as before. A read-only lookup declares
+  `methods: [GET]` (or `[GET, HEAD]`), and its card says so. Part of the grant's key only when present (sorted), so a
+  grant made before it holds and widening `[GET]` to `[GET, POST]` asks again. An app before 12-09 refuses a
+  declaration with `methods` whole (an unknown key), so declare it once devices have this build.
 
 **Whose vault.** An applet in someone else's vault gets no services, whatever it declares (as with `app`,
 `discovery.ts`). A component embedded on a page (EMBED.md) gets none in this version. A component an applet imports
@@ -131,9 +142,12 @@ as the person or opens a way out:
   **"Delete your messages, reactions and edits there"**; **"Send and open files there as you"** (media); **"Keep private notes
   there (read-state:…), sealed to your key: other apps of yours may share them"** (private: the Uni app keeps its read
   markers under the same prefix, which is the point; two applets declaring one prefix read each other's).
-- http: **"Send requests to mail.example signed as you"** (nip98), **"Use a token you give it for matrix.example"**
-  (token: the person gives it to the shell on the shell's own sheet, never to the applet), **"Send requests to
-  example.org"** (none).
+- http: **"Send requests to mail.example, under /mail/, signed as you"** (nip98), **"Use a token you give it for
+  requests to matrix.example, under /_matrix/"** (token: the person gives it to the shell on the shell's own sheet,
+  never to the applet), **"Send requests to example.org"** (none). The url's path is said when it isn't `/`, and
+  `methods` when declared: **"Send only GET requests to msg.example, under /msg/v1/people/, signed as you"**. The face
+  says the same beside the host: "As you on msg.example (your everyday key): sends only GET requests, under
+  /msg/v1/people/, signed as you. What it reads can go there."
 - for each service, as with embeds: **"What it reads here could reach mail.example"** (stressed).
 - a host with non-ASCII letters is shown as written and in punycode beside it (look-alike letters); "on this device"
   after a loopback address.
@@ -209,7 +223,7 @@ each way.
 **HTTP.** Rust sends the request (`svc_http`). The URL is the declared url followed by the path as a string, never
 resolved against it (`//evil.example` stays a path); the path must not hold `\`, control characters, `#`, a raw `.` or
 `..` segment, or encoded `.`, `/`, `\`, `%` (as `grant.ts plainPath`), and may have a query; Rust parses the result and
-requires the declared origin and a path under the prefix. NIP-98 is signed over that exact URL, the method, a nonce
+requires the declared origin and a path under the prefix, and a method its `methods` names (when declared). NIP-98 is signed over that exact URL, the method, a nonce
 and the body's hash, so a signature can't be lifted to another request. A kept token is added as `Authorization:
 Bearer`. No redirect is followed (a 3xx comes back as it is). Only plain request headers go (`content-type`, `accept`,
 `if-match`, `if-none-match`, `range`); only `content-type`, `content-length`, `etag`, `last-modified`, `location` come
