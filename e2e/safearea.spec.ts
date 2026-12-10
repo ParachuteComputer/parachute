@@ -47,7 +47,7 @@ const footLine = (page: Page, recording: boolean) => page.evaluate((rec) => {
 const noFootLine = (page: Page) => page.evaluate(() => { document.querySelector(".t683-line")?.remove(); document.documentElement.classList.remove("update-showing", "recording-showing"); });
 
 const VIEWPORTS = [["a phone", 390, 844], ["the Daylight upright", 600, 800], ["the Daylight upright, larger", 800, 1066], ["a tablet", 1024, 1280],
-  ["the Daylight on its side", 1066, 800], ["a wide screen with the sidebar", 1440, 900]] as const;
+  ["the Daylight on its side", 1066, 800], ["a phone on its side", 844, 390], ["a wide screen with the sidebar", 1440, 900]] as const;
 
 for (const [where, width, height] of VIEWPORTS)
   for (const [insetsName, insets] of [["", NONE], [" with safe-area insets", EDGE]] as const)
@@ -58,7 +58,7 @@ for (const [where, width, height] of VIEWPORTS)
           const res = await route.fetch();
           const css = await res.text();
           let body = withInsets(css, insets);
-          if (old) body = asOldWebView(body);
+          if (old) { body = asOldWebView(body); expect(body, "an older WebView's stylesheet has no dvh, no :has()").not.toMatch(/\ddvh\b|:has\(/); }
           served ||= body !== css;
           await route.fulfill({ response: res, body });
         });
