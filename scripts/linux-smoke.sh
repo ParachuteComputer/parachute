@@ -39,7 +39,7 @@ check_entry() {
   cat "$f" > "$out/$(basename "$where").desktop"
   grep -qx 'Exec=parachute-app %u' "$f" || fail "$where: the entry doesn't hand the app the link (Exec … %u): $(grep '^Exec' "$f")"
   grep -q '^MimeType=.*x-scheme-handler/parachute' "$f" || fail "$where: the entry doesn't handle parachute://"
-  grep -qx 'Icon=parachute' "$f" || fail "$where: the entry names no icon"
+  grep -qx 'Icon=parachute-app' "$f" || fail "$where: the entry names no icon"
   grep -q '^Categories=..*' "$f" || fail "$where: the entry has no category (it'd sit in no launcher section)"
   if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$f" || fail "$where: the entry isn't valid"; fi
 }
@@ -55,7 +55,7 @@ field() { sed -n "s/^$1: //p" "$work/deb/control/control"; }
 for d in libwebkit2gtk-4.1-0 libgtk-3-0; do field Depends | tr ',' '\n' | sed 's/^ *//' | grep -q "^$d" || fail "the .deb doesn't depend on $d"; done
 [ -x "$work/deb/data/usr/bin/parachute-app" ] || fail "no /usr/bin/parachute-app in the .deb"
 check_entry "$work/deb/data/usr/share/applications/Parachute.desktop" "deb"
-ls "$work"/deb/data/usr/share/icons/hicolor/*/apps/parachute.png > /dev/null 2>&1 || fail "no icon in the .deb"
+ls "$work"/deb/data/usr/share/icons/hicolor/*/apps/parachute-app.png > /dev/null 2>&1 || fail "no icon in the .deb"
 echo "ok: $(field Package) $(field Version) ($(field Architecture)), Depends: $(field Depends)"
 
 say "the AppImage"
@@ -66,7 +66,7 @@ chmod +x "$appimage"
 root=$work/squashfs-root
 [ -x "$root/AppRun" ] && [ -x "$root/usr/bin/parachute-app" ] || fail "no AppRun or usr/bin/parachute-app inside"
 check_entry "$root/Parachute.desktop" "appimage"
-[ -f "$root/parachute.png" ] && [ -f "$root/usr/share/icons/hicolor/128x128/apps/parachute.png" ] || fail "no icon inside the AppImage"
+[ -f "$root/parachute-app.png" ] && [ -f "$root/usr/share/icons/hicolor/128x128/apps/parachute-app.png" ] || fail "no icon inside the AppImage"
 missing=$(LD_LIBRARY_PATH="$root/usr/lib" ldd "$root/usr/bin/parachute-app" | grep 'not found' || true)
 [ -z "$missing" ] || fail "libraries the program can't find: $missing"
 echo "ok: $(du -h "$appimage" | cut -f1), its entry, icon and libraries in place"

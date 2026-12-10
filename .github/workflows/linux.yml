@@ -200,7 +200,7 @@ jobs:
             [ -z "$missing" ] || { echo "on Arch the program misses: $missing"; exit 1; }
             grep -qx "Exec=parachute-app %u" /usr/share/applications/parachute.desktop
             grep -q "^MimeType=.*x-scheme-handler/parachute" /usr/share/applications/parachute.desktop
-            test -f /usr/share/icons/hicolor/128x128/apps/parachute.png
+            test -f /usr/share/icons/hicolor/128x128/apps/parachute-app.png
             echo "ok: parachute-bin installs on Arch, its libraries all found"
           '
       - uses: actions/upload-artifact@v4

@@ -11,7 +11,7 @@
 # What it puts where (XDG_DATA_HOME defaults to ~/.local/share):
 #   $XDG_DATA_HOME/parachute/Parachute.AppImage            the app; it updates itself in this file (src-tauri/src/updates.rs)
 #   $XDG_DATA_HOME/applications/parachute.desktop          the launcher entry, and the parachute:// link handler
-#   $XDG_DATA_HOME/icons/hicolor/<size>/apps/parachute.png its icon, taken from the AppImage
+#   $XDG_DATA_HOME/icons/hicolor/<size>/apps/parachute-app.png  its icon, taken from the AppImage
 #   ~/.local/bin/parachute-app                             a link to the app, to start it from a terminal (not
 #                                                          `parachute`: that is the hub's command line)
 # A download is checked against the release's SHA256SUMS before anything is installed. --uninstall removes exactly these;
@@ -62,7 +62,7 @@ refresh() {
 if [ "$mode" = uninstall ]; then
   rm -f "$app" "$desktop"
   rmdir "$dir" 2>/dev/null || true
-  for f in "$icons"/*/apps/parachute.png; do [ -e "$f" ] && rm -f "$f"; done
+  for f in "$icons"/*/apps/parachute-app.png; do [ -e "$f" ] && rm -f "$f"; done
   # only our own link: a parachute-app of anyone else's stays
   if [ -L "$bin" ] && [ "$(readlink "$bin")" = "$app" ]; then rm -f "$bin"; fi
   # the link handler set by `xdg-mime default`, if it is still ours
@@ -132,10 +132,10 @@ chmod 755 "$new"
 ( cd "$work" && "$new" --appimage-extract 'usr/share/icons/hicolor/*' >/dev/null 2>&1 ) || true
 found=0
 if [ -d "$work/squashfs-root/usr/share/icons/hicolor" ]; then
-  for f in "$work"/squashfs-root/usr/share/icons/hicolor/*/apps/parachute.png; do
+  for f in "$work"/squashfs-root/usr/share/icons/hicolor/*/apps/parachute-app.png; do
     [ -f "$f" ] || continue
     size=$(basename "$(dirname "$(dirname "$f")")")
-    mkdir -p "$icons/$size/apps" && cp "$f" "$icons/$size/apps/parachute.png" && found=1
+    mkdir -p "$icons/$size/apps" && cp "$f" "$icons/$size/apps/parachute-app.png" && found=1
   done
 fi
 [ "$found" = 1 ] || die "$file has no Parachute icon inside: is it Parachute's AppImage?"
@@ -151,7 +151,7 @@ Name=Parachute
 Comment=One app for your vaults and the applets that grow on them
 Exec="$app" %u
 TryExec=$app
-Icon=parachute
+Icon=parachute-app
 Terminal=false
 Categories=Office;
 MimeType=x-scheme-handler/parachute;

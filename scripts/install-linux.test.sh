@@ -73,8 +73,8 @@ int main(int argc, char **argv) {
       "squashfs-root/usr/share/icons/hicolor/128x128/apps", "squashfs-root/usr/share/icons/hicolor/32x32",
       "squashfs-root/usr/share/icons/hicolor/32x32/apps"};
     for (unsigned i = 0; i < sizeof d / sizeof *d; i++) mkdir(d[i], 0755);
-    const char *f[] = {"squashfs-root/usr/share/icons/hicolor/128x128/apps/parachute.png",
-      "squashfs-root/usr/share/icons/hicolor/32x32/apps/parachute.png"};
+    const char *f[] = {"squashfs-root/usr/share/icons/hicolor/128x128/apps/parachute-app.png",
+      "squashfs-root/usr/share/icons/hicolor/32x32/apps/parachute-app.png"};
     for (unsigned i = 0; i < 2; i++) { FILE *o = fopen(f[i], "wb"); fwrite(png, 1, sizeof png, o); fclose(o); }
     return 0;
   }
@@ -99,8 +99,8 @@ check_installed() {
   [ -f "$desktop" ] || fail "$label: no launcher entry at $desktop"
   grep -qx "Exec=\"$app\" %u" "$desktop" || fail "$label: the entry doesn't start the AppImage with the link (%u): $(grep Exec "$desktop")"
   grep -qx 'MimeType=x-scheme-handler/parachute;' "$desktop" || fail "$label: the entry doesn't handle parachute://"
-  grep -qx 'Icon=parachute' "$desktop" || fail "$label: no icon named in the entry"
-  [ -f "$h/.local/share/icons/hicolor/128x128/apps/parachute.png" ] || fail "$label: no icon installed"
+  grep -qx 'Icon=parachute-app' "$desktop" || fail "$label: no icon named in the entry"
+  [ -f "$h/.local/share/icons/hicolor/128x128/apps/parachute-app.png" ] || fail "$label: no icon installed"
   [ "$(readlink "$h/.local/bin/parachute-app")" = "$app" ] || fail "$label: ~/.local/bin/parachute-app doesn't link to the app"
   if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$desktop" || fail "$label: the entry isn't valid"; fi
   if command -v xdg-mime >/dev/null 2>&1; then
@@ -151,7 +151,7 @@ ok "refuses a missing file, a text file and random bytes, and installs nothing"
 run_checked "$h" --uninstall > "$T/out" || fail "uninstall: $(cat "$T/out")"
 [ ! -e "$h/.local/share/parachute" ] || fail "uninstall left $(ls -A "$h/.local/share/parachute")"
 [ ! -e "$h/.local/share/applications/parachute.desktop" ] || fail "uninstall left the entry"
-[ -z "$(find "$h/.local/share/icons" -name parachute.png)" ] || fail "uninstall left an icon"
+[ -z "$(find "$h/.local/share/icons" -name parachute-app.png)" ] || fail "uninstall left an icon"
 [ ! -e "$h/.local/bin/parachute-app" ] && [ ! -L "$h/.local/bin/parachute-app" ] || fail "uninstall left the link"
 ! grep -q 'x-scheme-handler/parachute' "$h/.config/mimeapps.list" 2>/dev/null || fail "uninstall left the parachute:// handler in mimeapps.list"
 [ "$(cat "$h/.local/share/computer.parachute.app/state")" = keep ] || fail "uninstall touched the app's data"
@@ -243,7 +243,7 @@ if [ -n "$real" ]; then
   h=$(fresh)
   run_checked "$h" --file "$T/files/real.AppImage" > "$T/out" || fail "install the real AppImage: $(cat "$T/out")"
   check_installed "$h" "real AppImage"
-  file "$h/.local/share/icons/hicolor/128x128/apps/parachute.png" | grep -q 'PNG image' || fail "the real AppImage's icon isn't a PNG"
+  file "$h/.local/share/icons/hicolor/128x128/apps/parachute-app.png" | grep -q 'PNG image' || fail "the real AppImage's icon isn't a PNG"
   ok "installs the real AppImage ($(basename "$real")), its icon from inside it"
 fi
 
