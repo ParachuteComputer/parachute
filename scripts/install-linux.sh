@@ -12,7 +12,8 @@
 #   $XDG_DATA_HOME/parachute/Parachute.AppImage            the app; it updates itself in this file (src-tauri/src/updates.rs)
 #   $XDG_DATA_HOME/applications/parachute.desktop          the launcher entry, and the parachute:// link handler
 #   $XDG_DATA_HOME/icons/hicolor/<size>/apps/parachute.png its icon, taken from the AppImage
-#   ~/.local/bin/parachute                                 a link to the app, to start it from a terminal
+#   ~/.local/bin/parachute-app                             a link to the app, to start it from a terminal (not
+#                                                          `parachute`: that is the hub's command line)
 # A download is checked against the release's SHA256SUMS before anything is installed. --uninstall removes exactly these;
 # your key (in the system keyring) and the app's data ($XDG_DATA_HOME/computer.parachute.app) are left in place.
 # PARACHUTE_REPO (owner/name), PARACHUTE_GITHUB and PARACHUTE_GITHUB_API point it elsewhere (its tests use a local server).
@@ -46,7 +47,7 @@ dir=$data/parachute
 app=$dir/Parachute.AppImage
 desktop=$data/applications/parachute.desktop
 icons=$data/icons/hicolor
-bin=$HOME/.local/bin/parachute
+bin=$HOME/.local/bin/parachute-app
 
 # a desktop file's Exec can't carry every character: keep to the ones it takes as they are
 case "$app" in *[\"\`\$\\%]*|*"
@@ -62,11 +63,12 @@ if [ "$mode" = uninstall ]; then
   rm -f "$app" "$desktop"
   rmdir "$dir" 2>/dev/null || true
   for f in "$icons"/*/apps/parachute.png; do [ -e "$f" ] && rm -f "$f"; done
-  # only our own link: a parachute of anyone else's on the path stays
+  # only our own link: a parachute-app of anyone else's stays
   if [ -L "$bin" ] && [ "$(readlink "$bin")" = "$app" ]; then rm -f "$bin"; fi
   # the link handler set by `xdg-mime default`, if it is still ours
   if [ -f "$config/mimeapps.list" ]; then
-    sed -i '/^x-scheme-handler\/parachute=parachute\.desktop;\{0,1\}$/d' "$config/mimeapps.list"
+    # (a mimeapps.list kept as a link, by a dotfiles manager, stays a link)
+    sed -i --follow-symlinks '/^x-scheme-handler\/parachute=parachute\.desktop;\{0,1\}$/d' "$config/mimeapps.list"
   fi
   refresh
   say "Parachute is uninstalled. Your key stays in this computer's keyring and your data in $data/computer.parachute.app;"
@@ -158,12 +160,18 @@ EOF
 mv -f "$desktop.new" "$desktop"
 
 mkdir -p "$HOME/.local/bin"
-if [ ! -e "$bin" ] || [ -L "$bin" ]; then ln -sfn "$app" "$bin"; else say "(left $bin alone: it isn't a link this installer made)"; fi
+# only where there is nothing, or this installer's own link: anything else there is someone else's
+if { [ ! -e "$bin" ] && [ ! -L "$bin" ]; } || { [ -L "$bin" ] && [ "$(readlink "$bin")" = "$app" ]; }; then
+  ln -sfn "$app" "$bin"
+else
+  say "(left $bin alone: it isn't a link this installer made)"
+fi
 
 refresh
 # parachute:// links open Parachute (sign-in returns, links to notes)
-if command -v xdg-mime >/dev/null 2>&1; then xdg-mime default parachute.desktop x-scheme-handler/parachute 2>/dev/null || true; fi
+# (xdg-mime writes ~/.config/mimeapps.list, and can't when ~/.config isn't there yet: a fresh home)
+if command -v xdg-mime >/dev/null 2>&1; then mkdir -p "$config"; xdg-mime default parachute.desktop x-scheme-handler/parachute 2>/dev/null || true; fi
 
 say "Parachute is installed: $app"
-say "Start it from your launcher (Omarchy: Super + Space, then Parachute), or run: parachute"
+say "Start it from your launcher (Omarchy: Super + Space, then Parachute), or run: parachute-app"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "(~/.local/bin isn't on your PATH: run it as $app)";; esac

@@ -101,9 +101,11 @@ check_installed() {
   grep -qx 'MimeType=x-scheme-handler/parachute;' "$desktop" || fail "$label: the entry doesn't handle parachute://"
   grep -qx 'Icon=parachute' "$desktop" || fail "$label: no icon named in the entry"
   [ -f "$h/.local/share/icons/hicolor/128x128/apps/parachute.png" ] || fail "$label: no icon installed"
-  [ "$(readlink "$h/.local/bin/parachute")" = "$app" ] || fail "$label: ~/.local/bin/parachute doesn't link to the app"
+  [ "$(readlink "$h/.local/bin/parachute-app")" = "$app" ] || fail "$label: ~/.local/bin/parachute-app doesn't link to the app"
   if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$desktop" || fail "$label: the entry isn't valid"; fi
   if command -v xdg-mime >/dev/null 2>&1; then
+    # set as the default (mimeapps.list), not only listed by the entry's MimeType
+    grep -q '^x-scheme-handler/parachute=parachute.desktop' "$h/.config/mimeapps.list" 2>/dev/null || fail "$label: parachute:// isn't set as the default in ~/.config/mimeapps.list"
     local d; d=$(env -i HOME="$h" PATH="$PATH" xdg-mime query default x-scheme-handler/parachute 2>/dev/null || true)
     [ "$d" = parachute.desktop ] || fail "$label: parachute:// isn't handled by parachute.desktop (xdg-mime says '$d')"
   fi
@@ -145,24 +147,42 @@ for bad in "$T/files/missing.AppImage" "$T/files/notes.txt" "$T/files/random.bin
 done
 ok "refuses a missing file, a text file and random bytes, and installs nothing"
 
-# ── --uninstall: exactly what it installed; the app's data and someone else's ~/.local/bin/parachute stay
+# ── --uninstall: exactly what it installed; the app's data and someone else's ~/.local/bin/parachute-app stay
 run_checked "$h" --uninstall > "$T/out" || fail "uninstall: $(cat "$T/out")"
 [ ! -e "$h/.local/share/parachute" ] || fail "uninstall left $(ls -A "$h/.local/share/parachute")"
 [ ! -e "$h/.local/share/applications/parachute.desktop" ] || fail "uninstall left the entry"
 [ -z "$(find "$h/.local/share/icons" -name parachute.png)" ] || fail "uninstall left an icon"
-[ ! -e "$h/.local/bin/parachute" ] && [ ! -L "$h/.local/bin/parachute" ] || fail "uninstall left the link"
+[ ! -e "$h/.local/bin/parachute-app" ] && [ ! -L "$h/.local/bin/parachute-app" ] || fail "uninstall left the link"
 ! grep -q 'x-scheme-handler/parachute' "$h/.config/mimeapps.list" 2>/dev/null || fail "uninstall left the parachute:// handler in mimeapps.list"
 [ "$(cat "$h/.local/share/computer.parachute.app/state")" = keep ] || fail "uninstall touched the app's data"
 grep -q 'keyring' "$T/out" || fail "uninstall doesn't say the key stays"
 ok "--uninstall removes what it installed, keeps the app's data, and says so"
 
+# someone else's parachute-app: a file, or a link elsewhere (a tool installed with npm's prefix in ~/.local); and the hub's
+# own command line, `parachute`, is never touched
+for kind in file link; do
+  h=$(fresh)
+  mkdir -p "$h/.local/bin" "$h/.local/lib/other"
+  printf '#!/bin/sh\necho mine\n' > "$h/.local/lib/other/tool" && chmod +x "$h/.local/lib/other/tool"
+  if [ "$kind" = file ]; then cp "$h/.local/lib/other/tool" "$h/.local/bin/parachute-app"; else ln -s "$h/.local/lib/other/tool" "$h/.local/bin/parachute-app"; fi
+  ln -s "$h/.local/lib/other/tool" "$h/.local/bin/parachute"
+  run "$h" --file "$fake" > "$T/out" || fail "install beside another parachute-app ($kind): $(cat "$T/out")"
+  grep -q "isn't a link this installer made" "$T/out" || fail "($kind) the install didn't say it left ~/.local/bin/parachute-app alone"
+  run "$h" --uninstall > /dev/null
+  [ "$("$h/.local/bin/parachute-app")" = mine ] || fail "($kind) someone else's ~/.local/bin/parachute-app was replaced or removed"
+  [ "$(readlink "$h/.local/bin/parachute")" = "$h/.local/lib/other/tool" ] || fail "($kind) the hub's parachute command was touched"
+  if [ "$kind" = link ]; then [ -L "$h/.local/bin/parachute-app" ] || fail "(link) someone else's link was made a file"; fi
+done
+ok "never replaces or removes a ~/.local/bin/parachute-app it didn't make (a file or a link), nor the hub's parachute"
+
+# a mimeapps.list kept as a link (a dotfiles manager) stays a link through --uninstall
 h=$(fresh)
-mkdir -p "$h/.local/bin" && printf '#!/bin/sh\necho mine\n' > "$h/.local/bin/parachute" && chmod +x "$h/.local/bin/parachute"
-run "$h" --file "$fake" > "$T/out" || fail "install beside another parachute: $(cat "$T/out")"
-grep -q 'echo mine' "$h/.local/bin/parachute" || fail "install replaced someone else's ~/.local/bin/parachute"
+run "$h" --file "$fake" > /dev/null
+mkdir -p "$h/dotfiles" && mv "$h/.config/mimeapps.list" "$h/dotfiles/mimeapps.list" && ln -s "$h/dotfiles/mimeapps.list" "$h/.config/mimeapps.list"
 run "$h" --uninstall > /dev/null
-grep -q 'echo mine' "$h/.local/bin/parachute" || fail "uninstall removed someone else's ~/.local/bin/parachute"
-ok "never replaces or removes a ~/.local/bin/parachute it didn't make"
+[ -L "$h/.config/mimeapps.list" ] || fail "--uninstall turned the linked mimeapps.list into a file"
+! grep -q 'x-scheme-handler/parachute' "$h/dotfiles/mimeapps.list" || fail "--uninstall left the handler in the linked mimeapps.list"
+ok "--uninstall keeps a linked mimeapps.list a link"
 
 # ── from a release: a local stand-in for GitHub (the API's answers and the release's files)
 rel=$T/files/srv

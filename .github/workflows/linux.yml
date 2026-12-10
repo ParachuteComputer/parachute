@@ -13,8 +13,8 @@ name: Linux
 #
 # Versions as the Mac's (mac.yml): a build of next is <major>.<minor>.<commit count> (scripts/mac-version.sh), a release
 # its tag's. A build with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD; never a pull request's) also signs
-# the AppImage for Tauri's updater, the .AppImage.sig beside it, and builds in the feed (PARACHUTE_UPDATE_FEED as the Mac;
-# a release's channel's feed on GitHub): an AppImage then updates itself in place, its own file (src-tauri/src/updates.rs),
+# the AppImage for Tauri's updater, the .AppImage.sig beside it; a release's is built to read its channel's feed on GitHub
+# (a build of next reads none until parachute-publish lists Linux): an AppImage then updates itself in place, its own file (src-tauri/src/updates.rs),
 # from the feed's `linux-x86_64` entry (scripts/update-feed.sh --linux-update). The .deb and the Arch package read no feed:
 # the package manager updates them.
 permissions:
@@ -116,7 +116,9 @@ jobs:
           echo "Version $version." >> "$GITHUB_STEP_SUMMARY"
       - name: Build the AppImage and the .deb
         env:
-          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || (!inputs.release && github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '') }}
+          # a release's channel's feed on GitHub. A build of next reads none yet: next's tailnet feed (parachute-publish)
+          # lists no Linux build, and an app reading it would say it is the newest
+          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || '' }}
           RELEASE: ${{ inputs.release && '1' || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
@@ -152,6 +154,14 @@ jobs:
             printf '%s\n' "$comment" | tr '\t' '\n' | grep -qx "version:$VERSION" || { echo "the update's signature doesn't name $VERSION: $comment" >&2; exit 1; }
             echo "Signed update: $(basename "$appimage") (${comment#trusted comment: })." >> "$GITHUB_STEP_SUMMARY"
           fi
+          # a pre-release's .deb says 0.9.1~beta.2: dpkg reads "-beta.2" as a revision, above 0.9.1 itself, so apt would
+          # take the release as a downgrade
+          if [[ $VERSION == *-* ]]; then
+            d=$(mktemp -d) && dpkg-deb -R "$deb" "$d/pkg"
+            sed -i "s/^Version: .*/Version: ${VERSION/-/\~}/" "$d/pkg/DEBIAN/control"
+            dpkg-deb --root-owner-group -Zgzip -b "$d/pkg" "$deb"
+            dpkg-deb -f "$deb" Version
+          fi
           ls -l out
           echo "appimage=$appimage" >> "$GITHUB_OUTPUT"
           echo "deb=$deb" >> "$GITHUB_OUTPUT"
@@ -164,7 +174,7 @@ jobs:
           desktop-file-validate /usr/share/applications/Parachute.desktop
       - name: Start the AppImage and use it (and the installed .deb's copy)
         env:
-          PARACHUTE_SMOKE_INSTALLED: /usr/bin/parachute
+          PARACHUTE_SMOKE_INSTALLED: /usr/bin/parachute-app
         run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- scripts/linux-smoke.sh "${{ steps.files.outputs.appimage }}" "${{ steps.files.outputs.deb }}" linux-smoke
       # the Arch package as Omarchy installs it: PKGBUILD for this .deb (packaging/arch/pkgbuild.sh), makepkg as a user,
       # pacman -U with Arch's own dependencies, namcap, and the program's libraries all found on Arch
@@ -186,9 +196,9 @@ jobs:
             namcap PKGBUILD | tee namcap.txt
             namcap parachute-bin-*.pkg.tar.zst | tee -a namcap.txt
             if grep -E "^[^ ]+ E: " namcap.txt; then echo "namcap finds errors in the package"; exit 1; fi
-            missing=$(ldd /usr/bin/parachute | grep "not found" || true)
+            missing=$(ldd /usr/bin/parachute-app | grep "not found" || true)
             [ -z "$missing" ] || { echo "on Arch the program misses: $missing"; exit 1; }
-            grep -qx "Exec=parachute %u" /usr/share/applications/parachute.desktop
+            grep -qx "Exec=parachute-app %u" /usr/share/applications/parachute.desktop
             grep -q "^MimeType=.*x-scheme-handler/parachute" /usr/share/applications/parachute.desktop
             test -f /usr/share/icons/hicolor/128x128/apps/parachute.png
             echo "ok: parachute-bin installs on Arch, its libraries all found"

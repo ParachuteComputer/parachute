@@ -11,7 +11,7 @@
 #   scripts/linux-smoke.sh <Parachute_…_amd64.AppImage> <Parachute_…_amd64.deb> [<folder for screenshots and notes>]
 # Run it with an X display (xvfb-run: the AppImage runs GTK on X, XWayland on a Wayland desktop) inside a D-Bus session
 # (dbus-run-session), with gnome-keyring, secret-tool, the AT-SPI bus (at-spi2-core) and python3-gi's Atspi. PARACHUTE_SMOKE_INSTALLED=<binary> also starts an
-# installed copy (the .deb's /usr/bin/parachute) to its first screen.
+# installed copy (the .deb's /usr/bin/parachute-app) to its first screen.
 set -euo pipefail
 appimage=$(realpath "$1") deb=$(realpath "$2") out=${3:-linux-smoke}
 mkdir -p "$out" && out=$(realpath "$out")
@@ -27,7 +27,8 @@ fail() {
   shot failed
   exit 1
 }
-ax() { python3 "$here/linux-ax.py" parachute "$@"; }
+# the program is parachute-app on Linux (src-tauri/tauri.linux.conf.json): `parachute` is the hub's command line
+ax() { python3 "$here/linux-ax.py" parachute-app "$@"; }
 # a screenshot of the X display, when there is one to take
 shot() { if [ -n "${DISPLAY:-}" ] && command -v import >/dev/null 2>&1; then sleep 1; import -window root "$out/$1.png" 2>/dev/null || true; fi; }
 
@@ -36,7 +37,7 @@ check_entry() {
   local f=$1 where=$2
   [ -f "$f" ] || fail "$where: no launcher entry"
   cat "$f" > "$out/$(basename "$where").desktop"
-  grep -qx 'Exec=parachute %u' "$f" || fail "$where: the entry doesn't hand the app the link (Exec … %u): $(grep '^Exec' "$f")"
+  grep -qx 'Exec=parachute-app %u' "$f" || fail "$where: the entry doesn't hand the app the link (Exec … %u): $(grep '^Exec' "$f")"
   grep -q '^MimeType=.*x-scheme-handler/parachute' "$f" || fail "$where: the entry doesn't handle parachute://"
   grep -qx 'Icon=parachute' "$f" || fail "$where: the entry names no icon"
   grep -q '^Categories=..*' "$f" || fail "$where: the entry has no category (it'd sit in no launcher section)"
@@ -52,7 +53,7 @@ field() { sed -n "s/^$1: //p" "$work/deb/control/control"; }
 [ "$(field Package)" = parachute ] || fail "the package isn't called parachute"
 [ "$(field Architecture)" = amd64 ] || [ -n "${PARACHUTE_SMOKE_ANY_ARCH:-}" ] || fail "the .deb is for $(field Architecture), not amd64"
 for d in libwebkit2gtk-4.1-0 libgtk-3-0; do field Depends | tr ',' '\n' | sed 's/^ *//' | grep -q "^$d" || fail "the .deb doesn't depend on $d"; done
-[ -x "$work/deb/data/usr/bin/parachute" ] || fail "no /usr/bin/parachute in the .deb"
+[ -x "$work/deb/data/usr/bin/parachute-app" ] || fail "no /usr/bin/parachute-app in the .deb"
 check_entry "$work/deb/data/usr/share/applications/Parachute.desktop" "deb"
 ls "$work"/deb/data/usr/share/icons/hicolor/*/apps/parachute.png > /dev/null 2>&1 || fail "no icon in the .deb"
 echo "ok: $(field Package) $(field Version) ($(field Architecture)), Depends: $(field Depends)"
@@ -63,10 +64,10 @@ magic=$(od -An -tx1 -N11 "$appimage" | tr -d ' \n')
 chmod +x "$appimage"
 ( cd "$work" && "$appimage" --appimage-extract > /dev/null ) || fail "the AppImage doesn't extract"
 root=$work/squashfs-root
-[ -x "$root/AppRun" ] && [ -x "$root/usr/bin/parachute" ] || fail "no AppRun or usr/bin/parachute inside"
+[ -x "$root/AppRun" ] && [ -x "$root/usr/bin/parachute-app" ] || fail "no AppRun or usr/bin/parachute-app inside"
 check_entry "$root/Parachute.desktop" "appimage"
 [ -f "$root/parachute.png" ] && [ -f "$root/usr/share/icons/hicolor/128x128/apps/parachute.png" ] || fail "no icon inside the AppImage"
-missing=$(LD_LIBRARY_PATH="$root/usr/lib" ldd "$root/usr/bin/parachute" | grep 'not found' || true)
+missing=$(LD_LIBRARY_PATH="$root/usr/lib" ldd "$root/usr/bin/parachute-app" | grep 'not found' || true)
 [ -z "$missing" ] || fail "libraries the program can't find: $missing"
 echo "ok: $(du -h "$appimage" | cut -f1), its entry, icon and libraries in place"
 

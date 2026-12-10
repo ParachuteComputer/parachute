@@ -8,7 +8,7 @@ For 64-bit Intel and AMD computers (x86_64) with a desktop. Three ways in, all b
 - **Any other Linux:** the AppImage, installed for you alone with `scripts/install-linux.sh` (section 3). It is the one
   that updates itself.
 
-No build for ARM Linux yet.
+No build for ARM Linux yet. The program is `parachute-app`: `parachute` is the hub's command line, which can sit beside it.
 
 ## Try a build of next now
 
@@ -56,7 +56,8 @@ A newer release: install its `.deb` the same way.
 
 `scripts/install-linux.sh` installs the AppImage for you alone: no root, nothing written outside your home. It checks
 the download against the release's `SHA256SUMS`, puts the app at `~/.local/share/parachute/Parachute.AppImage`, adds
-Parachute to your launcher with its icon, makes it the handler for `parachute://` links, and links `~/.local/bin/parachute`.
+Parachute to your launcher with its icon, makes it the handler for `parachute://` links, and links
+`~/.local/bin/parachute-app`.
 Read it first; it is short.
 
 ```sh
@@ -99,9 +100,9 @@ Then open Parachute again. To see the key's entry: `secret-tool search service c
 
 - The Arch package and the `.deb` run on Wayland directly. The AppImage runs through XWayland (it chooses X11 for its
   bundled GTK); Hyprland has XWayland built in.
-- A blank or flickering window (mostly NVIDIA): start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute`. To keep it,
-  copy the launcher entry to `~/.local/share/applications/` and change its line to
-  `Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute %u`.
+- A blank or flickering window (mostly NVIDIA): start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app`. To
+  keep it, copy the launcher entry to `~/.local/share/applications/` and change its line to
+  `Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 parachute-app %u`.
 
 ## parachute:// links
 
@@ -123,7 +124,7 @@ A link opened while Parachute runs goes to the open window; it doesn't start a s
 
 ## If something goes wrong
 
-- **Nothing happens when you start it:** run `parachute` in a terminal (the AppImage:
+- **Nothing happens when you start it:** run `parachute-app` in a terminal (the AppImage:
   `~/.local/share/parachute/Parachute.AppImage`) to see why.
 - **Voice recording doesn't start:** WebKit records through GStreamer. On Arch: `sudo pacman -S gst-plugins-good
   gst-plugin-pipewire`. Not yet tested in the AppImage.
