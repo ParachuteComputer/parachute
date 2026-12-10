@@ -133,8 +133,8 @@ applet still opens, and reaches no service; its settings page says why):
   applet declares it, and then leaves it out: the service, its card, its grant's key and the push registration are as
   without it. The rollout that registers an http service with its gateway adds it to the card and the key (a grant then
   asks again). `services.ts` `httpNotifyOf` and `services.rs` `http_notify` read it the same, held to one list of cases
-  (`src/applet/http-notify.json`). An app before 12-10 refuses the declaration whole, so an applet that declares it
-  says `needs: 17`.
+  (`src/applet/http-notify.json`). An app below level 17 refuses the declaration whole, so an applet that declares
+  it says `needs: 17`.
 
 **Whose vault.** An applet in someone else's vault gets no services, whatever it declares (as with `app`,
 `discovery.ts`). A component embedded on a page (EMBED.md) gets none in this version. A component an applet imports
