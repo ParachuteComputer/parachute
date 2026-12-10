@@ -1,0 +1,209 @@
+name: Linux
+# The Linux app for x86_64 (docs/INSTALL-LINUX.md): the AppImage and the .deb built, checked as they ship, and used as a
+# person would. The AppImage is started fresh with a keyring as Omarchy's login leaves it and driven through
+# accessibility (scripts/linux-smoke.sh): its first screen, a recovery key pasted and kept in the Secret Service, a
+# parachute:// link handed to the running copy. The .deb is installed with apt and started; the Arch package
+# (packaging/arch) is built from the .deb and installed in an Arch Linux container; scripts/install-linux.sh is tested in
+# a throwaway home with the AppImage built here. The AppImage, its .sig and the .deb are this run's artifact
+# `parachute-linux`, the one to try a build of next with; the screenshots are `linux-smoke`. The release workflow builds
+# through this one too.
+#
+# Built on Ubuntu 22.04: the AppImage and the .deb run on the glibc they were built against or newer, so 22.04 reaches
+# Ubuntu 22.04+, Debian 12+ and every rolling distribution (Arch, Omarchy, Fedora).
+#
+# Versions as the Mac's (mac.yml): a build of next is <major>.<minor>.<commit count> (scripts/mac-version.sh), a release
+# its tag's. A build with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD; never a pull request's) also signs
+# the AppImage for Tauri's updater, the .AppImage.sig beside it, and builds in the feed (PARACHUTE_UPDATE_FEED as the Mac;
+# a release's channel's feed on GitHub): an AppImage then updates itself in place, its own file (src-tauri/src/updates.rs),
+# from the feed's `linux-x86_64` entry (scripts/update-feed.sh --linux-update). The .deb and the Arch package read no feed:
+# the package manager updates them.
+permissions:
+  contents: read
+on:
+  push:
+    branches: [next]
+  # a change is built and started on Linux before it merges; only docs skip it
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "design/**"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      # a release (release.yml): its version is the tag's (`version`), not the commit count
+      release:
+        type: boolean
+        required: false
+        default: false
+      # a release's update feed (release.yml), built in only when the updater key signs the update
+      update_feed:
+        type: string
+        required: false
+        default: ""
+      version:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+defaults:
+  run:
+    shell: bash  # -eo pipefail
+
+jobs:
+  linux:
+    name: linux (x86_64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # a build of next's patch is the commit count (scripts/mac-version.sh)
+      - name: System libraries (the webview), and what the checks use
+        run: |
+          sudo apt-get update
+          # the build: Tauri's webview and its tray, the keyring's D-Bus
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+            libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libdbus-1-dev patchelf file
+          # the checks: a display, a session bus with a keyring and the accessibility bus, the AppImage's FUSE mount,
+          # bubblewrap for the installer's tests, an Arch package's tools come in their own container
+          sudo apt-get install -y xvfb xauth dbus dbus-x11 gnome-keyring libsecret-tools at-spi2-core python3-gi \
+            gir1.2-atspi-2.0 imagemagick desktop-file-utils fuse3 libfuse2 bubblewrap libglib2.0-bin xdg-utils
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: linux-release
+      # the Secret Service the app keeps the key in, for real: a throwaway gnome-keyring with a default keyring (as
+      # Omarchy's login leaves it); then with no session bus at all, where it must refuse in words, never read as no key
+      - name: Key store on Linux (gnome-keyring, and none)
+        run: |
+          mkdir -p dist && echo '<!doctype html>' > dist/index.html
+          home=$(mktemp -d) && mkdir -m 700 "$home/run"
+          dbus-run-session -- bash -c '
+            set -e
+            export HOME="$1" XDG_RUNTIME_DIR="$1/run" XDG_DATA_HOME="$1/share" RUSTUP_HOME="$2" CARGO_HOME="$3"
+            eval "$(printf "" | gnome-keyring-daemon --replace --unlock --daemonize --components=secrets)"
+            python3 scripts/linux-keyring.py
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored linux_keeps
+          ' _ "$home" "${RUSTUP_HOME:-$HOME/.rustup}" "${CARGO_HOME:-$HOME/.cargo}"
+          DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored linux_without
+          rm -rf dist
+      - name: Version (${{ inputs.release && 'the release' || '<major>.<minor>.<commit count>' }})
+        id: version
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$RELEASE" ]; then
+            [ -n "$RELEASE_VERSION" ] || { echo "a release passes its version (release.yml)" >&2; exit 1; }
+            version=$RELEASE_VERSION
+          else
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/next ]; then unset PARACHUTE_PLAY_UNCHECKED_BRANCH; else export PARACHUTE_PLAY_UNCHECKED_BRANCH=1; fi
+            version=$(scripts/mac-version.sh)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version." >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the AppImage and the .deb
+        env:
+          PARACHUTE_UPDATE_FEED: ${{ inputs.release && inputs.update_feed || (!inputs.release && github.event_name != 'pull_request' && secrets.PARACHUTE_UPDATE_FEED || '') }}
+          RELEASE: ${{ inputs.release && '1' || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          VERSION: ${{ steps.version.outputs.version }}
+          # linuxdeploy's strip can't read the newer sections Ubuntu's toolchain writes; the build's own release profile
+          # sets what it keeps
+          NO_STRIP: "true"
+        run: |
+          conf="{\"version\":\"$VERSION\"}"
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            conf=$(node -e 'const c=JSON.parse(process.argv[1]);c.bundle={...c.bundle,createUpdaterArtifacts:true};console.log(JSON.stringify(c))' "$conf")
+            echo "Signed update made (updater key)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            [ -z "$RELEASE" ] || unset PARACHUTE_UPDATE_FEED
+          fi
+          [ -z "$RELEASE" ] || [ -z "${PARACHUTE_UPDATE_FEED:-}" ] || echo "Reads its updates at $PARACHUTE_UPDATE_FEED." >> "$GITHUB_STEP_SUMMARY"
+          npx tauri build --ci --bundles deb,appimage --config "$conf" && scripts/no-test-signer.sh dist
+      # with the updater key the AppImage is also Tauri's signed update, and its .sig must name this version
+      - name: Name the files
+        id: files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bundle=src-tauri/target/release/bundle
+          mkdir -p out
+          appimage="out/Parachute_${VERSION}_amd64.AppImage" deb="out/Parachute_${VERSION}_amd64.deb"
+          cp "$bundle/appimage/Parachute_${VERSION}_amd64.AppImage" "$appimage"
+          cp "$bundle/deb/Parachute_${VERSION}_amd64.deb" "$deb"
+          if [ -f "$bundle/appimage/Parachute_${VERSION}_amd64.AppImage.sig" ]; then
+            cp "$bundle/appimage/Parachute_${VERSION}_amd64.AppImage.sig" "$appimage.sig"
+            comment=$(base64 -d < "$appimage.sig" | grep '^trusted comment: ')
+            printf '%s\n' "$comment" | tr '\t' '\n' | grep -qx "version:$VERSION" || { echo "the update's signature doesn't name $VERSION: $comment" >&2; exit 1; }
+            echo "Signed update: $(basename "$appimage") (${comment#trusted comment: })." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          ls -l out
+          echo "appimage=$appimage" >> "$GITHUB_OUTPUT"
+          echo "deb=$deb" >> "$GITHUB_OUTPUT"
+      - name: Install with scripts/install-linux.sh (a throwaway home; nothing written outside it)
+        run: scripts/install-linux.test.sh "${{ steps.files.outputs.appimage }}"
+      - name: Install the .deb with apt (its dependencies, from Ubuntu's archive)
+        run: |
+          sudo apt-get install -y "./${{ steps.files.outputs.deb }}"
+          dpkg -L parachute
+          desktop-file-validate /usr/share/applications/Parachute.desktop
+      - name: Start the AppImage and use it (and the installed .deb's copy)
+        env:
+          PARACHUTE_SMOKE_INSTALLED: /usr/bin/parachute
+        run: xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- scripts/linux-smoke.sh "${{ steps.files.outputs.appimage }}" "${{ steps.files.outputs.deb }}" linux-smoke
+      # the Arch package as Omarchy installs it: PKGBUILD for this .deb (packaging/arch/pkgbuild.sh), makepkg as a user,
+      # pacman -U with Arch's own dependencies, namcap, and the program's libraries all found on Arch
+      - name: Arch package (makepkg, pacman, namcap in an Arch Linux container)
+        env:
+          DEB: ${{ steps.files.outputs.deb }}
+        run: |
+          name="parachute-arch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker run --rm --name "$name" --label parachute-ci=linux -v "$PWD:/src:ro" -e DEB="$DEB" archlinux:latest bash -euo pipefail -c '
+            pacman -Syu --noconfirm --needed base-devel namcap >/dev/null
+            useradd -m builder
+            install -d -o builder /home/builder/pkg
+            cp "/src/$DEB" /home/builder/pkg/ && chown builder /home/builder/pkg/*
+            su builder -c "/src/packaging/arch/pkgbuild.sh /home/builder/pkg/$(basename "$DEB") --out /home/builder/pkg"
+            cd /home/builder/pkg
+            su builder -c "makepkg --nodeps --noconfirm"
+            pacman -U --noconfirm ./parachute-bin-*.pkg.tar.zst
+            pacman -Qi parachute-bin
+            namcap PKGBUILD | tee namcap.txt
+            namcap parachute-bin-*.pkg.tar.zst | tee -a namcap.txt
+            if grep -E "^[^ ]+ E: " namcap.txt; then echo "namcap finds errors in the package"; exit 1; fi
+            missing=$(ldd /usr/bin/parachute | grep "not found" || true)
+            [ -z "$missing" ] || { echo "on Arch the program misses: $missing"; exit 1; }
+            grep -qx "Exec=parachute %u" /usr/share/applications/parachute.desktop
+            grep -q "^MimeType=.*x-scheme-handler/parachute" /usr/share/applications/parachute.desktop
+            test -f /usr/share/icons/hicolor/128x128/apps/parachute.png
+            echo "ok: parachute-bin installs on Arch, its libraries all found"
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parachute-linux
+          path: |
+            out/*.AppImage
+            out/*.AppImage.sig
+            out/*.deb
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-smoke
+          path: linux-smoke
+          retention-days: 14
