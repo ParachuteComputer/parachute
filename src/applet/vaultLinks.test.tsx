@@ -96,15 +96,23 @@ describe("Vault: a record's links and references", () => {
     expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
   });
 
-  it("a reference to many held as one string with a comma is edited as a list of one, and saved whole", async () => {
+  it("a reference to many held as one string with a comma is shown, not edited: two paths, or one holding a comma, isn't known", async () => {
     rec = { ...BOOK_34, fields: { ...BOOK_34.fields, translators: "Journal/@November 21, 2026" } };
     render(<Vault />);
+    const fields = await screen.findByLabelText("Fields");
+    await waitFor(() => expect(fields.textContent).toContain("@November 21, 2026"));
+    expect(screen.queryByLabelText("translators")?.tagName).not.toBe("INPUT");
+  });
+
+  it("schema 34: [[path]] typed into an empty reference list is saved as the bare path", async () => {
+    rec = { ...BOOK_34, fields: { author: "People/ada" } };
+    render(<Vault />);
     const box = await screen.findByLabelText("translators") as HTMLInputElement;
-    await waitFor(() => expect(box.value).toBe("[[Journal/@November 21, 2026]]"));
-    fireEvent.change(box, { target: { value: `${box.value}, People/Luigi` } });
+    await waitFor(() => expect(kit.vaults.types).toHaveBeenCalled());
+    fireEvent.change(box, { target: { value: "[[Journal/@November 21, 2026]], [[People/ada|Ada]]" } });
     fireEvent.blur(box);
     await waitFor(() => expect(updateFn).toHaveBeenCalled());
-    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["Journal/@November 21, 2026", "People/Luigi"] } });
+    expect(updateFn.mock.calls[0][2]).toMatchObject({ fields: { translators: ["Journal/@November 21, 2026", "People/ada"] } });
   });
 
   it("schema 35: titles, not paths; a link by its words alone; the count past what was sent; references by name", async () => {
