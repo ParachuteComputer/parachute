@@ -33,7 +33,7 @@ npx tauri icon "$work/icon.json" -o "$work/out" >/dev/null
 
 # Tauri makes hdpi's legacy squares 49px; Android's size is 72 (48dp at 1.5x)
 for f in ic_launcher ic_launcher_round; do
-  magick "$work/out/android/mipmap-xxxhdpi/$f.png" -resize 72x72 "PNG32:$work/out/android/mipmap-hdpi/$f.png"
+  magick "$work/out/android/mipmap-xxxhdpi/$f.png" -resize 72x72 -strip -define png:exclude-chunks=date,time "PNG32:$work/out/android/mipmap-hdpi/$f.png"
 done
 # the round icon is the same adaptive icon (Tauri writes only ic_launcher.xml)
 cp "$work/out/android/mipmap-anydpi-v26/ic_launcher.xml" "$work/out/android/mipmap-anydpi-v26/ic_launcher_round.xml"
