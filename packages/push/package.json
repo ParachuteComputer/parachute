@@ -1,0 +1,16 @@
+{
+  "name": "@openparachute/push",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web Push for Parachute's doors, hubs and gateway: aes128gcm sealing at one fixed size, the v2 envelope with per-device detail, VAPID, endpoint rules, delivery, and a conformance runner. Web Crypto only, no dependencies.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "exports": { ".": "./src/index.ts", "./package.json": "./package.json" },
+  "files": ["src", "bin", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p . --noEmit",
+    "conformance": "node bin/conformance.ts"
+  }
+}
