@@ -94,7 +94,7 @@ describe("the card and the key", () => {
       "With your everyday key: send and open files there as you",
       "Keep private notes there (read-state:…), sealed to your key: other apps of yours may share them",
       "What it reads here could reach relay.example",
-      "With your everyday key: send requests to mail.example, under /mail/, signed as you",
+      "With your everyday key: send requests to mail.example signed as you",
       "What it reads here could reach mail.example",
     ]);
   });
@@ -114,8 +114,8 @@ describe("the card and the key", () => {
     expect(lines.some((l) => /only in «Garden».*(articles|kind 1)/.test(l))).toBe(false);
   });
   it("shows a look-alike host as written and as punycode, and a loopback one as on this device", () => {
-    expect(serviceLines([one<HttpService>(http({ url: "https://аpple.example/x/", auth: "none" }))])[0].text).toBe("Send requests to аpple.example (xn--pple-43d.example), under /x/");
-    expect(serviceLines([one<HttpService>(http({ url: "http://localhost:8452/mail/" }))])[0].text).toBe("With your everyday key: send requests to localhost:8452 on this device, under /mail/, signed as you");
+    expect(serviceLines([one<HttpService>(http({ url: "https://аpple.example/x/", auth: "none" }))])[0].text).toBe("Send requests to аpple.example (xn--pple-43d.example)");
+    expect(serviceLines([one<HttpService>(http({ url: "http://localhost:8452/mail/" }))])[0].text).toBe("With your everyday key: send requests to localhost:8452 on this device signed as you");
   });
   it("leaves the keys of applets without services as they were, and asks again for a changed address or kind", async () => {
     const plainKey = await grantKey(grantOf(m, "v", []), "Applets/Rooms");
@@ -250,14 +250,17 @@ describe("an http service narrowed to some methods (T-676)", () => {
     expect(one<HttpService>(people({ methods: ["get"] })).methods).toEqual(["GET"]);
     expect(one<HttpService>(people({ methods: ["post", "GET", "get", "Head"] })).methods).toEqual(["GET", "HEAD", "POST"]);
     expect(one<HttpService>(people()).methods).toBeUndefined();
+    expect(one<HttpService>(people({ methods: ["GET", "POST"], approve: { field: "op", ops: ["send.approve"] } })).methods).toEqual(["GET", "POST"]);
     for (const bad of [people({ methods: [] }), people({ methods: "GET" }), people({ methods: ["TRACE"] }), people({ methods: ["GET", "CONNECT"] }), people({ methods: [1] }),
-      people({ methods: ["GET "] }), people({ methods: ["poſt"] }), people({ methods: null }), people({ methods: Array(13).fill("GET") }), relay({ methods: ["GET"] })]) expect(parse([bad]).ok, JSON.stringify(bad)).toBe(false);
+      people({ methods: ["GET "] }), people({ methods: ["poſt"] }), people({ methods: ["GET", "HEAD"], approve: { field: "op", ops: ["send.approve"] } }), people({ methods: ["GET"], join: { field: "op", ops: ["mesh.join"] } }), people({ methods: null }), people({ methods: Array(13).fill("GET") }), relay({ methods: ["GET"] })]) expect(parse([bad]).ok, JSON.stringify(bad)).toBe(false);
   });
-  it("says on the card which methods and under which path, in every auth", () => {
+  it("says on the card which methods and under which path, in every auth; without methods, the words as before", () => {
     const lines = (x: Record<string, unknown>) => serviceLines([one<HttpService>(people(x))]).map((l) => l.text)[0];
     expect(lines({ methods: ["GET"] })).toBe("With your everyday key: send only GET requests to msg.example, under /msg/v1/people/, signed as you");
     expect(lines({ methods: ["HEAD", "GET"] })).toBe("With your everyday key: send only GET and HEAD requests to msg.example, under /msg/v1/people/, signed as you");
-    expect(lines({})).toBe("With your everyday key: send requests to msg.example, under /msg/v1/people/, signed as you");
+    // as before methods: a card kept with an approval marks nothing new (face.ts changeOf)
+    expect(lines({})).toBe("With your everyday key: send requests to msg.example signed as you");
+    expect(lines({ auth: "token" })).toBe("Use a token you give it for msg.example");
     expect(lines({ url: "https://msg.example/", methods: ["GET"] })).toBe("With your everyday key: send only GET requests to msg.example signed as you");
     expect(lines({ url: "https://msg.example/" })).toBe("With your everyday key: send requests to msg.example signed as you");
     expect(lines({ auth: "token", methods: ["GET"] })).toBe("Use a token you give it for only GET requests to msg.example, under /msg/v1/people/");
@@ -265,7 +268,9 @@ describe("an http service narrowed to some methods (T-676)", () => {
     // the card's face says the same, beside the host
     const face = (x: Record<string, unknown>) => faceTexts(faceOf(grantOf(m, "v", [], [], [one(people(x))]), "Applets/"));
     expect(face({ methods: ["GET"] })).toContain("As you on msg.example (your everyday key): sends only GET requests, under /msg/v1/people/, signed as you. What it reads can go there.");
-    expect(face({})).toContain("As you on msg.example (your everyday key): sends requests, under /msg/v1/people/, signed as you. What it reads can go there.");
+    expect(face({})).toContain("As you on msg.example (your everyday key): sends requests signed as you. What it reads can go there.");
+    expect(face({ auth: "token" })).toContain("With a token you give it, sends requests to msg.example. What it reads can go there.");
+    expect(face({ auth: "none" })).toContain("Sends requests to msg.example. What it reads can go there.");
     expect(face({ url: "https://msg.example/" })).toContain("As you on msg.example (your everyday key): sends requests signed as you. What it reads can go there.");
     expect(face({ auth: "none", methods: ["GET", "HEAD"] })).toContain("Sends only GET and HEAD requests to msg.example, under /msg/v1/people/. What it reads can go there.");
     expect(face({ auth: "token", methods: ["GET"] })).toContain("With a token you give it, sends only GET requests to msg.example, under /msg/v1/people/. What it reads can go there.");

@@ -460,6 +460,10 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
             };
             let approve = ops_line("approve")?;
             let join = ops_line("join")?;
+            // an op is named in a body: narrowed to GET and HEAD, it could never send one (services.ts refuses the same)
+            if (approve.is_some() || join.is_some()) && methods.as_ref().is_some_and(|ms| ms.iter().all(|m| m == "GET" || m == "HEAD")) {
+                return Err(bad(format!("{id}: approve and join ops go in a body: methods must name one that sends one")));
+            }
             // one op, one meaning: a body can't be both an approval and a join
             if let (Some(a), Some(j)) = (&approve, &join) {
                 if a.field != j.field || a.ops.iter().any(|op| j.ops.contains(op)) {
@@ -497,6 +501,15 @@ pub fn methods_of(x: &Value) -> Option<Vec<String>> {
     }
     out.sort();
     Some(out)
+}
+
+/// A request's method (upper case) against a service's `methods`.
+fn method_allowed(methods: &[String], method: &str) -> Result<(), Refusal> {
+    if methods.iter().any(|m| m == method) {
+        Ok(())
+    } else {
+        Err(scope(format!("it may send only {} requests there", methods.join(", "))))
+    }
 }
 
 // ── what the applet asks to have signed ──
@@ -1289,9 +1302,13 @@ impl Broker {
         Ok(ev)
     }
 
-    /// Which key a request would be signed with (the command takes the device unlock before an approval).
+    /// Which key a request would be signed with (the command takes the device unlock before an approval). A method its
+    /// `methods` doesn't name is refused here too, so no unlock or passcode is asked for a request that can't go.
     pub fn http_role(&self, session: &str, service: &str, req: &HttpReq) -> Result<Role, Refusal> {
         let call = self.call(session, service)?;
+        if let ServiceKind::Http { methods: Some(ms), .. } = &call.service.kind {
+            method_allowed(ms, &req.method.to_ascii_uppercase())?;
+        }
         match &call.service.kind {
             ServiceKind::Http { auth: Auth::Nip98, approve, join, .. } => {
                 let body = req.body.as_deref().map(decode_body).transpose()?;
@@ -1316,9 +1333,7 @@ impl Broker {
         }
         // narrowed by its declaration: only the methods it named (broker.ts refuses the same first)
         if let Some(ms) = &methods {
-            if !ms.contains(&method) {
-                return Err(scope(format!("it may send only {} requests there", ms.join(", "))));
-            }
+            method_allowed(ms, &method)?;
         }
         let url = request_url(&call.service.url, &req.path)?;
         let mut headers = reqwest::header::HeaderMap::new();
@@ -2457,6 +2472,11 @@ mod tests {
         }
         // only an http service has methods
         assert_eq!(code(parse_service(&with(relay(), "methods", json!(["GET"])))), "bad_service");
+        // an approve or join op goes in a body: not with GET and HEAD only
+        let ops = |m: Value, line: &str| parse_service(&json!({ "id": "mail", "kind": "http", "url": "https://mail.example/mail/", "auth": "nip98", "methods": m, line: { "field": "op", "ops": ["send.approve"] } }));
+        assert_eq!(code(ops(json!(["GET", "HEAD"]), "approve")), "bad_service");
+        assert_eq!(code(ops(json!(["GET"]), "join")), "bad_service");
+        assert!(ops(json!(["GET", "POST"]), "approve").is_ok());
     }
 
     /// A server on this device that answers every request and keeps what each one was sent with: its method, path and
@@ -2599,8 +2619,11 @@ mod tests {
         b.open(&k, "s1", &applet(), &[svc, all], &[]).unwrap();
         let req = |m: &str| HttpReq { method: m.into(), path: "ana".into(), ..Default::default() };
         for m in ["POST", "put", "PATCH", "DELETE"] {
+            // refused when the role is worked out, before any unlock or passcode (svc_http), and again when sent
+            assert_eq!(code(b.http_role("s1", "people", &req(m))), "out_of_scope", "{m}");
             assert_eq!(code(b.http(&k, &Role::Everyday, "s1", "people", &req(m)).await), "out_of_scope", "{m}");
         }
+        assert_eq!(b.http_role("s1", "people", &req("get")).unwrap(), Role::Everyday);
         assert!(b.log_lines("vault:home/rooms@abc").is_empty(), "nothing was signed for a refused method");
         assert_eq!(b.http(&k, &Role::Everyday, "s1", "people", &req("get")).await.unwrap().status, 200);
         assert_eq!(b.http(&k, &Role::Everyday, "s1", "people", &req("HEAD")).await.unwrap().status, 200);

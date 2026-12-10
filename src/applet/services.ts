@@ -195,6 +195,8 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if (!a.ok) return fail(a.error);
     if (!j.ok) return fail(j.error);
     const approve = a.value, join = j.value;
+    // an op is named in a body: narrowed to GET and HEAD, it could never send one (services.rs refuses the same)
+    if ((approve || join) && methods && methods.every((m) => m === "GET" || m === "HEAD")) return fail(`${id}: approve and join ops go in a body: methods must name one that sends one`);
     // one op, one meaning (services.rs refuses the same)
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
     const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
@@ -263,11 +265,13 @@ export type LineOptions = {
 export function approveWords(ops: readonly string[], at: string, third = false): string {
   return `${third ? "signs" : "sign"} its ${joinWords([...ops])} requests to ${at} with your approval key`;
 }
-/** What an http service may send, as its card says it: "requests", or "only GET requests" when `methods` narrows it;
- *  and ", under /its/path/" when its url's path isn't the whole server. */
+/** What an http service may send, as its card says it: "requests"; with `methods`, "only GET requests" and ", under
+ *  /its/path/" when its url's path isn't the whole server. Without `methods` the words are as they were before it, so a
+ *  card kept with an approval (approvals.ts) marks nothing new on a service that didn't change. */
 export function httpWords(s: Pick<HttpService, "url" | "methods">): { requests: string; under: string } {
+  if (!s.methods) return { requests: "requests", under: "" };
   const path = new URL(s.url).pathname;
-  return { requests: s.methods ? `only ${joinWords(s.methods)} requests` : "requests", under: path === "/" ? "" : `, under ${path}` };
+  return { requests: `only ${joinWords(s.methods)} requests`, under: path === "/" ? "" : `, under ${path}` };
 }
 export const EVERYDAY = "With your everyday key: ";
 export const HIGH_RISK = "High risk. With your key: ";
@@ -301,7 +305,7 @@ export function serviceLines(services: readonly Service[], opts: LineOptions = {
     } else {
       const { requests, under } = httpWords(s);
       out.push(s.auth === "nip98" ? { text: `${EVERYDAY}send ${requests} to ${at}${under}${under ? "," : ""} signed as you`, stress: true }
-        : s.auth === "token" ? { text: `Use a token you give it for ${requests} to ${at}${under}`, stress: true }
+        : s.auth === "token" ? { text: s.methods ? `Use a token you give it for ${requests} to ${at}${under}` : `Use a token you give it for ${at}`, stress: true }
         : { text: `Send ${requests} to ${at}${under}`, stress: false });
       if (s.approve) out.push({ text: `${HIGH_RISK}${approveWords(s.approve.ops, at)}`, stress: true });
       if (s.join) out.push({ text: `${HIGH_RISK}ask ${at} to let this device join a private network (${joinWords(s.join.ops)}), each time after what Settings → Security asks for joining (your passcode and unlock, unless you changed it)`, stress: true });

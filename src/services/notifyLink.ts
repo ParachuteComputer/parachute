@@ -46,12 +46,13 @@ export type Launch = Partial<Record<(typeof LAUNCH_SLOTS)[number], string>>;
 /** The longest a record or a thread may be. */
 export const LAUNCH_MAX = 200;
 /** Each slot's shape: a room as a notification names it, a message by its id (only with a room), and a record or a
- *  thread as plain text: 1 to LAUNCH_MAX characters, no control character, nothing half of a character. */
+ *  thread as plain text: 1 to LAUNCH_MAX characters, no control or invisible format character (a bidi override, a
+ *  zero-width one), no line or paragraph separator, nothing half of a character. */
 export function launchWord(slot: (typeof LAUNCH_SLOTS)[number], v: unknown): v is string {
   if (typeof v !== "string") return false;
   if (slot === "room") return ROOM.test(v);
   if (slot === "event") return EVENT.test(v);
-  return v.length > 0 && v.length <= LAUNCH_MAX && !/[\p{Cc}\p{Cs}]/u.test(v);
+  return v.length > 0 && v.length <= LAUNCH_MAX && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(v);
 }
 
 /** What an applet is told it was opened for, from its address's query: the slots well formed (a message only in a

@@ -113,7 +113,7 @@ export function parseLaunch(x: unknown): Launch | null {
     if (!launchWord(slot, x[slot])) return null;
     out[slot] = x[slot] as string;
   }
-  return out.event && !out.room ? null : out;
+  return !Object.keys(out).length || (out.event && !out.room) ? null : out;
 }
 
 /** An applet's address with its launch as the query the applet's screen reads back (notifyLink.ts `launchOf`). */

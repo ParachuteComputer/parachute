@@ -115,7 +115,8 @@ applet still opens, and reaches no service; its settings page says why):
   `media`, `private` and `publish` only on `nostr-relay`.
 - `methods` only on `http`, and optional (T-676): 1 to 6 of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, in any ASCII
   case, made upper case, each once, sorted. A request by any other method is `out_of_scope` in the broker and again in
-  Rust, before anything is signed or sent. Absent, any of the six, as before. A read-only lookup declares
+  Rust, before any unlock or passcode is asked and before anything is signed or sent. With `approve` or `join`, it
+  names a method besides GET and HEAD (those ops go in a body). Absent, any of the six, as before. A read-only lookup declares
   `methods: [GET]` (or `[GET, HEAD]`), and its card says so. Part of the grant's key only when present (sorted), so a
   grant made before it holds and widening `[GET]` to `[GET, POST]` asks again. An app before 12-09 refuses a
   declaration with `methods` whole (an unknown key), so declare it once devices have this build.
@@ -142,12 +143,14 @@ as the person or opens a way out:
   **"Delete your messages, reactions and edits there"**; **"Send and open files there as you"** (media); **"Keep private notes
   there (read-state:…), sealed to your key: other apps of yours may share them"** (private: the Uni app keeps its read
   markers under the same prefix, which is the point; two applets declaring one prefix read each other's).
-- http: **"Send requests to mail.example, under /mail/, signed as you"** (nip98), **"Use a token you give it for
-  requests to matrix.example, under /_matrix/"** (token: the person gives it to the shell on the shell's own sheet,
-  never to the applet), **"Send requests to example.org"** (none). The url's path is said when it isn't `/`, and
-  `methods` when declared: **"Send only GET requests to msg.example, under /msg/v1/people/, signed as you"**. The face
-  says the same beside the host: "As you on msg.example (your everyday key): sends only GET requests, under
-  /msg/v1/people/, signed as you. What it reads can go there."
+- http: **"Send requests to mail.example signed as you"** (nip98), **"Use a token you give it for matrix.example"**
+  (token: the person gives it to the shell on the shell's own sheet, never to the applet), **"Send requests to
+  example.org"** (none). With `methods`, the methods and the url's path (when it isn't `/`): **"Send only GET requests
+  to msg.example, under /msg/v1/people/, signed as you"**, **"Use a token you give it for only GET requests to
+  msg.example, under /api/"**, **"Send only GET and HEAD requests to …"**; the face says the same beside the host: "As
+  you on msg.example (your everyday key): sends only GET requests, under /msg/v1/people/, signed as you. What it reads
+  can go there." Without `methods` the words are as they were before it: a card kept with an approval marks every line
+  it didn't have "New" (face.ts `changeOf`), and a service that didn't change shouldn't read as asking for more.
 - for each service, as with embeds: **"What it reads here could reach mail.example"** (stressed).
 - a host with non-ASCII letters is shown as written and in punycode beside it (look-alike letters); "on this device"
   after a loopback address.

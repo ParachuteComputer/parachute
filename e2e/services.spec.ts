@@ -99,7 +99,7 @@ test("an applet reaches only the servers it declared, the shell signing for it; 
     await expect(card).toContainText("With your everyday key: post as you anywhere there: articles (it can replace yours)");
     await expect(card).toContainText("With your everyday key: delete your messages and articles there");
     await expect(card).toContainText("With your everyday key: send and open files there as you");
-    await expect(card).toContainText(`With your everyday key: send requests to ${new URL(http.origin).host} on this device, under /mail/, signed as you`);
+    await expect(card).toContainText(`With your everyday key: send requests to ${new URL(http.origin).host} on this device signed as you`);
     await expect(card).toContainText(`What it reads here could reach ${new URL(http.origin).host}`);
     // nothing reached any server before Allow
     expect(relay.signIns.length + http.seen.length).toBe(0);

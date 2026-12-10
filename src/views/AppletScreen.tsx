@@ -985,7 +985,8 @@ export default function AppletScreen() {
   // a notification's tap, or another applet's app.open, opens the applet at a place: a room and message, a record, a
   // thread (services/notifyLink.ts)
   const launch: Launch | { vault: string; record?: string; show?: "changes" | "sharing" | "tables" | "new" | "rules" } | null = launchOf(params) ?? (entry?.app.includes("vaults") ? vaultLaunchOf(params) : null);
-  const launchKey = launch ? ("vault" in launch ? `${launch.vault}|${launch.record ?? ""}|${launch.show ?? ""}|${location.key}` : LAUNCH_SLOTS.map((s) => (launch as Launch)[s] ?? "").join("\u0000")) : "";
+  // each time the app goes there (a new tap on the same place too: the applet may have moved on since), as Vault's
+  const launchKey = launch ? ("vault" in launch ? `${launch.vault}|${launch.record ?? ""}|${launch.show ?? ""}|${location.key}` : `${LAUNCH_SLOTS.map((s) => (launch as Launch)[s] ?? "").join("\u0000")}\u0000${location.key}`) : "";
   // what it was allowed, as its card said it (the folders, and each server with its rooms and keys): an applet reads its
   // room, or which key is Uni's, from here rather than from a copy of its own
   // `shown`: a frame that boots while its screen is kept hidden knows so from the start

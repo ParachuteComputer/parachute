@@ -7,6 +7,8 @@ describe("kept applets", () => {
   it("an applet's own address is kept; one that hands it a note is not", () => {
     expect(keptId({ pathname: "/v/home/a/01ABC", search: "" })).toBe('["home","01ABC"]');
     expect(keptId({ pathname: "/v/home/a/01ABC", search: "?room=r1&event=" + "e".repeat(64) })).toBe('["home","01ABC"]');
+    // another applet's app.open at a place (T-676): its own screen, kept
+    expect(keptId({ pathname: "/v/home/a/01ABC", search: "?record=People%2FAna&thread=t-42" })).toBe('["home","01ABC"]');
     // two applets whose names would join alike are two screens (one applet's start never carries to another)
     expect(keptId({ pathname: "/v/a%7Cb/a/c", search: "" })).not.toBe(keptId({ pathname: "/v/a/a/b%7Cc", search: "" }));
     expect(keptId({ pathname: "/v/home/a/01ABC", search: "?note=01N" })).toBeNull();

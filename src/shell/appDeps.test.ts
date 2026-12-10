@@ -265,7 +265,7 @@ describe("app.open at a place", () => {
     const s = await setup();
     try {
       for (const launch of [{}, { room: "garden-1", x: "y" }, { room: 1 }, { record: ["a"] }, { record: "" }, { record: "a".repeat(201) }, { thread: "a\u0000b" }, { thread: "a\nb" },
-        { record: "a\u007fb" }, { record: "a\u0085b" }, { thread: "\ud800" }, { room: "a b" }, { room: "garden-1", event: "nope" }, { event: ev }, null, "room=x", ["room"]]) {
+        { record: "a\u007fb" }, { record: "a\u0085b" }, { thread: "\ud800" }, { thread: "a\u202eb" }, { record: "a\u200bb" }, { thread: "a\u2028b" }, { record: undefined }, { record: undefined, thread: undefined }, { room: "a b" }, { room: "garden-1", event: "nope" }, { event: ev }, null, "room=x", ["room"]]) {
         const r = await s.open({ href: APPLET, launch });
         expect(r.error?.code, JSON.stringify(launch)).toBe("bad_params");
       }

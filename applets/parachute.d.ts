@@ -277,7 +277,7 @@ declare module "parachute" {
     /** (open) During a tap: go to a note, an applet, a vault, the list (`/`) or Applets (`/applets`): whether it went.
      *  `launch`: open an applet (its address, no query) at a place, which it hears as its launch (`onLaunch`): a room, a
      *  message in that room (its 64-hex id), a record, a thread, each plain text (a record or thread up to 200
-     *  characters). It grants nothing. An app before 12-09 refuses a launch. */
+     *  characters, no control or invisible character). It grants nothing. An app before 12-09 refuses a launch. */
     open(href: string, launch?: { room?: string; event?: string; record?: string; thread?: string }): Promise<boolean>;
     /** (open) During a tap: go to Settings › Your account (on Parachute Cloud: export, connected AIs, deleting it). */
     yourAccount(): Promise<boolean>;

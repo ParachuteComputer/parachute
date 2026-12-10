@@ -579,7 +579,7 @@ export const FRAME_KIT = String.raw`(function () {
       pins: function () { return call("app", "pins", {}); },
       // with app: [changes] (level 5): what others changed today, how many and by whom; {count, names, more, href}
       changes: function () { return call("app", "changes", {}); },
-      open: function (href, launch) { return call("app", "open", launch === undefined ? { href: href } : { href: href, launch: launch }); },
+      open: function (href, launch) { return call("app", "open", launch == null ? { href: href } : { href: href, launch: launch }); },
       yourAccount: function () { return call("app", "yourAccount", {}); },
       signInAgain: function (o) { return call("app", "signInAgain", o || {}); },
       copy: function (text) { return call("app", "copy", { text: text }); },

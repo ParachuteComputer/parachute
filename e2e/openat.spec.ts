@@ -56,6 +56,12 @@ test("an applet opens another at a record and a thread; the other hears exactly 
     await expect(frame(page).getByRole("heading", { name: "Target" })).toBeVisible();
     await expect(frame(page).locator("#heard")).toHaveText(JSON.stringify({ record: "People/Ana María", thread: "t-42" }));
     await page.screenshot({ path: "walkthrough/t676-02-launched.png" });
+    // back to the opener and the same place again: heard again (the target may have moved on since)
+    await page.goBack();
+    await expect(frame(page).getByRole("heading", { name: "Opener" })).toBeVisible();
+    await frame(page).getByRole("button", { name: "Open at Ana" }).click();
+    const once = JSON.stringify({ record: "People/Ana María", thread: "t-42" });
+    await expect(frame(page).locator("#heard")).toHaveText(`${once} | ${once}`);
   } finally {
     await api(hubState(), "DELETE", `notes/${open.id}`);
     await api(hubState(), "DELETE", `notes/${target.id}`);
