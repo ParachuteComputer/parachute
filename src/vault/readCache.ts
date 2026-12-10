@@ -290,7 +290,7 @@ export async function writeThrough(vault: string, send: () => Promise<Response>,
   sending.set(vault, [...(sending.get(vault) ?? []), mark]);
   const done = () => { const l = [...(sending.get(vault) ?? [])], k = l.indexOf(mark); if (k >= 0) l.splice(k, 1); if (l.length) sending.set(vault, l); else sending.delete(vault); };
   const noOne = () => { done(); setReach(vault, false); writes.set(vault, (writes.get(vault) ?? 0) + 1); };
-  const landed = () => { done(); markWritten(vault); if (!makesNew(input, method)) changedNotes.add(vault); };
+  const landed = () => { done(); marked(vault); if (!makesNew(input, method)) changedNotes.add(vault); };
   let res: Response;
   try { res = await send(); } catch (e) {
     if (reachedNoOne(e)) noOne(); else landed();
@@ -302,9 +302,16 @@ export async function writeThrough(vault: string, send: () => Promise<Response>,
   return res;
 }
 
-/** A write to a vault that reached it (through any of the app's clients for it, or the shell's own calls): what is read
- *  after it comes from the hub (this session), and a read on its way isn't kept. */
-export function markWritten(vault: string): void {
+/** A write that reached the vault: what is read after it comes from the hub (this session), and a read on its way
+ *  isn't kept. */
+function marked(vault: string): void {
   writes.set(vault, (writes.get(vault) ?? 0) + 1);
   landedAt.set(vault, Date.now() + 1);
+}
+/** A write to a vault that reached it, made outside writeThrough (the shell's own calls: Use as working rules): marked
+ *  as any write is, and counted as one that may have changed a note there (offline, no single note is answered from a
+ *  copy older than it), since what it changed isn't known here. */
+export function markWritten(vault: string): void {
+  marked(vault);
+  changedNotes.add(vault);
 }

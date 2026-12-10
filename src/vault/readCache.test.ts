@@ -290,6 +290,17 @@ describe("offline, after review (T-679 0.1)", () => {
     await expect(read(record)).rejects.toThrow(TypeError);
     expect(await (await read(URL_A)).text()).toContain("one");
   });
+  it("a change marked by the shell's own call (markWritten: Use as working rules) isn't undone offline by a note's old copy", async () => {
+    const { c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    const record = "https://hub.example/vault/home/api/records/r1?include_links=true";
+    await read(record); await read(URL_A);
+    markWritten("home");
+    c.off = true; later();
+    await expect(read(record)).rejects.toThrow(TypeError);
+    // a list still shows what was kept
+    expect(await (await read(URL_A)).text()).toContain("one");
+  });
   it("two writes that both reached no one leave no mark: the copies answer at once again", async () => {
     const { h, c, f } = cutHub();
     const read = keptFetch("home", HUB, f, alive);
