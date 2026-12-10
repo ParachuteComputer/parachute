@@ -9,7 +9,8 @@
 // a start (App.tsx useStart), even before the device's self-test has passed.
 import { gateNow, whenGateKnown } from "../applet/selftest/run";
 import { barNow, readSettings } from "./homeSettings";
-import { listVaults } from "../vault/store";
+import { listVaults, originOf } from "../vault/store";
+import { holdReleases, releaseWhere } from "../applet/approvedStore";
 import { isMine } from "../vault/whose";
 
 export const START_KEY = "parachute.start.v1";
@@ -27,6 +28,16 @@ export function chooseStart(vault: string, noteId: string) { try { storage()?.se
 export function forgetVaultStart(vault: string) { const c = chosen(); if (c?.vault === vault) forgetStart(); }
 export function forgetStart() { try { storage()?.removeItem(START_KEY); } catch { /* nothing kept */ } }
 export const startChosenHere = (vault: string, noteId: string) => { const c = chosen(); return !!c && c.vault === vault && c.noteId === noteId; };
+
+/** The home and the bar's applets (and a home chosen here) open offline from what this device allowed of them
+ *  (applet/approvedStore.ts, T-679 0.2): their kept releases are never dropped to make room for others. */
+export function holdsRelease(m: { id: string }): boolean {
+  const w = releaseWhere(m);
+  const b = barNow(), c = chosen();
+  const places: { vault: string; noteId: string }[] = [...(b.start ? [b.start] : []), ...b.pins, ...(c ? [c] : [])];
+  return places.some((p) => { const v = listVaults().find((x) => x.key === p.vault); return !!v && originOf(v.issuer) === w.origin && v.vault === w.vault && p.noteId === w.record; });
+}
+holdReleases(holdsRelease);
 
 type Arrival = { path: string; chosen: boolean; vault: string; noteId: string };
 /** The address a start led to, this session, and whether it was chosen here. Taken once by the applet's screen. */

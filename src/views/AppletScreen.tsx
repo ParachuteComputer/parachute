@@ -26,7 +26,7 @@ import type { Note } from "@openparachute/surface-client";
 import { Bar } from "../ui/Bar";
 import { useVault } from "../vault/hooks";
 import { clientFor, keptClientFor, keptReaderFor } from "../vault/client";
-import { askAgain, onFresh } from "../vault/readCache";
+import { askAgain, onFresh, onReach, unreachable } from "../vault/readCache";
 import { noteHref, titleOf } from "../vault/notes";
 import AppletFrame, { appletPage } from "../applet/frame";
 import GrantCard from "../applet/GrantCard";
@@ -166,9 +166,22 @@ async function pinnedRelease(rec: VaultRecord, noteId: string, theirs: boolean, 
   else if (!late) { const b = await buildPage(v.kind, v.source, v.imports, v.entry.manifest.name); if (!b.ok) return null; page = b.page; }
   const k = kept.rec;
   const now: NoteNow = { hash: await sha256Hex(v.source), createdAt: k.createdAt, createdBy: k.createdBy, createdVia: k.createdVia, updatedAt: k.updatedAt, updatedBy: k.lastUpdatedBy, updatedVia: k.lastUpdatedVia };
-  return { loaded: { state: "ok", entry: v.entry, official: false, page, source: { kind: v.kind, text: v.source }, imports: v.imports, note, from: [...kept.from], asks: v.asks, asksFor: v.asksFor, now, raw: v.note, targets: [...kept.targets], pinned: true },
+  return { loaded: { state: "ok", entry: v.entry, official: false, page, source: { kind: v.kind, text: v.source }, imports: v.imports, note, from: [...kept.from], asks: v.asks, asksFor: v.asksFor, now, raw: v.note, targets: [...kept.targets], roles: [...roles], pinned: true },
     keys: { scope: v.scope, html: v.code } };
 }
+
+/** Offline (T-679 0.2): the vault can't be reached, and this device kept the release it allowed of this applet. It runs
+ *  as pinnedRelease runs one (its bytes worked out again, this device's Allow of them now), with the vault's role tags
+ *  kept beside it, so nothing is read from the hub. `at`: when it was allowed here. Null: no release, or one that isn't
+ *  allowed as it is (the error, as before). */
+export async function offlineRelease(rec: VaultRecord, noteId: string, theirs: boolean, mode: ReturnType<typeof useGate>): Promise<{ loaded: LoadedOk; keys: Keys; at: string | null } | null> {
+  const kept = await approvedReleases().get(rec, noteId).catch(() => null);
+  if (!kept) return null;
+  const pin = await pinnedRelease(rec, noteId, theirs, kept.roles ?? [], null, mode);
+  return pin ? { ...pin, at: grants.record(subjectOf(rec.key, noteId))?.grantedAt ?? kept.at } : null;
+}
+/** "Dec 4", for the offline line. */
+const dayOf = (iso: string | null) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null; };
 
 /** A page with embeds grows to its content, up to PAGE_MAX; one that grows by the same amount three times running (a
  *  layout measured from the screen, plus a margin) is held where it is. */
@@ -218,6 +231,8 @@ type Loaded = { state: "loading" } | { state: "error"; error: string; failure: F
       now: NoteNow;
       /** its record as the hub gave it, and its embeds' targets (in the asks): what an approved release keeps */
       raw: Note; targets: string[];
+      /** the vault's role tags, as dropped from what it opens: kept with its release (an offline open reads none) */
+      roles?: string[];
       /** the release this device approved, kept here (applet/approvedStore.ts), running while a newer version waits */
       pinned?: true };
 type LoadedOk = Extract<Loaded, { state: "ok" }>;
@@ -328,6 +343,8 @@ export default function AppletScreen() {
   const [hostHeight, setHostHeight] = useState<{ h: number; steps: number[] }>({ h: 0, steps: [] });
   // a pointer in the home vault that brought this record in, and the code it was brought in with
   const [brought, setBrought] = useState<PointerNote | null>(null);
+  // offline (T-679 0.2): the release this device allowed runs, and says so in one quiet line; when it was allowed here
+  const [offlineSince, setOfflineSince] = useState<{ at: string | null } | null>(null);
   // whose its vault is, read again when the person changes it
   const whoseNow = useWhose();
   const notMine = !!rec && whoseNow(rec) !== "mine";
@@ -339,7 +356,7 @@ export default function AppletScreen() {
     // a recheck of a screen that runs keeps it running unless what was allowed changed
     const quiet = recheck !== rechecked.current && was.current.loaded.state === "ok" && !!was.current.keys;
     rechecked.current = recheck;
-    if (!quiet) { setLoaded({ state: "loading" }); setKeys(null); }
+    if (!quiet) { setLoaded({ state: "loading" }); setKeys(null); setOfflineSince(null); }
     // answered from the copies kept of these reads at once, the hub asked behind them (vault/readCache.ts): when its
     // answer differs, the screen reads again (below), quietly, and changed code or a changed grant shows the card
     const c = keptClientFor(rec);
@@ -373,6 +390,8 @@ export default function AppletScreen() {
         const o = which ? await officialNow(which) : null;
         const n = o ? ({ id: appletId, path: o.record.path, content: o.body, tags: o.record.tags, metadata: o.record.fields, extension: o.record.extension } as unknown as Note) : await c.getNote(appletId);
         if (!n) { if (on) setLoaded({ state: "refused", error: "its note is gone" }); return; }
+        // its note read with the hub in reach: an offline line from before goes (the recheck below settles what runs)
+        if (on && !o && !unreachable(rec.key)) setOfflineSince(null);
         // the note is the one asked for: a hub that answers with another id (one in Parachute's own space, say) would
         // give it another applet's saved state, counts and Revoke
         if (!o && (n.id !== appletId || inParachuteSpace(n.id))) { if (on) setLoaded({ state: "refused", error: "your Parachute answered with another note than the one asked for" }); return; }
@@ -440,7 +459,7 @@ export default function AppletScreen() {
         const now: NoteNow = { hash: await sha256Hex(source), createdAt: str(said.createdAt), createdBy: str(said.createdBy), createdVia: str(said.createdVia), updatedAt: str(said.updatedAt), updatedBy: str(said.lastUpdatedBy), updatedVia: str(said.lastUpdatedVia) };
         if (!on) return;
         // a reload that isn't a quiet recheck (another note asked of it, say) reads the approvals again, and waits for them
-        const live: LoadedOk = { state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, raw: n, targets };
+        const live: LoadedOk = { state: "ok", entry: a.entry, official: !!o || !!asShipped, page, source: { kind, text: source }, imports, note, from, asks, asksFor, now, raw: n, targets, roles };
         const approvedAlready = async (l: LoadedOk, code: string) => {
           const d = await approvalFor(approvalSubject(rec, n.id, l.entry.manifest.id), code, (p) => l.asksFor(p.vaults, p.circles)).catch(() => undefined);
           if (d !== null) return !!d?.run;
@@ -482,11 +501,29 @@ export default function AppletScreen() {
       } catch (e) {
         // a recheck the vault couldn't answer (offline a moment) leaves the running screen as it is
         if (!on || quiet) return;
-        setLoaded({ state: "error", error: e instanceof Error ? e.message : "the vault couldn't be read", failure: failureNow(rec, e) });
+        const failure = failureNow(rec, e);
+        // offline (T-679 0.2): the version this device allowed, kept here and verified again, runs in its place
+        if (failure === "offline" && !officialOf(appletId)) {
+          const off = await offlineRelease(rec, appletId, notMine, modeRef.current).catch(() => null);
+          if (!on) return;
+          if (off) { setSigned(null); setWaitedFor(null); setUpdate(null); setLoaded(off.loaded); setKeys(off.keys); setOfflineSince({ at: off.at }); return; }
+        }
+        setLoaded({ state: "error", error: e instanceof Error ? e.message : "the vault couldn't be read", failure });
       }
     })();
     return () => { on = false; };
   }, [rec?.key, appletId, askedNote, notMine, recheck]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // running offline (T-679 0.2): the vault reached again (any answer from its hub, or the device back online) reads the
+  // applet's note again, quietly, and the line goes once it is read
+  const offlineNow = !!offlineSince;
+  useEffect(() => {
+    if (!offlineNow || !rec) return;
+    const again = () => setRecheck((n) => n + 1);
+    const off = onReach((vault) => { if (vault === rec.key && !unreachable(vault)) again(); });
+    window.addEventListener("online", again);
+    return () => { off(); window.removeEventListener("online", again); };
+  }, [offlineNow, rec?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the hub's answer to a read this screen was drawn from differs from the copy: read again (quietly while it runs). Its
   // note, the vault's role tags, the pointers and components, and the approvals in the home vault
@@ -717,7 +754,7 @@ export default function AppletScreen() {
   const keepKey = granted && !official && !pinned && status === "ok" && loaded.state === "ok" && keys ? `${keys.scope}|${keys.html}|${loaded.asks}` : null;
   useEffect(() => {
     if (!keepKey || !rec || loaded.state !== "ok" || !keys) return;
-    void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks }), subjectOf(rec.key, loaded.entry.noteId)).catch(() => {});
+    void approvedReleases().put(releaseOf({ rec, note: loaded.raw, imports: loaded.imports, from: loaded.from, targets: loaded.targets, scope: keys.scope, code: keys.html, asks: loaded.asks, roles: loaded.roles }), subjectOf(rec.key, loaded.entry.noteId)).catch(() => {});
   }, [keepKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Review: the card for the vault's version, in place of the release (Allow runs it; Keep current goes back)
   const heldRelease = useRef<{ loaded: LoadedOk; keys: Keys; update: NonNullable<typeof update> } | null>(null);
@@ -1171,6 +1208,8 @@ export default function AppletScreen() {
     {fresh && <p className="pick-line" role="status"><span>{madeLine(fresh)}</span>{pinName && !pinnedHere && <> · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Pin ${fresh.name} to the bar`} onClick={togglePin}>Pin</button></>} · <button type="button" className="link-button" disabled={pinBusy} aria-label={`Not now: take ${fresh.name} off the bar`} onClick={() => pinAct(() => notNow(fresh.vault, fresh.noteId))}>Not now</button></p>}
     {atStart && !atStart.chosen && <p className="quiet start-line">Your settings open {name} when the app starts.</p>}
     {menu && kept.shown && !full && pinChoice && <AppletMenu glyph={shownGlyph} name={shownName ?? "Applet"} pin={pinChoice} onClose={closeMenu} />}
+    {/* offline (T-679 0.2): the version this device allowed runs from what it kept, and says so, once */}
+    {offlineSince && loaded.state === "ok" && <p className="pick-line" role="status"><span>Offline: using the version you allowed{dayOf(offlineSince.at) ? ` on ${dayOf(offlineSince.at)}` : ""}</span></p>}
     {body}</main>;
 
   // Parachute's own run whatever the self-test found: it guards against code the person hasn't trusted, and this is the
