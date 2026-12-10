@@ -7,6 +7,9 @@ Plan as of 2026-11-23; the iPhone part as of 11-29. The short of it:
   Play; Obtainium follows the releases and updates it.
 - **Mac:** the dmg we already make, **signed with a Developer ID certificate and notarised** (every build of `next` and
   every release; checked 12-04), so it opens with no Gatekeeper steps. No Mac App Store or TestFlight for now (why below).
+- **Linux:** no store. Each release carries the AppImage, the `.deb` and an Arch `PKGBUILD` made from it
+  (`.github/workflows/linux.yml`, `packaging/arch`; [INSTALL-LINUX.md](INSTALL-LINUX.md)); the AppImage updates itself
+  from the release's feed as the Mac app does. The AUR (`parachute-bin`, that `PKGBUILD`) and Flathub are later steps.
 - **iPhone:** **TestFlight**, built and uploaded by `.github/workflows/ios.yml` (most testers use iPhones; Aaron,
   11-24). On TestFlight since 11-29: app "Parachute: Connected Thinking" (Apple id 6840772843), build 0.1.0 (545)
   ready for internal testing in the group "Parachute testers" ([iPhone](#iphone)).
@@ -27,10 +30,12 @@ Pre-releases on this repository's GitHub releases, for testers who want builds b
   beta (it reads GitHub's list of releases and takes the pre-release with the highest version: `src-tauri/src/updates.rs`).
   It stays on betas: to go back to regular releases, install a regular release's dmg. A regular release's Mac app updates
   to each later regular release (`releases/latest/download/latest.json`).
+- **Linux:** the same for the AppImage: `scripts/install-linux.sh --prerelease` installs the newest beta, which then
+  follows betas. The Arch package and the `.deb` are updated by hand ([INSTALL-LINUX.md](INSTALL-LINUX.md)).
 - **Cutting a beta** (Aaron or Uni): `tauri.conf.json`'s version is the coming release (0.9.1; move it in a pull request
   first if it isn't). Tag a commit on `next` and push the tag: `git tag v0.9.1-beta.1 && git push origin v0.9.1-beta.1`.
-  `.github/workflows/release.yml` builds it as a pre-release with one APK, one dmg, `SHA256SUMS` and `latest.json` (the Mac's
-  signed update and its feed). Next beta: `-beta.2`; a release candidate: `-rc.1`; then `v0.9.1` itself. Semver orders
+  `.github/workflows/release.yml` builds it as a pre-release with one APK, one dmg, one AppImage, one `.deb`, the Arch
+  `PKGBUILD`, `SHA256SUMS` and `latest.json` (the Mac's and the AppImage's signed updates, and their feed). Next beta: `-beta.2`; a release candidate: `-rc.1`; then `v0.9.1` itself. Semver orders
   them 0.9.0 < 0.9.1-beta.1 < 0.9.1-beta.2 < 0.9.1-rc.1 < 0.9.1. The APK's version name is the tag's and its version code
   the commit's time, so tag each on a newer commit than the one before (normally next's tip): the app offers a build
   only when its commit is newer, and Android installs over an APK only one with a higher code. So a regular release

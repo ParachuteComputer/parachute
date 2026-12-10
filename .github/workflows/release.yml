@@ -1,12 +1,13 @@
 name: Release
-# A `v*` tag builds the Android APK (arm64) and the Mac dmg, writes SHA256SUMS and the Mac's update feed (latest.json),
-# and makes a GitHub release with RELEASE-NOTES.md as its notes. Two kinds of tag (scripts/mac-version.sh --release):
+# A `v*` tag builds the Android APK (arm64), the Mac dmg, and the Linux AppImage and .deb (x86_64, linux.yml), writes
+# SHA256SUMS, the Arch package's PKGBUILD for the .deb (packaging/arch) and the update feed (latest.json: the Mac's and the
+# Linux AppImage's signed updates), and makes a GitHub release with RELEASE-NOTES.md as its notes. Two kinds of tag (scripts/mac-version.sh --release):
 # - v<major>.<minor>.<patch> (v0.9.1), tauri.conf.json's version: a regular release, the one Obtainium and GitHub's
 #   "latest" take. Its Mac app reads releases/latest/download/latest.json, so it updates to each later regular release.
 # - v<major>.<minor>.<patch>-beta.<n> or -rc.<n> (v0.9.1-beta.2), a pre-release of tauri.conf.json's version: the beta
 #   channel. Obtainium takes it only with "Include prereleases" on; its Mac app reads GitHub's list of releases and
 #   updates to the newest pre-release (src-tauri/src/updates.rs). Betas are cut without touching tauri.conf.json.
-# Every file carries the tag's version (Parachute_0.9.1-beta.2_arm64.apk, …_aarch64.dmg); only builds of next take the
+# Every file carries the tag's version (Parachute_0.9.1-beta.2_arm64.apk, …_aarch64.dmg, …_amd64.AppImage); only builds of next take the
 # commit count, for their tailnet feed. Run by hand (workflow_dispatch) it is a dry run: the same build, a *draft* release
 # that nobody sees until it is published or deleted. It also builds the bundle for Google Play (play.yml), kept as the
 # run's artifact. docs/STORES.md says how the app reaches the stores and how to cut a beta; docs/LAUNCH.md what a public
@@ -14,9 +15,10 @@ name: Release
 #
 # The APK is signed with the play-test key, from four repository secrets (names in docs/LAUNCH.md):
 # PLAYTEST_KEYSTORE_BASE64, PLAYTEST_KEYSTORE_PASSWORD, PLAYTEST_KEY_ALIAS, PLAYTEST_KEY_PASSWORD. A tag without them
-# fails. A dry run without them signs with a key made for that run alone, and the file name says so. The Mac's update is
-# signed with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD, as for next): a tag without it fails, as
-# every Mac on its channel reads the release's latest.json. A dry run without it has no latest.json and its app no feed.
+# fails. A dry run without them signs with a key made for that run alone, and the file name says so. The Mac's update and
+# the Linux AppImage's are signed with the updater key (TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD, as for next): a tag
+# without it fails, as every Mac and AppImage on its channel reads the release's latest.json. A dry run without it has no
+# latest.json and its apps no feed.
 permissions:
   contents: read
 on:
@@ -83,6 +85,19 @@ jobs:
       APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  # the AppImage and the .deb, started and driven on Linux (linux.yml); with the updater key, the AppImage is signed for
+  # Tauri's updater and built to read its channel's feed
+  linux:
+    needs: check
+    uses: ./.github/workflows/linux.yml
+    with:
+      release: true
+      version: ${{ needs.check.outputs.version }}
+      update_feed: ${{ needs.check.outputs.feed }}
+    secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
@@ -170,7 +185,7 @@ jobs:
           retention-days: 30
 
   release:
-    needs: [check, mac, android]
+    needs: [check, mac, android, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -184,34 +199,48 @@ jobs:
           pattern: parachute-*
           path: files
           merge-multiple: true
-      # one .apk and one .dmg, so Obtainium (and a person) can't pick the wrong file
-      - name: One APK, one dmg
+      # one of each, so Obtainium (and a person) can't pick the wrong file
+      - name: One APK, one dmg, one AppImage, one .deb
         run: |
           ls -l files
-          [ "$(ls files/*.apk | wc -l)" = 1 ] && [ "$(ls files/*.dmg | wc -l)" = 1 ] || { echo "the release must hold one .apk and one .dmg" >&2; exit 1; }
+          for k in apk dmg AppImage deb; do
+            [ "$(ls files/*."$k" 2>/dev/null | wc -l)" = 1 ] || { echo "the release must hold one .$k" >&2; exit 1; }
+          done
       - name: The release's tag
         id: tag
         run: |
           # a dry run's is outside v*: publishing it by mistake starts no release
           if [ "$GITHUB_EVENT_NAME" = push ]; then tag=$GITHUB_REF_NAME; else tag="dry-run-$VERSION.$GITHUB_RUN_ID"; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      # the Mac's update feed, beside the files it names (scripts/update-feed.sh), when the update is signed: a regular
-      # release's is what releases/latest/download/latest.json serves; a pre-release's, what the beta channel finds
+      # the Arch package's PKGBUILD for the release's .deb, its sha256 filled in: `makepkg -si` beside it installs the
+      # release on Arch and Omarchy (docs/INSTALL-LINUX.md), and it is the one to send to the AUR
+      - name: The Arch package's PKGBUILD
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          packaging/arch/pkgbuild.sh files/*.deb --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" --out files
+          bash -n files/PKGBUILD
+      # the update feed, beside the files it names (scripts/update-feed.sh), when the updates are signed: a regular
+      # release's is what releases/latest/download/latest.json serves; a pre-release's, what the beta channel finds. The
+      # Mac's (darwin-aarch64) and the Linux AppImage's (linux-x86_64), at the one version both signatures name
       - name: The update feed (latest.json)
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           tgz=$(cd files && ls *.app.tar.gz 2>/dev/null | head -1)
-          if [ -z "$tgz" ] || [ ! -f "files/$tgz.sig" ]; then
-            # a tag's release without it would leave latest/download/latest.json missing for every Mac on the channel
+          appimage=$(cd files && ls *.AppImage)
+          if [ -z "$tgz" ] || [ ! -f "files/$tgz.sig" ] || [ ! -f "files/$appimage.sig" ]; then
+            # a tag's release without them would leave latest/download/latest.json missing (or without Linux) for every
+            # Mac and AppImage on the channel
             if [ "$GITHUB_EVENT_NAME" = push ]; then
-              echo "::error::A release ($GITHUB_REF_NAME) carries the Mac's signed update: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD."
+              echo "::error::A release ($GITHUB_REF_NAME) carries the Mac's and the AppImage's signed updates: set TAURI_SIGNING_PRIVATE_KEY and its _PASSWORD."
               exit 1
             fi
-            echo "::warning::No signed Mac update (no updater key): this dry run has no latest.json, and its Mac app no feed."
+            echo "::warning::No signed updates (no updater key): this dry run has no latest.json, and its apps no feed."
             exit 0
           fi
           scripts/update-feed.sh files --android "$(cd files && ls *.apk)" --mac "$(cd files && ls *.dmg)" --mac-update "$tgz" \
+            --linux "$appimage" --linux-update "$appimage" \
             --base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
           # the feed announces the release's own version, as the Mac's signature names it
           [ "$(node -p "require('./files/latest.json').version")" = "$VERSION" ] || { echo "latest.json doesn't announce $VERSION" >&2; exit 1; }

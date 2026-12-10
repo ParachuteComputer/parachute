@@ -1,5 +1,5 @@
 // The one line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
-// Else a newer build, said once (shell/updates.ts): Download (on a Mac that updates in place, Restart), or Later (until a
+// Else a newer build, said once (shell/updates.ts): Download (on a Mac or a Linux AppImage that updates in place, Restart), or Later (until a
 // later build). Where it installs in place it then says how the download goes, when Android is asking or the Mac
 // restarts, and that an update didn't install (Why: Settings → Updates, which says the same at length, and what this
 // build is).
@@ -33,20 +33,21 @@ function UpdateLine() {
   useLayoutEffect(() => { document.documentElement.classList.toggle("update-showing", showing); return () => document.documentElement.classList.remove("update-showing"); }, [showing]);
   if (s.kind !== "offer" || !showing) return null;
   const go = () => void download(s.offer, s.inPlace);
-  const mac = s.platform === "mac" && s.inPlace;
+  // the Mac and a Linux AppImage put the build in place and restart (src-tauri/src/updates.rs)
+  const restarts = (s.platform === "mac" || s.platform === "linux") && s.inPlace;
   const missed = s.inPlace && (install.kind === "failed" || (install.kind === "idle" && after.kind === "stuck" && after.to === s.offer.commit));
   return (
     <aside className="update-line" aria-label="A newer Parachute">
       {install.kind === "downloading" ? <span role="status">Downloading the newer Parachute… {share(install.got, install.total)}</span>
-        : install.kind === "installing" ? <span role="status">{mac ? "Restarting with the newer Parachute…" : "Android is asking: tap Update"}</span>
+        : install.kind === "installing" ? <span role="status">{restarts ? "Restarting with the newer Parachute…" : "Android is asking: tap Update"}</span>
         : install.kind === "installed" ? <span role="status">Installed: open Parachute again</span>
         : missed ? <span role="status">The update didn't install</span>
         : <span>A newer Parachute is ready <span className="quiet">(built {builtOn(s.offer.at)})</span></span>}
       {(install.kind === "idle" || install.kind === "failed") && (missed
         ? <button type="button" className="quiet-button" onClick={() => void navigate("/settings/about")}>Why</button>
-        : <button type="button" className="quiet-button" onClick={go}>{mac ? "Restart" : "Download"}</button>)}
+        : <button type="button" className="quiet-button" onClick={go}>{restarts ? "Restart" : "Download"}</button>)}
       {/* Later even while Android asks: its question can go away without an answer (Settings has Download again) */}
-      {install.kind !== "downloading" && install.kind !== "installed" && !(mac && install.kind === "installing") && <button type="button" className="quiet-button" onClick={() => putOff(s.offer.at)}>Later</button>}
+      {install.kind !== "downloading" && install.kind !== "installed" && !(restarts && install.kind === "installing") && <button type="button" className="quiet-button" onClick={() => putOff(s.offer.at)}>Later</button>}
     </aside>
   );
 }
