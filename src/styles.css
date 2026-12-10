@@ -143,10 +143,9 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .applet-frame.applet-frame-sized { flex: none; min-height: 0; width: 100%; margin: 0; }
 /* The frame fills what's left (basis 0px, not flex: 1's 0%: in a column with only a min-height a 0% basis is the
    iframe's own 150px). Its floor, for when cards or lines above it outgrow the screen (the page scrolls then), is 70dvh
-   less whatever the foot, the bar and a line can take (260px), so a short screen (a phone on its side) or one with
-   insets and the update line doesn't scroll at rest; never under min(150px, 40dvh), so what's typed into stays in view.
-   The keyboard up: the screen above it is short, so only that last floor (T-654, T-683) */
-:root.keyboard-up .applet-frame:not(.applet-frame-sized) { min-height: min(150px, 40vh); min-height: min(150px, 40dvh); }
+   less whatever the foot, the bar and a line can take (260px), so a short screen (a phone on its side, the keyboard up)
+   or one with insets and the update line doesn't scroll; never under min(150px, 40dvh), so what's typed into stays in
+   view (T-654, T-683) */
 .embeds { display: grid; gap: 14px; margin-top: 14px; }
 .embed-place { display: grid; gap: 4px; }
 .embed-line { display: flex; align-items: baseline; gap: 8px; margin: 0; padding-top: 6px; border-top: var(--divider-w) solid var(--line); font: 500 var(--fs-label)/1.3 var(--sans); color: var(--ink-muted); }

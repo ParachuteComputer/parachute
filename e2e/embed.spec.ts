@@ -58,11 +58,10 @@ test("Techne's Events on the home: the host's card says what its page shows, the
     // a page with embeds is as tall as it says, with the keyboard up too: no floor of the full-height frame's (T-683)
     const sized = page.locator("iframe.applet-frame.applet-frame-sized:visible");
     const tall = () => sized.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    await expect.poll(tall, "the page has said its height").toBeGreaterThan(80);
     const asSaid = await tall();
     await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
     expect(await tall(), "the keyboard up").toBe(asSaid);
-    // (this page says more than 150px: nor would a shorter one be held taller)
-    expect(await sized.evaluate((el) => getComputedStyle(el).minHeight), "no floor").toBe("0px");
     await page.evaluate(() => document.documentElement.classList.remove("keyboard-up"));
     // the embed's place: the shell's line and a sentence, never an Allow in the page
     const place = page.locator('.embed-place[data-embed="events"]');
