@@ -6,12 +6,14 @@
 @layer parachute.base, parachute.parts, parachute.app;
 @layer parachute.base {
 :root { --bar-h: 58px; --update-h: 0px; --foot-h: calc(var(--bar-h) + var(--update-h)); }
-:root.update-showing:not(.keyboard-up) { --update-h: 44px; }
-:root.update-showing:not(.keyboard-up) body { padding-bottom: var(--update-h); }
+/* the line above the bar (an update offered, a recording going: shell/FootLine.tsx). The update's steps aside while one
+   types; a recording's stays. The body pads by it under the screen's bottom inset, so a screen's own foot room is only
+   the bar's (--bar-h); what's fixed or sticky to the screen's foot sits above both (--foot-h) (T-683) */
+:root.update-showing:not(.keyboard-up), :root.recording-showing { --update-h: 44px; }
 * { box-sizing: border-box; }
 html { accent-color: var(--accent, #bf4a2a); touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--ground, #fbf7ef); color: var(--ink, #231d18); font: var(--size, 15px)/var(--leading, 1.48) var(--sans, system-ui, sans-serif); -webkit-tap-highlight-color: transparent; font-variant-emoji: text; }
-body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + var(--update-h)) env(safe-area-inset-left); }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
 :is(button, a, .home-bar-place, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -259,7 +261,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .update-line > span:first-child { flex: 1 1 auto; min-width: 0; }
 .update-line button { flex: none; white-space: nowrap; }
 :root.keyboard-up .update-line { display: none; }
-:root.keyboard-up .update-line.recording-line { display: flex; height: 44px; }
+:root.keyboard-up .update-line.recording-line { display: flex; }
 .recording-line [role="timer"] { font-variant-numeric: tabular-nums; }
 .rec-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--danger); }
 .rec-dot-off { background: none; box-shadow: inset 0 0 0 2px var(--ink-muted, currentColor); }
@@ -274,12 +276,12 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .home-bar .home-bar-settings:active { transition: none; background: var(--fill); }
 .home-bar-sep { width: 1px; height: 22px; margin: 0 4px; background: var(--line); flex: none; }
 .with-bar .app-frame { bottom: calc(env(safe-area-inset-bottom) + var(--foot-h)); height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--foot-h)); }
-.with-bar > .screen, .with-bar > main { padding-bottom: calc(var(--foot-h) + 24px); }
+.with-bar > .screen, .with-bar > main { padding-bottom: calc(var(--bar-h) + 24px); }
 .applet-screen { max-width: 1280px; }
-.with-bar .applet-screen { min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); padding-bottom: var(--foot-h); }
-/* the body pads by the safe-area insets (by the update line in place of the bottom one while it shows): the applet screen
-   leaves that out, so the page doesn't scroll and an applet's composer pinned to its foot stays in view (T-654) */
-:root.update-showing:not(.keyboard-up) .with-bar .applet-screen { min-height: calc(100vh - env(safe-area-inset-top) - var(--update-h)); min-height: calc(100dvh - env(safe-area-inset-top) - var(--update-h)); }
+/* the body pads by the safe-area insets and the line above the bar: the applet screen leaves those out and pads by the
+   bar, so its frame reaches the bar (or the line, or the screen's foot) with no blank band under it, the page doesn't
+   scroll, and an applet's composer pinned to its foot stays in view (T-654, T-683) */
+.with-bar .applet-screen { min-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--update-h)); min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--update-h)); padding-bottom: var(--bar-h); }
 .with-bar .sheet-scrim { bottom: calc(var(--foot-h) + env(safe-area-inset-bottom)); }
 .sheet-list li + li { border-top: var(--divider-w) solid var(--line); }
 .sheet-list .sheet-choice { padding: 12px 2px; font-size: var(--fs-body); }
