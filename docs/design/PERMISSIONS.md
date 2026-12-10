@@ -204,8 +204,10 @@ has words typed in it, the change still waits behind *Updates when you're done t
 files written one by one says it once, when its files have been quiet 2.5 seconds.
 
 **The release kept** (`src/applet/approvedStore.ts`): each Allow (and each run of approved code) keeps the applet's
-approved release on this device, in IndexedDB, one per applet record (64 records and 24 MB at most, the oldest dropped
-first; one over 4 MB isn't kept). It holds everything both hashes cover: the record (code, extension, path and every
+approved release on this device, in IndexedDB, one per applet record (128 records and 24 MB at most, the oldest dropped
+first, but never one on the bar or the home; one over 4 MB isn't kept), with the vault's role tags it was judged under.
+Offline (T-679), the screen runs it when the vault can't be reached, under *Offline: using the version you allowed on
+<date>*, after the same checks as below: nothing is read from the hub, and nothing is checked less. It holds everything both hashes cover: the record (code, extension, path and every
 field: the manifest, `opens`, `app`, `services`, `embeds`, `signals`, `techne`, …), each module it imports with its
 code, and what its embeds were judged on. At Allow it is the record and modules the card showed, held in memory, never
 read again from the hub.
