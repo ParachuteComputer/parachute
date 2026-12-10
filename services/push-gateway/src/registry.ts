@@ -6,7 +6,7 @@
 // in some room: the next read of them confirms it or drops it (watch.ts calls `judge`). Pending ones are a small pool
 // of their own, oldest dropped first, so keys no room has can't crowd out the people the gateway serves.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { keysOk, type Keys } from "./webpush.ts";
+import { keysOk, type Keys } from "@openparachute/push";
 import { endpointOk, relayKey } from "./urls.ts";
 import { parseRegSignals, type RegSignal } from "./signals.ts";
 

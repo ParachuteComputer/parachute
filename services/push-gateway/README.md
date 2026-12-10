@@ -32,7 +32,8 @@ notify: { mentions: true, from: [<hex key>], gateway: https://push.example/ }
    room from anyone it admits) or comes from a key in `from`; never for their own message, only in a room whose member list has
    them, only in the rooms they named (when they named any), only for messages from after they registered.
 4. **The push.** `{"v":1,"relay":…,"room":…,"event":…,"kind":9,"why":"mention"|"from","to":<hex key>}`, sealed with Web Push
-   encryption (RFC 8291, aes128gcm) to the phone's push keys, POSTed to the endpoint with `TTL: 86400` and
+   encryption (RFC 8291, aes128gcm; `@openparachute/push`, this repo's `packages/push`) to the phone's push keys and padded so
+   every push is the same 1,638 bytes, POSTed to the endpoint with `TTL: 86400` and
    `Urgency: high`. `to` is the key the registration was made for. The phone opens it, drops it unless it came in
    on that gateway's instance and `to` is the key the phone uses now, finds the applet that asked, and shows "A message for you in <room>"; a tap
    opens the applet at that message. The app reads the message itself from the relay, signed in as the person.
@@ -143,14 +144,17 @@ people out; it can still keep new phones from registering until it stops).
 
 It prints its public key: the relay's owner lets it in (kind 9030), room admins add it (kind 9000). It listens on
 127.0.0.1:8790; put TLS in front (`tailscale serve`, a Cloudflare Tunnel, Caddy) at the address in `PUSH_GATEWAY_URL`.
-Without Docker: Node 22.18 or later, `npm ci`, then the same variables plus `PUSH_GATEWAY_KEY_FILE` and
+Compose builds the image from the repo's root (the gateway uses `packages/push`); by hand,
+`docker build -f services/push-gateway/Dockerfile .` from the root. Without Docker: Node 22.18 or later, `npm ci` (it
+links `../../packages/push`), then the same variables plus `PUSH_GATEWAY_KEY_FILE` and
 `PUSH_GATEWAY_DATA` with `node src/main.ts`. `GET <url>health` says how many rooms it listens in and how many
 registrations it holds.
 
 ## Tests
 
-- `npm test` (node's test runner): signatures (wrong key, URL, method, body, expired, replayed), Web Push against
-  RFC 8291's own example, who a message is for, endpoints, the push carrying no words (and its `to`) and a 410
+- `npm test` (node's test runner): signatures (wrong key, URL, method, body, expired, replayed), Web Push (`@openparachute/push`) against
+  RFC 8291's own example and opened by Node's own crypto (`test/decrypt.ts`), every push 1,638 bytes, the package's endpoint rules
+  agreeing with `src/urls.ts`, who a message is for, endpoints, the push carrying no words (and its `to`) and a 410
   unregistering, the pending pool and the member-list read dropping keys no room lists, the per-address limit and
   when `X-Forwarded-For` counts; signals (only the key's own signature, only with a confirmed registration, a change
   pushed as applet id, signal and count and nothing else, a message counted once across the person's phones and only

@@ -4,7 +4,8 @@ name: parachute-push-gateway
 
 services:
   gateway:
-    build: .
+    # from the repo root, so packages/push (@openparachute/push) is in reach (Dockerfile)
+    build: { context: ../.., dockerfile: services/push-gateway/Dockerfile }
     container_name: parachute-push-gateway
     restart: unless-stopped
     read_only: true

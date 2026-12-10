@@ -11,7 +11,8 @@ import { createECDH, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools/pure";
 import { createGateway } from "../src/server.ts";
-import { b64u, decrypt } from "../src/webpush.ts";
+import { b64u } from "@openparachute/push";
+import { decrypt } from "./decrypt.ts";
 import { sha256Hex } from "../src/nip98.ts";
 
 const RELAY = process.env.PUSH_E2E_RELAY ?? "ws://localhost:3871";

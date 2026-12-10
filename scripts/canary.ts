@@ -34,7 +34,9 @@ import { createECDH, createHash, randomBytes } from "node:crypto";
 import { finalizeEvent, getPublicKey } from "nostr-tools/pure";
 import { person } from "../e2e/services/client.ts";
 import { checkCard, makeCard, openAnswer, replyWrap, sealPub } from "../src/services/e2eCards.ts";
-import { b64u, decrypt } from "../services/push-gateway/src/webpush.ts";
+import { b64u } from "../packages/push/src/index.ts";
+// the gateway's tests keep this decryptor (Node's crypto, written apart from the package): moving it moves this import
+import { decrypt } from "../services/push-gateway/test/decrypt.ts";
 import { parseFeed } from "../src/shell/feed.ts";
 
 if (process.env.CANARY_ENV) for (const line of readFileSync(process.env.CANARY_ENV, "utf8").split("\n")) {

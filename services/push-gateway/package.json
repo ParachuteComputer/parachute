@@ -5,7 +5,9 @@
   "description": "Tells a person's phone, through their UnifiedPush distributor, that a relay message names them. No message text.",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "test": "node --test test/*.test.ts",
@@ -13,6 +15,7 @@
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
+    "@openparachute/push": "file:../../packages/push",
     "nostr-tools": "^2.26.1"
   }
 }

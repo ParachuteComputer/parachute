@@ -400,7 +400,7 @@ the same sealed blob (wake, room, kind: never words), so Google and Apple see on
 - **Apple (APNs).** Aaron's Apple Developer account (paid) gives: the Team ID; an APNs auth key (a .p8 file) and its Key
   ID; the app's bundle id (the topic); sandbox for development builds, production for TestFlight/App Store. The gateway
   holds the .p8 and signs ES256 tokens; an iOS build (none yet) would register its device token with the gateway and
-  decrypt the blob in a Notification Service Extension. A Mac build would need its own way too; it has none yet (Desktop, above).
+  decrypt the blob in a Notification Service Extension. The Mac build has no push path yet: no APNs registration and no way to wake it closed (Desktop, above).
 
 | Threat | What stops it |
 |---|---|

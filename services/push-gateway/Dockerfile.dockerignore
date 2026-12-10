@@ -1,0 +1,7 @@
+# The gateway's image is built from the repo's root (compose.yml): only the gateway and the push package go in.
+*
+!packages/push/package.json
+!packages/push/src
+!services/push-gateway/package.json
+!services/push-gateway/package-lock.json
+!services/push-gateway/src
