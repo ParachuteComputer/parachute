@@ -7,7 +7,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns";
 import { isIP, type LookupFunction } from "node:net";
-import { seal } from "@openparachute/push";
+import { RECORD, seal } from "@openparachute/push";
 import { besideTrustedHost, onTrustedHost, privateAddress, redact, trustedHosts } from "./urls.ts";
 import type { Push } from "./match.ts";
 import type { SignalPush } from "./signals.ts";
@@ -83,6 +83,8 @@ const heldKey = (reg: Reg, push: SignalPush) => `${reg.endpoint} ${push.subject}
 
 export class Pusher {
   private budget = new Budget(10, 6_000);
+  /** Per endpoint, the last seal under way: seals finish in the order sends began (Web Crypto doesn't promise that). */
+  private sealing = new Map<string, Promise<void>>();
   // counts have their own budget, so a run of them (someone reading mail on another device) never holds back a message;
   // one held back waits, and only the newest number for each endpoint and signal is sent when there is room
   private signalBudget = new Budget(4, 3_000);
@@ -108,7 +110,7 @@ export class Pusher {
   }
 
   /** Stop the timer for held counts (the gateway closing). */
-  close() { if (this.retry) clearTimeout(this.retry); this.retry = null; this.heldCounts.clear(); }
+  close() { if (this.retry) clearTimeout(this.retry); this.retry = null; this.heldCounts.clear(); this.sealing.clear(); }
 
   /** UnifiedPush: RFC 8030 to the endpoint. TTL: a phone off for a day still hears; Urgency high: worth waking for. */
   private unifiedpush: Sender = (reg, body) => post(reg.endpoint, body, { "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: "86400", urgency: "high" }, this.opts.allowLoopback, this.opts.privateHosts ?? []);
@@ -117,6 +119,13 @@ export class Pusher {
   async send(reg: Reg, push: Push | SignalPush, now = Date.now()): Promise<"sent" | "gone" | "limited" | "failed"> {
     const where = redact(reg.endpoint);
     const count = "kind" in push && push.kind === "signal";
+    // longer than one record (a relay's very long room id): not sent at another size, which would say something; checked
+    // before the budget, so it takes none of it
+    const plaintext = new TextEncoder().encode(JSON.stringify(push));
+    if (plaintext.length > RECORD - 1) {
+      this.opts.log(`push to ${where} not sent: too long for one record (${plaintext.length} bytes)`);
+      return "failed";
+    }
     // counts leave in order: while one for this endpoint and signal waits, a newer one takes its place
     if (count && this.heldCounts.has(heldKey(reg, push as SignalPush))) { this.hold(reg, push as SignalPush); return "limited"; }
     if ((this.quietUntil.get(reg.endpoint) ?? 0) > now || !(count ? this.signalBudget : this.budget).take(reg.endpoint, now)) {
@@ -124,11 +133,15 @@ export class Pusher {
       if (count) this.hold(reg, push as SignalPush);
       return "limited";
     }
+    // counts leave in order: each seal waits for the one before it to this endpoint, so the POSTs start in order
+    const sealed = (this.sealing.get(reg.endpoint) ?? Promise.resolve()).then(() => seal(plaintext, reg.keys));
+    const done = sealed.then(() => {}, () => {});
+    this.sealing.set(reg.endpoint, done);
+    void done.then(() => { if (this.sealing.get(reg.endpoint) === done) this.sealing.delete(reg.endpoint); });
     let body: Uint8Array;
     try {
-      body = await seal(new TextEncoder().encode(JSON.stringify(push)), reg.keys);
+      body = await sealed;
     } catch (e) {
-      // a push longer than one record (a relay's very long room id): not sent at another size, which would say something
       this.opts.log(`push to ${where} not sealed (${(e as Error).message})`);
       return "failed";
     }

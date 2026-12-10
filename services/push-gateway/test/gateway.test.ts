@@ -208,9 +208,11 @@ test("a push is sealed, carries no words, and a gone endpoint is unregistered", 
   assert.equal(opened.to, r.pubkey, "the key it was registered for rides inside the seal: a phone whose key changed drops it");
   // longer than one record (a relay's very long room id): not sent, and not at another size; nothing thrown
   const lines: string[] = [], logged = new Pusher({ allowLoopback: true, log: (l) => lines.push(l), gone: () => {} });
-  assert.equal(await logged.send(r, { ...m.push, room: "r".repeat(2000) }), "failed");
+  for (let i = 0; i < 12; i++) assert.equal(await logged.send(r, { ...m.push, room: "r".repeat(2000) }), "failed");
   assert.equal(got.length, 1);
-  assert.match(lines.join("\n"), /not sealed/);
+  assert.match(lines.join("\n"), /too long for one record/);
+  assert.equal(await logged.send(r, m.push), "sent", "and it took none of the endpoint's budget");
+  got.pop();
   status = 410;
   assert.equal(await pusher.send(r, m.push), "gone");
   assert.equal(registry.all(now()).length, 0, "unregistered on 410");

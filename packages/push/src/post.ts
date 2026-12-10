@@ -1,5 +1,5 @@
 // Delivering a sealed push (RFC 8030): POST the bytes with aes128gcm, TTL, Urgency, an optional Topic and VAPID header;
-// never follow a redirect (a push service that redirects is not where the person registered); sort the answer.
+// never follow a redirect (fetch's redirect: "manual", then refused) (a push service that redirects is not where the person registered); sort the answer.
 import { validateEndpoint, type EndpointOptions } from "./endpoint.ts";
 
 export const URGENCIES = ["very-low", "low", "normal", "high"] as const;
@@ -46,13 +46,14 @@ export async function postPush(o: PostOptions): Promise<{ outcome: Outcome; stat
   if (o.topic) headers.topic = o.topic;
   if (o.vapid) headers.authorization = o.vapid;
   try {
-    const res = await (o.fetch ?? globalThis.fetch)(e.value, { method: "POST", headers, body: new Uint8Array(o.body), redirect: "error", signal: AbortSignal.timeout(o.timeoutMs ?? 10_000) });
+    // "manual", not "error": Workers take only follow and manual; either way the redirect's target is never asked
+    const res = await (o.fetch ?? globalThis.fetch)(e.value, { method: "POST", headers, body: new Uint8Array(o.body), redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 10_000) });
     await res.body?.cancel().catch(() => {});
+    // a redirect (a 3xx, or a browser's opaque one) is refused, and not worth retrying: the push service isn't where the
+    // person registered
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) return { outcome: "rejected", status: 0, error: "redirected" };
     return { outcome: classify(res.status), status: res.status };
-  } catch (err) {
-    // a redirect is refused, not followed, and not worth retrying: the push service isn't where the person registered
-    const e = err as { message?: unknown; cause?: { message?: unknown } };
-    if (/redirect/i.test(`${e?.message} ${e?.cause?.message}`)) return { outcome: "rejected", status: 0, error: "redirected" };
+  } catch {
     // no answer, or a timeout
     return { outcome: "retryable", status: 0 };
   }

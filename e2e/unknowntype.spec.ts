@@ -31,10 +31,14 @@ test.describe("a record of a built-in type this app doesn't know (G8)", () => {
     try {
       // the type a newer engine would have had first, so a failed delete below leaves no row of it in the shared vault
       const d = vaultDb();
-      d.prepare("DELETE FROM record_types WHERE type_name = ?").run(TYPE);
-      d.prepare("DELETE FROM types WHERE name = ?").run(TYPE);
-      const left = d.prepare("SELECT count(*) AS n FROM types WHERE name = ?").get(TYPE) as { n: number };
-      d.close();
+      let left: { n: number };
+      try {
+        d.prepare("DELETE FROM record_types WHERE type_name = ?").run(TYPE);
+        d.prepare("DELETE FROM types WHERE name = ?").run(TYPE);
+        left = d.prepare("SELECT count(*) AS n FROM types WHERE name = ?").get(TYPE) as { n: number };
+      } finally {
+        d.close();
+      }
       expect(left.n).toBe(0);
     } finally {
       // each record goes on its own: one that fails to delete doesn't keep the rest

@@ -44,7 +44,12 @@ export async function conformance(impl: Implementation = {}): Promise<{ ok: bool
       checks.push({ name, ok: false, detail: (e as Error).message });
     }
   };
-  const r = await newReceiver();
+  let r: Awaited<ReturnType<typeof newReceiver>>;
+  try {
+    r = await newReceiver();
+  } catch (e) {
+    return { ok: false, checks: [{ name: "a receiver's P-256 keys can be made here (Web Crypto ECDH)", ok: false, detail: (e as Error).message }] };
+  }
   const shaped = async (env: unknown, o: ShapeOptions) => {
     const s = await shape(env, o);
     if (!s.ok) throw new Error(`shape refused it: ${s.error}`);
