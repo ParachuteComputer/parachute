@@ -6,13 +6,16 @@
 //   key of the app it replaces. Each try is remembered, so the next start knows whether it took (`afterTry`).
 // - the Mac (T-476), when the feed signs a build for it (`platforms.darwin-aarch64`, Tauri's update format): the app
 //   downloads it, checks its signature against Parachute's updater key, puts it in place of itself and restarts.
+// - a Linux AppImage (T-670), the same from `platforms.linux-x86_64`, writing the new build over its own file. A Linux
+//   package (.deb, Arch) reads no feed: its package manager updates it.
 // - elsewhere (a Mac on a feed without that entry): the file opens in the system's browser, and the person installs it.
 // The feed, beside the builds (scripts/update-feed.sh):
 //   { "v": 1, "at": <the build's commit time, seconds>, "commit": "3656d68",
 //     "files": { "android": "parachute-3656d68-arm64.apk", "mac": "parachute-3656d68.dmg" },
 //     "sha256": { "android": "<64 hex>", "mac": "<64 hex>" },
 //     "version": "0.9.620", "pub_date": "…", "platforms": { "darwin-aarch64": { "url": "…app.tar.gz", "signature": "…" } } }
-// (the last three are Tauri's updater's, for the Mac; scripts/update-feed.sh --mac-update)
+// (the last three are Tauri's updater's, for the Mac and a Linux AppImage, `linux-x86_64`; scripts/update-feed.sh
+// --mac-update, --linux-update; a Linux AppImage's own file is `files.linux`)
 // A file is named relative to the feed, or by an address on the feed's own origin; any other is ignored. `sha256` came
 // later: a feed without it still offers its files, and the app says it couldn't check the download.
 import { useEffect, useSyncExternalStore } from "react";
@@ -34,7 +37,7 @@ export type UpdateState =
   | { kind: "none" }                   // this build has no feed (or isn't in the app's shell)
   | { kind: "checking" }
   | { kind: "current" }
-  // inPlace: Download installs it here (Android's installer, the Mac's updater); else the browser downloads the file
+  // inPlace: Download installs it here (Android's installer, the Mac's or an AppImage's updater); else the browser downloads the file
   | { kind: "offer"; offer: Offer; platform: string; inPlace: boolean }
   | { kind: "error"; message: string };
 

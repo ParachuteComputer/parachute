@@ -56,8 +56,11 @@ ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-# Desktop keeps the key in the OS keyring; Android in the Keystore (gen/android/.../KeyPlugin.kt).
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+# Desktop keeps the key in the OS keyring; Android in the Keystore (gen/android/.../KeyPlugin.kt). Linux's Secret Service
+# through the system's libdbus, never a copy built in ("vendored"): the built-in copy's symbols took the place of the
+# system's for every library in the process, and the desktop's accessibility bridge (atk-bridge) crashed the app in
+# them as soon as it started (T-670; scripts/linux-smoke.sh starts the AppImage with accessibility on).
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # NotifyService.kt calls into Rust for one signature, the relay's sign-in (notify.rs). The version tauri and wry use.
@@ -71,15 +74,19 @@ tauri-plugin-barcode-scanner = "=2.4.6"
 # A native OK/Cancel before an approval where there is no device unlock to ask (keyring.rs), as the Uni app. Called
 # from Rust only; the web side has no permission for it.
 tauri-plugin-dialog = "=2.7.1"
+# One copy of the app at a time: a parachute:// link opened while it runs goes to the running copy (lib.rs). 2.4.5, as
+# the deep-link plugin (its own deep-link feature wants a newer deep-link; lib.rs hands the link over itself).
+tauri-plugin-single-instance = "=2.4.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Same major as the webkit2gtk wry links; used only to switch WebRTC off and take the bridge away for sealed applets.
 webkit2gtk = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-# The Mac updates itself in place (updates.rs): Tauri's updater fetches the build the feed names (a .app.tar.gz),
-# checks its minisign signature against the key in tauri.conf.json, swaps the app and restarts. 2.12: the last one for
-# Tauri 2.11. Linked on every desktop so its test (updates.rs) runs on CI's Linux too; only the Mac registers it.
+# The Mac and a Linux AppImage update themselves in place (updates.rs): Tauri's updater fetches the build the feed
+# names (a .app.tar.gz, an .AppImage), checks its minisign signature against the key in tauri.conf.json, swaps it in and
+# restarts. 2.12: the last one for Tauri 2.11. Linked on every desktop so its test (updates.rs) runs on CI's Linux too;
+# the Mac and Linux register it.
 tauri-plugin-updater = { version = "=2.12.0", default-features = false, features = ["rustls-tls", "zip"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

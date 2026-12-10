@@ -147,7 +147,22 @@ fn key_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 pub fn run() {
     // the pairing relay's socket and the hub's key door use rustls; its crypto is ring, installed once
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Linux (and Windows) start a new copy of the app for each parachute:// link the person opens: one copy runs at a
+    // time, and a second hands its link to it (the deep-link plugin's open-url, as a cold start's: src/links/LinksIn.tsx)
+    // and brings its window forward. It must be the first plugin. On Linux it meets the first copy over D-Bus; with no
+    // session bus each copy runs on its own, as before.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        use tauri::Manager;
+        use tauri_plugin_deep_link::DeepLinkExt;
+        app.deep_link().handle_cli_arguments(argv.iter());
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(signin_return())
@@ -160,9 +175,9 @@ pub fn run() {
         .plugin(updates::plugin());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
-    // the Mac's update in place (updates.rs): the key it checks a build against is tauri.conf.json's; Rust calls it, the
-    // web side has no permission for it
-    #[cfg(target_os = "macos")]
+    // the Mac's and a Linux AppImage's update in place (updates.rs): the key it checks a build against is
+    // tauri.conf.json's; Rust calls it, the web side has no permission for it
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     // the native OK/Cancel before an approval where there is no device unlock to ask (keyring.rs); Rust calls it, the
     // web side has no permission for it

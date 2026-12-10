@@ -49,6 +49,16 @@
       "icons/128x128@2x.png",
       "icons/icon.png"
     ],
+    "category": "Productivity",
+    "shortDescription": "One app for your vaults and the applets that grow on them",
+    "longDescription": "One app for your vaults and the applets that grow on them: notes, voice and applets on a Parachute of your own, an org's, or Parachute Cloud.",
+    "homepage": "https://parachute.computer",
+    "publisher": "Parachute",
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/parachute.desktop"
+      }
+    },
     "android": {
       "versionCode": 1,
       "minSdkVersion": 26
