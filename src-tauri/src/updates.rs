@@ -510,6 +510,9 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
     if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref(), bundled_appimage()) {
         return Err(file("Parachute installed as a package is updated by its package manager."));
     }
+    if cfg!(target_os = "linux") && PLATFORM != "linux" {
+        return Err(file("No Parachute update is built for this kind of computer yet."));
+    }
     let target = if cfg!(target_os = "macos") { MAC_TARGET } else { LINUX_TARGET };
     let Some(feed) = feed_address().await.map_err(transfer)? else { return Err(file("This build has no updates.")) };
     let update = find(&app, feed, target).await?.ok_or_else(|| file("This is the newest build already."))?;
@@ -521,7 +524,41 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
     let at = update.raw_json.get("at").and_then(|a| a.as_u64()).unwrap_or(0);
     let _ = on_step.send(Step::Install { checked: true, commit, at });
     update.install(bytes).map_err(|e| file(format!("Couldn't put the new Parachute in place: {e}")))?;
-    app.restart()
+    #[cfg(target_os = "macos")]
+    app.restart();
+    // Tauri's restart starts the app again with the arguments it was started with, and on Linux a link that started
+    // it is one (`parachute-app parachute://…`), which the new build would open again: the app leaves, and lib.rs's
+    // run loop starts the new build without it (`restart_into_update`)
+    #[cfg(target_os = "linux")]
+    {
+        RESTART_INTO_UPDATE.store(true, std::sync::atomic::Ordering::SeqCst);
+        app.exit(0);
+        Ok(())
+    }
+}
+
+/// Set once a new AppImage is in place: the app is leaving to start it.
+#[cfg(target_os = "linux")]
+static RESTART_INTO_UPDATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// lib.rs's run loop, as the app exits: after an update, start the new build, with the arguments this one was started
+/// with but not the link it opened (Tauri's own cleanup first, as `AppHandle::restart` does).
+#[cfg(target_os = "linux")]
+pub fn restart_into_update<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    if RESTART_INTO_UPDATE.load(std::sync::atomic::Ordering::SeqCst) {
+        let mut env = app.env();
+        env.args_os = without_links(std::mem::take(&mut env.args_os));
+        app.cleanup_before_exit();
+        tauri::process::restart(&env);
+    }
+}
+
+/// The arguments with the `parachute:` links taken out (the program's own name, first, stays).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn without_links(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let link = |a: &std::ffi::OsString| a.to_str().is_some_and(|a| a.get(..10).is_some_and(|s| s.eq_ignore_ascii_case("parachute:")));
+    args.into_iter().enumerate().filter(|(i, a)| *i == 0 || !link(a)).map(|(_, a)| a).collect()
 }
 
 /// Elsewhere Download opens the file in the browser (src/shell/updates.ts).
@@ -533,6 +570,19 @@ pub async fn update_install(_on_step: tauri::ipc::Channel<Step>) -> Result<(), R
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_restart_into_an_update_leaves_out_the_link_the_app_was_started_with() {
+        use std::ffi::OsString;
+        let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            super::without_links(args(&["/home/a/.local/share/parachute/Parachute.AppImage", "parachute://auth/return?code=1"])),
+            args(&["/home/a/.local/share/parachute/Parachute.AppImage"])
+        );
+        assert_eq!(super::without_links(args(&["parachute-app", "PARACHUTE:x", "--flag"])), args(&["parachute-app", "--flag"]));
+        assert_eq!(super::without_links(args(&["parachute:odd-name"])), args(&["parachute:odd-name"]));
+        assert_eq!(super::without_links(args(&["parachute-app", "parachute-notes"])), args(&["parachute-app", "parachute-notes"]));
+    }
+
     use super::{feed_url, pick, Pick};
 
     #[test]
