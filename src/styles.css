@@ -138,7 +138,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
 .applets { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 10px; padding: 0; list-style: none; }
 .applet-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: var(--border-w) solid var(--field-border); border-radius: var(--radius-pill); background: var(--fill); color: var(--ink); text-decoration: none; white-space: nowrap; font: 500 var(--fs-small) var(--sans); }
 .applet-chip span[aria-hidden] { color: var(--accent); }
-.applet-screen { display: flex; flex-direction: column; min-height: calc(100vh - 64px); min-height: calc(100dvh - 64px); }
+.applet-screen { display: flex; flex-direction: column; min-height: calc(100vh - 64px - var(--update-h)); min-height: calc(100dvh - 64px - var(--update-h)); }
 .applet-frame { flex: 1; width: calc(100% + 2 * var(--pad)); margin: 0 calc(-1 * var(--pad)); min-height: 70vh; min-height: 70dvh; border: 0; background: var(--ground); }
 .applet-frame.applet-frame-sized { flex: none; min-height: 0; width: 100%; margin: 0; }
 /* the keyboard up: the screen above it is short, so the frame keeps no 70dvh floor and fills what's left (T-654) */

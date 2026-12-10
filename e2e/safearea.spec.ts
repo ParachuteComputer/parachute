@@ -17,7 +17,7 @@ const NONE: Insets = { top: 0, bottom: 0, left: 0, right: 0 };
 const EDGE: Insets = { top: 24, bottom: 34, left: 0, right: 0 };
 const withInsets = (css: string, insets: Insets) => css.replace(/env\(safe-area-inset-(top|bottom|left|right)\)/g, (_, side: keyof Insets) => `${insets[side]}px`);
 /** The stylesheet as a WebView older than Chromium 108 reads it: each dvh declaration gone, each rule with :has() too. */
-const asOldWebView = (css: string) => css.replace(/[\w-]+\s*:[^;{}]*\ddvh\b[^;{}]*;?/g, "").replace(/[^{};]*:has\([^{}]*\{[^{}]*\}/g, "");
+const asOldWebView = (css: string) => css.replace(/([{;]\s*)[\w-]+\s*:[^;{}()]*(?:\([^;{}]*\))?[^;{}]*\ddvh\b[^;{}]*;?/g, "$1").replace(/[^{};]*:has\([^{}]*\{[^{}]*\}/g, "");
 
 /** How far the page scrolls past the screen: 0 when it fits. */
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
@@ -26,7 +26,7 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
  *  the update or recording line), or the screen's bottom inset where nothing is: negative where the frame runs under. */
 const gap = (page: Page, insetBottom: number) => page.evaluate((inset) => {
   const h = window.innerHeight, w = window.innerWidth;
-  const frame = document.querySelector<HTMLElement>(".kept-applet:not([hidden]) iframe.applet-frame, main iframe.applet-frame");
+  const frame = [...document.querySelectorAll<HTMLElement>("iframe.applet-frame:not(.applet-frame-sized)")].find((el) => el.getClientRects().length > 0);
   if (!frame) return NaN;
   const tops = [...document.querySelectorAll<HTMLElement>(".home-bar, .update-line")].map((el) => el.getBoundingClientRect())
     .filter((r) => r.height > 0 && r.width > w / 2 && r.top > h / 2).map((r) => r.top);

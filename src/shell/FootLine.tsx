@@ -3,7 +3,7 @@
 // later build). Where it installs in place it then says how the download goes, when Android is asking or the Mac
 // restarts, and that an update didn't install (Why: Settings → Updates, which says the same at length, and what this
 // build is).
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUpdateChecks } from "./updates";
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
@@ -30,7 +30,7 @@ function UpdateLine() {
   const navigate = useNavigate();
   const showing = s.kind === "offer" && laterAt() < s.offer.at;
   // the foot grows by the line, so nothing under it (an Allow, a composer, a frame's foot) is covered
-  useEffect(() => { document.documentElement.classList.toggle("update-showing", showing); return () => document.documentElement.classList.remove("update-showing"); }, [showing]);
+  useLayoutEffect(() => { document.documentElement.classList.toggle("update-showing", showing); return () => document.documentElement.classList.remove("update-showing"); }, [showing]);
   if (s.kind !== "offer" || !showing) return null;
   const go = () => void download(s.offer, s.inPlace);
   const mac = s.platform === "mac" && s.inPlace;
