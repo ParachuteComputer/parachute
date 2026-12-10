@@ -12,7 +12,7 @@ import { decrypt } from "./decrypt.ts";
 import { matches, MAX_MENTIONS } from "../src/match.ts";
 import { LIMITS, parseRegister, Registry, type Reg } from "../src/registry.ts";
 import { endpointOk, privateAddress, trustedHosts } from "../src/urls.ts";
-import { Pusher, sendable } from "../src/push.ts";
+import { Pusher, sendable, type Sender } from "../src/push.ts";
 import { clientAddress, createGateway } from "../src/server.ts";
 import { rosterFilters } from "../src/watch.ts";
 
@@ -228,19 +228,18 @@ test("a push is sealed, carries no words, and a gone endpoint is unregistered", 
 });
 
 test("pushes to one endpoint leave in the order they were sent, a failed seal holding none back", async () => {
-  const got: Buffer[] = [];
-  const srv = createServer((req, res) => { const parts: Buffer[] = []; req.on("data", (c) => parts.push(c)); req.on("end", () => { got.push(Buffer.concat(parts)); res.writeHead(201).end(); }); });
-  const port = await listenFree(srv);
-  try {
-    const endpoint = `http://localhost:${port}/upO?up=1`, d = device();
-    const [m] = matches(msg(), relay, [reg({ endpoint, keys: d.keys })], members);
-    const offCurve = { ...d.keys, p256dh: b64u.encode(new Uint8Array([4, ...new Uint8Array(64).fill(1)])) };
-    const pusher = new Pusher({ allowLoopback: true, log: () => {}, gone: () => {} });
-    const sent = await Promise.all(Array.from({ length: 10 }, (_, i) => pusher.send(reg({ endpoint, keys: i === 4 ? offCurve : d.keys }), { ...m.push, event: `e${i}` })));
-    assert.deepEqual(sent, ["sent", "sent", "sent", "sent", "failed", "sent", "sent", "sent", "sent", "sent"]);
-    const order = got.map((b) => JSON.parse(new TextDecoder().decode(decrypt(new Uint8Array(b), d.priv, d.auth))).event);
-    assert.deepEqual(order, ["e0", "e1", "e2", "e3", "e5", "e6", "e7", "e8", "e9"]);
-  } finally { srv.close(); }
+  // the order each push is handed to the transport (the push service's own arrival order is its connections')
+  const endpoint = "https://ntfy.example/upO?up=1", d = device(), order: string[] = [];
+  const [m] = matches(msg(), relay, [reg({ endpoint, keys: d.keys })], members);
+  const offCurve = { ...d.keys, p256dh: b64u.encode(new Uint8Array([4, ...new Uint8Array(64).fill(1)])) };
+  const pusher = new Pusher({ allowLoopback: false, log: () => {}, gone: () => {} });
+  (pusher as unknown as { unifiedpush: Sender }).unifiedpush = async (_reg, sealed) => {
+    order.push(JSON.parse(new TextDecoder().decode(decrypt(sealed, d.priv, d.auth))).event);
+    return 201;
+  };
+  const sent = await Promise.all(Array.from({ length: 10 }, (_, i) => pusher.send(reg({ endpoint, keys: i === 4 ? offCurve : d.keys }), { ...m.push, event: `e${i}` })));
+  assert.deepEqual(sent, ["sent", "sent", "sent", "sent", "failed", "sent", "sent", "sent", "sent", "sent"]);
+  assert.deepEqual(order, ["e0", "e1", "e2", "e3", "e5", "e6", "e7", "e8", "e9"]);
 });
 
 test("the HTTP side: registers with the person's own signature over the gateway's own URL, once", async () => {
