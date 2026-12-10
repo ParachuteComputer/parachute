@@ -206,14 +206,14 @@ function parseOne(x: unknown, isHub: (origin: string) => boolean): Parsed<Servic
     if ((approve || join) && methods && methods.every((m) => m === "GET" || m === "HEAD")) return fail(`${id}: approve and join ops go in a body: methods must name one that sends one`);
     // one op, one meaning (services.rs refuses the same)
     if (approve && join && (approve.field !== join.field || approve.ops.some((o) => join.ops.includes(o)))) return fail(`${id}: approve and join name their ops in one field, each op in one of them`);
+    const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
+    if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
     // read and held to its rules, then left off the service until notifications on an http service ship (T-668)
     if (x.notify !== undefined) {
       const n = httpNotifyOf(x.notify, u.value, auth);
       if (!n.ok) return fail(`${id}: ${n.error}`);
       if (isHub(new URL(n.value.gateway).origin)) return fail(`${id}: notify.gateway is a Parachute hub, which no applet reaches as a service`);
     }
-    const s: HttpService = { id, kind: "http", url: u.value.href, auth: auth as HttpAuth, ...(methods ? { methods } : {}), ...(approve ? { approve } : {}), ...(join ? { join } : {}) };
-    if (isHub(originOf(s))) return fail(`${id}: that address is a Parachute hub, which no applet reaches as a service`);
     return { ok: true, value: s };
   }
   return fail(`${id}: kind is ${SERVICE_KINDS.join(" or ")}`);

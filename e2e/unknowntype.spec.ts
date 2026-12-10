@@ -12,19 +12,30 @@ test.use({ storageState: "e2e/.signed-in.json" });
 const vaultUi = (page: Page) => page.frameLocator("iframe.applet-frame:visible");
 const hub = () => hubState();
 const TYPE = "parachute/notification";
-const PATH = "Inbox/Garden ping";
+const FOLDER = "G8 unknown type";
+const PATH = `${FOLDER}/Garden ping`;
 const made: string[] = [];
-const vaultDb = () => new DatabaseSync(execSync(`find ${JSON.stringify(hub().home)} -path '*/data/${VAULT}/vault.db'`).toString().trim());
+/** The home hub's vault file: exactly one. */
+function vaultDb() {
+  const found = execSync(`find ${JSON.stringify(hub().home)} -path '*/data/${VAULT}/vault.db'`).toString().split("\n").filter(Boolean);
+  if (found.length !== 1) throw new Error(`expected one ${VAULT}/vault.db under the hub's home, found ${found.length}`);
+  const d = new DatabaseSync(found[0]);
+  d.exec("PRAGMA busy_timeout = 5000");
+  return d;
+}
 
 test.describe("a record of a built-in type this app doesn't know (G8)", () => {
   test.beforeEach(async () => { test.skip(!(await onV34(hub())), "Parachute's own types are schema 34's"); });
   test.afterAll(async () => {
     if (!(await onV34(hub()))) return;
-    for (const id of made.splice(0)) await api(hub(), "DELETE", `records/${id}`).catch(() => {});
+    for (const id of made.splice(0)) await api(hub(), "DELETE", `records/${id}`);
+    // and the type a newer engine would have had: no row of it left in the shared vault
     const d = vaultDb();
-    d.exec("PRAGMA busy_timeout = 5000");
-    d.prepare("DELETE FROM types WHERE name = ? AND NOT EXISTS (SELECT 1 FROM record_types WHERE type_name = ?)").run(TYPE, TYPE);
+    d.prepare("DELETE FROM record_types WHERE type_name = ?").run(TYPE);
+    d.prepare("DELETE FROM types WHERE name = ?").run(TYPE);
+    const left = d.prepare("SELECT count(*) AS n FROM types WHERE name = ?").get(TYPE) as { n: number };
     d.close();
+    expect(left.n).toBe(0);
   });
 
   test("the engine refuses it today; planted as a newer one leaves it, Vault's notes leave it out and it opens by its address", async ({ page }) => {
@@ -39,15 +50,14 @@ test.describe("a record of a built-in type this app doesn't know (G8)", () => {
       expect((await r.json()).error_type).toBe("reserved_namespace");
     }
 
-    // as a newer engine leaves it: made under a type of the person's, then moved to the built-in one
-    const out = await api(hub(), "POST", "records", { records: [{ path: PATH, content: fields.body, types: ["g8ping"], metadata: fields }] });
+    // as a newer engine leaves it: a plain record, given the built-in type in the vault's own tables (core read the
+    // change on its next request when this was written)
+    const out = await api(hub(), "POST", "records", { records: [{ path: PATH, content: fields.body, metadata: fields }] });
     const id = ((out.records ?? out) as { id: string }[])[0].id;
     made.push(id);
     const d = vaultDb();
-    d.exec("PRAGMA busy_timeout = 5000");
     d.prepare("INSERT OR IGNORE INTO types (name, origin, hidden, created_at) VALUES (?, 'builtin', 1, datetime('now'))").run(TYPE);
-    d.prepare("UPDATE record_types SET type_name = ? WHERE note_id = ?").run(TYPE, id);
-    d.prepare("DELETE FROM types WHERE name = 'g8ping'").run();
+    d.prepare("INSERT INTO record_types (note_id, type_name) VALUES (?, ?)").run(id, TYPE);
     d.close();
     const read = await fetch(`${hub().origin}/vault/${VAULT}/api/records/${id}`, { headers: { authorization: `Bearer ${hub().token}` } });
     expect((await read.json()).types).toEqual([TYPE]);
@@ -57,7 +67,7 @@ test.describe("a record of a built-in type this app doesn't know (G8)", () => {
     const v = vaultUi(page);
     await expect(v.getByText("Welcome")).toBeVisible();
     await expect(v.getByText("Garden ping")).toHaveCount(0);
-    await expect(v.getByText("Inbox")).toHaveCount(0);
+    await expect(v.getByText(FOLDER)).toHaveCount(0);
 
     // by its address it opens in Vault: Parachute's own, its type, its words, its fields
     await page.goto(`/v/${VAULT}/n/${id}`);

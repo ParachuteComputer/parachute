@@ -513,7 +513,7 @@ pub fn http_notify(n: &Value, url: &Url, auth: &Auth) -> Result<HttpNotify, Stri
     };
     let gateway = match n.get("gateway") {
         None => Url::parse(&format!("{}push/", url.as_str())).map_err(|_| "notify.gateway must be an address".to_string())?,
-        Some(g) => normal_url(g, "https", "http", true).map_err(|e| format!("notify.gateway: {e}"))?,
+        Some(g) => normal_url(g, "https", "http", true).map_err(|e| format!("notify.gateway: {}", e.replace("an http service's url", "a gateway's url")))?,
     };
     // words ride only where the sender is the source: a gateway elsewhere is told nothing it could read
     if origin_key(&gateway) != origin_key(url) && detail != "none" {
@@ -2697,6 +2697,8 @@ mod tests {
             bare.as_object_mut().unwrap().remove("notify");
             assert_eq!(s, parse_service(&bare).unwrap(), "{}", c["with"]);
         }
+        let e = http_notify(&json!({ "gateway": "https://door.example/push" }), &Url::parse("https://door.example/").unwrap(), &Auth::Nip98).unwrap_err();
+        assert!(e.contains("a gateway's url ends in /"), "{e}");
         // a program's sign-in has no notify either
         assert!(http_notify(&json!({}), &Url::parse("https://door.example/").unwrap(), &Auth::Program).is_err());
     }

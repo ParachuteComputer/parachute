@@ -348,6 +348,10 @@ describe("notify on an http service: read, held to its rules, not acted on yet (
     expect(why({ notify: { detail: "full" } })).toMatch(/none, sender or preview/);
     expect(why({ notify: { gateway: "https://hub.example/push/", detail: "none" } })).toBe("");
     expect(parse([door({ notify: { gateway: "https://hub.example/push/", detail: "none" } })], (o) => o === "https://hub.example").ok).toBe(false);
+    // a service on a hub is refused for that, not for its default gateway there
+    const onHub = parse([door({ url: "https://hub.example/x/", notify: {} })], (o) => o === "https://hub.example");
+    expect(onHub.ok ? "" : onHub.error).toMatch(/that address is a Parachute hub/);
+    expect(why({ notify: { gateway: "https://door.example/push" } })).toMatch(/a gateway's url ends in \//);
   });
   it("changes nothing yet: the same service, card and grant key as without it", async () => {
     const m = (() => { const r = parseManifest({ contract: 2, id: "door", name: "Door", access: [{ vault: "here", allow: [{ path: "Door/", verbs: ["read"] }] }] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
