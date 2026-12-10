@@ -65,3 +65,55 @@ describe("update-feed.sh --mac-update", () => {
     expect(Object.keys(f).sort()).toEqual(["at", "commit", "files", "sha256", "v"]);
   });
 });
+
+// T-670: a release's feed carries Linux too, the x86_64 AppImage: the browser's file (`files.linux`) and Tauri's updater
+// entry (`platforms.linux-x86_64`), beside the Mac's, at the one version both signatures name.
+// each feed here starts a dozen node processes: more than vitest's 5s on a busy runner
+describe("update-feed.sh --linux, --linux-update", { timeout: 30_000 }, () => {
+  const sig = (v: string) => Buffer.from(Buffer.from(SIG_015, "base64").toString("utf8").replace("\tversion:0.1.5", `\tversion:${v}`)).toString("base64");
+  function release(macSig: string | null, linuxSig: string, ...extra: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), "update-feed-linux-"));
+    try {
+      const A = "Parachute_0.9.1_amd64.AppImage";
+      writeFileSync(join(dir, A), "appimage");
+      writeFileSync(join(dir, `${A}.sig`), linuxSig + "\n");
+      const args = [dir, "--linux", A, "--linux-update", A];
+      if (macSig !== null) {
+        writeFileSync(join(dir, "p.dmg"), "dmg");
+        writeFileSync(join(dir, "p.app.tar.gz"), "app");
+        writeFileSync(join(dir, "p.app.tar.gz.sig"), macSig + "\n");
+        args.push("--mac", "p.dmg", "--mac-update", "p.app.tar.gz");
+      }
+      execFileSync(SCRIPT, [...args, ...extra], { encoding: "utf8", stdio: "pipe", env: { ...process.env, PARACHUTE_BUILD_AT: "1796226476", PARACHUTE_BUILD_COMMIT: "f09dfb3" } });
+      return readFileSync(join(dir, "latest.json"), "utf8");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  const BASE = "https://github.com/ParachuteComputer/parachute/releases/download/v0.9.1/";
+
+  it("names the Mac's and Linux's signed builds in one feed, and each app finds its own file", () => {
+    const body = release(sig("0.9.1"), sig("0.9.1"), "--base", BASE);
+    const f = JSON.parse(body);
+    expect(f.version).toBe("0.9.1");
+    expect(Object.keys(f.platforms).sort()).toEqual(["darwin-aarch64", "linux-x86_64"]);
+    expect(f.platforms["linux-x86_64"]).toEqual({ url: `${BASE}Parachute_0.9.1_amd64.AppImage`, signature: sig("0.9.1") });
+    expect(f.platforms["darwin-aarch64"].url).toBe(`${BASE}p.app.tar.gz`);
+    expect(f.files).toEqual({ linux: "Parachute_0.9.1_amd64.AppImage", mac: "p.dmg" });
+    expect(f.sha256.linux).toMatch(/^[0-9a-f]{64}$/);
+    // the app's own reading: a Linux app is offered the AppImage, a Mac the dmg
+    const feed = parseFeed(body, `${BASE}latest.json`);
+    expect(offerFor(feed, { at: 1, commit: "1111111" }, "linux")?.url).toBe(`${BASE}Parachute_0.9.1_amd64.AppImage`);
+    expect(offerFor(feed, { at: 1, commit: "1111111" }, "mac")?.url).toBe(`${BASE}p.dmg`);
+  });
+
+  it("refuses two updates signed at different versions, and a Linux update without the folder's address", () => {
+    expect(() => release(sig("0.9.1"), sig("0.9.2"), "--base", BASE)).toThrow(/the other update 0\.9\.[12]: build both at one version/);
+    expect(() => release(null, sig("0.9.1"))).toThrow(/--base/);
+    expect(() => release(null, NO_VERSION, "--base", BASE)).toThrow(/names no version/);
+  });
+
+  it("writes a Linux-only feed (a beta of Linux alone, or a dry run)", () => {
+    const f = JSON.parse(release(null, sig("0.9.1-beta.2"), "--base", BASE));
+    expect(f.version).toBe("0.9.1-beta.2");
+    expect(Object.keys(f.platforms)).toEqual(["linux-x86_64"]);
+  });
+});

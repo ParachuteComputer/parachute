@@ -1,0 +1,37 @@
+# Maintainer: Parachute <https://parachute.computer>
+# The Parachute app on Arch Linux and Omarchy: the release's .deb, unpacked into the system (docs/INSTALL-LINUX.md).
+# Every release carries its own copy of this file with its version and the .deb's sha256 filled in (release.yml, made by
+# packaging/arch/pkgbuild.sh): `makepkg -si` beside it installs that release. This copy names the app's current version;
+# to install a build you have (a build of next from the Linux workflow), see pkgbuild.sh.
+pkgname=parachute-bin
+# the release's version as GitHub names it (0.9.1, 0.9.1-beta.2), and pacman's (no hyphen: 0.9.1beta.2 sorts before 0.9.1)
+_version=0.9.0
+pkgver=0.9.0
+pkgrel=1
+pkgdesc='One app for your vaults and the applets that grow on them'
+arch=('x86_64')
+url='https://parachute.computer'
+license=('AGPL-3.0-only')
+# what the program links (namcap checks it in linux.yml), and Tauri's Linux prerequisites: librsvg for the SVG images GTK
+# loads, libayatana-appindicator for a tray icon
+depends=('webkit2gtk-4.1' 'gtk3' 'librsvg' 'libayatana-appindicator' 'libsoup3' 'hicolor-icon-theme' 'dbus' 'glib2'
+         'gdk-pixbuf2' 'cairo' 'libgcc' 'glibc')
+optdepends=('gnome-keyring: keeps your key (any Secret Service does, KeePassXC too)'
+            'gst-plugins-good: voice recording'
+            'gst-plugin-pipewire: voice recording through PipeWire'
+            'xdg-utils: opens links in your browser')
+# the program is parachute-app (`parachute` is the hub's command line, which may be installed beside it)
+provides=('parachute-app')
+conflicts=('parachute-app')
+options=('!strip' '!debug')
+source_x86_64=("Parachute_${_version}_amd64.deb::https://github.com/ParachuteComputer/parachute/releases/download/v${_version}/Parachute_${_version}_amd64.deb")
+# filled in for each .deb by pkgbuild.sh; makepkg refuses this one, so an unfilled copy never installs unchecked
+sha256sums_x86_64=('fill-in-with-pkgbuild.sh')
+
+package() {
+  # makepkg has unpacked the .deb (an ar archive) here: its files are in data.tar.*
+  bsdtar --no-same-owner -xf data.tar.* -C "$pkgdir"
+  chmod 755 "$pkgdir/usr/bin/parachute-app"
+  # the entry's name as Arch packages name theirs; it opens parachute:// links (Exec … %u, MimeType)
+  mv "$pkgdir/usr/share/applications/Parachute.desktop" "$pkgdir/usr/share/applications/parachute.desktop"
+}

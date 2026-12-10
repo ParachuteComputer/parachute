@@ -331,23 +331,37 @@ pub(crate) mod store {
             keyring::Entry::new(SERVICE, account).map_err(|e| format!("This computer's keyring can't be used ({e})."))
         }
 
+        /// The keyring didn't answer: `what` failed, and why. On Linux the keyring is the Secret Service, which a
+        /// minimal desktop (Omarchy's Hyprland, a bare window manager) may not run, may run with no default keyring (a
+        /// read then fails too: "no result found"), or may keep locked: the person can fix that, so it is said in words (docs/INSTALL-LINUX.md). A read that fails is never taken for "no key" (the
+        /// caller asks again later), so nothing is overwritten while the keyring is away.
+        pub(crate) fn unreachable(what: &str, e: &keyring::Error) -> String {
+            let no_service = cfg!(target_os = "linux") && matches!(e, keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_));
+            let hint = if no_service {
+                " Parachute keeps your key in the Secret Service: check a keyring runs (gnome-keyring, or KeePassXC's), has a default keyring, and is unlocked, then try again."
+            } else {
+                ""
+            };
+            format!("{what} ({e}).{hint}")
+        }
+
         pub fn load(account: &str) -> Result<Stored, String> {
             match entry(account)?.get_password() {
                 Ok(s) => Ok(Stored::Secret(Zeroizing::new(s))),
                 Err(keyring::Error::NoEntry) => Ok(Stored::Nothing),
                 Err(keyring::Error::BadEncoding(_)) => Ok(Stored::Unreadable),
-                Err(e) => Err(format!("This computer's keyring couldn't be read ({e}).")),
+                Err(e) => Err(unreachable("This computer's keyring couldn't be read", &e)),
             }
         }
 
         pub fn save(account: &str, nsec: &str) -> Result<(), String> {
-            entry(account)?.set_password(nsec).map_err(|e| format!("The key couldn't be kept in this computer's keyring ({e})."))
+            entry(account)?.set_password(nsec).map_err(|e| unreachable("The key couldn't be kept in this computer's keyring", &e))
         }
 
         pub fn clear(account: &str) -> Result<(), String> {
             match entry(account)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(format!("The key couldn't be removed from this computer's keyring ({e}).")),
+                Err(e) => Err(unreachable("The key couldn't be removed from this computer's keyring", &e)),
             }
         }
     }
@@ -479,6 +493,73 @@ mod tests {
         }
         assert!(!in_keychain(), "clearing removes the Keychain item");
         assert!(matches!(desktop::load(&account).unwrap(), Stored::Nothing));
+    }
+
+    /// Linux keeps the key in the Secret Service (gnome-keyring on Omarchy): what is saved is an item `secret-tool`
+    /// finds under the app's identifier, reads back as the same key, and is gone after clearing. Needs a running,
+    /// unlocked Secret Service with a default keyring: linux.yml runs it under gnome-keyring, its default keyring made by
+    /// scripts/linux-keyring.py (`cargo test -- --ignored linux_keeps`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a Secret Service (linux.yml starts gnome-keyring for it)"]
+    fn linux_keeps_the_key_in_the_secret_service() {
+        use super::store::{desktop, Stored};
+        let account = format!("nostr-key-test-{}", std::process::id());
+        let found = || {
+            std::process::Command::new("secret-tool")
+                .args(["lookup", "service", desktop::SERVICE, "username", &account])
+                .output()
+                .unwrap()
+        };
+        struct Cleanup<'a>(&'a str);
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                let _ = desktop::clear(self.0);
+            }
+        }
+        let _cleanup = Cleanup(&account);
+        let k = Keys::generate();
+        let nsec = k.secret_key().to_bech32().unwrap();
+        assert!(matches!(desktop::load(&account).unwrap(), Stored::Nothing));
+        desktop::save(&account, &nsec).unwrap();
+        let kept = found();
+        assert!(kept.status.success(), "the key is an item in the Secret Service: {}", String::from_utf8_lossy(&kept.stderr));
+        assert_eq!(String::from_utf8_lossy(&kept.stdout).trim(), nsec);
+        match desktop::load(&account).unwrap() {
+            Stored::Secret(s) => assert_eq!(parse_secret(&s).unwrap().public_key(), k.public_key()),
+            _ => panic!("the key reads back"),
+        }
+        desktop::clear(&account).unwrap();
+        assert!(!found().status.success(), "clearing removes the item");
+        assert!(matches!(desktop::load(&account).unwrap(), Stored::Nothing));
+    }
+
+    /// With no Secret Service (a bare Hyprland session with no keyring running), the key store refuses in words the
+    /// person can act on, and a failed read is an error, never "no key" (which would offer to make a new one over it).
+    /// Run with D-Bus cut off: linux.yml (`DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent cargo test -- --ignored linux_without`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run with no Secret Service (linux.yml cuts D-Bus off for it)"]
+    fn linux_without_a_secret_service_says_how_to_fix_it() {
+        use super::store::desktop;
+        let account = format!("nostr-key-test-none-{}", std::process::id());
+        let read = desktop::load(&account).err().expect("a read with no keyring is an error, not an empty keyring");
+        assert!(read.contains("couldn't be read") && read.contains("has a default keyring"), "{read}");
+        let kept = desktop::save(&account, "nsec1x").unwrap_err();
+        assert!(kept.contains("couldn't be kept") && kept.contains("has a default keyring"), "{kept}");
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_keyring_that_isn_t_there_is_said_in_words() {
+        use super::store::desktop::unreachable;
+        let none = keyring::Error::NoStorageAccess("org.freedesktop.DBus.Error.ServiceUnknown".into());
+        let said = unreachable("This computer's keyring couldn't be read", &none);
+        assert!(said.starts_with("This computer's keyring couldn't be read (") && said.contains("ServiceUnknown"), "{said}");
+        // the way out, where the keyring is the Secret Service
+        assert_eq!(said.contains("check a keyring runs (gnome-keyring"), cfg!(target_os = "linux"), "{said}");
+        // any other failure is only said as it is
+        assert!(!unreachable("x", &keyring::Error::TooLong("a".into(), 1)).contains("keyring ("));
     }
 
     /// The backup step right after Make your key shows the recovery key without the unlock; any later backup asks it.

@@ -18,6 +18,10 @@ screen, **Your notes on another Parachute?** → **Sign in with its address**, t
    - **Mac** (Apple Silicon): the `.dmg`, signed and notarised: open it and drag Parachute to Applications
      ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). The newest build of `next` is in the
      [Mac workflow's](https://github.com/ParachuteComputer/parachute/actions/workflows/mac.yml) artifacts.
+   - **Linux** (x86_64): on Omarchy and Arch the release's `PKGBUILD` (`makepkg -si`), on Ubuntu and Debian the `.deb`,
+     anywhere the AppImage with `scripts/install-linux.sh` ([docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md)). The newest
+     build of `next` is in the [Linux workflow's](https://github.com/ParachuteComputer/parachute/actions/workflows/linux.yml)
+     artifacts.
    - **iPhone and iPad** (iOS 16 or newer): through TestFlight (internal testers on Aaron's App Store Connect team for now)
      ([docs/STORES.md](docs/STORES.md#iphone)).
 2. **Your key.** On the first screen, **Bring your key** (at its foot), then **Make your key** and back it up. If your key is already in the Uni app or

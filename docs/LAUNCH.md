@@ -2,7 +2,8 @@
 
 0.9.0 is the first public GitHub release (`.github/workflows/release.yml`): a tag with a plain version (`v0.9.0`) makes
 a regular release, which Obtainium follows with no extra settings. A tag `v0.9.1-beta.1` (or `-rc.1`) makes a
-pre-release, the beta channel: Obtainium with **Include prereleases**, and a beta's Mac app ([STORES.md](STORES.md#the-beta-channel-t-630)).
+pre-release, the beta channel: Obtainium with **Include prereleases**, and a beta's Mac app or AppImage ([STORES.md](STORES.md#the-beta-channel-t-630)).
+Linux (x86_64) ships with each release from 0.9.1: the AppImage, the `.deb` and an Arch `PKGBUILD` ([INSTALL-LINUX.md](INSTALL-LINUX.md)).
 These are what stand between that and a launch for people who won't read install notes.
 
 ## 1. Android signing for Google Play
@@ -44,9 +45,11 @@ restart Settings says whether the update took or this is still the old build. A 
 works; the app says it couldn't check the file. When the download itself fails, Settings also offers the browser's
 download. On the Mac (T-476) the same offer updates in place: the line says **Restart**, and one tap downloads the
 build, checks its signature, puts it in place of the app and restarts it, with no dmg and nothing to drag. That is
-Tauri's updater plugin (`tauri-plugin-updater`, Mac only) reading the same feed: `scripts/update-feed.sh --mac-update`
+Tauri's updater plugin (`tauri-plugin-updater`) reading the same feed: `scripts/update-feed.sh --mac-update`
 adds Tauri's keys to it (`version`, `pub_date`, `platforms.darwin-aarch64`: the signed `.app.tar.gz` and its
-signature). The trust is the updater key: `mac.yml` signs each build of next with it (`TAURI_SIGNING_PRIVATE_KEY` and
+signature). A Linux AppImage (T-670) does the same from `platforms.linux-x86_64` (`--linux-update`: the signed
+`.AppImage`, which `linux.yml` signs with the same key), writing the new build over its own file; the `.deb` and the
+Arch package read no feed, as their package manager updates them. The trust is the updater key: `mac.yml` signs each build of next with it (`TAURI_SIGNING_PRIVATE_KEY` and
 `_PASSWORD`, repository secrets), and the app checks the signature against the public half in `tauri.conf.json`
 (`plugins.updater.pubkey`, `requireSignedVersion`), bound to the version the feed announces, so an older build's
 signature can't be passed off as a newer one. The updater takes only a higher version, so each Mac build of next's version is

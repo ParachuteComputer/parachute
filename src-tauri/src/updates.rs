@@ -7,7 +7,11 @@
 //! (T-476) the same Download is in place: Tauri's updater fetches the signed `.app.tar.gz` the feed names for
 //! `darwin-aarch64`, checks its minisign signature against the key in tauri.conf.json (bound to the version the feed
 //! announces), swaps the app and restarts it. A feed with no such entry (an older publish) still opens the dmg in the
-//! browser.
+//! browser. On Linux (T-670) only the AppImage updates from the feed, the same way: Tauri's updater fetches the signed
+//! `.AppImage` the feed names for `linux-x86_64` and writes it over the running file (`$APPIMAGE`), then restarts it. A
+//! package install (the .deb, or the Arch package made from it) reads no feed: its package manager updates it
+//! (docs/INSTALL-LINUX.md), so it is never offered an AppImage beside it, nor has Tauri's updater run `pkexec dpkg -i`
+//! on one.
 //!
 //! Three feeds a build can have (T-630):
 //! - a build of next: the tailnet's (the repository secret `PARACHUTE_UPDATE_FEED`, written by parachute-publish);
@@ -20,7 +24,8 @@
 //! A release's files answer with a redirect to GitHub's storage, so the feed is read following https redirects (no key
 //! goes with it); its files must still be named on the feed's own origin (github.com).
 
-// The download and its checks run only on Android and the Mac; elsewhere only the tests use them.
+// The download and its checks run only on Android and the Mac (a Linux AppImage uses only the updater's part); elsewhere
+// only the tests use them.
 #![cfg_attr(not(any(target_os = "android", target_os = "macos")), allow(dead_code))]
 
 use std::path::Path;
@@ -47,24 +52,57 @@ pub struct Feed {
 /// The Mac's entry in the feed's `platforms` (Tauri's static update format): Apple Silicon only, as the build is.
 const MAC_TARGET: &str = "darwin-aarch64";
 
-/// Whether `platform` installs the feed's build itself: Android always; the Mac when the feed has Tauri's updater entry
-/// for it (`platforms.darwin-aarch64`: a url and a signature, written by scripts/update-feed.sh --mac-update).
+/// Linux's entry: the x86_64 AppImage, the one Linux build CI makes (linux.yml).
+const LINUX_TARGET: &str = "linux-x86_64";
+
+/// Whether `platform` installs the feed's build itself: Android always; the Mac and Linux when the feed has Tauri's
+/// updater entry for them (`platforms.darwin-aarch64`, `platforms.linux-x86_64`: a url and a signature, written by
+/// scripts/update-feed.sh --mac-update / --linux-update).
 fn in_place(body: &str, platform: &str) -> bool {
+    let signed = |target: &str| {
+        serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v.get("platforms")?.get(target).cloned()).is_some_and(|p| {
+            p.get("url").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty())
+                && p.get("signature").and_then(|s| s.as_str()).is_some_and(|s| !s.is_empty())
+        })
+    };
     match platform {
         "android" => true,
-        "mac" => serde_json::from_str::<serde_json::Value>(body)
-            .ok()
-            .and_then(|v| v.get("platforms")?.get(MAC_TARGET).cloned())
-            .is_some_and(|p| {
-                p.get("url").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty())
-                    && p.get("signature").and_then(|s| s.as_str()).is_some_and(|s| !s.is_empty())
-            }),
+        "mac" => signed(MAC_TARGET),
+        "linux" => signed(LINUX_TARGET),
         _ => false,
     }
 }
 
-// (an iPhone build never has a feed: build.rs refuses one, and TestFlight and the App Store update it)
-const PLATFORM: &str = if cfg!(target_os = "android") { "android" } else if cfg!(target_os = "macos") { "mac" } else if cfg!(target_os = "ios") { "ios" } else if cfg!(target_os = "windows") { "windows" } else { "linux" };
+// (an iPhone build never has a feed: build.rs refuses one, and TestFlight and the App Store update it). Linux is
+// "linux" on x86_64 only, the build the feed names (`files.linux`, `platforms.linux-x86_64`); a build for another
+// processor finds nothing of its own there.
+const PLATFORM: &str = if cfg!(target_os = "android") {
+    "android"
+} else if cfg!(target_os = "macos") {
+    "mac"
+} else if cfg!(target_os = "ios") {
+    "ios"
+} else if cfg!(target_os = "windows") {
+    "windows"
+} else if cfg!(target_arch = "x86_64") {
+    "linux"
+} else {
+    "linux-other"
+};
+
+/// Whether this copy reads its feed at all. On Linux only an AppImage does: built as one (`bundled_appimage`: the bundle
+/// type Tauri writes into each package's program), and running as one (`appimage`: `$APPIMAGE`, which the AppImage's
+/// runtime sets to its own file, the one the update is written over). Both, as `$APPIMAGE` alone is passed on to
+/// anything started from an AppImage, a package's copy too. A package (.deb, Arch) is its package manager's to update, so
+/// it says nothing rather than offer an AppImage beside the installed package.
+fn reads_feed(platform: &str, appimage: Option<&std::ffi::OsStr>, bundled_appimage: bool) -> bool {
+    !platform.starts_with("linux") || (bundled_appimage && appimage.is_some_and(|p| !p.is_empty()))
+}
+
+/// Whether this program was bundled as the AppImage (not the .deb, nor a build run from cargo).
+fn bundled_appimage() -> bool {
+    matches!(tauri::utils::platform::bundle_type(), Some(tauri::utils::config::BundleType::AppImage))
+}
 
 /// Only https, or http to this machine (a test feed).
 fn feed_url(raw: &str) -> Result<url::Url, String> {
@@ -76,6 +114,9 @@ fn feed_url(raw: &str) -> Result<url::Url, String> {
 /// The feed, read now; `None` when this build has none.
 #[tauri::command]
 pub async fn update_feed() -> Result<Option<Feed>, String> {
+    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref(), bundled_appimage()) {
+        return Ok(None);
+    }
     let Some((url, body)) = read_feed().await? else { return Ok(None) };
     let in_place = in_place(&body, PLATFORM);
     Ok(Some(Feed { feed: url.to_string(), body, platform: PLATFORM, in_place }))
@@ -385,16 +426,31 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
     done
 }
 
-// ── In place (the Mac) ──
+// ── In place (the Mac, a Linux AppImage) ──
 
-/// The newer build the feed signs for the Mac, if there is one: Tauri's updater reads the feed (its `version` against
-/// this build's, from tauri.conf.json, which mac.yml sets per commit), and the file must be on the feed's own origin.
-/// `target`: the feed's platform entry to take (the Mac's, or a test's).
+/// The newer build the feed signs for this computer, if there is one: Tauri's updater reads the feed (its `version`
+/// against this build's, from tauri.conf.json, which mac.yml and linux.yml set per commit), and the file must be on the
+/// feed's own origin. `target`: the feed's platform entry to take (the Mac's, Linux's, or a test's).
 #[cfg(desktop)]
 async fn find<R: tauri::Runtime>(app: &tauri::AppHandle<R>, feed: url::Url, target: &str) -> Result<Option<tauri_plugin_updater::Update>, Refused> {
+    find_for(app, feed, target, None).await
+}
+
+/// `find`, for the file at `exe` (a test's stand-in AppImage) in place of the running one: on Linux the update is
+/// written over that file. Tauri's own choice otherwise: the AppImage's `$APPIMAGE`, or the Mac's app.
+#[cfg(desktop)]
+async fn find_for<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    feed: url::Url,
+    target: &str,
+    exe: Option<&Path>,
+) -> Result<Option<tauri_plugin_updater::Update>, Refused> {
     use tauri_plugin_updater::UpdaterExt;
-    let updater = app
-        .updater_builder()
+    let mut builder = app.updater_builder();
+    if let Some(exe) = exe {
+        builder = builder.executable_path(exe);
+    }
+    let updater = builder
         .target(target)
         .timeout(Duration::from_secs(30 * 60))
         // the updater's own client follows a release's redirects as the feed's reader does: https only, five at most
@@ -444,14 +500,19 @@ async fn fetch(update: &tauri_plugin_updater::Update, mut step: impl FnMut(u64, 
     Ok(bytes)
 }
 
-/// Download on the Mac: the feed's newer build, downloaded and checked here, put in place of this app, and the app
-/// restarted into it. The build is the one the feed names when the updater reads it (`commit`, `at` from the same
-/// feed), which the next start reports (src/shell/updates.ts `afterTry`).
-#[cfg(target_os = "macos")]
+/// Download on the Mac and in a Linux AppImage: the feed's newer build, downloaded and checked here, put in place of
+/// this app (the Mac's .app; the AppImage's own file), and the app restarted into it. The build is the one the feed
+/// names when the updater reads it (`commit`, `at` from the same feed), which the next start reports
+/// (src/shell/updates.ts `afterTry`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
+    if !reads_feed(PLATFORM, std::env::var_os("APPIMAGE").as_deref(), bundled_appimage()) {
+        return Err(file("Parachute installed as a package is updated by its package manager."));
+    }
+    let target = if cfg!(target_os = "macos") { MAC_TARGET } else { LINUX_TARGET };
     let Some(feed) = feed_address().await.map_err(transfer)? else { return Err(file("This build has no updates.")) };
-    let update = find(&app, feed, MAC_TARGET).await?.ok_or_else(|| file("This is the newest build already."))?;
+    let update = find(&app, feed, target).await?.ok_or_else(|| file("This is the newest build already."))?;
     let bytes = fetch(&update, |got, total| {
         let _ = on_step.send(Step::Download { got, total });
     })
@@ -464,10 +525,10 @@ pub async fn update_install<R: tauri::Runtime>(app: tauri::AppHandle<R>, on_step
 }
 
 /// Elsewhere Download opens the file in the browser (src/shell/updates.ts).
-#[cfg(not(any(target_os = "android", target_os = "macos")))]
+#[cfg(not(any(target_os = "android", target_os = "macos", target_os = "linux")))]
 #[tauri::command]
 pub async fn update_install(_on_step: tauri::ipc::Channel<Step>) -> Result<(), Refused> {
-    Err(file("Only the Android and Mac apps install their update themselves."))
+    Err(file("Only the Android, Mac and Linux AppImage apps install their update themselves."))
 }
 
 #[cfg(test)]
@@ -548,9 +609,33 @@ mod tests {
         assert!(!super::in_place(&mac(r#"{"darwin-aarch64":{"url":"https://b.example/p.app.tar.gz","signature":""}}"#), "mac"));
         assert!(!super::in_place(&mac(r#"{"darwin-x86_64":{"url":"https://b.example/p.app.tar.gz","signature":"c2ln"}}"#), "mac"));
         assert!(!super::in_place("not json", "mac"));
-        // Android's installer takes any feed's APK; Linux and Windows have no in-place update
+        // Android's installer takes any feed's APK; Windows has no in-place update
         assert!(super::in_place("{}", "android"));
+        assert!(!super::in_place(&mac(r#"{"darwin-aarch64":{"url":"u","signature":"s"}}"#), "windows"));
+        // Linux: only its own signed entry (the x86_64 AppImage), never the Mac's
         assert!(!super::in_place(&mac(r#"{"darwin-aarch64":{"url":"u","signature":"s"}}"#), "linux"));
+        assert!(super::in_place(&mac(r#"{"linux-x86_64":{"url":"https://b.example/p.AppImage","signature":"c2ln"}}"#), "linux"));
+        assert!(!super::in_place(&mac(r#"{"linux-x86_64":{"url":"https://b.example/p.AppImage","signature":""}}"#), "linux"));
+        assert!(!super::in_place(&mac(r#"{"linux-aarch64":{"url":"https://b.example/p.AppImage","signature":"c2ln"}}"#), "linux"));
+        assert!(!super::in_place(&mac(r#"{"linux-x86_64":{"url":"u","signature":"s"}}"#), "linux-other"));
+    }
+
+    #[test]
+    fn on_linux_only_an_appimage_reads_the_feed() {
+        use std::ffi::OsStr;
+        let file = Some(OsStr::new("/home/a/.local/share/parachute/Parachute.AppImage"));
+        // an AppImage: bundled as one, and its runtime names its own file
+        assert!(super::reads_feed("linux", file, true));
+        // the .deb or the Arch package (no $APPIMAGE, or an empty one): the package manager's to update
+        assert!(!super::reads_feed("linux", None, false));
+        assert!(!super::reads_feed("linux", Some(OsStr::new("")), true));
+        // a package's copy started from an AppImage's terminal inherits $APPIMAGE: still the package manager's
+        assert!(!super::reads_feed("linux", file, false));
+        assert!(!super::reads_feed("linux-other", None, false));
+        // everywhere else the build's feed is read as before
+        for p in ["mac", "android", "windows"] {
+            assert!(super::reads_feed(p, None, false), "{p}");
+        }
     }
 
     // ── the Mac's update in place, dry run: Tauri's updater against a local feed with two builds ──
@@ -677,6 +762,52 @@ mod tests {
         // no feed there: the way failed (the browser's dmg may still work)
         let gone = url::Url::parse("http://127.0.0.1:1/latest.json").unwrap();
         assert!(find(gone).await.map(|u| u.is_some()).unwrap_err().browser);
+    }
+
+    /// The feed with --linux-update's entry: the AppImage, for the browser and for Tauri's updater.
+    fn linux_feed(version: &str, url: &str, signature: &str) -> Vec<u8> {
+        serde_json::json!({
+            "v": 1, "at": 2000, "commit": "abc1234",
+            "files": { "linux": "Parachute_0.1.5_amd64.AppImage" }, "sha256": {},
+            "version": version, "pub_date": "2026-12-02T10:00:00Z",
+            "platforms": { "linux-x86_64": { "url": url, "signature": signature } }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    // A Linux AppImage (T-670), dry run: Tauri's updater finds the feed's linux-x86_64 entry, checks its signature as the
+    // Mac's, and writes the new build over the AppImage's own file, still executable; a tampered one leaves it alone.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_appimage_takes_a_newer_signed_build_in_its_own_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let at = |b: &url::Url, name: &str| b.join(name).unwrap().to_string();
+        let dir = std::env::temp_dir().join(format!("parachute-appimage-{}-{}", std::process::id(), nostr::secp256k1::rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("Parachute.AppImage");
+        std::fs::write(&appimage, b"the running 0.1.4").unwrap();
+        std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let app = app_at("0.1.4");
+
+        // the Mac's entry is not Linux's
+        let feed = host(|b| mac_feed("0.1.5", &at(b, "b.tar.gz"), SIG_015)).await;
+        assert!(super::find_for(app.handle(), feed, super::LINUX_TARGET, Some(&appimage)).await.is_err());
+
+        // a tampered build under the signature: refused, the AppImage untouched
+        let feed = host(|b| linux_feed("0.1.5", &at(b, "tampered.tar.gz"), SIG_015)).await;
+        let update = super::find_for(app.handle(), feed, super::LINUX_TARGET, Some(&appimage)).await.unwrap().unwrap();
+        assert!(super::fetch(&update, |_, _| {}).await.unwrap_err().message.contains("isn't signed"));
+        assert_eq!(std::fs::read(&appimage).unwrap(), b"the running 0.1.4");
+
+        // the signed 0.1.5: downloaded, checked, and written over the AppImage, which stays executable
+        let feed = host(|b| linux_feed("0.1.5", &at(b, "b.tar.gz"), SIG_015)).await;
+        let update = super::find_for(app.handle(), feed, super::LINUX_TARGET, Some(&appimage)).await.unwrap().expect("0.1.5 is newer");
+        let bytes = super::fetch(&update, |_, _| {}).await.unwrap();
+        update.install(bytes).unwrap();
+        assert_eq!(std::fs::read(&appimage).unwrap(), BUILD);
+        assert_eq!(std::fs::metadata(&appimage).unwrap().permissions().mode() & 0o777, 0o755);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // ── the beta channel (T-630): pre-releases cut as release.yml cuts them, v0.9.1-beta.<n> and -rc.<n> ──
