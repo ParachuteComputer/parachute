@@ -385,7 +385,7 @@ fieldset.plain:not(.choice) > legend:not(.sr-only) + * { clear: left; }
   .applet-screen { max-width: none; }
   .applet-screen > :is(.card, [role="alert"], [role="status"], p, label) { box-sizing: border-box; width: 100%; max-width: 760px; margin-inline: auto; }
   .with-bar .update-line { left: calc(var(--index-w) + env(safe-area-inset-left)); padding-left: 12px; }
-  .with-bar .shell-line { left: calc(var(--index-w) + (100% - var(--index-w)) / 2); }
+  .with-bar .shell-line { left: calc(var(--index-w) + env(safe-area-inset-left) + (100% - var(--index-w) - env(safe-area-inset-left) - env(safe-area-inset-right)) / 2); }
 }
 
 /* Settings → Look (src/views/ThemeSettings.tsx): 6 semantic dials + live kit parts preview */

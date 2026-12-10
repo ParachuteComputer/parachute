@@ -58,7 +58,8 @@ test("Techne's Events on the home: the host's card says what its page shows, the
     // a page with embeds is as tall as it says, with the keyboard up too: no floor of the full-height frame's (T-683)
     const sized = page.locator("iframe.applet-frame.applet-frame-sized:visible");
     const tall = () => sized.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-    await expect.poll(tall, "the page has said its height").toBeGreaterThan(80);
+    let was = -1;
+    await expect.poll(async () => { const now = await tall(); const still = now === was && now > 80; was = now; return still; }, "the page has said its height").toBe(true);
     const asSaid = await tall();
     await page.evaluate(() => document.documentElement.classList.add("keyboard-up"));
     expect(await tall(), "the keyboard up").toBe(asSaid);
