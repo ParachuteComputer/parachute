@@ -85,7 +85,7 @@ export default function Capture() {
   const [text, setText] = useSaved("draft", "");
   // a Save the vault couldn't take yet (offline): when it was tapped and in which mode, kept with the draft, so the
   // capture lands where and when it was meant to even when it goes after midnight, or after the app was closed (T-679)
-  const [held, setHeld] = useSaved<{ at: string; mode: string } | null>("saving", null);
+  const [held, setHeld] = useSaved<{ at: string; mode: string; text?: string } | null>("saving", null);
   const [busy, setBusy] = useState(false);
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
@@ -235,14 +235,16 @@ export default function Capture() {
     const mode = activeMode;
     // the moment Save was first tapped for these words: a retry (back online, Try again, the app opened again) files
     // them by that moment, never by when the vault took them (a journal entry at 23:50 stays on its day)
-    const was = held ? new Date(held.at) : null;
+    // (the same capture: the words held, written on or cut short; other words are a capture of their own moment)
+    const same = !!held && (held.text === undefined || body.startsWith(held.text) || held.text.startsWith(body));
+    const was = held && same ? new Date(held.at) : null;
     const at = was && !Number.isNaN(was.getTime()) ? was : new Date();
     const targetFolder = resolveFolderTemplate(mode.folder, at);
     let made: Rec;
     try {
       made = await make(creator(mode, body, targetFolder), pathFor(body, at, targetFolder), at);
     } catch (e: any) {
-      if (offline(e)) { setAway(true); setHeld({ at: at.toISOString(), mode: mode.id }); }
+      if (offline(e)) { setAway(true); setHeld({ at: at.toISOString(), mode: mode.id, text: body }); }
       else toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true });
       saving.current = false; setBusy(false); return;
     }

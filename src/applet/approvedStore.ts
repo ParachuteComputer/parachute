@@ -124,9 +124,8 @@ export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId:
 
 // ── where they are kept ──
 
-/** What eviction and pruning read of a release, without its code. `subject`: its grant's (grants.ts `subjectOf`);
- *  `path`: its record's (a bar place may name it by path). */
-export type ReleaseMeta = { id: string; subject: string; code: string; scope: string; at: string; size: number; path?: string };
+/** What eviction and pruning read of a release, without its code. `subject`: its grant's (grants.ts `subjectOf`). */
+export type ReleaseMeta = { id: string; subject: string; code: string; scope: string; at: string; size: number };
 /** Where a release is kept: its hub's origin, its vault's name there, its record's id. */
 export const releaseWhere = (m: Pick<ReleaseMeta, "id">): { origin: string; vault: string; record: string } => { const [origin = "", vault = "", record = ""] = m.id.split("\u0000"); return { origin, vault, record }; };
 export type ReleaseBackend = { get(id: string): Promise<Release | null>; list(): Promise<ReleaseMeta[]>; put(r: Release, meta: ReleaseMeta): Promise<void>; drop(id: string): Promise<void>;
@@ -187,8 +186,8 @@ export function createReleaseStore(backend: ReleaseBackend, held: (m: ReleaseMet
       if (r.size > RELEASE_MAX) { await backend.drop(id); return; }
       const was = (await backend.list()).find((m) => m.id === id);
       const same = (k: Release | null) => !!k && k.asks === r.asks && JSON.stringify(k.roles ?? null) === JSON.stringify(r.roles ?? null);
-      if (was && was.code === r.code && was.scope === r.scope && was.subject === subject && was.path === r.rec.path && same(await backend.get(id))) return;
-      await backend.put(r, { id, subject, code: r.code, scope: r.scope, at: r.at, size: r.size, path: r.rec.path });
+      if (was && was.code === r.code && was.scope === r.scope && was.subject === subject && same(await backend.get(id))) return;
+      await backend.put(r, { id, subject, code: r.code, scope: r.scope, at: r.at, size: r.size });
       const all = (await backend.list()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       // the ones on the bar or the home stay whatever their age; the others, the newest first, up to the rows and bytes
       let total = 0, rows = 0;

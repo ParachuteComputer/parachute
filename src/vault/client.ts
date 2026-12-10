@@ -115,7 +115,7 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   if (method === "GET" || method === "HEAD") return f(input, init);
   // a read answered while it was on its way isn't trusted once it has landed; one that reached no one changes nothing
-  return writeThrough(key, () => f(input, init));
+  return writeThrough(key, () => f(input, init), input, method);
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)

@@ -381,6 +381,23 @@ describe("Capture offline across midnight (T-679 0.3)", () => {
     await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Owl by the shed`]));
   });
 
+  it("other words typed over the held ones (no empty box between) are a capture of their own moment", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 4, 23, 50));
+    render(<Capture />);
+    await settle();
+    await journal();
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
+    fireEvent.change(box(), { target: { value: "Late walk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/You're offline\./);
+    const morning = new Date(2026, 11, 5, 8, 0);
+    vi.setSystemTime(morning);
+    fireEvent.change(box(), { target: { value: "Breakfast plans" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(paths()).toEqual([`${dayOf(morning)}Breakfast plans`]));
+  });
+
   it("words emptied by hand let the held moment go", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 4, 23, 50));

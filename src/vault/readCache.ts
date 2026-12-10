@@ -43,6 +43,18 @@ const forced = new Set<string>();
 const writes = new Map<string, number>();
 /** When this session last wrote to each vault: a copy from before it isn't answered from. */
 const writtenAt = new Map<string, number>();
+/** The notes this session's writes that landed changed, per vault ("*": a write that may have changed any): offline,
+ *  a copy of one of them from before the write isn't answered (an editor would save the old words over the new). */
+const touched = new Map<string, Set<string>>();
+/** The note one request names (`/api/notes/<ref>`, or `?id=` / `?path=` on the list): null for a list. */
+function noteOf(input: RequestInfo | URL): string | null {
+  try {
+    const u = new URL(input instanceof Request ? input.url : String(input), "http://x");
+    const m = /\/api\/notes\/([^/?]+)/.exec(u.pathname);
+    if (m) { try { return decodeURIComponent(m[1]); } catch { return m[1]; } }
+    return /\/api\/notes\/?$/.test(u.pathname) ? u.searchParams.get("id") ?? u.searchParams.get("path") : null;
+  } catch { return null; }
+}
 const listeners = new Set<(vault: string, read: string) => void>();
 /** Each vault whose hub reached no one at its last ask (offline, the hub down), until it answers again. */
 const away = new Set<string>();
@@ -51,6 +63,9 @@ const reachListeners = new Set<(vault: string) => void>();
 /** A request that reached no one: fetch throws a TypeError in every engine ("Failed to fetch", "Load failed",
  *  "NetworkError…"); a stopped one (AbortError) or a refusal is not that. */
 export const reachedNoOne = (e: unknown): boolean => e instanceof TypeError;
+/** A gateway's answer for a hub behind it that is down (a tunnel, `tailscale serve`): no one there either. A 504 may
+ *  have reached the hub, so a write it answers counts as landed; a read it answers is no answer. */
+const gatewayDown = (status: number, read: boolean) => status === 502 || status === 503 || status === 530 || (read && status === 504);
 /** Whether this vault's hub reached no one at its last ask, this session. */
 export const unreachable = (vault: string): boolean => away.has(vault);
 /** Told when a vault's hub goes out of reach or answers again. */
@@ -138,10 +153,11 @@ export async function dropKept(vault: string): Promise<void> {
   for (const k of [...asked.keys()]) if (k.startsWith(`${vault} `)) asked.delete(k);
   for (const k of [...answered.keys()]) if (k.startsWith(`${vault} `)) answered.delete(k);
   for (const k of [...forced]) if (k.startsWith(`${vault} `)) forced.delete(k);
+  touched.delete(vault);
   await diskDropVault(vault);
 }
 /** Forget every copy (tests). */
-export function dropAllKept(): void { mem.clear(); asked.clear(); answered.clear(); inflight.clear(); writes.clear(); writtenAt.clear(); forced.clear(); away.clear(); }
+export function dropAllKept(): void { mem.clear(); asked.clear(); answered.clear(); inflight.clear(); writes.clear(); writtenAt.clear(); forced.clear(); away.clear(); touched.clear(); }
 
 /** The next read of these (in this vault, `which` of them) asks the hub behind its copy at once: a screen shown again. */
 export function askAgain(vault: string, which: (read: string) => boolean = () => true): void {
@@ -161,7 +177,7 @@ async function fromHub(vault: string, who: string, key: string, f: typeof fetch,
   const set = writes.get(vault) ?? 0;
   let res: Response;
   try { res = await f(input, init); } catch (e) { if (reachedNoOne(e)) setReach(vault, false); throw e; }
-  setReach(vault, true);
+  setReach(vault, !gatewayDown(res.status, true));
   if (res.status !== 200 && res.status !== 404) return { res, changed: false };
   const body = await res.clone().text();
   // a write or a sign-out since this read set off: its answer may be from before it, so it isn't kept
@@ -220,7 +236,7 @@ const stopped = (signal: AbortSignal) => signal.reason ?? new DOMException("The 
  */
 export function keptFetch(vault: string, who: string, f: typeof fetch, signIn: () => Promise<"alive" | "refused" | "unreachable">): typeof fetch {
   return async (input, init) => {
-    if (methodOf(input, init) !== "GET") return writeThrough(vault, () => f(input, init));
+    if (methodOf(input, init) !== "GET") return writeThrough(vault, () => f(input, init), input, methodOf(input, init));
     const signal = init?.signal ?? null;
     if (signal?.aborted) throw stopped(signal);
     const key = keyOf(vault, input);
@@ -236,12 +252,19 @@ export function keptFetch(vault: string, who: string, f: typeof fetch, signIn: (
       return answer(e);
     }
     asked.set(key, Date.now());
-    try { return (await fromHub(vault, who, key, f, input, init)).res; } catch (err) {
-      // the hub reached no one: what was read before this session's write is better than nothing (it is asked again at
-      // the next read, and the screen says it is a copy: `unreachable`)
-      if (e && reachedNoOne(err) && !signal?.aborted) { if (!mem.has(key)) remember(key, e); return answer(e); }
+    // the hub reached no one: what was read before this session's write is better than nothing (it is asked again at
+    // the next read, and the screen says it is a copy: `unreachable`). Never the old copy of a note this session's
+    // write changed: an editor would show the old words, and save them over the new
+    const ref = noteOf(input), mine = touched.get(vault);
+    const stands = !!e && !(ref !== null && mine && (mine.has("*") || mine.has(ref)));
+    const fallBack = () => { if (!mem.has(key)) remember(key, e!); return answer(e!); };
+    let res: Response;
+    try { res = (await fromHub(vault, who, key, f, input, init)).res; } catch (err) {
+      if (stands && reachedNoOne(err) && !signal?.aborted) return fallBack();
       throw err;
     }
+    if (stands && gatewayDown(res.status, true)) { void res.body?.cancel().catch(() => {}); return fallBack(); }
+    return res;
   };
 }
 
@@ -249,16 +272,37 @@ export function keptFetch(vault: string, who: string, f: typeof fetch, signIn: (
  *  and once it reached the hub (any answer: even a refusal may follow a change) what is read after it comes from the
  *  hub, this session. One that reached no one changed nothing there: the copies stand (T-679 0.1: one Save tapped
  *  offline no longer takes every read kept before it away). */
-export async function writeThrough(vault: string, send: () => Promise<Response>): Promise<Response> {
-  writes.set(vault, (writes.get(vault) ?? 0) + 1);
+export async function writeThrough(vault: string, send: () => Promise<Response>, input?: RequestInfo | URL, method = "POST"): Promise<Response> {
+  // marked when it is sent (a read while it is on its way goes to the hub, and is told of its answer), and again when
+  // it has landed; one that reached no one puts the mark back as it was
+  const before = writtenAt.get(vault);
+  markWritten(vault);
+  const mark = writtenAt.get(vault);
+  const noOne = () => {
+    setReach(vault, false);
+    writes.set(vault, (writes.get(vault) ?? 0) + 1);
+    if (writtenAt.get(vault) === mark) { if (before === undefined) writtenAt.delete(vault); else writtenAt.set(vault, before); }
+  };
   let res: Response;
   try { res = await send(); } catch (e) {
-    if (reachedNoOne(e)) { setReach(vault, false); writes.set(vault, (writes.get(vault) ?? 0) + 1); } else markWritten(vault);
+    if (reachedNoOne(e)) noOne(); else landed(vault, input, method);
     throw e;
   }
+  if (gatewayDown(res.status, false)) { noOne(); return res; }
   setReach(vault, true);
-  markWritten(vault);
+  landed(vault, input, method);
   return res;
+}
+/** A write that reached the hub: the vault marked written, and the note it changed noted (a new note changes none read
+ *  before; a write with no note named may have changed any). */
+function landed(vault: string, input: RequestInfo | URL | undefined, method: string) {
+  markWritten(vault);
+  const ref = input === undefined ? null : noteOf(input);
+  const isNew = method === "POST" && ref === null;
+  if (isNew) return;
+  let t = touched.get(vault);
+  if (!t) touched.set(vault, t = new Set());
+  t.add(ref ?? "*");
 }
 
 /** A write to a vault that reached it (through any of the app's clients for it, or the shell's own calls): what is read

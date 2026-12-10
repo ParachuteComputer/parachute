@@ -257,3 +257,58 @@ describe("offline (T-679 0.1)", () => {
     expect(await (await read(URL_A)).text()).toContain("changed");
   });
 });
+
+describe("offline, after review (T-679 0.1)", () => {
+  function cutHub() {
+    const { h, f } = hub();
+    const c = { off: false, status: 0 };
+    const g: typeof fetch = async (input, init) => {
+      if (c.off) throw new TypeError("Failed to fetch");
+      if (c.status) return new Response("bad gateway", { status: c.status });
+      return f(input, init);
+    };
+    return { h, c, f: g };
+  }
+  const NOTE = "https://hub.example/vault/home/api/notes/n1";
+  it("the old copy of a note this session changed isn't answered offline (an editor would save it over the change); the list's is", async () => {
+    const { c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(NOTE); await read(URL_A);
+    await read(NOTE, { method: "PATCH", body: "{}" });
+    c.off = true; later();
+    await expect(read(NOTE)).rejects.toThrow(TypeError);
+    expect(await (await read(URL_A)).text()).toContain("one");
+  });
+  it("a read while a write is on its way is the hub's, not the copy from before it", async () => {
+    const h = { body: '["before"]' };
+    let land!: () => void;
+    const f: typeof fetch = async (_input, init) => {
+      if ((init?.method ?? "GET") !== "GET") { await new Promise<void>((r) => { land = r; }); return new Response("{}", { status: 200 }); }
+      return new Response(h.body, { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    later();
+    const w = read("https://hub.example/vault/home/api/notes/n1", { method: "PATCH", body: "{}" });
+    await settle();
+    h.body = '["during"]';
+    expect(await (await read(URL_A)).text()).toBe('["during"]');
+    land(); await w;
+  });
+  it("a gateway's 502 for a hub that is down (a tunnel, tailscale serve) reads as out of reach: the copy answers, and a write it answers changes nothing", async () => {
+    const { h, c, f } = cutHub();
+    const read = keptFetch("home", HUB, f, alive);
+    await read(URL_A);
+    await read("https://hub.example/vault/home/api/notes", { method: "POST", body: "{}" });
+    c.status = 502; later();
+    expect(await (await read(URL_A)).text()).toBe(h.body);
+    expect(unreachable("home")).toBe(true);
+    const other = "https://hub.example/vault/home/api/notes?tag=other";
+    c.status = 0; await read(other);
+    c.status = 503;
+    expect((await read("https://hub.example/vault/home/api/notes/n2", { method: "PATCH", body: "{}" })).status).toBe(503);
+    c.status = 0; h.body = '["new"]'; later();
+    // the 503'd write changed nothing: the copy read before it still answers (the hub asked behind it)
+    expect(await (await read(other)).text()).not.toContain("new");
+  });
+});

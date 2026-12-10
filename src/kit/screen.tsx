@@ -55,7 +55,13 @@ function readAt(at: number, now = new Date()): string {
  *  nothing: online). */
 function useReach(): Reach {
   const [r, setR] = useState<Reach>(() => kit()?.reach?.() ?? { offline: false, at: null });
-  useEffect(() => kit()?.onReach?.((next) => setR({ offline: !!next.offline, at: next.at ?? null })), []);
+  useEffect(() => {
+    const k = kit();
+    // what it says now, in case it changed between the first render and this (the frame's ready carries it)
+    const now = k?.reach?.();
+    if (now) setR((was) => (was.offline === now.offline && was.at === now.at ? was : { offline: !!now.offline, at: now.at ?? null }));
+    return k?.onReach?.((next) => setR({ offline: !!next.offline, at: next.at ?? null }));
+  }, []);
   return r;
 }
 

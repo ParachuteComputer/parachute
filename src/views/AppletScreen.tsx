@@ -178,7 +178,7 @@ export async function offlineRelease(rec: VaultRecord, noteId: string, theirs: b
   const kept = await approvedReleases().get(rec, noteId).catch(() => null);
   if (!kept) return null;
   const pin = await pinnedRelease(rec, noteId, theirs, kept.roles ?? [], null, mode);
-  return pin ? { ...pin, at: grants.record(subjectOf(rec.key, noteId))?.grantedAt ?? kept.at } : null;
+  return pin ? { ...pin, at: grants.record(subjectOf(rec.key, noteId))?.grantedAt || kept.at } : null;
 }
 /** "Dec 4", for the offline line. */
 const dayOf = (iso: string | null) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null; };
@@ -390,8 +390,6 @@ export default function AppletScreen() {
         const o = which ? await officialNow(which) : null;
         const n = o ? ({ id: appletId, path: o.record.path, content: o.body, tags: o.record.tags, metadata: o.record.fields, extension: o.record.extension } as unknown as Note) : await c.getNote(appletId);
         if (!n) { if (on) setLoaded({ state: "refused", error: "its note is gone" }); return; }
-        // its note read with the hub in reach: an offline line from before goes (the recheck below settles what runs)
-        if (on && !o && !unreachable(rec.key)) setOfflineSince(null);
         // the note is the one asked for: a hub that answers with another id (one in Parachute's own space, say) would
         // give it another applet's saved state, counts and Revoke
         if (!o && (n.id !== appletId || inParachuteSpace(n.id))) { if (on) setLoaded({ state: "refused", error: "your Parachute answered with another note than the one asked for" }); return; }
@@ -444,6 +442,8 @@ export default function AppletScreen() {
           const sameNote = !!prev && prev.now.updatedAt === ((x: unknown) => (typeof x === "string" ? x : null))((n as unknown as Record<string, unknown>).updatedAt) && prev.note?.id === note?.id && (prev.note as { updatedAt?: string } | null)?.updatedAt === (note as { updatedAt?: string } | null)?.updatedAt;
           return quiet && was.current.keys?.scope === scope && was.current.keys?.html === hash && sameNote;
         };
+        // what it is now read with the hub in reach: an offline line from before goes (what runs is settled below)
+        if (!unreachable(rec.key)) setOfflineSince(null);
         if (unchanged()) return;
         if (code.compiled && !code.compiled.ok) { refuse({ state: "refused", error: `its code doesn't compile: ${code.compiled.error}` }); return; }
         let page: string | null = null;
@@ -1058,8 +1058,12 @@ export default function AppletScreen() {
   }, [rec?.key, reader]); // eslint-disable-line react-hooks/exhaustive-deps
   // the vaults this frame reads, out of reach (T-679 0.4): it is told, with when the oldest copy it was answered from
   // was read, so the kit's Page says "Offline · as of …" in one quiet line; told again when the hub answers
+  // (while the shell's own offline line shows, the version allowed running, the frame's Page draws none: one line)
+  const offlineShown = useRef(false);
+  offlineShown.current = !!offlineSince;
   const reachNow = (): { offline: boolean; at: number | null } => {
     if (!rec || !reader) return { offline: false, at: null };
+    if (offlineShown.current) return { offline: true, at: null };
     const read = new Map<string, Set<string>>([[rec.key, reader.reads], ...vaultsReads.current]);
     const offline = [...read.keys()].some((v) => unreachable(v));
     let at: number | null = null;
@@ -1076,9 +1080,13 @@ export default function AppletScreen() {
       sessionNow.current?.sendEvent("vault.reach", r);
     };
     keptRead.current = () => { if (unreachable(rec.key) || vaultsReads.current.size) tell(); };
+    tellReach.current = tell;
     const off = onReach((vault) => { if (vault === rec.key || vaultsReads.current.has(vault)) tell(); });
-    return () => { off(); keptRead.current = () => {}; };
+    return () => { off(); keptRead.current = () => {}; tellReach.current = () => {}; };
   }, [rec?.key, reader]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tellReach = useRef<() => void>(() => {});
+  // the shell's own line comes or goes: the frame's Page draws its own, or not
+  useEffect(() => { tellReach.current(); }, [offlineNow]);
   // Parachute's own Vault: a vault found on a Parachute since (made in the console, on another device, by an AI) is told
   // to its list at once (vault/newVaults.ts), so it shows with no reload (T-476)
   const isVaultApplet = !!entry && officialOf(entry.noteId) === "vault";
