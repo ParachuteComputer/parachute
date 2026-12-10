@@ -6,11 +6,14 @@
 /** This build's level. Raise it by one when the kit gains a part (kits/modules.ts PART_LEVEL), a provided import
  *  (code.ts PROVIDED_IMPORTS: YAML_LEVEL), or a record gains a field older builds can't do without, and give that
  *  part or field this number. */
-export const APP_LEVEL = 16;
+export const APP_LEVEL = 17;
 /** The level that runs an applet made of several files (imports.ts, `./name`): an older app can't load them. */
 export const FILES_LEVEL = 13;
 /** The level that gives an applet the `yaml` import (code.ts PROVIDED_IMPORTS, kits/kitFor.ts): an older app has none. */
 export const YAML_LEVEL = 16;
+/** The level that reads `methods` and `notify` on an http service (services.ts): an older app refuses a key it doesn't
+ *  know there, and with it every service the applet declares. */
+export const HTTP_SERVICE_LEVEL = 17;
 /** What a record without `needs` is taken to need: the kit and records of 11-20 (level 1). Level 2 reads `needs`. */
 export const FLOOR = 1;
 

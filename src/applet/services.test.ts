@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import vectors from "./command-approval.json";
 import fuzz from "./command-approval-fuzz.json";
-import { DENIED, NAMED_KINDS, checkFilters, checkPublish, deniedKind, isCommandApproval, parseServices, requestUrl, serviceLines, servicesKeyPart, type HttpService, type RelayService } from "./services";
+import notifyCases from "./http-notify.json";
+import { DENIED, NAMED_KINDS, checkFilters, checkPublish, deniedKind, httpNotifyOf, isCommandApproval, normalUrl, parseServices, requestUrl, serviceLines, servicesKeyPart, type HttpService, type RelayService } from "./services";
 import { canonical, grantKey, grantLines, grantOf } from "./grant";
 import { faceOf, faceTexts } from "./face";
 import { sha256Hex } from "./needs";
@@ -324,5 +325,44 @@ describe("a bot's approval, read as leniently as the bot reads it", () => {
   });
   it("gives the answers Rust's test holds it to, on a few thousand mixed strings", () => {
     for (const [t, want] of fuzz as [string, boolean][]) expect(isCommandApproval(t), JSON.stringify(t)).toBe(want);
+  });
+});
+
+describe("notify on an http service: read, held to its rules, not acted on yet (T-668 1.1)", () => {
+  const door = (x: Record<string, unknown> = {}) => http({ id: "door", url: "https://door.example/msg/v1/", ...x });
+  it("reads and refuses the same cases as services.rs (http-notify.json)", () => {
+    for (const c of notifyCases.cases) {
+      const raw = door(c.with);
+      const r = parse([raw]);
+      expect(r.ok, JSON.stringify(c.with)).toBe(c.notify !== null);
+      if (c.notify === null) continue;
+      const u = normalUrl(raw.url, ["https", "http"], true);
+      if (!u.ok) throw new Error(u.error);
+      expect(httpNotifyOf((raw as Record<string, unknown>).notify, u.value, raw.auth), JSON.stringify(c.with)).toEqual({ ok: true, value: c.notify });
+    }
+  });
+  it("says why: nip98 only, and no words to another origin's gateway", () => {
+    const why = (x: Record<string, unknown>) => { const r = parse([door(x)]); return r.ok ? "" : r.error; };
+    expect(why({ auth: "token", notify: {} })).toMatch(/notify needs auth nip98/);
+    expect(why({ notify: { gateway: "https://push.example/" } })).toMatch(/another origin.*detail: none/);
+    expect(why({ notify: { detail: "full" } })).toMatch(/none, sender or preview/);
+    expect(why({ notify: { gateway: "https://hub.example/push/", detail: "none" } })).toBe("");
+    expect(parse([door({ notify: { gateway: "https://hub.example/push/", detail: "none" } })], (o) => o === "https://hub.example").ok).toBe(false);
+  });
+  it("changes nothing yet: the same service, card and grant key as without it", async () => {
+    const m = (() => { const r = parseManifest({ contract: 2, id: "door", name: "Door", access: [{ vault: "here", allow: [{ path: "Door/", verbs: ["read"] }] }] }); if (!r.ok) throw new Error(r.error); return r.manifest; })();
+    const k = (x: Record<string, unknown>) => grantKey(grantOf(m, "v", [], [], [one(door(x))]), "Applets/Door");
+    const without = one<HttpService>(door());
+    // the key as it was before notify was read on an http service (9870fd32), written out
+    const before = await sha256Hex(canonical({ v: 3, note: "Applets/Door", applet: "door", vault: "v", allow: [canonical({ path: "Door/", verbs: ["read"] })], opens: [],
+      services: [{ id: "door", kind: "http", url: "https://door.example/msg/v1/", auth: "nip98" }] }));
+    expect(await k({})).toBe(before);
+    for (const notify of [{}, { detail: "preview" }, { gateway: "https://push.example/", detail: "none" }]) {
+      expect(one(door({ notify }))).toEqual(without);
+      expect(await k({ notify })).toBe(before);
+      expect(serviceLines([one<HttpService>(door({ notify }))])).toEqual(serviceLines([without]));
+    }
+    // methods still narrow it, beside notify
+    expect(one<HttpService>(door({ methods: ["get"], notify: {} })).methods).toEqual(["GET"]);
   });
 });

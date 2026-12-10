@@ -42,6 +42,11 @@ services:
     url: https://msg.example/msg/v1/people/
     auth: nip98
     methods: [GET]               # http, optional: the only methods it may send (absent: any of the six)
+  - id: door
+    kind: http
+    url: https://door.example/msg/v1/
+    auth: nip98
+    notify: { detail: sender }   # http, optional: read, not acted on yet (below)
 ```
 
 (The shell's own Techne services sign in a fourth way, `program`: Techne's program sign-in, in Rust (`program.rs`,
@@ -119,7 +124,17 @@ applet still opens, and reaches no service; its settings page says why):
   names a method besides GET and HEAD (those ops go in a body). Absent, any of the six, as before. A read-only lookup declares
   `methods: [GET]` (or `[GET, HEAD]`), and its card says so. Part of the grant's key only when present (sorted), so a
   grant made before it holds and widening `[GET]` to `[GET, POST]` asks again. An app before 12-09 refuses a
-  declaration with `methods` whole (an unknown key), so declare it once devices have this build.
+  declaration with `methods` whole (an unknown key), so an applet that declares it says `needs: 17` (VERSIONS.md).
+- `notify` only with `auth: nip98` on `http`, and optional (T-668): `{ gateway?, detail? }`, `{}` included. `gateway` is
+  read like the service's url (https, or http to this device; a prefix ending in `/`; never a hub) and is `<url>push/`
+  when absent. `detail` is how much a push may say: `none`, `sender` (the default) or `preview`. Words ride only where
+  the sender is the source: a `gateway` on another origin than the service's url is refused unless it says `detail:
+  none`. **Reserved, not acted on yet:** this build reads it and holds it to these rules, so devices take it before any
+  applet declares it, and then leaves it out: the service, its card, its grant's key and the push registration are as
+  without it. The rollout that registers an http service with its gateway adds it to the card and the key (a grant then
+  asks again). `services.ts` `httpNotifyOf` and `services.rs` `http_notify` read it the same, held to one list of cases
+  (`src/applet/http-notify.json`). An app before 12-10 refuses the declaration whole, so an applet that declares it
+  says `needs: 17`.
 
 **Whose vault.** An applet in someone else's vault gets no services, whatever it declares (as with `app`,
 `discovery.ts`). A component embedded on a page (EMBED.md) gets none in this version. A component an applet imports
@@ -368,7 +383,8 @@ never carries words. It doesn't verify event signatures before matching: the rel
 sends there (a hostile relay could raise a notification that opens the applet at a message id; the applet then reads
 that message from the relay itself).
 
-**Desktop.** Nothing while closed: the app notifies only while it runs (PARITY.md).
+**Desktop.** No system notifications yet, closed or running: `notify_set` answers that it is Android only. While the app
+runs, the bar shows each applet's count (a signal, APP-RECORD.md "Signals"); nothing else tells.
 
 **Order (Aaron, 11-17: GrapheneOS first).** Built and proven now: UnifiedPush through ntfy against our own ntfy, and
 the app's own connection. Later, each one more sender in the gateway (`services/push-gateway/src/push.ts` sends to a
