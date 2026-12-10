@@ -43,7 +43,7 @@ export type HttpService = { id: string; kind: "http"; url: string; auth: HttpAut
 export type Service = RelayService | HttpService;
 /** How much a push says when an http service's door pushes to this phone: nothing, who sent it, or a preview. */
 export const NOTIFY_DETAILS = ["none", "sender", "preview"] as const;
-/** `notify` on an http service (docs/design/SERVICES.md "Notify on an http service"): read and held to its rules, but
+/** `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`): read and held to its rules, but
  *  not acted on yet, so it isn't on the service, its card or its grant's key. `gateway`: where this phone registers,
  *  `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says. A gateway on another origin
  *  than the service's gets no words: `detail: "none"`, said. */

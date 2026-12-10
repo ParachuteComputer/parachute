@@ -488,7 +488,7 @@ pub fn parse_service(x: &Value) -> Result<Service, Refusal> {
     }
 }
 
-/// `notify` on an http service (docs/design/SERVICES.md "Notify on an http service"), as services.ts `httpNotifyOf` reads
+/// `notify` on an http service (docs/design/SERVICES.md "The declaration", `notify`), as services.ts `httpNotifyOf` reads
 /// it (src/applet/http-notify.json holds both to it): read and held to its rules, not acted on yet. `gateway`: where the
 /// phone registers, `<url>push/` unless it says; `detail`: how much a push says, "sender" unless it says.
 #[derive(Clone, Debug, PartialEq)]
