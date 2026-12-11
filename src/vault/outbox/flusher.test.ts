@@ -274,6 +274,21 @@ describe("the outbox's sender", () => {
     expect(s.hubs.kitchen.records.size).toBe(2);
   });
 
+  it("what is queued for a vault already waiting for its sign-in waits with the rest, and goes with them", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [401];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("needs-sign-in");
+    const b = await s.queue({ kind: "create", payload: { path: "Notes/B", body: "b" } });
+    await s.pass();
+    expect(s.state(b.id)).toBe("needs-sign-in");
+    expect(s.hubs.kitchen.records.size).toBe(0);
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect([s.state(a.id), s.state(b.id)]).toEqual(["done", "done"]);
+  });
+
   it("401 then a refresh that works: sent again at once", async () => {
     const s = setup();
     s.hubs.kitchen.queue.create = [401];

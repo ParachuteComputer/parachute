@@ -392,6 +392,12 @@ export function createFlusher(deps: FlusherDeps) {
       for (const i of store.all()) if (i.after?.includes(id)) await put({ ...i, after: [...new Set(i.after.map((a) => (a === id ? into : a)))] });
       await store.drop(id);
     }
+    // a vault waiting for its sign-in: what was queued for it since waits with the rest
+    for (const i of store.all()) {
+      if (i.state !== "waiting") continue;
+      const held = store.all().find((x) => x.vault.key === i.vault.key && x.state === "needs-sign-in");
+      if (held) await put({ ...i, state: "needs-sign-in", last: held.last });
+    }
     const keys = [...new Set(store.all().filter((i) => i.state === "waiting").map((i) => i.vault.key))];
     await Promise.all(keys.map((k) => lane(k).catch(() => {})));
   }
