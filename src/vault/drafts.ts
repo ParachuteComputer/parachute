@@ -95,3 +95,12 @@ export async function forgetDrafts(key: string): Promise<void> {
     if (Object.keys(drop).length) await saved.put(s, drop);
   }).map((p) => p.catch(() => {})));
 }
+
+/** Leaving `vault` refused while drafts kept with it aren't saved, in the person's words. `words`: each draft's first
+ *  words too, for the shell's own screens only; an applet asking to leave is told how many and of what, never what
+ *  they say. */
+export function leaveRefusal(vault: string, ds: readonly Draft[], words = false): string {
+  const one = ds.length === 1;
+  const list = ds.map((d) => (words && d.words ? `${d.what.toLowerCase()} (“${d.words}”)` : d.what.toLowerCase())).join("; ");
+  return `${one ? "A note kept with" : `${ds.length} notes kept with`} ${vault} ${one ? "isn't" : "aren't"} saved yet: ${list}. Save or discard ${one ? "it" : "them"}, then leave.`;
+}

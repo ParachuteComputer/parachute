@@ -147,15 +147,18 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
  *  reached them (what waits in the outbox, and unsaved drafts: vault/drafts.ts), ask first, naming it (Send now, Save
  *  as files, Sign out anyway, Cancel); otherwise sign out at once. Nothing is discarded unasked. `signOut` signs one
  *  out (and clears its drafts); `name` is what is being signed out of, for the ask. */
+let signOutHeld = false;
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
-  // (a tap while one ask looks, or is open, is not a second sign-out: one ask at a time, held until it closes)
-  const busy = useRef(false);
-  const close = () => { busy.current = false; setAsking(null); };
+  // (a tap while an ask looks, or is open, anywhere on the screen, is not a second sign-out: one ask at a time, held
+  // until it closes or its screen goes)
+  const mine = useRef(false);
+  const close = () => { if (mine.current) { mine.current = false; signOutHeld = false; } setAsking(null); };
+  useEffect(() => () => { if (mine.current) signOutHeld = false; }, []);
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
-    if (busy.current) return;
-    busy.current = true;
+    if (signOutHeld) return;
+    signOutHeld = true; mine.current = true;
     let shown = false;
     try {
       const list = Array.isArray(vs) ? vs : [vs];
@@ -164,7 +167,7 @@ export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
       const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
       if (drafts.length || list.some((v) => unsentFor(v.key).length)) { setAsking({ vs: list, name: name ?? list[0]!.vault, drafts }); shown = true; }
       else out(list);
-    } finally { if (!shown) busy.current = false; }
+    } finally { if (!shown) { signOutHeld = false; mine.current = false; } }
   };
   const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={close} signOut={() => { close(); out(asking.vs); }} /> : null;
   return { ask, sheet };

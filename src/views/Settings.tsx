@@ -35,7 +35,7 @@ import { askVault, vaultsOn } from "../vault/signInFlow";
 import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
-import { draftsFor } from "../vault/drafts";
+import { draftsFor, leaveRefusal } from "../vault/drafts";
 import { downloadVault, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
@@ -148,7 +148,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
     const ds = await draftsFor(v.key, { known: true }).catch(() => null);
     if (!ds) { setSaid("Parachute couldn't check this device for notes not saved yet. Try again."); setBusy(null); setAsking(false); return; }
     if (ds.length) {
-      setSaid(`${ds.length === 1 ? "A note kept with" : `${ds.length} notes kept with`} ${v.vault} ${ds.length === 1 ? "isn't" : "aren't"} saved yet: ${ds.map((d) => (d.words ? `${d.what}, “${d.words}”` : d.what)).join("; ")}. Save or discard ${ds.length === 1 ? "it" : "them"}, then leave.`);
+      setSaid(leaveRefusal(v.vault, ds, true));
       setBusy(null); setAsking(false);
       return;
     }

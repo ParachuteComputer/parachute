@@ -11,7 +11,7 @@ import { listVaults, saveVault, type VaultRecord } from "../vault/store";
 import { signOutVault } from "../vault/signOut";
 import { deviceSaved } from "./saved";
 import { subjectOf } from "../applet/grants";
-import { draftsFor, EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+import { draftsFor, EDITOR_DRAFT_PREFIX, leaveRefusal, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 
 const HUB = "https://hub.example";
 const rec = (vault: string): VaultRecord => saveVault({ issuer: HUB, vault, tokenEndpoint: `${HUB}/oauth/token`, clientId: "c", accessToken: "t", refreshToken: "r", scope: `vault:${vault}:read vault:${vault}:write`, addedAt: "2026-12-01T00:00:00Z" });
@@ -146,5 +146,13 @@ describe("which drafts are a vault's", () => {
     expect((await draftsFor("letters", { known: true })).map((d) => `${d.what}: ${d.words}`).sort()).toEqual(["A new note in kitchen: Private: kitchen budget", "A new note: Dear Sam"]);
     // signing out names even the one nothing can open now (it goes with the store)
     expect((await draftsFor("letters")).map((d) => d.words)).toContain("of a vault signed out long ago");
+  });
+
+  it("Leave's refusal: an applet is told how many and of what, never what they say; Settings shows the words", async () => {
+    const ds = await draftsFor("kitchen", { known: true });
+    const toApplet = leaveRefusal("kitchen", ds);
+    expect(toApplet).toBe("4 notes kept with kitchen aren't saved yet: a new note; capture; a new note; a change to a note. Save or discard them, then leave.");
+    for (const secret of ["Secret recipe", "Call the plumber", "kitchen budget", "edited words"]) expect(toApplet).not.toContain(secret);
+    expect(leaveRefusal("kitchen", ds, true)).toContain("a new note (“Secret recipe: two eggs”)");
   });
 });
