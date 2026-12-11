@@ -18,4 +18,4 @@ build in a phone-sized browser, against a real local hub; a small test applet ca
    The vault refused one note (a 422). It waits here with the vault's words; Save as plain note, Save as file, or Discard
    (asked twice). The other note was sent.
 5. **Signed out by the hub** — `walkthrough/t679-14-needs-sign-in.png`
-   The hub refused the sign-in. Both notes are kept, with Sign in to kitchen. Once the sign-in is renewed they go.
+   The hub refused the sign-in. Both notes are kept, with Sign in to kitchen (or save as a file, or discard). Once the sign-in is renewed they go.

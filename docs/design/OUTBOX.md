@@ -55,15 +55,16 @@ Consecutive unsent changes to one record fold into one (the latest body on the e
 
 `vault.queue(record, { after })`, `vault.queued()`, `onQueued(cb)`, `useQueued()` (level 18). Judged against the card
 now as `createRecord` / `updateRecord` are (`src/applet/modules/vault.ts`), and again when sent (`allowedNow`: the grant
-still there, the path in its folders). The applet never names a new record's id. `getRecord(id)` answers its own unsent
+still there with the same scope it had when queued, the path in its folders). The applet never names a new record's id. `getRecord(id)` answers its own unsent
 create at once. `createRecord` is unchanged: it still waits for the hub.
 
 ## What the person sees
 
 `src/shell/Outbox.tsx`. One quiet line above the bar while anything waits ("2 waiting to send", "1 needs you"); its
-sheet, Waiting to send: Needs you (sign in, an offline copy with both to open, what a vault refused: Save as plain note,
-Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault with unsent work asks
-first: Send now, Save as files, Sign out and discard unsent. A refused sign-in drops nothing.
+sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,
+Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault, or of a whole Parachute, with
+unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault says what is unsent
+and offers Send now. A refused sign-in drops nothing.
 
 ## Subtract
 
