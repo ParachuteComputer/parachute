@@ -28,6 +28,14 @@ declare module "parachute" {
   /** `cb` when what was read may have changed: a read answered from a kept copy came back different, or (`vaults`, for
    *  Parachute's own Vault) the vaults the person reaches changed (one made in the console, on another device, by an AI). */
   export function onFresh(cb: (what: { vaults: boolean }) => void): () => void;
+  /** One of its writes kept on this device until its vault can be reached (`vault.queue`). `state`: waiting, sending,
+   *  needs-sign-in, conflict (changed elsewhere meanwhile: its version saved beside it), rejected (the vault refused
+   *  it: `last` says why), done. `record` the record it makes or changes; `last` what happened last, in plain words. */
+  export interface Queued { id: string; record: string; kind: "create" | "change"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null }
+  /** `cb(items)` as its kept writes change. Not on an app before 12-11. */
+  export function onQueued(cb: (items: Queued[]) => void): () => void;
+  /** Its kept writes as state, `[]` at first (and in an app before 12-11): useQueued(). */
+  export function useQueued(): Queued[];
   /** While held, the app's Back (its bar's ‹, the browser's, the phone's) calls `cb` instead of leaving: close a screen
    *  of your own. Each screen held is a step of the app's history, and the app's bar names where Back goes ("‹ Recipes", your
    *  applet's name; `label`, the screen under it, is shown for Parachute's own), so draw no back button of your own. Hold it in the tap that opened that screen.
@@ -128,6 +136,13 @@ declare module "parachute" {
     /** Batch-create up to 500 records in one frame call (core's batch create: all or none).
      *  Same grant and type checks per record as `createRecord`; counts once against the 60/10s budget. Absent in older apps (`typeof vault.createRecords`). */
     createRecords?(recs: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> }[]): Promise<AppletRecord[]>;
+    /** Kept on this device and sent by the app when the vault can be reached: a new record (its id made on this device:
+     *  never give one) or a change to one read here (`id`; `if_updated_at` the version it was read at). Judged as
+     *  createRecord / updateRecord are, then answered once it is kept on disk; `getRecord(id)` answers a new one at
+     *  once. `after`: queued items it waits on. Not on an app before 12-11 (`typeof vault.queue`). */
+    queue?(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[] }): Promise<{ id: string; path: string | null; waiting: true }>;
+    /** Its kept writes: waiting, needing the person, sent this week. */
+    queued?(): Promise<Queued[]>;
     updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
     /** Batch-update up to 500 records in one frame call: every record is checked (grant, scope, types) before any is
      *  written, then the shell saves them in order. Not all-or-none: a conflict partway rejects (409) with the earlier

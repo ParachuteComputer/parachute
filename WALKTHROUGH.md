@@ -1,24 +1,21 @@
-# Applets keep working offline (T-679, Phase 0)
+# Writes kept for later: Waiting to send (T-679, Phase 1 slice 1)
 
-**What is judged:** what an allowed applet shows when its vault can't be reached. Look at the one quiet line at the top
-of each screen and whether the applet's content is there. Every shot is the real web build in a phone-sized browser,
-against a real local hub with every request to it cut off.
+**What is judged:** what the person sees when an applet writes while its vault can't be reached, or the vault refuses
+the write. Look at the one quiet line above the bar and the Waiting to send sheet it opens. Every shot is the real web
+build in a phone-sized browser, against a real local hub; a small test applet calls `vault.queue` as any applet would.
 
-**Run it:** `PARACHUTE_CORE=<path to parachute-core 0.8.0> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/auth.setup.ts e2e/offline.spec.ts --project=setup --project=phone`
-(Journal is installed into the test vault, allowed, opened once online; then the hub is cut off.)
+**Run it:** `PARACHUTE_CORE=<path to parachute-core> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/outbox.spec.ts --project=phone`
 
-1. **Read before, offline now** — `walkthrough/t679-01-kept-reads.png`
-   Journal opened again with the hub out of reach. The entry it read before is there, and one small line above the title
-   says "Offline · as of 2:22 PM". Nothing else changes.
-2. **Nothing read, still opens** — `walkthrough/t679-02-kept-release.png`
-   This device kept no reads of Journal, only the version the person allowed. Before, this said "Parachute can't reach
-   kitchen". Now that version opens, checked again on this device, with one line: "Offline: using the version you allowed
-   on Dec 10".
-3. **Running from the kept version** — `walkthrough/t679-03-kept-release-running.png`
-   Journal runs. It says plainly it couldn't read the journal, because nothing was kept of it; the applet itself works.
-4. **Back online** — `walkthrough/t679-04-back-online.png`
-   The hub answers again: both lines are gone and the entry comes from the hub.
-
-Not on screen, covered by tests: a Save tapped offline no longer stops earlier reads from showing; Capture files an
-entry written at 23:50 offline on that day even when it goes after midnight; signing out of a vault clears Capture's and
-Vault's drafts for it, and long recordings stay.
+1. **Written in a tunnel** — `walkthrough/t679-10-waiting-line.png`
+   The phone is offline. The applet saved two notes; above the bar one quiet line says "2 waiting to send". No alarm.
+2. **What waits** — `walkthrough/t679-11-waiting-sheet.png`
+   A tap opens Waiting to send: "Kept on this device. It goes to your vault when it can be reached." Each note, its
+   folder and when it was written, and Send now. Back online, both go on their own and the line goes.
+3. **Changed elsewhere meanwhile** — `walkthrough/t679-12-conflict-copy.png`
+   Someone edited the note after this device read it. Nothing is overwritten: the person's version is saved beside it as
+   "Plan (offline copy …)". Needs you says so, with Open your copy and Open the note.
+4. **The vault said no** — `walkthrough/t679-13-refused.png`
+   The vault refused one note (a 422). It waits here with the vault's words; Save as plain note, Save as file, or Discard
+   (asked twice). The other note was sent.
+5. **Signed out by the hub** — `walkthrough/t679-14-needs-sign-in.png`
+   The hub refused the sign-in. Both notes are kept, with Sign in to kitchen (or save as a file, or discard). Once the sign-in is renewed they go.

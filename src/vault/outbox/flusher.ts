@@ -1,0 +1,484 @@
+// The outbox's sender (T-679 Phase 1, docs/design/OUTBOX.md): lives in the shell for the life of the app and sends
+// what waits, one item at a time per vault, oldest first. It wakes on events, never on a clock: an item queued, the
+// browser back online, the app shown again, a hub answering any request, a sign-in renewed, the person's Send now.
+// A timer runs only for a failure's backoff (2 s doubling to 5 min, with jitter; a 429's Retry-After).
+//
+// Each failure has its one answer, and nothing is ever dropped by it:
+//   create   sent with the device's ULID `id` and `created_at` (core #254). An answer that never came (a dropped line,
+//            the app stopped mid-send) or a 409 id_conflict: the id is read first: there → done, no second record;
+//            404 → the id is used up (deleted), so a fresh ULID. A 409 for the path (another record holds it) → the
+//            name gets " HH-MM" (then a number), the same ULID. A hub that ignores `id` (before #254): the path is
+//            read and its body compared before anything is sent again.
+//   change   the record is read first. Its body already the one sent (or among its versions) → done. Moved since, but
+//            its body as it was (only fields, tags or types changed) → the change laid on the new version. The body
+//            moved too → the person's version is saved at once as an offline copy beside it, theirs left as it is,
+//            and the item is a conflict for Needs you. Gone (404) → the change saved as a recovered note in the folder.
+//   401      one refresh of the sign-in; refused again → the vault's items wait for sign-in (kept, never dropped).
+//   403      the sign-in only reads now → the same. An applet whose card no longer reaches the folder → that item parked.
+//   400/422/413  that item is parked (rejected) with the hub's words, and what waits on it is held; the rest go on.
+//   429      the vault waits for its Retry-After.
+//   5xx      the item backs off; after 8 tries over a day while others to that vault land, parked.
+import { ulid } from "./ulid";
+import { inOrder, type OutboxStore } from "./store";
+import type { Names, OutboxItem } from "./types";
+
+/** A hub's answer: its status (0: none came) and its JSON (notes shape: content, metadata), with a 429's Retry-After (s). */
+export type HubAnswer = { status: number; body: unknown; retryAfter?: number | null };
+/** A note as the hub answers it. */
+export type HubNote = { id: string; path?: string | null; content?: string | null; updatedAt?: string | null; tags?: string[] | null; metadata?: Record<string, unknown> | null };
+export type CreateBody = { id: string; created_at: string; path: string; content: string; tags?: string[]; types?: string[]; metadata?: Record<string, unknown> };
+export type PatchBody = { content?: string; if_updated_at?: string; if_body_rev?: string; metadata?: Record<string, unknown>; tags?: Names; types?: Names };
+
+/** What the sender asks of one vault's hub, as this device is signed in to it. */
+export type OutboxHub = {
+  create(b: CreateBody): Promise<HubAnswer>;
+  /** By id or path, with its body. */
+  get(ref: string): Promise<HubAnswer>;
+  patch(id: string, b: PatchBody): Promise<HubAnswer>;
+  /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
+  versions(id: string): Promise<{ hash: string; at: string }[] | null>;
+  /** A file onto a record. */
+  attach(id: string, bytes: ArrayBuffer, type: string): Promise<HubAnswer>;
+  /** One refresh of the sign-in: whether a fresh token came. */
+  refresh(): Promise<boolean>;
+};
+
+export type FlusherDeps = {
+  store: OutboxStore;
+  /** The hub for an item's vault, as this device is signed in to it now (same account); null: not signed in here. */
+  hubFor(item: OutboxItem): OutboxHub | null;
+  /** Whether what queued it may still do this, at this path: null if so, else why not (in plain words). */
+  allowed?(item: OutboxItem, path: string | null): string | null;
+  now?: () => number;
+  random?: () => number;
+  setTimer?: (f: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+  bodyRev(body: string): Promise<string | null>;
+  sha256(body: string): Promise<string | null>;
+};
+
+const BACKOFF_FIRST = 2000, BACKOFF_MAX = 5 * 60_000, BROKE_WAIT = 30_000;
+const SERVER_TRIES = 8, SERVER_SPAN = 24 * 3600_000;
+const two = (n: number) => String(n).padStart(2, "0");
+const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const messageOf = (a: HubAnswer, fallback: string) => {
+  const b = a.body;
+  if (plain(b)) { const m = typeof b.message === "string" ? b.message : typeof b.error === "string" ? b.error : null; if (m) return m; }
+  return fallback;
+};
+const noteOf = (a: HubAnswer): HubNote | null => (plain(a.body) && typeof a.body.id === "string" ? a.body as HubNote : Array.isArray(a.body) && plain(a.body[0]) ? a.body[0] as HubNote : null);
+const errorType = (a: HubAnswer) => (plain(a.body) ? String(a.body.error_type ?? a.body.error ?? "") : "");
+
+/** A path with words after its name, before its extension: "Notes/Walk.md" + " 14-05" → "Notes/Walk 14-05.md". */
+export function pathWith(path: string, words: string): string {
+  const slash = path.lastIndexOf("/"), dot = path.lastIndexOf(".");
+  const ext = dot > slash + 1 && /^\.[A-Za-z0-9]{1,8}$/.test(path.slice(dot)) ? path.slice(dot) : "";
+  return `${path.slice(0, path.length - ext.length)}${words}${ext}`;
+}
+/** When, in the person's own time: "MM-DD HH-MM" and "HH-MM". */
+const local = (ms: number) => { const d = new Date(ms); return { day: `${two(d.getMonth() + 1)}-${two(d.getDate())}`, time: `${two(d.getHours())}-${two(d.getMinutes())}` }; };
+
+/** Two changes' names laid one over the other: the later one's word wins for a name both speak of. */
+function namesOver(a: string[] | Names | undefined, b: string[] | Names | undefined): Names | undefined {
+  if (!a) return b && !Array.isArray(b) ? b : undefined;
+  if (!b) return Array.isArray(a) ? undefined : a;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(b) ? undefined : b;
+  const add = new Set(a.add ?? []), remove = new Set(a.remove ?? []);
+  for (const n of b.add ?? []) { add.add(n); remove.delete(n); }
+  for (const n of b.remove ?? []) { remove.add(n); add.delete(n); }
+  return { ...(add.size ? { add: [...add] } : {}), ...(remove.size ? { remove: [...remove] } : {}) };
+}
+
+/** Consecutive changes to one record, none sent yet, as one: the latest body on the earliest base, their fields and
+ *  names laid over each other. Pure: the items to keep (changed) and the ids that went into them. */
+export function fold(items: readonly OutboxItem[]): { keep: OutboxItem[]; gone: Map<string, string> } {
+  const keep: OutboxItem[] = [];
+  const gone = new Map<string, string>();
+  const byVault = new Map<string, OutboxItem[]>();
+  for (const i of [...items].sort(inOrder)) { const l = byVault.get(i.vault.key) ?? []; l.push(i); byVault.set(i.vault.key, l); }
+  const foldable = (i: OutboxItem) => i.kind === "change" && i.state === "waiting" && !i.sentOnce && !(i.after?.length);
+  for (const list of byVault.values()) {
+    for (let k = 0; k < list.length; k++) {
+      const first = list[k];
+      if (gone.has(first.id) || !foldable(first)) continue;
+      let into: OutboxItem | null = null;
+      for (let j = k + 1; j < list.length; j++) {
+        const next = list[j];
+        if (next.record !== first.record) continue;
+        // another kind of item on the record between them (an attach, a create), or one already on its way: stop here
+        if (!foldable(next) || JSON.stringify(next.subject) !== JSON.stringify(first.subject)) break;
+        const base: OutboxItem = into ?? first;
+        into = { ...base, payload: {
+          ...base.payload,
+          ...(next.payload.body !== undefined ? { body: next.payload.body } : {}),
+          ...(base.payload.fields || next.payload.fields ? { fields: { ...base.payload.fields, ...next.payload.fields } } : {}),
+          ...(namesOver(base.payload.tags, next.payload.tags) ? { tags: namesOver(base.payload.tags, next.payload.tags) } : {}),
+          ...(namesOver(base.payload.types, next.payload.types) ? { types: namesOver(base.payload.types, next.payload.types) } : {}),
+          base: base.payload.base,
+        } };
+        gone.set(next.id, first.id);
+      }
+      if (into) keep.push(into);
+    }
+  }
+  return { keep, gone };
+}
+
+export function createFlusher(deps: FlusherDeps) {
+  const { store } = deps;
+  const now = deps.now ?? Date.now;
+  const random = deps.random ?? Math.random;
+  const setTimer = deps.setTimer ?? ((f, ms) => setTimeout(f, ms));
+  const clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  /** A vault waiting as a whole: not reached (no answer) or asked to wait (429), until when, how many times. */
+  const lanes = new Map<string, { until: number; tries: number }>();
+  /** When something to each vault last landed (for parking an item that alone fails). */
+  const landed = new Map<string, number>();
+  let timer: unknown = null;
+  let running: Promise<void> | null = null;
+  let again = false;
+  let stopped = false;
+
+  const backoff = (tries: number) => Math.min(BACKOFF_MAX, BACKOFF_FIRST * 2 ** Math.max(0, tries - 1)) * (0.75 + random() * 0.5);
+  const put = (item: OutboxItem) => store.put(item);
+  const finish = (item: OutboxItem, extra: Partial<OutboxItem>) => put({ ...item, ...extra, state: "done", doneAt: new Date(now()).toISOString(), nextAttemptAt: undefined, last: extra.last });
+  const park = (item: OutboxItem, state: "rejected" | "conflict" | "needs-sign-in", last: string, extra: Partial<OutboxItem> = {}) => put({ ...item, ...extra, state, last, nextAttemptAt: undefined });
+
+  /** The vault's items wait for its sign-in: kept, every one, until it is renewed. */
+  async function needsSignIn(item: OutboxItem, last: string) {
+    for (const i of store.all()) if (i.vault.key === item.vault.key && (i.state === "waiting" || i.state === "sending")) await put({ ...i, state: "needs-sign-in", last });
+  }
+  /** No answer from the vault: it waits as a whole, the item as it was (sent, maybe). */
+  async function unreached(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
+    const l = lanes.get(item.vault.key) ?? { until: 0, tries: 0 };
+    l.tries++;
+    l.until = now() + (a.status === 429 && a.retryAfter ? a.retryAfter * 1000 : backoff(l.tries));
+    lanes.set(item.vault.key, l);
+    await put({ ...item, state: "waiting", tries: item.tries + 1, sentOnce: item.sentOnce || sentOnce, last: a.status === 429 ? "Your vault asked to wait a moment." : "Your vault couldn't be reached." });
+  }
+  /** The hub had trouble with this one item (5xx). */
+  async function serverTrouble(item: OutboxItem, a: HubAnswer, sentOnce: boolean) {
+    const first = item.firstServerFailAt ?? now();
+    const serverTries = (item.serverTries ?? 0) + 1;
+    const others = (landed.get(item.vault.key) ?? -1) >= first;
+    if (serverTries >= SERVER_TRIES && now() - first >= SERVER_SPAN && others) {
+      return park(item, "rejected", `Your vault kept failing on this one (${a.status}): ${messageOf(a, "its own trouble")}.`, { serverTries, firstServerFailAt: first, sentOnce: item.sentOnce || sentOnce });
+    }
+    await put({ ...item, state: "waiting", tries: item.tries + 1, serverTries, firstServerFailAt: first, sentOnce: item.sentOnce || sentOnce, nextAttemptAt: now() + backoff(serverTries), last: `Your vault had trouble (${a.status}); trying again.` });
+  }
+
+  /** An answer that isn't the step's own: what every step does with it. `true`: handled (the item's turn is over). */
+  async function common(item: OutboxItem, hub: OutboxHub, a: HubAnswer, sentOnce: boolean, retry: () => Promise<HubAnswer>, refreshed?: false): Promise<HubAnswer | true> {
+    if (a.status === 401) {
+      // one refresh; its retry's answer is read as any other (a refusal again is the sign-in's end)
+      if (refreshed !== false && await hub.refresh()) {
+        const b = await retry();
+        if (b.status !== 401) return common(item, hub, b, sentOnce, retry, false);
+      }
+      await needsSignIn(item, "Sign in again to send it.");
+      return true;
+    }
+    if (a.status === 403) { await needsSignIn(item, "This device may only read this vault now: sign in again with write to send it."); return true; }
+    if (a.status === 0 || a.status === 429 || a.status === 408) { await unreached(item, a, sentOnce); return true; }
+    if (a.status >= 500) { await serverTrouble(item, a, sentOnce); return true; }
+    if (a.status === 400 || a.status === 413 || a.status === 422) { await park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`); return true; }
+    return a;
+  }
+  /** One call, with the common answers taken care of. */
+  const ask = async (item: OutboxItem, hub: OutboxHub, f: () => Promise<HubAnswer>, sentOnce = false) => common(item, hub, await f(), sentOnce, f);
+
+  /** The record a create made, or that it made already (an answer lost), or null. */
+  async function alreadyMade(item: OutboxItem, hub: OutboxHub): Promise<HubNote | true | null> {
+    const byId = await ask(item, hub, () => hub.get(item.record));
+    if (byId === true) return true;
+    if (byId.status >= 200 && byId.status < 300) return noteOf(byId);
+    // a hub that ignores the id (before core #254): the path, with the same body
+    const path = item.payload.path;
+    if (!path) return null;
+    const byPath = await ask(item, hub, () => hub.get(path));
+    if (byPath === true) return true;
+    const n = byPath.status >= 200 && byPath.status < 300 ? noteOf(byPath) : null;
+    return n && (n.content ?? "") === (item.payload.body ?? "") ? n : null;
+  }
+
+  async function sendCreate(item: OutboxItem, hub: OutboxHub) {
+    const refused = deps.allowed?.(item, item.payload.path ?? null);
+    if (refused) return park(item, "rejected", refused);
+    if (item.sentOnce) {
+      const made = await alreadyMade(item, hub);
+      if (made === true) return;
+      if (made) return finish(item, { result: { id: made.id, path: made.path ?? item.payload.path ?? null } });
+    }
+    let it = item;
+    for (let round = 0; round < 6; round++) {
+      // on disk as sent before it goes: an answer that never comes is then looked for first
+      it = { ...it, state: "sending", sentOnce: true };
+      await put(it);
+      const p = it.payload;
+      const b: CreateBody = { id: it.record, created_at: it.madeAt, path: p.path ?? "", content: p.body ?? "",
+        ...(Array.isArray(p.tags) && p.tags.length ? { tags: p.tags } : {}), ...(Array.isArray(p.types) && p.types.length ? { types: p.types } : {}),
+        ...(p.fields && Object.keys(p.fields).length ? { metadata: p.fields } : {}) };
+      const a = await ask(it, hub, () => hub.create(b), true);
+      if (a === true) return;
+      if (a.status >= 200 && a.status < 300) {
+        const n = noteOf(a);
+        landed.set(it.vault.key, now());
+        return finish(it, { result: { id: n?.id ?? it.record, path: n?.path ?? p.path ?? null } });
+      }
+      if (a.status === 409 && errorType(a) === "id_conflict") {
+        const g = await ask(it, hub, () => hub.get(it.record));
+        if (g === true) return;
+        if (g.status >= 200 && g.status < 300) { const n = noteOf(g); return finish(it, { result: { id: it.record, path: n?.path ?? p.path ?? null } }); }
+        if (g.status === 404) { await moveRecord(it, ulid(now())); it = store.get(it.id) ?? it; continue; }
+        return unreached(it, g, true);
+      }
+      if (a.status === 409) {
+        // another record holds the path: this one's name gets its time, then a number, and the same id
+        const when = local(Date.parse(it.madeAt) || now()).time;
+        const base = item.payload.path ?? "";
+        it = { ...it, payload: { ...p, path: pathWith(base, round === 0 ? ` ${when}` : ` ${when} ${round + 1}`) } };
+        continue;
+      }
+      if (a.status === 404) return park(it, "rejected", "Your vault has no place for it there.");
+      return park(it, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+    }
+    return park(it, "rejected", "Another note keeps taking its name.");
+  }
+
+  /** A create's id was used up: it takes a fresh one, and what was queued after it on that record follows it. */
+  async function moveRecord(item: OutboxItem, fresh: string) {
+    const old = item.record;
+    await put({ ...item, record: fresh, sentOnce: false });
+    for (const i of store.all()) if (i.id !== item.id && i.vault.key === item.vault.key && i.record === old && i.state !== "done") await put({ ...i, record: fresh });
+  }
+
+  /** A new record beside `of` (an offline copy, a recovered note): the shell's own write, a fresh id; a name taken
+   *  gets a number. */
+  async function writeBeside(item: OutboxItem, hub: OutboxHub, as: "copy" | "rescue", path: string, body: string, fields: Record<string, unknown>): Promise<HubNote | true | null> {
+    // its id kept on the item before it is sent: an answer lost is looked for next time, never made twice
+    if (item.beside) {
+      const was = await ask(item, hub, () => hub.get(item.beside!.id), true);
+      if (was === true) return true;
+      if (was.status >= 200 && was.status < 300) return noteOf(was) ?? item.beside;
+    }
+    const id = item.beside?.id ?? ulid(now());
+    // (sent once from here: a later change is not folded into words that may have reached the vault already)
+    await put({ ...item, beside: { id, path, as }, sentOnce: true });
+    item = store.get(item.id) ?? item;
+    for (let n = 1; n <= 5; n++) {
+      const at = n === 1 ? path : pathWith(path, ` ${n}`);
+      const a = await ask(item, hub, () => hub.create({ id, created_at: new Date(now()).toISOString(), path: at, content: body, ...(Object.keys(fields).length ? { metadata: fields } : {}) }), true);
+      if (a === true) return true;
+      if (a.status >= 200 && a.status < 300) return noteOf(a) ?? { id, path: at };
+      if (a.status !== 409) return null;
+    }
+    return null;
+  }
+
+  async function sendChange(item: OutboxItem, hub: OutboxHub) {
+    const p = item.payload;
+    for (let round = 0; round < 4; round++) {
+      const r = await ask(item, hub, () => hub.get(item.record), item.sentOnce);
+      if (r === true) return;
+      if (r.status === 404) return rescue(item, hub);
+      const cur = r.status >= 200 && r.status < 300 ? noteOf(r) : null;
+      if (!cur) return park(item, "rejected", `Your vault answered in a way this build can't read (${r.status}).`);
+      const refused = deps.allowed?.(item, cur.path ?? null);
+      if (refused) return park(item, "rejected", refused);
+      const body = cur.content ?? "";
+      const names = { ...(p.tags && !Array.isArray(p.tags) ? { tags: p.tags } : {}), ...(p.types && !Array.isArray(p.types) ? { types: p.types } : {}) };
+      const typed = { ...(p.fields && Object.keys(p.fields).length ? { metadata: p.fields } : {}), ...names };
+      const hasTyped = Object.keys(typed).length > 0;
+      const wantsBody = p.body !== undefined;
+      let send: PatchBody | null;
+      if (wantsBody && body === p.body) send = hasTyped ? { ...typed, if_updated_at: cur.updatedAt ?? undefined } : null;
+      else if (!p.base || cur.updatedAt === p.base.updatedAt) send = { ...(wantsBody ? { content: p.body } : {}), ...typed, ...(p.base ? { if_updated_at: p.base.updatedAt } : {}), ...(wantsBody && p.base?.bodyRev ? { if_body_rev: p.base.bodyRev } : {}) };
+      else if (!wantsBody) send = { ...typed, if_updated_at: cur.updatedAt ?? undefined };
+      else {
+        // moved since it was read: only its fields, or its body too?
+        const rev = await deps.bodyRev(body);
+        if (p.base.bodyRev && rev === p.base.bodyRev) send = { content: p.body, ...typed, if_updated_at: cur.updatedAt ?? undefined, ...(rev ? { if_body_rev: rev } : {}) };
+        else {
+          // landed before and changed again since: its body among the versions
+          const hash = await deps.sha256(p.body!);
+          // (only versions replaced since the one it was written against, by the hub's own clock: words the person
+          // went back to aren't a landing)
+          const since = Date.parse(p.base?.updatedAt ?? "") || Date.parse(item.madeAt) || 0;
+          const versions = hash ? await hub.versions(item.record).catch(() => null) : null;
+          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) > since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
+          return conflictCopy(item, hub, cur);
+        }
+      }
+      if (!send) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null } }); }
+      const sending: OutboxItem = { ...item, state: "sending", sentOnce: true };
+      await put(sending);
+      item = sending;
+      const a = await ask(item, hub, () => hub.patch(item.record, send), true);
+      if (a === true) return;
+      if (a.status >= 200 && a.status < 300) { landed.set(item.vault.key, now()); const n = noteOf(a); return finish(item, { result: { id: n?.id ?? cur.id, path: n?.path ?? cur.path ?? null } }); }
+      if (a.status === 404) return rescue(item, hub);
+      // 409: it moved between the read and the write: read again
+      if (a.status !== 409) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+    }
+    return unreached(item, { status: 409, body: null }, true);
+  }
+
+  async function conflictCopy(item: OutboxItem, hub: OutboxHub, cur: HubNote) {
+    const at = local(now());
+    const path = pathWith(cur.path ?? item.payload.path ?? "Notes/Offline copy", ` (offline copy ${at.day} ${at.time})`);
+    const made = await writeBeside(item, hub, "copy", path, item.payload.body ?? "", { ...(item.payload.fields ?? {}), offline_copy_of: cur.id });
+    if (made === true) return;
+    if (!made) return park(item, "rejected", "It changed elsewhere while you were offline, and your version couldn't be saved beside it.");
+    landed.set(item.vault.key, now());
+    return park(item, "conflict", "It changed elsewhere while you were offline. Your version is saved beside it.", { copy: { id: made.id, path: made.path ?? path, of: cur.id } });
+  }
+
+  async function rescue(item: OutboxItem, hub: OutboxHub) {
+    if (item.payload.body === undefined) return park(item, "rejected", "The note it changes isn't in your vault any more.");
+    // a new note: only where what queued it may still add one
+    const at = local(now());
+    const path = item.beside?.as === "rescue" ? item.beside.path : pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
+    const refused = deps.allowed?.({ ...item, kind: "create" }, path);
+    if (refused) return park(item, "rejected", `The note it changes isn't in your vault any more. ${refused}`);
+    const made = await writeBeside(item, hub, "rescue", path, item.payload.body, { ...(item.payload.fields ?? {}) });
+    if (made === true) return;
+    if (!made) return park(item, "rejected", "The note it changes isn't in your vault any more, and it couldn't be saved as a new one.");
+    landed.set(item.vault.key, now());
+    return finish(item, { rescued: { id: made.id, path: made.path ?? path }, result: { id: made.id, path: made.path ?? path }, last: "The note it changed was gone: saved as a new note." });
+  }
+
+  async function sendAttach(item: OutboxItem, hub: OutboxHub) {
+    for (const b of item.blobs ?? []) {
+      if (!("key" in b)) return park(item, "rejected", "This build can't send a recording from here yet.");
+      const bytes = await store.backend.blobGet(item.id, b.key).catch(() => null);
+      if (!bytes) return park(item, "rejected", "The file it was to send isn't on this device any more.");
+      await put({ ...item, state: "sending", sentOnce: true });
+      const a = await ask(item, hub, () => hub.attach(item.record, bytes, b.type), true);
+      if (a === true) return;
+      if (a.status === 404) return park(item, "rejected", "The note it goes on isn't in your vault any more.");
+      if (a.status < 200 || a.status >= 300) return park(item, "rejected", `Your vault refused it: ${messageOf(a, String(a.status))}.`);
+    }
+    landed.set(item.vault.key, now());
+    return finish(item, { result: { id: item.record } });
+  }
+
+  async function sendOne(item: OutboxItem) {
+    const hub = deps.hubFor(item);
+    if (!hub) return needsSignIn(item, "Sign in to this vault again to send it.");
+    if (item.kind === "create") return sendCreate(item, hub);
+    if (item.kind === "change") return sendChange(item, hub);
+    if (item.kind === "attach") return sendAttach(item, hub);
+    return park(item, "rejected", "This build can't send this kind of item.");
+  }
+
+  /** A vault's waiting items that may go once their waits are over. Held: one that waits on an item not done (named in
+   *  its `after`, or an earlier one on the same record); parked ones hold only what waits on them; a vault waiting for
+   *  its sign-in holds all. */
+  function free(key: string): OutboxItem[] {
+    const list = store.all().filter((i) => i.vault.key === key);
+    if (list.some((i) => i.state === "needs-sign-in")) return [];
+    const open = new Set(list.filter((i) => i.state !== "done" && i.state !== "conflict").map((i) => i.id));
+    return list.filter((i, k) => i.state === "waiting" && !i.after?.some((a) => open.has(a)) && !list.slice(0, k).some((e) => open.has(e.id) && e.record === i.record));
+  }
+  /** The next item of one vault that may go now, or null. */
+  function next(key: string): OutboxItem | null {
+    const lane = lanes.get(key);
+    if (lane && lane.until > now()) return null;
+    return free(key).find((i) => (i.nextAttemptAt ?? 0) <= now()) ?? null;
+  }
+
+  async function lane(key: string) {
+    for (let n = 0; n < 1000 && !stopped; n++) {
+      const i = next(key);
+      if (!i) return;
+      await sendOne(i);
+      // the turn's own answer may have changed the vault's lane (it waits now): the next call says so
+    }
+  }
+
+  /** Asked between passes (Send now, a sign-in renewed): done at the start of the next, while it holds the send. */
+  const sendNowFor = new Set<string | null>();
+  const resumed = new Map<string, string | null>();
+  async function pass() {
+    await store.reload();
+    for (const [key, account] of [...resumed]) {
+      resumed.delete(key);
+      for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", last: undefined, nextAttemptAt: undefined });
+    }
+    if (sendNowFor.size) {
+      const all = sendNowFor.has(null), keys = new Set(sendNowFor);
+      sendNowFor.clear();
+      for (const i of store.all()) if (i.state === "waiting" && i.nextAttemptAt && (all || keys.has(i.vault.key))) await put({ ...i, nextAttemptAt: undefined });
+    }
+    // what was being sent when the app stopped (or the tab that held the send closed) goes again, looked for first
+    for (const i of store.all()) if (i.state === "sending") await put({ ...i, state: "waiting", sentOnce: true });
+    const { keep, gone } = fold(store.all());
+    for (const k of keep) await put(k);
+    for (const [id, into] of gone) {
+      for (const i of store.all()) if (i.after?.includes(id)) await put({ ...i, after: [...new Set(i.after.map((a) => (a === id ? into : a)))] });
+      await store.drop(id);
+    }
+    // a vault waiting for its sign-in: what was queued for it since waits with the rest
+    for (const i of store.all()) {
+      if (i.state !== "waiting") continue;
+      const held = store.all().find((x) => x.vault.key === i.vault.key && x.state === "needs-sign-in");
+      if (held) await put({ ...i, state: "needs-sign-in", last: held.last });
+    }
+    const keys = [...new Set(store.all().filter((i) => i.state === "waiting").map((i) => i.vault.key))];
+    // a lane that broke (the disk refused a write) tries again after a while, not only on the next event
+    await Promise.all(keys.map((k) => lane(k).catch(() => { broke = true; })));
+  }
+  let broke = false;
+
+  /** The next wake for a backoff: the soonest of the vaults' and the items' waits. */
+  function arm() {
+    if (timer !== null) { clearTimer(timer); timer = null; }
+    if (stopped) return;
+    const t = now();
+    // only what could go once its wait is over: an item held by another (parked, or waiting for sign-in) wakes nothing
+    const keys = [...new Set(store.all().map((i) => i.vault.key))];
+    const waits = keys.flatMap((k) => free(k).map((i) => Math.max(i.nextAttemptAt ?? 0, lanes.get(k)?.until ?? 0))).filter((w) => w > t);
+    if (broke) { broke = false; waits.push(t + BROKE_WAIT); }
+    if (!waits.length) return;
+    const soonest = Math.min(...waits);
+    timer = setTimer(() => { timer = null; kick(); }, Math.max(0, soonest - t));
+  }
+
+  /** Send what may go now. One pass at a time; asked during one, another follows it. */
+  function kick(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (running) { again = true; return running; }
+    running = (async () => {
+      try {
+        do {
+          again = false;
+          const run = () => pass();
+          await store.backend.exclusive(run);
+        } while (again && !stopped);
+      } catch { broke = true; /* the store couldn't be read or written: tried again after a while */ } finally { running = null; arm(); }
+    })();
+    return running;
+  }
+
+  return {
+    kick,
+    /** The person's Send now (or the vault reached again): every wait is over. */
+    sendNow(key?: string): Promise<void> {
+      for (const k of [...lanes.keys()]) if (!key || k === key) lanes.delete(k);
+      sendNowFor.add(key ?? null);
+      return kick();
+    },
+    /** A vault's sign-in renewed: what waited for it goes again (same account). */
+    signedIn(key: string, account: string | null): Promise<void> {
+      lanes.delete(key);
+      resumed.set(key, account);
+      return kick();
+    },
+    /** A vault answered something: if it was waiting as a whole, it waits no more. */
+    reached(key: string) { if (lanes.has(key)) { lanes.delete(key); void kick(); } },
+    stop() { stopped = true; if (timer !== null) clearTimer(timer); timer = null; },
+    /** Tests: wait for the pass going now. */
+    settled: async () => { while (running) await running; },
+  };
+}
+export type Flusher = ReturnType<typeof createFlusher>;

@@ -1,0 +1,111 @@
+// The outbox as the person sees it (shell/Outbox.tsx): a quiet line only while something waits or needs them, its
+// words, and the ask before signing out of a vault with unsent work. The real store, in memory.
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "../vault/outbox/store";
+import type { OutboxItem } from "../vault/outbox/types";
+import { ulid } from "../vault/outbox/ulid";
+import { OutboxLine, useSignOutGuard } from "./Outbox";
+import type { VaultRecord } from "../vault/store";
+
+let store: OutboxStore;
+const item = (state: OutboxItem["state"], key = "kitchen", path = "Notes/Walk"): OutboxItem => { const id = ulid(); return { id, record: id, kind: "create", vault: { origin: "http://hub", name: key, key, account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: { path, body: "words" }, state, tries: 0, ...(state === "rejected" ? { last: "Your vault refused it: no." } : {}) }; };
+
+beforeEach(async () => { store = createOutboxStore(memoryBackend()); await store.ready(); setDeviceOutbox(store); });
+afterEach(() => { cleanup(); setDeviceOutbox(null); document.documentElement.classList.remove("outbox-showing"); });
+
+describe("the foot line", () => {
+  it("says nothing while nothing waits, then counts quietly; a tap opens the sheet", async () => {
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    expect(screen.queryByRole("complementary", { name: "Waiting to send" })).toBeNull();
+    await act(async () => { await store.put(item("waiting")); await store.put(item("waiting")); await store.put(item("rejected", "kitchen", "Notes/Bad")); });
+    const line = screen.getByRole("button", { name: "2 waiting to send · 1 needs you" });
+    expect(document.documentElement.classList.contains("outbox-showing")).toBe(true);
+    fireEvent.click(line);
+    const sheet = screen.getByRole("dialog", { name: "Waiting to send" });
+    expect(sheet.textContent).toContain("Your vault refused it: no.");
+    // (Save as plain note too, when the vault is signed in here)
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeTruthy();
+    // Discard asks once more before anything goes
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(store.all()).toHaveLength(3);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
+    await act(async () => {});
+    expect(store.all()).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "2 waiting to send" })).toBeTruthy();
+  });
+});
+
+function Guarded({ v, out }: { v: VaultRecord; out: (v: VaultRecord) => void }) {
+  const g = useSignOutGuard(out);
+  return <>{g.sheet}<button type="button" onClick={() => g.ask(v)}>Sign out</button></>;
+}
+
+describe("signing out", () => {
+  const v = { key: "kitchen", vault: "kitchen" } as VaultRecord;
+  it("with nothing unsent: at once", () => {
+    const out = vi.fn();
+    render(<Guarded v={v} out={out} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(out).toHaveBeenCalledOnce();
+  });
+  it("with unsent work: asks first, and only Sign out and discard unsent signs out and drops it", async () => {
+    await store.put(item("waiting"));
+    await store.put(item("waiting", "letters"));
+    const out = vi.fn();
+    render(<Guarded v={v} out={out} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(out).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Sign out of kitchen" }).textContent).toContain("1 thing hasn't reached kitchen yet");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out and discard unsent" })); });
+    await act(async () => {});
+    expect(out).toHaveBeenCalledOnce();
+    expect(store.all().map((i) => i.vault.key)).toEqual(["letters"]);
+  });
+});
+
+describe("signing out of a whole Parachute", () => {
+  it("asks when any of its vaults has unsent work, and signs out of every one", async () => {
+    await store.put(item("waiting", "letters"));
+    const out = vi.fn();
+    function All() { const g = useSignOutGuard(out); return <>{g.sheet}<button type="button" onClick={() => g.ask([{ key: "kitchen", vault: "kitchen" } as VaultRecord, { key: "letters", vault: "letters" } as VaultRecord], "Home")}>Sign out of Home</button></>; }
+    render(<All />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Home" }));
+    expect(out).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Sign out of Home" }).textContent).toContain("1 thing hasn't reached Home yet");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out and discard unsent" })); });
+    await act(async () => {});
+    expect(out.mock.calls.map((c) => (c[0] as VaultRecord).key)).toEqual(["kitchen", "letters"]);
+    expect(store.all()).toHaveLength(0);
+  });
+});
+
+describe("waiting for a sign-in that may not come", () => {
+  it("can be saved as a file or discarded", async () => {
+    await act(async () => { await store.put({ ...item("needs-sign-in"), last: "Sign in to kitchen again to send this." }); });
+    render(<MemoryRouter><OutboxLine /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "1 needs you" }));
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
+    await act(async () => {});
+    expect(store.all()).toHaveLength(0);
+  });
+});
+
+describe("an applet's grant, when its item goes", () => {
+  it("sends under the scope it was queued with, and not after the grant changed", async () => {
+    const { allowedNow } = await import("../vault/outbox");
+    const { deviceGrants } = await import("../applet/grants");
+    const subject = "kitchen\u0000sha256:probe";
+    deviceGrants().grant(subject, "Notes/:create", "<html>");
+    const it = { ...item("waiting"), subject: { kind: "applet" as const, subject, name: "Probe", create: ["Notes/"], update: [], scope: "Notes/:create" } };
+    expect(allowedNow(it, "Notes/Walk")).toBeNull();
+    deviceGrants().grant(subject, "Notes/:create Letters/:create", "<html>");
+    expect(allowedNow(it, "Notes/Walk")).toContain("allowed differently now");
+    deviceGrants().revoke(subject);
+    expect(allowedNow(it, "Notes/Walk")).toContain("no longer allowed");
+  });
+});

@@ -36,7 +36,7 @@ describe("the catalogue lists the kit", () => {
     }
   });
   it("most parts are drawn live: only those that need a vault, the microphone or the whole screen are not", () => {
-    expect(CATALOGUE.filter((e) => e.live === false).map((e) => e.name).sort()).toEqual(["Link", "Linked", "Page", "Pages", "Record", "link", "useTranscripts", "voiceNote", "settings", "useSettings"].sort());
+    expect(CATALOGUE.filter((e) => e.live === false).map((e) => e.name).sort()).toEqual(["Link", "Linked", "Page", "Pages", "Record", "link", "useTranscripts", "voiceNote", "settings", "useSettings", "useQueued"].sort());
   });
   it("each layout class is a rule in the kit's sheet", () => {
     const css = read("src/kit/parts.css");
@@ -116,8 +116,8 @@ describe("what is made from it is fresh", () => {
   it("docs/COMPONENTS.md is what the catalogue makes (npm run catalogue)", () => expect(read(DOCS_PATH)).toBe(buildDocs()));
   // the site and core hand this page to an AI as one tool result (the site's docs-sync refuses one over 39,000
   // characters, after adding a header of about 900): a part's finer points go in its `detail`, which the guide's table
-  // carries, not here
-  it("docs/COMPONENTS.md stays short enough to read in one tool result on the docs site", () => expect(Buffer.byteLength(buildDocs())).toBeLessThanOrEqual(36_500));
+  // carries, not here (36,500 until T-679's useQueued: 37,000 still leaves 1,100 under the site's 38,100)
+  it("docs/COMPONENTS.md stays short enough to read in one tool result on the docs site", () => expect(Buffer.byteLength(buildDocs())).toBeLessThanOrEqual(37_000));
   it("the applet guide's parts table is what the catalogue makes (npm run catalogue)", () => expect(read(GUIDE_PATH)).toBe(withGuideTable(read(GUIDE_PATH))));
   it("the docs page has a section for every part, with its example", () => {
     const docs = read(DOCS_PATH);

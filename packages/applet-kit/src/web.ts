@@ -175,6 +175,7 @@ const kit = {
   app,
   onFresh: () => () => {},
   onShown: () => () => {},
+  onQueued: () => () => {},
 };
 
 /** Put the theme's look on the page (its CSS variables) and the kit where the parts read it. */
@@ -192,6 +193,8 @@ export const ready = () => Promise.resolve({ applet, access: [] as { path: strin
 export const shown = () => true;
 export const onShown = (_cb: (on: boolean) => void) => () => {};
 export const onFresh = (_cb: () => void) => () => {};
+// a website keeps no writes for later: it writes to the linked vault at once (vault.createRecord), so nothing is queued
+export const onQueued = (_cb: (items: unknown[]) => void) => () => {};
 export const onOpen = (_cb: (o: { note: { id: string; path: string }; screen: string }) => void) => () => {};
 export const onLaunch = (_cb: (l: unknown) => void) => () => {};
 export const launch = () => null;

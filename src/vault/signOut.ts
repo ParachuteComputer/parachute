@@ -15,6 +15,7 @@ import { grantInVault, isEmbedSubject } from "../applet/embeds";
 import { deviceSaved, forgetSaved } from "../shell/saved";
 import { OFFICIAL_NAMES, RETIRED } from "../applet/parachuteSource";
 import { appletsNow } from "../applet/useApplets";
+import { discardVault } from "./outbox";
 
 /** Signing out of a vault ends what its applets were allowed on this device too, and the embeds on its pages or from it;
  *  what those applets saved here (drafts) goes with them. */
@@ -44,8 +45,11 @@ function forgetOwnSaved(key: string) {
  *  applets and Parachute's own saved for it, its "Always" choices, its frame, its home applet, its settings and theme. */
 export const forgetVault = (key: string) => { forgetOwnSaved(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
 
-/** Sign out of one vault: off this device, and its sign-in ended at the hub. */
+/** Sign out of one vault: off this device, and its sign-in ended at the hub. What waited on this device to go there goes
+ *  too (vault/outbox): the person was asked first when any of it was unsent (shell/Outbox.tsx useSignOutGuard). A
+ *  sign-in the hub refused is not a sign-out: nothing of the outbox goes then, and it is sent once they sign in again. */
 export function signOutVault(v: VaultRecord) {
+  void discardVault(v.key);
   forgetOwnWrite(v);
   removeVault(v.key);
   forgetVault(v.key);

@@ -1,0 +1,102 @@
+// vault.queue (T-679 Phase 1): an applet's write kept on this device until its vault can be reached, judged now against
+// its card as a direct write would be, kept on disk before it answers, and its own new record read back at once. The
+// module, the router and the applet's view of the outbox are the real ones; only the vault's reads and the disk are in
+// memory.
+import { describe, expect, it } from "vitest";
+import { createRouter } from "./router";
+import { createVaultModule, type VaultDeps, type VaultNote } from "./modules/vault";
+import { appletOutbox } from "../vault/outbox/applet";
+import { createOutboxStore, memoryBackend } from "../vault/outbox/store";
+import { stopOutbox } from "../vault/outbox/index";
+import type { VaultRecord } from "../vault/store";
+
+const REC = { key: "kitchen", issuer: "http://127.0.0.1:1", vault: "kitchen", accessToken: "t", scope: "vault:kitchen:write" } as VaultRecord;
+const SUBJECT = "kitchen\u0000note-applet";
+const AT = "2026-12-10T09:00:00.000Z";
+const notes: Record<string, VaultNote> = {
+  r1: { id: "r1", path: "Recipes/Soup", content: "Leeks.", tags: [], metadata: {}, updatedAt: AT, body_rev: "abcd" },
+  own: { id: "own", path: "Parachute/Settings/Soup", content: "", tags: ["parachute-settings"], metadata: {}, updatedAt: AT },
+};
+const deps: VaultDeps = {
+  listPaths: async () => [],
+  getNote: async (ref) => { const n = notes[ref]; if (!n) throw new Error("not found"); return n; },
+  search: async () => [],
+  create: async () => { throw new Error("offline"); },
+  save: async () => { throw new Error("offline"); },
+};
+const ctx = { charge() {}, closed: () => false };
+// an ArrayBuffer of this realm (the test's TextEncoder may hand one of another)
+const bytes = (o: unknown) => { const e = new TextEncoder().encode(JSON.stringify(o)); const b = new ArrayBuffer(e.length); new Uint8Array(b).set(e); return b; };
+const GRANT = { "vault.read": ["Recipes/"], "vault.create": ["Recipes/"], "vault.update": ["Recipes/"] };
+
+function setup() {
+  stopOutbox();
+  const backend = memoryBackend();
+  const store = createOutboxStore(backend);
+  const events: { event: string; data: unknown }[] = [];
+  const mod = createVaultModule(deps, { opens: [{ type: "recipe", path: "Recipes/" }], emit: (event, data) => events.push({ event, data }), outbox: appletOutbox(REC, SUBJECT, "Soup", store) });
+  const router = createRouter([mod]);
+  const queue = (record: unknown, grant: Record<string, string[]> = GRANT, after?: string[]) => router.call("vault", "queue", { bytes: bytes(after ? { record, after } : { record }) }, grant, ctx);
+  return { store, backend, router, queue, events, mod };
+}
+
+describe("vault.queue", () => {
+  it("keeps a new record on disk with the device's ULID and its card's type, then answers; getRecord reads it back at once", async () => {
+    const s = setup();
+    const r = await s.queue({ path: "Recipes/Leek soup", body: "Leeks, slowly.", fields: { serves: 2 } }) as { id: string; path: string; waiting: boolean };
+    expect(r.waiting).toBe(true);
+    expect(r.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    const kept = [...s.backend.items.values()];
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ record: r.id, kind: "create", state: "waiting", subject: { kind: "applet", subject: SUBJECT, create: ["Recipes/"] }, payload: { path: "Recipes/Leek soup", body: "Leeks, slowly.", types: ["recipe"], fields: { serves: 2 } } });
+    const got = await s.router.call("vault", "fetch", { method: "GET", path: `/api/notes/${r.id}`, headers: {}, body: null }, GRANT, ctx) as { status: number; body: string };
+    expect(got.status).toBe(200);
+    expect(JSON.parse(got.body)).toMatchObject({ id: r.id, path: "Recipes/Leek soup", content: "Leeks, slowly." });
+    const listed = await s.router.call("vault", "queued", {}, GRANT, ctx) as { id: string; state: string }[];
+    expect(listed).toEqual([expect.objectContaining({ record: r.id, state: "waiting" })]);
+    expect(s.events.some((e) => e.event === "vault.queued")).toBe(true);
+  });
+
+  it("never takes an id from the applet, and holds a new record to its folders and the names its card gives", async () => {
+    const s = setup();
+    await expect(s.queue({ path: "Recipes/A", body: "x", id_: "01JF0000000000000000000000" })).rejects.toThrow();
+    await expect(s.queue({ path: "Journal/A", body: "x" })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(s.queue({ path: "Recipes/A", body: "x", tags: ["parachute-settings"] })).rejects.toMatchObject({ code: "not_granted" });
+    await expect(s.queue({ path: "Recipes/A", body: "x" }, { "vault.read": ["Recipes/"] })).rejects.toMatchObject({ code: "not_granted" });
+    expect(s.backend.items.size).toBe(0);
+  });
+
+  it("a change: only to a record it may change, read on this device, laid on the version it read", async () => {
+    const s = setup();
+    const r = await s.queue({ id: "r1", body: "Leeks and thyme.", if_updated_at: AT }) as { id: string };
+    expect(r.id).toBe("r1");
+    const item = [...s.backend.items.values()][0];
+    expect(item).toMatchObject({ kind: "change", record: "r1", payload: { body: "Leeks and thyme.", path: "Recipes/Soup", base: { updatedAt: AT, bodyRev: "abcd" } } });
+    // the app's own record, a record it hasn't read, and a change with no grant to change
+    await expect(s.queue({ id: "own", fields: { a: 1 } }, { ...GRANT, "vault.read": ["Recipes/", "Parachute/"], "vault.update": ["Recipes/", "Parachute/"] })).rejects.toMatchObject({ code: "out_of_scope" });
+    await expect(s.queue({ id: "nowhere", body: "x" })).rejects.toThrow(/read on this device/);
+    await expect(s.queue({ id: "r1", body: "x" }, { "vault.read": ["Recipes/"], "vault.create": ["Recipes/"] })).rejects.toMatchObject({ code: "not_granted" });
+    expect(s.backend.items.size).toBe(1);
+  });
+
+  it("a change to its own new record not sent yet is laid on that record: it goes once, whole", async () => {
+    const s = setup();
+    const r = await s.queue({ path: "Recipes/B", body: "first" }) as { id: string };
+    await s.queue({ id: r.id, body: "second", fields: { serves: 4 } });
+    const kept = [...s.backend.items.values()];
+    expect(kept).toHaveLength(1);
+    expect(kept[0].payload).toMatchObject({ body: "second", fields: { serves: 4 } });
+  });
+
+  it("answers only once it is on disk: a disk that refuses keeps nothing and says so", async () => {
+    const s = setup();
+    s.backend.failPuts = true;
+    await expect(s.queue({ path: "Recipes/C", body: "x" })).rejects.toThrow();
+    expect(s.store.all()).toHaveLength(0);
+  });
+
+  it("a screen that keeps nothing for later refuses it", async () => {
+    const router = createRouter([createVaultModule(deps, {})]);
+    await expect(router.call("vault", "queue", { bytes: bytes({ record: { path: "Recipes/A", body: "x" } }) }, GRANT, ctx)).rejects.toMatchObject({ code: "not_granted" });
+  });
+});

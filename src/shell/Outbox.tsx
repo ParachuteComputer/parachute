@@ -1,0 +1,180 @@
+// What waits on this device to go to a vault (T-679 Phase 1, docs/design/OUTBOX.md), as the person sees it: one quiet
+// line above the bar while anything waits ("2 waiting to send", "1 needs you"), and its sheet, Waiting to send: what
+// waits, what needs the person (a sign-in, an offline copy, what a vault refused) with what they can do about it, and
+// what was sent this week. And the ask before signing out of a vault that still holds unsent work.
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
+import { deviceOutbox } from "../vault/outbox/store";
+import { discard, discardVault, fileOf, outboxSender, saveAsPlainNote, unsentFor } from "../vault/outbox";
+import { going, needsYou, type OutboxItem } from "../vault/outbox/types";
+import { findVault, type VaultRecord } from "../vault/store";
+import { firstWords, folderOf, noteHref } from "../vault/notes";
+import { askVault } from "../vault/signInFlow";
+import { goTo } from "../vault/hubPage";
+import { saveFileOut } from "./device";
+import { when } from "../kit/when";
+
+/** Every item on this device, as it changes. */
+export function useOutbox(): OutboxItem[] {
+  const store = deviceOutbox();
+  useEffect(() => { void store.ready().catch(() => {}); }, [store]);
+  useSyncExternalStore(store.subscribe, store.version);
+  return store.all();
+}
+
+/** What an item is, in a few words: its name, else its first words. */
+const nameOf = (i: OutboxItem) => {
+  const last = (i.result?.path ?? i.payload.path ?? "").split("/").pop()?.replace(/\.[A-Za-z0-9]{1,8}$/, "");
+  return last || firstWords(i.payload.body) || (i.kind === "create" ? "A new note" : "A change");
+};
+const whereOf = (i: OutboxItem) => { const f = folderOf({ path: i.payload.path ?? "" }); return f ? `${f} in ${i.vault.name}` : i.vault.name; };
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The quiet line above the bar while anything waits or needs the person: a tap opens the sheet. */
+export function OutboxLine() {
+  const items = useOutbox();
+  const [open, setOpen] = useState(false);
+  const waiting = items.filter(going).length, needs = items.filter(needsYou).length;
+  const showing = waiting + needs > 0;
+  // the foot grows by the line, as for an update (FootLine.tsx)
+  useLayoutEffect(() => { document.documentElement.classList.toggle("outbox-showing", showing); return () => document.documentElement.classList.remove("outbox-showing"); }, [showing]);
+  return (
+    <>
+      {showing && (
+        <aside className="update-line outbox-line" aria-label="Waiting to send">
+          <button type="button" className="quiet-button outbox-count" onClick={() => setOpen(true)}>
+            {[waiting ? count(waiting, "waiting to send", "waiting to send") : "", needs ? count(needs, "needs you", "need you") : ""].filter(Boolean).join(" · ")}
+          </button>
+        </aside>
+      )}
+      {open && <OutboxSheet onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Waiting to send: what waits, what needs the person, what went this week. */
+export function OutboxSheet({ onClose }: { onClose: () => void }) {
+  const items = useOutbox();
+  const waiting = items.filter(going), needs = items.filter(needsYou), sent = items.filter((i) => i.state === "done").reverse();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
+  const sendNow = () => { setBusy(true); void outboxSender().sendNow().finally(() => setBusy(false)); };
+  return (
+    <div className="sheet-scrim sheet-over-frames" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <section className="sheet outbox-sheet" role="dialog" aria-modal="true" aria-label="Waiting to send">
+        <h2>Waiting to send</h2>
+        <p className="quiet">Kept on this device. It goes to your vault when it can be reached.</p>
+        {needs.length > 0 && (
+          <section aria-label="Needs you">
+            <h3>Needs you</h3>
+            <ul className="outbox-list">{needs.map((i) => <NeedsYou key={i.id} item={i} />)}</ul>
+          </section>
+        )}
+        {waiting.length > 0 && (
+          <section aria-label="Waiting">
+            <h3>Waiting</h3>
+            <ul className="outbox-list">
+              {waiting.map((i) => (
+                <li key={i.id}>
+                  <strong>{nameOf(i)}</strong>
+                  <span className="quiet"> · {whereOf(i)} · written {when.short(Date.parse(i.madeAt))}{i.last ? ` · ${i.last}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="primary" disabled={busy} onClick={sendNow}>{busy ? "Sending…" : "Send now"}</button>
+          </section>
+        )}
+        {!waiting.length && !needs.length && <p>Nothing waits: everything you wrote has reached your vaults.</p>}
+        {sent.length > 0 && (
+          <details className="outbox-sent">
+            <summary>Sent this week ({sent.length})</summary>
+            <ul className="outbox-list">
+              {sent.map((i) => (
+                <li key={i.id}>
+                  {i.result && findVault(i.vault.key) ? <Link to={noteHref(i.vault.key, i.result.id)} onClick={onClose}>{nameOf(i)}</Link> : <span>{nameOf(i)}</span>}
+                  <span className="quiet"> · {whereOf(i)}{i.doneAt ? ` · sent ${when.short(Date.parse(i.doneAt))}` : ""}{i.last ? ` · ${i.last}` : ""}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <div className="grant-actions"><button type="button" className="quiet-button" onClick={onClose}>Close</button></div>
+      </section>
+    </div>
+  );
+}
+
+function NeedsYou({ item }: { item: OutboxItem }) {
+  const [confirm, setConfirm] = useState(false);
+  const [said, setSaid] = useState("");
+  const rec = findVault(item.vault.key);
+  const signIn = () => { if (rec) void askVault(rec, "write", "open", "/").then((u) => goTo(u), () => setSaid("Your Parachute didn't answer.")); };
+  const asFile = async () => { const f = fileOf(item); try { setSaid(`Saved as ${await saveFileOut(f.name, f.bytes, f.type)}.`); } catch (e) { setSaid(e instanceof Error ? e.message : "It couldn't be saved."); } };
+  return (
+    <li>
+      <strong>{nameOf(item)}</strong>
+      <span className="quiet"> · {whereOf(item)}</span>
+      <p className="small">{item.last}</p>
+      <div className="outbox-acts">
+        {item.state === "needs-sign-in" && rec && <button type="button" className="quiet-button" onClick={signIn}>Sign in to {item.vault.name}</button>}
+        {item.state === "conflict" && item.copy && rec && (
+          <>
+            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.id)}>Open your copy</Link>
+            <Link className="quiet-button" to={noteHref(item.vault.key, item.copy.of)}>Open the note</Link>
+            <button type="button" className="quiet-button" onClick={() => void deviceOutbox().put({ ...item, state: "done", doneAt: new Date().toISOString() })}>Done</button>
+          </>
+        )}
+        {(item.state === "rejected" || item.state === "needs-sign-in") && (
+          <>
+            {item.state === "rejected" && rec && item.payload.body !== undefined && <button type="button" className="quiet-button" onClick={() => void saveAsPlainNote(item.id)}>Save as plain note</button>}
+            {item.payload.body !== undefined && <button type="button" className="quiet-button" onClick={() => void asFile()}>Save as file</button>}
+            {confirm
+              ? <><span className="small">Discard it from this device?</span> <button type="button" className="quiet-button" onClick={() => void discard(item.id)}>Discard</button> <button type="button" className="quiet-button" onClick={() => setConfirm(false)}>Keep it</button></>
+              : <button type="button" className="quiet-button" onClick={() => setConfirm(true)}>Discard</button>}
+          </>
+        )}
+      </div>
+      {said && <p className="small" role="status">{said}</p>}
+    </li>
+  );
+}
+
+/** Before signing out of vaults (one, or all of one Parachute's): when unsent work for them is on this device, ask
+ *  first (Send now, Save as files, Sign out and discard unsent); otherwise sign out at once. `signOut` signs one out;
+ *  `name` is what is being signed out of, for the ask. */
+export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
+  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string } | null>(null);
+  const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
+  const ask = (vs: VaultRecord | VaultRecord[], name?: string) => {
+    const list = Array.isArray(vs) ? vs : [vs];
+    if (list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault });
+    else out(list);
+  };
+  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
+  return { ask, sheet };
+}
+
+function SignOutAsk({ vs, name, onClose, signOut }: { vs: VaultRecord[]; name: string; onClose: () => void; signOut: () => void }) {
+  const items = vs.flatMap((v) => unsentFor(v.key));
+  const [said, setSaid] = useState("");
+  const asFiles = async () => {
+    try { for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); } }
+    catch (e) { setSaid(e instanceof Error ? e.message : "They couldn't be saved."); return; }
+    signOut();
+  };
+  return (
+    <div className="sheet-scrim sheet-over-frames" role="presentation">
+      <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
+        <h2>{count(items.length, "thing hasn't", "things haven't")} reached {name} yet</h2>
+        <p>Signing out removes {items.length === 1 ? "it" : "them"} from this device.</p>
+        {said && <p className="error" role="alert">{said}</p>}
+        <div className="grant-actions outbox-signout">
+          <button type="button" className="primary" onClick={() => { for (const v of vs) void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>
+          <button type="button" className="quiet-button" onClick={() => void asFiles()}>Save as files, then sign out</button>
+          <button type="button" className="quiet-button" onClick={signOut}>Sign out and discard unsent</button>
+          <button type="button" className="quiet-button" onClick={onClose}>Not now</button>
+        </div>
+      </section>
+    </div>
+  );
+}

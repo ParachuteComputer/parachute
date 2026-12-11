@@ -428,8 +428,10 @@ function keep(pending: Pending, token: TokenResponse, vault: string): VaultRecor
 export const signInWords = (err: unknown) => err instanceof TypeError ? "Your Parachute didn't answer." : err instanceof Error ? err.message : "Your Parachute didn't answer.";
 
 /** Sign out of a whole Parachute on this device: each of its vaults, as Settings signs out of one. */
-export function signOutOf(issuer: string, signOut: (v: VaultRecord) => void) {
-  for (const v of listVaults().filter((x) => x.issuer === issuer)) signOut(v);
+/** The vaults this device is signed in to on one Parachute: what "Sign out of" it signs out of (Settings, through the
+ *  unsent-work ask: shell/Outbox.tsx useSignOutGuard). */
+export function vaultsOn(issuer: string): VaultRecord[] {
+  return listVaults().filter((x) => x.issuer === issuer);
 }
 
 export type { Pending };

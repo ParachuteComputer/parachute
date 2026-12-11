@@ -1,3 +1,4 @@
+import { useOutbox, useSignOutGuard } from "../shell/Outbox";
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
@@ -28,7 +29,9 @@ import NotifySettings from "./NotifySettings";
 import { AskWhose, WhoseLine } from "./Whose";
 import { useParachutes, type ParachuteLine } from "../shell/parachutes";
 import { listHub } from "../shell/homeSettings";
-import { askVault, signOutOf } from "../vault/signInFlow";
+import { askVault, vaultsOn } from "../vault/signInFlow";
+import { outboxSender } from "../vault/outbox";
+import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
 import { copyOf, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
@@ -64,6 +67,8 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // each arrival counts, the screen already open or not (the route stays mounted across ?again= taps)
   const arrival = useLocation().key;
   const more = useRef<HTMLDetailsElement>(null), againButton = useRef<HTMLButtonElement>(null), signOutButton = useRef<HTMLButtonElement>(null);
+  // what hasn't reached this vault yet is asked about before it goes (shell/Outbox.tsx)
+  const guard = useSignOutGuard(signOutVault);
   useEffect(() => {
     if (!again || !more.current) return;
     more.current.open = true;
@@ -106,9 +111,10 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
-            <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
+            <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
+          {guard.sheet}
         </div>
       </details>
       <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>
@@ -126,6 +132,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const [busy, setBusy] = useState<"copy" | "leave" | null>(null);
   const [asking, setAsking] = useState(false);
   const [said, setSaid] = useState("");
+  const unsent = useOutbox().filter((i) => i.vault.key === v.key && isUnsent(i)).length;
   const copy = () => {
     setBusy("copy"); setSaid("");
     // (the most this device can save as one file, asked before the copy is read: device.ts SAVE_MOST)
@@ -146,8 +153,10 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
         <button type="button" className="quiet-button" aria-label={`Leave ${v.vault}`} disabled={busy !== null} onClick={() => setAsking(true)}>Leave</button>
       </div> : <>
         <p className="small">Leave {v.vault}? You can no longer read or change it, on any device. What you wrote stays, under your name.</p>
+        {/* (as the Vault applet's Leave: not while what you wrote here hasn't reached it) */}
+        {unsent > 0 && <p className="small">{unsent === 1 ? "One thing you wrote hasn't" : `${unsent} things you wrote haven't`} reached it yet. Send or discard {unsent === 1 ? "it" : "them"} first. <button type="button" className="quiet-button" onClick={() => void outboxSender().sendNow(v.key)}>Send now</button></p>}
         <div className="vault-acts">
-          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
+          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null || unsent > 0} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
           <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(false)}>Not now</button>
         </div>
       </>}
@@ -288,6 +297,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
   const shown = useShown(vaults);
   // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
   const several = useSeveral();
+  const guard = useSignOutGuard(signOutVault);
   return (
     <main className={`screen settings settings-page settings-${page}`}>
       <Bar title={TITLE[page]} back="/settings" />
@@ -314,11 +324,12 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
                 <ul className="plain vault-rows">{p.vaults.map((v) => <VaultRow key={v.key} v={v} />)}</ul>
                 <VaultsToAdd hub={p.hub} name={said(p, parachutes)} />
                 <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Sign in again</Link> <span className="quiet">(sees which vaults you have there now)</span>{" · "}
-                  <button type="button" className="quiet-button" onClick={() => signOutOf(p.hub, signOutVault)}>Sign out of {said(p, parachutes)}</button></p>
+                  <button type="button" className="quiet-button" onClick={() => guard.ask(vaultsOn(p.hub), said(p, parachutes))}>Sign out of {said(p, parachutes)}</button></p>
               </> : <p className="small">On your list, not signed in on this device. <Link to={`/add?hub=${encodeURIComponent(p.hub)}`} aria-label={`Sign in to ${said(p, parachutes)}`}>Sign in</Link>{" · "}
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
           )) : <p className="quiet">None yet.</p>}
+          {guard.sheet}
         </section>
         {/* the other ways in, as rows: each opens a page of its own */}
         <List label="Another Parachute" hideLabel rows={[

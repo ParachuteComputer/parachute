@@ -9,6 +9,7 @@ import { Drawer } from "../../kit/drawer";
 import { Link, Linked, link } from "../../kit/links";
 import { Figure, Meter, Row, Tag } from "../../kit/parts-figures";
 import { settings, useSettings } from "../../kit/settings";
+import { useQueued } from "../../kit/queued";
 import { setModules } from "./modules";
 
-setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings });
+setModules({ Button, Card, Choice, Days, Drawer, Empty, Field, Fields, Table, Link, Linked, List, Loading, Note, Page, Problem, Record, Said, Search, Tabs, Write, link, toast, useSaved, useTheme, useTranscripts, voiceNote, when, still, Pages, Figure, Tag, Meter, Row, settings, useSettings, useQueued });

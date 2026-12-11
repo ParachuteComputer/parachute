@@ -30,6 +30,8 @@ import { dOf } from "../applet/approvals";
 import { setDevicePick } from "../applet/pickStore";
 import { forgetSaved } from "./saved";
 import { officialCopyOf } from "../applet/parachuteSource";
+import { unsentFor } from "../vault/outbox";
+import { deviceOutbox } from "../vault/outbox/store";
 import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 import { refKey } from "../applet/vaultPick";
@@ -339,6 +341,10 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     invite: (key, name, from, by) => inviteTo(rec(key), name, from, by),
     leave: async (key) => {
       const v = rec(key);
+      // leaving discards what hasn't reached it from here: said first, never dropped unasked (shell/Outbox.tsx)
+      await deviceOutbox().ready();
+      const waiting = unsentFor(v.key).length;
+      if (waiting) throw new Error(`${waiting === 1 ? "One thing you wrote hasn't" : `${waiting} things you wrote haven't`} reached ${v.vault} yet. Send or discard ${waiting === 1 ? "it" : "them"} under Waiting to send, then leave.`);
       const left = await leaveVault(v);
       // the vault's sign-in ended at Cloud with the membership: it is off this device too, with all it left here
       if (left) signOutVault(v);
