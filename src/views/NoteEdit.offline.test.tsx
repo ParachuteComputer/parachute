@@ -15,6 +15,7 @@ import { setWhose } from "../vault/whose";
 import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "../vault/outbox/store";
 import { stopOutbox } from "../vault/outbox";
 import { ulid } from "../vault/outbox/ulid";
+import { pendingWriteAsk } from "../vault/writeAsk";
 
 const bodyRev = (body: string) => createHash("sha256").update(body, "utf8").digest("hex").slice(0, 16);
 
@@ -152,6 +153,22 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     await screen.findByText(/can only read/);
     expect(store.all()).toHaveLength(0);
     expect(((await screen.findByLabelText("The note's words")) as HTMLTextAreaElement).value).toBe("Beans first.\nAsked for, not queued.");
+  });
+
+  it("offline too, a vault this device may only read asks for write and queues nothing", async () => {
+    stubHub();
+    const ro = saveVault({ ...REC, scope: "vault:journal:read" });
+    dropClient(ro.key);
+    openEditor();
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    const offline = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      fireEvent.change(box, { target: { value: "Beans first.\nOffline, asked for." } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByText(/can only read/);
+      expect(store.all()).toHaveLength(0);
+      expect(pendingWriteAsk()).toBe(ro.key);
+    } finally { offline.mockRestore(); }
   });
 
   it("opened again after a restart, still offline, starts from the words queued for it, not the vault's older ones", async () => {
