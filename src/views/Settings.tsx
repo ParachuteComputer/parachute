@@ -2,7 +2,7 @@ import { useOutbox, useSignOutGuard } from "../shell/Outbox";
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
-import { openLinkOut, saveBlobOut, SAVE_MOST } from "../shell/device";
+import { openLinkOut } from "../shell/device";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bar, backOrLauncher } from "../ui/Bar";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
@@ -35,7 +35,7 @@ import { askVault, vaultsOn } from "../vault/signInFlow";
 import { outboxSender } from "../vault/outbox";
 import { unsent as isUnsent } from "../vault/outbox/types";
 import { signOutVault } from "../vault/signOut";
-import { copyOf, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
+import { downloadVault, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
 import BundleChoice from "./BundleChoice";
 import AccountSettings from "./AccountSettings";
@@ -137,8 +137,8 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const unsent = useOutbox().filter((i) => i.vault.key === v.key && isUnsent(i)).length;
   const copy = () => {
     setBusy("copy"); setSaid("");
-    // (the most this device can save as one file, asked before the copy is read: device.ts SAVE_MOST)
-    copyOf(v, "copy", SAVE_MOST).then((b) => saveBlobOut(`${v.vault}.tar`, b)).then(() => setSaid(`A copy of ${v.vault} is in your downloads.`))
+    // (the installed app streams it to disk as it comes, any size: vault/sharing.ts downloadVault)
+    downloadVault(v, "copy", `${v.vault}.tar`).then(() => setSaid(`A copy of ${v.vault} is in your downloads.`))
       .catch((e: unknown) => setSaid(e instanceof Error ? e.message : "No copy made.")).finally(() => setBusy(null));
   };
   const leave = () => {

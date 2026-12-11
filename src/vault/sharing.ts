@@ -9,6 +9,8 @@ import { lastRefreshFailure, refreshOnce, withCurrentToken } from "./client";
 import { endedSaying } from "./failure";
 import { SIGN_IN_AGAIN_WHERE } from "../copy/signInEnded";
 import { findVault, originOf, vaultUrlOf, type VaultRecord } from "./store";
+import { inShell } from "./oauth";
+import { downloadOut, saveBlobOut, type Progress } from "../shell/device";
 
 /** The hub a vault is on, when its account door is there (a box); null for a vault that lives on another host (Cloud). */
 export const sharingHub = (rec: VaultRecord): string | null => (rec.url ? null : originOf(rec.issuer));
@@ -232,40 +234,52 @@ export const endAccess = async (rec: VaultRecord, key: string) => {
 /** Leave a vault someone shared with you (Cloud): your own membership ends; their vault is untouched. */
 export const leaveVault = async (rec: VaultRecord) => (await cloudCall<{ left?: boolean }>(rec, "DELETE", "/membership")).left === true;
 
-/** A copy of everything the person can read in a vault, as the vault's own export (a tar of Markdown files and their
- *  attachments), read with this device's sign-in to it: for a person leaving a vault shared with them ("copy"), and
- *  for Settings › Your account › Download ("download": the words a refusal is said in). A sign-in past its time is
- *  renewed once and the export asked again, as Sharing's calls are (cloudCall): Settings left open half an hour
- *  answered 401 at every tap (the renewal has CLOUD_MS; the export as long as it takes).
- *  `most`: the largest file the caller can save; a larger one is refused before it is read (`code: "too_big"`). */
-export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy", most = Infinity): Promise<Blob> {
-  const f = withCurrentToken(rec.key, fetch);
-  const noun = what === "copy" ? "copy" : "download";
+/** A vault's export (a tar of Markdown files and their attachments), asked with this device's sign-in to it by `ask`
+ *  (the browser's fetch, or the installed app's own download). A sign-in past its time is renewed once and the export
+ *  asked again, as Sharing's calls are (cloudCall): Settings left open half an hour answered 401 at every tap (the
+ *  renewal has CLOUD_MS; the export as long as it takes). Any other refusal is said in the words of what was asked: a
+ *  copy (a person leaving a vault shared with them) or a download (Settings › Your account › Download). */
+async function exported<T extends { status: number }>(rec: VaultRecord, what: "copy" | "download", ask: (token: string) => Promise<T>, letGo: (answer: T) => void = () => {}): Promise<T> {
   const late = () => new Error(`Parachute's sign-in to ${rec.vault} wasn't renewed in time. Try again.`);
-  // (no time limit on the export itself: Cloud builds the whole file before it answers, so a large vault takes long
-  // to begin. A fetch that throws is the network's or the engine's own words: said plainly here.)
-  const ask = (token: string | undefined) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
-    .catch(() => { throw new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); });
-  let res = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
-  if (res.status === 401) {
+  let got = await ask(findVault(rec.key)?.accessToken ?? rec.accessToken);
+  if (got.status === 401) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const fresh = await Promise.race([refreshOnce(rec.key), new Promise<never>((_, no) => { timer = setTimeout(() => no(late()), CLOUD_MS); })]).finally(() => clearTimeout(timer));
-    if (fresh) { void res.body?.cancel().catch(() => {}); res = await ask(fresh); }
+    if (fresh) { letGo(got); got = await ask(fresh); }
     // only a renewal the hub refused is an ended sign-in; one it couldn't be asked for is "try again"
     else if (lastRefreshFailure(rec.key) === "refused") throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
     else throw new Error(`Parachute couldn't renew its sign-in to ${rec.vault} just now. Try again.`);
   }
-  if (res.ok) {
-    const size = Number(res.headers.get("content-length") ?? NaN);
-    const tooBig = (n: number) => Object.assign(new Error(`${rec.vault} is ${Math.ceil(n / (1024 * 1024))} MB, more than the app can save in one file yet (${Math.floor(most / (1024 * 1024))} MB).`), { code: "too_big" });
-    if (size > most) { void res.body?.cancel().catch(() => {}); throw tooBig(size); }
-    const blob = await res.blob();
-    if (blob.size > most) throw tooBig(blob.size);
-    return blob;
-  }
-  if (res.status === 401) throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
-  if (res.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
-  throw new Error(`The ${noun} couldn't be made (${res.status}).`);
+  if (got.status >= 200 && got.status < 300) return got;
+  letGo(got);
+  if (got.status === 401) throw new Error(`${endedSaying(rec)} ${SIGN_IN_AGAIN_WHERE}`);
+  if (got.status === 403) throw new Error(what === "copy" ? "This vault doesn't let you take a copy." : `This sign-in isn't allowed to download ${rec.vault}.`);
+  throw new Error(`The ${what} couldn't be made (${got.status}).`);
+}
+
+/** A copy of everything the person can read in a vault, as the vault's own export, read whole in the browser (the
+ *  browser then saves the Blob itself: `downloadVault`). */
+export async function copyOf(rec: VaultRecord, what: "copy" | "download" = "copy"): Promise<Blob> {
+  const f = withCurrentToken(rec.key, fetch);
+  // (no time limit on the export itself: Cloud builds the whole file before it answers, so a large vault takes long
+  // to begin. A fetch that throws is the network's or the engine's own words: said plainly here.)
+  const ask = (token: string) => f(`${vaultUrlOf(rec)}/api/export`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+    .catch(() => { throw new Error(`Couldn't reach ${rec.vault}. Check your connection and try again.`); });
+  const res = await exported(rec, what, ask, (r) => { void r.body?.cancel().catch(() => {}); });
+  return res.blob();
+}
+
+/** A vault's export saved into the person's Downloads as `name`, of any size: the name it was saved as. In the installed
+ *  app its own side fetches it and streams it to disk as it comes (shell/device.ts `downloadOut`), telling `onProgress`
+ *  how far it is; nothing of it is held here. In a browser, the browser reads it and saves it. */
+export async function downloadVault(rec: VaultRecord, what: "copy" | "download", name: string, onProgress?: (p: Progress) => void): Promise<string> {
+  if (!inShell()) return saveBlobOut(name, await copyOf(rec, what));
+  const url = `${vaultUrlOf(rec)}/api/export`;
+  const ask = (token: string) => downloadOut(url, token, name, onProgress)
+    .then((r) => ("saved" in r ? { status: 200, saved: r.saved } : { status: r.status, saved: "" }))
+    // the app's own side says what went wrong in words (its file can't be written, the connection broke off)
+    .catch((e: unknown) => { throw e instanceof Error ? e : new Error(typeof e === "string" && e ? e : `${name} couldn't be saved.`); });
+  return (await exported(rec, what, ask)).saved;
 }
 
 /** Names already read, per vault and stamp, for this session (a name changes rarely; a new stamp is asked). */
