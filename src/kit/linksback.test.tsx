@@ -48,7 +48,7 @@ describe("Linked, when the person is back", () => {
     expect(container.querySelector("a")?.textContent).toBe(`uni:${LATER}`);
   });
   it("after a round, a link still on its way or new to the list is still asked (review finding 2)", async () => {
-    const A = "uni:01KA3Z9V6B2W8XQJ4M7N5P0R3A", B = "uni:01KA3Z9V6B2W8XQJ4M7N5P0R3B", C = "uni:01KA3Z9V6B2W8XQJ4M7N5P0R3C";
+    const A = "home:01KA3Z9V6B2W8XQJ4M7N5P0R3A", B = "home:01KA3Z9V6B2W8XQJ4M7N5P0R3B", C = "home:01KA3Z9V6B2W8XQJ4M7N5P0R3C";
     let hold: (() => void) | null = null;
     g.parachute = {
       app: { links: async (links: string[]) => {

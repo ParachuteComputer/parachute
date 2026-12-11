@@ -5,7 +5,7 @@
 // `/vault/<name>/view/<idOrPath>`: the note as a page, for anyone when it is published, else with a key):
 //   https://<hub>/vault/<vault>/view/<id>
 // Read, never written by applets:
-//   <vault>:<ULID>             a vault of the person's by its name, and a note's id (`uni:01K…` as Uni writes in chat)
+//   <vault>:<ULID>             a vault of the person's by its name, and a note's id (`home:01K…`, as an AI writes in chat)
 //   [[Path or Title]]          inside a note: a note in the same vault (resolved by the shell)
 //   https://<hub>[/surface/<name> | /app]/v/<vault>/n/<id>    the address Parachute's web app shows for a note
 //   /surface/<name>/v/<vault>/n/<ULID>     the same with no hub (as an agent pastes a path): read as <vault>:<ULID>

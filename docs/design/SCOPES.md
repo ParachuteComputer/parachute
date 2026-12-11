@@ -85,13 +85,13 @@ per-applet tokens would add refreshes, not limits. When an applet needs write wh
 the hub for `vault:<v>:read vault:<v>:write`, keeps the new token and revokes the old one.
 
 - **The card says it first.** An applet whose Allow needs more than the device holds says, above its buttons:
-  *Then your hub (uni.example) asks you to let Parachute change notes in letters: only this vault.*
+  *Then your hub (box.example) asks you to let Parachute change notes in letters: only this vault.*
 - **The Allow counts only when the hub says yes.** The grant is recorded on the way back from the hub
   (`finishStep`), not before; a no, or a hub that gives read where write was asked (the person holds read only there),
   allows nothing and says why.
 - **A change of the person's own** (Save on a new note, a setting) that needs write is stopped before it is sent; one
   sheet says *Let Parachute change notes in kitchen? Parachute only reads kitchen so far …*, **Continue to
-  uni.example** or **Not now**. After the hub's yes they do it again: nothing is saved behind their back.
+  box.example** or **Not now**. After the hub's yes they do it again: nothing is saved behind their back.
 - **Consent is remembered per scope.** Asking again for what the hub already granted this app goes straight through
   with no page (core's `isCoveredByGrant`, Cloud's port of it), as atproto's does.
 

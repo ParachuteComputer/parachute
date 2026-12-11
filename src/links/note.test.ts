@@ -21,7 +21,7 @@ describe("parseNoteRef", () => {
     ["[[Tomato toast#Method|the toast]]", { kind: "wiki", target: "Tomato toast" }],
     [`https://hub.example/surface/parachute/v/kitchen/n/${ID}`, { kind: "address", issuer: "https://hub.example", vault: "kitchen", note: ID }],
     [`http://127.0.0.1:4000/vault/kitchen/view/${ID}`, { kind: "address", issuer: "http://127.0.0.1:4000", vault: "kitchen", note: ID }],
-    // as Uni writes them: the web app's address with a closing slash, and its path with no hub (a vault by its name)
+    // as an AI writes them: the web app's address with a closing slash, and its path with no hub (a vault by its name)
     [`https://hub.example/surface/parachute/v/uni/n/${ID}/`, { kind: "address", issuer: "https://hub.example", vault: "uni", note: ID }],
     [`/surface/parachute/v/uni/n/${ID}`, { kind: "short", vault: "uni", note: ID }],
     [`/surface/notes/v/uni/n/${ID}/`, { kind: "short", vault: "uni", note: ID }],

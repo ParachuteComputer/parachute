@@ -1,7 +1,7 @@
 // A Parachute: one hub a person signs in to once (docs/design/ONE-SIGN-IN.md). What a person types to name one, what the
 // hub says about itself, and the vaults the person may reach there.
 //
-//   "uni.example", "https://uni.example", "https://uni.example/vault/notes"  → the hub at https://uni.example
+//   "box.example", "https://box.example", "https://box.example/vault/notes"  → the hub at https://box.example
 // The hub describes itself at /.well-known/parachute-account (core 0.8, 0.9 and Cloud): its OAuth issuer, its account
 // MCP (where `list-vaults` answers which vaults the person may reach) and where its vaults live.
 import { cleanVaultNames, isLoopback, isVaultName, MAX_VAULTS } from "./address";

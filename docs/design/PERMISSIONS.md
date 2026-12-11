@@ -7,7 +7,7 @@ has a short face and, under **Show details**, every exact line.
 
 ## How it looks (11-19, after Techne's consent page)
 
-One screen, a few rows. At the top, where it comes from ("From your vault journal on uni.example"); an applet from
+One screen, a few rows. At the top, where it comes from ("From your vault journal on box.example"); an applet from
 someone else's vault adds a tinted line: *Not made by you. Only continue if you trust the people who made it.* Each
 row has a mark, a plain name (*Read Journal*, *Write in Journal*, *Act as you on relay.example*, *Small things*), the
 face's own line under it, and **?**, which opens the exact detail: for notes, a table of the folder against Read,
@@ -99,7 +99,7 @@ Now that row's Approve is the same button as a routine row's.
 ## The hub's step
 
 When the person's hub must be asked for more than the device holds of the applet's vault (its manifest adds or changes
-notes, and the app reads that vault only), the card says so above its buttons: *Then your hub (uni.example) asks you to
+notes, and the app reads that vault only), the card says so above its buttons: *Then your hub (box.example) asks you to
 let Parachute change notes in letters: only this vault.* Allow goes to the hub's page, and the grant is kept only when
 the hub says yes ([SCOPES.md](SCOPES.md)). Revoke gives that write back to the hub when nothing else allowed there needs
 it.
