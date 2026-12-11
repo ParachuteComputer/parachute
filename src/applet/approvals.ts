@@ -74,6 +74,8 @@ export function asksHash(subject: Subject, notePath: string, fields: Record<stri
   // device's approval for another one ("other"), and each device's Allow would stop the other's. It is in this
   // device's grant key (grant.ts), and an approval from another device covers it only when its card said it
   // (settingsSection.ts approvalCoversSection), so the card here asks.
+  // Not `offline` either (offline.ts: folders kept on this device, only ones it may read), for the same reason: it is in
+  // this device's grant key, so the card here says it.
   // techne only when declared, as signals (docs/design/TECHNE.md).
   // `left` (discovery.ts): which of these fields the approving device left out of its card and its grant (the vault is
   // someone else's there, or a server is one of its hubs). Only when it left something out, so an approval made where

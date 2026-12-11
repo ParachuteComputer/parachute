@@ -68,7 +68,7 @@ export const IMPORTS_CHANGED_LINE = "This applet's code, or what it imports, cha
 type Row = { mark: string; title: string; line: FaceLine | null; text: string; detail: (props: { vault: string; host?: string; lines: CardLine[] }) => React.ReactNode };
 const folderName = (p: string) => (p ? p.replace(/\/$/, "") : "every folder");
 function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[] {
-  const notes = new Map(grantLines({ ...grant, opens: [], app: [], services: [], reach: [], embedsFrom: [] }, null).map((l, i) => [l.text, grant.allow[i]]));
+  const notes = new Map(grantLines({ ...grant, opens: [], app: [], services: [], reach: [], embedsFrom: [], offline: [] }, null).map((l, i) => [l.text, grant.allow[i]]));
   const rows: Row[] = [];
   for (const l of face.lines) {
     const t = faceText(l);
@@ -98,6 +98,7 @@ function rowsOf(grant: Grant, face: { lines: FaceLine[]; also: string[] }): Row[
       : l.lead.startsWith("Show a count on the bar") ? ["◔", "Show a count on the bar"]
       : l.lead.startsWith("Send the count to") ? ["◔", "Tell your phone while closed"]
       : l.lead.startsWith("Shows a section in Settings") ? ["⊟", "Show a section in Settings"]
+      : l.lead.startsWith("Keeps ") ? ["↓", "Keep offline on this device"]
       : l.lead.startsWith("Asks you first") ? ["✎", "Ask before it acts as you"]
       : l.lead.startsWith("What it reads on Techne") ? ["↗", "Send what it reads on Techne elsewhere"]
       : /someone else|from .* \(someone/.test(t) ? ["⧉", "Show someone else's things"]

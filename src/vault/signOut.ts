@@ -16,6 +16,7 @@ import { deviceSaved, forgetSaved } from "../shell/saved";
 import { OFFICIAL_NAMES, RETIRED } from "../applet/parachuteSource";
 import { appletsNow } from "../applet/useApplets";
 import { discardVault } from "./outbox";
+import { wipeVaultKept } from "./kept/lifecycle";
 
 /** Signing out of a vault ends what its applets were allowed on this device too, and the embeds on its pages or from it;
  *  what those applets saved here (drafts) goes with them. */
@@ -54,7 +55,7 @@ function forgetEditorDrafts(key: string) {
 
 /** What a vault leaves on this device, gone with it: its client, its applets' grants and the embeds from it, what its
  *  applets and Parachute's own saved for it, its "Always" choices, its frame, its home applet, its settings and theme. */
-export const forgetVault = (key: string) => { forgetOwnSaved(key); forgetEditorDrafts(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
+export const forgetVault = (key: string) => { void wipeVaultKept(key).catch(() => {}); forgetOwnSaved(key); forgetEditorDrafts(key); dropClient(key); forgetApplets(key); revokeVaultGrants(key); clearDefaults(key); forgetVaultFrame(key); forgetVaultStart(key); forgetVaultSettings(key); forgetVaultTheme(key); };
 
 /** Sign out of one vault: off this device, and its sign-in ended at the hub. What waited on this device to go there goes
  *  too (vault/outbox): the person was asked first when any of it was unsent (shell/Outbox.tsx useSignOutGuard). A

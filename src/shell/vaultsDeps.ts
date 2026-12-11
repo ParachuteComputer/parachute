@@ -29,6 +29,7 @@ import { subjectOf as approvalSubjectOf, takeBack } from "../applet/approvalStor
 import { dOf } from "../applet/approvals";
 import { setDevicePick } from "../applet/pickStore";
 import { forgetSaved } from "./saved";
+import { revokeAppletKept } from "../vault/kept/lifecycle";
 import { officialCopyOf } from "../applet/parachuteSource";
 import { changeQueuedCreate, queueWrite, unsentFor } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
@@ -276,6 +277,7 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       // the vaults it was given on this device go with it (a pick kept here, where approvals aren't checked)
       if (e) setDevicePick(dOf(approvalSubjectOf(v, noteId, e.manifest.id)), null);
       forgetSaved(subject);
+      void revokeAppletKept(subject).catch(() => {});
       await giveBack(v.key, opts.back());
     },
     async reach(key) {

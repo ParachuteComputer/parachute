@@ -8,6 +8,7 @@ import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
 import { dropKept, keptFetch, writeThrough } from "./readCache";
+import { handleVaultAuthRefused } from "./kept/lifecycle";
 import { forgetWriters } from "./writersKept";
 import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
 
@@ -55,7 +56,10 @@ export function refreshOnce(key: string, fetchImpl?: typeof fetch): Promise<stri
       const now = findVault(key);
       if (now && now.refreshToken !== cur.refreshToken) { refreshFailed.delete(key); return now.accessToken; }
       // the hub answering no (a 4xx to the refresh) is a refusal; anything else (no answer, its own trouble) is not
-      refreshFailed.set(key, refusedRefresh(e) ? "refused" : "unreachable");
+      const refused = refusedRefresh(e);
+      refreshFailed.set(key, refused ? "refused" : "unreachable");
+      // what is kept offline is locked (own vault) or wiped (someone else's) only on the hub's no, not a timeout's
+      if (refused && !/\(408\)/.test((e as Error).message)) void handleVaultAuthRefused(key).catch(() => {});
       return null;
     }
   })().finally(() => refreshing.delete(key));

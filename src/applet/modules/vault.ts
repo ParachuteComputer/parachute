@@ -144,6 +144,44 @@ export type AppletOutbox = {
   /** Called when its items change. */
   subscribe(cb: () => void): () => void;
 };
+/** Applet-scoped Tier-2 kept-folder controls (`vault.keep`, `vault.unkeep`, `vault.kept`). */
+export type AppletKeptFolderStatus = {
+  pathPrefix: string;
+  files: "all" | "none";
+  state: "syncing" | "ready" | "paused_cap" | "locked";
+  syncedAt: number | null;
+  itemCount: number;
+  byteSize: number;
+  skippedFiles: { recordId: string; recordPath: string | null; path: string; size: number; mimeType?: string | null; reason: "over_file_cap" | "vault_cap" }[];
+  lastError: string | null;
+};
+export type AppletKept = {
+  keep(pathPrefix: string, files: "all" | "none"): Promise<AppletKeptFolderStatus>;
+  unkeep(pathPrefix: string): Promise<void>;
+  kept(grantedReadFolders: readonly string[]): Promise<AppletKeptFolderStatus[]>;
+};
+/** Offline Tier-2 local query + kept-file read adapter (vault/kept/localReads.ts). */
+export type LocalVaultReads = {
+  isOffline?(): boolean;
+  /** `whole`: covered by folders read whole at their last sync (so a record not kept there doesn't exist). */
+  hasCoverage(prefixes: readonly string[], whole?: boolean): Promise<boolean>;
+  query(params: {
+    granted: readonly string[];
+    prefixes: readonly string[];
+    tag?: string | null;
+    types?: readonly string[];
+    alsoTag?: string | null;
+    search?: string | null;
+    meta?: readonly [string, string][];
+    orderBy?: string | null;
+    sort?: "asc" | "desc" | null;
+    limit: number;
+    offset: number;
+  }): Promise<{ notes: VaultNote[]; localSearch: boolean }>;
+  getNote(ref: string, granted: readonly string[]): Promise<VaultNote | null>;
+  tags(granted: readonly string[]): Promise<{ name: string; count: number }[]>;
+  file(id: string, storagePath: string, granted: readonly string[]): Promise<{ bytes: ArrayBuffer; type: string } | "not_kept">;
+};
 /** What the live query says: the folder's notes as they are (on each connect), a note new or changed, one gone. */
 export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { remove: string };
 /** What attachRecording says when the note a recording's send began on is gone: removed, or moved where the applet may not change it. */
@@ -208,13 +246,23 @@ const orderable = (v: string) => v === "updated_at" || v === "created_at" || (/^
 const TAG_PAGE = 500;
 const TAG_MAX = 5_000;
 const VAULT_PARAMS = ["include_stats"];
-const json = (status: number, statusText: string, data: unknown): FetchResult => {
+const json = (status: number, statusText: string, data: unknown, extraHeaders?: Record<string, string>): FetchResult => {
   const body = JSON.stringify(data);
   return body.length > MAX_BODY
     ? { status: 413, statusText: "too_large", headers: { "content-type": "application/json" }, body: '{"error":"too_large"}' }
-    : { status, statusText, headers: { "content-type": "application/json" }, body };
+    : { status, statusText, headers: { "content-type": "application/json", ...extraHeaders }, body };
 };
 const fail = (status: number, code: ErrorCode | "not_found" | "method_not_allowed" | "conflict", message?: string) => json(status, code, message ? { error: code, message } : { error: code });
+/** The hub out of reach (no answer, or its gateway's: what the read cache counts as down too), not a bug of ours: a
+ *  TypeError counts only as fetch words it ("Failed to fetch", "Load failed", "NetworkError"). */
+export const isOfflineFailure = (e: unknown): boolean => {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  if (!e || typeof e !== "object") return false;
+  const o = e as { status?: unknown; name?: unknown; message?: unknown };
+  if (o.name === "VaultUnreachableError") return true;
+  if (o.status === 0 || o.status === 502 || o.status === 503 || o.status === 504) return true;
+  return typeof o.message === "string" && /failed to fetch|load failed|networkerror|network error|unreachable|offline|internetdisconnected/i.test(o.message);
+};
 /** A write's refusal in the guide's words (docs/WRITE-AN-APPLET.md): the kit makes them the error's message, so the AI that
  *  wrote the applet learns the cause (11-29 walk: a type the card didn't name came back as "Vault rejected the token"). */
 const NOT_NAMED = "This applet's card doesn't let it give a record that type or tag: name it in fields.opens for this folder";
@@ -316,7 +364,7 @@ const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | n
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox; kept?: AppletKept; local?: LocalVaultReads } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   /** Each note's attachments as the hub listed them in the last 10 s: a note's pictures ask once, not once each. */
@@ -354,14 +402,34 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     return note;
   }
 
+  /** A kept folder's status as an applet sees it: the files skipped there only on records it may read. */
+  const ownStatus = (st: AppletKeptFolderStatus, folders: readonly string[]): AppletKeptFolderStatus =>
+    ({ ...st, skippedFiles: st.skippedFiles.filter((s) => !!s.recordPath && readable(folders, s.recordPath)) });
+
+  class OfflineNotKeptError extends Error { constructor() { super("not on this device"); } }
+
   /** `links`: the folders its links are judged on, when asked with include_links. */
   async function lookup(ref: string, prefixes: string[], content: boolean, ctx: CallCtx, d: Reads = deps, links: readonly string[] | null = null) {
     if (!safeRef(ref)) return null;
     // a path it may not read is none, without asking the hub (an id has no slash): the settings kit asks for
     // Parachute/Settings/<Name> before a legacy Settings/<Name>, and an applet granted only the legacy one gets null at once
     if (ref.includes("/") && !readable(prefixes, ref)) return null;
+    if (opts.local?.isOffline?.()) {
+      const localNote = await opts.local.getNote(ref, prefixes);
+      if (localNote && readable(prefixes, localNote)) return publicNote(localNote, content, links);
+      if (await opts.local.hasCoverage(prefixes, true)) return null;
+    }
     let note: VaultNote;
-    try { note = await getNote(ref, ctx, d, !!links); } catch (e) { if (e instanceof ContractError) throw e; return null; }
+    try { note = await getNote(ref, ctx, d, !!links); } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (opts.local && isOfflineFailure(e)) {
+        const localNote = await opts.local.getNote(ref, prefixes);
+        if (localNote && readable(prefixes, localNote)) return publicNote(localNote, content, links);
+        if (await opts.local.hasCoverage(prefixes, true)) return null;
+        throw new OfflineNotKeptError();
+      }
+      return null;
+    }
     // Scope and tier are judged on the note we got back, not on the key it was asked for by.
     return readable(prefixes, note) ? publicNote(note, content, links) : null;
   }
@@ -402,6 +470,31 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     const byField = orderBy !== "updated_at" && orderBy !== "created_at";
     const links = rawLinks === "true";
     const tag = q.get("tag")?.replace(/^#/, "") || null;
+    const evalLocal = async (): Promise<FetchResult | null> => {
+      if (!opts.local || !(await opts.local.hasCoverage(prefixes))) return null;
+      const res = await opts.local.query({
+        granted,
+        prefixes,
+        tag: types.length ? null : tag,
+        types,
+        alsoTag: types.length ? tag : null,
+        search: search || null,
+        meta,
+        orderBy,
+        sort,
+        limit,
+        offset,
+      });
+      const safe = res.notes.filter((n) => n && n.path && readable(prefixes, n) && codeKindOf(n) === null);
+      return json(200, "OK", safe.map((n) => publicNote(n, content, links ? granted : null)), {
+        "x-parachute-local": "1",
+        ...(res.localSearch ? { "x-parachute-local-search": "1" } : {}),
+      });
+    };
+    if (opts.local?.isOffline?.()) {
+      const localRes = await evalLocal();
+      if (localRes) return localRes;
+    }
     // what the hub is asked: each folder, and with types each folder for each type, the type as the hub's tag (which takes
     // in its subtypes, the tags declared under it: the hub knows them, so which notes are of the type is the hub's answer;
     // a tag asked beside it goes too, both required, so the hub's pages hold only those; the folder is judged here, as
@@ -472,6 +565,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         while (resumes.size > RESUMES_MAX) resumes.delete(resumes.keys().next().value as string);
       }
       if (e instanceof ContractError) throw e;
+      if (opts.local && isOfflineFailure(e)) {
+        const localRes = await evalLocal();
+        if (localRes) return localRes;
+        return fail(502, "failed", "not on this device");
+      }
       // the hub refusing the words (on 0.8, a field it doesn't index): the applet's to fix, not a failure
       return (e as { status?: number })?.status === 400 ? fail(400, "bad_params") : fail(502, "failed");
     }
@@ -497,6 +595,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
    *  own list: a tag only on notes outside the folders isn't named. */
   async function tags(q: URLSearchParams, granted: string[], ctx: CallCtx, d: Reads): Promise<FetchResult> {
     if ([...q.keys()].length) return fail(400, "bad_params");
+    if (opts.local?.isOffline?.() && (await opts.local.hasCoverage(granted))) {
+      return json(200, "OK", await opts.local.tags(granted), { "x-parachute-local": "1" });
+    }
     if (!d.query) return fail(400, "bad_params");
     const counts = new Map<string, number>();
     const seen = new Set<string>();
@@ -516,6 +617,12 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       }
     } catch (e) {
       if (e instanceof ContractError) throw e;
+      if (opts.local && isOfflineFailure(e)) {
+        if (await opts.local.hasCoverage(granted)) {
+          return json(200, "OK", await opts.local.tags(granted), { "x-parachute-local": "1" });
+        }
+        return fail(502, "failed", "not on this device");
+      }
       return fail(502, "failed");
     }
     return json(200, "OK", [...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count })));
@@ -552,81 +659,113 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     if (!types) return fail(400, "bad_params");
     if (types.length || HUB_WORDS.some((k) => q.has(k)) || [...q.keys()].some((k) => META.test(k))) return hubList(q, prefixes, granted, limit, content, ctx, d, types);
     const tagAsked = q.get("tag")?.replace(/^#/, "") || null;
-    // a tag or the notes' content, without a search: one ask per granted folder, the hub filtering by tag (each note
-    // still judged on its own path and tags, as any list is). Read note by note (below) where the host can't.
-    if ((tagAsked || content) && !q.get("search") && d.list) {
-      const got = await (async () => {
+    const searchAsked = q.get("search");
+    if (searchAsked && searchAsked.length > 500) return fail(400, "bad_params");
+    const evalLocalSimple = async (): Promise<FetchResult | null> => {
+      if (!opts.local || !(await opts.local.hasCoverage(prefixes))) return null;
+      const res = await opts.local.query({
+        granted,
+        prefixes,
+        tag: tagAsked,
+        search: searchAsked || null,
+        limit,
+        offset: 0,
+      });
+      const safe = res.notes.filter((n) => n && n.path && readable(prefixes, n) && codeKindOf(n) === null);
+      const headers = { "x-parachute-local": "1", ...(res.localSearch ? { "x-parachute-local-search": "1" } : {}) };
+      if (tagAsked || content || fields) {
+        return json(200, "OK", safe.map((n) => publicNote(n, content)), headers);
+      }
+      return json(200, "OK", safe.map((n) => ({ id: n.id, path: n.path, updatedAt: n.updatedAt ?? null })), headers);
+    };
+    if (opts.local?.isOffline?.()) {
+      const localRes = await evalLocalSimple();
+      if (localRes) return localRes;
+    }
+    try {
+      // a tag or the notes' content, without a search: one ask per granted folder, the hub filtering by tag (each note
+      // still judged on its own path and tags, as any list is). Read note by note (below) where the host can't.
+      if ((tagAsked || content) && !searchAsked && d.list) {
+        const got = await (async () => {
+          const seen = new Set<string>();
+          const out: (VaultNote & { path: string })[] = [];
+          for (const p of prefixes) {
+            ctx.charge(1);
+            for (const n of await d.list!(p, { limit, tag: tagAsked, content })) {
+              if (!n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null || (tagAsked && !(n.tags ?? []).includes(tagAsked))) continue;
+              seen.add(n.id); out.push(n as VaultNote & { path: string });
+            }
+          }
+          return out;
+        })().catch((e: unknown) => { if (e instanceof ContractError) throw e; return null; });
+        if (got) {
+          got.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
+          return json(200, "OK", got.slice(0, limit).map((n) => publicNote(n, content)));
+        }
+      }
+
+      const tag = tagAsked;
+      const search = searchAsked;
+      let rows: { id: string; path: string; updatedAt?: string | null }[];
+      if (search) {
+        const seen = new Set<string>();
+        rows = [];
+        for (const p of prefixes) {
+          ctx.charge(1);
+          for (const h of await d.search(search, limit, p)) {
+            if (h.path && readable(prefixes, h as RecordRef) && !seen.has(h.id)) { seen.add(h.id); rows.push({ id: h.id, path: h.path }); }
+          }
+        }
+      } else if (fields && !tag && !content && d.listFields) {
+        // one ask per granted folder, each note judged on its own path, as any list is
         const seen = new Set<string>();
         const out: (VaultNote & { path: string })[] = [];
         for (const p of prefixes) {
           ctx.charge(1);
-          for (const n of await d.list!(p, { limit, tag: tagAsked, content })) {
-            if (!n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null || (tagAsked && !(n.tags ?? []).includes(tagAsked))) continue;
+          for (const n of await d.listFields(p, limit)) {
+            if (!n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null) continue;
             seen.add(n.id); out.push(n as VaultNote & { path: string });
           }
         }
-        return out;
-      })().catch((e: unknown) => { if (e instanceof ContractError) throw e; return null; });
-      if (got) {
-        got.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
-        return json(200, "OK", got.slice(0, limit).map((n) => publicNote(n, content)));
-      }
-    }
-
-    const tag = q.get("tag")?.replace(/^#/, "") || null;
-    const search = q.get("search");
-    let rows: { id: string; path: string; updatedAt?: string | null }[];
-    if (search) {
-      if (search.length > 500) return fail(400, "bad_params");
-      const seen = new Set<string>();
-      rows = [];
-      for (const p of prefixes) {
-        ctx.charge(1);
-        for (const h of await d.search(search, limit, p)) {
-          if (h.path && readable(prefixes, h as RecordRef) && !seen.has(h.id)) { seen.add(h.id); rows.push({ id: h.id, path: h.path }); }
+        out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
+        return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
+      } else {
+        // one folder-scoped path listing per granted prefix, each row judged on its own path and type (uncharged, as the
+        // one whole-vault listing it replaces was: a plain list costs an applet nothing more for having several folders)
+        const seen = new Set<string>();
+        rows = [];
+        for (const p of prefixes) {
+          for (const r of await d.listPaths(p, LIMITS.maxListNotes)) {
+            if (!r.path || seen.has(r.id) || !readable(prefixes, r as RecordRef) || codeKindOf(r) !== null) continue;
+            seen.add(r.id);
+            rows.push({ id: r.id, path: r.path, updatedAt: r.updatedAt ?? null });
+          }
         }
+        rows.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
       }
-    } else if (fields && !tag && !content && d.listFields) {
-      // one ask per granted folder, each note judged on its own path, as any list is
-      const seen = new Set<string>();
-      const out: (VaultNote & { path: string })[] = [];
-      for (const p of prefixes) {
-        ctx.charge(1);
-        for (const n of await d.listFields(p, limit)) {
-          if (!n.path || seen.has(n.id) || !readable(prefixes, n) || codeKindOf(n) !== null) continue;
-          seen.add(n.id); out.push(n as VaultNote & { path: string });
+      if (tag || content || fields) {
+        // Tags and bodies need the notes themselves (the deps expose no tag filter, so
+        // this is a bounded scan): read at most maxScan, charge each read, judge scope again on what comes back.
+        const out: Record<string, unknown>[] = [];
+        for (const r of rows.slice(0, LIMITS.maxScan)) {
+          if (out.length >= limit) break;
+          let note: VaultNote;
+          try { note = await getNote(r.id, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; continue; }
+          if (!readable(prefixes, note) || (tag && !(note.tags ?? []).includes(tag))) continue;
+          out.push(publicNote(note, content));
         }
+        return json(200, "OK", out);
       }
-      out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
-      return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
-    } else {
-      // one folder-scoped path listing per granted prefix, each row judged on its own path and type (uncharged, as the
-      // one whole-vault listing it replaces was: a plain list costs an applet nothing more for having several folders)
-      const seen = new Set<string>();
-      rows = [];
-      for (const p of prefixes) {
-        for (const r of await d.listPaths(p, LIMITS.maxListNotes)) {
-          if (!r.path || seen.has(r.id) || !readable(prefixes, r as RecordRef) || codeKindOf(r) !== null) continue;
-          seen.add(r.id);
-          rows.push({ id: r.id, path: r.path, updatedAt: r.updatedAt ?? null });
-        }
+      return json(200, "OK", rows.slice(0, limit).map((r) => ({ id: r.id, path: r.path, updatedAt: r.updatedAt ?? null })));
+    } catch (e) {
+      if (e instanceof ContractError) throw e;
+      if (opts.local && isOfflineFailure(e)) {
+        const localRes = await evalLocalSimple();
+        if (localRes) return localRes;
+        return fail(502, "failed", "not on this device");
       }
-      rows.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
+      throw e;
     }
-    if (tag || content || fields) {
-      // Tags and bodies need the notes themselves (the deps expose no tag filter, so
-      // this is a bounded scan): read at most maxScan, charge each read, judge scope again on what comes back.
-      const out: Record<string, unknown>[] = [];
-      for (const r of rows.slice(0, LIMITS.maxScan)) {
-        if (out.length >= limit) break;
-        let note: VaultNote;
-        try { note = await getNote(r.id, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; continue; }
-        if (!readable(prefixes, note) || (tag && !(note.tags ?? []).includes(tag))) continue;
-        out.push(publicNote(note, content));
-      }
-      return json(200, "OK", out);
-    }
-    return json(200, "OK", rows.slice(0, limit).map((r) => ({ id: r.id, path: r.path, updatedAt: r.updatedAt ?? null })));
   }
 
   // a write of its own: the notes it keeps for its lists going on may be older now, so those lists read from the start
@@ -999,6 +1138,59 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
         async run() { await opts.outbox?.ready?.().catch(() => {}); return opts.outbox?.mine() ?? []; },
       },
+      // vault.keep({pathPrefix, files?}): mark a folder inside this applet's read grants as kept offline on this device.
+      keep: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["pathPrefix", "files"])) return { ok: false };
+          const pathPrefix = typeof p.pathPrefix === "string" && !hasHidden(p.pathPrefix) ? safePrefix(p.pathPrefix) : null;
+          if (!pathPrefix) return { ok: false };
+          const files = p.files === undefined ? "none" : p.files === "all" || p.files === "none" ? p.files : null;
+          if (!files) return { ok: false };
+          return { ok: true, value: { pathPrefix, files } };
+        },
+        async run({ pathPrefix, files }: { pathPrefix: string; files: "all" | "none" }, scopes, ctx) {
+          if (!opts.kept) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no folders offline");
+          const folders = scopes["vault.read"] ?? [];
+          if (!folderWithin(folders, pathPrefix) || !canSealedAppletRead(pathPrefix)) {
+            throw new ContractError(ERROR_CODES.outOfScope, "it may keep only a folder it reads");
+          }
+          ctx.charge(1);
+          try { return ownStatus(await opts.kept.keep(pathPrefix, files), folders); } catch (e) {
+            // the person's off switch (vault/kept KeepTurnedOff): said in words the applet's author can act on
+            if (e instanceof Error && e.name === "KeepTurnedOff") throw new ContractError(ERROR_CODES.notGranted, e.message);
+            throw e;
+          }
+        },
+      },
+      // vault.unkeep({pathPrefix}): stop keeping a folder for this applet (preserved if another applet or user keeps it).
+      unkeep: {
+        cap: "vault.read",
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["pathPrefix"])) return { ok: false };
+          const pathPrefix = typeof p.pathPrefix === "string" && !hasHidden(p.pathPrefix) ? safePrefix(p.pathPrefix) : null;
+          if (!pathPrefix) return { ok: false };
+          return { ok: true, value: { pathPrefix } };
+        },
+        // no scope check: it only lets go of its own keep (another's stays), and says nothing either way; a folder it
+        // read before a newer card narrowed its reads can still be let go
+        async run({ pathPrefix }: { pathPrefix: string }, _scopes, ctx) {
+          if (!opts.kept) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no folders offline");
+          ctx.charge(1);
+          await opts.kept.unkeep(pathPrefix);
+          return { ok: true };
+        },
+      },
+      // vault.kept(): kept folders inside this applet's own read grants.
+      kept: {
+        cap: "vault.read",
+        validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
+        async run(_v: null, scopes) {
+          if (!opts.kept) return [];
+          const folders = scopes["vault.read"] ?? [];
+          return (await opts.kept.kept(folders)).map((st) => ownStatus(st, folders));
+        },
+      },
       watch: {
         cap: "vault.read",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["pathPrefix"]) && typeof p.pathPrefix === "string" && p.pathPrefix.length <= 300 && safeRef(p.pathPrefix) && !hasHidden(p.pathPrefix)
@@ -1188,19 +1380,60 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["id", "path"]) && typeof p.id === "string" && safeRef(p.id) && typeof p.path === "string"
           ? { ok: true, value: { id: p.id, path: p.path } } : { ok: false }),
         // no more reach than a read: a picture the hub lists as attached to a note in its folders, judged on the note
-        // as the hub gives it back (whatever it was asked for by), under the sign-in its reads use
+        // as the hub gives it back (whatever it was asked for by), under the sign-in its reads use; when offline, served
+        // from kept file bytes after enforcing the exact same scope and attachment checks.
         async run({ id, path }: FileParams, scopes, ctx) {
           // each call costs one, as vaults.file does: the bytes are read every time, whatever is kept
           ctx.charge(1);
           const want = storagePath(path);
           if (!want) throw notAttached();
+          const granted = scopes["vault.read"] ?? [];
+          const tryLocal = async () => {
+            if (!opts.local) return null;
+            const res = await opts.local.file(id, want, granted);
+            if (res === "not_kept") return null;
+            return res;
+          };
+          if (opts.local?.isOffline?.()) {
+            const localHit = await tryLocal();
+            if (localHit) return localHit;
+            if (!deps.attachments || !deps.file) throw new ContractError(ERROR_CODES.failed, "not on this device");
+          }
           if (!deps.attachments || !deps.file) throw new ContractError(ERROR_CODES.notGranted, "this screen hands over no files");
           let note: VaultNote;
-          try { note = await getNote(id, ctx); } catch (e) { if (e instanceof ContractError) throw e; throw notAttached(); }
-          if (!readable(scopes["vault.read"] ?? [], note)) throw notAttached();
+          try { note = await getNote(id, ctx); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            if (opts.local && isOfflineFailure(e)) {
+              const localHit = await tryLocal();
+              if (localHit) return localHit;
+              throw new ContractError(ERROR_CODES.failed, "not on this device");
+            }
+            throw notAttached();
+          }
+          if (!readable(granted, note)) throw notAttached();
           let list: unknown[];
-          try { list = await lists(note.id, () => ctx.charge(1)); } catch (e) { if (e instanceof ContractError) throw e; throw new ContractError(ERROR_CODES.failed); }
-          return attachedMedia(want, list, (p) => deps.file!(p), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)));
+          try { list = await lists(note.id, () => ctx.charge(1)); } catch (e) {
+            if (e instanceof ContractError) throw e;
+            if (opts.local && isOfflineFailure(e)) {
+              const localHit = await tryLocal();
+              if (localHit) return localHit;
+              throw new ContractError(ERROR_CODES.failed, "not on this device");
+            }
+            throw new ContractError(ERROR_CODES.failed);
+          }
+          // the download itself reaching no one (attachedMedia says it as `failed`): marked here, before it is worded
+          let unreached = false;
+          try {
+            return await attachedMedia(want, list, (p) => deps.file!(p).catch((e: unknown) => { if (isOfflineFailure(e)) unreached = true; throw e; }), (e) => (e instanceof ContractError ? e : new ContractError(ERROR_CODES.failed)));
+          } catch (e) {
+            if (opts.local && (unreached || isOfflineFailure(e))) {
+              const localHit = await tryLocal();
+              if (localHit) return localHit;
+              throw new ContractError(ERROR_CODES.failed, "not on this device");
+            }
+            if (e instanceof ContractError) throw e;
+            throw new ContractError(ERROR_CODES.failed);
+          }
         },
       },
       fetch: {
@@ -1252,6 +1485,7 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
             }
             return notFound();
           } catch (e) {
+            if (e instanceof OfflineNotKeptError) return fail(502, "failed", "not on this device");
             if (e instanceof ContractError && e.code === ERROR_CODES.rateLimited) return fail(429, "rate_limited");
             return fail(502, "failed");
           }

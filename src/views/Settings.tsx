@@ -14,6 +14,8 @@ import { useVaults } from "../vault/hooks";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { siteOf } from "../vault/site";
 import AppletSettings from "./AppletSettings";
+import StorageSettings from "./StorageSettings";
+import { deviceKept, formatBytes, keptBytes as keptBytesOf } from "../vault/kept";
 import FrameSettings from "./FrameSettings";
 import { homeVault, readFrameRecord, useFrameSource } from "../shell/frameSource";
 import ThemeSettings from "./ThemeSettings";
@@ -243,10 +245,10 @@ const said = (p: ParachuteLine, all: readonly ParachuteLine[] = []) => (p.home ?
 
 /** Settings' pages (T-476 coherence, call 2; docs/NAVIGATION.md, "Where Settings lives"): a short list, each row a page
  *  with its own address, saying what is set there now. Back from a page is Settings, a reload and a link land on it. */
-export const SETTINGS_PAGES = ["you", "look", "vaults", "ai", "applets", "account", "device", "about"] as const;
+export const SETTINGS_PAGES = ["you", "look", "vaults", "ai", "applets", "storage", "account", "device", "about"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 const TITLE: Record<SettingsPage, string> = {
-  you: "You", look: "Look", vaults: "Vaults", ai: "Your AI", applets: "Applets", account: "Your account", device: "This device", about: "About and updates",
+  you: "You", look: "Look", vaults: "Vaults", ai: "Your AI", applets: "Applets", storage: "Storage", account: "Your account", device: "This device", about: "About and updates",
 };
 /** Where an older address's part of Settings is now (`/settings#account`, the update line's `#s-updates`). */
 const OLD_PARTS: Record<string, SettingsPage> = { "#account": "account", "#g-account": "account", "#s-updates": "about", "#g-updates": "about", "#s-look": "look" };
@@ -263,6 +265,10 @@ export default function Settings() {
   const home = homeVault(vaults);
   const cloud = onCloud(home);
   const navigate = useNavigate();
+  const keptStore = deviceKept();
+  useSyncExternalStore(keptStore.subscribe, keptStore.version);
+  useEffect(() => { void keptStore.ready(); }, [keptStore]);
+  const keptBytes = keptBytesOf(keptStore.allFolders());
   // an older address of a part of Settings, kept by links already out there: its page, in its place
   if (!page && OLD_PARTS[hash]) return <Navigate to={`/settings/${OLD_PARTS[hash]}`} replace />;
   if (page !== undefined && !(SETTINGS_PAGES as readonly string[]).includes(page)) return <Navigate to="/settings" replace />;
@@ -274,6 +280,7 @@ export default function Settings() {
       { p: "vaults", aside: vaults.length ? vaults.slice(0, 2).map((v) => v.vault).join(", ") + (vaults.length > 2 ? ` +${vaults.length - 2}` : "") : undefined },
       { p: "ai" },
       { p: "applets" },
+      { p: "storage", aside: keptBytes > 0 ? formatBytes(keptBytes) : undefined },
       { p: "account", show: cloud },
       { p: "device", show: shown.security || inShell() },
       { p: "about", aside: `Parachute ${__APP_VERSION__}` },
@@ -359,6 +366,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
           <BundleSections vaults={vaults} />
         </Group>
       </>}
+      {page === "storage" && <Group id="g-storage" title="Storage"><StorageSettings /></Group>}
       {/* on Parachute Cloud only (AccountSettings: hidden elsewhere, and the group with it) */}
       {page === "account" && <Group id="g-account" title="Your account"><AccountSettings /></Group>}
       {/* (what shows when the page has nothing of its own here: a line, never a blank page; read again as Cloud or the

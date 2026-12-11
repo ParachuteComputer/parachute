@@ -12,6 +12,7 @@ import { hostLine, serviceLines, servicesKeyPart, type LineOptions, type Service
 import { signalLines, signalsKeyPart, type Signal } from "./signals.ts";
 import { settingsKeyPart, settingsLine, type SettingsSection } from "./settingsSection.ts";
 import { techneKeyPart, techneLines, techneOutLine, type Techne } from "./techne.ts";
+import { offlineKeyPart, offlineLines, type OfflineKeep } from "./offline.ts";
 
 /** The card's line for a page whose embeds come from someone else's vaults ("techne at techne.example"). */
 export function embedsLine(from: readonly string[]): string | null {
@@ -45,15 +46,17 @@ export type Grant = {
   techne?: Techne;
   /** `pick: "one"`: across vaults, one vault at a time (vaultPick.ts): on its card, and in its key, only when declared. */
   pickOne?: boolean;
+  /** Folders kept offline on this device (offline.ts): on its card, and in its key, only when declared. */
+  offline?: OfflineKeep[];
 };
 
 /** How long a grant lasts before the card comes back. */
 export const GRANT_DAYS = 365;
 export const grantExpiry = (from: Date): Date => new Date(from.getTime() + GRANT_DAYS * 86_400_000);
 
-export const grantOf = (m: Manifest, vault: string, opens: readonly Opens[], app: readonly AppWord[] = [], services: readonly Service[] = [], signals: readonly Signal[] = [], settings?: SettingsSection | null, techne?: Techne | null, pickOne = false): Grant =>
+export const grantOf = (m: Manifest, vault: string, opens: readonly Opens[], app: readonly AppWord[] = [], services: readonly Service[] = [], signals: readonly Signal[] = [], settings?: SettingsSection | null, techne?: Techne | null, pickOne = false, offline: readonly OfflineKeep[] = []): Grant =>
   ({ applet: { id: m.id, name: m.name }, vault, allow: m.allow.map((r) => ({ path: r.path, verbs: [...r.verbs] })), opens: opens.map((o) => ({ ...o })), app: [...app], ...(services.length ? { services: services.map((s) => ({ ...s })) } : {}), ...(m.reach?.length ? { reach: [...m.reach] } : {}),
-    ...(signals.length ? { signals: signals.map((s) => ({ ...s })) } : {}), ...(settings ? { settings: { ...settings } } : {}), ...(techne ? { techne: { at: techne.at, can: [...techne.can], ...(techne.circles ? { circles: techne.circles.map((c) => ({ ...c })) } : {}) } } : {}), ...(pickOne ? { pickOne: true } : {}) });
+    ...(signals.length ? { signals: signals.map((s) => ({ ...s })) } : {}), ...(settings ? { settings: { ...settings } } : {}), ...(techne ? { techne: { at: techne.at, can: [...techne.can], ...(techne.circles ? { circles: techne.circles.map((c) => ({ ...c })) } : {}) } } : {}), ...(pickOne ? { pickOne: true } : {}), ...(offline.length ? { offline: offline.map((k) => ({ ...k })) } : {}) });
 
 /** A note's path as a rule may judge it: plain segments only, no percent-encoded dot, slash, backslash or percent. */
 const plainPath = (path: unknown): path is string => typeof path === "string" && !/%(?:2e|2f|5c|25)/i.test(path) && inScope([""], path);
@@ -103,6 +106,7 @@ export function grantLines(g: Grant, ownFolder: string | null, keyring: LineOpti
   // what it reads as the person on Techne could leave through a server it declares: said, as for its notes
   if (g.techne?.can.includes("read") && g.services?.length) out.push(techneOutLine([...new Set(g.services.map(hostLine))]));
   out.push(...signalLines(g.signals ?? []));
+  if (g.offline?.length) out.push(...offlineLines(g.offline));
   if (g.settings) out.push(settingsLine(g.settings, g.applet.name));
   const page = embedsLine(g.embedsFrom ?? []);
   if (page) out.push({ text: page, stress: true });
@@ -138,7 +142,9 @@ export function grantKey(g: Grant, notePath: string): Promise<string> {
   const techne = techneKeyPart(g.techne);
   // only when it declares `pick: "one"`: every other key stays as it was
   const pick = g.pickOne ? "one" : undefined;
-  return sha256Hex(canonical({ v: 3, note: stripHashExt(notePath), applet: g.applet.id, vault: g.vault, allow, opens, app, embeds, services, reach, signals, settings, techne, pick }));
+  // only when it declares `offline.keep`: every other key stays as it was
+  const offline = offlineKeyPart(g.offline);
+  return sha256Hex(canonical({ v: 3, note: stripHashExt(notePath), applet: g.applet.id, vault: g.vault, allow, opens, app, embeds, services, reach, signals, settings, techne, pick, offline }));
 }
 
 /** "9b13 b2ae": the first eight digits of the key, to tell two cards apart. */

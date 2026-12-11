@@ -7,6 +7,11 @@ import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../apple
 import { deviceGrants, subjectOf } from "../applet/grants";
 import { takeBack } from "../applet/approvalStore";
 import { forgetSaved } from "../shell/saved";
+import { revokeAppletKept } from "../vault/kept/lifecycle";
+import { deviceKept, keepAndSync, stopKeptWatch, type FilesMode } from "../vault/kept";
+import { folderWithin, safePrefix } from "../applet/contract";
+import { canSealedAppletRead } from "../applet/tiers";
+import { folderSummaryLine } from "./StorageSettings";
 import { useApplets } from "../applet/useApplets";
 import { listVaults, type VaultRecord } from "../vault/store";
 import { embedSubjectParts } from "../applet/embeds";
@@ -65,6 +70,68 @@ function DefaultsIn({ rec }: { rec: VaultRecord }) {
   ))}</>;
 }
 
+/** Kept offline folder toggles for one allowed applet (shows live size, e.g. "Books/ · 14 items · 12.4 MB"). */
+function AppletKeptFolders({ rec, subject, entry }: { rec: VaultRecord; subject: string; entry: AppletEntry }) {
+  const store = deviceKept();
+  useSyncExternalStore(store.subscribe, store.version);
+  useEffect(() => { void store.ready(); }, [store]);
+
+  // what its card declares (offline.keep) and what it keeps now (vault.keep): each a folder it may keep
+  const declared = new Map<string, FilesMode>((entry.offline ?? []).map((k) => [k.folder, k.files]));
+  const keptByThis = store.foldersForVault(rec.key).filter((f) => f.keepers.includes(subject)).map((f) => f.pathPrefix);
+  // and what the person turned off for it, so it can be turned on again here
+  // what it may turn on again: only folders its card still lets it read
+  const reads = entry.manifest.allow.filter((r) => r.verbs.includes("read")).map((r) => r.path);
+  const canKeep = (p: string) => safePrefix(p) === p && canSealedAppletRead(p) && folderWithin(reads, p);
+  const allPrefixes = [...new Set([...declared.keys(), ...keptByThis, ...store.disabledFor(subject).filter(canKeep)])].filter((p) => safePrefix(p) === p && canSealedAppletRead(p)).sort();
+  if (!allPrefixes.length) return null;
+
+  return (
+    <ul className="plain applet-kept" aria-label={`Offline folders for ${entry.manifest.name}`}>
+      {allPrefixes.map((prefix) => {
+        const folder = store.getFolder(rec.key, prefix);
+        const active = !!folder && folder.keepers.includes(subject);
+        const filesMode: FilesMode = declared.get(prefix) ?? folder?.filesMode ?? "none";
+        const toggle = async (on: boolean) => {
+          if (on) {
+            await store.setManifestKeepDisabled(subject, prefix, false);
+            await keepAndSync({ rec, pathPrefix: prefix, filesMode, keeper: subject });
+          } else {
+            // off stays off: neither its card's offline.keep nor its own vault.keep brings it back
+            await store.setManifestKeepDisabled(subject, prefix, true);
+            if (await store.unkeepFolder(rec.key, prefix, subject)) stopKeptWatch(rec.key, prefix);
+          }
+        };
+        const status = folder?.lastError
+          ? ` · Couldn't sync: ${folder.lastError}`
+          : folder?.state === "locked"
+          ? " · Locked"
+          : folder?.state === "paused_cap"
+          ? " · Paused (storage limit)"
+          : folder?.state === "syncing"
+          ? " · Syncing…"
+          : "";
+        return (
+          <li key={prefix} className="line">
+            <label className="small applet-kept-toggle">
+              <input
+                type="checkbox"
+                checked={active}
+                aria-label={`Keep ${prefix} offline for ${entry.manifest.name}`}
+                onChange={(e) => void toggle(e.target.checked).catch(() => {})}
+              />{" "}
+              <span>
+                {active && folder ? folderSummaryLine(folder) : `Keep ${prefix} offline`}
+                {active && status ? <span className="quiet">{status}</span> : null}
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }) {
   const applets = useApplets(rec, false);
   const several = useSeveral();
@@ -74,7 +141,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
   // device, and the one left in the home vault never allows it here again
   const revoke = (subject: string, id: string, a: { manifest: { id: string; name: string } } | undefined) => void (async () => {
     const told = await takeBack(rec, id, a?.manifest.name ?? "this applet", a?.manifest.id ?? null);
-    grants.revoke(subject); techne.forget(subject); forgetSaved(subject); if (a) setDevicePick(dOf(approvalSubject(rec, id, a.manifest.id)), null); setSaid(told); onChange(); void giveBack(rec.key, "/settings/applets");
+    grants.revoke(subject); techne.forget(subject); forgetSaved(subject); void revokeAppletKept(subject).catch(() => {}); if (a) setDevicePick(dOf(approvalSubject(rec, id, a.manifest.id)), null); setSaid(told); onChange(); void giveBack(rec.key, "/settings/applets");
   })();
   // from the grants themselves, so a grant whose applet is gone from the vault can still be revoked
   const subjects = grants.subjects().filter((s) => s.startsWith(subjectOf(rec.key, "")));
@@ -87,6 +154,7 @@ function AllowedIn({ rec, onChange }: { rec: VaultRecord; onChange: () => void }
         <span>{a ? <><span aria-hidden="true"><Glyph g={a.manifest.glyph} /></span> <strong>{a.manifest.name}</strong></> : <strong>An applet no longer in the vault</strong>} <span className="quiet">in {rec.vault}{r?.grantedAt ? `, since ${day(r.grantedAt)}` : ""}</span></span>
         <button type="button" className="quiet-button" onClick={() => revoke(subject, id, a)}>Revoke</button>
         {a && (a.services.length > 0 || a.servicesError) && <AppletServices subject={subject} entry={a} />}
+        {a && <AppletKeptFolders rec={rec} subject={subject} entry={a} />}
         {a && asksVaults(a.app) && several && <ReachLine subject={approvalSubject(rec, id, a.manifest.id)} name={a.manifest.name} own={refOf(rec)} href={`/v/${encodeURIComponent(rec.key)}/a/${encodeURIComponent(id)}`} one={!!a.pickOne} />}
         {a?.techne && <TechneHeld rec={rec} subject={subject} entry={a} />}
         {a?.techneError && <p className="quiet applet-techne">It reaches nothing on Techne: {a.techneError}.</p>}
