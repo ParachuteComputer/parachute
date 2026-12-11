@@ -141,7 +141,7 @@ export function startKept(store: KeptStore = deviceKept()): KeptSync {
         seenTokens.set(v.key, v.accessToken);
         void store.unlockVault(v.key).then((unlocked) => {
           if (unlocked) void engine.syncAll(v.key);
-        });
+        }, () => { /* the store busy: unlocked at the next sign-in */ });
       }
     }),
   );
