@@ -15,7 +15,7 @@ import { setWhose } from "../vault/whose";
 import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "../vault/outbox/store";
 import { stopOutbox } from "../vault/outbox";
 import { ulid } from "../vault/outbox/ulid";
-import { pendingWriteAsk } from "../vault/writeAsk";
+import { clearWriteAsk, pendingWriteAsk } from "../vault/writeAsk";
 
 const bodyRev = (body: string) => createHash("sha256").update(body, "utf8").digest("hex").slice(0, 16);
 
@@ -161,6 +161,7 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     dropClient(ro.key);
     openEditor();
     const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    clearWriteAsk();
     const offline = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {
       fireEvent.change(box, { target: { value: "Beans first.\nOffline, asked for." } });
