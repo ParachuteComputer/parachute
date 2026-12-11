@@ -30,6 +30,7 @@ import { keysHere, useKey } from "../key/key";
 import HostedStart, { AddedVault } from "../views/HostedStart";
 import { hostedNow, readHosted, type Hosted } from "../vault/hosted";
 import { inShell } from "../vault/oauth";
+import { startOutbox } from "../vault/outbox";
 import BottomBar from "./BottomBar";
 import { keptId, KeptApplets } from "./kept";
 import { atFirstEntry, noteEntry, setHomeNamer } from "../ui/history";
@@ -53,6 +54,8 @@ setHomeNamer(() => { const b = openBundleNow(); return b.look !== "notes" ? "App
 function Taps() {
   const location = useLocation();
   useEffect(() => installTapListener(), []);
+  // what waits on this device to go to a vault is sent for the life of the app, wherever the person is (vault/outbox)
+  useEffect(() => { startOutbox(); }, []);
   // notifications while the app is closed follow the grants (services/notify.ts): sent at start, on every change, and
   // when the app comes back to the front
   useEffect(() => {

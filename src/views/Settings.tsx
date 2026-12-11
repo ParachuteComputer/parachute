@@ -1,3 +1,4 @@
+import { useSignOutGuard } from "../shell/Outbox";
 import UpdateSettings from "./UpdateSettings";
 import { HomeUnreached } from "./HomeChoice";
 import { OWN } from "../shell/updates";
@@ -64,6 +65,8 @@ function VaultRow({ v }: { v: VaultRecord }) {
   // each arrival counts, the screen already open or not (the route stays mounted across ?again= taps)
   const arrival = useLocation().key;
   const more = useRef<HTMLDetailsElement>(null), againButton = useRef<HTMLButtonElement>(null), signOutButton = useRef<HTMLButtonElement>(null);
+  // what hasn't reached this vault yet is asked about before it goes (shell/Outbox.tsx)
+  const guard = useSignOutGuard(signOutVault);
   useEffect(() => {
     if (!again || !more.current) return;
     more.current.open = true;
@@ -106,9 +109,10 @@ function VaultRow({ v }: { v: VaultRecord }) {
           <div className="vault-acts">
             {giveable && <button type="button" className="quiet-button" aria-label={`Read only: ${v.vault}`} onClick={() => { forgetOwnWrite(v); void giveBack(v.key, "/settings/vaults"); }}>Read only</button>}
             <button ref={againButton} type="button" className="quiet-button" aria-label={`Sign in again to ${v.vault}`} onClick={() => void askVault(v, heldLevel(v) ?? "read", "open", "/settings/vaults").then((u) => goTo(u), () => undefined)}>Sign in again</button>
-            <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => signOutVault(v)}>Sign out</button>
+            <button ref={signOutButton} type="button" className="quiet-button" aria-label={`Sign out of ${v.vault}`} onClick={() => guard.ask(v)}>Sign out</button>
           </div>
           {sharesByEmail(v) && whose !== "mine" && <SharedWithYou v={v} />}
+          {guard.sheet}
         </div>
       </details>
       <Link className="quiet-button" to={`/v/${encodeURIComponent(v.key)}`} aria-label={`Open ${v.vault}`}>Open</Link>

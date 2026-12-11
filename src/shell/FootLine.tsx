@@ -1,4 +1,5 @@
 // The one line above the bar. A recording going on this device comes first (RecordingLine.tsx: the microphone is on).
+// Then a newer build; then, while anything waits to be sent to a vault, its quiet count (Outbox.tsx, T-679).
 // Else a newer build, said once (shell/updates.ts): Download (on a Mac or a Linux AppImage that updates in place, Restart), or Later (until a
 // later build). Where it installs in place it then says how the download goes, when Android is asking or the Mac
 // restarts, and that an update didn't install (Why: Settings → Updates, which says the same at length, and what this
@@ -9,6 +10,7 @@ import { builtOn, download, laterAt, putOff, share, useInstall, useUpdate, useUp
 import RecordingLine, { useRecordingWatch } from "./RecordingLine";
 import { useLive, useSheetRecording } from "./recorder";
 import { plainSubject } from "../services/shellNative";
+import { OutboxLine } from "./Outbox";
 
 /** The one line above the bar: a recording going on this device (it comes first: the microphone is on), else a newer
  *  build. */
@@ -20,7 +22,10 @@ export default function FootLine() {
   const recording = going && !(sheet && plainSubject(going.subject) === plainSubject(sheet)) ? going : null;
   const [kept, setKept] = useState(false);
   useEffect(() => { if (!kept) return; const t = setTimeout(() => setKept(false), 4000); return () => clearTimeout(t); }, [kept]);
-  return recording || (kept && !going) ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <UpdateLine />;
+  // an update said takes the line; else what waits to be sent (Outbox.tsx), when anything does
+  const u = useUpdate();
+  const updating = u.kind === "offer" && laterAt() < u.offer.at;
+  return recording || (kept && !going) ? <RecordingLine live={recording} onKept={() => setKept(true)} /> : <><UpdateLine />{!updating && <OutboxLine />}</>;
 }
 
 function UpdateLine() {
