@@ -20,6 +20,7 @@ pub mod media;
 pub mod notify;
 pub mod pairing;
 pub mod saved;
+pub mod outbox;
 pub mod services;
 
 use tauri::{Runtime, Url};
@@ -248,6 +249,11 @@ fn commands<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Syn
         saved::saved_file_get,
         saved::saved_file_drop,
         saved::saved_file_keys,
+        outbox::outbox_list,
+        outbox::outbox_put,
+        outbox::outbox_drop,
+        outbox::outbox_blob_put,
+        outbox::outbox_blob_get,
         approve::approval_sign,
         approve::passcode_set,
         levels::levels_status,

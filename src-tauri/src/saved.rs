@@ -125,7 +125,7 @@ fn key_file(dir: &Path, subject: &str, key: &str) -> PathBuf {
 fn key_ok(k: &str) -> bool {
     !k.is_empty() && k.chars().count() <= 100
 }
-fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn synced_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     let done = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
