@@ -891,7 +891,8 @@ export default function AppletScreen() {
   const vaultsModule = useMemo(() => (rec && entry && (entry.app.includes("vaults") || entry.app.includes("sharing"))
     ? createVaultsModule(entry.app, vaultsDeps({ confirm: (q) => sheetsRef.current.confirm(q), emit: (event, data) => sessionNow.current?.sendEvent(event, data), back: () => window.location.pathname + window.location.search,
       // what it manages is its own, and a key's secret is shown on the shell's sheet (vault/manage.ts, ShellSheets.tsx)
-      applet: subjectOf(rec.key, entry.noteId), reveal: (k) => sheetsRef.current.reveal(k),
+      applet: subjectOf(rec.key, entry.noteId), appletName: entry.manifest.name, reveal: (k) => sheetsRef.current.reveal(k),
+      go: (path: string) => navRef.current(path), tapped: () => tappingIn(() => frameEl.current),
       // only the vaults it was given (docs/ACCESS.md proposal 5), asked at each call; and the shell's sheet to change
       // that, during a tap in it (`vaults.ask`)
       given: pickNow.given,

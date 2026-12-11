@@ -31,7 +31,7 @@ declare module "parachute" {
   /** One of its writes kept on this device until its vault can be reached (`vault.queue`). `state`: waiting, sending,
    *  needs-sign-in, conflict (changed elsewhere meanwhile: its version saved beside it), rejected (the vault refused
    *  it: `last` says why), done. `record` the record it makes or changes; `last` what happened last, in plain words. */
-  export interface Queued { id: string; record: string; kind: "create" | "change"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null }
+  export interface Queued { id: string; record: string; kind: "create" | "change" | "attach"; path: string | null; state: "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done"; madeAt: string; last: string | null; recording?: string | null; copy?: { id: string; path: string; of: string } | null }
   /** `cb(items)` as its kept writes change. Not on an app before 12-11. */
   export function onQueued(cb: (items: Queued[]) => void): () => void;
   /** Its kept writes as state, `[]` at first (and in an app before 12-11): useQueued(). */
@@ -140,7 +140,11 @@ declare module "parachute" {
      *  never give one) or a change to one read here (`id`; `if_updated_at` the version it was read at). Judged as
      *  createRecord / updateRecord are, then answered once it is kept on disk; `getRecord(id)` answers a new one at
      *  once. `after`: queued items it waits on. Not on an app before 12-11 (`typeof vault.queue`). */
-    queue?(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[] }): Promise<{ id: string; path: string | null; waiting: true }>;
+    queue?(rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[]; madeAt?: string }): Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }>;
+    /** Queue a file/audio clip onto a queued or existing note for the shell flusher to upload and attach when reachable. */
+    queueAttach?(noteId: string, bytes: ArrayBuffer | Uint8Array, type: string, opts?: { transcribe?: boolean; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
+    /** Queue a local device recording onto a queued or existing note for the shell flusher to send when reachable. */
+    queueAttachRecording?(noteId: string, recording: KeptRecording | string, opts?: { transcribe?: boolean; after?: string | string[] }): Promise<{ id: string; record: string; path: string | null; waiting: true }>;
     /** Its kept writes: waiting, needing the person, sent this week. */
     queued?(): Promise<Queued[]>;
     updateRecord(id: string, change: { if_updated_at: string; if_body_rev?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] } }): Promise<AppletRecord>;
@@ -260,6 +264,15 @@ declare module "parachute" {
     compare(vault: string, id: string, before: number | null, after: number | null): Promise<unknown>;
     restore(vault: string, id: string, ix: number, ifUpdatedAt?: string): Promise<unknown>;
     remove(vault: string, id: string, ifUpdatedAt: string): Promise<unknown>;
+    /** A write kept on this device until `vault` can be reached (as `vault.queue`, anywhere it may write there): judged
+     *  as `create` / `update` are. Not on an app before 12-11. */
+    queue?(vault: string, rec: { path: string; body: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown> } | { id: string; path?: string; body?: string; fields?: Record<string, unknown>; types?: { add?: string[]; remove?: string[] }; tags?: { add?: string[]; remove?: string[] }; if_updated_at?: string; if_body_rev?: string }, opts?: { after?: string | string[]; madeAt?: string }): Promise<{ id: string; path: string | null; waiting: true; queuedId?: string }>;
+    /** What waits to go to the vaults it was given (or to `vault`), with `vault` on each row. */
+    queued?(vault?: string): Promise<(Queued & { vault: string; body?: string })[]>;
+    /** `cb(rows)` as what waits changes. */
+    onQueued?(cb: (items: (Queued & { vault: string; body?: string })[]) => void): () => void;
+    /** During a tap: the app's Compare for an offline copy (a row in state `conflict`, by its `id`). */
+    openCompare?(vault: string, id: string): Promise<null>;
     packs(vault: string): Promise<unknown>;
     addPack(vault: string, id: string): Promise<unknown>;
     importNotion(vault: string): Promise<unknown>;

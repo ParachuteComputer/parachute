@@ -4,7 +4,15 @@
 import { clientFor, hubFetchFor, refreshOnce, versionsOf } from "../client";
 import { findVault, vaultUrlOf, type VaultRecord } from "../store";
 import { canWrite } from "../writeAsk";
+import { mediaType } from "../../applet/files";
+import { statusOf } from "../../applet/upload";
+import { CAPTURE_RECORDINGS, recordingSource } from "../../shell/recorder/forApplet";
+import { sendingNow, sendRecording, type SendIo } from "../../shell/recorder/send";
+import { tidyAfter, tidyIo } from "../../shell/recorder/tidy";
+import type { UpdateNotePayload } from "@openparachute/surface-client";
 import type { HubAnswer, OutboxHub } from "./flusher";
+
+const EXTENSION: Record<string, string> = { "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/mpeg": "mp3", "audio/mp3": "mp3" };
 
 /** Who a sign-in is: the subject its token names, when the token is one the app can read (a JWT); else null. */
 export function accountOf(rec: Pick<VaultRecord, "accessToken">): string | null {
@@ -44,16 +52,60 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
     versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
-    attach: async (id, bytes, type) => {
+    attach: async (id, bytes, type, transcribe = false) => {
       if (!canWrite(rec.key)) return { status: 403, body: null };
       const c = clientFor(rec);
       try {
-        const up = await c.uploadStorageFile(new File([bytes], `file.${(type.split("/")[1] ?? "bin").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin"}`, { type }));
-        const a = await c.addAttachment(id, { path: up.path, mimeType: type });
+        const base = mediaType(type) ?? "";
+        const ext = EXTENSION[base] ?? ((base.split("/")[1] ?? "").replace(/[^a-z0-9]/g, "").slice(0, 8) || "bin");
+        const up = await c.uploadStorageFile(new File([bytes], `${type.startsWith("audio/") ? "voice" : "file"}.${ext}`, { type }));
+        const a = await c.addAttachment(id, { path: up.path, mimeType: type, ...(transcribe ? { transcribe: true } : {}) } as Parameters<typeof c.addAttachment>[1]);
         return { status: 201, body: a };
       } catch (e) {
-        const status = typeof (e as { status?: unknown })?.status === "number" ? (e as { status: number }).status : 0;
+        const status = statusOf(e);
         return { status, body: { message: e instanceof Error ? e.message : String(e) } };
+      }
+    },
+    attachRecording: async (id, blob, item) => {
+      if (!canWrite(rec.key)) return { status: 403, body: null };
+      const subject = blob.subject ?? (item.subject.kind === "applet" ? item.subject.subject : CAPTURE_RECORDINGS);
+      const sheetFor = blob.sheetFor ?? (item.subject.kind === "applet" ? item.subject.subject : subject);
+      const from = await recordingSource(subject, blob.recording, rec.key, blob.inherits ?? [], sheetFor).catch(() => null);
+      if (!from) {
+        // gone from the device: let go once it was sent whole (the app stopped before the send was marked done), so
+        // the note holding its sound already says it went
+        const l = await clientFor(rec).listAttachments(id).catch(() => null);
+        if (Array.isArray(l) && l.some((a) => /^audio\//.test(String((a as { mimeType?: unknown; mime_type?: unknown }).mimeType ?? (a as { mime_type?: unknown }).mime_type ?? "")))) return { status: 200, body: null };
+        return { status: 410, body: { message: "recording not on this device" } };
+      }
+      if (from.rec.sent?.done && from.rec.sent.note === id && from.rec.sent.vault === rec.key) return { status: 200, body: { parts: from.rec.parts } };
+      if (sendingNow.has(from.rec.id)) return { status: 429, retryAfter: 5, body: { message: "recording is already sending" } };
+      const c = clientFor(rec);
+      sendingNow.add(from.rec.id);
+      let lastErr: unknown = null;
+      const track = <T,>(p: Promise<T>): Promise<T> => p.catch((e: unknown) => { lastErr = e; throw e; });
+      const io: SendIo = {
+        read: () => track(c.getNote(id).then((n) => { if (!n) throw Object.assign(new Error("the record is gone"), { status: 404 }); return { content: n.content ?? "", updatedAt: n.updatedAt ?? null }; })),
+        write: (content, at) => track(c.updateNote(id, { content, ...(at ? { if_updated_at: at } : { force: true }) } as UpdateNotePayload).then(() => {})),
+        put: (bytes, name, type) => track(c.uploadStorageFile(new File([bytes], name, { type })).then((u) => ({ path: u.path }))),
+        attach: (path, mimeType, transcribe, index) => track(c.addAttachment(id, { path, mimeType, ...(index === null ? { transcribe: false } : { ...(transcribe ? { transcribe: true } : {}), segment_index: index }) } as Parameters<typeof c.addAttachment>[1]).then(() => {})),
+        attached: (path) => track(c.listAttachments(id).then((l) => Array.isArray(l) && l.some((a) => (a as { path?: unknown })?.path === path))),
+        online: () => true,
+        whenOnline: () => Promise.resolve(),
+        // let the outbox flusher handle backoff, 401 refresh, and lane pauses instead of blocking inside stepper
+        sleep: () => Promise.reject(lastErr ?? new Error("network")),
+        closed: () => false,
+      };
+      try {
+        const sent = await sendRecording(from.rec, { vault: rec.key, note: id, transcribe: blob.transcribe !== false }, from.part, io, from.keep, { whole: from.whole });
+        if (sent.done && sent.whole && sent.wholeOn) void tidyAfter({ vault: rec.key, note: id, parts: sent.parts, whole: sent.whole }, tidyIo(c, id));
+        return { status: 201, body: { parts: sent.parts.length } };
+      } catch (e) {
+        const cause = lastErr ?? e;
+        const status = statusOf(cause) || ((cause as { name?: string })?.name === "VaultNotFoundError" ? 404 : 0);
+        return { status, body: { message: cause instanceof Error ? cause.message : String(cause) } };
+      } finally {
+        sendingNow.delete(from.rec.id);
       }
     },
     refresh: async () => !!(await refreshOnce(rec.key)),

@@ -61,6 +61,8 @@ class Hub implements OutboxHub {
     if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
     const r = this.records.get(id);
     if (!r) return { status: 404, body: null };
+    // (as core: a change names the version it was written on, or says force)
+    if (!b.if_updated_at && !(b as { force?: boolean }).force) return { status: 400, body: { message: "update requires `if_updated_at` (the note's last-seen updated_at) or `force: true`." } };
     if (b.if_updated_at && b.if_updated_at !== r.updatedAt) return { status: 409, body: { error: "conflict" } };
     if (b.if_body_rev && b.if_body_rev !== rev(r.content)) return { status: 409, body: { error: "conflict" } };
     const tags = new Set(r.tags);
@@ -70,8 +72,25 @@ class Hub implements OutboxHub {
     if (t === "lost") return { status: 0, body: null };
     return { status: 200, body: { ...this.records.get(id)! } };
   }
+  attached: { id: string; size: number; type: string; transcribe?: boolean }[] = [];
+  attachedRecordings: { id: string; recording: string; transcribe?: boolean }[] = [];
   async versions(id: string) { return this.versionsOf.get(id) ?? []; }
-  async attach(): Promise<HubAnswer> { return { status: 201, body: {} }; }
+  async attach(id: string, bytes: ArrayBuffer, type: string, transcribe?: boolean): Promise<HubAnswer> {
+    this.calls.push(`attach ${id}`);
+    const t = this.take("attach");
+    if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
+    if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
+    this.attached.push({ id, size: bytes.byteLength, type, transcribe });
+    return { status: 201, body: {} };
+  }
+  async attachRecording(id: string, blob: { recording: string; transcribe?: boolean }): Promise<HubAnswer> {
+    this.calls.push(`attachRecording ${id} ${blob.recording}`);
+    const t = this.take("attachRecording");
+    if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
+    if (!this.records.has(id)) return { status: 404, body: { error: "not_found" } };
+    this.attachedRecordings.push({ id, recording: blob.recording, transcribe: blob.transcribe });
+    return { status: 201, body: {} };
+  }
   async refresh() { this.refreshes++; return this.refreshOk; }
 }
 
@@ -605,5 +624,72 @@ describe("the outbox's store", () => {
     expect([...ids].sort()).toEqual(ids);
     expect(new Set(ids).size).toBe(50);
     expect(ids[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+  });
+});
+
+describe("chained create + attach (voice notes and long recordings)", () => {
+  it("sends a create first, then its chained staged audio attach with transcribe: true", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const create = await s.queue({ kind: "create", payload: { path: "Inbox/Voice note 2026-12-10 09-00", body: "_Transcript pending._" } });
+    const attachId = ulid();
+    await s.backend.blobPut(attachId, "file", new Uint8Array([1, 2, 3, 4]).buffer);
+    const attach = await s.queue({
+      id: attachId,
+      kind: "attach",
+      record: create.record,
+      after: [create.id],
+      payload: { path: create.payload.path },
+      blobs: [{ key: "file", type: "audio/ogg", size: 4, transcribe: true }],
+    });
+    await s.pass();
+    expect(s.state(create.id)).toBe("done");
+    expect(s.state(attach.id)).toBe("done");
+    expect(hub.attached).toEqual([{ id: create.record, size: 4, type: "audio/ogg", transcribe: true }]);
+    expect(hub.calls).toEqual(["create Inbox/Voice note 2026-12-10 09-00", `attach ${create.record}`]);
+  });
+
+  it("sends a create followed by a chained local recording attach, and parks cleanly if the recording is gone (410)", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const create = await s.queue({ kind: "create", payload: { path: "Recordings/2026/12-10/09-00 Talk", body: "# Talk" } });
+    const attach = await s.queue({
+      kind: "attach",
+      record: create.record,
+      after: [create.id],
+      payload: { path: create.payload.path },
+      blobs: [{ recording: "r1abcdefg", subject: "parachute\u0000parachute:capture", type: "audio/ogg", transcribe: true }],
+    });
+    await s.pass();
+    expect(s.state(create.id)).toBe("done");
+    expect(s.state(attach.id)).toBe("done");
+    expect(hub.attachedRecordings).toEqual([{ id: create.record, recording: "r1abcdefg", transcribe: true }]);
+
+    // missing recording on device (410): parked cleanly as rejected
+    const c2 = await s.queue({ kind: "create", payload: { path: "Recordings/2026/12-10/09-05 Gone", body: "# Gone" } });
+    const a2 = await s.queue({
+      kind: "attach",
+      record: c2.record,
+      after: [c2.id],
+      payload: { path: c2.payload.path },
+      blobs: [{ recording: "r2missing1", type: "audio/ogg", transcribe: true }],
+    });
+    hub.queue.attachRecording = [410];
+    await s.pass();
+    expect(s.state(c2.id)).toBe("done");
+    expect(s.state(a2.id)).toBe("rejected");
+    expect(s.store.get(a2.id)?.last).toContain("isn't on this device any more");
+  });
+});
+
+describe("a change queued behind the device's own create (T-679)", () => {
+  it("written on the create, it has no version of its own: it goes on the version the create made, never refused for naming none", async () => {
+    const s = setup();
+    const create = await s.queue({ kind: "create", payload: { path: "Brainstorming/Voice note 2026-12-10 09-00", body: "_Transcript pending._" } });
+    const change = await s.queue({ kind: "change", record: create.record, after: [create.id], payload: { fields: { seconds: 12 } } });
+    await s.pass();
+    expect(s.state(create.id)).toBe("done");
+    expect(s.state(change.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(create.record)?.metadata).toMatchObject({ seconds: 12 });
   });
 });

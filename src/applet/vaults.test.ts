@@ -984,3 +984,63 @@ describe("the vault's working-rules type among its types (T-643)", () => {
     expect(await typesWith("records", async () => { throw new Error("offline"); })).toEqual({ skill: false, book: false });
   });
 });
+
+describe("vaults.queue: a write kept for later is judged as vaults.create / update are (T-679)", () => {
+  const blog = { name: "blog-post", kind: "type", count: 1, fields: { published: { type: "boolean", default: true } } };
+  const make = (o: { words?: ("vaults" | "sharing")[]; online?: boolean; kept?: boolean } = {}) => {
+    const queued: unknown[] = [];
+    const emitted: string[] = [];
+    let changed: (() => void) | null = null;
+    const typesRow = [{ name: "book", kind: "type", count: 2, fields: {} }, blog];
+    const deps = {
+      list: () => [{ key: "home", name: "home", host: "hub.example", mine: true, home: true, level: "write", connector: "c", view: null, reach: "anyone" }],
+      door: async () => "records",
+      async request(_v: string, _m: string, path: string) {
+        if (o.online === false) throw Object.assign(new Error("Failed to fetch"), { status: 0 });
+        if (path.startsWith("/types")) return typesRow;
+        throw new Error("404 not found");
+      },
+      ...(o.kept ? { kept: async (_v: string, path: string) => { if (path.startsWith("/types")) return typesRow; throw new Error("not kept"); } } : {}),
+      outbox: {
+        async queue(_v: string, w: unknown) { queued.push(w); return { id: "01KQ0000000000000000000000", vault: "home", record: "01KQ0000000000000000000000", kind: "create", path: "Notes/x", state: "waiting", madeAt: "2026-12-10T00:00:00.000Z", last: null }; },
+        list: () => [],
+        ownCreate: (_v: string, id: string) => (id === "01KQOWNCREATE0000000000000" ? { path: "Notes/mine" } : null),
+        subscribe(cb: () => void) { changed = cb; return () => {}; },
+      },
+      emit: (e: string) => { emitted.push(e); },
+    } as unknown as VaultsDeps;
+    const router = createRouter([createVaultsModule(o.words ?? ["vaults"], deps)]);
+    const call = (record: unknown) => router.call("vaults", "queue", { vault: "home", bytes: enc({ record }) }, {}, { charge() {}, closed: () => false });
+    return { call, queued, emitted, changed: () => changed?.() };
+  };
+  it("a type that publishes what it is given is refused, online or from the kept copy offline; unjudged names aren't kept", async () => {
+    await expect(make().call({ path: "Notes/x", body: "w", types: ["blog-post"] })).rejects.toThrow(/publishing is sharing's/);
+    await expect(make({ online: false, kept: true }).call({ path: "Notes/x", body: "w", types: ["blog-post"] })).rejects.toThrow(/publishing is sharing's/);
+    await expect(make({ online: false, kept: true }).call({ id: "01KQ0000000000000000000001", path: "Notes/y", types: { add: ["blog-post"] } })).rejects.toThrow(/publishing is sharing's/);
+    await expect(make({ online: false }).call({ path: "Notes/x", body: "w", types: ["book"] })).rejects.toThrow(/can be checked only/);
+    const ok = make({ online: false, kept: true });
+    await ok.call({ path: "Notes/x", body: "w", types: ["book"] });
+    expect(ok.queued).toHaveLength(1);
+  });
+  it("a change is judged on the record as read here, never on a path the applet names; one to its own unsent create has no version of its own", async () => {
+    const m = make({ online: false, kept: true });
+    // a published note, never read on this device: naming an ordinary path doesn't get it kept
+    await expect(m.call({ id: "01KQ0000000000000000000009", path: "Notes/ok", body: "new words" })).rejects.toThrow(/only once it has been read/);
+    expect(m.queued).toHaveLength(0);
+    await m.call({ id: "01KQOWNCREATE0000000000000", body: "more words", if_updated_at: "2026-12-10T00:00:00.000Z" });
+    expect(m.queued).toEqual([expect.objectContaining({ kind: "change", id: "01KQOWNCREATE0000000000000", path: "Notes/mine", base: null })]);
+  });
+  it("a file of its own kind (an extension) isn't kept for later: it would land as a note", async () => {
+    const m = make();
+    await expect(m.call({ path: "Data/list", body: "a,b", extension: "csv" })).rejects.toThrow(/saved while your vault can be reached/);
+    expect(m.queued).toHaveLength(0);
+  });
+  it("only an applet with the vaults word hears what waits to go (sharing alone hears nothing)", () => {
+    const sharing = make({ words: ["sharing"] });
+    sharing.changed();
+    expect(sharing.emitted).toEqual([]);
+    const full = make();
+    full.changed();
+    expect(full.emitted).toEqual(["vaults.queued"]);
+  });
+});

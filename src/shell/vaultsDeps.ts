@@ -5,7 +5,7 @@ import { severalVaults } from "../vault/several";
 import { shapeKnown, shapeOfVersion } from "../vault/shape";
 import { readWords, sayLine, tellMain } from "../vault/words";
 import type { VaultClient } from "@openparachute/surface-client";
-import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
+import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type VaultsQueuedRow, type WatchEvent } from "../applet/modules/vaults";
 import { askManage } from "../vault/signInFlow";
 import { endManage, endReach, hubLists, listReach, makeKey, ManageEndedError, manageHeld, promoteWorkingRule, readWorkingRules, type HubGrantRow } from "../vault/manage";
 import { markWritten, reachedNoOne } from "../vault/readCache";
@@ -30,8 +30,9 @@ import { dOf } from "../applet/approvals";
 import { setDevicePick } from "../applet/pickStore";
 import { forgetSaved } from "./saved";
 import { officialCopyOf } from "../applet/parachuteSource";
-import { unsentFor } from "../vault/outbox";
+import { changeQueuedCreate, queueWrite, unsentFor } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
+import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "../vault/outbox/types";
 import { copyOf, endAccess, inviteTo, knownNames, leaveVault, takeBackInvite, vaultNames, vaultPeople } from "../vault/sharing";
 import { bareName } from "../applet/files";
 import { refKey } from "../applet/vaultPick";
@@ -123,6 +124,9 @@ function reachRow(r: HubGrantRow, self: string | null): ReachRow {
 
 export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act: string }): Promise<"yes" | "no" | "untapped">; emit(event: string, data: unknown): void; back(): string;
   /** The applet these words serve (its subject): what it manages is held for it alone (vault/manage.ts). */ applet?: string;
+  /** The applet's display name (for outbox entries queued via `vaults.queue`). */ appletName?: string;
+  /** Navigate the shell (e.g. to Conflict Compare) during a tap. */ go?: (path: string) => void;
+  /** Whether a call comes during the person's tap in this applet. */ tapped?: () => boolean;
   /** The shell's own sheet that shows a key's secret once, never handing it to the applet. */ reveal?(k: { name: string; vault: string; token: string; address: string; until: string }): Promise<void>;
   /** Each read made from the kept copies (the vault, the read's path and query as readCache names it). */ read?(vault: string, read: string): void;
   /** The shell's own picker over the applet, during a tap (Import from Notion). */ pick?: VaultsDeps["pick"];
@@ -222,6 +226,8 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
       try { const u = new URL(`${vaultUrlOf(r).replace(/\/+$/, "")}/api${path}`); opts.read?.(key, `${u.pathname}${u.search}`); } catch { /* not a URL */ }
       return (keptClientFor(r) as unknown as VaultClient & Requesting).request(`/api${path}`, { cache: "no-store" }).catch(noReach(key));
     } } : {}),
+    // a read answered from its kept copy when the hub can't be reached: what a write kept for later is judged on offline
+    kept: (key: string, path: string) => (keptClientFor(rec(key)) as unknown as VaultClient & Requesting).request(`/api${path}`, { cache: "no-store" }).catch(noReach(key)),
     door: doorOf,
     watch(key, type, on: (e: WatchEvent) => void) {
       if (!opts.given(key)) throw new Error(NOT_GIVEN);
@@ -353,6 +359,90 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     copy: async (key) => { const v = rec(key); await saveBlobOut(`${v.vault}.tar`, await copyOf(v, "copy", SAVE_MOST)); },
     takeBack: (key, id) => takeBackInvite(rec(key), id),
     end: (key, pubkey) => endAccess(rec(key), pubkey),
+    outbox: (() => {
+      const store = deviceOutbox();
+      void store.ready().catch(() => {});
+      const rowOf = (i: OutboxItem): VaultsQueuedRow => {
+        const rid = recordingIdsOf(i)[0];
+        return {
+          id: i.id,
+          vault: i.vault.key,
+          record: i.record,
+          kind: i.kind === "create" ? "create" : i.kind === "attach" ? "attach" : "change",
+          path: i.result?.path ?? i.payload.path ?? null,
+          ...(i.payload.body !== undefined ? { body: i.payload.body } : {}),
+          state: i.state,
+          madeAt: i.madeAt,
+          last: i.last ?? null,
+          ...(rid ? { recording: rid } : {}),
+          ...(i.copy ? { copy: i.copy } : {}),
+        };
+      };
+      const ownCreate = (vault: string, id: string) => (applet ? store.all().find((i) => i.vault.key === vault && i.kind === "create" && i.record === id && i.state !== "done" && i.subject.kind === "applet" && i.subject.subject === applet) ?? null : null);
+      const list = (vault?: string): VaultsQueuedRow[] => {
+        const now = Date.now();
+        return store.all()
+          .filter((i) => (vault ? i.vault.key === vault : opts.given(i.vault.key))
+            && (i.state !== "done" || now - Date.parse(i.doneAt ?? i.madeAt) < DONE_KEEP_MS))
+          .map(rowOf);
+      };
+      return {
+        async queue(vault, w) {
+          const v = rec(vault);
+          const scope = applet ? deviceGrants().record(applet)?.scope : undefined;
+          const who = applet
+            ? { kind: "applet" as const, subject: applet, name: opts.appletName ?? "Parachute", create: [] as string[], update: [] as string[], ...(scope !== undefined ? { scope } : {}), vaults: true as const }
+            : { kind: "shell" as const, name: "Parachute" };
+          if (w.kind === "create") {
+            const item = await queueWrite(v, who, {
+              kind: "create",
+              madeAt: w.madeAt,
+              after: w.after,
+              payload: { path: w.path, body: w.body, tags: w.tags, ...(w.types.length ? { types: w.types } : {}), ...(w.fields && Object.keys(w.fields).length ? { fields: w.fields } : {}), naming: "time" },
+            }, store);
+            return rowOf(item);
+          }
+          const payload = {
+            ...(w.body !== undefined ? { body: w.body } : {}),
+            ...(w.fields ? { fields: w.fields } : {}),
+            ...(w.tags ? { tags: w.tags } : {}),
+            ...(w.types ? { types: w.types } : {}),
+          };
+          const pending = ownCreate(v.key, w.id);
+          if (pending) {
+            const merged = await changeQueuedCreate(pending, payload, store);
+            if (merged) return rowOf(merged);
+          }
+          const item = await queueWrite(v, who, {
+            kind: "change",
+            record: w.id,
+            after: [...new Set([...w.after, ...(pending ? [pending.id] : [])])],
+            payload: { ...payload, ...(w.path ? { path: w.path } : {}), ...(w.base ? { base: w.base } : {}) },
+          }, store);
+          return rowOf(item);
+        },
+        ready: () => store.ready(),
+        ownCreate: (vault, id) => { const p = ownCreate(vault, id); return p ? { path: p.payload.path ?? "" } : null; },
+        list,
+        subscribe(cb) {
+          let last = "";
+          return store.subscribe(() => { const now = JSON.stringify(list()); if (now !== last) { last = now; cb(); } });
+        },
+      };
+    })(),
+    ...(opts.go || opts.lists?.go ? {
+      openCompare: async (vault: string, itemId: string) => {
+        rec(vault);
+        const tapped = opts.tapped ?? opts.lists?.tapped;
+        if (tapped && !tapped()) throw notTapped();
+        const store = deviceOutbox();
+        await store.ready().catch(() => {});
+        const it = store.get(itemId);
+        if (!it || it.vault.key !== vault || it.state !== "conflict" || !it.copy) throw new Error("no such conflict copy");
+        const go = opts.go ?? opts.lists!.go!;
+        go(`/v/${encodeURIComponent(vault)}/compare/${encodeURIComponent(itemId)}`);
+      },
+    } : {}),
     confirm: opts.confirm,
     emit: opts.emit,
   };

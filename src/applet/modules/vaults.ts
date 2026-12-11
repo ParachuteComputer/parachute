@@ -248,6 +248,9 @@ export type VaultsDeps = {
    *  draws itself again when told (Parachute's own Vault); absent: `request`. A change, and every check one is judged
    *  on (the types that publish, the record as it is), never reads it. */
   read?(vault: string, path: string): Promise<unknown>;
+  /** A read answered from the copy kept of an earlier one when the hub can't be reached (no reader told of it): what a
+   *  write kept for later is judged on offline (vaults.queue). */
+  kept?(vault: string, path: string): Promise<unknown>;
   /** The bytes of a file in the vault's storage (`path` as the hub lists a record's attachment: `<date>/<file>`);
    *  absent: no file is handed to an applet. Asked only for a path the hub lists as the record's own (`file`). */
   file?(vault: string, path: string): Promise<Blob>;
@@ -292,7 +295,34 @@ export type VaultsDeps = {
   /** The app's own yes-or-no sheet over the applet, after a tap of the person's in it: "yes", "no", or "untapped" (no
    *  live tap in the applet, so no sheet was shown). */
   confirm(q: { title: string; body: string; act: string }): Promise<"yes" | "no" | "untapped">;
+  /** Writes kept on this device until a vault can be reached (vault/outbox). */
+  outbox?: {
+    queue(vault: string, w:
+      | { kind: "create"; path: string; body: string; types: string[]; tags: string[]; fields?: Record<string, unknown>; after: string[]; madeAt?: string }
+      | { kind: "change"; id: string; path: string | null; body?: string; fields?: Record<string, unknown>; types?: NameChange; tags?: NameChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] }): Promise<VaultsQueuedRow>;
+    ready?(): Promise<void>;
+    /** Its own create to `vault` not sent yet, by the record's id: where it goes (null: none). */
+    ownCreate?(vault: string, id: string): { path: string } | null;
+    list(vault?: string): VaultsQueuedRow[];
+    subscribe(cb: () => void): () => void;
+  };
+  /** Open the shell's Conflict Compare screen for an unresolved conflict item in `vault`. */
+  openCompare?(vault: string, itemId: string): Promise<void>;
   emit(event: string, data: unknown): void;
+};
+
+export type VaultsQueuedRow = {
+  id: string;
+  vault: string;
+  record: string;
+  kind: "create" | "change" | "attach";
+  path: string | null;
+  body?: string;
+  state: string;
+  madeAt: string;
+  last: string | null;
+  recording?: string | null;
+  copy?: { id: string; path: string; of: string } | null;
 };
 
 export const QUERY_MAX = 200;
@@ -667,10 +697,10 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
 
   /** The vault's types and tags. `shows`: only to draw a record (which names are types), from the copy kept of the read
    *  where the shell keeps one; never for what a change is judged on (the types that publish). */
-  async function types(vault: string, shows = false): Promise<TypeRow[]> {
+  async function types(vault: string, shows = false, via?: (vault: string, path: string) => Promise<unknown>): Promise<TypeRow[]> {
     const door = await deps.door(vault);
     const path = door === "records" ? "/types?include_schema=true" : "/tags?include_schema=true";
-    const raw = await (shows && deps.read ? deps.read(vault, path) : deps.request(vault, "GET", path));
+    const raw = await (via ? via(vault, path) : shows && deps.read ? deps.read(vault, path) : deps.request(vault, "GET", path));
     const rows = Array.isArray(raw) ? raw : plain(raw) && Array.isArray(raw.tags) ? raw.tags : [];
     const out: TypeRow[] = rows.flatMap((r: unknown) => {
       if (!plain(r) || typeof r.name !== "string") return [];
@@ -683,12 +713,21 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     const skill = out.find((t) => t.name === "skill" && t.kind === "type");
     if (skill && (door === "notes" || (await deps.shape?.(vault).catch(() => null)) === "legacy")) skill.rules = true;
     // only the hub's answer is kept for the checks that read the names (a copy's draws one record, no more)
-    if (!shows || !deps.read) typeNames.set(vault, new Set(out.filter((t) => t.kind === "type").map((t) => t.name)));
+    if (!via && (!shows || !deps.read)) typeNames.set(vault, new Set(out.filter((t) => t.kind === "type").map((t) => t.name)));
     return out;
   }
   /** Type names whose schema gives `published` a default: the hub fills it in on a create or when the type is added,
    *  which would publish without the sheet (core applySchemaDefaults). */
-  const publishingTypes = async (vault: string) => new Set((await types(vault)).filter((t) => t.fields && Object.prototype.hasOwnProperty.call(t.fields, PUBLISH_FIELD) && (t.fields[PUBLISH_FIELD] as { default?: unknown })?.default !== undefined).map((t) => t.name));
+  const publishingOf = (rows: TypeRow[]) => new Set(rows.filter((t) => t.fields && Object.prototype.hasOwnProperty.call(t.fields, PUBLISH_FIELD) && (t.fields[PUBLISH_FIELD] as { default?: unknown })?.default !== undefined).map((t) => t.name));
+  const publishingTypes = async (vault: string) => publishingOf(await types(vault));
+  /** The types that publish, judged for a write kept for later: the hub's answer, or offline the copy kept of its last
+   *  answer; with neither, names can't be judged and the write isn't kept. */
+  const publishingKept = async (vault: string) => {
+    try { return await publishingTypes(vault); } catch { /* out of reach: the kept copy */ }
+    if (!deps.kept) throw refuse("its types and tags can be checked only while your vault can be reached");
+    try { return publishingOf(await types(vault, true, deps.kept)); }
+    catch { throw refuse("its types and tags can be checked only once your vault has been read on this device"); }
+  };
   const namesFor = async (vault: string, shows = false) => typeNames.get(vault) ?? new Set((await types(vault, shows)).filter((t) => t.kind === "type").map((t) => t.name));
   /** A record's attachments as the hub listed them in the last 10 s: a note's pictures ask once, not once each. */
   const lists = attachmentLists(async (key) => { const [vault, id] = JSON.parse(key) as [string, string]; return deps.request(vault, "GET", `/${await deps.door(vault)}/${encodeURIComponent(id)}/attachments`); });
@@ -738,8 +777,9 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
     return out;
   };
 
+  const unqueue = deps.outbox && allowed.includes("vaults") ? deps.outbox.subscribe(() => { try { deps.emit("vaults.queued", deps.outbox!.list()); } catch { /* the screen went */ } }) : null;
   return {
-    stop() { for (const s of watches.values()) s(); watches.clear(); kept.release(); },
+    stop() { for (const s of watches.values()) s(); watches.clear(); kept.release(); unqueue?.(); },
     namespace: "vaults",
     methods: {
       list: { cap: null, validate: one((p) => (hasOnly(p, []) ? {} : null)), run: async () => (deps.listed ? deps.listed() : deps.list()) },
@@ -1077,7 +1117,11 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (named.some(appsOwn)) throw refuse("an applet can't give or take away the app's own names");
           if (named.some(publishName) || (change.fields && PUBLISH_FIELD in change.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
           const adding = [...(change.types?.add ?? []), ...(change.tags?.add ?? [])];
-          if (adding.length) { const p = await publishingTypes(vault); if (adding.some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
+          if (adding.length) {
+            let p: Set<string>;
+            try { p = await publishingTypes(vault); } catch (e) { throw failed(e); }
+            if (adding.some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's");
+          }
           let now: Rec;
           try { now = await getRec(vault, id, false); } catch (e) { throw failed(e); }
           // judged on the record as it is now: never code, an applet, a component or Tier 0/1/2 (saved views and applet settings allowed)
@@ -1089,8 +1133,8 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           if (change.if_updated_at !== now.updatedAt) { changedMeanwhile.add(`${vault} ${id}`); throw new ContractError(ERROR_CODES.failed, "conflict: it changed since it was read"); }
           // what is written into a published record anyone with its link reads: the person says yes first
           if (isPublic(now)) await askFirst(deps, { title: `Change “${sheetText(now.path)}”?`, body: `It is published from ${sheetText(v.name)} (${sheetText(v.host)}): anyone with its link reads what is written there.`, act: "Change it" });
-          const door = await deps.door(vault);
           try {
+            const door = await deps.door(vault);
             const raw = await deps.request(vault, "PATCH", `/${door}/${encodeURIComponent(now.id)}`, bodyFor(door, change));
             const out = recOf(raw, await namesFor(vault));
             // a change without a body hands back no body_rev: it is of the hub's body now, not of the words the applet holds
@@ -1116,14 +1160,106 @@ export function createVaultsModule(allowed: readonly AppWord[], deps: VaultsDeps
           const view = rec.path.startsWith(VIEWS);
           if ([...rec.types, ...rec.tags].some((t) => appsOwn(t))) throw refuse("an applet can't give the app's own names");
           if ([...rec.types, ...rec.tags].some(publishName) || (rec.fields && PUBLISH_FIELD in rec.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
-          if (rec.types.length || rec.tags.length) { const p = await publishingTypes(vault); if ([...rec.types, ...rec.tags].some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
+          if (rec.types.length || rec.tags.length) {
+            let p: Set<string>;
+            try { p = await publishingTypes(vault); } catch (e) { throw failed(e); }
+            if ([...rec.types, ...rec.tags].some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's");
+          }
           // a saved view is a record of its own kind, in its own folder, and nothing else goes there
           if (view !== [...rec.tags, ...rec.types].some(viewName)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
-          const door = await deps.door(vault);
           try {
+            const door = await deps.door(vault);
             const raw = await deps.request(vault, "POST", `/${door}`, bodyFor(door, { path: rec.path, body: rec.body, ...(rec.extension ? { extension: rec.extension } : {}), ...(rec.fields ? { fields: rec.fields } : {}), types: rec.types, tags: rec.tags } as never));
             return recOf(raw, await namesFor(vault));
           } catch (e) { throw failed(e); }
+        },
+      },
+      queue: {
+        cap: null,
+        validate: one((p) => {
+          if (!vaultOnly(["bytes"])(p)) return null;
+          const raw = jsonOf(p.bytes);
+          if (!raw || !hasOnly(raw, ["record", "after", "madeAt"]) || !plain(raw.record)) return null;
+          const after = raw.after === undefined ? [] : raw.after;
+          if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return null;
+          const madeAt = raw.madeAt === undefined ? undefined : (typeof raw.madeAt === "string" && raw.madeAt.length <= 40 && !Number.isNaN(Date.parse(raw.madeAt)) ? raw.madeAt : null);
+          if (madeAt === null) return null;
+          return { vault: p.vault as string, record: raw.record as Record<string, unknown>, after: after as string[], madeAt };
+        }),
+        async run({ vault, record, after, madeAt }: { vault: string; record: Record<string, unknown>; after: string[]; madeAt?: string }, _s, ctx) {
+          held(vault); ctx.charge(1);
+          if (!deps.outbox) throw refuse("this screen keeps no writes for later");
+          if (!("id" in record)) {
+            const rec = newIn(record);
+            if (!rec) throw new ContractError(ERROR_CODES.badParams);
+            const view = rec.path.startsWith(VIEWS);
+            if ([...rec.types, ...rec.tags].some((t) => appsOwn(t))) throw refuse("an applet can't give the app's own names");
+            if ([...rec.types, ...rec.tags].some(publishName) || (rec.fields && PUBLISH_FIELD in rec.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
+            if (view !== [...rec.tags, ...rec.types].some(viewName)) throw refuse("saved views live in Parachute/Views/, tagged parachute-view");
+            if (rec.extension) throw refuse("a file of its own kind is saved while your vault can be reached");
+            if (rec.types.length || rec.tags.length) { const p = await publishingKept(vault); if ([...rec.types, ...rec.tags].some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
+            const row = await deps.outbox.queue(vault, { kind: "create", path: rec.path, body: rec.body, types: rec.types, tags: rec.tags, fields: rec.fields, after, madeAt });
+            return { id: row.record, path: row.path, waiting: true, queuedId: row.id };
+          }
+          const id = record.id;
+          if (typeof id !== "string" || !ID.test(id)) throw new ContractError(ERROR_CODES.badParams);
+          const rawPath = record.path;
+          if (rawPath !== undefined && (typeof rawPath !== "string" || !canVaultsWrite(rawPath) || isCodeExtension({ path: rawPath }))) throw new ContractError(ERROR_CODES.badParams);
+          const rest: Record<string, unknown> = { ...record };
+          delete rest.id;
+          delete rest.path;
+          const askedAt = typeof rest.if_updated_at === "string" && rest.if_updated_at ? rest.if_updated_at : null;
+          const askedRev = typeof rest.if_body_rev === "string" && rest.if_body_rev ? rest.if_body_rev : null;
+          if (!askedAt) rest.if_updated_at = "-";
+          const change = changeIn(rest);
+          if (!change) throw new ContractError(ERROR_CODES.badParams);
+          const names = [...(change.types?.add ?? []), ...(change.types?.remove ?? []), ...(change.tags?.add ?? []), ...(change.tags?.remove ?? [])];
+          if (names.some(appsOwn)) throw refuse("an applet can't give or take away the app's own names");
+          if (names.some(publishName) || (change.fields && PUBLISH_FIELD in change.fields)) throw refuse("publishing is sharing's, and the person says yes to it");
+          const adding = [...(change.types?.add ?? []), ...(change.tags?.add ?? [])];
+          if (adding.length) { const p = await publishingKept(vault); if (adding.some((t) => p.has(t))) throw refuse("that type publishes what it is given: publishing is sharing's"); }
+          // its own create not sent yet: the change is laid on it (no version of its own: it has none yet). Any other
+          // record is judged as it was read on this device (never on a path the applet names)
+          const own = deps.outbox.ownCreate?.(vault, id) ?? null;
+          let now: Rec | null = null;
+          if (!own) {
+            try { now = await getRec(vault, id, false, true); } catch { now = null; }
+            if (!now) throw refuse("it can be changed offline only once it has been read on this device");
+            if (guarded(now) || !canVaultsWrite(now.path)) throw refuse("this record is the app's own: no applet changes it");
+            if (isPublic(now)) throw refuse("published notes are saved while your vault can be reached");
+          }
+          const base = now ? { updatedAt: askedAt ?? now.updatedAt ?? "", bodyRev: askedRev ?? now.body_rev ?? null } : null;
+          const row = await deps.outbox.queue(vault, {
+            kind: "change",
+            id,
+            path: now?.path ?? own?.path ?? null,
+            ...(change.body !== undefined ? { body: change.body } : {}),
+            ...(change.fields ? { fields: change.fields } : {}),
+            ...(change.types ? { types: change.types } : {}),
+            ...(change.tags ? { tags: change.tags } : {}),
+            base,
+            after,
+          });
+          return { id, path: row.path, waiting: true, queuedId: row.id };
+        },
+      },
+      queued: {
+        cap: null,
+        validate: one((p) => (hasOnly(p, ["vault"]) && (p.vault === undefined || vaultOk(p.vault)) ? { vault: p.vault as string | undefined } : null)),
+        async run({ vault }: { vault?: string }) {
+          if (vault !== undefined) held(vault);
+          await deps.outbox?.ready?.().catch(() => {});
+          return deps.outbox?.list(vault) ?? [];
+        },
+      },
+      openCompare: {
+        cap: null,
+        validate: one((p) => (vaultOnly(["id"])(p) && typeof p.id === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(p.id) ? { vault: p.vault as string, id: p.id as string } : null)),
+        async run({ vault, id }: { vault: string; id: string }) {
+          held(vault);
+          if (!deps.openCompare) throw refuse("this Parachute can't open compare from here");
+          await deps.openCompare(vault, id);
+          return null;
         },
       },
       watch: {

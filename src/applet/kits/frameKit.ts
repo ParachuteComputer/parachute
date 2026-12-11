@@ -89,7 +89,7 @@ export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
-  var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [];
+  var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [], vaultsQueuedCbs = [];
   function applyReach(r) {
     var next = { offline: !!(r && r.offline), at: r && typeof r.at === "number" && isFinite(r.at) ? r.at : null };
     if (next.offline === reachNow.offline && next.at === reachNow.at) return;
@@ -438,6 +438,11 @@ export const FRAME_KIT = String.raw`(function () {
       if (vw) { try { vw(vd.upsert ? { upsert: vd.upsert } : { remove: vd.remove }); } catch (e) {} }
       return;
     }
+    if (m.event === "vaults.queued") {
+      var vql = Array.isArray(m.data) ? m.data : [];
+      vaultsQueuedCbs.slice().forEach(function (f) { try { f(vql); } catch (e) {} });
+      return;
+    }
     if (m.event === "services.status") {
       // a subscription the relay or the shell closed is made again (the kit holds its filters); the applet hears it too
       var st = m.data || {};
@@ -648,7 +653,7 @@ export const FRAME_KIT = String.raw`(function () {
           if (!r || typeof r.recording !== "string") { done(); return r; }
           st.rec = r.recording;
           // (once sent, the app lets the recording go from the device itself)
-          return noteSend(st).then(function (rec) {
+          return noteSend(st, true).then(function (rec) {
             done();
             return { note: rec, type: r.type, duration: r.duration, parts: r.parts };
           }, function (e) {
@@ -812,6 +817,20 @@ export const FRAME_KIT = String.raw`(function () {
       remove: function (vault, id, ifUpdatedAt) { return call("vaults", "remove", { vault: vault, id: id, if_updated_at: ifUpdatedAt }); },
       update: function (vault, id, change) { return call("vaults", "update", { vault: vault, id: id, bytes: new TextEncoder().encode(JSON.stringify(change)).buffer }); },
       create: function (vault, rec) { return call("vaults", "create", { vault: vault, bytes: new TextEncoder().encode(JSON.stringify(rec)).buffer }); },
+      queue: function (vault, r, o) {
+        if (!r || typeof r !== "object") return Promise.reject(new TypeError("queue takes a record"));
+        var p = { record: r };
+        if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
+        if (o && typeof o.madeAt === "string") p.madeAt = o.madeAt;
+        return call("vaults", "queue", { vault: vault, bytes: new TextEncoder().encode(JSON.stringify(p)).buffer });
+      },
+      queued: function (vault) { return call("vaults", "queued", vault ? { vault: vault } : {}); },
+      onQueued: function (cb) {
+        if (typeof cb !== "function") throw new TypeError("onQueued needs a function");
+        vaultsQueuedCbs.push(cb);
+        return function () { var i = vaultsQueuedCbs.indexOf(cb); if (i >= 0) vaultsQueuedCbs.splice(i, 1); };
+      },
+      openCompare: function (vault, id) { return call("vaults", "openCompare", { vault: vault, id: id }); },
       // cb({upsert: record} | {remove: id}) as changes land; returns a function that stops it
       watch: function (vault, type, cb) {
         if (typeof cb !== "function") throw new TypeError("watch needs a function");
@@ -911,7 +930,22 @@ export const FRAME_KIT = String.raw`(function () {
       if (!r || typeof r !== "object") return Promise.reject(new TypeError("queue takes a record"));
       var p = { record: r };
       if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
+      if (o && typeof o.madeAt === "string") p.madeAt = o.madeAt;
       return call("vault", "queue", { bytes: new TextEncoder().encode(JSON.stringify(p)).buffer });
+    };
+    vc.queueAttach = function (noteId, bytes, type, o) {
+      var b = buf(bytes);
+      if (!b) return Promise.reject(new TypeError("queueAttach takes bytes (an ArrayBuffer)"));
+      var p = { noteId: noteId, bytes: b, type: type };
+      if (o && o.transcribe !== undefined) p.transcribe = o.transcribe === true;
+      if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
+      return call("vault", "queueAttach", p);
+    };
+    vc.queueAttachRecording = function (noteId, recording, o) {
+      var rid = recording && typeof recording === "object" ? recording.id : recording;
+      var p = { noteId: noteId, recording: rid, transcribe: !!(o && o.transcribe) };
+      if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
+      return call("vault", "queueAttachRecording", p);
     };
     vc.queued = function () { return call("vault", "queued", {}); };
     vc.updateNotes = function (changes) {
@@ -972,12 +1006,22 @@ export const FRAME_KIT = String.raw`(function () {
     // whole (or on Send), with the hub's place for the first part's words; then each send carries the parts whole by
     // now (vault.attachRecording on one still going), one send at a time. A send that fails is tried with the next
     // one, and the last (after Send) carries the rest
-    noteSend = function (st) {
+    noteSend = function (st, final) {
       st.chain = st.chain.catch(function () {}).then(function () {
         if (!st.note) { st.note = Promise.resolve().then(function () { return st.make("_Transcript pending (part 1)._", st.at); }); st.note.catch(function () { st.note = null; }); }
         return st.note.then(function (rec) {
           if (!rec || typeof rec.id !== "string") throw new Error("note() must make a record");
-          return vc.attachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return rec; });
+          if (rec.waiting) {
+            if (!final) return rec;
+            var after = rec.queuedId ? [rec.queuedId] : undefined;
+            return vc.queueAttachRecording(rec.id, st.rec, { transcribe: true, after: after }).then(function () { return rec; });
+          }
+          return vc.attachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return rec; }, function (e) {
+            if (final && typeof vc.queueAttachRecording === "function" && ((typeof navigator !== "undefined" && navigator.onLine === false) || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed|couldn't be read/i.test(String(e && e.message || e)))) {
+              return vc.queueAttachRecording(rec.id, st.rec, { transcribe: true }).then(function () { return Object.assign({}, rec, { waiting: true }); });
+            }
+            throw e;
+          });
         });
       });
       return st.chain;

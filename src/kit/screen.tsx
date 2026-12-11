@@ -443,7 +443,21 @@ export async function voiceNote<R extends Rec>(recording: Recording, create: (bo
   // one file, however long (`bytes`: a long one's parts are for a place that takes sound a part at a time). A long one
   // made a note is better given to Record's `note`, whose words come while it records
   const made = await create(PENDING);
+  const queued = made as R & { waiting?: boolean; queuedId?: string };
+  const qa = (v as typeof v & { queueAttach?: (id: string, bytes: ArrayBuffer, type: string, o?: { transcribe?: boolean; after?: string[] }) => Promise<unknown> }).queueAttach;
+  if (queued.waiting) {
+    if (typeof qa !== "function") throw new Error("this Parachute can't queue audio yet");
+    await qa(made.id, recording.bytes, recording.type, { transcribe: true, ...(queued.queuedId ? { after: [queued.queuedId] } : {}) });
+    return made;
+  }
   try { await v.attach(made.id, recording.bytes, recording.type, { transcribe: true }); } catch (e) {
+    const isOff = (typeof navigator !== "undefined" && navigator.onLine === false)
+      || /\b50[234]\b|failed to fetch|networkerror|network error|offline|timed? ?out|unreachable|load failed/i.test(String((e as { message?: unknown })?.message ?? e));
+    if (isOff && typeof qa === "function") {
+      // (kept for later when it can be; when even that fails, the note says so, as before)
+      const kept = await qa(made.id, recording.bytes, recording.type, { transcribe: true }).then(() => true, () => false);
+      if (kept) return Object.assign({}, made, { waiting: true }) as R;
+    }
     await v.updateRecord(made.id, { body: "_The recording couldn't be attached._", if_updated_at: made.updatedAt ?? undefined, ...(made.body_rev ? { if_body_rev: made.body_rev } : {}) }).catch(() => {});
     throw e;
   }

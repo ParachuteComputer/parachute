@@ -5,9 +5,22 @@ import type { VaultRecord } from "../store";
 import { deviceGrants } from "../../applet/grants";
 import { changeQueuedCreate, queueWrite } from "./index";
 import { deviceOutbox, type OutboxStore } from "./store";
-import { DONE_KEEP_MS, type OutboxItem } from "./types";
+import { DONE_KEEP_MS, recordingIdsOf, type OutboxItem } from "./types";
 
-const rowOf = (i: OutboxItem): QueuedRow => ({ id: i.id, record: i.record, kind: i.kind === "create" ? "create" : "change", path: i.result?.path ?? i.payload.path ?? null, state: i.state, madeAt: i.madeAt, last: i.last ?? null });
+const rowOf = (i: OutboxItem): QueuedRow => {
+  const rec = recordingIdsOf(i)[0];
+  return {
+    id: i.id,
+    record: i.record,
+    kind: i.kind === "create" ? "create" : i.kind === "attach" ? "attach" : "change",
+    path: i.result?.path ?? i.payload.path ?? null,
+    state: i.state,
+    madeAt: i.madeAt,
+    last: i.last ?? null,
+    ...(rec ? { recording: rec } : {}),
+    ...(i.copy ? { copy: i.copy } : {}),
+  };
+};
 
 export function appletOutbox(rec: VaultRecord, subject: string, name: string, store: OutboxStore = deviceOutbox()): AppletOutbox {
   const own = (i: OutboxItem) => i.vault.key === rec.key && i.subject.kind === "applet" && i.subject.subject === subject;
@@ -23,19 +36,33 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
       const who = { kind: "applet" as const, subject, name, create: folders.create, update: folders.update, ...(scope !== undefined ? { scope } : {}) };
       if (w.kind === "create") {
         const it = w.item;
-        const item = await queueWrite(rec, who, { kind: "create", after: w.after, payload: { path: it.path, body: it.content, tags: it.tags, ...(it.more?.types ? { types: it.more.types } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}), naming: "time" } }, store);
+        const item = await queueWrite(rec, who, { kind: "create", madeAt: w.madeAt, after: w.after, payload: { path: it.path, body: it.content, tags: it.tags, ...(it.more?.types ? { types: it.more.types } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}), naming: "time" } }, store);
+        return rowOf(item);
+      }
+      // (what follows its own unsent create goes as that create was queued: through `vaults`, judged as `vaults` writes are)
+      const pending = ownCreate(w.id);
+      const by = pending?.subject.kind === "applet" && pending.subject.vaults === true ? { ...who, vaults: true as const } : who;
+      if (w.kind === "attach" || w.kind === "attachRecording") {
+        const after = [...new Set([...(w.after ?? []), ...(pending ? [pending.id] : [])])];
+        const path = w.path ?? pending?.payload.path;
+        const item = await queueWrite(rec, by, {
+          kind: "attach", record: w.id, after, payload: path ? { path } : {},
+          ...(w.kind === "attach"
+            ? { staged: [{ key: "file", bytes: w.bytes, type: w.type, transcribe: w.transcribe }] }
+            : { blobs: [{ recording: w.recording, subject: w.subject, ...(w.inherits?.length ? { inherits: w.inherits } : {}), ...(w.sheetFor ? { sheetFor: w.sheetFor } : {}), ...(w.type ? { type: w.type } : {}), transcribe: w.transcribe }] }),
+        }, store);
         return rowOf(item);
       }
       const payload = { ...(w.content !== undefined ? { body: w.content } : {}), ...(w.more.metadata ? { fields: w.more.metadata } : {}), ...(w.more.tags ? { tags: w.more.tags } : {}), ...(w.more.types ? { types: w.more.types } : {}) };
       // a change to its own record not sent yet: laid on that create, so the record goes once, whole
-      const pending = ownCreate(w.id);
       if (pending) {
         const merged = await changeQueuedCreate(pending, payload, store);
         if (merged) return rowOf(merged);
       }
-      const item = await queueWrite(rec, who, { kind: "change", record: w.id, after: w.after, payload: { ...payload, ...(w.path ? { path: w.path } : {}), ...(w.base ? { base: w.base } : {}) } }, store);
+      const item = await queueWrite(rec, by, { kind: "change", record: w.id, after: w.after, payload: { ...payload, ...(w.path ? { path: w.path } : {}), ...(w.base ? { base: w.base } : {}) } }, store);
       return rowOf(item);
     },
+    ready: () => store.ready(),
     mine,
     created(id) {
       const i = ownCreate(id);
@@ -43,6 +70,10 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
       const p = i.payload;
       const n: VaultNote = { id: i.record, path: p.path ?? null, content: p.body ?? "", tags: Array.isArray(p.tags) ? p.tags : [], types: Array.isArray(p.types) ? p.types : [], metadata: p.fields ?? {}, createdAt: i.madeAt, updatedAt: i.madeAt };
       return n;
+    },
+    createdViaVaults(id) {
+      const i = ownCreate(id);
+      return !!(i && i.subject.kind === "applet" && i.subject.vaults === true);
     },
     subscribe(cb) {
       let last = "";

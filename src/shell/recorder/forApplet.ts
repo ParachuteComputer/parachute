@@ -8,6 +8,7 @@ import type { Live, Rec, Sent } from "./types";
 import { sendingNow } from "./send";
 import { plainSubject } from "../../services/shellNative";
 import { subjectOf } from "../../applet/grants";
+import { discardRecordingAttaches } from "../../vault/outbox";
 
 /** Where Parachute's Capture keeps its long recordings on the device: one subject of its own, no vault's, so its list is
  *  the same whichever vault it works in (its pick, its "to" line) and whichever vault is home (T-582). */
@@ -72,7 +73,11 @@ export function longDepsFor(subject: string, tapped: () => boolean, notTapped: (
     recordings: async () => { const r = await deviceRecorder(); return [...await r.list(subject), ...(await Promise.all(inherits.map((s) => r.list(s).catch(() => [] as Rec[])))).flat()].map((x) => toKept(x, here)); },
     part: async (id, n) => (await deviceRecorder()).part(await by(id), id, n),
     rename: async (id, name) => (await deviceRecorder()).rename(await by(id), id, name),
-    remove: async (id) => (await deviceRecorder()).remove(await by(id), id),
+    remove: async (id) => {
+      await (await deviceRecorder()).remove(await by(id), id);
+      // after the person confirmed removing a local recording, drop any unsent outbox attach referencing it
+      await discardRecordingAttaches(id).catch(() => {});
+    },
   };
 }
 
@@ -111,7 +116,7 @@ export async function recordingSource(subject: string, id: string, vault: string
   // stopped: what was sent while it went is kept beside it on the device now, before anything else can fail, so its
   // note is known after a restart too
   if (!going && rec.sent && rec.sent !== found.sent) await r.note(of, id, rec.sent).catch(() => {});
-  return { vault, rec, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
+  return { vault, rec, subject, inherits: [...inherits], sheetFor, part: (n) => r.part(of, id, n), whole: () => r.whole(of, id),
     // (a second send refused while the first goes isn't a failure: the first may yet land)
     ...(sheet ? { failed: () => { if (!sendingNow.has(id)) for (const f of [...sheetFailed]) f(of, id); } } : {}),
     keep: async (sent) => {
