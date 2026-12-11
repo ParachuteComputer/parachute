@@ -25,6 +25,7 @@ import OfficialRoute from "../views/OfficialRoute";
 import NewVault from "../views/NewVault";
 import Parts from "../views/Parts";
 import NoteEdit from "../views/NoteEdit";
+import ConflictCompare from "../views/ConflictCompare";
 import Pair from "../key/Pair";
 import { keysHere, useKey } from "../key/key";
 import HostedStart, { AddedVault } from "../views/HostedStart";
@@ -254,7 +255,7 @@ function useStart(): boolean {
 /** The addresses the bar is at the foot of: the frame's, an applet's, Settings. */
 const withBar = (path: string, shell: boolean) => !shell || /^\/v\/[^/]+\/a\/[^/]+$/.test(path) || path === "/settings" || /^\/settings\/[a-z-]+$/.test(path) || path === "/add" || path === "/accept" || path === "/vaults/new" || path === "/parts" || path === "/connect" || path === "/capture" || path === "/journal" || path === "/vault";
 /** The app's own editor (a new note, a note's words): a shell screen, so the frame never writes (docs/SIMPLE.md). */
-const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit)$/.test(path);
+const isEditor = (path: string) => /^\/v\/[^/]+\/(?:new|n\/[^/]+\/edit|compare\/[^/]+)$/.test(path);
 
 /** The person's copy of Vault, when Make it mine put it in the home screen's place: the bar names no home screen, and
  *  the home applet is that copy, in the home vault. Any other home applet is opened by a start only (shell/start.ts). */
@@ -323,6 +324,7 @@ function ShellRoutes() {
         <Route path="/vault" element={<OfficialRoute key={`vault${location.search}`} which="vault" />} />
         <Route path="/v/:vault/new" element={<NoteEdit key={location.key} />} />
         <Route path="/v/:vault/n/:id/edit" element={<NoteEdit key={location.key} />} />
+        <Route path="/v/:vault/compare/:itemId" element={<ConflictCompare key={location.key} />} />
         <Route path="/open-link" element={<OpenLink />} />
       </Routes>}
       {/* the frame, made the first time one of its addresses shows, then kept hidden behind the shell's screens, so back

@@ -1,0 +1,182 @@
+// NoteEdit on the Outbox (T-679 Phase 1B):
+// - Durable unsaved draft survives Back / unmount / reload until saved or explicitly discarded.
+// - Offline body & field edits queue a `'change'` outbox item carrying base `updatedAt` and `bodyRev`.
+// - Conflict copy notice renders on the note with a working Compare link.
+// @vitest-environment jsdom
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import NoteEdit from "./NoteEdit";
+import { dropClient } from "../vault/client";
+import { forgetDoors } from "../vault/records";
+import { saveVault } from "../vault/store";
+import { setWhose } from "../vault/whose";
+import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "../vault/outbox/store";
+import { stopOutbox } from "../vault/outbox";
+import { ulid } from "../vault/outbox/ulid";
+
+const bodyRev = (body: string) => createHash("sha256").update(body, "utf8").digest("hex").slice(0, 16);
+
+const REC = {
+  issuer: "https://hub.example",
+  vault: "journal",
+  url: "https://hub.example/vault/journal",
+  tokenEndpoint: "https://hub.example/oauth/token",
+  clientId: "c",
+  accessToken: "tok",
+  refreshToken: "ref",
+  scope: "vault:journal:read vault:journal:write",
+  addedAt: "2026-12-01T00:00:00.000Z",
+};
+
+const NOTE_ID = "01M8R3VP7P9XW17EQQFZ6BS05B";
+const INITIAL_AT = "2026-12-01T10:00:00.000Z";
+
+let store: OutboxStore;
+
+function stubHub(opts: { patchOffline?: boolean; body?: string } = {}) {
+  const row = {
+    id: NOTE_ID,
+    path: "Garden/Plan",
+    body: opts.body ?? "Beans first.",
+    fields: { status: "open" },
+    tags: [],
+    types: ["plan"],
+    createdAt: INITIAL_AT,
+    updatedAt: INITIAL_AT,
+  };
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.pathname.endsWith("/api/records") && url.searchParams.get("limit") === "1") return json(200, []);
+    if (url.pathname.endsWith("/api/records") && url.searchParams.get("id") === NOTE_ID) return json(200, [row]);
+    if (url.pathname.endsWith(`/api/records/${NOTE_ID}`) && method === "GET") return json(200, row);
+    if (url.pathname.endsWith(`/api/records/${NOTE_ID}`) && method === "PATCH") {
+      if (opts.patchOffline) throw new TypeError("Failed to fetch");
+      return json(200, row);
+    }
+    return json(404, { error: "not_found" });
+  }) as typeof fetch);
+}
+
+const openEditor = () =>
+  render(
+    <MemoryRouter initialEntries={[`/v/journal/n/${NOTE_ID}/edit`]}>
+      <Routes>
+        <Route path="/v/:vault/n/:id/edit" element={<NoteEdit />} />
+        <Route path="/v/:vault/n/:id" element={<p>The note</p>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe("NoteEdit durable drafts & offline outbox queuing", () => {
+  beforeEach(async () => {
+    stopOutbox();
+    localStorage.clear();
+    sessionStorage.clear();
+    forgetDoors();
+    store = createOutboxStore(memoryBackend());
+    await store.ready();
+    setDeviceOutbox(store);
+    const saved = saveVault(REC);
+    dropClient(saved.key);
+    setWhose(saved, "mine");
+  });
+  afterEach(() => {
+    stopOutbox();
+    cleanup();
+    setDeviceOutbox(null);
+    vi.unstubAllGlobals();
+    forgetDoors();
+  });
+
+  it("keeps an unsaved draft durably across Back/unmount and reload until explicitly discarded", async () => {
+    stubHub();
+    const first = openEditor();
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    expect(box.value).toBe("Beans first.");
+
+    fireEvent.change(box, { target: { value: "Beans first.\nNever drop these words." } });
+    // simulate tapping Back / reloading the page without saving
+    first.unmount();
+
+    openEditor();
+    const restoredBox = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    expect(restoredBox.value).toBe("Beans first.\nNever drop these words.");
+    expect(screen.getByText(/Restored unsaved draft/)).toBeTruthy();
+
+    // explicit Discard draft restores the note's original text and drops the draft
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(restoredBox.value).toBe("Beans first.");
+    expect(screen.queryByText(/Restored unsaved draft/)).toBeNull();
+  });
+
+  it("queues a 'change' outbox item with base updatedAt and bodyRev when saving offline", async () => {
+    stubHub({ patchOffline: true });
+    openEditor();
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    const statusField = (await screen.findByLabelText("status")) as HTMLInputElement;
+
+    fireEvent.change(box, { target: { value: "Beans first, edited offline." } });
+    fireEvent.change(statusField, { target: { value: "done" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    // kept, and back to the note as a save that reached the vault goes: staying would write the next words over the
+    // version this edit was written on
+    await screen.findByText("The note");
+    const queued = store.all();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      kind: "change",
+      record: NOTE_ID,
+      state: "waiting",
+      payload: {
+        path: "Garden/Plan",
+        body: "Beans first, edited offline.",
+        fields: { status: "done" },
+        base: { updatedAt: INITIAL_AT, bodyRev: bodyRev("Beans first.") },
+      },
+    });
+  });
+
+  it("opened again after a restart, still offline, starts from the words queued for it, not the vault's older ones", async () => {
+    stubHub();
+    // what an earlier offline save queued is on the disk; this copy of the app hasn't read it yet (a restart)
+    const backend = memoryBackend();
+    const id = ulid();
+    backend.items.set(id, {
+      id, kind: "change", record: NOTE_ID, madeAt: "2026-12-02T09:00:00.000Z", state: "waiting", tries: 0,
+      vault: { origin: "https://hub.example", name: "journal", key: store.all()[0]?.vault.key ?? saveVault(REC).key, account: null },
+      subject: { kind: "shell", name: "Parachute" },
+      payload: { path: "Garden/Plan", body: "Beans first.\nLine A, written offline.", base: { updatedAt: INITIAL_AT, bodyRev: bodyRev("Beans first.") } },
+    });
+    const fresh = createOutboxStore(backend);
+    setDeviceOutbox(fresh);
+    openEditor();
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    expect(box.value).toBe("Beans first.\nLine A, written offline.");
+  });
+
+  it("surfaces the conflict copy notice with a Compare link on the original note", async () => {
+    stubHub();
+    const cid = ulid();
+    await store.put({
+      id: cid,
+      record: NOTE_ID,
+      kind: "change",
+      vault: { origin: "https://hub.example", name: "journal", key: "journal", account: null },
+      subject: { kind: "shell", name: "Parachute" },
+      madeAt: INITIAL_AT,
+      payload: { path: "Garden/Plan", body: "Offline version" },
+      state: "conflict",
+      tries: 1,
+      copy: { id: "01M8R3VP7P9XW17EQQFZ6BS05C", path: "Garden/Plan (offline copy 12-01 10-05)", of: NOTE_ID },
+    });
+    openEditor();
+    await screen.findByText(/Your offline edit was saved as a copy, because this note changed meanwhile\./);
+    const link = screen.getByRole("link", { name: "Compare" });
+    expect(link.getAttribute("href")).toBe(`/v/journal/compare/${cid}`);
+  });
+});

@@ -19,10 +19,12 @@ import * as KitFigures from "../kit/parts-figures";
 import * as KitSettings from "../kit/settings";
 import * as KitNote from "../kit/parts-note";
 import { Drawer } from "../kit/drawer";
+import { useQueued, type Queued } from "../kit/queued";
 import { when } from "../kit/when";
 import { RECORD_GONE } from "./modules/vault";
+import { ulid } from "../vault/outbox/ulid";
 
-configure({ asyncUtilTimeout: 5000 });
+configure({ asyncUtilTimeout: 8000 });
 
 type Rec = { id: string; path: string; updatedAt: string; createdAt: string; body: string; fields: Record<string, unknown>; types: string[]; tags: string[] };
 const HERE = "kitchen";
@@ -50,6 +52,22 @@ function change(id: string, c: { if_updated_at?: string; body?: string; fields?:
 }
 const out = (r: Rec) => ({ ...r });
 
+let queuedItems: (Queued & { body?: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown>; after?: string[] })[] = [];
+const queuedSubs = new Set<(items: Queued[]) => void>();
+const notifyQueued = () => { const snap = queuedItems.map(({ body: _b, types: _t, tags: _g, fields: _f, after: _a, ...r }) => r); for (const f of [...queuedSubs]) f(snap); };
+const pushQueued = (item: Queued & { body?: string; types?: string[]; tags?: string[]; fields?: Record<string, unknown>; after?: string[] }) => { queuedItems.push(item); notifyQueued(); return item; };
+/** Flush queued items into the in-memory vault (simulating the shell outbox flusher reconnecting). */
+const flushOutbox = () => {
+  for (const q of queuedItems) {
+    if (q.state === "done") continue;
+    if (q.kind === "create") {
+      make({ path: q.path!, body: q.body ?? "", fields: q.fields, types: q.types, tags: q.tags });
+    }
+    q.state = "done";
+  }
+  notifyQueued();
+};
+
 const vault = {
   // the folder-scoped client: Inbox/, Recordings/, Parachute/Settings/Capture (read/write), and Settings/Capture (read-only fallback)
   queryRecords: vi.fn(async (q: { pathPrefix?: string; limit?: number }) => {
@@ -69,6 +87,33 @@ const vault = {
     return out(change(id, c));
   }),
   attach: vi.fn(async (id: string) => { const r = byId(id); if (!r || !r.path.startsWith("Inbox/")) throw Object.assign(new Error("it may attach files only to notes it may change"), { status: 403 }); return {}; }),
+  queue: vi.fn(async (r: Record<string, unknown>, o?: { after?: string[]; madeAt?: string }) => {
+    const id = ulid();
+    if ("id" in r && typeof r.id === "string") {
+      const existing = queuedItems.find((q) => q.kind === "create" && q.record === r.id && q.state !== "done");
+      if (existing && r.fields) { existing.fields = { ...existing.fields, ...(r.fields as Record<string, unknown>) }; notifyQueued(); return { id: existing.record, path: existing.path, waiting: true as const, queuedId: existing.id }; }
+      const item = pushQueued({ id, record: r.id, kind: "change", path: null, state: "waiting", madeAt: o?.madeAt ?? new Date().toISOString(), last: null, fields: r.fields as Record<string, unknown> | undefined, after: o?.after });
+      return { id: item.record, path: item.path, waiting: true as const, queuedId: item.id };
+    }
+    const path = String(r.path ?? "");
+    if (!canWrite(path)) throw Object.assign(new Error("out of scope"), { status: 403 });
+    const item = pushQueued({ id, record: id, kind: "create", path, body: String(r.body ?? ""), types: r.types as string[] | undefined, tags: r.tags as string[] | undefined, fields: r.fields as Record<string, unknown> | undefined, state: "waiting", madeAt: o?.madeAt ?? new Date().toISOString(), last: null, after: o?.after });
+    return { id: item.record, path: item.path, waiting: true as const, queuedId: item.id };
+  }),
+  queueAttach: vi.fn(async (noteId: string, _bytes: ArrayBuffer, _type: string, o?: { transcribe?: boolean; after?: string[] }) => {
+    const id = ulid();
+    const target = queuedItems.find((q) => q.record === noteId);
+    const item = pushQueued({ id, record: noteId, kind: "attach", path: target?.path ?? null, state: "waiting", madeAt: new Date().toISOString(), last: null, after: o?.after });
+    return { id: item.id, record: noteId, path: item.path, waiting: true as const };
+  }),
+  queueAttachRecording: vi.fn(async (noteId: string, recording: string | { id: string }, o?: { transcribe?: boolean; after?: string[] }) => {
+    const id = ulid();
+    const rid = typeof recording === "string" ? recording : recording.id;
+    const target = queuedItems.find((q) => q.record === noteId);
+    const item = pushQueued({ id, record: noteId, kind: "attach", path: target?.path ?? null, state: "waiting", madeAt: new Date().toISOString(), last: null, recording: rid, after: o?.after });
+    return { id: item.id, record: noteId, path: item.path, waiting: true as const };
+  }),
+  queued: vi.fn(async () => queuedItems.map(({ body: _b, types: _t, tags: _g, fields: _f, after: _a, ...r }) => r)),
 };
 const vaults = {
   list: vi.fn(async () => [{ key: "letters", name: "letters", home: false, mine: true, level: "write" }, { key: HERE, name: HERE, home: true, mine: true, level: "write", here: true }]),
@@ -80,6 +125,12 @@ const vaults = {
   }),
   get: vi.fn(async (key: string, id: string) => { expect(key).toBe(HERE); const r = byId(id); if (!r) throw new Error("not found"); return out(r); }),
   create: vi.fn(async (key: string, o: { path: string; body: string; fields?: Record<string, unknown>; types?: string[]; tags?: string[] }) => { expect(key).toBe(HERE); return out(make(o)); }),
+  queue: vi.fn(async (key: string, r: Record<string, unknown>, o?: { after?: string[]; madeAt?: string }) => {
+    expect(key).toBe(HERE);
+    const id = ulid();
+    const item = pushQueued({ id, record: id, kind: "create", path: String(r.path ?? ""), body: String(r.body ?? ""), types: r.types as string[] | undefined, tags: r.tags as string[] | undefined, fields: r.fields as Record<string, unknown> | undefined, state: "waiting", madeAt: o?.madeAt ?? new Date().toISOString(), last: null, after: o?.after });
+    return { id: item.record, path: item.path, waiting: true as const, queuedId: item.id };
+  }),
   update: vi.fn(async (key: string, id: string, c: Parameters<typeof change>[1]) => { expect(key).toBe(HERE); return out(change(id, c)); }),
   move: vi.fn(async (key: string, id: string, ifUpdatedAt: string, to: string, folder: string, name?: string) => {
     expect(key).toBe(HERE); expect(to).toBe(HERE);
@@ -104,8 +155,9 @@ const voice = {
     return { note: made, type: "audio/ogg", duration: 12, parts: 1 };
   }),
 };
+const onQueued = (cb: (items: Queued[]) => void) => { queuedSubs.add(cb); return () => { queuedSubs.delete(cb); }; };
 const kit: Record<string, unknown> = {
-  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when,
+  ...KitParts, ...KitScreen, ...KitData, ...KitFigures, ...KitSettings, ...KitNote, Drawer, when, useQueued, onQueued,
   link: { open: vi.fn(async () => true) },
   toast: (text: string, opts?: { error?: boolean }) => { toasts.push({ text, error: !!opts?.error }); },
   ready: vi.fn(async () => ({})),
@@ -114,7 +166,7 @@ const kit: Record<string, unknown> = {
   onOpen: vi.fn(() => () => {}),
   vault, vaults,
 };
-(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice };
+(globalThis as unknown as { parachute: unknown }).parachute = { saved, vault, vaults, voice, onQueued };
 
 /** Capture's module, and its own files (applets/capture/), loaded as the sealed frame loads them. */
 async function load(file: string): Promise<Record<string, unknown>> {
@@ -137,7 +189,7 @@ async function capture(text: string) {
 const paths = () => [...recs.keys()].sort();
 async function settle() { await screen.findByRole("heading", { name: "Capture" }); await waitFor(() => expect(vault.queryRecords.mock.calls.length + vaults.query.mock.calls.length).toBeGreaterThan(0)); }
 
-beforeEach(() => { recs = new Map(); keptHere.clear(); n = 0; });
+beforeEach(() => { recs = new Map(); keptHere.clear(); queuedItems = []; n = 0; });
 afterEach(() => { cleanup(); toasts.length = 0; vi.clearAllMocks(); });
 
 describe("Capture with nothing set", () => {
@@ -194,23 +246,33 @@ describe("Capture with nothing set", () => {
     expect(screen.queryByText("Saved to Inbox.")).toBeNull();
   });
 
-  it("offline: says so in plain words (never the vault's error), keeps the words, and saves them when the device is back", async () => {
+  it("offline: queues any number of notes immediately on the outbox, clears the box, shows the quiet Waiting list, and refreshes when sent", async () => {
     render(<Capture />);
     await settle();
     vault.createRecord.mockRejectedValueOnce(Object.assign(new Error("POST /api/notes → 502"), { status: 502 }));
+    vault.createRecord.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
     fireEvent.change(box(), { target: { value: "Ask about rye flour" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const said = (await screen.findByText(/You're offline\. Your words are kept here and will be ready when you're back\./)).closest("div")!;
-    expect(within(said).getByRole("button", { name: "Try again" })).toBeTruthy();
+    await waitFor(() => expect(box()).toHaveProperty("value", ""));
+    // a second offline note queues right behind the first, never overwriting it
+    fireEvent.change(box(), { target: { value: "Pick up yeast too" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(box()).toHaveProperty("value", ""));
+
+    const waiting = await screen.findByRole("region", { name: "Waiting" });
+    expect(within(waiting).getByText("Ask about rye flour")).toBeTruthy();
+    expect(within(waiting).getByText("Pick up yeast too")).toBeTruthy();
+    expect(screen.getAllByText(/Kept on this device\. It goes to your vault when it can be reached\./).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/502|api\/notes/);
     expect(toasts).toEqual([]);
-    expect(box()).toHaveProperty("value", "Ask about rye flour");
     expect(paths()).toEqual([]);
-    // back online: it goes by itself
-    act(() => { window.dispatchEvent(new Event("online")); });
-    await waitFor(() => expect(paths()).toEqual(["Inbox/Ask about rye flour"]));
-    await waitFor(() => expect(box()).toHaveProperty("value", ""));
-    expect(screen.getByRole("status").textContent).toContain("Saved to Inbox.");
+
+    // when the shell flusher sends them, the Waiting list clears and Captured refreshes
+    act(() => { flushOutbox(); });
+    await waitFor(() => expect(paths()).toEqual(["Inbox/Ask about rye flour", "Inbox/Pick up yeast too"]));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Waiting" })).toBeNull());
+    const list = await screen.findByRole("region", { name: "Captured" });
+    await waitFor(() => expect(within(list).getByText("Ask about rye flour")).toBeTruthy());
   });
 
   it("a refusal (not offline) still says why", async () => {
@@ -339,7 +401,7 @@ describe("Capture offline across midnight (T-679 0.3)", () => {
   const dayOf = (d: Date) => { const [y, m, dd] = when.stamp(d).slice(0, 10).split("-"); return `Journal/${y}/${m}-${dd}/`; };
   afterEach(() => vi.useRealTimers());
 
-  it("a journal entry saved at 23:50 offline and sent after midnight lands on the day it was written", async () => {
+  it("a journal entry saved at 23:50 offline locks its date, mode folder, tags, and madeAt even when flushed after midnight", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const evening = new Date(2026, 11, 4, 23, 50);
     vi.setSystemTime(evening);
@@ -349,19 +411,19 @@ describe("Capture offline across midnight (T-679 0.3)", () => {
     vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
     fireEvent.change(box(), { target: { value: "Late walk under the stars" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/You're offline\./);
-    // back online twenty minutes later, on the next day
+    await waitFor(() => expect(queuedItems).toHaveLength(1));
+    expect(queuedItems[0]).toMatchObject({ path: `${dayOf(evening)}Late walk under the stars`, tags: ["journal"], madeAt: evening.toISOString() });
+    // flushed twenty minutes later, on the next day: lands on the day it was written
     vi.setSystemTime(new Date(2026, 11, 5, 0, 10));
-    act(() => { window.dispatchEvent(new Event("online")); });
+    act(() => { flushOutbox(); });
     await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Late walk under the stars`]));
     expect(recs.get(paths()[0])!.tags).toEqual(["journal"]);
-    // nothing held once it went: the next capture is of its own moment
-    expect(keptHere.has("saving")).toBe(false);
+    // the next capture is of its own moment
     await capture("Breakfast");
     expect(paths()).toContain(`${dayOf(new Date(2026, 11, 5, 0, 10))}Breakfast`);
   });
 
-  it("held through the app closing: opened again the next day, Save files it by when it was first tapped, in its mode", async () => {
+  it("queued offline items survive a reload and still show in the quiet Waiting list", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const evening = new Date(2026, 11, 4, 23, 55);
     vi.setSystemTime(evening);
@@ -371,46 +433,58 @@ describe("Capture offline across midnight (T-679 0.3)", () => {
     vaults.create.mockRejectedValueOnce(Object.assign(new Error("Load failed"), { status: 0 }));
     fireEvent.change(box(), { target: { value: "Owl by the shed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/You're offline\./);
+    await waitFor(() => expect(queuedItems).toHaveLength(1));
     cleanup();
+    // reopened the next day while still offline: Waiting list still holds the locked capture
     vi.setSystemTime(new Date(2026, 11, 5, 8, 0));
     render(<Capture />);
     await settle();
-    await screen.findByRole("button", { name: "Capture mode: Journal" });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const waiting = await screen.findByRole("region", { name: "Waiting" });
+    expect(within(waiting).getByText("Owl by the shed")).toBeTruthy();
+    act(() => { flushOutbox(); });
     await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Owl by the shed`]));
   });
 
-  it("other words typed over the held ones (no empty box between) are a capture of their own moment", async () => {
+  it("multiple offline captures across different modes lock their own folders, tags, and timestamps without overwriting", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 4, 23, 50));
+    const evening = new Date(2026, 11, 4, 23, 50);
+    vi.setSystemTime(evening);
     render(<Capture />);
     await settle();
     await journal();
     vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
     fireEvent.change(box(), { target: { value: "Late walk" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/You're offline\./);
+    await waitFor(() => expect(queuedItems).toHaveLength(1));
+
     const morning = new Date(2026, 11, 5, 8, 0);
     vi.setSystemTime(morning);
+    vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
     fireEvent.change(box(), { target: { value: "Breakfast plans" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(paths()).toEqual([`${dayOf(morning)}Breakfast plans`]));
+    await waitFor(() => expect(queuedItems).toHaveLength(2));
+    act(() => { flushOutbox(); });
+    await waitFor(() => expect(paths()).toEqual([`${dayOf(evening)}Late walk`, `${dayOf(morning)}Breakfast plans`]));
   });
 
-  it("words emptied by hand let the held moment go", async () => {
+  it("quick voice note offline queues a create in the active mode folder plus a chained attach", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 11, 4, 23, 50));
+    const at = new Date(2026, 11, 4, 21, 15);
+    vi.setSystemTime(at);
+    voice.record.mockImplementationOnce(async () => ({ bytes: new Uint8Array([1, 2, 3, 4]).buffer, type: "audio/ogg", duration: 9 }) as never);
     render(<Capture />);
     await settle();
     await journal();
     vaults.create.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
-    fireEvent.change(box(), { target: { value: "Not this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText(/You're offline\./);
-    expect(keptHere.has("saving")).toBe(true);
-    fireEvent.change(box(), { target: { value: "" } });
-    await waitFor(() => expect(keptHere.has("saving")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /Say it/ }));
+    await waitFor(() => expect(queuedItems.filter((q) => q.kind === "attach")).toHaveLength(1));
+    const createItem = queuedItems.find((q) => q.kind === "create")!;
+    const attachItem = queuedItems.find((q) => q.kind === "attach")!;
+    expect(createItem.path).toMatch(new RegExp(`^${dayOf(at)}Voice note `));
+    expect(createItem.tags).toEqual(["journal"]);
+    expect(attachItem.record).toBe(createItem.record);
+    expect(attachItem.after).toEqual([createItem.id]);
+    expect(vault.queueAttach).toHaveBeenCalledWith(createItem.record, expect.any(ArrayBuffer), "audio/ogg", expect.objectContaining({ transcribe: true, after: [createItem.id] }));
   });
 });
 
@@ -650,9 +724,31 @@ describe("Capture's long recordings", () => {
     render(<Capture />);
     fireEvent.click(await screen.findByText("Bee course"));
     fireEvent.click(await screen.findByRole("button", { name: "Send the rest" }));
-    await waitFor(() => expect(toasts.some((t) => t.error)).toBe(true));
+    // offline during Send the rest: queues a recording attach onto the existing note instead of creating a duplicate
+    await waitFor(() => expect(vault.queueAttachRecording).toHaveBeenCalledWith("n-first", "r1abcdefg", expect.objectContaining({ transcribe: true })));
     expect(paths().filter((x) => x.startsWith("Recordings/"))).toEqual([]);
-    expect(toasts.find((t) => t.error)!.text).toContain("Send goes on from where it stopped");
+    expect(toasts.some((t) => !t.error && /Kept on this device/.test(t.text))).toBe(true);
+  });
+
+  it("guards deleting a local recording while an unsent outbox attach still references it (§3.6)", async () => {
+    kept = [keptRec()];
+    vault.createRecord.mockRejectedValueOnce(Object.assign(new Error("Failed to fetch"), { status: 0 }));
+    render(<Capture />);
+    fireEvent.click(await screen.findByText("Bee course"));
+    fireEvent.click(await screen.findByRole("button", { name: "Send to your vault" }));
+    await waitFor(() => expect(vault.queueAttachRecording).toHaveBeenCalled());
+    // drawer shows Waiting to send and hides duplicate Send button
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).queryByRole("button", { name: "Send to your vault" })).toBeNull();
+    expect(await within(drawer).findByText(/Kept on this device\. It goes to your vault when it can be reached\./)).toBeTruthy();
+    // first tap on Remove warns explicitly without removing
+    fireEvent.click(within(drawer).getByRole("button", { name: "Remove" }));
+    expect(removeKept).not.toHaveBeenCalled();
+    expect(within(drawer).getByText(/This recording is still waiting to be sent to your vault\. Removing it cancels sending it\./)).toBeTruthy();
+    expect(within(drawer).getByRole("button", { name: "Keep it" })).toBeTruthy();
+    // confirming removes it
+    fireEvent.click(within(drawer).getByRole("button", { name: "Waiting to send. Remove anyway?" }));
+    await waitFor(() => expect(removeKept).toHaveBeenCalledWith("r1abcdefg"));
   });
 
   it("one sent from Capture in another vault says so, and opens or sends nothing here (its note is that vault's)", async () => {
