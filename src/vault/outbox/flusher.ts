@@ -254,7 +254,7 @@ export function createFlusher(deps: FlusherDeps) {
 
   /** A new record beside `of` (an offline copy, a recovered note): the shell's own write, a fresh id; a name taken
    *  gets a number. */
-  async function writeBeside(item: OutboxItem, hub: OutboxHub, path: string, body: string, fields: Record<string, unknown>): Promise<HubNote | true | null> {
+  async function writeBeside(item: OutboxItem, hub: OutboxHub, as: "copy" | "rescue", path: string, body: string, fields: Record<string, unknown>): Promise<HubNote | true | null> {
     // its id kept on the item before it is sent: an answer lost is looked for next time, never made twice
     if (item.beside) {
       const was = await ask(item, hub, () => hub.get(item.beside!.id), true);
@@ -263,7 +263,7 @@ export function createFlusher(deps: FlusherDeps) {
     }
     const id = item.beside?.id ?? ulid(now());
     // (sent once from here: a later change is not folded into words that may have reached the vault already)
-    await put({ ...item, beside: { id, path }, sentOnce: true });
+    await put({ ...item, beside: { id, path, as }, sentOnce: true });
     item = store.get(item.id) ?? item;
     for (let n = 1; n <= 5; n++) {
       const at = n === 1 ? path : pathWith(path, ` ${n}`);
@@ -303,7 +303,7 @@ export function createFlusher(deps: FlusherDeps) {
           const hash = await deps.sha256(p.body!);
           // (only versions replaced since the one it was written against, by the hub's own clock: words the person
           // went back to aren't a landing)
-          const since = Date.parse(p.base?.updatedAt ?? "") || 0;
+          const since = Date.parse(p.base?.updatedAt ?? "") || Date.parse(item.madeAt) || 0;
           const versions = hash ? await hub.versions(item.record).catch(() => null) : null;
           if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) > since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
           return conflictCopy(item, hub, cur);
@@ -326,7 +326,7 @@ export function createFlusher(deps: FlusherDeps) {
   async function conflictCopy(item: OutboxItem, hub: OutboxHub, cur: HubNote) {
     const at = local(now());
     const path = pathWith(cur.path ?? item.payload.path ?? "Notes/Offline copy", ` (offline copy ${at.day} ${at.time})`);
-    const made = await writeBeside(item, hub, path, item.payload.body ?? "", { ...(item.payload.fields ?? {}), offline_copy_of: cur.id });
+    const made = await writeBeside(item, hub, "copy", path, item.payload.body ?? "", { ...(item.payload.fields ?? {}), offline_copy_of: cur.id });
     if (made === true) return;
     if (!made) return park(item, "rejected", "It changed elsewhere while you were offline, and your version couldn't be saved beside it.");
     landed.set(item.vault.key, now());
@@ -337,10 +337,10 @@ export function createFlusher(deps: FlusherDeps) {
     if (item.payload.body === undefined) return park(item, "rejected", "The note it changes isn't in your vault any more.");
     // a new note: only where what queued it may still add one
     const at = local(now());
-    const path = item.beside?.path ?? pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
+    const path = item.beside?.as === "rescue" ? item.beside.path : pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
     const refused = deps.allowed?.({ ...item, kind: "create" }, path);
     if (refused) return park(item, "rejected", `The note it changes isn't in your vault any more. ${refused}`);
-    const made = await writeBeside(item, hub, path, item.payload.body, { ...(item.payload.fields ?? {}) });
+    const made = await writeBeside(item, hub, "rescue", path, item.payload.body, { ...(item.payload.fields ?? {}) });
     if (made === true) return;
     if (!made) return park(item, "rejected", "The note it changes isn't in your vault any more, and it couldn't be saved as a new one.");
     landed.set(item.vault.key, now());
@@ -455,7 +455,7 @@ export function createFlusher(deps: FlusherDeps) {
           const run = () => pass();
           await store.backend.exclusive(run);
         } while (again && !stopped);
-      } catch { /* the store couldn't be read: the next event tries again */ } finally { running = null; arm(); }
+      } catch { broke = true; /* the store couldn't be read or written: tried again after a while */ } finally { running = null; arm(); }
     })();
     return running;
   }

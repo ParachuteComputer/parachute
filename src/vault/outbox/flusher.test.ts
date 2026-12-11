@@ -480,6 +480,34 @@ describe("the outbox's sender", () => {
     expect(s.state(c.id)).toBe("done");
   });
 
+  it("with no hub time to go by, only versions since it was written count as a landing: old words went back to are not", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/R", content: "old words" });
+    s.hubs.kitchen.edit(r.id, { content: "v2" });
+    s.hubs.kitchen.edit(r.id, { content: "theirs" });
+    const c = await s.queue({ kind: "change", record: r.id, madeAt: "2026-12-10T13:00:00.000Z", payload: { body: "old words", path: "Notes/R", base: { updatedAt: "", bodyRev: rev("v2") } } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("conflict");
+  });
+
+  it("a pass the disk broke before any lane (an item left sending) tries again after a while", async () => {
+    const s = setup();
+    const c = await s.queue({ kind: "create", state: "sending", payload: { path: "Notes/A", body: "a" } });
+    s.backend.failPuts = true;
+    await s.pass();
+    expect(s.timers).toHaveLength(1);
+    s.backend.failPuts = false;
+    await s.advance(30_000);
+    expect(s.state(c.id)).toBe("done");
+  });
+
+  it("a gone record's words begun as an offline copy are recovered under a recovered name, not the copy's", async () => {
+    const s = setup();
+    const c = await s.queue({ kind: "change", record: ulid(), beside: { id: ulid(), path: "Notes/Plan (offline copy 12-10 09-01).md", as: "copy" }, payload: { body: "kept words", path: "Notes/Plan.md", base: { updatedAt: "x" } } });
+    await s.pass();
+    expect(s.store.get(c.id)?.rescued?.path).toMatch(/^Notes\/Plan \(recovered /);
+  });
+
   it("names a path with words before its extension", () => {
     expect(pathWith("Notes/Walk.md", " 14-05")).toBe("Notes/Walk 14-05.md");
     expect(pathWith("Notes/v1.2 plan", " x")).toBe("Notes/v1.2 plan x");
@@ -510,6 +538,34 @@ describe("the outbox's store", () => {
     expect(s.get(id)).not.toBeNull();
     release();
     await writing;
+    expect(s.get(id)).not.toBeNull();
+  });
+
+  it("a read of the disk made before this copy's own put and drop landed brings back neither the old state nor the dropped", async () => {
+    const b = memoryBackend();
+    let release = () => {};
+    const slow = { ...b, list: async () => { const l = await b.list(); await new Promise<void>((r) => { release = r; }); return l; } };
+    const s = createOutboxStore(slow);
+    const one = (id: string): OutboxItem => ({ id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: {}, state: "waiting", tries: 0 });
+    const gone = ulid(), fresh = ulid();
+    await b.put(one(gone));
+    const reading = s.reload();
+    await new Promise((r) => setTimeout(r, 0));
+    await s.drop(gone);
+    await s.put(one(fresh));
+    release();
+    await reading;
+    expect(s.get(gone)).toBeNull();
+    expect(s.get(fresh)).not.toBeNull();
+  });
+
+  it("a discard the disk refuses leaves the item where it was, still said", async () => {
+    const b = memoryBackend();
+    const s = createOutboxStore({ ...b, drop: async () => { throw new Error("the disk is locked"); } });
+    await s.ready();
+    const id = ulid();
+    await s.put({ id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: {}, state: "waiting", tries: 0 });
+    await expect(s.drop(id)).rejects.toThrow();
     expect(s.get(id)).not.toBeNull();
   });
 

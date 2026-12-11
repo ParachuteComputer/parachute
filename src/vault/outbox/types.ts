@@ -66,7 +66,7 @@ export type OutboxItem = {
   result?: { id: string; path?: string | null };
   copy?: { id: string; path: string; of: string };
   /** the record being written beside it (an offline copy, a recovered note): its id kept before it is sent */
-  beside?: { id: string; path: string };
+  beside?: { id: string; path: string; as?: "copy" | "rescue" };
   rescued?: { id: string; path: string };
 };
 

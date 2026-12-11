@@ -64,8 +64,8 @@ create at once. `createRecord` is unchanged: it still waits for the hub.
 `src/shell/Outbox.tsx`. One quiet line above the bar while anything waits ("2 waiting to send", "1 needs you"); its
 sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,
 Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault, or of a whole Parachute, with
-unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault says what is unsent
-and offers Send now (in Settings); the Vault applet's Leave refuses until it is sent or discarded. A refused sign-in drops nothing.
+unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault waits until what you wrote
+there is sent or discarded (Settings offers Send now; the Vault applet's Leave says why). A refused sign-in drops nothing.
 
 ## Subtract
 

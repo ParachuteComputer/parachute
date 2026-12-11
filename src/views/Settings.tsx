@@ -153,9 +153,10 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
         <button type="button" className="quiet-button" aria-label={`Leave ${v.vault}`} disabled={busy !== null} onClick={() => setAsking(true)}>Leave</button>
       </div> : <>
         <p className="small">Leave {v.vault}? You can no longer read or change it, on any device. What you wrote stays, under your name.</p>
-        {unsent > 0 && <p className="small">{unsent === 1 ? "One thing you wrote hasn't" : `${unsent} things you wrote haven't`} reached it yet; leaving discards {unsent === 1 ? "it" : "them"}. <button type="button" className="quiet-button" onClick={() => void outboxSender().sendNow(v.key)}>Send now</button></p>}
+        {/* (as the Vault applet's Leave: not while what you wrote here hasn't reached it) */}
+        {unsent > 0 && <p className="small">{unsent === 1 ? "One thing you wrote hasn't" : `${unsent} things you wrote haven't`} reached it yet. Send or discard {unsent === 1 ? "it" : "them"} first. <button type="button" className="quiet-button" onClick={() => void outboxSender().sendNow(v.key)}>Send now</button></p>}
         <div className="vault-acts">
-          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
+          <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null || unsent > 0} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
           <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(false)}>Not now</button>
         </div>
       </>}
