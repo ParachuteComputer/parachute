@@ -23,12 +23,12 @@ const row = (n: { id: string; path?: string | null; extension?: string | null; u
 
 /** The reads, on a client. */
 const reads = (c: VaultClient): Pick<VaultDeps, "listPaths" | "getNote" | "search" | "listFields" | "list" | "query"> => ({
-  listPaths: async () => (await c.queryNotes({ orderBy: "updated_at", sort: "desc", limit: 500 })).map((n) => row(n as never)),
+  listPaths: async (prefix, limit = 500) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), orderBy: "updated_at", sort: "desc", limit })).map((n) => row(n as never)),
   getNote: async (ref, o) => { const n = await c.getNote(ref, o?.links ? { includeLinks: true } : {}); if (!n) throw new Error("not found"); return n as VaultNote; },
   search: async (query, limit, pathPrefix) => (await c.queryNotes({ search: query, limit: String(limit), ...(pathPrefix ? { path_prefix: pathPrefix } : {}) }))
     .map((n) => { const own = parachuteNames(n as RecordRef); return { id: n.id, path: n.path ?? null, snippet: "", ...(own.length ? { types: own } : {}) }; }),
   // surface-client's typed words (pathPrefix, not path_prefix: a mix of the two drops the folder)
-  listFields: async (prefix, limit) => (await c.queryNotes({ pathPrefix: prefix, includeMetadata: true, orderBy: "updated_at", sort: "desc", limit })).map((n) => n as VaultNote),
+  listFields: async (prefix, limit) => (await c.queryNotes({ ...(prefix ? { pathPrefix: prefix } : {}), includeMetadata: true, orderBy: "updated_at", sort: "desc", limit })).map((n) => n as VaultNote),
   // one ask for a folder's notes with a tag or their content (T-476: they were read one at a time, in a line)
   // the hub's own query words, the folder pinned (the module checked each word, and judges each note it gets back);
   // the wire's words as they are, in the order asked (meta[...] keys are the hub's grammar)

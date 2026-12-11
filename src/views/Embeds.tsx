@@ -24,7 +24,7 @@ import { readPointers, repin, type PointerNote } from "../applet/pointers";
 import { runDecision } from "../applet/selftest/gate";
 import { selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { createRouter } from "../applet/router";
-import { createVaultModule } from "../applet/modules/vault";
+import { createVaultModule, type VaultDeps } from "../applet/modules/vault";
 import { createThemeModule } from "../applet/modules/theme";
 import { createPageModule } from "../applet/modules/page";
 import { vaultDeps } from "../applet/vaultDeps";
@@ -261,6 +261,24 @@ function SettledButton({ label, onPress }: { label: string; onPress: () => void 
   return <button type="button" className="primary" {...press.bind} onClick={(e) => { if (press.counts(e)) onPress(); }}>{label}</button>;
 }
 
+/** The vault reads and writes an embedded component receives, wrapped with `watch` so auth refusals and offline hubs
+ *  surface on the embed's place. Includes folder-scoped `listFields` and `list` so embeds never fall back to the
+ *  20-record per-note scan cliff. */
+export function embedVaultDeps(deps: VaultDeps, watch: <A extends unknown[], R>(f: (...a: A) => Promise<R>) => (...a: A) => Promise<R>): VaultDeps {
+  return {
+    listPaths: watch(deps.listPaths),
+    getNote: watch(deps.getNote),
+    search: watch(deps.search),
+    listFields: deps.listFields && watch(deps.listFields),
+    list: deps.list && watch(deps.list),
+    query: deps.query && watch(deps.query),
+    create: deps.create && watch(deps.create),
+    save: deps.save && watch(deps.save),
+    attachments: deps.attachments,
+    file: deps.file,
+  };
+}
+
 /** One embed's sealed frame: the component's code, its own session, its own vault (the shell watches those calls and
  *  says so when that hub refuses this device or can't be reached), the look as embeds get it, and its height. */
 function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Found; name: string; props: Record<string, unknown>; onBroke: (why: "refused" | "offline") => void; onPageStopped: () => void }) {
@@ -290,7 +308,7 @@ function EmbedFrame({ found, name, props, onBroke, onPageStopped }: { found: Fou
       }
     };
     return createRouter([
-      createVaultModule({ listPaths: watch(deps.listPaths), getNote: watch(deps.getNote), search: watch(deps.search), query: deps.query && watch(deps.query), create: deps.create && watch(deps.create), save: deps.save && watch(deps.save), attachments: deps.attachments, file: deps.file }, { name: found.rec.vault }),
+      createVaultModule(embedVaultDeps(deps, watch), { name: found.rec.vault }),
       createThemeModule({ theme: () => embedTokens(tokensNow() as unknown as Record<string, string>, effectiveThemeNow().accent) }),
       createPageModule((l) => setHeight(Math.max(EMBED_MIN, Math.min(EMBED_MAX, l.height)))),
     ]);
