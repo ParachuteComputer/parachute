@@ -41,11 +41,22 @@ const listed = async (prefix: string): Promise<Note[]> => (await api(hubState(),
 /** A create's call to the hub (the record door, or /api/notes before it). */
 const isCreate = (r: { method(): string; url(): string }) => r.method() === "POST" && /\/vault\/[^/]+\/api\/(?:records|notes)$/.test(new URL(r.url()).pathname);
 
+// what each test made in the shared vault goes after it (its folder and its probe applet): later specs read the same
+// vault (vault.spec's search for "beans" finds one note, not this spec's Plan and its offline copy)
+const folders = new Set<string>(), probes = new Set<string>();
+test.afterEach(async () => {
+  for (const folder of folders) for (const n of await listed(`${folder}/`).catch(() => [])) await api(hubState(), "DELETE", `notes/${n.id}`).catch(() => {});
+  for (const id of probes) await api(hubState(), "DELETE", `notes/${id}`).catch(() => {});
+  folders.clear(); probes.clear();
+});
+
 async function openProbe(page: Page, folder: string) {
+  folders.add(folder);
   const applet = await record(hubState(), "create", {
     path: `Applets/Outbox Probe ${folder}`, extension: "tsx", tags: ["applet"], body: PROBE,
     fields: { needs: 18, applet: { contract: 2, id: `outbox-probe-${folder.toLowerCase()}`, name: "Outbox Probe", access: [{ vault: "here", allow: [{ path: `${folder}/`, verbs: ["read", "create", "update"] }] }] } },
   });
+  probes.add(applet.id);
   await page.goto(`/v/${VAULT}/a/${applet.id}`);
   await page.getByRole("button", { name: "Allow" }).click();
   const f = page.frameLocator("iframe.applet-frame:visible");
