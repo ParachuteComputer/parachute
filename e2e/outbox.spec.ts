@@ -1,5 +1,6 @@
 // What an applet writes for later (T-679 Phase 1, docs/design/OUTBOX.md), against a real hub: `vault.queue` keeps the
 // write on the device and the shell's sender takes it to the hub, whatever happens on the way.
+//   0. written offline: kept, a quiet line, sent by itself when the device is online again
 //   1. the answer to a create is lost (the hub made it, the line dropped): one record, never two
 //   2. a change meets a body changed on the hub since it was read: an offline copy beside it, theirs untouched
 //   3. the hub refuses one (422): it waits in Needs you while the rest are sent
@@ -59,6 +60,30 @@ async function openProbe(page: Page, folder: string) {
   return { applet, f, queueNew };
 }
 
+test("written offline: kept, said quietly, and sent by itself when the device is back online", async ({ page }) => {
+  test.setTimeout(120_000);
+  const folder = `OutboxOffline${Date.now().toString(36)}`;
+  const { f, queueNew } = await openProbe(page, folder);
+  await page.context().setOffline(true);
+  await queueNew(`${folder}/Train`, "Written in the tunnel.");
+  await queueNew(`${folder}/Train later`, "And out the other side.");
+  const line = page.getByRole("button", { name: "2 waiting to send" });
+  await expect(line).toBeVisible({ timeout: 15_000 });
+  await shot(page, "t679-10-waiting-line");
+  await line.click();
+  const sheet = page.getByRole("dialog", { name: "Waiting to send" });
+  await expect(sheet.getByText("Kept on this device. It goes to your vault when it can be reached.")).toBeVisible();
+  await expect(sheet.getByText("Train later", { exact: true })).toBeVisible();
+  await shot(page, "t679-11-waiting-sheet");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  expect(await listed(`${folder}/`)).toHaveLength(0);
+  // back online: the browser says so, and the sender goes (no clock)
+  await page.context().setOffline(false);
+  await expect(f.locator("#queued")).toHaveText("done,done", { timeout: 30_000 });
+  await expect(line).toHaveCount(0);
+  expect((await listed(`${folder}/`)).map((n) => n.content).sort()).toEqual(["And out the other side.", "Written in the tunnel."]);
+});
+
 test("a create whose answer is lost on the way back is one record, not two", async ({ page }) => {
   test.setTimeout(120_000);
   const folder = `OutboxLost${Date.now().toString(36)}`;
@@ -106,7 +131,7 @@ test("a change that meets a body changed on the hub since it was read: an offlin
   const sheet = page.getByRole("dialog", { name: "Waiting to send" });
   await expect(sheet.getByText("It changed elsewhere while you were offline. Your version is saved beside it.")).toBeVisible();
   await expect(sheet.getByRole("link", { name: "Open your copy" })).toBeVisible();
-  await shot(page, "t679-11-conflict-copy");
+  await shot(page, "t679-12-conflict-copy");
   await sheet.getByRole("button", { name: "Done" }).click();
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("button", { name: /needs you/ })).toHaveCount(0);
@@ -132,7 +157,7 @@ test("a write the hub refuses (422) waits in Needs you while the rest are sent",
   const sheet = page.getByRole("dialog", { name: "Waiting to send" });
   await expect(sheet.getByText("Your vault refused it: that field isn't one this vault takes.")).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Save as plain note" })).toBeVisible();
-  await shot(page, "t679-12-needs-you");
+  await shot(page, "t679-13-refused");
   // Discard asks first, then it goes from this device
   await sheet.getByRole("button", { name: "Discard" }).click();
   await sheet.getByRole("button", { name: "Discard" }).click();
@@ -158,7 +183,7 @@ test("the hub refuses the sign-in mid-queue: kept, waiting for sign-in; renewed,
   await page.getByRole("button", { name: "2 need you" }).click();
   const sheet = page.getByRole("dialog", { name: "Waiting to send" });
   await expect(sheet.getByRole("button", { name: `Sign in to ${VAULT}` }).first()).toBeVisible();
-  await shot(page, "t679-13-needs-sign-in");
+  await shot(page, "t679-14-needs-sign-in");
   await sheet.getByRole("button", { name: "Close" }).click();
   expect(await listed(`${folder}/`)).toHaveLength(0);
   // the sign-in renewed: the next read the hub refuses is refreshed, and a fresh token is the sign-in back
