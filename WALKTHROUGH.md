@@ -6,7 +6,7 @@ that nothing of the draft is left on the device after. For Download: a vault ove
 ## Run it
 
 - Web build against a throwaway hub: `PARACHUTE_CORE=<parachute-core 0.9.0> npx playwright test e2e/signoutdrafts.spec.ts --project=signs-in --no-deps`
-  (it saves `walkthrough/t700-signout-ask.png`).
+  (with `WALKTHROUGH_DIR=walkthrough` it saves `walkthrough/t700-signout-ask.png`).
 - The streamed download against a real hub: start `parachute-core serve` with a vault holding a 35 MB attachment, then
   `PARACHUTE_EXPORT_URL=http://127.0.0.1:<port>/vault/<v>/api/export PARACHUTE_EXPORT_TOKEN=… PARACHUTE_EXPORT_DIR=… cargo test --manifest-path src-tauri/Cargo.toml --lib live_hub_export -- --ignored --nocapture`.
 

@@ -150,18 +150,20 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
-  // (a second tap while the first looks is the same ask, not a second sign-out)
-  const looking = useRef(false);
+  // (a second tap for the same vaults while the first looks is the same ask, not a second sign-out)
+  const looking = useRef<string | null>(null);
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
-    if (looking.current) return;
-    looking.current = true;
+    const list = Array.isArray(vs) ? vs : [vs];
+    const which = list.map((v) => v.key).join("\n");
+    if (looking.current === which) return;
+    looking.current = which;
     try {
-      const list = Array.isArray(vs) ? vs : [vs];
       await deviceOutbox().ready().catch(() => {});
-      const drafts = (await Promise.all(list.map((v) => draftsFor(v.key)))).flat();
+      // one draft once, though it may be another of these vaults' too (Vault, in one, kept it of the other)
+      const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
       if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
       else out(list);
-    } finally { looking.current = false; }
+    } finally { if (looking.current === which) looking.current = null; }
   };
   const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
   return { ask, sheet };
@@ -187,7 +189,7 @@ function SignOutAsk({ vs, name, drafts, onClose, signOut }: { vs: VaultRecord[];
         <h2>{count(n, "thing hasn't", "things haven't")} reached {name} yet</h2>
         <ul className="outbox-list">
           {items.map((i) => <li key={i.id}><strong>{nameOf(i)}</strong><span className="quiet"> · waiting to send</span></li>)}
-          {drafts.map((d, k) => <li key={k}><strong>{d.what}</strong><span className="quiet">{d.words ? ` · “${d.words}”` : ""} · not saved</span></li>)}
+          {drafts.map((d) => <li key={d.at}><strong>{d.what}</strong><span className="quiet">{d.words ? ` · “${d.words}”` : ""} · not saved</span></li>)}
         </ul>
         <p>Signing out removes {n === 1 ? "it" : "them"} from this device.</p>
         {said && <p className="error" role="alert">{said}</p>}

@@ -26,6 +26,8 @@ beforeEach(async () => {
   localStorage.clear(); sessionStorage.clear();
   store = createOutboxStore(memoryBackend()); await store.ready(); setDeviceOutbox(store);
   kitchen = rec("kitchen"); rec("letters");
+  // (the device's saved store lives for the run: each test starts from none)
+  for (const k of ["kitchen", "letters"]) { await saved().clear(vaultApplet(k)); await saved().clear(subjectOf(k, "parachute:capture")); }
   vi.stubGlobal("fetch", (async () => new Response("", { status: 200 })) as typeof fetch);
   // what this device holds of kitchen, not yet there:
   await store.put(waiting("kitchen"));
@@ -124,5 +126,15 @@ describe("which drafts are a vault's", () => {
     await saved().put(vaultApplet("kitchen"), { "draft:letters:n9": { text: "Letter to the landlord", at: null } });
     const words = (await draftsFor("kitchen")).map((d) => `${d.what}: ${d.words}`);
     expect(words).toContain("A change to a note in letters: Letter to the landlord");
+  });
+
+  it("signing out of two vaults at once names a draft one kept of the other once", async () => {
+    function Both() { const g = useSignOutGuard(signOutVault); return <>{g.sheet}<button type="button" onClick={() => void g.ask([kitchen, listVaults().find((v) => v.key === "letters")!], "Home")}>Sign out of Home</button></>; }
+    render(<Both />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out of Home" })); });
+    const said = screen.getByRole("dialog", { name: "Sign out of Home" }).textContent ?? "";
+    expect(said.split("Private: kitchen budget").length - 1).toBe(1);
+    // kitchen: 1 waiting, 4 drafts; letters: 1 waiting, its 2 drafts (the editor's and Vault's "Dear Sam")
+    expect(screen.getByRole("dialog", { name: "Sign out of Home" }).querySelector("h2")?.textContent).toBe("8 things haven't reached Home yet");
   });
 });

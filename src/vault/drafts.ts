@@ -15,11 +15,11 @@ export const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
 export const RETURN_DRAFT_PREFIX = "parachute.draft.v1:";
 
 /** One unsaved draft, as the person would know it: what it is ("A new note", "A change to a note", "Capture") and its
- *  first words. `text` is the whole of it, to save as a file. */
-export type Draft = { what: string; words: string; text: string };
+ *  first words. `text` is the whole of it, to save as a file; `at`, where it is kept (one draft, one `at`). */
+export type Draft = { what: string; words: string; text: string; at: string };
 
 const textOf = (v: unknown): string => typeof v === "string" ? v : v && typeof v === "object" && typeof (v as { text?: unknown }).text === "string" ? (v as { text: string }).text : "";
-const draftOf = (what: string, text: string): Draft | null => text.trim() ? { what, words: firstWords(text) || "", text } : null;
+const draftOf = (at: string, what: string, text: string): Draft | null => text.trim() ? { what, words: firstWords(text) || "", text, at } : null;
 
 /** Does storage key `k` begin with `before + key + ":"` for this vault, and not for another whose key only begins with
  *  this one's? (A key is `name@host`, and a host may carry a port: `notes@hub.example` and `notes@hub.example:8443`.) */
@@ -42,32 +42,33 @@ const whatOf = (rest: string) => (rest === "new" || rest.startsWith("new:") ? "A
 
 /** Every unsaved draft that signing out of vault `key` would remove from this device: its own, wherever kept, and
  *  those Vault, running in it, kept of other vaults (its saved store goes with it: signOut.ts). A place that can't be
- *  read is passed over (never a refusal to sign out: what can be read is still named). */
-export async function draftsFor(key: string): Promise<Draft[]> {
+ *  read is passed over (never a refusal to sign out: what can be read is still named). `own`: only drafts of this vault
+ *  itself (what leaving it would take from the person: the rest are another vault's to save). */
+export async function draftsFor(key: string, { own = false }: { own?: boolean } = {}): Promise<Draft[]> {
   const found: Draft[] = [];
   const editor = `${EDITOR_DRAFT_PREFIX}${key}:`;
   for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) {
     let text = "";
     try { text = textOf(JSON.parse(local()!.getItem(k) ?? "null")); } catch { /* not a draft */ }
-    const d = draftOf(whatOf(k.slice(editor.length)), text);
+    const d = draftOf(k, whatOf(k.slice(editor.length)), text);
     if (d) found.push(d);
   }
   const saved = deviceSaved();
   const capture = await saved.read(subjectOf(key, "parachute:capture")).catch(() => ({}) as Record<string, unknown>);
-  const c = draftOf("Capture", textOf(capture.draft));
+  const c = draftOf(`${subjectOf(key, "parachute:capture")} draft`, "Capture", textOf(capture.draft));
   if (c) found.push(c);
   const vaults = listVaults();
   for (const v of vaults) {
     const all = await saved.read(subjectOf(v.key, "parachute:vault")).catch(() => ({}) as Record<string, unknown>);
     for (const [k, value] of Object.entries(all)) {
-      if (v.key === key && k.startsWith("draft:")) {
+      if (v.key === key && k.startsWith("draft:") && !own) {
         // Vault in this vault: each of its drafts, of any vault (another's said by name)
         const of = vaults.find((o) => isOf(k, "draft:", o.key, vaults.map((x) => x.key)));
         const what = of ? whatOf(k.slice(`draft:${of.key}:`.length)) : "A note";
-        const d = draftOf(of && of.key !== key ? `${what} in ${of.vault}` : what, textOf(value));
+        const d = draftOf(`${subjectOf(v.key, "parachute:vault")} ${k}`, of && of.key !== key ? `${what} in ${of.vault}` : what, textOf(value));
         if (d) found.push(d);
       } else if (v.key !== key && isOf(k, "draft:", key)) {
-        const d = draftOf(whatOf(k.slice(`draft:${key}:`.length)), textOf(value));
+        const d = draftOf(`${subjectOf(v.key, "parachute:vault")} ${k}`, whatOf(k.slice(`draft:${key}:`.length)), textOf(value));
         if (d) found.push(d);
       }
     }

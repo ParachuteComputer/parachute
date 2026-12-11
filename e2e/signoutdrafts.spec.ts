@@ -24,7 +24,7 @@ test("a note begun and not saved: named before signing out, kept on Cancel, gone
   await expect(ask.getByRole("heading")).toHaveText(`1 thing hasn't reached ${VAULT} yet`);
   await expect(ask).toContainText(`A new note · “${secret}`);
   await expect(ask).toContainText("not saved");
-  await page.screenshot({ path: "walkthrough/t700-signout-ask.png" });
+  if (process.env.WALKTHROUGH_DIR) await page.screenshot({ path: `${process.env.WALKTHROUGH_DIR}/t700-signout-ask.png` });
 
   await ask.getByRole("button", { name: "Cancel" }).click();
   await expect(ask).toBeHidden();

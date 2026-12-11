@@ -145,7 +145,8 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
   const leave = async () => {
     setBusy("leave"); setSaid("");
     // a note begun for it and not saved would go with it: said first, never dropped unasked (vault/drafts.ts)
-    const ds = await draftsFor(v.key).catch(() => []);
+    const ds = await draftsFor(v.key, { own: true }).catch(() => null);
+    if (!ds) { setSaid("Parachute couldn't check this device for notes not saved yet. Try again."); setBusy(null); setAsking(false); return; }
     if (ds.length) {
       setSaid(`${ds.length === 1 ? "A note you began for" : `${ds.length} notes you began for`} ${v.vault} ${ds.length === 1 ? "isn't" : "aren't"} saved yet: ${ds.map((d) => d.words || d.what).join(", ")}. Save or discard ${ds.length === 1 ? "it" : "them"}, then leave.`);
       setBusy(null); setAsking(false);

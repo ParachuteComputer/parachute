@@ -408,6 +408,15 @@ fn place_free(part: &mut Part, dir: &std::path::Path, name: &str) -> std::io::Re
     Err(std::io::Error::new(ErrorKind::AlreadyExists, "too many files with this name"))
 }
 
+/// A temporary file of `download_into`'s own: `.<name>.<digits>-<digits>.part`, nothing else of the same ending.
+#[cfg(any(desktop, target_os = "ios", test))]
+fn is_our_part(name: &str) -> bool {
+    let Some(inner) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".part")) else { return false };
+    let Some((before, tag)) = inner.rsplit_once('.') else { return false };
+    let Some((nanos, k)) = tag.split_once('-') else { return false };
+    !before.is_empty() && !nanos.is_empty() && !k.is_empty() && nanos.bytes().all(|b| b.is_ascii_digit()) && k.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Removes what a download stopped by the app closing left in `dir` (`.<name>.<n>-<k>.part`, older than `age`: one
 /// still being written is younger).
 #[cfg(any(desktop, target_os = "ios", test))]
@@ -417,7 +426,7 @@ fn sweep_parts(dir: &std::path::Path, age: std::time::Duration) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with('.') && name.ends_with(".part") && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < before) {
+        if is_our_part(&name) && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < before) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -767,12 +776,13 @@ mod tests {
     fn a_part_the_app_closing_left_is_swept_after_a_day_and_nothing_else() {
         let dir = temp_dir("sweep");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 3600);
-        for (n, at) in [(".vault.tar.1-0.part", Some(old)), (".vault.tar.2-0.part", None), ("vault.part", Some(old)), ("notes.tar", Some(old))] {
+        for (n, at) in [(".vault.tar.1-0.part", Some(old)), (".vault.tar.2-0.part", None), ("vault.part", Some(old)), ("notes.tar", Some(old)),
+            (".backup.part", Some(old)), (".notes.x-1.part", Some(old))] {
             let f = std::fs::File::create(dir.join(n)).unwrap();
             if let Some(t) = at { f.set_modified(t).unwrap(); }
         }
         sweep_parts(&dir, std::time::Duration::from_secs(24 * 3600));
-        assert_eq!(listing(&dir), vec![".vault.tar.2-0.part".to_string(), "notes.tar".to_string(), "vault.part".to_string()]);
+        assert_eq!(listing(&dir), vec![".backup.part", ".notes.x-1.part", ".vault.tar.2-0.part", "notes.tar", "vault.part"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
