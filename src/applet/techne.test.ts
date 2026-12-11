@@ -151,7 +151,7 @@ describe("revocation", () => {
 
 // ── signed: a capability is its own approval, beside the applet's ──
 const me = generateSecretKey(), ME = getPublicKey(me);
-const applet0: Subject = { hub: "https://uni.example", vault: "home", record: "01TECHNE", applet: "techne-check" };
+const applet0: Subject = { hub: "https://box.example", vault: "home", record: "01TECHNE", applet: "techne-check" };
 const CODE = "tsx:v1", ASKS = "asks1";
 const capSubject = (cap: TechneCap): Subject => ({ ...applet0, record: capRecord(applet0.record, cap) });
 const T0 = Date.UTC(2026, 10, 23, 9, 0);

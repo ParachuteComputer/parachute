@@ -582,7 +582,7 @@ vault otherwise). So the link works outside Parachute too, and inside the app it
 
 The kit also reads two short forms, which applets read but never write:
 
-- `<vault>:<ULID>`, a vault by its name and a note's id: `uni:01KA3Z9V6B2W8XQJ4M7N5P0R1S`, as Uni writes in chat.
+- `<vault>:<ULID>`, a vault by its name and a note's id: `home:01KA3Z9V6B2W8XQJ4M7N5P0R1S`, as an AI writes in chat.
 - `[[Path or Title]]` inside a note: a note in the same vault, by its path, or beside the note it is in, and only in the
   folders the applet may read (a path can be guessed: the app won't say what is there to an applet that can't read it).
 

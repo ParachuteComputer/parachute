@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { barNames, homeFace, bundleOf, bundlesFrom, DEFAULT_BUNDLES, defaultBundles, offered, offeredBundles, offersIn, offersOwn, oldChoiceOver, openBundle, recordOf } from "./bundles";
 const def = (id: string) => defaultBundles().find((b) => b.id === id)!;
 
-const HOME = "https://uni.example";
+const HOME = "https://box.example";
 const v = (vault: string, hub = HOME) => ({ hub, vault });
 const a = (noteId: string, path: string) => ({ noteId, path });
 const uni = bundleOf({ contract: 1, id: "uni", name: "Uni", sources: [

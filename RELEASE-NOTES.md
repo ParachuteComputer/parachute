@@ -20,6 +20,7 @@ the release's own (`0.9.1-beta.1` for the first beta).
 | `PKGBUILD` | Omarchy and Arch: the `parachute-bin` package, made from this release's `.deb` with its checksum filled in. `makepkg -si` beside it. Updated by hand. |
 | `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` (`sha256sum -c` on Linux). |
 | `latest.json` | The update feed the Mac app and the AppImage read. Nothing to download by hand. |
+| `….app.tar.gz.sig`, `….AppImage.sig` | The signatures on the Mac's and the AppImage's updates, which the app checks. Nothing to download by hand. |
 
 ## Install and update
 
@@ -31,7 +32,8 @@ to regular releases. It installs over any build older than it. Or download the A
 **Mac.** Install the dmg once. From 0.9.1 the app updates itself in place: a regular release's to each later regular
 release, a beta's to each newer beta. The Mac app from 0.9.0 doesn't update itself: download this one once.
 
-**Linux** ([docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md)). Anywhere, the AppImage, for you alone:
+**Linux** ([docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md)). Anywhere, the AppImage, for you alone, with the newest
+install script:
 
 ```sh
 curl -fLO https://raw.githubusercontent.com/ParachuteComputer/parachute/next/scripts/install-linux.sh
@@ -44,8 +46,9 @@ the `.deb`, checks it and installs `parachute-bin`. The program is `parachute-ap
 
 ## New since 0.9.0
 
-- **Linux.** An AppImage that updates itself, a `.deb`, and an Arch package for Omarchy, each built, started and driven
-  on Linux on every change. `parachute://` links reach the running app.
+- **Linux.** An AppImage that updates itself, a `.deb`, and an Arch package for Omarchy. Every code change builds them
+  on Linux: the AppImage is started and driven, the `.deb` installed and started, the Arch package installed on Arch.
+  `parachute://` links reach the running app.
 - **Beta channel.** Tags like `v0.9.1-beta.1` make pre-releases: Obtainium takes them with **Include prereleases**, a
   beta's Mac app and `install-linux.sh --prerelease` follow the betas.
 - **Offline.** A vault read the device has seen before still shows offline, with a quiet line saying when it was read.

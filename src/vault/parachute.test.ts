@@ -7,12 +7,12 @@ import { hubOf, settingsFrom } from "../shell/homeSettings";
 
 group("parseHub", () => {
   it("reads a hub from what a person types, a vault's address included", () => {
-    expect(parseHub("uni.example")).toEqual({ ok: true, hub: "https://uni.example" });
-    expect(parseHub(" https://uni.example/vault/notes/mcp ")).toEqual({ ok: true, hub: "https://uni.example" });
+    expect(parseHub("box.example")).toEqual({ ok: true, hub: "https://box.example" });
+    expect(parseHub(" https://box.example/vault/notes/mcp ")).toEqual({ ok: true, hub: "https://box.example" });
     expect(parseHub("http://127.0.0.1:4100")).toEqual({ ok: true, hub: "http://127.0.0.1:4100" });
   });
   it("refuses plain http off this machine, credentials, and things that aren't addresses", () => {
-    for (const bad of ["http://uni.example", "https://me:pw@uni.example", "ftp://uni.example", "", "javascript:alert(1)", "https://"]) expect(parseHub(bad).ok, bad).toBe(false);
+    for (const bad of ["http://box.example", "https://me:pw@box.example", "ftp://box.example", "", "javascript:alert(1)", "https://"]) expect(parseHub(bad).ok, bad).toBe(false);
   });
 });
 

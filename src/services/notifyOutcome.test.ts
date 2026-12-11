@@ -14,10 +14,10 @@ describe("what Settings says about notifications while closed", () => {
   });
   it("no applet asking yet, and each gateway that refused, with its reason, once", () => {
     expect(outcomeLines(o({ asking: 0 }), host)).toEqual(["No applet asks to tell you anything yet. Rooms does once you allow it."]);
-    const refused = { gateway: "https://uni.example.ts.net:8567/", why: "The gateway refused the registration (400: endpoint on that host must be its push server)." };
+    const refused = { gateway: "https://box.example.ts.net:8567/", why: "The gateway refused the registration (400: endpoint on that host must be its push server)." };
     // two relays on one gateway, refused alike: one line
     expect(outcomeLines(o({ failed: [refused, refused] }), host))
-      .toEqual(["Couldn't register with uni.example.ts.net:8567: The gateway refused the registration (400: endpoint on that host must be its push server)."]);
+      .toEqual(["Couldn't register with box.example.ts.net:8567: The gateway refused the registration (400: endpoint on that host must be its push server)."]);
   });
   it("a step that failed says so, and a key it couldn't read says that first", () => {
     expect(outcomeLines(o({ asking: 0, error: "notify_set failed" }), host)).toEqual(["Notifications weren't updated: notify_set failed"]);

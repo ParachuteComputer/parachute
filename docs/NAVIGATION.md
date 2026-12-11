@@ -227,11 +227,11 @@ hasn't touched anything yet; otherwise the next start opens the new home.
     "parachute": {
       "bar": [{ "vault": "kitchen", "applet": "Parachute/Applets/Recipes" }],
       "start": { "vault": "kitchen", "applet": "Parachute/Applets/Home" },
-      "hubs": [{ "hub": "https://uni.example" }, { "hub": "https://techne.example", "name": "Techne" }],
+      "hubs": [{ "hub": "https://box.example" }, { "hub": "https://techne.example", "name": "Techne" }],
       "bundle": "everything",
       "app": "everything",
       "notNew": [{ "vault": "kitchen", "applet": "01JQ…" }],
-      "hiddenVaults": [{ "hub": "https://uni.example", "vault": "archive" }]
+      "hiddenVaults": [{ "hub": "https://box.example", "vault": "archive" }]
     }
   }
 }
@@ -272,7 +272,7 @@ scripts/migrate-bundles.ts` moves them all once no device of yours runs such a b
       { "vault": "home", "applet": "*" },
       { "vault": "garden", "applet": "Applets/SeedLog" },
       { "hub": "https://techne.example", "vault": "techne", "applet": "Applets/Events" },
-      { "hub": "https://uni.example", "vault": "*", "applet": "*" }
+      { "hub": "https://box.example", "vault": "*", "applet": "*" }
     ],
     "hide": [{ "vault": "home", "applet": "Applets/Scratch" }],
     "bar": [{ "vault": "home", "applet": "Applets/Journal" }],

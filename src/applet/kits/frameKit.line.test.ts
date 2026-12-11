@@ -59,7 +59,7 @@ describe("a tap's call in a busy room", () => {
     const f = frame();
     for (let i = 0; i < 8; i++) picture(f, i);
     await f.tick();
-    void f.kit.app.follow("uni:01K00000000000000000000000").catch(() => {});
+    void f.kit.app.follow("home:01K00000000000000000000000").catch(() => {});
     await f.tick();
     expect(f.sent().some((m) => m.method === "follow")).toBe(true);
     // and never more out than the shell holds (contract.ts LIMITS.maxPending)

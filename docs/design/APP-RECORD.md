@@ -36,7 +36,7 @@ event with the person's key and the app writes it to `Parachute/Approvals/<host>
 `parachute-approval`). Its content:
 
 ```json
-{ "v": 1, "subject": { "hub": "https://uni.example", "vault": "home", "record": "01ROOMS", "applet": "rooms" },
+{ "v": 1, "subject": { "hub": "https://box.example", "vault": "home", "record": "01ROOMS", "applet": "rooms" },
   "n": 1794994200, "approved": true, "code": "tsx:<hash of the code and what it imports>", "scope": "<hash of its asks>",
   "at": "2026-11-18T09:30:00.000Z", "expires": "2027-11-18T09:30:00.000Z", "face": ["…what its card said…"], "device": "Android" }
 ```

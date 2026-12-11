@@ -283,9 +283,9 @@ mod tests {
 
     #[test]
     fn only_an_approval_for_the_applet_it_names_is_signed() {
-        let c = r#"{"v":1,"subject":{"hub":"https://uni.example","vault":"home","record":"01R","applet":"rooms"},"n":5,"approved":true,"code":"c","scope":"s"}"#;
-        assert!(check_content(c, "https://uni.example|home|01R").is_ok());
-        assert!(check_content(c, "https://uni.example|home|01OTHER").is_err());
+        let c = r#"{"v":1,"subject":{"hub":"https://box.example","vault":"home","record":"01R","applet":"rooms"},"n":5,"approved":true,"code":"c","scope":"s"}"#;
+        assert!(check_content(c, "https://box.example|home|01R").is_ok());
+        assert!(check_content(c, "https://box.example|home|01OTHER").is_err());
         assert!(check_content(r#"{"kind":9,"content":"hello"}"#, "x|y|z").is_err());
         assert!(check_content("not json", "x").is_err());
     }
