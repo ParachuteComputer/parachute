@@ -72,7 +72,9 @@ with no base (written on the device's own create) is laid on the version that cr
 `src/shell/Outbox.tsx`. One quiet line above the bar while anything waits ("2 waiting to send", "1 needs you"); its
 sheet, Waiting to send: Needs you (sign in, or save it as a file or discard it; an offline copy with both to open, what a vault refused: Save as plain note,
 Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign out of a vault, or of a whole Parachute, with
-unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault waits until what you wrote
+unsent work, or an unsaved draft of it (the editor's, Capture's, or Vault's kept in another vault: `src/vault/drafts.ts`),
+asks first, naming each: Send now, Save as files, Sign out anyway, Cancel. Signing out clears every draft of the vault
+on the device, wherever it was kept (T-700 PR 0D). Leaving a shared vault waits until what you wrote
 there is sent or discarded (Settings offers Send now; the Vault applet's Leave says why). A refused sign-in drops nothing.
 
 Slice 2: Capture's own Waiting list (one row a capture, its sound folded in) and its recordings' "Waiting to send";

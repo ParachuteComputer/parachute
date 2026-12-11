@@ -21,6 +21,7 @@ import { queueWrite } from "../vault/outbox";
 import { deviceOutbox } from "../vault/outbox/store";
 import { going } from "../vault/outbox/types";
 import { useOutbox } from "../shell/Outbox";
+import { EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** A new note's path, from its first line: plain words, no folder (where Parachute Cloud keeps a person's notes). */
@@ -37,7 +38,6 @@ const conflictRevOf = (e: VaultConflictError) => {
 };
 /** May this device write in the vault? Its sign-in's scope says (a vault given to read only can't be changed here). */
 
-const EDITOR_DRAFT_PREFIX = "parachute.editor-draft.v1:";
 const compareHref = (vaultKey: string, itemId: string) => `/v/${encodeURIComponent(vaultKey)}/compare/${encodeURIComponent(itemId)}`;
 
 /** True when a save or read failed because the vault couldn't be reached (offline / network / 502-504), not a 4xx or 409. */
@@ -110,7 +110,7 @@ export default function NoteEdit() {
   const [note, setNote] = useState<Note | null>(null);
   // durable draft: kept in localStorage until the person saves or explicitly discards it (Back/reload never drops words),
   // and mirrored to sessionStorage while WriteAsk leaves for the hub
-  const draftKey = `parachute.draft.v1:${key ?? ""}:${id ?? "new"}`;
+  const draftKey = `${RETURN_DRAFT_PREFIX}${key ?? ""}:${id ?? "new"}`;
   // (a new note's, per folder it was begun in: words begun in one folder never come back into another)
   const durableKey = `${EDITOR_DRAFT_PREFIX}${key ?? ""}:${id ?? `new${folder ? `:${folder}` : ""}`}`;
   const [draft] = useState(() => takeDraft(draftKey, durableKey));

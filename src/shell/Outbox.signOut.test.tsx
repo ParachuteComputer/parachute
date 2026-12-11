@@ -1,0 +1,103 @@
+// Signing out never discards unsent work unasked, and leaves no draft behind once it goes (T-700 PR 0D). The real
+// outbox (in memory), the real saved store and localStorage, the real signOutVault; only the hub (its revoke) is faked.
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOutboxStore, memoryBackend, setDeviceOutbox, type OutboxStore } from "../vault/outbox/store";
+import type { OutboxItem } from "../vault/outbox/types";
+import { ulid } from "../vault/outbox/ulid";
+import { useSignOutGuard } from "./Outbox";
+import { listVaults, saveVault, type VaultRecord } from "../vault/store";
+import { signOutVault } from "../vault/signOut";
+import { deviceSaved } from "./saved";
+import { subjectOf } from "../applet/grants";
+import { draftsFor, EDITOR_DRAFT_PREFIX, RETURN_DRAFT_PREFIX } from "../vault/drafts";
+
+const HUB = "https://hub.example";
+const rec = (vault: string): VaultRecord => saveVault({ issuer: HUB, vault, tokenEndpoint: `${HUB}/oauth/token`, clientId: "c", accessToken: "t", refreshToken: "r", scope: `vault:${vault}:read vault:${vault}:write`, addedAt: "2026-12-01T00:00:00Z" });
+const waiting = (key: string, path = "Notes/Walk"): OutboxItem => { const id = ulid(); return { id, record: id, kind: "create", vault: { origin: HUB, name: key, key, account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: { path, body: "the walk by the river" }, state: "waiting", tries: 0 }; };
+
+let store: OutboxStore;
+let kitchen: VaultRecord;
+const saved = () => deviceSaved();
+const vaultApplet = (key: string) => subjectOf(key, "parachute:vault");
+
+beforeEach(async () => {
+  localStorage.clear(); sessionStorage.clear();
+  store = createOutboxStore(memoryBackend()); await store.ready(); setDeviceOutbox(store);
+  kitchen = rec("kitchen"); rec("letters");
+  vi.stubGlobal("fetch", (async () => new Response("", { status: 200 })) as typeof fetch);
+  // what this device holds of kitchen, not yet there:
+  await store.put(waiting("kitchen"));
+  // the editor's new note, and its copy while a sign-in step was away at the hub
+  localStorage.setItem(`${EDITOR_DRAFT_PREFIX}kitchen:new`, JSON.stringify({ text: "Secret recipe: two eggs", base: null, baseRev: null, into: "kitchen" }));
+  sessionStorage.setItem(`${RETURN_DRAFT_PREFIX}kitchen:new`, JSON.stringify({ text: "Secret recipe: two eggs" }));
+  // Capture's half-typed note in kitchen
+  await saved().put(subjectOf("kitchen", "parachute:capture"), { draft: "Call the plumber" });
+  // Vault, running in letters, with a new note for kitchen begun and a change to one of kitchen's notes
+  await saved().put(vaultApplet("letters"), { "draft:kitchen:new": "Private: kitchen budget", "draft:kitchen:n1": { text: "edited words", at: null }, "open:kitchen": ["n1"], "puts:kitchen": ["n1"], "draft:letters:new": "Dear Sam", at: { vault: "kitchen", type: null, record: "n1" } });
+  // letters' own drafts stay
+  localStorage.setItem(`${EDITOR_DRAFT_PREFIX}letters:new`, JSON.stringify({ text: "Dear Sam" }));
+  await store.put(waiting("letters"));
+});
+afterEach(() => { cleanup(); setDeviceOutbox(null); vi.unstubAllGlobals(); });
+
+function SignOut({ v }: { v: VaultRecord }) {
+  const g = useSignOutGuard(signOutVault);
+  return <>{g.sheet}<button type="button" onClick={() => void g.ask(v)}>Sign out</button></>;
+}
+
+describe("signing out with work this device hasn't sent", () => {
+  it("names what hasn't been sent or saved, and Cancel leaves all of it, and the vault, as they were", async () => {
+    render(<SignOut v={kitchen} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    const ask = screen.getByRole("dialog", { name: "Sign out of kitchen" });
+    expect(ask.querySelector("h2")?.textContent).toBe("5 things haven't reached kitchen yet");
+    const said = ask.textContent ?? "";
+    for (const words of ["Walk · waiting to send", "A new note · “Secret recipe: two eggs” · not saved", "Capture · “Call the plumber” · not saved",
+      "A new note · “Private: kitchen budget” · not saved", "A change to a note · “edited words” · not saved"]) expect(said).toContain(words);
+    expect(said).not.toContain("Dear Sam");
+    expect(screen.getByRole("button", { name: "Sign out anyway" })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(listVaults().map((v) => v.key)).toEqual(["kitchen", "letters"]);
+    expect(store.all().map((i) => i.vault.key).sort()).toEqual(["kitchen", "letters"]);
+    expect((await draftsFor("kitchen")).map((d) => d.words).sort()).toEqual(["Call the plumber", "Private: kitchen budget", "Secret recipe: two eggs", "edited words"]);
+  });
+
+  it("Sign out anyway: the vault goes, and with it what waited for it and every draft of it, wherever it was kept", async () => {
+    render(<SignOut v={kitchen} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" })); });
+    await vi.waitFor(async () => {
+      expect(listVaults().map((v) => v.key)).toEqual(["letters"]);
+      expect(store.all().map((i) => i.vault.key)).toEqual(["letters"]);
+      expect(localStorage.getItem(`${EDITOR_DRAFT_PREFIX}kitchen:new`)).toBeNull();
+      expect(sessionStorage.getItem(`${RETURN_DRAFT_PREFIX}kitchen:new`)).toBeNull();
+      expect(await saved().read(subjectOf("kitchen", "parachute:capture"))).toEqual({});
+      // what Vault, in letters, kept of kitchen is gone; its own of letters stays
+      expect(await saved().read(vaultApplet("letters"))).toEqual({ "draft:letters:new": "Dear Sam" });
+    });
+    expect(await draftsFor("kitchen")).toEqual([]);
+    // not a word of kitchen's drafts anywhere this device keeps things for the page
+    const everything = JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage });
+    for (const secret of ["Secret recipe", "Call the plumber", "kitchen budget", "edited words"]) expect(everything).not.toContain(secret);
+    expect(localStorage.getItem(`${EDITOR_DRAFT_PREFIX}letters:new`)).not.toBeNull();
+  });
+
+  it("with only an unsaved draft (nothing in the outbox) it still asks; with nothing at all it signs out at once", async () => {
+    for (const i of store.all()) await store.drop(i.id);
+    localStorage.removeItem(`${EDITOR_DRAFT_PREFIX}kitchen:new`); sessionStorage.clear();
+    await saved().clear(subjectOf("kitchen", "parachute:capture"));
+    await saved().put(vaultApplet("letters"), { "draft:kitchen:new": "Only this", "draft:kitchen:n1": null });
+    render(<SignOut v={kitchen} />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    expect(screen.getByRole("dialog", { name: "Sign out of kitchen" }).querySelector("h2")?.textContent).toBe("1 thing hasn't reached kitchen yet");
+    expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+    await saved().put(vaultApplet("letters"), { "draft:kitchen:new": null });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign out" })); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await vi.waitFor(() => expect(listVaults().map((v) => v.key)).toEqual(["letters"]));
+  });
+});

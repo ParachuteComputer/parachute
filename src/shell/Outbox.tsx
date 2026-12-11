@@ -1,7 +1,7 @@
 // What waits on this device to go to a vault (T-679 Phase 1, docs/design/OUTBOX.md), as the person sees it: one quiet
 // line above the bar while anything waits ("2 waiting to send", "1 needs you"), and its sheet, Waiting to send: what
 // waits, what needs the person (a sign-in, an offline copy, what a vault refused) with what they can do about it, and
-// what was sent this week. And the ask before signing out of a vault that still holds unsent work.
+// what was sent this week. And the ask before signing out of a vault that still holds unsent work or unsaved drafts.
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { deviceOutbox } from "../vault/outbox/store";
@@ -12,6 +12,7 @@ import { firstWords, folderOf, noteHref } from "../vault/notes";
 import { askVault } from "../vault/signInFlow";
 import { goTo } from "../vault/hubPage";
 import { saveFileOut } from "./device";
+import { draftsFor, type Draft } from "../vault/drafts";
 import { when } from "../kit/when";
 
 /** Every item on this device, as it changes. */
@@ -142,40 +143,53 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
   );
 }
 
-/** Before signing out of vaults (one, or all of one Parachute's): when unsent work for them is on this device, ask
- *  first (Send now, Save as files, Sign out and discard unsent); otherwise sign out at once. `signOut` signs one out;
- *  `name` is what is being signed out of, for the ask. */
+/** Before signing out of vaults (one, or all of one Parachute's): when this device holds work for them that hasn't
+ *  reached them (what waits in the outbox, and unsaved drafts: vault/drafts.ts), ask first, naming it (Send now, Save
+ *  as files, Sign out anyway, Cancel); otherwise sign out at once. Nothing is discarded unasked. `signOut` signs one
+ *  out (and clears its drafts); `name` is what is being signed out of, for the ask. */
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
-  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string } | null>(null);
+  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
-  const ask = (vs: VaultRecord | VaultRecord[], name?: string) => {
+  const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
     const list = Array.isArray(vs) ? vs : [vs];
-    if (list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault });
+    await deviceOutbox().ready().catch(() => {});
+    const drafts = (await Promise.all(list.map((v) => draftsFor(v.key)))).flat();
+    if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
     else out(list);
   };
-  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
+  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
   return { ask, sheet };
 }
 
-function SignOutAsk({ vs, name, onClose, signOut }: { vs: VaultRecord[]; name: string; onClose: () => void; signOut: () => void }) {
+/** A draft as a file to keep: its first words as the name. */
+const draftFile = (d: Draft) => ({ name: `${(d.words || d.what).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "Draft"}.md`, bytes: new TextEncoder().encode(d.text).buffer as ArrayBuffer, type: "text/markdown" });
+
+function SignOutAsk({ vs, name, drafts, onClose, signOut }: { vs: VaultRecord[]; name: string; drafts: Draft[]; onClose: () => void; signOut: () => void }) {
   const items = vs.flatMap((v) => unsentFor(v.key));
   const [said, setSaid] = useState("");
   const asFiles = async () => {
-    try { for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); } }
-    catch (e) { setSaid(e instanceof Error ? e.message : "They couldn't be saved."); return; }
+    try {
+      for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); }
+      for (const d of drafts) { const f = draftFile(d); await saveFileOut(f.name, f.bytes, f.type); }
+    } catch (e) { setSaid(e instanceof Error ? e.message : "They couldn't be saved."); return; }
     signOut();
   };
+  const n = items.length + drafts.length;
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
       <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
-        <h2>{count(items.length, "thing hasn't", "things haven't")} reached {name} yet</h2>
-        <p>Signing out removes {items.length === 1 ? "it" : "them"} from this device.</p>
+        <h2>{count(n, "thing hasn't", "things haven't")} reached {name} yet</h2>
+        <ul className="outbox-list">
+          {items.map((i) => <li key={i.id}><strong>{nameOf(i)}</strong><span className="quiet"> · waiting to send</span></li>)}
+          {drafts.map((d, k) => <li key={k}><strong>{d.what}</strong><span className="quiet">{d.words ? ` · “${d.words}”` : ""} · not saved</span></li>)}
+        </ul>
+        <p>Signing out removes {n === 1 ? "it" : "them"} from this device.</p>
         {said && <p className="error" role="alert">{said}</p>}
         <div className="grant-actions outbox-signout">
-          <button type="button" className="primary" onClick={() => { for (const v of vs) void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>
+          {items.length > 0 && <button type="button" className="primary" onClick={() => { for (const v of vs) void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>}
           <button type="button" className="quiet-button" onClick={() => void asFiles()}>Save as files, then sign out</button>
-          <button type="button" className="quiet-button" onClick={signOut}>Sign out and discard unsent</button>
-          <button type="button" className="quiet-button" onClick={onClose}>Not now</button>
+          <button type="button" className="quiet-button" onClick={signOut}>Sign out anyway</button>
+          <button type="button" className="quiet-button" onClick={onClose}>Cancel</button>
         </div>
       </section>
     </div>
