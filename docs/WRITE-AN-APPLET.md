@@ -657,7 +657,7 @@ Before you hand it over, check it the way a person sees it:
 With this repo checked out, the shortest way in is to copy the starter and check it before it goes into a vault:
 
 - `applets/starter.json` and `applets/starter.tsx`: a small applet that lists, searches, adds, opens and edits notes in
-  `Notes/`, and draws the pictures attached to them (`<Note id={…} />`). Change its `path` (two applets can't share one), its `slug` and `name`, and its folder, which is written in three
+  `Notes/`, and draws the pictures attached to them (`<Note id={…} />`). Change its `path` (two applets can't share one; put yours in `Parachute/Applets/`, the starter stays where it was first installed), its `slug` and `name`, and its folder, which is written in three
   places: `FOLDER` in the `.tsx`, the `access` rule's `path`, and the `opens` entry's `path`. Its name is `NAME` in the
   `.tsx`, the same as the `.json`'s `name`. `e2e/starter.spec.ts` runs
   it as shipped, against a real hub.

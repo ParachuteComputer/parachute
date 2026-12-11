@@ -600,11 +600,11 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
       return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
     } else {
-      // one folder-scoped path listing per granted prefix, each row judged on its own path and type
+      // one folder-scoped path listing per granted prefix, each row judged on its own path and type (uncharged, as the
+      // one whole-vault listing it replaces was: a plain list costs an applet nothing more for having several folders)
       const seen = new Set<string>();
       rows = [];
       for (const p of prefixes) {
-        ctx.charge(1);
         for (const r of await d.listPaths(p, LIMITS.maxListNotes)) {
           if (!r.path || seen.has(r.id) || !readable(prefixes, r as RecordRef) || codeKindOf(r) !== null) continue;
           seen.add(r.id);

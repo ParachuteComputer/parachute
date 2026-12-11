@@ -14,6 +14,7 @@ const code = ["tsx", "jsx"].map((e) => `${stem}.${e}`).find((f) => existsSync(f)
 if (!code) throw new Error(`No ${stem}.tsx or .jsx`);
 const fields = (JSON.parse(readFileSync(`${stem}.json`, "utf8")) as { fields: { applet?: { id: string; name: string }; slug?: string; id?: string; name?: string } }).fields;
 const applet = fields.applet ?? { id: fields.slug ?? fields.id ?? "", name: fields.name ?? "" };
+if (!applet.id || !applet.name) throw new Error(`${stem}.json has no applet slug and name (fields.slug, fields.name; fields.applet on the older shape)`);
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
