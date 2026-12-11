@@ -83,6 +83,9 @@ export default function Capture() {
   const [failed, setFailed] = useState<unknown>(null);
   // what is being written is kept on this device as it is typed
   const [text, setText] = useSaved("draft", "");
+  // a Save the vault couldn't take yet (offline): when it was tapped and in which mode, kept with the draft, so the
+  // capture lands where and when it was meant to even when it goes after midnight, or after the app was closed (T-679)
+  const [held, setHeld] = useSaved<{ at: string; mode: string; text?: string } | null>("saving", null);
   const [busy, setBusy] = useState(false);
   // the vault Capture works in, through `vaults` (null: none to work in beyond Inbox/, as on an app without it)
   const [here, setHere] = useState<string | null>(null);
@@ -95,7 +98,7 @@ export default function Capture() {
   const defaultModeId = resolved.defaultMode;
   const defaultMode: CaptureMode = modes.find((m) => m.id === defaultModeId) ?? modes[0];
   // Sitting persistence: stays on the picked mode during this sitting, resets to defaultMode on fresh open.
-  const [activeModeId, setActiveModeId] = useState<string | null>(null);
+  const [activeModeId, setActiveModeId] = useState<string | null>(() => held?.mode ?? null);
   const activeMode: CaptureMode = (here && activeModeId ? modes.find((m) => m.id === activeModeId) : null) ?? defaultMode;
 
   const [modeSheet, setModeSheet] = useState<"pick" | "add" | null>(null);
@@ -230,17 +233,23 @@ export default function Capture() {
     saving.current = true;
     setBusy(true);
     const mode = activeMode;
-    const at = new Date();
+    // the moment Save was first tapped for these words: a retry (back online, Try again, the app opened again) files
+    // them by that moment, never by when the vault took them (a journal entry at 23:50 stays on its day)
+    // (the same capture: the words held, written on or cut short; other words are a capture of their own moment)
+    const same = !!held && (held.text === undefined || body.startsWith(held.text) || held.text.startsWith(body));
+    const was = held && same ? new Date(held.at) : null;
+    const at = was && !Number.isNaN(was.getTime()) ? was : new Date();
     const targetFolder = resolveFolderTemplate(mode.folder, at);
     let made: Rec;
     try {
       made = await make(creator(mode, body, targetFolder), pathFor(body, at, targetFolder), at);
     } catch (e: any) {
-      if (offline(e)) setAway(true);
+      if (offline(e)) { setAway(true); setHeld({ at: at.toISOString(), mode: mode.id, text: body }); }
       else toast(`Not saved: ${e?.message ?? e}. Your words are still here.`, { error: true });
       saving.current = false; setBusy(false); return;
     }
     setAway(false);
+    setHeld(null);
     setText("");
     // (the mode picked stays for the next capture, this sitting)
     setJust({ r: made, mode, said: `Saved to ${mode.name}.` });
@@ -248,6 +257,8 @@ export default function Capture() {
     saving.current = false; setBusy(false);
   };
   saveRef.current = saveText;
+  // the words emptied by hand: a held Save goes with them (the next words are a capture of their own moment)
+  useEffect(() => { if (held && !text.trim() && !saving.current) setHeld(null); }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Voice recording refs: Record captures its callbacks when recording starts, so reading from refs guarantees
   // that a mode picked while recording is the one the recording lands in.

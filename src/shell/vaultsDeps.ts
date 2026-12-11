@@ -8,7 +8,7 @@ import type { VaultClient } from "@openparachute/surface-client";
 import { NOT_GIVEN, type AccessRow, type HeldVault, type HubRow, type ReachRow, type VaultsDeps, type WatchEvent } from "../applet/modules/vaults";
 import { askManage } from "../vault/signInFlow";
 import { endManage, endReach, hubLists, listReach, makeKey, ManageEndedError, manageHeld, promoteWorkingRule, readWorkingRules, type HubGrantRow } from "../vault/manage";
-import { markWritten } from "../vault/readCache";
+import { markWritten, reachedNoOne } from "../vault/readCache";
 import { describe, oneAddress } from "../vault/parachute";
 import { readHosted } from "../vault/hosted";
 import { clientFor, keptClientFor, lastRefreshFailure, signInState } from "../vault/client";
@@ -308,7 +308,9 @@ export function vaultsDeps(opts: { confirm(q: { title: string; body: string; act
     },
     async useAsWorkingRules(key, opts) {
       const v = rec(key);
-      const out = await promoteWorkingRule(v, applet, await doorOf(key), opts);
+      // marked written on any answer from the hub (a refusal or a 5xx may follow a change), not when it reached no one
+      let out: Awaited<ReturnType<typeof promoteWorkingRule>>;
+      try { out = await promoteWorkingRule(v, applet, await doorOf(key), opts); } catch (e) { if (!reachedNoOne(e)) markWritten(v.key); throw e; }
       markWritten(v.key);
       return out;
     },

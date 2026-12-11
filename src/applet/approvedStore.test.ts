@@ -1,7 +1,8 @@
 // The approved release kept on this device (approvedStore.ts, T-625): it boots only when its own bytes hash again to
 // what it was approved as, and it runs under its own fields, never the vault's newer ones.
 import { describe, expect, it } from "vitest";
-import { asksForOf, codeOf, createReleaseStore, memoryReleases, releaseOf, scopeOf, verifyRelease, RELEASES_ROWS, RELEASE_MAX, type Release } from "./approvedStore";
+import { asksForOf, codeOf, createReleaseStore, memoryReleases, releaseOf, releaseWhere, scopeOf, verifyRelease, RELEASES_ROWS, RELEASE_MAX, type Release } from "./approvedStore";
+import { withoutRoles } from "./opens";
 import { readApplet } from "./discovery";
 import { codeHash } from "./code";
 import type { Imported } from "./resolveImports";
@@ -108,5 +109,70 @@ describe("where releases are kept", () => {
     const backend = { ...inner, list: async () => { const l = await inner.list(); await inner.put(fresh, { id: "x", subject: "a", code: fresh.code, scope: r.scope, at: r.at, size: r.size }); return l; } };
     await createReleaseStore(backend).prune((_, code) => code === "new code");
     expect((await inner.get("x"))?.code).toBe("new code");
+  });
+});
+
+// T-679 0.2: offline, the release kept here runs with nothing read from the vault: its role tags are kept beside it, and
+// the bar's and the home's releases are never dropped to make room.
+describe("a release that opens offline (T-679 0.2)", () => {
+  const at = (r: Release, i: number) => ({ ...r, at: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString() });
+  const opener = { ...v1, metadata: { ...v1.metadata, opens: [{ type: "task", path: "Due/" }, { type: "pinned", path: "Due/" }] } };
+  /** As the screen keeps it: judged with the vault's role tags dropped from what it opens, and the tags kept with it. */
+  async function keptWithRoles(roles: string[]) {
+    const a = readApplet(opener, rec.key);
+    if (!a.ok) throw new Error(a.error);
+    const entry = { ...a.entry, opens: withoutRoles(a.entry.opens, roles) };
+    const [scope, code, asks] = await Promise.all([scopeOf(rec.key, entry, []), codeOf("tsx", opener.content, []), asksForOf(rec, opener.id, entry, opener.metadata, [])(null)]);
+    return releaseOf({ rec, note: opener, imports: [], from: [], targets: [], scope, code, asks, roles });
+  }
+  it("keeps the vault's role tags with it, and verifies with them alone: with none it isn't what was allowed", async () => {
+    const r = await keptWithRoles(["pinned"]);
+    expect(r.roles).toEqual(["pinned"]);
+    const s = createReleaseStore(memoryReleases());
+    await s.put(r, "k-kitchen\u0000n-due");
+    const back = (await s.get(rec, "n-due"))!;
+    expect(back.roles).toEqual(["pinned"]);
+    const v = await verifyRelease(back, { ...ctx, roles: back.roles ?? [] });
+    expect(v?.entry.opens.map((o) => o.type)).toEqual(["task"]);
+    // the role tags matter to its grant key: read without them, it is refused (never run as something else)
+    expect(await verifyRelease(back, { ...ctx, roles: [] })).toBeNull();
+    // tampered or not this record: refused as ever, role tags or not
+    expect(await verifyRelease({ ...back, rec: { ...back.rec, content: back.rec.content.replace("One", "Evil") } }, { ...ctx, roles: ["pinned"] })).toBeNull();
+  });
+  it("a release kept before role tags were kept with it gets them at its next Allow-checked open", async () => {
+    const s = createReleaseStore(memoryReleases());
+    const r = await keptWithRoles(["pinned"]);
+    const old = { ...r };
+    delete old.roles;
+    await s.put(old, "k-kitchen\u0000n-due");
+    expect((await s.get(rec, "n-due"))!.roles).toBeUndefined();
+    await s.put(r, "k-kitchen\u0000n-due");
+    expect((await s.get(rec, "n-due"))!.roles).toEqual(["pinned"]);
+  });
+  it("keeps 128 besides the bar's and the home's, which are never dropped however old", async () => {
+    expect(RELEASES_ROWS).toBe(128);
+    const held = new Set(["n0", "n1"]);
+    const s = createReleaseStore(memoryReleases(), (m) => held.has(releaseWhere(m).record));
+    const r = await kept();
+    for (let i = 0; i <= RELEASES_ROWS + 2; i++) await s.put(at({ ...r, record: `n${i}`, rec: { ...r.rec, id: `n${i}` } }, i), `s${i}`);
+    // the two oldest are on the bar: kept; the next one, the oldest of the rest, went
+    expect(await s.get(rec, "n0")).not.toBeNull();
+    expect(await s.get(rec, "n1")).not.toBeNull();
+    expect(await s.get(rec, "n2")).toBeNull();
+    expect(await s.get(rec, "n3")).not.toBeNull();
+    expect(await s.get(rec, `n${RELEASES_ROWS + 2}`)).not.toBeNull();
+  });
+});
+
+describe("which releases the shell holds (shell/start.ts holdsRelease)", () => {
+  it("the home chosen on this device is held; another applet of the vault isn't", async () => {
+    localStorage.clear();
+    const { saveVault } = await import("../vault/store");
+    const { chooseStart, holdsRelease } = await import("../shell/start");
+    const v = saveVault({ issuer: "https://hub.example", vault: "kitchen", tokenEndpoint: "https://hub.example/oauth/token", clientId: "c", accessToken: "t", scope: "", addedAt: "" });
+    chooseStart(v.key, "n-due");
+    expect(holdsRelease({ id: "https://hub.example\u0000kitchen\u0000n-due" })).toBe(true);
+    expect(holdsRelease({ id: "https://hub.example\u0000kitchen\u0000n-other" })).toBe(false);
+    expect(holdsRelease({ id: "https://other.example\u0000kitchen\u0000n-due" })).toBe(false);
   });
 });

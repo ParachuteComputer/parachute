@@ -7,7 +7,7 @@ import { findVault, originOf, updateVault, vaultUrlOf, type VaultRecord } from "
 import { limitedFetch } from "./limited";
 import { whoseOf } from "./whose";
 import { canWrite, needWrite } from "./writeAsk";
-import { dropKept, keptFetch, markWritten } from "./readCache";
+import { dropKept, keptFetch, writeThrough } from "./readCache";
 import { forgetWriters } from "./writersKept";
 import { hiddenTypesNow, noteOwn, queryTo34, rowFrom34, shapeNow } from "./shape";
 
@@ -114,9 +114,8 @@ export function writesNeedWrite(key: string, f: typeof fetch): typeof fetch {
 const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (input, init) => {
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   if (method === "GET" || method === "HEAD") return f(input, init);
-  // when it is sent, and again when it has landed: a read answered while it was on its way isn't trusted after it
-  markWritten(key);
-  try { return await f(input, init); } finally { markWritten(key); }
+  // a read answered while it was on its way isn't trusted once it has landed; one that reached no one changes nothing
+  return writeThrough(key, () => f(input, init), input, method);
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
@@ -180,12 +179,15 @@ export function keptClientFor(rec: VaultRecord): VaultClient {
 const keptFetchFor = (rec: VaultRecord) => keptFetch(rec.key, originOf(rec.issuer), chainFor(rec), () => signInState(rec.key));
 
 /** A kept client of its own that notes each read made through it (its path and query, as `onFresh` names them): for an
- *  applet's frame, told only of the reads it made. */
-export function keptReaderFor(rec: VaultRecord): { client: VaultClient; reads: Set<string> } {
+ *  applet's frame, told only of the reads it made. `kept`: told when a read was answered from a copy (T-679: the frame
+ *  hears how old what it shows is, while the hub can't be reached). */
+export function keptReaderFor(rec: VaultRecord, kept?: () => void): { client: VaultClient; reads: Set<string> } {
   const reads = new Set<string>(), f = keptFetchFor(rec);
-  const client = makeClient(rec, (input, init) => {
+  const client = makeClient(rec, async (input, init) => {
     try { const u = new URL(input instanceof Request ? input.url : String(input)); if ((init?.method ?? "GET").toUpperCase() === "GET" && reads.size < 1000) reads.add(`${u.pathname}${u.search}`); } catch { /* not a URL */ }
-    return f(input, init);
+    const res = await f(input, init);
+    if (kept && res.headers.has("x-parachute-kept")) { try { kept(); } catch { /* the listener's trouble is its own */ } }
+    return res;
   });
   return { client, reads };
 }

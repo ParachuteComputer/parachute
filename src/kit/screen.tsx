@@ -18,6 +18,7 @@ import "./parts.css";
 import { createContext, useContext } from "react";
 import { createPortal } from "react-dom";
 import { still, STILL_DRAG } from "./still";
+import { when } from "./when";
 
 type Recording = { bytes: ArrayBuffer; type: string; duration: number; parts?: ArrayBuffer[] };
 type Rec = { id: string; updatedAt?: string | null; body_rev?: string | null };
@@ -25,8 +26,13 @@ type Rec = { id: string; updatedAt?: string | null; body_rev?: string | null };
 type Noted<R extends Rec = Rec> = { note: R; type: string; duration: number };
 /** Makes a voice note's record: `body` its words for now, `at` when the recording began. */
 type MakeNote<R extends Rec = Rec> = (body: string, at: Date) => Promise<R>;
+/** Whether the shell can reach the applet's vaults now, and when the oldest copy it answered the applet's reads from
+ *  was read (frameKit `reach`, T-679). */
+type Reach = { offline: boolean; at: number | null };
 type Kit = {
   onFresh?(cb: (what: { vaults: boolean }) => void): () => void;
+  reach?(): Reach;
+  onReach?(cb: (r: Reach) => void): () => void;
   onShown?(cb: (on: boolean) => void): () => void;
   voice?: { record(o?: { max_s?: number; note?: MakeNote }): Promise<Recording | (Noted & { parts: number }) | null> };
   vault?: {
@@ -39,6 +45,25 @@ const kit = () => (globalThis as unknown as { parachute?: Kit }).parachute;
 export const said = (e: unknown) => String((e as { message?: unknown })?.message ?? e ?? "it failed").slice(0, 300);
 
 // ── Page ──
+
+/** "10:42 AM" today, else "Dec 4, 10:42 AM" ("yesterday, 10:42 PM"): when what shows was read. */
+function readAt(at: number, now = new Date()): string {
+  const t = when.time(at), d = when.short(at, now);
+  return d === t ? t : `${d === "Yesterday" ? "yesterday" : d}, ${t}`;
+}
+/** The shell's reach, as it changes: offline, and the age of the copies a page is drawn from (an app before 12-10 says
+ *  nothing: online). */
+function useReach(): Reach {
+  const [r, setR] = useState<Reach>(() => kit()?.reach?.() ?? { offline: false, at: null });
+  useEffect(() => {
+    const k = kit();
+    // what it says now, in case it changed between the first render and this (the frame's ready carries it)
+    const now = k?.reach?.();
+    if (now) setR((was) => (was.offline === now.offline && was.at === now.at ? was : { offline: !!now.offline, at: now.at ?? null }));
+    return k?.onReach?.((next) => setR({ offline: !!next.offline, at: next.at ?? null }));
+  }, []);
+  return r;
+}
 
 const PULL = 64;
 /** The applet's screen: one width and margin for every applet, its title in the type scale (with a small `kicker`
@@ -58,6 +83,8 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
    *  where you left it when you come back. */ start?: "first" | "last"; className?: string; children?: ReactNode }) {
   const [pull, setPull] = useState(0);
   const [busy, setBusy] = useState(false);
+  // offline and drawn from copies the app kept (T-679): one quiet line says so, and from when
+  const reach = useReach();
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
   const on = !!onRefresh;
@@ -132,6 +159,7 @@ export function Page({ title, kicker, aside, back, onRefresh, wide, start, class
   }, [start, sized]);
   return (
     <main className={`pa-page${wide ? " pa-wide" : ""}${className ? ` ${className}` : ""}`} data-start={start}>
+      {reach.offline && reach.at !== null && <p className="pa-stale" role="status">Offline · as of {readAt(reach.at)}</p>}
       {on && (pull > 0 || busy) && <div className="pa-pull" style={{ height: busy ? PULL * 0.6 : pull * 0.6 }} role="status">{busy ? "Reading again…" : pull >= PULL ? "Let go to read again" : "Pull to read again"}</div>}
       {(title || kicker || aside || back) && (
         <header className="pa-page-head">

@@ -11,7 +11,11 @@
 // approval the screen checks is the one for this release; a revoke or an expiry stops it as it stops any applet.
 //
 // Kept in IndexedDB (localStorage holds a few MB at most), one release per applet record (a new Allow replaces it),
-// 64 records and 24 MB at most, the oldest dropped first; in memory where there is no IndexedDB. Never synced.
+// 128 records and 24 MB at most, the oldest dropped first, but never one on the bar or the home (T-679: those open
+// offline); in memory where there is no IndexedDB. Never synced.
+//
+// Offline (T-679 0.2): when the vault can't be reached, the screen runs the release kept here, verified the same way
+// (its bytes, and this device's Allow of them now); the vault's role tags are kept beside it, so that needs no read.
 import { useSyncExternalStore } from "react";
 import type { Note } from "@openparachute/surface-client";
 import type { VaultRecord } from "../vault/store";
@@ -42,18 +46,22 @@ export type Release = {
   /** what its embeds were judged on: the vaults they come from (in the grant key) and their targets (in the asks) */
   from: string[]; targets: string[];
   at: string; size: number;
+  /** the vault's role tags when it was kept (dropped from what it opens, as the screen drops them): an offline open
+   *  verifies it with these, reading nothing. Absent in a release kept before T-679. */
+  roles?: string[];
 };
 
 /** One release at most this big (bytes of code and fields): a bigger one isn't kept, and a change asks on the card. */
 export const RELEASE_MAX = 4 * 1024 * 1024;
 export const RELEASES_MAX = 24 * 1024 * 1024;
-export const RELEASES_ROWS = 64;
+/** How many releases are kept besides the ones on the bar or the home (never dropped while there). */
+export const RELEASES_ROWS = 128;
 
 const str = (x: unknown) => (typeof x === "string" ? x : null);
 const idOf = (r: { origin: string; vault: string; record: string }) => `${r.origin}\u0000${r.vault}\u0000${r.record}`;
 
 /** A release of what is in memory now: the record as read and what it imports, with the hashes worked out from them. */
-export function releaseOf(o: { rec: Pick<VaultRecord, "issuer" | "vault">; note: Note | Record<string, unknown>; imports: readonly Imported[]; from: readonly string[]; targets: readonly string[]; scope: string; code: string; asks: string; now?: number }): Release {
+export function releaseOf(o: { rec: Pick<VaultRecord, "issuer" | "vault">; note: Note | Record<string, unknown>; imports: readonly Imported[]; from: readonly string[]; targets: readonly string[]; scope: string; code: string; asks: string; roles?: readonly string[]; now?: number }): Release {
   const n = o.note as Record<string, unknown>;
   const rec: ReleaseRecord = {
     id: String(n.id ?? ""), path: String(n.path ?? ""), extension: String(n.extension ?? ""), content: String(n.content ?? ""),
@@ -64,7 +72,7 @@ export function releaseOf(o: { rec: Pick<VaultRecord, "issuer" | "vault">; note:
   };
   const imports = o.imports.map((i) => ({ ...i }));
   const size = rec.content.length + JSON.stringify(rec.metadata).length + imports.reduce((t, i) => t + i.source.length, 0);
-  return { v: 1, origin: originOf(o.rec.issuer), vault: o.rec.vault, record: rec.id, scope: o.scope, code: o.code, asks: o.asks, rec, imports, from: [...o.from], targets: [...o.targets], at: new Date(o.now ?? Date.now()).toISOString(), size };
+  return { v: 1, origin: originOf(o.rec.issuer), vault: o.rec.vault, record: rec.id, scope: o.scope, code: o.code, asks: o.asks, rec, imports, from: [...o.from], targets: [...o.targets], at: new Date(o.now ?? Date.now()).toISOString(), size, ...(o.roles ? { roles: [...o.roles] } : {}) };
 }
 const originOf = (issuer: string) => { try { return new URL(issuer).origin; } catch { return issuer; } };
 
@@ -118,6 +126,8 @@ export async function verifyRelease(r: Release, o: { rec: VaultRecord; recordId:
 
 /** What eviction and pruning read of a release, without its code. `subject`: its grant's (grants.ts `subjectOf`). */
 export type ReleaseMeta = { id: string; subject: string; code: string; scope: string; at: string; size: number };
+/** Where a release is kept: its hub's origin, its vault's name there, its record's id. */
+export const releaseWhere = (m: Pick<ReleaseMeta, "id">): { origin: string; vault: string; record: string } => { const [origin = "", vault = "", record = ""] = m.id.split("\u0000"); return { origin, vault, record }; };
 export type ReleaseBackend = { get(id: string): Promise<Release | null>; list(): Promise<ReleaseMeta[]>; put(r: Release, meta: ReleaseMeta): Promise<void>; drop(id: string): Promise<void>;
   /** Dropped unless the row there now is one `keep` keeps, read in the same write as the drop (a put between a prune's
    *  read and its drop isn't lost). */
@@ -162,7 +172,8 @@ export const browserReleases = (idb: IDBFactory): ReleaseBackend => {
   };
 };
 
-export function createReleaseStore(backend: ReleaseBackend) {
+/** `held`: a release never dropped to make room (one on the bar, or the home: they open offline). */
+export function createReleaseStore(backend: ReleaseBackend, held: (m: ReleaseMeta) => boolean = () => false) {
   return {
     /** The release kept for this record (one at most), or null. */
     async get(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<Release | null> {
@@ -174,11 +185,17 @@ export function createReleaseStore(backend: ReleaseBackend) {
       const id = idOf(r);
       if (r.size > RELEASE_MAX) { await backend.drop(id); return; }
       const was = (await backend.list()).find((m) => m.id === id);
-      if (was && was.code === r.code && was.scope === r.scope && was.subject === subject && (await backend.get(id))?.asks === r.asks) return;
+      const same = (k: Release | null) => !!k && k.asks === r.asks && JSON.stringify(k.roles ?? null) === JSON.stringify(r.roles ?? null);
+      if (was && was.code === r.code && was.scope === r.scope && was.subject === subject && same(await backend.get(id))) return;
       await backend.put(r, { id, subject, code: r.code, scope: r.scope, at: r.at, size: r.size });
       const all = (await backend.list()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-      let total = 0;
-      for (const [i, x] of all.entries()) { total += x.size; if (x.id !== id && (i >= RELEASES_ROWS || total > RELEASES_MAX)) await backend.drop(x.id); }
+      // the ones on the bar or the home stay whatever their age; the others, the newest first, up to the rows and bytes
+      let total = 0, rows = 0;
+      for (const x of all) {
+        total += x.size;
+        if (held(x)) continue;
+        if (++rows > RELEASES_ROWS || total > RELEASES_MAX) { if (x.id !== id) await backend.drop(x.id); }
+      }
     },
     /** Revoked, taken back, signed out: what was approved here isn't kept. */
     async drop(rec: Pick<VaultRecord, "issuer" | "vault">, recordId: string): Promise<void> {
@@ -199,7 +216,7 @@ let device: ReleaseStore | null = null;
  *  as it opens and whenever a grant changes. */
 export const approvedReleases = (): ReleaseStore => {
   if (device) return device;
-  const s = device = createReleaseStore(typeof indexedDB === "undefined" ? memoryReleases() : browserReleases(indexedDB));
+  const s = device = createReleaseStore(typeof indexedDB === "undefined" ? memoryReleases() : browserReleases(indexedDB), (m) => heldNow(m));
   const grants = deviceGrants();
   const prune = () => void s.prune((subject, code, scope) => { const r = grants.record(subject); return !!r && r.code === code && r.scope === scope; });
   grants.onChange(prune);
@@ -208,6 +225,11 @@ export const approvedReleases = (): ReleaseStore => {
 };
 /** Tests: another backend. */
 export const setApprovedReleases = (s: ReleaseStore | null) => { device = s; };
+
+/** Which kept releases the shell holds (the bar's and the home's places): set by the shell (shell/homeSettings.ts),
+ *  so this store reads no settings of its own. */
+let heldNow: (m: ReleaseMeta) => boolean = () => false;
+export const holdReleases = (f: (m: ReleaseMeta) => boolean) => { heldNow = f; };
 
 // ── a new version waiting to be reviewed ──
 // The shell's bar marks an applet whose screen runs its approved release while a newer one waits (shell/BottomBar.tsx):

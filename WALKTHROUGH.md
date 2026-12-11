@@ -1,26 +1,24 @@
-# Parachute on Linux, Omarchy first (T-670)
+# Applets keep working offline (T-679, Phase 0)
 
-**What is judged:** whether a Linux person can install Parachute three ways (Arch package, `.deb`, AppImage) and get a
-working app: the launcher entry, the key kept in the system keyring, `parachute://` links reaching the open window. Look
-at the install commands in `docs/INSTALL-LINUX.md` and the three app screens below. Every shot is the real x86_64
-AppImage built by the Linux workflow, started fresh under Xvfb and driven through accessibility (`linux-smoke`
-artifact of the PR's run).
+**What is judged:** what an allowed applet shows when its vault can't be reached. Look at the one quiet line at the top
+of each screen and whether the applet's content is there. Every shot is the real web build in a phone-sized browser,
+against a real local hub with every request to it cut off.
 
-**Run it:** download `parachute-linux` from the newest green [Linux workflow](https://github.com/ParachuteComputer/parachute/actions/workflows/linux.yml)
-run on `next`. On Omarchy:
-`packaging/arch/pkgbuild.sh ~/Downloads/Parachute_<v>_amd64.deb --out ~/parachute-pkg && cp ~/Downloads/Parachute_<v>_amd64.deb ~/parachute-pkg/ && cd ~/parachute-pkg && makepkg -si`,
-or anywhere: `scripts/install-linux.sh --file ~/Downloads/Parachute_<v>_amd64.AppImage`.
+**Run it:** `PARACHUTE_CORE=<path to parachute-core 0.8.0> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/auth.setup.ts e2e/offline.spec.ts --project=setup --project=phone`
+(Journal is installed into the test vault, allowed, opened once online; then the hub is cut off.)
 
-1. **Install** (terminal, `docs/INSTALL-LINUX.md` sections 1 and 3).
-   "On Omarchy it's one makepkg: Arch's own WebKit, no root anywhere else. On any other Linux, one script installs the
-   AppImage for you alone and adds it to the launcher."
-2. **First start** (`walkthrough/t670/01-first-screen.png`). Super + Space, Parachute.
-   "It opens on the same first screen as the Mac. Bring your key is at the foot."
-3. **The key, kept** (`walkthrough/t670/02-key-kept.png`). Bring your key → Use an existing key → paste → Use this key.
-   "The key went into the system keyring, gnome-keyring on Omarchy, and the app moves on to your Parachute. If no
-   keyring answers, it says what to check instead of pretending there's no key."
-4. **A link while it runs** (`walkthrough/t670/03-link-handed-over.png`). Open a `parachute://` link from the browser.
-   "The link goes to the open window; no second copy starts. This one is a test link, so it says it isn't a note's
-   address."
-5. **Updates.** "The AppImage updates itself from each release, like the Mac. The Arch package and the .deb update the
-   way packages do."
+1. **Read before, offline now** — `walkthrough/t679-01-kept-reads.png`
+   Journal opened again with the hub out of reach. The entry it read before is there, and one small line above the title
+   says "Offline · as of 2:22 PM". Nothing else changes.
+2. **Nothing read, still opens** — `walkthrough/t679-02-kept-release.png`
+   This device kept no reads of Journal, only the version the person allowed. Before, this said "Parachute can't reach
+   kitchen". Now that version opens, checked again on this device, with one line: "Offline: using the version you allowed
+   on Dec 10".
+3. **Running from the kept version** — `walkthrough/t679-03-kept-release-running.png`
+   Journal runs. It says plainly it couldn't read the journal, because nothing was kept of it; the applet itself works.
+4. **Back online** — `walkthrough/t679-04-back-online.png`
+   The hub answers again: both lines are gone and the entry comes from the hub.
+
+Not on screen, covered by tests: a Save tapped offline no longer stops earlier reads from showing; Capture files an
+entry written at 23:50 offline on that day even when it goes after midnight; signing out of a vault clears Capture's and
+Vault's drafts for it, and long recordings stay.

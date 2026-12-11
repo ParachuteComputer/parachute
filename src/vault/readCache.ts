@@ -8,8 +8,14 @@
 //   the copy of one hub's vault (`who`, its issuer): a vault of the same name on another hub never reads it. They go with
 //   the vault's sign-out and with a sign-in the hub refuses (`dropKept`), and are never in a backup (Android: nothing of
 //   the app is, #77).
-// - A write to a vault through the app: what is read after it this session comes from the hub (the copies are kept for
-//   the next start, and asked behind as always); a read already on its way isn't kept.
+// - A write to a vault through the app that reached its hub: what is read after it this session comes from the hub (the
+//   copies are kept for the next start, and asked behind as always); a read already on its way isn't kept. A write that
+//   reached no one (offline) changed nothing there, and leaves the copies as they were (T-679 0.1).
+// - A read that must go to the hub (no copy since this session wrote, say) and finds no one there (offline, the hub
+//   down) is answered from the copy it has, rather than failing: offline, what was read before still shows.
+// - A read the caller can stop (an AbortSignal) is answered from the copy too; one already stopped stays stopped.
+// - Whether each vault's hub answered its last ask (`unreachable`, `onReach`): the screen says when what shows is a copy
+//   read while it couldn't be reached, and how old (`keptAt`).
 // - Only a GET's 200 or 404 is kept (a 404 is an answer too: "there is no settings note").
 // - The hub is asked behind a copy at most once per REVALIDATE_MS for one read, counted from the ask and from the
 //   answer (a screen drawn three times asks once; the readers told of a new answer don't ask for it again). A screen
@@ -35,9 +41,52 @@ const inflight = new Map<string, Promise<void>>();
 const forced = new Set<string>();
 /** Each vault's writes and sign-outs: a read that set off before one isn't kept. */
 const writes = new Map<string, number>();
-/** When this session last wrote to each vault: a copy from before it isn't answered from. */
-const writtenAt = new Map<string, number>();
+/** When this session's last write that landed on each vault was marked, and the marks of writes on their way: a copy
+ *  from before the newest of them isn't answered from (`writtenAtOf`). A write that reached no one takes its own mark
+ *  back, and no other. */
+const landedAt = new Map<string, number>();
+const sending = new Map<string, number[]>();
+const writtenAtOf = (vault: string) => Math.max(landedAt.get(vault) ?? 0, ...(sending.get(vault) ?? []));
+/** The vaults where a write this session that landed changed a note there before (not only made a new one): offline,
+ *  no one note or record there is answered from a copy older than that write, whichever name it is read by (an editor
+ *  would show the old words, and save them over the new). A list still is. */
+const changedNotes = new Set<string>();
+/** Whether a request names one note or record (`/api/notes/<ref>`, `/api/records/<ref>…`, or `?id=` / `?path=` on the
+ *  notes list), rather than a list. */
+function oneNote(input: RequestInfo | URL): boolean {
+  try {
+    const u = new URL(input instanceof Request ? input.url : String(input), "http://x");
+    if (/\/api\/(notes|records)\/[^/?]+/.test(u.pathname)) return true;
+    return /\/api\/notes\/?$/.test(u.pathname) && (u.searchParams.has("id") || u.searchParams.has("path"));
+  } catch { return false; }
+}
+/** A write that makes a new note (a POST to the notes or records list) and changes none read before. */
+function makesNew(input: RequestInfo | URL | undefined, method: string): boolean {
+  if (method !== "POST" || input === undefined) return false;
+  try { return /\/api\/(notes|records)\/?$/.test(new URL(input instanceof Request ? input.url : String(input), "http://x").pathname); } catch { return false; }
+}
 const listeners = new Set<(vault: string, read: string) => void>();
+/** Each vault whose hub reached no one at its last ask (offline, the hub down), until it answers again. */
+const away = new Set<string>();
+const reachListeners = new Set<(vault: string) => void>();
+
+/** A request that reached no one: fetch throws a TypeError in every engine ("Failed to fetch", "Load failed",
+ *  "NetworkError…"); a stopped one (AbortError) or a refusal is not that. */
+export const reachedNoOne = (e: unknown): boolean => e instanceof TypeError;
+/** A gateway's answer for a hub behind it that is down (a tunnel, `tailscale serve`): no one there either. A 504 may
+ *  have reached the hub, so a write it answers counts as landed; a read it answers is no answer. */
+const gatewayDown = (status: number, read: boolean) => status === 502 || status === 503 || status === 530 || (read && status === 504);
+/** Whether this vault's hub reached no one at its last ask, this session. */
+export const unreachable = (vault: string): boolean => away.has(vault);
+/** Told when a vault's hub goes out of reach or answers again. */
+export function onReach(cb: (vault: string) => void): () => void { reachListeners.add(cb); return () => { reachListeners.delete(cb); }; }
+function setReach(vault: string, reached: boolean) {
+  if (reached !== away.has(vault)) return;
+  if (reached) away.delete(vault); else away.add(vault);
+  reachListeners.forEach((f) => { try { f(vault); } catch { /* one listener's trouble is its own */ } });
+}
+/** When the copy a read is answered from was read from the hub (ms), or null when there is none in memory. */
+export function keptAt(vault: string, read: string): number | null { return mem.get(`${vault} ${read}`)?.at ?? null; }
 
 /** Told when the hub's answer to a read that was answered from its copy differs from the copy: (vault, the read's path
  *  and query). */
@@ -114,10 +163,11 @@ export async function dropKept(vault: string): Promise<void> {
   for (const k of [...asked.keys()]) if (k.startsWith(`${vault} `)) asked.delete(k);
   for (const k of [...answered.keys()]) if (k.startsWith(`${vault} `)) answered.delete(k);
   for (const k of [...forced]) if (k.startsWith(`${vault} `)) forced.delete(k);
+  changedNotes.delete(vault);
   await diskDropVault(vault);
 }
 /** Forget every copy (tests). */
-export function dropAllKept(): void { mem.clear(); asked.clear(); answered.clear(); inflight.clear(); writes.clear(); writtenAt.clear(); forced.clear(); }
+export function dropAllKept(): void { mem.clear(); asked.clear(); answered.clear(); inflight.clear(); writes.clear(); landedAt.clear(); sending.clear(); forced.clear(); away.clear(); changedNotes.clear(); }
 
 /** The next read of these (in this vault, `which` of them) asks the hub behind its copy at once: a screen shown again. */
 export function askAgain(vault: string, which: (read: string) => boolean = () => true): void {
@@ -135,7 +185,9 @@ const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method
 /** The hub's answer to a read, kept when it is one; whether it differs from what was kept. */
 async function fromHub(vault: string, who: string, key: string, f: typeof fetch, input: RequestInfo | URL, init: RequestInit | undefined): Promise<{ res: Response; changed: boolean }> {
   const set = writes.get(vault) ?? 0;
-  const res = await f(input, init);
+  let res: Response;
+  try { res = await f(input, init); } catch (e) { if (reachedNoOne(e)) setReach(vault, false); throw e; }
+  setReach(vault, !gatewayDown(res.status, true));
   if (res.status !== 200 && res.status !== 404) return { res, changed: false };
   const body = await res.clone().text();
   // a write or a sign-out since this read set off: its answer may be from before it, so it isn't kept
@@ -177,34 +229,89 @@ function revalidate(vault: string, who: string, key: string, f: typeof fetch, in
   inflight.set(key, p);
 }
 
+/** The request a check behind a copy makes: never stopped by the caller who was answered from the copy. */
+function behind(init: RequestInit | undefined): RequestInit | undefined {
+  if (!init?.signal) return init;
+  const rest = { ...init };
+  delete rest.signal;
+  return rest;
+}
+const stopped = (signal: AbortSignal) => signal.reason ?? new DOMException("The read was stopped", "AbortError");
+
 /**
  * A fetch for one vault (`vault`, the app's key for it; `who`, its hub) that answers a read it has a copy of at once,
  * from the copy, and asks the hub behind it. A read with no copy (or none since this session wrote to the vault) goes to
- * the hub, and is kept. Anything but a read goes as it is, and marks the vault written.
+ * the hub, and is kept; when the hub can't be reached, a copy from before the write is answered all the same. Anything
+ * but a read goes as it is, and marks the vault written once it reached the hub.
  */
 export function keptFetch(vault: string, who: string, f: typeof fetch, signIn: () => Promise<"alive" | "refused" | "unreachable">): typeof fetch {
   return async (input, init) => {
-    if (methodOf(input, init) !== "GET") { markWritten(vault); try { return await f(input, init); } finally { markWritten(vault); } }
-    // a request the caller can stop: it waits for the hub, as before
-    if (init?.signal) return f(input, init);
+    if (methodOf(input, init) !== "GET") return writeThrough(vault, () => f(input, init), input, methodOf(input, init));
+    const signal = init?.signal ?? null;
+    if (signal?.aborted) throw stopped(signal);
     const key = keyOf(vault, input);
     // a read that must be the hub's now (`cache: "reload"`: what a change is judged on): waited for, and kept for the
     // reads after it that may show the copy
     if (init?.cache === "reload") { asked.set(key, Date.now()); const r = await fromHub(vault, who, key, f, input, init); if (r.changed) tell(vault, key); return r.res; }
-    const e = mem.get(key) ?? await diskGet(key);
-    if (e && e.vault === vault && e.who === who && e.at >= (writtenAt.get(vault) ?? 0)) {
+    const found = mem.get(key) ?? await diskGet(key);
+    if (signal?.aborted) throw stopped(signal);
+    const e = found && found.vault === vault && found.who === who ? found : null;
+    if (e && e.at >= writtenAtOf(vault)) {
       if (!mem.has(key)) remember(key, e);
-      revalidate(vault, who, key, f, input, init, signIn);
+      revalidate(vault, who, key, f, input, behind(init), signIn);
       return answer(e);
     }
     asked.set(key, Date.now());
-    return (await fromHub(vault, who, key, f, input, init)).res;
+    // the hub reached no one: what was read before this session's write is better than nothing (it is asked again at
+    // the next read, and the screen says it is a copy: `unreachable`). Never the old copy of one note or record once
+    // this session changed a note there (by whichever name it was written and is read): an editor would show the old
+    // words, and save them over the new
+    const stands = !!e && !(changedNotes.has(vault) && oneNote(input));
+    const fallBack = () => { if (!mem.has(key)) remember(key, e!); return answer(e!); };
+    let res: Response;
+    try { res = (await fromHub(vault, who, key, f, input, init)).res; } catch (err) {
+      if (stands && reachedNoOne(err) && !signal?.aborted) return fallBack();
+      throw err;
+    }
+    if (stands && gatewayDown(res.status, true)) { void res.body?.cancel().catch(() => {}); return fallBack(); }
+    return res;
   };
 }
 
-/** A write to a vault (through any of the app's clients for it): what is read after it comes from the hub (this
- *  session), and a read on its way isn't kept. */
-export function markWritten(vault: string): void {
+/** A write to a vault (through any of the app's clients for it), sent by `send`: a read on its way meanwhile isn't kept,
+ *  and once it reached the hub (any answer: even a refusal may follow a change) what is read after it comes from the
+ *  hub, this session. One that reached no one changed nothing there: the copies stand (T-679 0.1: one Save tapped
+ *  offline no longer takes every read kept before it away). */
+export async function writeThrough(vault: string, send: () => Promise<Response>, input?: RequestInfo | URL, method = "POST"): Promise<Response> {
+  // marked while it is on its way (a read meanwhile goes to the hub, and is answered by it), and once it has landed;
+  // one that reached no one takes its own mark back
   writes.set(vault, (writes.get(vault) ?? 0) + 1);
-  writtenAt.set(vault, Date.now() + 1);
+  const mark = Date.now() + 1;
+  sending.set(vault, [...(sending.get(vault) ?? []), mark]);
+  const done = () => { const l = [...(sending.get(vault) ?? [])], k = l.indexOf(mark); if (k >= 0) l.splice(k, 1); if (l.length) sending.set(vault, l); else sending.delete(vault); };
+  const noOne = () => { done(); setReach(vault, false); writes.set(vault, (writes.get(vault) ?? 0) + 1); };
+  const landed = () => { done(); marked(vault); if (!makesNew(input, method)) changedNotes.add(vault); };
+  let res: Response;
+  try { res = await send(); } catch (e) {
+    if (reachedNoOne(e)) noOne(); else landed();
+    throw e;
+  }
+  if (gatewayDown(res.status, false)) { noOne(); return res; }
+  setReach(vault, true);
+  landed();
+  return res;
+}
+
+/** A write that reached the vault: what is read after it comes from the hub (this session), and a read on its way
+ *  isn't kept. */
+function marked(vault: string): void {
+  writes.set(vault, (writes.get(vault) ?? 0) + 1);
+  landedAt.set(vault, Date.now() + 1);
+}
+/** A write to a vault that reached it, made outside writeThrough (the shell's own calls: Use as working rules): marked
+ *  as any write is, and counted as one that may have changed a note there (offline, no single note is answered from a
+ *  copy older than it), since what it changed isn't known here. */
+export function markWritten(vault: string): void {
+  marked(vault);
+  changedNotes.add(vault);
 }

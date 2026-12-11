@@ -20,6 +20,10 @@
 //                                      while one is listening, the shell may answer a read at once from what it read
 //                                      before, and ask the hub behind it (T-476). The React kit's Page listens with its
 //                                      onRefresh, so a page drawn from that copy is drawn again from the hub's answer.
+//   uni.reach() / uni.onReach(cb)    → {offline, at}: whether the shell can reach this applet's vaults now, and when the
+//                                      oldest copy it answered this frame's reads from was read (ms; null: none). cb(it)
+//                                      when that changes. The React kit's Page says it in one quiet line while offline
+//                                      (T-679). An app before 12-10 has neither: check they are there
 //   uni.VaultClient / uni.vault      → surface-client's VaultClient on frameFetch, with the record-worded calls
 //                                      queryRecords/getRecord/createRecord/createRecords/updateRecord/updateRecords (body, fields) beside its own
 //   uni.vault.watch(folder, cb)      → cb({upsert} | {remove}) as records under one of its read folders change
@@ -79,6 +83,13 @@ export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
+  var reachNow = { offline: false, at: null }, reachCbs = [];
+  function applyReach(r) {
+    var next = { offline: !!(r && r.offline), at: r && typeof r.at === "number" && isFinite(r.at) ? r.at : null };
+    if (next.offline === reachNow.offline && next.at === reachNow.at) return;
+    reachNow = next;
+    reachCbs.slice().forEach(function (f) { try { f({ offline: reachNow.offline, at: reachNow.at }); } catch (e) {} });
+  }
   // how many it holds Back for (onBack): the shell is told each change (modules/back.ts), once a tick, so letting go
   // and holding again in one go (an effect run again) says nothing; "again", after a new session, says it anyway
   var backSaid = 0, labelSaid = null, backSoon = false;
@@ -368,6 +379,7 @@ export const FRAME_KIT = String.raw`(function () {
       if (m.data && m.data.saved && typeof m.data.saved === "object") { savedOn = true; savedVals = m.data.saved; restoreScroll(); }
       if (m.data && m.data.theme) applyTheme(m.data.theme);
       if (m.data && m.data.props) applyProps(m.data.props);
+      if (m.data && m.data.reach) applyReach(m.data.reach);
       // booted while hidden: what read shown() before ready (a component's first render) hears the change
       if (m.data && typeof m.data.shown === "boolean" && m.data.shown !== shownNow) { shownNow = m.data.shown; shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); }
       // a session made again while it holds Back: the new one is told
@@ -383,6 +395,7 @@ export const FRAME_KIT = String.raw`(function () {
     if (m.event === "back") { var b = backCbs[backCbs.length - 1]; if (b) { try { b.f(); } catch (e) {} } return; }
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
     if (m.event === "top") { try { window.scrollTo(0, 0); } catch (e) {} return; }
+    if (m.event === "vault.reach") { applyReach(m.data); return; }
     if (m.event === "vault.fresh") { var fw = { vaults: !!(m.data && m.data.vaults) }; freshCbs.slice().forEach(function (f) { try { f(fw); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
@@ -560,6 +573,12 @@ export const FRAME_KIT = String.raw`(function () {
       if (typeof cb !== "function") throw new TypeError("onFresh needs a function");
       freshCbs.push(cb);
       return function () { var i = freshCbs.indexOf(cb); if (i >= 0) freshCbs.splice(i, 1); };
+    },
+    reach: function () { return { offline: reachNow.offline, at: reachNow.at }; },
+    onReach: function (cb) {
+      if (typeof cb !== "function") throw new TypeError("onReach needs a function");
+      reachCbs.push(cb);
+      return function () { var i = reachCbs.indexOf(cb); if (i >= 0) reachCbs.splice(i, 1); };
     },
     onOpen: function (cb) {
       if (typeof cb !== "function") throw new TypeError("onOpen needs a function");
