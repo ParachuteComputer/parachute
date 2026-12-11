@@ -8,7 +8,9 @@ export type OutboxVault = { origin: string; name: string; key: string; account: 
 
 /** Who queued it: an applet (its subject on this device, its name, and the folders its grant let it add to and change
  *  when it queued), or the shell itself. */
-export type OutboxSubject = { kind: "applet"; subject: string; name: string; create: string[]; update: string[] } | { kind: "shell"; name?: string };
+/** an applet: its grant subject, and the folders and scope that grant gave when it queued (sent only while the grant
+ *  still gives the same scope) */
+export type OutboxSubject = { kind: "applet"; subject: string; name: string; create: string[]; update: string[]; scope?: string } | { kind: "shell"; name?: string };
 
 export type OutboxKind = "create" | "change" | "attach" | "follow-up";
 export type OutboxState = "waiting" | "sending" | "needs-sign-in" | "conflict" | "rejected" | "done";
@@ -63,6 +65,8 @@ export type OutboxItem = {
    *  that saved a change to a record that had gone */
   result?: { id: string; path?: string | null };
   copy?: { id: string; path: string; of: string };
+  /** the record being written beside it (an offline copy, a recovered note): its id kept before it is sent */
+  beside?: { id: string; path: string };
   rescued?: { id: string; path: string };
 };
 

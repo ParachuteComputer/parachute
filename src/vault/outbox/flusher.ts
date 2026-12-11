@@ -35,8 +35,8 @@ export type OutboxHub = {
   /** By id or path, with its body. */
   get(ref: string): Promise<HubAnswer>;
   patch(id: string, b: PatchBody): Promise<HubAnswer>;
-  /** The sha-256 (hex) of each of its kept versions' bodies; null when the hub keeps none or can't say. */
-  versions(id: string): Promise<string[] | null>;
+  /** Each of its kept versions: the sha-256 (hex) of its body and when it was replaced; null when the hub keeps none. */
+  versions(id: string): Promise<{ hash: string; at: string }[] | null>;
   /** A file onto a record. */
   attach(id: string, bytes: ArrayBuffer, type: string): Promise<HubAnswer>;
   /** One refresh of the sign-in: whether a fresh token came. */
@@ -168,11 +168,12 @@ export function createFlusher(deps: FlusherDeps) {
   }
 
   /** An answer that isn't the step's own: what every step does with it. `true`: handled (the item's turn is over). */
-  async function common(item: OutboxItem, hub: OutboxHub, a: HubAnswer, sentOnce: boolean, retry: () => Promise<HubAnswer>): Promise<HubAnswer | true> {
+  async function common(item: OutboxItem, hub: OutboxHub, a: HubAnswer, sentOnce: boolean, retry: () => Promise<HubAnswer>, refreshed?: false): Promise<HubAnswer | true> {
     if (a.status === 401) {
-      if (await hub.refresh()) {
+      // one refresh; its retry's answer is read as any other (a refusal again is the sign-in's end)
+      if (refreshed !== false && await hub.refresh()) {
         const b = await retry();
-        if (b.status !== 401) return b;
+        if (b.status !== 401) return common(item, hub, b, sentOnce, retry, false);
       }
       await needsSignIn(item, "Sign in again to send it.");
       return true;
@@ -254,7 +255,15 @@ export function createFlusher(deps: FlusherDeps) {
   /** A new record beside `of` (an offline copy, a recovered note): the shell's own write, a fresh id; a name taken
    *  gets a number. */
   async function writeBeside(item: OutboxItem, hub: OutboxHub, path: string, body: string, fields: Record<string, unknown>): Promise<HubNote | true | null> {
-    const id = ulid(now());
+    // its id kept on the item before it is sent: an answer lost is looked for next time, never made twice
+    if (item.beside) {
+      const was = await ask(item, hub, () => hub.get(item.beside!.id), true);
+      if (was === true) return true;
+      if (was.status >= 200 && was.status < 300) return noteOf(was) ?? item.beside;
+    }
+    const id = item.beside?.id ?? ulid(now());
+    await put({ ...item, beside: { id, path } });
+    item = store.get(item.id) ?? item;
     for (let n = 1; n <= 5; n++) {
       const at = n === 1 ? path : pathWith(path, ` ${n}`);
       const a = await ask(item, hub, () => hub.create({ id, created_at: new Date(now()).toISOString(), path: at, content: body, ...(Object.keys(fields).length ? { metadata: fields } : {}) }), true);
@@ -291,8 +300,10 @@ export function createFlusher(deps: FlusherDeps) {
         else {
           // landed before and changed again since: its body among the versions
           const hash = await deps.sha256(p.body!);
+          // (only versions replaced since it was written: words the person went back to aren't a landing)
+          const since = Date.parse(item.madeAt) || 0;
           const versions = hash ? await hub.versions(item.record).catch(() => null) : null;
-          if (hash && versions?.includes(hash)) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
+          if (hash && versions?.some((v) => v.hash === hash && (Number.isNaN(Date.parse(v.at)) || Date.parse(v.at) >= since))) { landed.set(item.vault.key, now()); return finish(item, { result: { id: cur.id, path: cur.path ?? null }, last: "It had reached your vault already." }); }
           return conflictCopy(item, hub, cur);
         }
       }
@@ -322,6 +333,9 @@ export function createFlusher(deps: FlusherDeps) {
 
   async function rescue(item: OutboxItem, hub: OutboxHub) {
     if (item.payload.body === undefined) return park(item, "rejected", "The note it changes isn't in your vault any more.");
+    // a new note: only where what queued it may still add one
+    const refused = deps.allowed?.({ ...item, kind: "create" }, item.payload.path ?? null);
+    if (refused) return park(item, "rejected", `The note it changes isn't in your vault any more. ${refused}`);
     const at = local(now());
     const path = pathWith(item.payload.path ?? "Notes/Recovered", ` (recovered ${at.day} ${at.time})`);
     const made = await writeBeside(item, hub, path, item.payload.body, { ...(item.payload.fields ?? {}) });
@@ -355,22 +369,20 @@ export function createFlusher(deps: FlusherDeps) {
     return park(item, "rejected", "This build can't send this kind of item.");
   }
 
-  /** The next item of one vault that may go now, or null. Held: one that waits on an item not done (named in its
-   *  `after`, or an earlier one on the same record); parked ones hold only what waits on them. */
+  /** A vault's waiting items that may go once their waits are over. Held: one that waits on an item not done (named in
+   *  its `after`, or an earlier one on the same record); parked ones hold only what waits on them; a vault waiting for
+   *  its sign-in holds all. */
+  function free(key: string): OutboxItem[] {
+    const list = store.all().filter((i) => i.vault.key === key);
+    if (list.some((i) => i.state === "needs-sign-in")) return [];
+    const open = new Set(list.filter((i) => i.state !== "done" && i.state !== "conflict").map((i) => i.id));
+    return list.filter((i, k) => i.state === "waiting" && !i.after?.some((a) => open.has(a)) && !list.slice(0, k).some((e) => open.has(e.id) && e.record === i.record));
+  }
+  /** The next item of one vault that may go now, or null. */
   function next(key: string): OutboxItem | null {
     const lane = lanes.get(key);
     if (lane && lane.until > now()) return null;
-    const list = store.all().filter((i) => i.vault.key === key);
-    if (list.some((i) => i.state === "needs-sign-in")) return null;
-    const open = new Set(list.filter((i) => i.state !== "done" && i.state !== "conflict").map((i) => i.id));
-    for (let k = 0; k < list.length; k++) {
-      const i = list[k];
-      if (i.state !== "waiting" || (i.nextAttemptAt ?? 0) > now()) continue;
-      if (i.after?.some((a) => open.has(a))) continue;
-      if (list.slice(0, k).some((e) => open.has(e.id) && e.record === i.record)) continue;
-      return i;
-    }
-    return null;
+    return free(key).find((i) => (i.nextAttemptAt ?? 0) <= now()) ?? null;
   }
 
   async function lane(key: string) {
@@ -382,8 +394,20 @@ export function createFlusher(deps: FlusherDeps) {
     }
   }
 
+  /** Asked between passes (Send now, a sign-in renewed): done at the start of the next, while it holds the send. */
+  const sendNowFor = new Set<string | null>();
+  const resumed = new Map<string, string | null>();
   async function pass() {
     await store.reload();
+    for (const [key, account] of [...resumed]) {
+      resumed.delete(key);
+      for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", last: undefined, nextAttemptAt: undefined });
+    }
+    if (sendNowFor.size) {
+      const all = sendNowFor.has(null), keys = new Set(sendNowFor);
+      sendNowFor.clear();
+      for (const i of store.all()) if (i.state === "waiting" && i.nextAttemptAt && (all || keys.has(i.vault.key))) await put({ ...i, nextAttemptAt: undefined });
+    }
     // what was being sent when the app stopped (or the tab that held the send closed) goes again, looked for first
     for (const i of store.all()) if (i.state === "sending") await put({ ...i, state: "waiting", sentOnce: true });
     const { keep, gone } = fold(store.all());
@@ -407,7 +431,9 @@ export function createFlusher(deps: FlusherDeps) {
     if (timer !== null) { clearTimer(timer); timer = null; }
     if (stopped) return;
     const t = now();
-    const waits = [...store.all().filter((i) => i.state === "waiting").map((i) => Math.max(i.nextAttemptAt ?? 0, lanes.get(i.vault.key)?.until ?? 0))];
+    // only what could go once its wait is over: an item held by another (parked, or waiting for sign-in) wakes nothing
+    const keys = [...new Set(store.all().map((i) => i.vault.key))];
+    const waits = keys.flatMap((k) => free(k).map((i) => Math.max(i.nextAttemptAt ?? 0, lanes.get(k)?.until ?? 0))).filter((w) => w > t);
     if (!waits.length) return;
     const soonest = Math.min(...waits);
     timer = setTimer(() => { timer = null; kick(); }, Math.max(0, soonest - t));
@@ -432,17 +458,16 @@ export function createFlusher(deps: FlusherDeps) {
   return {
     kick,
     /** The person's Send now (or the vault reached again): every wait is over. */
-    async sendNow(key?: string): Promise<void> {
+    sendNow(key?: string): Promise<void> {
       for (const k of [...lanes.keys()]) if (!key || k === key) lanes.delete(k);
-      const t = now();
-      for (const i of store.all()) if (i.state === "waiting" && (i.nextAttemptAt ?? 0) > t && (!key || i.vault.key === key)) await put({ ...i, nextAttemptAt: undefined });
+      sendNowFor.add(key ?? null);
       return kick();
     },
-    /** A vault's sign-in renewed: what waited for it goes again. */
-    async signedIn(key: string, account: string | null): Promise<void> {
+    /** A vault's sign-in renewed: what waited for it goes again (same account). */
+    signedIn(key: string, account: string | null): Promise<void> {
       lanes.delete(key);
-      for (const i of store.all()) if (i.vault.key === key && i.state === "needs-sign-in" && (i.vault.account === null || account === null || i.vault.account === account)) await put({ ...i, state: "waiting", last: undefined, nextAttemptAt: undefined });
-      await kick();
+      resumed.set(key, account);
+      return kick();
     },
     /** A vault answered something: if it was waiting as a whole, it waits no more. */
     reached(key: string) { if (lanes.has(key)) { lanes.delete(key); void kick(); } },

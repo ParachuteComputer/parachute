@@ -30,6 +30,8 @@ export function allowedNow(item: OutboxItem, path: string | null): string | null
   if (!official) {
     const g = deviceGrants().record(s.subject);
     if (!g || (g.expires && Date.parse(g.expires) <= Date.now())) return `${s.name} is no longer allowed here: open it and allow it again, or save this as a plain note.`;
+    // allowed again since, for other folders or other rights: what it queued under the old grant waits for you
+    if (s.scope !== undefined && g.scope !== s.scope) return `${s.name} is allowed differently now: save this as a plain note, or discard it.`;
   }
   const folders = item.kind === "create" ? s.create : s.update;
   if (path !== null && !inScope(folders, path)) return `${s.name} may no longer write there.`;
@@ -99,7 +101,12 @@ export async function queueWrite(rec: VaultRecord, subject: OutboxSubject, w: { 
 
 /** A change to a create still waiting (not sent yet) from the same writer: laid on it, so the record goes once, whole. */
 export async function changeQueuedCreate(create: OutboxItem, payload: OutboxPayload, store: OutboxStore = deviceOutbox()): Promise<OutboxItem | null> {
-  const now = store.get(create.id);
+  // while no tab is sending (a create being sent can't take more): read again, then lay it on
+  const lay = async () => { await store.reload(); return layOn(create.id, payload, store); };
+  return (store.backend.exclusive ? await store.backend.exclusive(lay) : await lay()) ?? null;
+}
+async function layOn(id: string, payload: OutboxPayload, store: OutboxStore): Promise<OutboxItem | null> {
+  const now = store.get(id);
   if (!now || now.kind !== "create" || now.state !== "waiting" || now.sentOnce) return null;
   const p = now.payload;
   const names = (have: OutboxPayload["tags"], change: OutboxPayload["tags"]) => {

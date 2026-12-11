@@ -124,9 +124,9 @@ function NeedsYou({ item }: { item: OutboxItem }) {
             <button type="button" className="quiet-button" onClick={() => void deviceOutbox().put({ ...item, state: "done", doneAt: new Date().toISOString() })}>Done</button>
           </>
         )}
-        {item.state === "rejected" && (
+        {(item.state === "rejected" || item.state === "needs-sign-in") && (
           <>
-            {rec && item.payload.body !== undefined && <button type="button" className="quiet-button" onClick={() => void saveAsPlainNote(item.id)}>Save as plain note</button>}
+            {item.state === "rejected" && rec && item.payload.body !== undefined && <button type="button" className="quiet-button" onClick={() => void saveAsPlainNote(item.id)}>Save as plain note</button>}
             {item.payload.body !== undefined && <button type="button" className="quiet-button" onClick={() => void asFile()}>Save as file</button>}
             {confirm
               ? <><span className="small">Discard it from this device?</span> <button type="button" className="quiet-button" onClick={() => void discard(item.id)}>Discard</button> <button type="button" className="quiet-button" onClick={() => setConfirm(false)}>Keep it</button></>
@@ -139,34 +139,39 @@ function NeedsYou({ item }: { item: OutboxItem }) {
   );
 }
 
-/** Before signing out of a vault: when unsent work for it is on this device, ask first (Send now, Save as files, Sign
- *  out and discard unsent); otherwise sign out at once. `signOut` is the sign-out itself. */
+/** Before signing out of vaults (one, or all of one Parachute's): when unsent work for them is on this device, ask
+ *  first (Send now, Save as files, Sign out and discard unsent); otherwise sign out at once. `signOut` signs one out;
+ *  `name` is what is being signed out of, for the ask. */
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
-  const [asking, setAsking] = useState<VaultRecord | null>(null);
-  const ask = (v: VaultRecord) => { if (unsentFor(v.key).length) setAsking(v); else { void discardVault(v.key); signOut(v); } };
-  const sheet = asking ? <SignOutAsk v={asking} onClose={() => setAsking(null)} signOut={(v) => { setAsking(null); signOut(v); }} /> : null;
+  const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string } | null>(null);
+  const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
+  const ask = (vs: VaultRecord | VaultRecord[], name?: string) => {
+    const list = Array.isArray(vs) ? vs : [vs];
+    if (list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault });
+    else out(list);
+  };
+  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
   return { ask, sheet };
 }
 
-function SignOutAsk({ v, onClose, signOut }: { v: VaultRecord; onClose: () => void; signOut: (v: VaultRecord) => void }) {
-  const items = unsentFor(v.key);
+function SignOutAsk({ vs, name, onClose, signOut }: { vs: VaultRecord[]; name: string; onClose: () => void; signOut: () => void }) {
+  const items = vs.flatMap((v) => unsentFor(v.key));
   const [said, setSaid] = useState("");
   const asFiles = async () => {
     try { for (const i of items) { const f = fileOf(i); await saveFileOut(f.name, f.bytes, f.type); } }
     catch (e) { setSaid(e instanceof Error ? e.message : "They couldn't be saved."); return; }
-    await discardVault(v.key);
-    signOut(v);
+    signOut();
   };
   return (
     <div className="sheet-scrim sheet-over-frames" role="presentation">
-      <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${v.vault}`}>
-        <h2>{count(items.length, "thing hasn't", "things haven't")} reached {v.vault} yet</h2>
+      <section className="sheet" role="dialog" aria-modal="true" aria-label={`Sign out of ${name}`}>
+        <h2>{count(items.length, "thing hasn't", "things haven't")} reached {name} yet</h2>
         <p>Signing out removes {items.length === 1 ? "it" : "them"} from this device.</p>
         {said && <p className="error" role="alert">{said}</p>}
         <div className="grant-actions outbox-signout">
-          <button type="button" className="primary" onClick={() => { void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>
+          <button type="button" className="primary" onClick={() => { for (const v of vs) void outboxSender().sendNow(v.key); onClose(); }}>Send now</button>
           <button type="button" className="quiet-button" onClick={() => void asFiles()}>Save as files, then sign out</button>
-          <button type="button" className="quiet-button" onClick={() => void discardVault(v.key).then(() => signOut(v))}>Sign out and discard unsent</button>
+          <button type="button" className="quiet-button" onClick={signOut}>Sign out and discard unsent</button>
           <button type="button" className="quiet-button" onClick={onClose}>Not now</button>
         </div>
       </section>

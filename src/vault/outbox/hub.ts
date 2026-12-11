@@ -43,7 +43,7 @@ export function hubFor(rec: VaultRecord, f: typeof fetch = hubFetchFor(rec)): Ou
     create: (b) => call("POST", "/notes", b),
     get: (ref) => call("GET", `/notes/${encodeURIComponent(ref)}?include_content=true`),
     patch: (id, b) => call("PATCH", `/notes/${encodeURIComponent(id)}`, b),
-    versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [v.content_hash.replace(/^sha256:/, "")] : [])) ?? null,
+    versions: async (id) => (await versionsOf(rec, id))?.flatMap((v) => (v.content_hash ? [{ hash: v.content_hash.replace(/^sha256:/, ""), at: v.superseded_at }] : [])) ?? null,
     attach: async (id, bytes, type) => {
       if (!canWrite(rec.key)) return { status: 403, body: null };
       const c = clientFor(rec);

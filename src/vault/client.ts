@@ -126,7 +126,7 @@ const answeredListeners = new Set<(key: string) => void>();
 export const onHubAnswered = (f: (key: string) => void): (() => void) => { answeredListeners.add(f); return () => { answeredListeners.delete(f); }; };
 const tellsAnswered = (key: string, f: typeof fetch): typeof fetch => async (input, init) => {
   const res = await f(input, init);
-  if (res.status < 500 && res.status !== 401 && res.status !== 429) for (const l of [...answeredListeners]) { try { l(key); } catch { /* its own trouble */ } }
+  if (res.status < 500 && res.status !== 401 && res.status !== 408 && res.status !== 429) for (const l of [...answeredListeners]) { try { l(key); } catch { /* its own trouble */ } }
   return res;
 };
 /** The fetch every client of this vault sends on (the record door, a body's revision, the current token, the read

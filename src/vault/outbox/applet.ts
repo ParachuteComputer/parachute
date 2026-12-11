@@ -2,6 +2,7 @@
 // under its own subject, with the folders its grant gave it then, and sees only its own items in its own vault.
 import type { AppletOutbox, QueuedRow, VaultNote } from "../../applet/modules/vault";
 import type { VaultRecord } from "../store";
+import { deviceGrants } from "../../applet/grants";
 import { changeQueuedCreate, queueWrite } from "./index";
 import { deviceOutbox, type OutboxStore } from "./store";
 import { DONE_KEEP_MS, type OutboxItem } from "./types";
@@ -18,7 +19,8 @@ export function appletOutbox(rec: VaultRecord, subject: string, name: string, st
   void store.ready().catch(() => {});
   return {
     async queue(w, folders) {
-      const who = { kind: "applet" as const, subject, name, create: folders.create, update: folders.update };
+      const scope = deviceGrants().record(subject)?.scope;
+      const who = { kind: "applet" as const, subject, name, create: folders.create, update: folders.update, ...(scope !== undefined ? { scope } : {}) };
       if (w.kind === "create") {
         const it = w.item;
         const item = await queueWrite(rec, who, { kind: "create", after: w.after, payload: { path: it.path, body: it.content, tags: it.tags, ...(it.more?.types ? { types: it.more.types } : {}), ...(it.more?.metadata ? { fields: it.more.metadata } : {}), naming: "time" } }, store);

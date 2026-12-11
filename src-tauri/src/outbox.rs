@@ -33,6 +33,12 @@ pub fn id_ok(id: &str) -> bool {
 fn key_ok(k: &str) -> bool {
     !k.is_empty() && k.chars().count() <= 100
 }
+/** One change to the outbox's files at a time: two writes of one item share its temp file, and a listing removes the
+ *  temp files a stopped write left, never one a write is making now. */
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn one() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 fn item_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
@@ -47,6 +53,7 @@ fn blob_file(dir: &Path, id: &str, key: &str) -> PathBuf {
 /** Every item kept, as its JSON text, oldest file name first (a ULID sorts by when it was made). A file that can't be
  *  read as an item (cut short by a disk that failed under it) is left where it is and not listed. */
 pub fn list(dir: &Path) -> Result<Vec<String>, Refusal> {
+    let _one = one();
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
@@ -87,6 +94,7 @@ pub fn put(dir: &Path, id: &str, json: &str) -> Result<(), Refusal> {
     if !v.is_object() || v.get("id").and_then(|x| x.as_str()) != Some(id) {
         return Err(no("bad_request", "An item is a JSON object that names its id."));
     }
+    let _one = one();
     std::fs::create_dir_all(dir).map_err(|_| no("storage", "The app's data folder can't be written."))?;
     synced_write(&item_file(dir, id), json.as_bytes()).map_err(|_| no("storage", "It couldn't be kept on this device."))
 }
@@ -96,6 +104,7 @@ pub fn drop(dir: &Path, id: &str) -> Result<(), Refusal> {
     if !id_ok(id) {
         return Ok(());
     }
+    let _one = one();
     match std::fs::remove_dir_all(blobs_dir(dir, id)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -116,6 +125,7 @@ pub fn blob_put(dir: &Path, id: &str, key: &str, bytes: &[u8]) -> Result<(), Ref
     if bytes.len() > BLOB_MAX {
         return Err(no("too_large", "A file waiting to be sent is 200 MB at most."));
     }
+    let _one = one();
     std::fs::create_dir_all(blobs_dir(dir, id)).map_err(|_| no("storage", "The app's data folder can't be written."))?;
     synced_write(&blob_file(dir, id, key), bytes).map_err(|_| no("storage", "The file couldn't be kept."))
 }
@@ -240,6 +250,16 @@ mod tests {
         drop(&d, A).unwrap();
         assert_eq!(blob_get(&d, A, "picture").unwrap(), None);
         assert!(!blobs_dir(&d, A).exists());
+    }
+
+    #[test]
+    fn writes_of_one_item_from_many_threads_leave_one_whole_copy() {
+        let d = tmp();
+        let hs: Vec<_> = (0..8).map(|n| { let d = d.clone(); std::thread::spawn(move || { for k in 0..20 { put(&d, A, &format!(r#"{{"id":"{A}","n":{n},"k":{k},"pad":"{}"}}"#, "x".repeat(20_000))).unwrap(); } }) }).collect();
+        let lister = { let d = d.clone(); std::thread::spawn(move || { for _ in 0..50 { let l = list(&d).unwrap(); assert!(l.len() <= 1); } }) };
+        for h in hs { h.join().unwrap(); }
+        lister.join().unwrap();
+        assert_eq!(list(&d).unwrap().len(), 1);
     }
 
     #[test]

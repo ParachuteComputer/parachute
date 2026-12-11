@@ -29,7 +29,8 @@ import NotifySettings from "./NotifySettings";
 import { AskWhose, WhoseLine } from "./Whose";
 import { useParachutes, type ParachuteLine } from "../shell/parachutes";
 import { listHub } from "../shell/homeSettings";
-import { askVault, signOutOf } from "../vault/signInFlow";
+import { askVault, vaultsOn } from "../vault/signInFlow";
+import { outboxSender, unsentFor } from "../vault/outbox";
 import { signOutVault } from "../vault/signOut";
 import { copyOf, leaveVault, sharesByEmail, vaultPeople } from "../vault/sharing";
 import { dismissVault, newVaultsOn, newVaultsRev, opensAs, startAddVault, subscribeNewVaults } from "../vault/newVaults";
@@ -142,6 +143,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
       (e: unknown) => { setSaid((e as { status?: number })?.status === 404 ? `You aren't on ${v.vault} any more.` : e instanceof Error ? e.message : "Not left."); setBusy(null); setAsking(false); });
   };
   if (!guest) return null;
+  const unsent = unsentFor(v.key).length;
   return (
     <div className="vault-shared">
       <p className="small">Shared with you. You can take a copy of everything in it before you leave.</p>
@@ -150,6 +152,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
         <button type="button" className="quiet-button" aria-label={`Leave ${v.vault}`} disabled={busy !== null} onClick={() => setAsking(true)}>Leave</button>
       </div> : <>
         <p className="small">Leave {v.vault}? You can no longer read or change it, on any device. What you wrote stays, under your name.</p>
+        {unsent > 0 && <p className="small">{unsent === 1 ? "One thing you wrote hasn't" : `${unsent} things you wrote haven't`} reached it yet; leaving discards {unsent === 1 ? "it" : "them"}. <button type="button" className="quiet-button" onClick={() => void outboxSender().sendNow(v.key)}>Send now</button></p>}
         <div className="vault-acts">
           <button type="button" className="quiet-button" aria-label={`Leave ${v.vault} now`} disabled={busy !== null} onClick={leave}>{busy === "leave" ? "Leaving…" : "Leave"}</button>
           <button type="button" className="quiet-button" disabled={busy !== null} onClick={() => setAsking(false)}>Not now</button>
@@ -292,6 +295,7 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
   const shown = useShown(vaults);
   // one vault of their own and nothing shared: no talk of a main vault or of what reaches which (vault/several.ts)
   const several = useSeveral();
+  const guard = useSignOutGuard(signOutVault);
   return (
     <main className={`screen settings settings-page settings-${page}`}>
       <Bar title={TITLE[page]} back="/settings" />
@@ -318,11 +322,12 @@ function SettingsPageView({ page }: { page: SettingsPage }) {
                 <ul className="plain vault-rows">{p.vaults.map((v) => <VaultRow key={v.key} v={v} />)}</ul>
                 <VaultsToAdd hub={p.hub} name={said(p, parachutes)} />
                 <p className="small"><Link to={`/add?hub=${encodeURIComponent(p.hub)}`}>Sign in again</Link> <span className="quiet">(sees which vaults you have there now)</span>{" · "}
-                  <button type="button" className="quiet-button" onClick={() => signOutOf(p.hub, signOutVault)}>Sign out of {said(p, parachutes)}</button></p>
+                  <button type="button" className="quiet-button" onClick={() => guard.ask(vaultsOn(p.hub), said(p, parachutes))}>Sign out of {said(p, parachutes)}</button></p>
               </> : <p className="small">On your list, not signed in on this device. <Link to={`/add?hub=${encodeURIComponent(p.hub)}`} aria-label={`Sign in to ${said(p, parachutes)}`}>Sign in</Link>{" · "}
                 <button type="button" className="quiet-button" onClick={() => void listHub(p.hub, false).catch(() => undefined)}>Take off the list</button></p>}
             </section>
           )) : <p className="quiet">None yet.</p>}
+          {guard.sheet}
         </section>
         {/* the other ways in, as rows: each opens a page of its own */}
         <List label="Another Parachute" hideLabel rows={[

@@ -74,7 +74,8 @@ export function browserBackend(idb: IDBFactory | undefined = typeof indexedDB ==
     async exclusive<T>(f: () => Promise<T>): Promise<T | null> {
       const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
       if (!locks?.request) return f();
-      return locks.request("parachute-outbox-send", { ifAvailable: true }, (lock) => (lock ? f() : null)) as Promise<T | null>;
+      // another tab sending: this one waits its turn (each pass reads the store again first)
+      return locks.request("parachute-outbox-send", () => f()) as Promise<T | null>;
     },
   };
 }
@@ -120,10 +121,15 @@ export function createOutboxStore(backend: OutboxBackend, now: () => number = Da
     async reload(): Promise<void> { await fill(); loaded = Promise.resolve(); },
     all(): OutboxItem[] { return [...items.values()].sort(inOrder); },
     get(id: string): OutboxItem | null { return items.get(id) ?? null; },
-    /** Keep it: answered only once it is on disk. */
+    /** Keep it: answered only once it is on disk. What this copy of the app holds changes at once (so a write made
+     *  meanwhile sees it), and goes back if the disk refuses it. */
     async put(item: OutboxItem): Promise<void> {
-      await backend.put(item);
+      const was = items.get(item.id);
       items.set(item.id, item);
+      try { await backend.put(item); } catch (e) {
+        if (items.get(item.id) === item) { if (was) items.set(item.id, was); else items.delete(item.id); }
+        throw e;
+      }
       backend.shared?.tell();
       tell();
     },

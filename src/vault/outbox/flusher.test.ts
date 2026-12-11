@@ -14,7 +14,7 @@ const rev = (s: string) => sha(s).slice(0, 16);
 class Hub implements OutboxHub {
   records = new Map<string, Rec>();
   deleted = new Set<string>();
-  versionsOf = new Map<string, string[]>();
+  versionsOf = new Map<string, { hash: string; at: string }[]>();
   calls: string[] = [];
   /** answers put in the way of the next calls of a kind ("create", "get", "patch"): a status, or "lost" (done, no answer) */
   queue: Record<string, (number | "lost")[]> = {};
@@ -32,8 +32,9 @@ class Hub implements OutboxHub {
   }
   edit(id: string, change: Partial<Rec>) {
     const r = this.records.get(id)!;
-    this.versionsOf.set(id, [...(this.versionsOf.get(id) ?? []), sha(r.content)]);
-    Object.assign(r, change, { updatedAt: this.stamp() });
+    const at = this.stamp();
+    this.versionsOf.set(id, [...(this.versionsOf.get(id) ?? []), { hash: sha(r.content), at }]);
+    Object.assign(r, change, { updatedAt: at });
   }
   async create(b: CreateBody): Promise<HubAnswer> {
     this.calls.push(`create ${b.path}`);
@@ -378,6 +379,49 @@ describe("the outbox's sender", () => {
     const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
     await s.pass();
     expect(s.state(a.id)).toBe("needs-sign-in");
+  });
+
+  it("an item held by a parked one sets no timer: nothing spins", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [422];
+    const bad = await s.queue({ kind: "create", payload: { path: "Notes/Bad", body: "x" } });
+    await s.queue({ kind: "change", record: bad.id, payload: { body: "y" } });
+    await s.pass();
+    expect(s.state(bad.id)).toBe("rejected");
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it("after a refresh, the retry's own trouble is read as any other: a 503 backs off, never parks", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [401, 503];
+    s.hubs.kitchen.refreshOk = true;
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.store.get(a.id)).toMatchObject({ state: "waiting", serverTries: 1 });
+    await s.advance(5000);
+    expect(s.state(a.id)).toBe("done");
+  });
+
+  it("an offline copy whose answer is lost is found by its id next time: one copy, never two", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Plan.md", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { content: "theirs" });
+    s.hubs.kitchen.queue.create = ["lost"];
+    const c = await s.queue({ kind: "change", record: r.id, payload: { body: "mine", path: "Notes/Plan.md", base } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("waiting");
+    await s.advance(5000);
+    expect(s.state(c.id)).toBe("conflict");
+    expect([...s.hubs.kitchen.records.values()].filter((x) => x.content === "mine")).toHaveLength(1);
+  });
+
+  it("a change to a gone record is saved as a new note only where its writer may still add one", async () => {
+    const s = setup({ kitchen: new Hub() }, { allowed: (i) => (i.kind === "create" ? "Notes Helper may no longer write there." : null) });
+    const c = await s.queue({ kind: "change", record: ulid(), payload: { body: "kept words", path: "Notes/Gone.md", base: { updatedAt: "x" } } });
+    await s.pass();
+    expect(s.store.get(c.id)?.state).toBe("rejected");
+    expect(s.hubs.kitchen.records.size).toBe(0);
   });
 
   it("names a path with words before its extension", () => {
