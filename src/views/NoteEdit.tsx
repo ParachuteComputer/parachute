@@ -4,7 +4,7 @@
 // an app's own note (settings, frame, theme, pointers) or code, which the note view offers no Edit for either.
 import { heldLevel } from "../vault/reach";
 import { cleanFolder } from "../vault/folder";
-import { DRAFT_LATEST, DRAFT_RETURN } from "../vault/writeAsk";
+import { DRAFT_LATEST, DRAFT_RETURN, isWriteRefusal, NeedsWriteError } from "../vault/writeAsk";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { VaultConflictError, type Note } from "@openparachute/surface-client";
@@ -309,7 +309,8 @@ export default function NoteEdit() {
         return;
       }
       const ended = endedWords(target, e);
-      if (!ended && !force && isOfflineError(e)) {
+      // (a vault this device may only read refuses before anything is sent: that is the write ask's, never "offline")
+      if (!ended && !force && !isWriteRefusal(e, target.vault) && !(e instanceof NeedsWriteError) && isOfflineError(e)) {
         try {
           if (isNew) await queueNew(); else await queueEdit();
           return;

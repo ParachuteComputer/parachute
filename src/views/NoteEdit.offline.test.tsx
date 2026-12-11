@@ -141,6 +141,19 @@ describe("NoteEdit durable drafts & offline outbox queuing", () => {
     });
   });
 
+  it("a vault this device may only read asks for write: the save is neither queued nor left, and the words stay", async () => {
+    stubHub();
+    const ro = saveVault({ ...REC, scope: "vault:journal:read" });
+    dropClient(ro.key);
+    openEditor();
+    const box = (await screen.findByLabelText("The note's words")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Beans first.\nAsked for, not queued." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/can only read/);
+    expect(store.all()).toHaveLength(0);
+    expect(((await screen.findByLabelText("The note's words")) as HTMLTextAreaElement).value).toBe("Beans first.\nAsked for, not queued.");
+  });
+
   it("opened again after a restart, still offline, starts from the words queued for it, not the vault's older ones", async () => {
     stubHub();
     // what an earlier offline save queued is on the disk; this copy of the app hasn't read it yet (a restart)
