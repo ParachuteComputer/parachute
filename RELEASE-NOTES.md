@@ -1,25 +1,75 @@
-# Parachute 0.9.0
+# Parachute 0.9.1
 
-The first public release: one app for your Parachute vaults and the applets that grow on them, for Android and the
-Mac. Its version follows `parachute-core` 0.9, and it signs in to hubs on 0.8 or 0.9. It is still early: say what you
-find in [issues](https://github.com/ParachuteComputer/parachute/issues).
+The app on Linux, writes that wait out a lost connection, and a beta channel. One app for your Parachute vaults and the
+applets that grow on them, now for Android, the Mac and Linux. Its version follows `parachute-core` 0.9, and it signs in
+to hubs on 0.8 or 0.9. It is still early: say what you find in
+[issues](https://github.com/ParachuteComputer/parachute/issues).
+
+The betas come first: `0.9.1-beta.1`, `-beta.2` and so on are pre-releases, then `0.9.1` itself. Below, `<version>` is
+the release's own (`0.9.1-beta.1` for the first beta).
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `Parachute_0.9.0_arm64.apk` | Android 8 or newer, 64-bit ARM. Open the file on the phone (allow installs from your browser or file manager), or follow it with Obtainium (below). |
-| `Parachute_0.9.<build>_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. Signed with Parachute's Developer ID and notarised by Apple: open the dmg and drag Parachute to Applications ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). A Mac build's version ends in its build number, the commit count. |
-| `Parachute_0.9.<build>_aarch64.app.tar.gz` | The same Mac app, without the dmg. |
-| `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing`. |
+| `Parachute_<version>_arm64.apk` | Android 8 or newer, 64-bit ARM. Open the file on the phone (allow installs from your browser or file manager), or follow it with Obtainium (below). |
+| `Parachute_<version>_aarch64.dmg` | Macs with Apple Silicon, macOS 11 or newer. Signed with Parachute's Developer ID and notarised by Apple: open the dmg and drag Parachute to Applications ([docs/INSTALL-MAC.md](docs/INSTALL-MAC.md)). |
+| `Parachute_<version>_aarch64.app.tar.gz` | The same Mac app, without the dmg: what an installed Mac app updates itself from. |
+| `Parachute_<version>_amd64.AppImage` | Any Linux on 64-bit Intel or AMD with a desktop. Install it for you alone with `scripts/install-linux.sh` (below); it updates itself. |
+| `Parachute_<version>_amd64.deb` | Ubuntu 22.04+ and Debian 12+: `sudo apt install ./Parachute_<version>_amd64.deb`. Updated by hand. |
+| `PKGBUILD` | Omarchy and Arch: the `parachute-bin` package, made from this release's `.deb` with its checksum filled in. `makepkg -si` beside it. Updated by hand. |
+| `SHA256SUMS` | Check a download: `shasum -a 256 -c SHA256SUMS --ignore-missing` (`sha256sum -c` on Linux). |
+| `latest.json` | The update feed the Mac app and the AppImage read. Nothing to download by hand. |
 
-## Install and update on Android with Obtainium
+## Install and update
 
-[Obtainium](https://github.com/ImranR98/Obtainium) installs the app from this repository's releases and offers each new
-one. In Obtainium, **Add App**, paste `https://github.com/ParachuteComputer/parachute`, and **Add**. No other settings.
-It is signed with the same key as the builds testers had before, so it installs over any build older than it. Or download
-`Parachute_0.9.0_arm64.apk` from this page and open it. For the betas too (pre-releases), turn on **Include prereleases**
-in the app's settings in Obtainium.
+**Android, with Obtainium.** [Obtainium](https://github.com/ImranR98/Obtainium) installs the app from this repository's
+releases and offers each new one. In Obtainium, **Add App**, paste `https://github.com/ParachuteComputer/parachute`, and
+**Add**. For the betas, turn on **Include prereleases** in the app's settings in Obtainium; off (the default), it keeps
+to regular releases. It installs over any build older than it. Or download the APK from this page and open it.
+
+**Mac.** Install the dmg once. From 0.9.1 the app updates itself in place: a regular release's to each later regular
+release, a beta's to each newer beta. The Mac app from 0.9.0 doesn't update itself: download this one once.
+
+**Linux** ([docs/INSTALL-LINUX.md](docs/INSTALL-LINUX.md)). Anywhere, the AppImage, for you alone:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/ParachuteComputer/parachute/next/scripts/install-linux.sh
+less install-linux.sh
+bash install-linux.sh --prerelease       # the newest release, a beta included (without the flag: the newest regular one)
+```
+
+On Omarchy and Arch, download this release's `PKGBUILD` into an empty folder and run `makepkg -si` there: it downloads
+the `.deb`, checks it and installs `parachute-bin`. The program is `parachute-app`.
+
+## New since 0.9.0
+
+- **Linux.** An AppImage that updates itself, a `.deb`, and an Arch package for Omarchy, each built, started and driven
+  on Linux on every change. `parachute://` links reach the running app.
+- **Beta channel.** Tags like `v0.9.1-beta.1` make pre-releases: Obtainium takes them with **Include prereleases**, a
+  beta's Mac app and `install-linux.sh --prerelease` follow the betas.
+- **Offline.** A vault read the device has seen before still shows offline, with a quiet line saying when it was read.
+  Capture's words, recordings and files, and the note editor's changes are kept on the device and sent when the vault
+  can be reached, in order, once (*Waiting to send* shows what is still held). If someone changed the note meanwhile,
+  yours is saved beside it as an offline copy, to compare. An applet you allowed keeps running offline, and an applet
+  can keep its own writes the same way (`vault.queue`, [docs/WRITE-AN-APPLET.md](docs/WRITE-AN-APPLET.md#writing-offline)).
+- **Applets.** An edited applet keeps running the release you allowed, under a quiet line, until you allow the change.
+  An applet's list of a folder no longer stops at 500 notes. An applet can open another at a place (a room, an event, a
+  record), and its card says which methods an HTTP service may be called with. The applet guide describes the record
+  shape of `parachute-core` schema 34.
+- **Keys when you need them.** Make your key in place when something needs it, back it up and recover it in plain
+  steps; Settings says *Not backed up yet* until you have. **Pair another device** (Settings → You) sends your key to a
+  new device after this one's unlock.
+- **Capture modes.** Pick where a capture goes before you write, while, or after, one note each.
+- **Vault.** CSV, YAML and JSON records read as what they are, and save only when they parse. A shared vault says who
+  made each note, with a **Made by** filter; guests land on the vault shared with them; your name on Parachute Cloud is
+  kept on your account (Settings → Your account).
+- **Newer hubs.** The app reads both shapes of Parachute's own records (`parachute-core` schema 34 and before) and links
+  written as `[[path|title]]`.
+- **Screens.** Android shows Parachute's own icon (adaptive, with a monochrome layer). Applets fill the Daylight's screen
+  again, fit screens with safe-area insets, and keep their room with the keyboard up. The theme's looks are **Paper**
+  and **Ink**.
+- **Privacy.** Voice notes, like pictures, can be sent without their hidden metadata (`services.cleanImage`).
 
 ## What works
 
@@ -43,7 +93,7 @@ in the app's settings in Obtainium.
 - **Capture**, with no AI and no setup. Write a line or say it, and it lands in `Inbox/` as a note of its own, named by
   its first words; **Open**, under the box, goes straight to it. Chips under the box make one capture one of your vault's
   types (none on a vault with none), or put it in another folder; Capture's own **Settings** keep where captures land,
-  which chips show, and a type or tag for every one, in the note `Settings/Capture`. A tap on a capture in its list opens
+  which chips show, and a type or tag for every one, in the note `Parachute/Settings/Capture`. A tap on a capture in its list opens
   it; its **Sort** (**Move to…**, **Make it a…**) sorts it by hand. Offline, it says so and keeps your words, and saves
   them when you are back. **Long recording** keeps what
   it hears on the device as it goes, as long as you like (only the storage limits it), with **Pause** and **Stop**; on an
@@ -85,13 +135,13 @@ in the app's settings in Obtainium.
   their vault ([docs/OTHER-PARACHUTES.md](docs/OTHER-PARACHUTES.md)).
 - **Your bundle and pins.** What the bar holds is your bundle, a record in your home vault (`Parachute/Bundles/<id>`),
   so your other devices follow it; with none chosen it is the starting layout (Vault, then **Applets** and
-  **Settings**, which no record can take off). Every applet has **Pin** on its row in Applets and in its own top bar;
-  **Pinned** when it is on the bar, and a tap takes it off. On a phone, **Applets** and **Settings** stay at the bar's
+  **Settings**, which no record can take off). Every applet has **Pin** on its row in Applets (**Pinned** when it is on
+  the bar, and a tap takes it off) and in its own ⋯ menu. On a phone, **Applets** and **Settings** stay at the bar's
   edge however many are pinned. A bundle that doesn't load opens the starting layout, with a line that says so
   ([docs/NAVIGATION.md](docs/NAVIGATION.md#a-way-back)). A bundle chosen before 11-30 (Simplified or Everything) is
   still read until 2027-01-31.
 - **One look.** The app and every applet follow one theme note in your home vault ([docs/THEME.md](docs/THEME.md)).
-  Settings → **Look** picks the style (Paper, the default; Almanac; Book) for every device, and **This screen** picks
+  Settings → **Look** picks the look (Paper, the default, or Ink) for every device, and **This screen** picks
   Daylight, black on white, for an e-paper screen alone (a screen that says it is e-paper gets it by itself). An applet
   with no CSS of its own is drawn in the theme too, and an applet's own CSS wins over the kit's
   ([docs/THEME.md](docs/THEME.md#the-order-of-styles)). Make the screens around your notes your own with a frame note
@@ -102,12 +152,12 @@ in the app's settings in Obtainium.
 
 ## What doesn't yet
 
-- **Stores and updates.** The Android APK (with Obtainium, above) and the signed, notarised Mac dmg are here. Google
-  Play and a public iPhone TestFlight, then the App Store, are next. The APK is signed with Parachute's own key (not
-  Play's). The Mac app from 0.9.0 doesn't update itself: download the next release once. From 0.9.1 a release's Mac
-  app updates itself in place to each later release, and a beta's to each newer beta (docs/INSTALL-MAC.md).
-- **Other platforms.** No iPhone, iPad, Windows or Linux download (iPhone and iPad builds are on TestFlight, for
-  internal testers only). Linux builds from source (`npm run tauri build`); Windows is untested.
+- **Stores and updates.** The Android APK (with Obtainium, above), the signed, notarised Mac dmg and the Linux
+  builds are here. Google Play and a public iPhone TestFlight, then the App Store, are next. The APK is signed with
+  Parachute's own key (not Play's). The `.deb` and the Arch package don't update themselves, and the Arch package isn't
+  in the AUR yet.
+- **Other platforms.** No iPhone, iPad, Windows or ARM Linux download (iPhone and iPad builds are on TestFlight, for
+  internal testers only). Windows is untested.
 - **Key sign-in everywhere.** A hub needs the key door (`parachute-core` 0.8 and later). Parachute Cloud signs you in on
   its own page for now. A hub's owner has to link your key to your account first.
 - **Scanning on a Mac.** The Mac has no QR scan for pairing: copy the pairing link and paste it.
