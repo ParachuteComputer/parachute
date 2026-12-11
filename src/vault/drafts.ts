@@ -43,8 +43,9 @@ const whatOf = (rest: string) => (rest === "new" || rest.startsWith("new:") ? "A
 /** Every unsaved draft that signing out of vault `key` would remove from this device: its own, wherever kept, and
  *  those Vault, running in it, kept of other vaults (its saved store goes with it: signOut.ts). A place that can't be
  *  read is passed over (never a refusal to sign out: what can be read is still named). `known`: leaves out what Vault
- *  here kept of a vault no longer signed in on this device (nothing can open it to save or discard it: Leave, which
- *  refuses while a draft is there, would never go). */
+ *  here kept of a vault no longer signed in on this device. Signing out clears those everywhere (forgetDrafts), so only
+ *  an older build left any; nothing here can open them to save or discard, and Leave, which refuses while a draft is
+ *  there, would otherwise never go. */
 export async function draftsFor(key: string, { known = false }: { known?: boolean } = {}): Promise<Draft[]> {
   const found: Draft[] = [];
   const editor = `${EDITOR_DRAFT_PREFIX}${key}:`;

@@ -148,7 +148,7 @@ function SharedWithYou({ v }: { v: VaultRecord }) {
     const ds = await draftsFor(v.key, { known: true }).catch(() => null);
     if (!ds) { setSaid("Parachute couldn't check this device for notes not saved yet. Try again."); setBusy(null); setAsking(false); return; }
     if (ds.length) {
-      setSaid(`${ds.length === 1 ? "A note you began for" : `${ds.length} notes you began for`} ${v.vault} ${ds.length === 1 ? "isn't" : "aren't"} saved yet: ${ds.map((d) => d.words || d.what).join(", ")}. Save or discard ${ds.length === 1 ? "it" : "them"}, then leave.`);
+      setSaid(`${ds.length === 1 ? "A note kept with" : `${ds.length} notes kept with`} ${v.vault} ${ds.length === 1 ? "isn't" : "aren't"} saved yet: ${ds.map((d) => (d.words ? `${d.what}, “${d.words}”` : d.what)).join("; ")}. Save or discard ${ds.length === 1 ? "it" : "them"}, then leave.`);
       setBusy(null); setAsking(false);
       return;
     }

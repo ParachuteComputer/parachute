@@ -150,21 +150,23 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
-  // (a tap while one ask looks, or is open, is not a second sign-out: one ask at a time)
-  const looking = useRef(false);
+  // (a tap while one ask looks, or is open, is not a second sign-out: one ask at a time, held until it closes)
+  const busy = useRef(false);
+  const close = () => { busy.current = false; setAsking(null); };
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
-    if (looking.current || asking) return;
-    looking.current = true;
+    if (busy.current) return;
+    busy.current = true;
+    let shown = false;
     try {
       const list = Array.isArray(vs) ? vs : [vs];
       await deviceOutbox().ready().catch(() => {});
       // one draft once, though it may be another of these vaults' too (Vault, in one, kept it of the other)
       const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
-      if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
+      if (drafts.length || list.some((v) => unsentFor(v.key).length)) { setAsking({ vs: list, name: name ?? list[0]!.vault, drafts }); shown = true; }
       else out(list);
-    } finally { looking.current = false; }
+    } finally { if (!shown) busy.current = false; }
   };
-  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
+  const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={close} signOut={() => { close(); out(asking.vs); }} /> : null;
   return { ask, sheet };
 }
 
