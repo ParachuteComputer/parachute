@@ -137,4 +137,14 @@ describe("which drafts are a vault's", () => {
     // kitchen: 1 waiting, 4 drafts; letters: 1 waiting, its 2 drafts (the editor's and Vault's "Dear Sam")
     expect(screen.getByRole("dialog", { name: "Sign out of Home" }).querySelector("h2")?.textContent).toBe("8 things haven't reached Home yet");
   });
+
+  it("what Leave counts: a draft kept only in the leaving vault's own Vault store, and one of another vault kept there; never one of a vault gone", async () => {
+    localStorage.removeItem(`${EDITOR_DRAFT_PREFIX}letters:new`);
+    await saved().put(vaultApplet("letters"), { "draft:kitchen:new": null, "draft:kitchen:n1": null, "draft:gone:new": "of a vault signed out long ago" });
+    expect((await draftsFor("letters", { known: true })).map((d) => `${d.what}: ${d.words}`)).toEqual(["A new note: Dear Sam"]);
+    await saved().put(vaultApplet("letters"), { "draft:kitchen:new": "Private: kitchen budget" });
+    expect((await draftsFor("letters", { known: true })).map((d) => `${d.what}: ${d.words}`).sort()).toEqual(["A new note in kitchen: Private: kitchen budget", "A new note: Dear Sam"]);
+    // signing out names even the one nothing can open now (it goes with the store)
+    expect((await draftsFor("letters")).map((d) => d.words)).toContain("of a vault signed out long ago");
+  });
 });

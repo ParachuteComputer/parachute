@@ -42,9 +42,10 @@ const whatOf = (rest: string) => (rest === "new" || rest.startsWith("new:") ? "A
 
 /** Every unsaved draft that signing out of vault `key` would remove from this device: its own, wherever kept, and
  *  those Vault, running in it, kept of other vaults (its saved store goes with it: signOut.ts). A place that can't be
- *  read is passed over (never a refusal to sign out: what can be read is still named). `own`: only drafts of this vault
- *  itself (what leaving it would take from the person: the rest are another vault's to save). */
-export async function draftsFor(key: string, { own = false }: { own?: boolean } = {}): Promise<Draft[]> {
+ *  read is passed over (never a refusal to sign out: what can be read is still named). `known`: leaves out what Vault
+ *  here kept of a vault no longer signed in on this device (nothing can open it to save or discard it: Leave, which
+ *  refuses while a draft is there, would never go). */
+export async function draftsFor(key: string, { known = false }: { known?: boolean } = {}): Promise<Draft[]> {
   const found: Draft[] = [];
   const editor = `${EDITOR_DRAFT_PREFIX}${key}:`;
   for (const k of keysIn(local(), EDITOR_DRAFT_PREFIX, key)) {
@@ -61,9 +62,10 @@ export async function draftsFor(key: string, { own = false }: { own?: boolean } 
   for (const v of vaults) {
     const all = await saved.read(subjectOf(v.key, "parachute:vault")).catch(() => ({}) as Record<string, unknown>);
     for (const [k, value] of Object.entries(all)) {
-      if (v.key === key && k.startsWith("draft:") && !own) {
+      if (v.key === key && k.startsWith("draft:")) {
         // Vault in this vault: each of its drafts, of any vault (another's said by name)
         const of = vaults.find((o) => isOf(k, "draft:", o.key, vaults.map((x) => x.key)));
+        if (known && !of) continue;
         const what = of ? whatOf(k.slice(`draft:${of.key}:`.length)) : "A note";
         const d = draftOf(`${subjectOf(v.key, "parachute:vault")} ${k}`, of && of.key !== key ? `${what} in ${of.vault}` : what, textOf(value));
         if (d) found.push(d);

@@ -150,20 +150,19 @@ function NeedsYou({ item, onClose }: { item: OutboxItem; onClose: () => void }) 
 export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   const [asking, setAsking] = useState<{ vs: VaultRecord[]; name: string; drafts: Draft[] } | null>(null);
   const out = (vs: VaultRecord[]) => { for (const v of vs) { void discardVault(v.key); signOut(v); } };
-  // (a second tap for the same vaults while the first looks is the same ask, not a second sign-out)
-  const looking = useRef<string | null>(null);
+  // (a tap while one ask looks, or is open, is not a second sign-out: one ask at a time)
+  const looking = useRef(false);
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
-    const list = Array.isArray(vs) ? vs : [vs];
-    const which = list.map((v) => v.key).join("\n");
-    if (looking.current === which) return;
-    looking.current = which;
+    if (looking.current || asking) return;
+    looking.current = true;
     try {
+      const list = Array.isArray(vs) ? vs : [vs];
       await deviceOutbox().ready().catch(() => {});
       // one draft once, though it may be another of these vaults' too (Vault, in one, kept it of the other)
       const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
       if (drafts.length || list.some((v) => unsentFor(v.key).length)) setAsking({ vs: list, name: name ?? list[0]!.vault, drafts });
       else out(list);
-    } finally { if (looking.current === which) looking.current = null; }
+    } finally { looking.current = false; }
   };
   const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={() => setAsking(null)} signOut={() => { setAsking(null); out(asking.vs); }} /> : null;
   return { ask, sheet };
