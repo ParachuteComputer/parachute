@@ -260,18 +260,20 @@ test("manual Move to… (rename) and Make it a… remain available in the captur
   await expect.poll(async () => names(await byPath(`Inbox/The Overstory ${stamp}`))).toContain("book");
 });
 
-test("offline: the save says so in plain words, keeps the words, and goes when the device is back", async ({ page }) => {
+test("offline: queues immediately on the outbox, clears the box, shows Waiting, and goes when the device is back", async ({ page }) => {
   const app = await open(page);
   // the list read through before the device goes offline (one cut off midway says why, as it should: not this test's)
   await expect(app.getByRole("status").filter({ hasText: "Reading…" })).toHaveCount(0, { timeout: 20_000 });
   await page.context().setOffline(true);
   await app.getByRole("textbox", { name: "Write it down" }).fill(`Written on the train ${stamp}`);
   await app.getByRole("button", { name: "Save" }).click();
-  await expect(app.getByText("You're offline. Your words are kept here and will be ready when you're back.")).toBeVisible({ timeout: 20_000 });
+  await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue("", { timeout: 20_000 });
+  await expect(app.getByRole("region", { name: "Waiting" }).getByText(`Written on the train ${stamp}`)).toBeVisible({ timeout: 20_000 });
+  await expect(app.getByText(/Kept on this device\. It goes to your vault when it can be reached\./).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /1 waiting to send/ })).toBeVisible({ timeout: 15_000 });
   await expect(app.getByText(/502|api\/notes|Failed to fetch/)).toHaveCount(0);
   await expect(page.getByText(/502|api\/notes|Failed to fetch/)).toHaveCount(0);
-  await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue(`Written on the train ${stamp}`);
   await page.context().setOffline(false);
-  await expect(app.getByRole("textbox", { name: "Write it down" })).toHaveValue("", { timeout: 20_000 });
-  await expect.poll(async () => textOf(await byPath(`Inbox/Written on the train ${stamp}`))).toBe(`Written on the train ${stamp}`);
+  await expect(app.getByRole("region", { name: "Waiting" })).toHaveCount(0, { timeout: 30_000 });
+  await expect.poll(async () => textOf(await byPath(`Inbox/Written on the train ${stamp}`)), { timeout: 30_000 }).toBe(`Written on the train ${stamp}`);
 });

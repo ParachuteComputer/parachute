@@ -313,7 +313,7 @@ export const CATALOGUE: readonly Entry[] = [
     use: "To say in its own screen what hasn't gone yet: the app's foot line already says it for every applet.",
     instead: "Not `useSaved` for a write that should reach the vault.",
     setup: `const queued = useQueued();`,
-    detail: "`[{ id, record, kind, path, state, madeAt, last }]`, kept up to date; `[]` before an app of 12-11. See [Writing offline](#writing-offline). Level 18.",
+    detail: "`[{ id, record, kind, path, state, madeAt, last, recording?, copy? }]`, kept up to date; `[]` before an app of 12-11. See [Writing offline](#writing-offline). Level 18.",
     code: `<span>{queued.length} kept</span>` },
   { name: "settings", group: "Time and state", live: false, given: `const DEFAULTS = { folder: "Inbox/" }; const key = "kitchen";`, why: "it reads and keeps the applet's settings record, so it needs a vault",
     what: "An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it.",

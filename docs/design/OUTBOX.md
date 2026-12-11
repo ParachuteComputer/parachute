@@ -59,6 +59,14 @@ now as `createRecord` / `updateRecord` are (`src/applet/modules/vault.ts`), and 
 still there with the same scope it had when queued, the path in its folders). The applet never names a new record's id. `getRecord(id)` answers its own unsent
 create at once. `createRecord` is unchanged: it still waits for the hub.
 
+Slice 2 (T-679 Phase 1B): `vault.queue(record, { madeAt })` files a create by when it was written; `vault.queueAttach`
+stages a file beside its item and `vault.queueAttachRecording` names one of the device's long recordings, each `after`
+the create it goes onto (the sender sends a recording part by part, `hub.attachRecording`, through the recorder's own
+send). `vaults.queue` / `queued` / `onQueued` / `openCompare` do the same for an applet with the `vaults` word: its
+items say `vaults: true`, are judged by `canVaultsWrite` when sent (a change or attach behind such a create goes the
+same way), and a type that publishes is refused when queued (offline, from the kept copy of the vault's types). A change
+with no base (written on the device's own create) is laid on the version that create made.
+
 ## What the person sees
 
 `src/shell/Outbox.tsx`. One quiet line above the bar while anything waits ("2 waiting to send", "1 needs you"); its
@@ -67,8 +75,17 @@ Save as file, Discard after a confirm), Waiting (Send now), Sent this week. Sign
 unsent work asks first: Send now, Save as files, Sign out and discard unsent. Leaving a shared vault waits until what you wrote
 there is sent or discarded (Settings offers Send now; the Vault applet's Leave says why). A refused sign-in drops nothing.
 
+Slice 2: Capture's own Waiting list (one row a capture, its sound folded in) and its recordings' "Waiting to send";
+removing a recording asks first while its send waits. The app's editor keeps unsaved words on the device until saved
+or discarded (Back and a reload keep them), queues a save it can't make, and goes back to the note; a note with an
+offline copy says so ("Your offline edit was saved as a copy, because this note changed meanwhile. Compare") in the
+editor and in Vault, and Needs you links to Compare: both versions, what differs line by line (`src/vault/diff.ts`),
+Keep mine (your words onto the note, the copy removed), Use theirs (the copy removed), Keep both.
+
 ## Subtract
 
-Nothing old is replaced yet: `createRecord` stays as it is for applets that want the hub's answer. Slice 2 moves
-Capture's own kept moment (`src/shell/saved.ts` drafts, PR #384) and the editor's kept words onto the outbox, and
-removes those paths then.
+`createRecord` stays as it is for applets that want the hub's answer. Slice 2 removed Capture's single held Save
+(`saving`, PR #384, retried on `online`) for the outbox: any number of captures wait, each filed by its own moment.
+The editor's tab-only draft (sessionStorage) stays only for the way back from the hub's write ask; the kept draft is
+in localStorage, cleared on save, discard or signing out of the vault. Not yet on the outbox: the frame's plain note
+view shows no offline-copy notice (Needs you does).

@@ -1,21 +1,23 @@
-# Writes kept for later: Waiting to send (T-679, Phase 1 slice 1)
+# Nothing written is lost: Capture and the editor on the outbox (T-679, Phase 1 slice 2)
 
-**What is judged:** what the person sees when an applet writes while its vault can't be reached, or the vault refuses
-the write. Look at the one quiet line above the bar and the Waiting to send sheet it opens. Every shot is the real web
-build in a phone-sized browser, against a real local hub; a small test applet calls `vault.queue` as any applet would.
+**What is judged:** what the person sees when they capture or edit while the vault can't be reached, and how an edit
+that met another one is put right. Look at Capture's Waiting list, the notice on the note, and the Compare screen. Every
+shot is the real web build in a phone-sized browser, against a real local hub (core 0.8.0), with the hub cut off by the
+test.
 
-**Run it:** `PARACHUTE_CORE=<path to parachute-core> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/outbox.spec.ts --project=phone`
+**Run it:** `PARACHUTE_CORE=<path to parachute-core> WALKTHROUGH_DIR=walkthrough npx playwright test e2e/flightmode.spec.ts --project=phone`
 
-1. **Written in a tunnel** — `walkthrough/t679-10-waiting-line.png`
-   The phone is offline. The applet saved two notes; above the bar one quiet line says "2 waiting to send". No alarm.
-2. **What waits** — `walkthrough/t679-11-waiting-sheet.png`
-   A tap opens Waiting to send: "Kept on this device. It goes to your vault when it can be reached." Each note, its
-   folder and when it was written, and Send now. Back online, both go on their own and the line goes.
-3. **Changed elsewhere meanwhile** — `walkthrough/t679-12-conflict-copy.png`
-   Someone edited the note after this device read it. Nothing is overwritten: the person's version is saved beside it as
-   "Plan (offline copy …)". Needs you says so, with Open your copy and Open the note.
-4. **The vault said no** — `walkthrough/t679-13-refused.png`
-   The vault refused one note (a 422). It waits here with the vault's words; Save as plain note, Save as file, or Discard
-   (asked twice). The other note was sent.
-5. **Signed out by the hub** — `walkthrough/t679-14-needs-sign-in.png`
-   The hub refused the sign-in. Both notes are kept, with Sign in to kitchen (or save as a file, or discard). Once the sign-in is renewed they go.
+1. **Capturing in a tunnel** — `walkthrough/t679-20-capture-waiting.png`
+   The hub is cut off. Three notes in three modes and a voice note, each saved at once and cleared from the box.
+   Waiting lists them with their folder and the time each was written; the voice note says its sound waits too.
+2. **Back in reach** — `walkthrough/t679-21-capture-sent.png`
+   The app was reloaded while still offline, and the list came back. On reconnect all four landed by themselves, in
+   their own folders with their own dates, the voice note with its audio. No duplicates. Waiting is gone.
+3. **An edit that met another** — `walkthrough/t679-22-copy-notice.png`
+   An edit saved offline, while someone changed the same note. Nothing was overwritten: the edit was saved as a copy
+   beside it, and the note says so, with Compare.
+4. **Needs you** — `walkthrough/t679-23-needs-you-compare.png`
+   The foot line says "1 needs you". Its sheet has Compare too.
+5. **Compare** — `walkthrough/t679-24-compare.png`
+   Both versions, the changed lines marked. Keep mine puts the offline words on the note and removes the copy. Use
+   theirs removes the copy. Keep both leaves both notes. Each one clears Needs you.
