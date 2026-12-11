@@ -155,7 +155,7 @@ export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
   // until it closes or its screen goes)
   const mine = useRef(false);
   const close = () => { if (mine.current) { mine.current = false; signOutHeld = false; } setAsking(null); };
-  useEffect(() => () => { if (mine.current) signOutHeld = false; }, []);
+  useEffect(() => () => { if (mine.current) { mine.current = false; signOutHeld = false; } }, []);
   const ask = async (vs: VaultRecord | VaultRecord[], name?: string): Promise<void> => {
     if (signOutHeld) return;
     signOutHeld = true; mine.current = true;
@@ -167,7 +167,7 @@ export function useSignOutGuard(signOut: (v: VaultRecord) => void) {
       const drafts = [...new Map((await Promise.all(list.map((v) => draftsFor(v.key)))).flat().map((d) => [d.at, d])).values()];
       if (drafts.length || list.some((v) => unsentFor(v.key).length)) { setAsking({ vs: list, name: name ?? list[0]!.vault, drafts }); shown = true; }
       else out(list);
-    } finally { if (!shown) { signOutHeld = false; mine.current = false; } }
+    } finally { if (!shown && mine.current) { mine.current = false; signOutHeld = false; } }
   };
   const sheet = asking ? <SignOutAsk vs={asking.vs} name={asking.name} drafts={asking.drafts} onClose={close} signOut={() => { close(); out(asking.vs); }} /> : null;
   return { ask, sheet };
