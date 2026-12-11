@@ -24,6 +24,8 @@ export const PART_LEVEL = {
   // an applet's settings (T-568, docs/WRITE-AN-APPLET.md "Its settings"): its choices in a record of their own,
   // Settings/<Name>, which a rule may name; and `vaults.move` within a vault, for any applet, with `vaults.list`'s `here`
   settings: 14, useSettings: 14,
+  // offline applets (T-679 Phase 1, docs/design/OUTBOX.md): its writes kept on this device until its vault is reached
+  useQueued: 18,
   // (level 11, T-476, docs/design/RECORDER.md: no new part, but the kit's long recorder: voice.start and the calls
   // beside it, vault.attachRecording. An applet that needs them says `needs: 11`.)
 } as const;

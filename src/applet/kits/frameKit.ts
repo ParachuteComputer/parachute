@@ -27,6 +27,12 @@
 //   uni.VaultClient / uni.vault      → surface-client's VaultClient on frameFetch, with the record-worded calls
 //                                      queryRecords/getRecord/createRecord/createRecords/updateRecord/updateRecords (body, fields) beside its own
 //   uni.vault.watch(folder, cb)      → cb({upsert} | {remove}) as records under one of its read folders change
+//   uni.vault.queue(record, {after}) → (T-679) a write kept on this device until its vault can be reached, sent by the shell:
+//                                      a new record {path, body, types, tags, fields} (its id the device's) or a change
+//                                      {id, body, fields, types: {add, remove}, tags, if_updated_at} to one read here.
+//                                      Resolves {id, path, waiting: true} once kept on disk; getRecord(id) answers a new
+//                                      one at once. uni.vault.queued() → its items [{id, record, kind, path, state, madeAt,
+//                                      last}]; uni.onQueued(cb) → cb(items) as they change. An app before 12-11 has neither
 //   uni.jobs.leave(o) / .watch(job, cb) → a job record for a helper the owner runs, and its progress (docs/design/JOBS.md)
 //   uni.theme.get() / .on(cb)        → the app's look (src/theme): every token is also a CSS var --<key> on <html>
 //   uni.signal(id, count)            → its own number for a signal its record declares: the bar's count (modules/signals.ts)
@@ -83,7 +89,7 @@ export const FRAME_KIT = String.raw`(function () {
   var pending = {}, fetches = {}, n = 0, themeCbs = [], openCbs = [], propsCbs = [], theme = null, opened = null, props = {}, readyRes;
   var uploadCbs = {}, recordingCbs = {}, liveCbs = [], voiceNotes = {}, noteSend = null;
   var svcSubs = {}, vaultWatches = {}, folderWatches = {}, svcStatus = [], launchCbs = [], shownNow = true, shownCbs = [], freshCbs = [], backCbs = [];
-  var reachNow = { offline: false, at: null }, reachCbs = [];
+  var reachNow = { offline: false, at: null }, reachCbs = [], queuedCbs = [];
   function applyReach(r) {
     var next = { offline: !!(r && r.offline), at: r && typeof r.at === "number" && isFinite(r.at) ? r.at : null };
     if (next.offline === reachNow.offline && next.at === reachNow.at) return;
@@ -396,6 +402,7 @@ export const FRAME_KIT = String.raw`(function () {
     // a tap on its place on the bar while it is in front: its top (its own screens were closed by Back first)
     if (m.event === "top") { try { window.scrollTo(0, 0); } catch (e) {} return; }
     if (m.event === "vault.reach") { applyReach(m.data); return; }
+    if (m.event === "vault.queued") { var ql = Array.isArray(m.data) ? m.data : []; queuedCbs.slice().forEach(function (f) { try { f(ql); } catch (e) {} }); return; }
     if (m.event === "vault.fresh") { var fw = { vaults: !!(m.data && m.data.vaults) }; freshCbs.slice().forEach(function (f) { try { f(fw); } catch (e) {} }); return; }
     if (m.event === "launch") { launchCbs.slice().forEach(function (f) { try { f(m.data); } catch (e) {} }); return; }
     if (m.event === "shown") { shownNow = !!(m.data && m.data.shown); if (!shownNow) savedFlush(); shownCbs.slice().forEach(function (f) { try { f(shownNow); } catch (e) {} }); return; }
@@ -573,6 +580,11 @@ export const FRAME_KIT = String.raw`(function () {
       if (typeof cb !== "function") throw new TypeError("onFresh needs a function");
       freshCbs.push(cb);
       return function () { var i = freshCbs.indexOf(cb); if (i >= 0) freshCbs.splice(i, 1); };
+    },
+    onQueued: function (cb) {
+      if (typeof cb !== "function") throw new TypeError("onQueued needs a function");
+      queuedCbs.push(cb);
+      return function () { var i = queuedCbs.indexOf(cb); if (i >= 0) queuedCbs.splice(i, 1); };
     },
     reach: function () { return { offline: reachNow.offline, at: reachNow.at }; },
     onReach: function (cb) {
@@ -894,6 +906,14 @@ export const FRAME_KIT = String.raw`(function () {
       return vc.createNotes(list.map(function (o) { return renamed(o || {}, IN); })).then(function (rows) { return Array.isArray(rows) ? rows.map(rec) : rows; });
     };
     vc.updateRecord = function (id, o) { return vc.updateNote(id, renamed(o || {}, IN)).then(rec); };
+    // kept on this device until the vault can be reached (the shell sends it): in record words, sent as bytes (a body may be long)
+    vc.queue = function (r, o) {
+      if (!r || typeof r !== "object") return Promise.reject(new TypeError("queue takes a record"));
+      var p = { record: r };
+      if (o && o.after !== undefined) p.after = Array.isArray(o.after) ? o.after : [o.after];
+      return call("vault", "queue", { bytes: new TextEncoder().encode(JSON.stringify(p)).buffer });
+    };
+    vc.queued = function () { return call("vault", "queued", {}); };
     vc.updateNotes = function (changes) {
       if (!Array.isArray(changes)) return Promise.reject(new TypeError("updateNotes takes an array"));
       return vc.request("/api/notes", { method: "PATCH", body: JSON.stringify({ notes: changes }) }).then(null, said);

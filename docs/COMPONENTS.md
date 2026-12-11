@@ -46,6 +46,7 @@ phone and a computer, with no CSS of its own.
 | Dates and times, said one way in every applet, in the person's language | [`when`](#when) |
 | `useState` that the app keeps on this device | [`useSaved`](#usesaved) |
 | An applet's settings as state: its choices, kept in a record of their own, `Parachute/Settings/<Name>` | [`useSettings`](#usesettings) |
+| Its writes kept on this device until its vault is reached (`vault.queue`) | [`useQueued`](#usequeued) |
 | An applet's settings record, `Parachute/Settings/<Name>`, outside React: read it, save it | [`settings`](#settings) |
 | The person's look as values: its colours, `scheme`, `density`, `motion` | [`useTheme`](#usetheme) |
 | Whether nothing should move now: reduced motion, an e-paper screen, a still theme | [`still`](#still) |
@@ -800,6 +801,28 @@ useSettings<T extends Record<string, unknown>>(name: string, defaults: T, opts?:
 ```
 
 Level 14: not in older apps; fall back, or set `"needs": 14` ([Older apps](WRITE-AN-APPLET.md)).
+
+### useQueued
+
+Its writes kept on this device until its vault is reached (`vault.queue`).
+
+**When.** To say in its own screen what hasn't gone yet: the app's foot line already says it for every applet.
+
+**Instead.** Not `useSaved` for a write that should reach the vault.
+
+```tsx
+const queued = useQueued();
+
+<span>{queued.length} kept</span>
+```
+
+Not drawn in Parts: it needs a vault.
+
+```ts
+useQueued(): Queued[]
+```
+
+Level 18: not in older apps; fall back, or set `"needs": 18` ([Older apps](WRITE-AN-APPLET.md)).
 
 ### settings
 

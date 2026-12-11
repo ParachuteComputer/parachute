@@ -112,6 +112,7 @@ import { appDeps, tappingIn } from "../shell/appDeps";
 import { runDecision } from "../applet/selftest/gate";
 import { runSelfTest, selfTestChecking, useGate, useSelfTestRun } from "../applet/selftest/run";
 import { vaultDeps } from "../applet/vaultDeps";
+import { appletOutbox } from "../vault/outbox/applet";
 import { chosenFiles } from "../applet/upload";
 import { approvedReleases, asksForOf, codeOf, markUpdate, releaseOf, scopeOf, verifyRelease } from "../applet/approvedStore";
 import { takeMark } from "../open/mark";
@@ -936,6 +937,8 @@ export default function AppletScreen() {
     // its `here`: this vault
     ((h) => (vaultModRef.current = createVaultModule(vaultDeps(clientFor(h), reader.client),
       { opens: entry.opens, name: h.vault, files: (f) => chosen.current.get(f), emit: (event, data) => sessionNow.current?.sendEvent(event, data),
+        // what it writes while the vault can't be reached, kept on this device under its own subject (vault/outbox)
+        outbox: appletOutbox(h, subjectOf(rec.key, entry.noteId), entry.manifest.name),
         // its own long recordings (voice.recordings), for attachRecording
         ...(entry.manifest.reach?.includes("voice") ? { recordings: (id: string) => ((l) => recordingSource(l.subject, id, h.key, l.inherits, subjectOf(rec.key, entry.noteId)))(longSubjectsOf(rec.key, entry.noteId)) } : {}) })))(rec),
     createThemeModule({ theme: tokensNow }),

@@ -119,6 +119,23 @@ export type VaultDeps = {
    *  then each change. Returns the function that stops it. Absent: watch is not_granted. */
   watch?(pathPrefix: string, on: (e: WatchEvent) => void): () => void;
 };
+/** One of the applet's own writes kept on this device until its vault can be reached (vault/outbox, `vault.queue`). */
+export type QueuedRow = { id: string; record: string; kind: "create" | "change"; path: string | null; state: string; madeAt: string; last: string | null };
+/** A write to keep for later, judged here against the grant first. */
+export type QueuedWrite = { kind: "create"; item: CreateItem; after: string[] }
+  | { kind: "change"; id: string; path: string | null; content?: string; more: RecordChange; base: { updatedAt: string; bodyRev: string | null } | null; after: string[] };
+/** What waits on this device to go to the applet's vault, its own items only (vault/outbox/applet.ts). Absent: the host
+ *  keeps nothing for later, and `vault.queue` is not_granted. */
+export type AppletOutbox = {
+  /** Answers only once it is kept on disk: its row. `folders`: what the grant lets it add to and change now. */
+  queue(w: QueuedWrite, folders: { create: string[]; update: string[] }): Promise<QueuedRow>;
+  /** Its own items: waiting, needing the person, and those sent in the last week. */
+  mine(): QueuedRow[];
+  /** A create of its own not sent yet, as the record it will be (read your own writes); null for any other id. */
+  created(id: string): VaultNote | null;
+  /** Called when its items change. */
+  subscribe(cb: () => void): () => void;
+};
 /** What the live query says: the folder's notes as they are (on each connect), a note new or changed, one gone. */
 export type WatchEvent = { snapshot: VaultNote[] } | { upsert: VaultNote } | { remove: string };
 /** What attachRecording says when the note a recording's send began on is gone: removed, or moved where the applet may not change it. */
@@ -291,7 +308,7 @@ const publicNote = (n: VaultNote, content: boolean, links: readonly string[] | n
 
 /** `files`: the files picked on this screen by their handles (`app.pick({bytes: false})`); `emit`: an event to the frame
  *  (an upload's progress); `recordings`: this applet's long recordings by id (voice.recordings), for attachRecording. */
-export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null> } = {}): UniModule & { stop(): void } {
+export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; opens?: readonly Opens[]; name?: string; files?: (handle: string) => ChosenFile | undefined; emit?: (event: string, data: unknown) => void; recordings?: (id: string) => Promise<RecordingSource | null>; outbox?: AppletOutbox } = {}): UniModule & { stop(): void } {
   const now = opts.now ?? Date.now;
   const opens = opts.opens ?? [];
   /** Each note's attachments as the hub listed them in the last 10 s: a note's pictures ask once, not once each. */
@@ -802,11 +819,80 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
     }
   }
 
+  // its writes kept for later, as they change (the kit's onQueued, useQueued)
+  const unqueue = opts.outbox && opts.emit ? opts.outbox.subscribe(() => { try { opts.emit!("vault.queued", opts.outbox!.mine()); } catch { /* the screen went */ } }) : null;
+  /** A refusal of a write kept for later, in the words a fetch's would have. */
+  const refusal = (r: FetchResult): ContractError => {
+    let m: string | undefined;
+    try { m = (JSON.parse(r.body) as { message?: string }).message; } catch { /* none */ }
+    return new ContractError(r.status === 403 ? (r.statusText === "out_of_scope" ? ERROR_CODES.outOfScope : ERROR_CODES.notGranted) : r.status === 413 ? ERROR_CODES.tooLarge : ERROR_CODES.badParams, m);
+  };
+  const RECORD_WORDS: Record<string, string> = { body: "content", fields: "metadata" };
   return {
     namespace: "vault",
     /** Ends every watch (the screen went, or a new session started). */
-    stop() { for (const s of watches.values()) s(); watches.clear(); },
+    stop() { for (const s of watches.values()) s(); watches.clear(); unqueue?.(); },
     methods: {
+      // vault.queue({bytes}): a write kept on this device until the vault can be reached (docs/WRITE-AN-APPLET.md
+      // "Writing offline"), judged now as a fetch's would be. bytes: {record, after?}, the record in record words:
+      // a new one {path, body, types?, tags?, fields?} (its id is the device's, never the applet's), or a change
+      // {id, body?, fields?, types?: {add, remove}, tags?: {add, remove}, if_updated_at?, if_body_rev?} to one it has read
+      // on this device (or queued). Answers {id, path, waiting: true} once kept on disk.
+      queue: {
+        cap: null,
+        validate: (p: unknown) => {
+          if (!plain(p) || !hasOnly(p, ["bytes"]) || !(p.bytes instanceof ArrayBuffer)) return { ok: false };
+          if (p.bytes.byteLength > LIMITS.maxWriteBytes) throw new ContractError(ERROR_CODES.tooLarge, "a write kept for later is 2 MB at most");
+          let raw: unknown;
+          try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(p.bytes)); } catch { return { ok: false }; }
+          if (!plain(raw) || !hasOnly(raw, ["record", "after"]) || !plain(raw.record)) return { ok: false };
+          const after = raw.after === undefined ? [] : raw.after;
+          if (!Array.isArray(after) || after.length > 20 || !after.every((a) => typeof a === "string" && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(a))) return { ok: false };
+          return { ok: true, value: { record: raw.record as Record<string, unknown>, after: after as string[] } };
+        },
+        async run({ record, after }: { record: Record<string, unknown>; after: string[] }, scopes, ctx) {
+          const ob = opts.outbox;
+          if (!ob) throw new ContractError(ERROR_CODES.notGranted, "this screen keeps no writes for later");
+          const create = scopes["vault.create"] ?? [], update = scopes["vault.update"] ?? [];
+          const raw = Object.fromEntries(Object.entries(record).map(([k, v]) => [RECORD_WORDS[k] ?? k, v]));
+          ctx.charge(1);
+          if (!("id" in raw)) {
+            if (!create.length) throw new ContractError(ERROR_CODES.notGranted, CANT_ADD);
+            const checked = checkCreate(raw, create);
+            if (!checked.ok) throw refusal(checked.err);
+            const row = await ob.queue({ kind: "create", item: checked.item, after }, { create, update });
+            return { id: row.record, path: row.path, waiting: true };
+          }
+          if (!update.length) throw new ContractError(ERROR_CODES.notGranted, CANT_CHANGE);
+          const ref = raw.id;
+          if (typeof ref !== "string" || !safeRef(ref)) throw new ContractError(ERROR_CODES.badParams);
+          const rest: Record<string, unknown> = { ...raw, if_updated_at: typeof raw.if_updated_at === "string" && raw.if_updated_at ? raw.if_updated_at : "-" };
+          delete rest.id;
+          const checked = checkUpdateFields(rest, UPDATE_KEYS, []);
+          if (!checked.ok) throw refusal(checked.err);
+          // the record as this device last read it (or as its own create will make it): what it is judged on, and the
+          // version the change is laid on
+          let note: VaultNote | null = ob.created(ref);
+          if (!note) {
+            const d: Reads = deps.kept ?? deps;
+            try { note = await getNote(ref, ctx, d); } catch (e) { if (e instanceof ContractError) throw e; note = null; }
+          }
+          if (!note) throw new ContractError(ERROR_CODES.failed, "it can be changed offline only once it has been read on this device");
+          const refused = checkUpdateNote(note, checked.more, checked.typed, update, scopes["vault.read"] ?? []);
+          if (refused) throw refusal(refused);
+          const asked = raw.if_updated_at;
+          const base = ob.created(ref) ? null : { updatedAt: typeof asked === "string" && asked ? asked : note.updatedAt ?? "", bodyRev: typeof raw.if_body_rev === "string" ? raw.if_body_rev : note.body_rev ?? null };
+          const row = await ob.queue({ kind: "change", id: note.id, path: note.path ?? null, ...(checked.content !== undefined ? { content: checked.content } : {}), more: checked.more, base, after }, { create, update });
+          forget(ref, note.id, note.path);
+          return { id: note.id, path: row.path ?? note.path ?? null, waiting: true };
+        },
+      },
+      // vault.queued(): its writes kept for later, waiting, needing the person, or sent this week
+      queued: {
+        cap: null,
+        validate: (p: unknown) => (plain(p) && hasOnly(p, []) ? { ok: true, value: null } : { ok: false }),
+        async run() { return opts.outbox?.mine() ?? []; },
+      },
       watch: {
         cap: "vault.read",
         validate: (p: unknown) => (plain(p) && hasOnly(p, ["pathPrefix"]) && typeof p.pathPrefix === "string" && p.pathPrefix.length <= 300 && safeRef(p.pathPrefix) && !hasHidden(p.pathPrefix)
@@ -1052,6 +1138,9 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
               if (!only(NOTE_PARAMS)) return fail(400, "bad_params");
               const links = query.get("include_links");
               if (links !== null && links !== "true" && links !== "false") return fail(400, "bad_params");
+              // its own record, made while offline and not sent yet: as it will be (read your own writes)
+              const mineNow = opts.outbox?.created(ref);
+              if (mineNow) return json(200, "OK", publicNote(mineNow, true, null, false));
               const n = await lookup(ref, granted, true, ctx, d, links === "true" ? granted : null);
               return n ? json(200, "OK", n) : notFound();
             }
