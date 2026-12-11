@@ -775,4 +775,19 @@ mod tests {
         assert_eq!(listing(&dir), vec![".vault.tar.2-0.part".to_string(), "notes.tar".to_string(), "vault.part".to_string()]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A real hub's export, streamed by the same code the command runs (not on CI: it needs a hub). Run with
+    /// `PARACHUTE_EXPORT_URL=http://127.0.0.1:<port>/vault/<v>/api/export PARACHUTE_EXPORT_TOKEN=… PARACHUTE_EXPORT_DIR=…
+    /// cargo test --lib live_hub_export -- --ignored --nocapture`; prints the file it saved and its size.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "needs a running hub (PARACHUTE_EXPORT_URL, PARACHUTE_EXPORT_TOKEN, PARACHUTE_EXPORT_DIR)"]
+    async fn live_hub_export() {
+        let (url, token, dir) = (std::env::var("PARACHUTE_EXPORT_URL").unwrap(), std::env::var("PARACHUTE_EXPORT_TOKEN").unwrap(), std::env::var("PARACHUTE_EXPORT_DIR").unwrap());
+        let dir = std::path::PathBuf::from(dir);
+        let http = crate::door::http_client(EXPORT_MOST_TIME).unwrap();
+        let mut steps = 0;
+        let said = download_into(&http, export_url(&url).unwrap(), &token, &dir, "vault-export.tar", |_| steps += 1).await.unwrap();
+        let Downloaded::Saved { name } = said else { panic!("the hub answered {said:?}") };
+        println!("saved {} ({} bytes, {steps} progress steps); folder now {:?}", name, std::fs::metadata(dir.join(&name)).unwrap().len(), listing(&dir));
+    }
 }
