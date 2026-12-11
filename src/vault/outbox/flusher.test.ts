@@ -1,0 +1,407 @@
+// The outbox's sender against a hub that keeps records as core does (#254: a device's ULID id and created_at, 409
+// id_conflict for an id a record has or had, 409 for a path held), with the ways a real one fails put in its way.
+import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { createFlusher, fold, pathWith, type CreateBody, type HubAnswer, type OutboxHub, type PatchBody } from "./flusher";
+import { createOutboxStore, memoryBackend } from "./store";
+import type { OutboxItem } from "./types";
+import { ulid } from "./ulid";
+
+type Rec = { id: string; path: string; content: string; updatedAt: string; metadata: Record<string, unknown>; tags: string[] };
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const rev = (s: string) => sha(s).slice(0, 16);
+
+class Hub implements OutboxHub {
+  records = new Map<string, Rec>();
+  deleted = new Set<string>();
+  versionsOf = new Map<string, string[]>();
+  calls: string[] = [];
+  /** answers put in the way of the next calls of a kind ("create", "get", "patch"): a status, or "lost" (done, no answer) */
+  queue: Record<string, (number | "lost")[]> = {};
+  idAware = true;
+  refreshes = 0;
+  refreshOk = false;
+  tick = 0;
+  private stamp() { return new Date(Date.UTC(2026, 11, 10, 12, 0, this.tick++)).toISOString(); }
+  private take(kind: string): number | "lost" | undefined { return this.queue[kind]?.shift(); }
+  private byPath(p: string) { return [...this.records.values()].find((r) => r.path === p); }
+  put(r: Partial<Rec> & { path: string; content: string }): Rec {
+    const rec: Rec = { id: r.id ?? ulid(), path: r.path, content: r.content, updatedAt: this.stamp(), metadata: r.metadata ?? {}, tags: r.tags ?? [] };
+    this.records.set(rec.id, rec);
+    return rec;
+  }
+  edit(id: string, change: Partial<Rec>) {
+    const r = this.records.get(id)!;
+    this.versionsOf.set(id, [...(this.versionsOf.get(id) ?? []), sha(r.content)]);
+    Object.assign(r, change, { updatedAt: this.stamp() });
+  }
+  async create(b: CreateBody): Promise<HubAnswer> {
+    this.calls.push(`create ${b.path}`);
+    const t = this.take("create");
+    if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
+    if (this.idAware && (this.records.has(b.id) || this.deleted.has(b.id))) return { status: 409, body: { error: "id_conflict", error_type: "id_conflict", id: b.id } };
+    if (this.byPath(b.path)) return { status: 409, body: { error: "path_conflict", error_type: "path_conflict" } };
+    const rec = this.put({ ...(this.idAware ? { id: b.id } : {}), path: b.path, content: b.content, metadata: b.metadata ?? {}, tags: b.tags ?? [] });
+    if (t === "lost") return { status: 0, body: null };
+    return { status: 201, body: { ...rec } };
+  }
+  async get(ref: string): Promise<HubAnswer> {
+    this.calls.push(`get ${ref}`);
+    const t = this.take("get");
+    if (typeof t === "number") return { status: t, body: null };
+    const r = this.records.get(ref) ?? this.byPath(ref);
+    return r ? { status: 200, body: { ...r } } : { status: 404, body: { error: "not_found" } };
+  }
+  async patch(id: string, b: PatchBody): Promise<HubAnswer> {
+    this.calls.push(`patch ${id}`);
+    const t = this.take("patch");
+    if (typeof t === "number") return { status: t, body: { message: `refused ${t}` } };
+    const r = this.records.get(id);
+    if (!r) return { status: 404, body: null };
+    if (b.if_updated_at && b.if_updated_at !== r.updatedAt) return { status: 409, body: { error: "conflict" } };
+    if (b.if_body_rev && b.if_body_rev !== rev(r.content)) return { status: 409, body: { error: "conflict" } };
+    const tags = new Set(r.tags);
+    for (const n of b.tags?.add ?? []) tags.add(n);
+    for (const n of b.tags?.remove ?? []) tags.delete(n);
+    this.edit(id, { ...(b.content !== undefined ? { content: b.content } : {}), metadata: { ...r.metadata, ...b.metadata }, tags: [...tags] });
+    if (t === "lost") return { status: 0, body: null };
+    return { status: 200, body: { ...this.records.get(id)! } };
+  }
+  async versions(id: string) { return this.versionsOf.get(id) ?? []; }
+  async attach(): Promise<HubAnswer> { return { status: 201, body: {} }; }
+  async refresh() { this.refreshes++; return this.refreshOk; }
+}
+
+function setup(hubs: Record<string, Hub> = { kitchen: new Hub() }, o: { allowed?: (i: OutboxItem, p: string | null) => string | null } = {}) {
+  let t = Date.UTC(2026, 11, 10, 9, 0, 0);
+  const backend = memoryBackend();
+  const store = createOutboxStore(backend, () => t);
+  const timers: { at: number; f: () => void }[] = [];
+  const f = createFlusher({
+    store, hubFor: (i) => hubs[i.vault.key] ?? null, allowed: o.allowed, now: () => t, random: () => 0.5,
+    setTimer: (fn, ms) => { const e = { at: t + ms, f: fn }; timers.push(e); return e; },
+    clearTimer: (e) => { const k = timers.indexOf(e as never); if (k >= 0) timers.splice(k, 1); },
+    bodyRev: async (s) => rev(s), sha256: async (s) => sha(s),
+  });
+  let n = 0;
+  const item = (p: Partial<OutboxItem> & Pick<OutboxItem, "kind">): OutboxItem => {
+    const id = p.id ?? ulid(t + n);
+    const madeAt = new Date(t + n++ * 1000).toISOString();
+    return { id, record: p.kind === "create" ? id : "", vault: { origin: "http://hub", name: "kitchen", key: "kitchen", account: null }, subject: { kind: "shell" }, madeAt, payload: {}, state: "waiting", tries: 0, ...p } as OutboxItem;
+  };
+  const queue = async (p: Partial<OutboxItem> & Pick<OutboxItem, "kind">) => { const i = item(p); await store.put(i); return i; };
+  return {
+    store, f, backend, hubs, queue, item, timers,
+    advance: async (ms: number) => { t += ms; for (const e of timers.filter((x) => x.at <= t)) { timers.splice(timers.indexOf(e), 1); e.f(); } await f.settled(); },
+    pass: async () => { await f.kick(); await f.settled(); },
+    state: (id: string) => store.get(id)?.state,
+  };
+}
+const inVault = (key: string) => ({ vault: { origin: "http://hub", name: key, key, account: null } });
+
+describe("the outbox's sender", () => {
+  it("sends creates one at a time, oldest first, with the device's id and when it was written", async () => {
+    const s = setup();
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    const b = await s.queue({ kind: "create", payload: { path: "Notes/B", body: "b" } });
+    await s.pass();
+    const hub = s.hubs.kitchen;
+    expect(hub.calls).toEqual(["create Notes/A", "create Notes/B"]);
+    expect(hub.records.get(a.id)?.content).toBe("a");
+    expect(hub.records.get(b.id)?.content).toBe("b");
+    expect(s.state(a.id)).toBe("done");
+    expect(s.store.get(a.id)?.result).toEqual({ id: a.id, path: "Notes/A" });
+  });
+
+  it("an item left sending when the app stopped is looked for before it is sent again: one record", async () => {
+    const s = setup();
+    const a = s.item({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    // it reached the hub, then the app stopped before the answer was kept
+    s.hubs.kitchen.put({ id: a.id, path: "Notes/A", content: "a" });
+    await s.store.put({ ...a, state: "sending", sentOnce: true });
+    await s.pass();
+    expect(s.state(a.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+    expect(s.hubs.kitchen.calls).toEqual([`get ${a.id}`]);
+  });
+
+  it("an answer lost on its way back: the next try finds the record by its id and makes no second one", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = ["lost"];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("waiting");
+    expect(s.store.get(a.id)?.sentOnce).toBe(true);
+    await s.advance(5000);
+    expect(s.state(a.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+  });
+
+  it("on a hub that ignores the id (before core #254), a lost answer is found by its path and body", async () => {
+    const s = setup();
+    s.hubs.kitchen.idAware = false;
+    s.hubs.kitchen.queue.create = ["lost"];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    await s.advance(5000);
+    expect(s.state(a.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+  });
+
+  it("409 id_conflict: a record with its id is its own (done); an id used up by a deleted one gets a fresh ULID", async () => {
+    const s = setup();
+    const a = s.item({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    s.hubs.kitchen.put({ id: a.id, path: "Notes/A", content: "a" });
+    await s.store.put(a);
+    const b = await s.queue({ kind: "create", payload: { path: "Notes/B", body: "b" } });
+    s.hubs.kitchen.deleted.add(b.id);
+    // a change queued on b's record follows it to its new id
+    const c = await s.queue({ kind: "change", record: b.id, payload: { body: "b2" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(2);
+    const moved = s.store.get(b.id)!;
+    expect(moved.state).toBe("done");
+    expect(moved.record).not.toBe(b.id);
+    expect(s.hubs.kitchen.records.get(moved.record)?.content).toBe("b2");
+    expect(s.store.get(c.id)?.record).toBe(moved.record);
+  });
+
+  it("a path another record holds: the name gets its time, the id stays", async () => {
+    const s = setup();
+    s.hubs.kitchen.put({ path: "Notes/Walk.md", content: "theirs" });
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/Walk.md", body: "mine" } });
+    await s.pass();
+    const made = s.hubs.kitchen.records.get(a.id)!;
+    expect(made.content).toBe("mine");
+    expect(made.path).toMatch(/^Notes\/Walk \d\d-\d\d\.md$/);
+    expect(s.store.get(a.id)?.result?.path).toBe(made.path);
+  });
+
+  it("a change waits for what goes first (after, and an earlier item on its record)", async () => {
+    const s = setup();
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    const c = await s.queue({ kind: "change", record: a.id, payload: { body: "a, then more" } });
+    await s.pass();
+    expect(s.hubs.kitchen.calls[0]).toBe("create Notes/A");
+    expect(s.hubs.kitchen.records.get(a.id)?.content).toBe("a, then more");
+    expect(s.state(c.id)).toBe("done");
+  });
+
+  it("folds consecutive changes to one record: the latest body on the earliest base, fields laid over", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/R", content: "v1", metadata: { a: 1 } });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    const one = await s.queue({ kind: "change", record: r.id, payload: { body: "v2", fields: { a: 2, b: 1 }, tags: { add: ["x"] }, base } });
+    const two = await s.queue({ kind: "change", record: r.id, payload: { body: "v3", fields: { b: 2 }, tags: { add: ["y"], remove: ["x"] }, base: { updatedAt: "later", bodyRev: rev("v2") } } });
+    await s.pass();
+    expect(s.hubs.kitchen.calls.filter((c) => c.startsWith("patch"))).toHaveLength(1);
+    expect(s.hubs.kitchen.records.get(r.id)).toMatchObject({ content: "v3", metadata: { a: 2, b: 2 }, tags: ["y"] });
+    expect(s.state(one.id)).toBe("done");
+    expect(s.store.get(two.id)).toBeNull();
+    const { keep, gone } = fold([one, two]);
+    expect(keep[0].payload.base).toEqual(base);
+    expect(gone.get(two.id)).toBe(one.id);
+  });
+
+  it("a change whose record moved, its body as it was (only fields): laid on the new version", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/R", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { metadata: { status: "read" } });
+    const c = await s.queue({ kind: "change", record: r.id, payload: { body: "mine", fields: { mood: "glad" }, base } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("done");
+    expect(s.hubs.kitchen.records.get(r.id)).toMatchObject({ content: "mine", metadata: { status: "read", mood: "glad" } });
+  });
+
+  it("a change whose body moved elsewhere: an offline copy beside it at once, theirs untouched, a conflict for Needs you", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/Plan.md", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { content: "theirs" });
+    const c = await s.queue({ kind: "change", record: r.id, payload: { body: "mine", path: "Notes/Plan.md", base } });
+    await s.pass();
+    const it = s.store.get(c.id)!;
+    expect(it.state).toBe("conflict");
+    expect(s.hubs.kitchen.records.get(r.id)?.content).toBe("theirs");
+    const copy = s.hubs.kitchen.records.get(it.copy!.id)!;
+    expect(copy.content).toBe("mine");
+    expect(copy.path).toMatch(/^Notes\/Plan \(offline copy \d\d-\d\d \d\d-\d\d\)\.md$/);
+    expect(copy.metadata).toMatchObject({ offline_copy_of: r.id });
+    expect(it.copy?.of).toBe(r.id);
+  });
+
+  it("a change that landed, and was changed again since, is found among the versions: done, no copy", async () => {
+    const s = setup();
+    const r = s.hubs.kitchen.put({ path: "Notes/R", content: "v1" });
+    const base = { updatedAt: r.updatedAt, bodyRev: rev("v1") };
+    s.hubs.kitchen.edit(r.id, { content: "mine" });
+    s.hubs.kitchen.edit(r.id, { content: "theirs after" });
+    const c = await s.queue({ kind: "change", record: r.id, payload: { body: "mine", base } });
+    await s.pass();
+    expect(s.state(c.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+  });
+
+  it("a change to a record that is gone is saved as a recovered note in its folder", async () => {
+    const s = setup();
+    const c = await s.queue({ kind: "change", record: ulid(), payload: { body: "kept words", path: "Notes/Gone.md", base: { updatedAt: "x" } } });
+    await s.pass();
+    const it = s.store.get(c.id)!;
+    expect(it.state).toBe("done");
+    expect(it.rescued?.path).toMatch(/^Notes\/Gone \(recovered \d\d-\d\d \d\d-\d\d\)\.md$/);
+    expect(s.hubs.kitchen.records.get(it.rescued!.id)?.content).toBe("kept words");
+  });
+
+  it("401: one refresh; refused again, the vault's items wait for sign-in, kept; signed in again, they go", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [401];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    const b = await s.queue({ kind: "create", payload: { path: "Notes/B", body: "b" } });
+    await s.pass();
+    expect(s.hubs.kitchen.refreshes).toBe(1);
+    expect(s.state(a.id)).toBe("needs-sign-in");
+    expect(s.state(b.id)).toBe("needs-sign-in");
+    expect(s.hubs.kitchen.records.size).toBe(0);
+    // nothing goes until the sign-in is renewed
+    await s.advance(10 * 60_000);
+    expect(s.hubs.kitchen.records.size).toBe(0);
+    await s.f.signedIn("kitchen", null);
+    await s.f.settled();
+    expect(s.state(a.id)).toBe("done");
+    expect(s.state(b.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(2);
+  });
+
+  it("401 then a refresh that works: sent again at once", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [401];
+    s.hubs.kitchen.refreshOk = true;
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("done");
+  });
+
+  it("403 (the sign-in only reads now): waits for sign-in, nothing dropped", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [403];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.store.get(a.id)).toMatchObject({ state: "needs-sign-in" });
+  });
+
+  it("400/422: that item parked with the hub's words; what waits on it held; the rest of the vault and other vaults go on", async () => {
+    const s = setup({ kitchen: new Hub(), letters: new Hub() });
+    s.hubs.kitchen.queue.create = [422];
+    const bad = await s.queue({ kind: "create", payload: { path: "Notes/Bad", body: "x" } });
+    const after = await s.queue({ kind: "change", record: bad.id, payload: { body: "y" } });
+    const waits = await s.queue({ kind: "create", after: [bad.id], payload: { path: "Notes/Waits", body: "w" } });
+    const fine = await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
+    const other = await s.queue({ kind: "create", ...inVault("letters"), payload: { path: "Letters/One", body: "o" } });
+    await s.pass();
+    expect(s.store.get(bad.id)).toMatchObject({ state: "rejected", last: "Your vault refused it: refused 422." });
+    expect(s.state(after.id)).toBe("waiting");
+    expect(s.state(waits.id)).toBe("waiting");
+    expect(s.state(fine.id)).toBe("done");
+    expect(s.state(other.id)).toBe("done");
+  });
+
+  it("no answer: the vault waits as a whole (2 s doubling), the item as it was; back online, it goes", async () => {
+    const s = setup();
+    s.hubs.kitchen.queue.create = [0, 0];
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("waiting");
+    expect(s.timers).toHaveLength(1);
+    expect(s.timers[0].at - Date.UTC(2026, 11, 10, 9, 0, 0)).toBe(2000);
+    await s.advance(2000);
+    expect(s.state(a.id)).toBe("waiting");
+    expect(s.timers[0].at - Date.UTC(2026, 11, 10, 9, 0, 2)).toBe(4000);
+    await s.f.sendNow();
+    await s.f.settled();
+    expect(s.state(a.id)).toBe("done");
+    expect(s.hubs.kitchen.records.size).toBe(1);
+  });
+
+  it("429: waits for its Retry-After", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    hub.create = async () => ({ status: 429, body: null, retryAfter: 30 });
+    await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.timers[0].at - Date.UTC(2026, 11, 10, 9, 0, 0)).toBe(30_000);
+  });
+
+  it("a 5xx on one item while others land: tried 8 times over a day, then parked; the others are not held by it", async () => {
+    const s = setup();
+    const hub = s.hubs.kitchen;
+    const real = hub.create.bind(hub);
+    hub.create = async (b) => (b.path === "Notes/Bad" ? { status: 500, body: { message: "boom" } } : real(b));
+    const bad = await s.queue({ kind: "create", payload: { path: "Notes/Bad", body: "x" } });
+    const fine = await s.queue({ kind: "create", payload: { path: "Notes/Fine", body: "f" } });
+    await s.pass();
+    expect(s.state(fine.id)).toBe("done");
+    for (let k = 0; k < 7; k++) await s.advance(5 * 60_000);
+    expect(s.state(bad.id)).toBe("waiting");
+    expect(s.store.get(bad.id)?.serverTries).toBe(8);
+    await s.queue({ kind: "create", payload: { path: "Notes/Later", body: "l" } });
+    await s.advance(24 * 3600_000);
+    expect(s.store.get(bad.id)).toMatchObject({ state: "rejected" });
+  });
+
+  it("an applet no longer allowed there: its item parked in plain words, sent nowhere", async () => {
+    const s = setup({ kitchen: new Hub() }, { allowed: () => "Notes Helper may no longer write there." });
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.store.get(a.id)).toMatchObject({ state: "rejected", last: "Notes Helper may no longer write there." });
+    expect(s.hubs.kitchen.calls).toEqual([]);
+  });
+
+  it("a vault not signed in on this device: its items wait for sign-in", async () => {
+    const s = setup({});
+    const a = await s.queue({ kind: "create", payload: { path: "Notes/A", body: "a" } });
+    await s.pass();
+    expect(s.state(a.id)).toBe("needs-sign-in");
+  });
+
+  it("names a path with words before its extension", () => {
+    expect(pathWith("Notes/Walk.md", " 14-05")).toBe("Notes/Walk 14-05.md");
+    expect(pathWith("Notes/v1.2 plan", " x")).toBe("Notes/v1.2 plan x");
+    expect(pathWith("Notes/Walk", " 14-05")).toBe("Notes/Walk 14-05");
+  });
+});
+
+describe("the outbox's store", () => {
+  it("answers a put only once the backend has it; a failed one is not counted as kept", async () => {
+    const b = memoryBackend();
+    const s = createOutboxStore(b);
+    await s.ready();
+    const id = ulid();
+    b.failPuts = true;
+    await expect(s.put({ id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: new Date().toISOString(), payload: {}, state: "waiting", tries: 0 })).rejects.toThrow();
+    expect(s.get(id)).toBeNull();
+  });
+
+  it("keeps sent items a week, then lets them go; never an unsent one", async () => {
+    const b = memoryBackend();
+    let t = Date.UTC(2026, 11, 10);
+    const mk = (state: OutboxItem["state"], doneAt?: string): OutboxItem => { const id = ulid(); return { id, record: id, kind: "create", vault: { origin: "o", name: "n", key: "k", account: null }, subject: { kind: "shell" }, madeAt: "2026-11-01T00:00:00.000Z", payload: {}, state, tries: 0, ...(doneAt ? { doneAt } : {}) }; };
+    const old = mk("done", "2026-12-01T00:00:00.000Z"), recent = mk("done", "2026-12-08T00:00:00.000Z"), parked = mk("rejected");
+    for (const i of [old, recent, parked]) b.items.set(i.id, i);
+    const s = createOutboxStore(b, () => t);
+    await s.ready();
+    expect(s.all().map((i) => i.id).sort()).toEqual([recent.id, parked.id].sort());
+    t += 30 * 24 * 3600_000;
+    await s.reload();
+    expect(s.all().map((i) => i.id)).toEqual([parked.id]);
+  });
+
+  it("makes ULIDs that sort in the order they were made, within one millisecond too", () => {
+    const at = Date.now();
+    const ids = Array.from({ length: 50 }, () => ulid(at));
+    expect([...ids].sort()).toEqual(ids);
+    expect(new Set(ids).size).toBe(50);
+    expect(ids[0]).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+  });
+});

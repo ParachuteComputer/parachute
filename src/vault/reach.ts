@@ -17,6 +17,8 @@ import { homeVault } from "../shell/frameSource";
 export { canWrite, clearWriteAsk, forgetOwnWrite, needWrite, NeedsWriteError, noteOwnWrite, onWriteAsk, ownWrite, pendingWriteAsk } from "./writeAsk";
 import { ownWrite } from "./writeAsk";
 import { goTo } from "./hubPage";
+import { deviceOutbox } from "./outbox/store";
+import { unsent } from "./outbox/types";
 
 /** What an applet needs of its vault at the hub: write when its manifest adds or changes notes, else read. */
 export const appletLevel = (m: Pick<Manifest, "allow">): Level => (m.allow.some((r) => r.verbs.some((v) => v !== "read")) ? "write" : "read");
@@ -46,6 +48,8 @@ export function appletsNeedingWrite(rec: VaultRecord): string[] | null {
 export function neededLevel(rec: VaultRecord): Level | null {
   // the home: Parachute's own applets write there (Capture, Journal, a note's Edit), so it stays at write
   if (ownWrite(rec) || homeVault()?.key === rec.key) return "write";
+  // what waits on this device to be written there (vault/outbox) still needs it
+  if (deviceOutbox().all().some((i) => i.vault.key === rec.key && unsent(i))) return "write";
   const applets = appletsNeedingWrite(rec);
   if (applets === null) return null;
   return applets.length ? "write" : "read";

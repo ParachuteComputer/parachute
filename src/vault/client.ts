@@ -119,7 +119,19 @@ const marksWritten = (key: string, f: typeof fetch): typeof fetch => async (inpu
 };
 // notes calls go through the hub's record door when it has one (records.ts)
 // and a record-door answer with a whole body carries its body_rev, for the next save's if_body_rev (bodyRev.ts)
-const chainFor = (rec: VaultRecord): typeof fetch => marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec))))));
+const chainFor = (rec: VaultRecord): typeof fetch => tellsAnswered(rec.key, marksWritten(rec.key, writesNeedWrite(rec.key, recordsFetch(bodyRevFetch(withCurrentToken(rec.key, fetchFor(rec)))))));
+
+/** Who hears that a vault's hub answered (the outbox's sender, vault/outbox: a vault reached again sends what waits). */
+const answeredListeners = new Set<(key: string) => void>();
+export const onHubAnswered = (f: (key: string) => void): (() => void) => { answeredListeners.add(f); return () => { answeredListeners.delete(f); }; };
+const tellsAnswered = (key: string, f: typeof fetch): typeof fetch => async (input, init) => {
+  const res = await f(input, init);
+  if (res.status < 500 && res.status !== 401 && res.status !== 429) for (const l of [...answeredListeners]) { try { l(key); } catch { /* its own trouble */ } }
+  return res;
+};
+/** The fetch every client of this vault sends on (the record door, a body's revision, the current token, the read
+ *  copies told of a write): for a caller that reads the hub's answers itself (vault/outbox/hub.ts). */
+export const hubFetchFor = (rec: VaultRecord): typeof fetch => chainFor(rec);
 const makeClient = (rec: VaultRecord, fetchImpl: typeof fetch) => shapedLive(new VaultClient({
   vaultUrl: vaultUrlOf(rec),
   tokenProvider: () => findVault(rec.key)?.accessToken ?? rec.accessToken,
