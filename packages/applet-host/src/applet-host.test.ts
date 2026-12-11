@@ -81,6 +81,54 @@ describe("the vault module's legs", () => {
     await expect(legs(() => { n++; throw new Refusal("path_conflict", "taken"); }).create!("People/Ann", "", ["person"])).rejects.toThrow("taken");
     expect(n).toBe(1);
   });
+  it("listPaths passes path_prefix cleanly so folder-scoped plain lists never truncate past 500 newer vault records", async () => {
+    const { createRouter } = await import("../../../src/applet/router");
+    const { createVaultModule } = await import("../../../src/applet/modules/vault");
+    const records: Record<string, unknown>[] = [];
+    for (let i = 0; i < 600; i++) {
+      const hh = String(Math.floor(i / 60)).padStart(2, "0"), mm = String(i % 60).padStart(2, "0");
+      records.push({ id: `j-${i}`, path: `Journal/Entry ${i}`, extension: "md", updatedAt: `2026-12-10T${hh}:${mm}:00Z` });
+    }
+    for (let i = 0; i < 40; i++) {
+      const mm = String(i).padStart(2, "0");
+      records.push({ id: `r-${i}`, path: `Recipes/Dish ${mm}`, extension: "md", updatedAt: `2026-10-01T00:${mm}:00Z` });
+    }
+    for (let i = 0; i < 15; i++) {
+      const mm = String(i).padStart(2, "0");
+      records.push({ id: `n-${i}`, path: `Notes/Memo ${mm}`, extension: "md", updatedAt: `2026-09-01T00:${mm}:00Z` });
+    }
+    const calls: Record<string, unknown>[] = [];
+    const deps = mcpVaultDeps(async (name, args) => {
+      expect(name).toBe("query-records");
+      calls.push(args);
+      const prefix = typeof args.path_prefix === "string" ? args.path_prefix : "";
+      const limit = typeof args.limit === "number" ? args.limit : 500;
+      return records
+        .filter((r) => !prefix || String(r.path).toLowerCase().startsWith(prefix.toLowerCase()))
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, limit);
+    });
+    const router = createRouter([createVaultModule(deps)]);
+    const get = async (grant: string[], path: string) => {
+      const res = await router.call("vault", "fetch", { method: "GET", path, headers: {}, body: null }, { "vault.read": grant }, { charge() {}, closed: () => false }) as { status: number; body: string };
+      return { status: res.status, body: JSON.parse(res.body) };
+    };
+    const r = await get(["Recipes/"], "/api/notes");
+    expect(r.status).toBe(200);
+    expect(r.body).toHaveLength(40);
+    expect(calls[0]).toMatchObject({ path_prefix: "Recipes/", order_by: "updated_at", sort: "desc", limit: 500 });
+
+    // Multi-folder grant queries each folder prefix; root grant [""] omits path_prefix
+    calls.length = 0;
+    const both = await get(["Recipes/", "Notes/"], "/api/notes?limit=100");
+    expect(both.body).toHaveLength(55);
+    expect(calls.map((c) => c.path_prefix)).toEqual(["Recipes/", "Notes/"]);
+
+    calls.length = 0;
+    const root = await get([""], "/api/notes?limit=20");
+    expect(root.body).toHaveLength(20);
+    expect("path_prefix" in calls[0]!).toBe(false);
+  });
 });
 
 describe("the payload a connector puts in the view", () => {

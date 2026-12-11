@@ -24,7 +24,7 @@ test("a home applet written only by create-note opens on start after Allow: the 
   const home = await record(hubState(), "create", ARGS);
   // the newest notes, one in each of two vaults
   const fresh = [await api(hubState(), "POST", "notes", { path: "Fresh in the kitchen", content: "x" }), await api({ ...hubState(), token: mintToken("vault:letters:write") }, "POST", "notes", { path: "Fresh in letters", content: "x" }, "letters")];
-  await writeBundle({ start: { vault: VAULT, applet: "Applets/Home" }, bar: [{ vault: VAULT, applet: "Applets/Recipes" }] });
+  await writeBundle({ start: { vault: VAULT, applet: ARGS.path }, bar: [{ vault: VAULT, applet: "Applets/Recipes" }] });
   try {
     await start(page);
     const card = page.getByRole("region", { name: /asking for access/ });
@@ -64,7 +64,7 @@ test("a home applet written only by create-note opens on start after Allow: the 
 
 test("hostile: app.open goes nowhere without a tap, and an applet that didn't ask for app gets nothing", async ({ page }) => {
   const home = await record(hubState(), "create", ARGS);
-  await writeBundle({ start: { vault: VAULT, applet: "Applets/Home" } });
+  await writeBundle({ start: { vault: VAULT, applet: ARGS.path } });
   try {
     await start(page);
     await page.getByRole("button", { name: "Allow" }).click();
@@ -86,7 +86,7 @@ test("hostile: app.open goes nowhere without a tap, and an applet that didn't as
 
 test("hostile: a tap that has worn off moves nothing, and a home the record no longer names waits for a tap", async ({ page }) => {
   const home = await record(hubState(), "create", ARGS);
-  await writeBundle({ start: { vault: VAULT, applet: "Applets/Home" } });
+  await writeBundle({ start: { vault: VAULT, applet: ARGS.path } });
   try {
     await start(page);
     await page.getByRole("button", { name: "Allow" }).click();
@@ -118,7 +118,7 @@ test("Back to the home while the bundle is read again still finds it running", a
   const home = await record(hubState(), "create", ARGS);
   // the newest note of all, so Lately shows it
   const fresh = await api(hubState(), "POST", "notes", { path: "A note to come back from", content: "x" });
-  await writeBundle({ start: { vault: VAULT, applet: "Applets/Home" } });
+  await writeBundle({ start: { vault: VAULT, applet: ARGS.path } });
   try {
     await start(page);
     await page.getByRole("button", { name: "Allow" }).click();

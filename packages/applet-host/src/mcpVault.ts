@@ -5,6 +5,7 @@
 // words to the connector and note words back to the module. Attachments, uploads and voice don't cross: absent here,
 // so the module answers not_granted / 405, as on a host that can't.
 import { withBodyRevs } from "../../../src/vault/bodyRev";
+import { parachuteNames, type RecordRef } from "../../../src/applet/tiers";
 import type { FolderQuery, VaultDeps, VaultNote } from "../../../src/applet/modules/vault";
 
 /** One tool call through the host: the tool's JSON reply, or a thrown `Refusal`. */
@@ -111,7 +112,10 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
     throw e;
   };
   return {
-    listPaths: async () => (await list({ order_by: "updated_at", sort: "desc", limit: 500 })).map((n) => ({ id: n.id, path: n.path ?? null, extension: n.extension ?? null, updatedAt: n.updatedAt ?? null })),
+    listPaths: async (prefix, limit = 500) => (await list({ ...(prefix ? { path_prefix: prefix } : {}), order_by: "updated_at", sort: "desc", limit })).map((n) => {
+      const own = parachuteNames(n as RecordRef);
+      return { id: n.id, path: n.path ?? null, extension: n.extension ?? null, updatedAt: n.updatedAt ?? null, ...(own.length ? { types: own } : {}) };
+    }),
     getNote: async (ref, o) => {
       try { return noteOf((await call("query-records", { id: ref, include_body: true, ...(o?.links ? { include_links: true } : {}) })) as Rec); } catch (e) {
         if (e instanceof Refusal && e.error_type === "not_found") throw new Error("not found");
@@ -119,7 +123,7 @@ export function mcpVaultDeps(callTool: CallTool): VaultDeps {
       }
     },
     search: async (query, limit, pathPrefix) => (await list({ search: query, limit, ...(pathPrefix ? { path_prefix: pathPrefix } : {}) })).map((n) => ({ id: n.id, path: n.path ?? null, snippet: "" })),
-    listFields: (prefix, limit) => list({ path_prefix: prefix, order_by: "updated_at", sort: "desc", limit }),
+    listFields: (prefix, limit) => list({ ...(prefix ? { path_prefix: prefix } : {}), order_by: "updated_at", sort: "desc", limit }),
     list: (prefix, o) => list({ ...(prefix ? { path_prefix: prefix } : {}), ...(o.tag ? { tag: o.tag } : {}), ...(o.content ? { include_body: true } : {}), order_by: "updated_at", sort: "desc", limit: o.limit }),
     query: async (prefix, q: FolderQuery) => {
       const filter = fieldsFilter(q.meta);

@@ -1,4 +1,4 @@
-// Starter: a minimal Parachute applet template. Copy starter.json and starter.tsx; change the path, id and name (NAME
+// Starter: a minimal Parachute applet template. Copy starter.json and starter.tsx; change the path, slug and name (NAME
 // here too, as the .json's name), and the folder (FOLDER here, and the access and opens paths in the .json); then run
 // `npx vite-node scripts/check-applet.ts applets/<name> --strict` before putting the record in your vault.
 import { useEffect, useRef, useState } from "react";

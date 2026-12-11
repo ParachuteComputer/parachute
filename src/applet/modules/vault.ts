@@ -76,7 +76,8 @@ export type CreateItem = { path: string; content: string; tags: string[]; more?:
 /** One validated change in a batch update (`saveMany`). */
 export type UpdateItem = { id: string; content?: string; ifUpdatedAt: string; more?: RecordChange };
 export type VaultDeps = {
-  listPaths(): Promise<PathRow[]>;
+  /** Newest paths under `pathPrefix` (or across the vault when omitted/empty), up to `limit` (default 500). */
+  listPaths(pathPrefix?: string, limit?: number): Promise<PathRow[]>;
   /** By id or path; rejects when missing. `links`: with its links, both ways (`include_links`). */
   getNote(ref: string, o?: { links?: boolean }): Promise<VaultNote>;
   search(query: string, limit: number, pathPrefix: string | null): Promise<{ id: string; path: string | null; snippet: string }[]>;
@@ -599,9 +600,18 @@ export function createVaultModule(deps: VaultDeps, opts: { now?: () => number; o
       out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
       return json(200, "OK", out.slice(0, limit).map((n) => publicNote(n, false)));
     } else {
-      rows = (await d.listPaths())
-        .filter((r): r is PathRow & { path: string } => !!r.path && readable(prefixes, r as RecordRef) && codeKindOf(r) === null)
-        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
+      // one folder-scoped path listing per granted prefix, each row judged on its own path and type (uncharged, as the
+      // one whole-vault listing it replaces was: a plain list costs an applet nothing more for having several folders)
+      const seen = new Set<string>();
+      rows = [];
+      for (const p of prefixes) {
+        for (const r of await d.listPaths(p, LIMITS.maxListNotes)) {
+          if (!r.path || seen.has(r.id) || !readable(prefixes, r as RecordRef) || codeKindOf(r) !== null) continue;
+          seen.add(r.id);
+          rows.push({ id: r.id, path: r.path, updatedAt: r.updatedAt ?? null });
+        }
+      }
+      rows.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.path.localeCompare(b.path));
     }
     if (tag || content || fields) {
       // Tags and bodies need the notes themselves (the deps expose no tag filter, so

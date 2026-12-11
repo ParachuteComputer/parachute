@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { VaultClient } from "@openparachute/surface-client";
 import { vaultDeps } from "./vaultDeps";
+import { embedVaultDeps } from "../views/Embeds";
 
 describe("fields on a list", () => {
   it("asks for that folder, with fields, newest first, within the limit", async () => {
@@ -201,5 +202,167 @@ describe("a note an applet adds where it opens a type (T-591)", () => {
     const h = hub({ core: "0.8", kinds: {} });
     expect((await add(h, { path: "Books/Dune", content: "" })).status).toBe(201);
     expect(h.sent).toEqual([{ at: "/notes", body: { path: "Books/Dune", content: "", tags: ["book"] } }]);
+  });
+});
+
+// T-700 F1: folder-scoped applet lists never silently truncate past 500 whole-vault records, and embedded components
+// receive folder-aware `list` and `listFields` instead of falling through to the 20-record per-note scan cap.
+describe("folder-scoped listing past 500 vault records and embeds wiring (T-700 F1)", () => {
+  type Stored = { id: string; path: string; extension: string; content: string; tags: string[]; metadata: Record<string, unknown>; updatedAt: string };
+  function largeVaultFixture() {
+    const records: Stored[] = [];
+    // 600 newer Journal/* records (Dec 2026) — would completely crowd out older Recipes/* in a whole-vault top-500 scan
+    for (let i = 0; i < 600; i++) {
+      const hh = String(Math.floor(i / 60)).padStart(2, "0");
+      const mm = String(i % 60).padStart(2, "0");
+      records.push({ id: `j-${i}`, path: `Journal/2026-12-${String(1 + Math.floor(i / 25)).padStart(2, "0")} ${hh}-${mm}`, extension: "md", content: `Journal entry ${i}`, tags: ["journal"], metadata: { day: i }, updatedAt: `2026-12-10T${hh}:${mm}:00Z` });
+    }
+    // 40 older Recipes/* records (Oct 2026)
+    for (let i = 0; i < 40; i++) {
+      const mm = String(i).padStart(2, "0");
+      records.push({ id: `r-${i}`, path: `Recipes/Dish ${mm}`, extension: "md", content: `# Dish ${mm}\n\nDelicious recipe ${i}.`, tags: ["recipe"], metadata: { course: "dinner", idx: i }, updatedAt: `2026-10-01T00:${mm}:00Z` });
+    }
+    // 25 older Notes/* records (Sep 2026) for multi-folder grant tests
+    for (let i = 0; i < 25; i++) {
+      const mm = String(i).padStart(2, "0");
+      records.push({ id: `n-${i}`, path: `Notes/Memo ${mm}`, extension: "md", content: `Memo ${i}`, tags: ["note"], metadata: { idx: i }, updatedAt: `2026-09-01T00:${mm}:00Z` });
+    }
+    // Case-colliding folder, code note inside Recipes/, and settings records (own + another applet's)
+    records.push(
+      { id: "r-case", path: "recipes/Lowercase Secret", extension: "md", content: "secret", tags: ["recipe"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      { id: "r-code", path: "Recipes/Widget.html", extension: "html", content: "<p>code</p>", tags: ["applet"], metadata: {}, updatedAt: "2026-12-11T00:00:00Z" },
+      { id: "s-own", path: "Parachute/Settings/Recipe cards", extension: "md", content: "# Settings", tags: [], metadata: { sort: "name" }, updatedAt: "2026-08-01T00:00:00Z" },
+      { id: "s-other", path: "Parachute/Settings/Other", extension: "md", content: "# Other", tags: [], metadata: { secret: true }, updatedAt: "2026-12-11T00:00:00Z" },
+    );
+
+    const requests: URL[] = [];
+    let singleGets = 0;
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const u = new URL(String(input));
+      requests.push(u);
+      const rest = u.pathname.replace(/^.*\/api\/notes\/?/, "");
+      if (rest) {
+        singleGets++;
+        const ref = decodeURIComponent(rest);
+        const hit = records.find((r) => r.id === ref || r.path === ref);
+        return hit ? new Response(JSON.stringify(hit), { status: 200, headers: { "content-type": "application/json" } })
+          : new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "content-type": "application/json" } });
+      }
+      const q = u.searchParams;
+      const prefix = q.get("path_prefix");
+      const tag = q.get("tag");
+      const includeMetadata = q.get("include_metadata") === "true";
+      const includeContent = q.get("include_content") === "true";
+      const limit = Number(q.get("limit") ?? "500");
+      // simulate core's case-blind path_prefix and updated_at desc ordering
+      let rows = records.filter((r) => (!prefix || r.path.toLowerCase().startsWith(prefix.toLowerCase())) && (!tag || r.tags.includes(tag)));
+      rows = [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)).slice(0, limit);
+      const out = rows.map((r) => ({
+        id: r.id,
+        path: r.path,
+        extension: r.extension,
+        updatedAt: r.updatedAt,
+        ...(includeMetadata ? { tags: r.tags, metadata: r.metadata } : {}),
+        ...(includeContent ? { content: r.content } : {}),
+      }));
+      return new Response(JSON.stringify(out), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    const client = new VaultClient({ vaultUrl: "https://hub.example/vault/kitchen", accessToken: "t", fetchImpl });
+    return { client, requests, singleGets: () => singleGets };
+  }
+
+  async function callGet(deps: ReturnType<typeof vaultDeps>, grant: string[], path: string) {
+    const { createRouter } = await import("./router");
+    const { createVaultModule } = await import("./modules/vault");
+    const router = createRouter([createVaultModule(deps)]);
+    const res = await router.call("vault", "fetch", { method: "GET", path, headers: {}, body: null }, { "vault.read": grant }, { charge() {}, closed: () => false }) as { status: number; body: string };
+    return { status: res.status, body: JSON.parse(res.body) };
+  }
+
+  it("plain folder-scoped list returns all 40 older Recipes/* even with 600 newer Journal/* records", async () => {
+    const fx = largeVaultFixture();
+    const deps = vaultDeps(fx.client);
+
+    // plain GET /api/notes (no path_prefix query param — uses granted folder)
+    const plain = await callGet(deps, ["Recipes/"], "/api/notes");
+    expect(plain.status).toBe(200);
+    expect(plain.body).toHaveLength(40);
+    expect(plain.body.every((n: { path: string }) => n.path.startsWith("Recipes/Dish "))).toBe(true);
+    expect(fx.requests.at(-1)!.searchParams.get("path_prefix")).toBe("Recipes/");
+
+    // plain GET /api/notes?path_prefix=Recipes/
+    const explicit = await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Recipes/");
+    expect(explicit.status).toBe(200);
+    expect(explicit.body).toHaveLength(40);
+    expect(fx.requests.at(-1)!.searchParams.get("path_prefix")).toBe("Recipes/");
+    expect(fx.singleGets()).toBe(0);
+  });
+
+  it("multi-folder, settings-record, and root grants respect exact scope boundaries", async () => {
+    const fx = largeVaultFixture();
+    const deps = vaultDeps(fx.client);
+
+    // Multi-folder grant: queries each granted folder prefix and unions without touching Journal/
+    const both = await callGet(deps, ["Recipes/", "Notes/"], "/api/notes?limit=100");
+    expect(both.status).toBe(200);
+    expect(both.body).toHaveLength(65);
+    expect(both.body.filter((n: { path: string }) => n.path.startsWith("Recipes/"))).toHaveLength(40);
+    expect(both.body.filter((n: { path: string }) => n.path.startsWith("Notes/"))).toHaveLength(25);
+    expect(both.body.some((n: { path: string }) => n.path.startsWith("Journal/"))).toBe(false);
+    expect(fx.requests.map((u) => u.searchParams.get("path_prefix"))).toEqual(["Recipes/", "Notes/"]);
+
+    // Narrowing to one granted folder only queries that folder; out-of-scope folder is 403
+    fx.requests.length = 0;
+    const onlyNotes = await callGet(deps, ["Recipes/", "Notes/"], "/api/notes?path_prefix=Notes/");
+    expect(onlyNotes.status).toBe(200);
+    expect(onlyNotes.body).toHaveLength(25);
+    expect(fx.requests.map((u) => u.searchParams.get("path_prefix"))).toEqual(["Notes/"]);
+    expect((await callGet(deps, ["Recipes/", "Notes/"], "/api/notes?path_prefix=Journal/")).status).toBe(403);
+
+    // Folder + single Tier 3 settings record grant: includes own settings record, never Parachute/Settings/Other
+    const withSettings = await callGet(deps, ["Recipes/", "Parachute/Settings/Recipe cards"], "/api/notes?limit=100");
+    expect(withSettings.status).toBe(200);
+    expect(withSettings.body).toHaveLength(41);
+    expect(withSettings.body.some((n: { path: string }) => n.path === "Parachute/Settings/Recipe cards")).toBe(true);
+    expect(withSettings.body.some((n: { path: string }) => n.path === "Parachute/Settings/Other")).toBe(false);
+
+    // Root/vault-wide grant [""]: omits path_prefix on the wire and still excludes code notes / Tier 2
+    fx.requests.length = 0;
+    const root = await callGet(deps, [""], "/api/notes?limit=50");
+    expect(root.status).toBe(200);
+    expect(root.body).toHaveLength(50);
+    expect(fx.requests[0]!.searchParams.has("path_prefix")).toBe(false);
+    expect(root.body.some((n: { path: string }) => n.path === "Recipes/Widget.html")).toBe(false);
+  });
+
+  it("embedded components get folder-aware list and listFields: 40 Recipes/* returned plain, with fields, tag, and body (never capped at 20)", async () => {
+    const fx = largeVaultFixture();
+    let watched = 0;
+    const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => { watched++; return f(...a); };
+    const deps = embedVaultDeps(vaultDeps(fx.client), watch);
+
+    const plain = await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Recipes/");
+    expect(plain.status).toBe(200);
+    expect(plain.body).toHaveLength(40);
+
+    const withFields = await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Recipes/&include_metadata=true");
+    expect(withFields.status).toBe(200);
+    expect(withFields.body).toHaveLength(40);
+    expect(withFields.body[0].metadata).toMatchObject({ course: "dinner" });
+
+    const withTag = await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Recipes/&tag=recipe");
+    expect(withTag.status).toBe(200);
+    expect(withTag.body).toHaveLength(40);
+
+    const withBody = await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Recipes/&include_content=true");
+    expect(withBody.status).toBe(200);
+    expect(withBody.body).toHaveLength(40);
+    expect(withBody.body[0].content).toContain("Delicious recipe");
+
+    // Scope isolation still holds for embeds, and every list used a single folder-scoped query (0 per-note GETs)
+    expect((await callGet(deps, ["Recipes/"], "/api/notes?path_prefix=Journal/")).status).toBe(403);
+    expect(fx.singleGets()).toBe(0);
+    expect(watched).toBe(4);
   });
 });

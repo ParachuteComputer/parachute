@@ -6,23 +6,26 @@ the Parachute app reads the record, shows the person what it asks for, and runs 
 
 **What an AI is given.** From parachute-core #180 on, the hub an AI connects to hands it a short form of this guide:
 the `pages-and-applets` skill, and the same text through the `docs` tool (`docs {topic: "build/make-an-applet"}`) when
-the hub can't reach parachute.computer, or the site has no page of that name. Core's text has one whole example and says how to change an
-applet someone already has; `e2e/airecipe.spec.ts` makes that example and changes it in the app (in the Services
-workflow, on core's next). **Changing one:** read the record, then `update-record` with `body_edit` (or `body`) for the
-code. A hub's `fields` merge one level deep, so a change to the manifest sends the whole `applet` object; from #180 a
-write that leaves a record the app can't read answers with a warning (`applet_manifest`). The card shows again before
-changed code runs, except on Parachute Cloud on a device where applets run sealed, when the change was yours (an AI the
-person connected) and asks for nothing new: then the new version runs with a quiet line naming you, and the person can stop it
+the hub can't reach parachute.computer, or the site has no page of that name. **Treat the vault's own served recipe as
+the source of truth** for the hub you are connected to: core's text matches that hub's exact record shape, includes one
+whole example, and says how to change an applet someone already has (`e2e/airecipe.spec.ts` makes that example and
+changes it in the app, on core's next). **Changing one:** read the record, then `update-record` with `body_edit` (or
+`body`) for the code. A hub's `fields` merge one level deep, so a change to a top-level field (such as `access`) sends
+the full value for that field (on an older pre-0.9.2 / pre-Schema-34 hub where the manifest is nested under
+`fields.applet`, send the whole `applet` object); from #180 a write that leaves a record the app can't read answers with
+a warning (`applet_manifest`). The card shows again before changed code runs, except on Parachute Cloud on a device
+where applets run sealed, when the change was yours (an AI the person connected) and asks for nothing new: then the new
+version runs with a quiet line naming you, and the person can stop it
 ([PERMISSIONS.md](design/PERMISSIONS.md) "Fewer Allows on Cloud").
 
 ## The record
 
 | Part | What goes in it |
 |---|---|
-| `path` | Where it lives, e.g. `Parachute/Applets/Recipe cards`. Keep new applets in `Parachute/Applets/` and new components in `Parachute/Components/` (legacy top-level `Applets/` records keep working via tag discovery — do not auto-move them, since signed approvals hash the note's path). |
+| `path` | Where it lives, e.g. `Parachute/Applets/Recipe cards`. Keep new applets in `Parachute/Applets/` and new components in `Parachute/Components/` (legacy top-level `Applets/` records keep working via discovery — do not auto-move them, since signed approvals hash the note's path). |
 | `extension` | `tsx` (TypeScript with JSX), `jsx`, or `html`. It says what the content is. |
-| `tags` | `["applet"]`. That tag is what makes it an applet. |
-| `fields.applet` | The manifest: what it is and what it may do (below). |
+| `types` | `["parachute/applet"]`. That built-in type is what makes it an applet on a current vault (Core 0.9.2+ / Schema 34). *(Pre-Schema-34 hubs use `"tags": ["applet"]` and nest the manifest under `fields.applet`; see below.)* |
+| `fields` | Flat top-level manifest fields (`contract`, `slug`, `name`, `glyph`, `note`, `access`, `search`, `screens`, `reach` — below), beside the optional capability fields listed next. |
 | `fields.opens` | Optional: which kind of note opens in it when the person taps one. |
 | `fields.app` | Optional: what it asks of the app beyond its vault: any of `recent`, `pins`, `open`, `links`, `pictures`, `save`, `attach`, `storage`, `vaults`, `sharing`, `copy`, `changes` (below). Anything else is ignored, and the applet then asks nothing of the app. `recent`, `changes`, `vaults` and `sharing` reach across vaults: the card asks the person which vaults (the home and the applet's own vault ticked), and the applet reaches only those; so does `links`, for such an applet ([ACCESS.md](ACCESS.md) proposal 5). The pick is the person's, kept in their signed approval: the applet can open the shell's sheet during a tap (`vaults.ask()`), never set it. |
 | `fields.pick` | Optional: `"one"` for an applet that reaches across vaults one vault at a time (a whole-vault applet held to one vault): the card asks which one, its own vault chosen. Absent: as many as the person ticks. |
@@ -30,11 +33,13 @@ person connected) and asks for nothing new: then the new version runs with a qui
 | `fields.settings` | Optional: a section of Settings it draws, under a heading: `{ name, screen }` (below). |
 | `body` | The code: one module. A big applet may also have files of its own beside it (below). |
 
-### The manifest (`fields.applet`)
+### The manifest (flat top-level `fields`)
+
+On a current vault (Core 0.9.2+ / Schema 34), the record carries `"types": ["parachute/applet"]` and its manifest keys sit directly at the top level of `fields`, using `slug` for its identifier:
 
 ```yaml
 contract: 2                  # always 2
-id: recipe-cards             # short kebab-case: a-z, 0-9, -  (unique in the vault; "vault" is taken)
+slug: recipe-cards           # short kebab-case: a-z, 0-9, -  (unique in the vault; "vault" is taken)
 name: Recipe cards           # one short line, 40 characters at most
 glyph: "❀"                   # optional: one character, shown beside the name
 note: the recipes as cards   # optional: one short line, 120 characters at most
@@ -52,6 +57,8 @@ screens:                     # optional: its screens; the first is the one that 
 reach: [voice]               # optional: the microphone, through the app's own recorder (voice.record below)
 ```
 
+> **Schema 34+ vs. older hubs ([design/SHAPES.md](design/SHAPES.md)):** A migrated or current hub (`schema_version >= 34`, Core 0.9.2+) honours **only** `"types": ["parachute/applet"]` with flat top-level fields (`slug`, not `id`) — an old-shape record tagged `"applet"` with a nested `fields.applet` object will not appear as an applet there. Older hubs (pre-0.9.2 / pre-Schema-34, including 0.8.x) use the legacy shape: `"tags": ["applet"]` (or `"types": ["applet"]` on 0.9.0–0.9.1 if `applet` is defined as a type) with the keys above nested inside `fields.applet` and `id` in place of `slug`. When authoring over MCP, read the vault's own recipe (`docs {topic: "build/make-an-applet"}` or the `pages-and-applets` skill) as the source of truth for that hub.
+
 What the person's hub is asked for follows from `access` ([design/SCOPES.md](design/SCOPES.md)): an applet whose
 verbs are all `read` needs the app to read its vault; any `create` or `update` needs it to change notes there. When the
 person allows the applet and the app doesn't hold that yet, the hub asks them for that one vault, after the card. Ask
@@ -65,10 +72,9 @@ paths into four protected tiers:
 - **Tier 0 (Vault Engine):** `.parachute/**` — hard refused everywhere (read and write, manifest and runtime).
 - **Tier 1 (Sealed Trust):** `Parachute/Approvals/**`, `Parachute/Allowed/**`, `Parachute/Keys`, `Parachute/Approved/**` — shell-only; never readable or writable by any applet (including Vault).
 - **Tier 2 (Shell Config & Code):** `Parachute/Settings`, `Parachute/Theme`, `Parachute/Bundles/**`, `Parachute/Apps/**`, `Parachute/Frame`, `Parachute/Applets/**`, `Parachute/Components/**`, `Parachute/From/**`, `Parachute/Receipts/**`, plus legacy `Applets/**` and `Components/**` — shell-managed; ordinary sealed applets cannot request, read, or write these.
-- **Tier 3 (Applet Data & Views):** `Parachute/Settings/<Name>` (and legacy alias `Settings/<Name>`) one named settings record, never folder-wide `Settings/` or `Parachute/Settings/`. A `Parachute/Settings/<Name>` rule must name this applet (its `name` or `id`); a legacy `Settings/<Other>` rule still loads, as in 0.9.0, and its card stresses it as another note it reads and changes. Plus `Parachute/Views/<type>/**` for Vault's saved views. A folder of the person's own inside `Settings/` (`Settings/Home/`) is theirs, like any folder.
+- **Tier 3 (Applet Data & Views):** `Parachute/Settings/<Name>` (and legacy alias `Settings/<Name>`) one named settings record, never folder-wide `Settings/` or `Parachute/Settings/`. A `Parachute/Settings/<Name>` rule must name this applet (its `name` or `slug`; `id` on an older hub); a legacy `Settings/<Other>` rule still loads, as in 0.9.0, and its card stresses it as another note it reads and changes. Plus `Parachute/Views/<type>/**` for Vault's saved views. A folder of the person's own inside `Settings/` (`Settings/Home/`) is theirs, like any folder.
 
-No applet can change a code note (HTML, TSX, JSX, or an applet's CSS) or a note tagged `applet`, `component` or
-`parachute-pointer`, whatever its rules say. `reach` takes only `voice`: a room in it (`{room: …}`) is refused, since
+No applet can change a code note (HTML, TSX, JSX, or an applet's CSS) or a record typed `parachute/applet`, `parachute/component`, or `parachute/pointer` (or carrying the legacy tags `applet`, `component`, or `parachute-pointer`), whatever its rules say. `reach` takes only `voice`: a room in it (`{room: …}`) is refused, since
 rooms are named on a relay service. An applet in someone else's vault gets no microphone.
 
 ### What it opens (`fields.opens`)
@@ -340,7 +346,7 @@ A call outside what it was allowed fails with `out_of_scope` or `not_granted`. I
 
 ### Components, embeds and imports
 
-A **component** is a record like an applet, tagged `component`, that a page shows rather than one that has a screen.
+A **component** is a record like an applet, typed `parachute/component` (legacy tag `component`), that a page shows rather than one that has a screen.
 Its own frame, its own card, its own vault; or, from a vault you trust, imported into your code with
 `import Events from "component:events"`. All of it, with a worked example, is in
 [OTHER-PARACHUTES.md](OTHER-PARACHUTES.md). Three things for an applet's author:
@@ -425,7 +431,7 @@ parts above are level 1, the floor: the kit of 11-20, with every prop it lists, 
 (as are the `vaults` and `sharing` words), and `Drawer`, level 4; `vaults.changes`, `compare`, `restore`, `remove` and
 the `changes` word are level 5; `vaults.reach`, `manage`, `giveKey`, `endReach` and `stopManaging` are level 6; `still` and `Pages`, and `Page`'s `scroll` and `start` and `Write`'s `dock`, are level 7 (an older app ignores the props; fall back for `still`: `import { still as kitStill } from "parachute"`, then `const still = kitStill ?? (() => getComputedStyle(document.documentElement).getPropertyValue("--t-state").trim() === "0ms")`, which asks what the kit's own `still()` asks); `techne` (and `fields.techne`) is level 8. `Choice`, `Said` and a List row's `go` are level 10; `voice.start` and the calls beside it are level 11; `Figure`, `Tag`, `Meter` and `Row` are level 12; an applet of several files is level 13; `settings`, `useSettings`, a rule naming a settings record and `vaults.move` within a vault are level 14; a rule naming `Parachute/Settings/<Name>` is level 15 (level 14 reads only `Settings/<Name>`); the `yaml` import is level 16; `methods` and `notify` on an http service are level 17 (an older app refuses every service of an applet that declares them; `scripts/check-applet.ts` asks for `needs`). `useQueued` (and `vault.queue`, `vault.queued`, `onQueued`, `vault.queueAttach`, `vault.queueAttachRecording`, `vaults.queue`, `vaults.queued`, `vaults.onQueued`, `vaults.openCompare`) is level 18. A newer prop counts as a newer part,
 and an older app ignores it. If an applet uses a part above the floor, either fall back for it, or put
-`"needs": <its level>` beside `applet` in the fields (`"fields": { "applet": { … }, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
+`"needs": <its level>` in `fields` (`"fields": { "contract": 2, "slug": …, "needs": 4 }`, a bare number). With `needs`, an older app lists the applet and says "Update
 Parachute to open …" instead of running it (`src/kit/olderApp.test.ts` checks the shipped applets do one or the other).
 If an applet touches a part this app doesn't have and then stops, the frame says to update rather than that it broke.
 A fallback:
@@ -651,14 +657,15 @@ Before you hand it over, check it the way a person sees it:
 With this repo checked out, the shortest way in is to copy the starter and check it before it goes into a vault:
 
 - `applets/starter.json` and `applets/starter.tsx`: a small applet that lists, searches, adds, opens and edits notes in
-  `Notes/`, and draws the pictures attached to them (`<Note id={…} />`). Change its `path` (two applets can't share one), its id and name, and its folder, which is written in three
+  `Notes/`, and draws the pictures attached to them (`<Note id={…} />`). Change its `path` (two applets can't share one; put yours in `Parachute/Applets/`, the starter stays where it was first installed), its `slug` and `name`, and its folder, which is written in three
   places: `FOLDER` in the `.tsx`, the `access` rule's `path`, and the `opens` entry's `path`. Its name is `NAME` in the
   `.tsx`, the same as the `.json`'s `name`. `e2e/starter.spec.ts` runs
   it as shipped, against a real hub.
 - `applets/parachute.d.ts`: types for `import { … } from "parachute"`, for an editor (a test holds it to the kit's parts
   and type-checks the starter against it).
-- `npx vite-node scripts/check-applet.ts applets/<name> [--strict]`: reads the record as the app does (the manifest and
-  each field it may leave out), compiles the code with the app's compiler, refuses what the frame won't load (an npm
+- `npx vite-node scripts/check-applet.ts applets/<name> [--strict]`: reads the record as the app does (both the current
+  Schema 34 `parachute/applet` flat-fields shape and the legacy `tags: ["applet"]` + `fields.applet` shape), compiles the
+  code with the app's compiler, refuses what the frame won't load (an npm
   package, a relative file), and says which parts need a higher `needs` and what the kit would draw instead.
   `--strict` fails on a warning too.
 
@@ -668,10 +675,10 @@ A small applet is one record. A big one (a few hundred lines and up) can be a fo
 its own beside it, each a record in the folder named after it. The main record imports them by path:
 
 ```
-Applets/Reading                 the applet: tagged applet, its manifest in fields, its main module in body
-Applets/Reading/books           extension tsx: what a book is, the one read the screens share
-Applets/Reading/shelf           extension tsx: a part of its own
-Applets/Reading/styles          extension css: its own CSS, on the theme's variables
+Parachute/Applets/Reading          the applet: typed parachute/applet, its manifest in fields, its main module in body
+Parachute/Applets/Reading/books    extension tsx: what a book is, the one read the screens share
+Parachute/Applets/Reading/shelf    extension tsx: a part of its own
+Parachute/Applets/Reading/styles   extension css: its own CSS, on the theme's variables
 ```
 
 ```tsx
@@ -682,7 +689,7 @@ import "./styles.css";
 
 - A file is `./name` (a TSX or JSX module) or `./name.css` (CSS); `name` is lower-case letters, digits and dashes, 40
   at most. Only its own folder, one level: no `../`, no `./a/b`. 24 files at most, and keep nothing else in the folder.
-  A file carries no tags (a record there tagged `applet` or `component` is that, not a file).
+  A file carries no types or tags (a record there typed `parachute/applet` or `parachute/component`, or tagged `applet` or `component`, is that, not a file).
 - A file may import what the main record may (`react`, `parachute`) and the applet's other files; only the main record
   imports a component (`component:<id>`).
 - The files are the applet's code. Its hash covers every file, so a change to any one is a change to the applet: the
@@ -692,7 +699,7 @@ import "./styles.css";
 - They are the app's own records, as the applet's is: no applet writes one, and they don't show among a vault's notes.
   That holds for every record with the extension `css`: a vault keeps CSS only as an applet's.
 - Give the record `"needs": 13`: an older app can't load the files, and says "Update Parachute" instead.
-- Write each file with `create-record` (`path: "Applets/Reading/shelf"`, `extension: "tsx"`, no tags), and change one
+- Write each file with `create-record` (`path: "Parachute/Applets/Reading/shelf"`, `extension: "tsx"`, no types or tags), and change one
   with `update-record`, as for the main record. Check the whole folder first: `npx vite-node scripts/check-applet.ts
   <stem> --strict` reads the files from a folder named `<stem>` beside `<stem>.json`.
 
@@ -709,7 +716,7 @@ modules, a context, npm packages) becomes one record with:
 npx vite-node scripts/bundle-applet.ts ../my-applet/src/main.tsx --record ../my-applet/applet.json [--out dir] [--minify]
 ```
 
-`applet.json` is the record's `path`, `tags` and `fields`, as `applets/starter.json`. It writes `<stem>.bundled.json`
+`applet.json` is the record's `path`, `types` (or legacy `tags`) and `fields`, as `applets/starter.json`. It writes `<stem>.bundled.json`
 and `<stem>.bundled.jsx` (one ES module, JSX already compiled) and checks them as `check-applet.ts` does. What the frame
 gives stays an import: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `parachute`, `yaml` and `component:<id>`.
 Everything else is folded in, built for production; any other path into those packages (`react-dom/server`) is refused,
@@ -740,40 +747,41 @@ is for applets people trust with that vault. `e2e/website.spec.ts` links the sta
 
 ## A worked example
 
-These are the exact arguments for the MCP tool `create-record` (the same body works for `POST /api/records`). A hub
-before 0.9 has only `create-note` and `/api/notes`, with the older words: `content` for `body`, `metadata` for
-`fields`. If the vault holds `applet` as a type (it has fields of its own), the hub asks for it in `types`
-rather than `tags`: `"types": ["applet"]`. The note-named calls in the kit (`queryNotes`, `getNote`, `createNote`, `updateNote`) work too.
+These are the exact arguments for the MCP tool `create-record` on a current Schema 34 vault (Core 0.9.2+; the same body
+works for `POST /api/records`). On an older pre-Schema-34 hub (pre-0.9.2), use `"tags": ["applet"]` (or `"types":
+["applet"]` on 0.9.0–0.9.1 if `applet` is defined as a type) with the manifest keys nested under `fields.applet` and
+`"id"` in place of `"slug"`; a hub before 0.9 has only `create-note` and `/api/notes`, with `content` for `body` and
+`metadata` for `fields`. Check the vault's own served authoring recipe (`docs {topic: "build/make-an-applet"}`) if
+unsure which shape your hub uses. The note-named calls in the kit (`queryNotes`, `getNote`, `createNote`, `updateNote`)
+work too.
 
 ```json
 {
-  "path": "Applets/Recipe cards",
+  "path": "Parachute/Applets/Recipe cards",
   "extension": "tsx",
-  "tags": [
-    "applet"
+  "types": [
+    "parachute/applet"
   ],
   "fields": {
-    "applet": {
-      "contract": 2,
-      "id": "recipe-cards",
-      "name": "Recipe cards",
-      "glyph": "❀",
-      "note": "the recipes, to read and add to",
-      "access": [
-        {
-          "vault": "here",
-          "allow": [
-            {
-              "path": "Recipes/",
-              "verbs": [
-                "read",
-                "create"
-              ]
-            }
-          ]
-        }
-      ]
-    },
+    "contract": 2,
+    "slug": "recipe-cards",
+    "name": "Recipe cards",
+    "glyph": "❀",
+    "note": "the recipes, to read and add to",
+    "access": [
+      {
+        "vault": "here",
+        "allow": [
+          {
+            "path": "Recipes/",
+            "verbs": [
+              "read",
+              "create"
+            ]
+          }
+        ]
+      }
+    ],
     "opens": [
       {
         "type": "recipe",
@@ -842,19 +850,17 @@ pinned applets. It reads no folder of its own vault, so it has no `access`; it a
 
 ```json
 {
-  "path": "Applets/Home",
+  "path": "Parachute/Applets/Home",
   "extension": "tsx",
-  "tags": [
-    "applet"
+  "types": [
+    "parachute/applet"
   ],
   "fields": {
-    "applet": {
-      "contract": 2,
-      "id": "home",
-      "name": "Home",
-      "glyph": "⌂",
-      "note": "what changed lately, and your pins"
-    },
+    "contract": 2,
+    "slug": "home",
+    "name": "Home",
+    "glyph": "⌂",
+    "note": "what changed lately, and your pins",
     "app": [
       "recent",
       "pins",
@@ -869,7 +875,7 @@ Then make it the first screen: set `start` in the open bundle's record (`Parachu
 [NAVIGATION.md](NAVIGATION.md#bundles)):
 
 ```json
-"start": { "vault": "<the vault's name>", "applet": "Applets/Home" }
+"start": { "vault": "<the vault's name>", "applet": "Parachute/Applets/Home" }
 ```
 
 The next time the app starts, it opens on Home and shows its card; once the person taps Allow, it opens there by itself.
@@ -932,16 +938,14 @@ a trusted key (hex).
 
 ```json
 {
-  "path": "Applets/Garden",
+  "path": "Parachute/Applets/Garden",
   "extension": "tsx",
-  "tags": ["applet"],
+  "types": ["parachute/applet"],
   "fields": {
-    "applet": {
-      "contract": 2, "id": "garden", "name": "Garden", "glyph": "❦",
-      "note": "the Garden room, to talk with Uni there, beside the area's notes",
-      "access": [{ "vault": "here", "allow": [{ "path": "Areas/Garden/", "verbs": ["read"] }] }],
-      "reach": ["voice"]
-    },
+    "contract": 2, "slug": "garden", "name": "Garden", "glyph": "❦",
+    "note": "the Garden room, to talk with Uni there, beside the area's notes",
+    "access": [{ "vault": "here", "allow": [{ "path": "Areas/Garden/", "verbs": ["read"] }] }],
+    "reach": ["voice"],
     "app": ["links", "save", "attach", "storage"],
     "services": [{
       "id": "rooms", "kind": "nostr-relay", "url": "<wss://relay.example>",
@@ -972,7 +976,7 @@ import Room from "component:room";
 <Room service="rooms" room={roomId} name="Garden" />
 ```
 
-`Parachute/Components/Room` (a vault record tagged `component`, id `room`) must be in the same vault; it runs inside the
+`Parachute/Components/Room` (a vault record typed `parachute/component`, slug `room`; legacy tag `component`) must be in the same vault; it runs inside the
 applet's own frame, with its services and nothing more, so the scope above holds for it. A rooms applet and area
 applets can import the same component, so a room looks and works the same in both. Reading the room and the folder from
 `ready()` (`services`, `access`) keeps the page from drifting from its card.
@@ -1023,7 +1027,7 @@ menu, or its row in Applets). That writes a copy of their own, `Applets/<Name>` 
 Vault and Capture are folders (a main record and their own files, `Applets/Vault/helpers`, `…/sharing`, `…/styles` …): the copy
 is too, so change the file that holds what you're changing, as for any [applet of several files](#an-applet-of-several-files).
 
-The copy's record carries `copied_from`, in its fields, beside `applet`:
+The copy's record carries `copied_from` in its fields:
 
 ```json
 "copied_from": { "publisher": "https://parachute.computer/applets/", "applet": "vault", "version": 5, "at": "2026-11-30T09:00:00Z" }

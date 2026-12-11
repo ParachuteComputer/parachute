@@ -16,7 +16,7 @@ import { join, relative } from "node:path";
 import { randomBytes } from "node:crypto";
 import { newKey, pubOf } from "./keys";
 import { recordsFetch } from "../src/vault/records";
-import { reshape } from "../src/vault/builtins";
+import { isBuiltinType, reshape, typedOf, unshape } from "../src/vault/builtins";
 import { answerFrom34 } from "../src/vault/shape";
 
 export const STATE = join(import.meta.dirname, ".hub.json");
@@ -293,11 +293,22 @@ export async function record(state: Pick<HubState, "origin" | "token">, verb: "c
     const kinds = await fetch(`${state.origin}/vault/${vault}/api/types`, { headers: { authorization: `Bearer ${state.token}` } }).then((r) => r.json()) as { name: string; kind?: string }[];
     // (schema 34's /types lists only types, its rows with no kind)
     const types = new Set(kinds.filter((k) => k.kind === "type" || k.kind === undefined).map((k) => k.name));
+    const v34 = await onV34(state, vault);
+    // on pre-schema-34 hubs, unshape schema-34 built-in records (e.g. docs/WRITE-AN-APPLET.md examples) back to legacy
+    // tag + nested blob shape so the same specs run against both pre-34 and schema-34 hubs
+    if (!v34 && verb === "create" && Array.isArray(args.types) && typedOf(args.types as string[])) {
+      const u = unshape({ types: args.types, tags: args.tags, fields: args.fields });
+      const nonBuiltin = (args.types as string[]).filter((t) => !isBuiltinType(t));
+      const { types: _dropped, ...rest } = args;
+      args = { ...rest, ...(nonBuiltin.length ? { types: nonBuiltin } : {}), tags: u.tags, fields: u.fields };
+    }
     const tags = Array.isArray(args.tags) ? (args.tags as string[]) : null;
-    if (tags?.some((t) => types.has(t))) args = { ...args, tags: tags.filter((t) => !types.has(t)), types: tags.filter((t) => types.has(t)) };
+    if (tags?.some((t) => types.has(t))) {
+      const existingTypes = Array.isArray(args.types) ? (args.types as string[]) : [];
+      args = { ...args, tags: tags.filter((t) => !types.has(t)), types: [...new Set([...existingTypes, ...tags.filter((t) => types.has(t))])] };
+    }
     // on schema 34 an AI writes Parachute's own records as the hub's docs say: the built-in type, its fields at the top
     // level (src/vault/builtins.ts reshape, the app's own map); the answer read back in the old shape, as the app reads it
-    const v34 = await onV34(state, vault);
     if (v34 && (Array.isArray(args.tags) || Array.isArray(args.types)) && verb === "create") {
       const shaped = reshape({ types: args.types, tags: args.tags, fields: args.fields });
       args = { ...args, types: shaped.types, tags: shaped.tags, ...(args.fields !== undefined || shaped.types.length ? { fields: shaped.fields } : {}) };
@@ -309,6 +320,12 @@ export async function record(state: Pick<HubState, "origin" | "token">, verb: "c
     const r = v34 ? answerFrom34(await mcp(state, `${verb}-record`, args, vault)) : await mcp(state, `${verb}-record`, args, vault);
     const { body, fields, ...rest } = r as Record<string, unknown>;
     return { ...rest, ...(body !== undefined ? { content: body } : {}), ...(fields !== undefined ? { metadata: fields } : {}) };
+  }
+  // Core 0.8 (`create-note` / `update-note`): unshape schema-34 built-in records to legacy tag + nested metadata blob
+  if (verb === "create" && Array.isArray(args.types) && typedOf(args.types as string[])) {
+    const u = unshape({ types: args.types, tags: args.tags, fields: args.fields });
+    const { types: _dropped, ...rest } = args;
+    args = { ...rest, tags: u.tags, fields: u.fields };
   }
   const { body, fields, ...rest } = args;
   return mcp(state, `${verb}-note`, { ...rest, ...(body !== undefined ? { content: body } : {}), ...(fields !== undefined ? { metadata: fields } : {}) }, vault);
